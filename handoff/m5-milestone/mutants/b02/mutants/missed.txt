@@ -1,0 +1,11 @@
+crates/silico-core/src/document/chain.rs:358:30: replace > with >= in move_feature
+crates/silico-core/src/document/diff.rs:231:27: delete ! in top_level_order
+crates/silico-core/src/document/diff.rs:233:23: replace && with || in top_level_order
+crates/silico-core/src/document/sketch.rs:437:21: replace > with >= in AxisToken::default_x
+crates/silico-core/src/document/sketch_edit.rs:58:9: replace <impl Named for ElementId>::text -> &str with ""
+crates/silico-core/src/document/sketch_edit.rs:58:9: replace <impl Named for ElementId>::text -> &str with "xyzzy"
+crates/silico-core/src/document/sketch_edit/join.rs:498:80: replace > with >= in one_arc
+crates/silico-core/src/document/sketch_edit/join.rs:515:18: replace < with <= in unordered
+crates/silico-core/src/document/sketch_edit/join.rs:515:18: replace < with > in unordered
+crates/silico-core/src/document/sketch_edit/split.rs:746:45: replace match guard a == curve || b == curve with true in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:816:18: replace match guard a == curve || b == curve with true in Pieces<'_>::carry

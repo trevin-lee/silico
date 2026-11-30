@@ -1,0 +1,17 @@
+crates/silico-core/src/document/sketch_edit/split.rs:650:31: replace + with * in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:650:31: replace + with - in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:650:50: replace - with + in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:650:50: replace - with / in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:650:63: replace * with + in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:650:63: replace * with / in Pieces<'_>::contact
+crates/silico-core/src/document/sketch_edit/split.rs:726:46: replace match guard on == curve && is_shared(point) with false in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:726:46: replace match guard on == curve && is_shared(point) with true in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:726:49: replace == with != in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:726:58: replace && with || in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:727:46: replace match guard on == curve with false in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:727:46: replace match guard on == curve with true in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:727:49: replace == with != in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:746:45: replace match guard a == curve || b == curve with false in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:746:47: replace == with != in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:746:56: replace || with && in Pieces<'_>::carry
+crates/silico-core/src/document/sketch_edit/split.rs:746:61: replace == with != in Pieces<'_>::carry

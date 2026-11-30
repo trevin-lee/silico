@@ -1,0 +1,580 @@
+crates/silico-app/src/sketch/mod.rs:963:9: replace SketchMode::drawing -> Vec<Drawn> with vec![]
+crates/silico-app/src/sketch/mod.rs:963:9: replace SketchMode::drawing -> Vec<Drawn> with vec![Default::default()]
+crates/silico-app/src/sketch/mod.rs:983:13: replace && with || in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:983:22: replace == with != in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:991:44: replace == with != in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:992:30: replace && with || in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:992:33: delete ! in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:992:72: replace == with != in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:993:30: replace += with -= in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:993:30: replace += with *= in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:996:33: replace > with == in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:996:33: replace > with < in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:996:33: replace > with >= in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:1004:35: replace == with != in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:1004:42: replace && with || in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:1013:23: replace += with -= in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:1013:23: replace += with *= in SketchMode::drawing
+crates/silico-app/src/sketch/mod.rs:1020:9: replace SketchMode::last_drawn -> &[Drawn] with Vec::leak(Vec::new())
+crates/silico-app/src/sketch/mod.rs:1020:9: replace SketchMode::last_drawn -> &[Drawn] with Vec::leak(vec![Default::default()])
+crates/silico-app/src/sketch/mod.rs:1028:9: replace SketchMode::fill_at -> Option<&[RegionFill]> with None
+crates/silico-app/src/sketch/mod.rs:1028:9: replace SketchMode::fill_at -> Option<&[RegionFill]> with Some(Vec::leak(Vec::new()))
+crates/silico-app/src/sketch/mod.rs:1028:9: replace SketchMode::fill_at -> Option<&[RegionFill]> with Some(Vec::leak(vec![Default::default()]))
+crates/silico-app/src/sketch/mod.rs:1030:36: replace == with != in SketchMode::fill_at
+crates/silico-app/src/sketch/mod.rs:1030:50: replace && with || in SketchMode::fill_at
+crates/silico-app/src/sketch/mod.rs:1030:59: replace == with != in SketchMode::fill_at
+crates/silico-app/src/sketch/mod.rs:1036:9: replace SketchMode::selected_ids -> BTreeSet<ElementId> with BTreeSet::new()
+crates/silico-app/src/sketch/mod.rs:1036:9: replace SketchMode::selected_ids -> BTreeSet<ElementId> with BTreeSet::from_iter([Default::default()])
+crates/silico-app/src/sketch/mod.rs:1041:9: replace SketchMode::shown -> Shown with Default::default()
+crates/silico-app/src/sketch/mod.rs:1051:9: replace SketchMode::state -> Option<SketchState> with None
+crates/silico-app/src/sketch/mod.rs:1051:9: replace SketchMode::state -> Option<SketchState> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1057:9: replace SketchMode::plane_problem -> Option<&Error> with None
+crates/silico-app/src/sketch/mod.rs:1057:9: replace SketchMode::plane_problem -> Option<&Error> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/mod.rs:1064:9: replace SketchMode::palette_view -> PaletteView with Default::default()
+crates/silico-app/src/sketch/mod.rs:1068:19: replace match guard model.is_none_or(|model| model >= revision) with true in SketchMode::palette_view
+crates/silico-app/src/sketch/mod.rs:1068:19: replace match guard model.is_none_or(|model| model >= revision) with false in SketchMode::palette_view
+crates/silico-app/src/sketch/mod.rs:1068:50: replace >= with < in SketchMode::palette_view
+crates/silico-app/src/sketch/mod.rs:1084:58: replace && with || in SketchMode::palette_view
+crates/silico-app/src/sketch/mod.rs:1084:61: delete ! in SketchMode::palette_view
+crates/silico-app/src/sketch/mod.rs:1101:9: replace SketchMode::offer -> Option<&Offer> with None
+crates/silico-app/src/sketch/mod.rs:1101:9: replace SketchMode::offer -> Option<&Offer> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/mod.rs:1110:9: replace SketchMode::offer_view -> Option<OfferView> with None
+crates/silico-app/src/sketch/mod.rs:1110:9: replace SketchMode::offer_view -> Option<OfferView> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1117:36: replace == with != in SketchMode::offer_view
+crates/silico-app/src/sketch/mod.rs:1141:9: replace SketchMode::answer_offer -> bool with true
+crates/silico-app/src/sketch/mod.rs:1141:9: replace SketchMode::answer_offer -> bool with false
+crates/silico-app/src/sketch/mod.rs:1150:19: replace == with != in SketchMode::answer_offer
+crates/silico-app/src/sketch/mod.rs:1152:51: replace != with == in SketchMode::answer_offer
+crates/silico-app/src/sketch/mod.rs:1176:9: replace SketchMode::make_driven -> Option<MakeDriven> with None
+crates/silico-app/src/sketch/mod.rs:1176:9: replace SketchMode::make_driven -> Option<MakeDriven> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1179:12: delete ! in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1186:42: replace == with != in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1192:32: replace == with != in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1192:38: replace && with || in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1192:58: replace == with != in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1195:27: replace && with || in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1195:51: replace || with && in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1195:60: replace == with != in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1197:27: replace && with || in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1214:33: replace == with != in SketchMode::make_driven
+crates/silico-app/src/sketch/mod.rs:1225:9: replace SketchMode::ask_driven -> bool with true
+crates/silico-app/src/sketch/mod.rs:1225:9: replace SketchMode::ask_driven -> bool with false
+crates/silico-app/src/sketch/mod.rs:1227:58: replace == with != in SketchMode::ask_driven
+crates/silico-app/src/sketch/mod.rs:1234:12: delete ! in SketchMode::ask_driven
+crates/silico-app/src/sketch/mod.rs:1234:21: replace || with && in SketchMode::ask_driven
+crates/silico-app/src/sketch/mod.rs:1234:39: replace == with != in SketchMode::ask_driven
+crates/silico-app/src/sketch/mod.rs:1246:9: replace SketchMode::modify_view -> Option<ModifyView> with None
+crates/silico-app/src/sketch/mod.rs:1246:9: replace SketchMode::modify_view -> Option<ModifyView> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1261:13: delete match arm Some(silico_core::document::Form::Angle{..}) in SketchMode::modify_view
+crates/silico-app/src/sketch/mod.rs:1269:30: replace - with + in SketchMode::modify_view
+crates/silico-app/src/sketch/mod.rs:1269:30: replace - with / in SketchMode::modify_view
+crates/silico-app/src/sketch/mod.rs:1283:9: replace SketchMode::modify with ()
+crates/silico-app/src/sketch/mod.rs:1285:46: replace match guard !edit.sent with true in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1285:46: replace match guard !edit.sent with false in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1285:46: delete ! in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1291:41: replace match guard edit.sent with true in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1291:41: replace match guard edit.sent with false in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1304:40: replace == with != in SketchMode::modify
+crates/silico-app/src/sketch/mod.rs:1346:9: replace SketchMode::value_answered with ()
+crates/silico-app/src/sketch/mod.rs:1350:37: replace match guard changed with true in SketchMode::value_answered
+crates/silico-app/src/sketch/mod.rs:1350:37: replace match guard changed with false in SketchMode::value_answered
+crates/silico-app/src/sketch/mod.rs:1368:9: replace SketchMode::take_asks -> Vec<Ask> with vec![]
+crates/silico-app/src/sketch/mod.rs:1368:9: replace SketchMode::take_asks -> Vec<Ask> with vec![Default::default()]
+crates/silico-app/src/sketch/mod.rs:1374:9: replace SketchMode::let_go_press with ()
+crates/silico-app/src/sketch/mod.rs:1381:9: replace SketchMode::escape_tool -> bool with true
+crates/silico-app/src/sketch/mod.rs:1381:9: replace SketchMode::escape_tool -> bool with false
+crates/silico-app/src/sketch/mod.rs:1394:9: replace SketchMode::end_chain with ()
+crates/silico-app/src/sketch/mod.rs:1408:9: replace SketchMode::status -> StatusLine with Default::default()
+crates/silico-app/src/sketch/mod.rs:1423:9: replace SketchMode::model_box -> Option<[[f64; 3]; 2]> with None
+crates/silico-app/src/sketch/mod.rs:1423:9: replace SketchMode::model_box -> Option<[[f64; 3]; 2]> with Some([[0.0; 3]; 2])
+crates/silico-app/src/sketch/mod.rs:1423:9: replace SketchMode::model_box -> Option<[[f64; 3]; 2]> with Some([[1.0; 3]; 2])
+crates/silico-app/src/sketch/mod.rs:1423:9: replace SketchMode::model_box -> Option<[[f64; 3]; 2]> with Some([[-1.0; 3]; 2])
+crates/silico-app/src/sketch/mod.rs:1428:9: replace SketchMode::bar_view -> bar::BarView with Default::default()
+crates/silico-app/src/sketch/mod.rs:1448:5: replace tool_input -> Option<Input<'a>> with None
+crates/silico-app/src/sketch/mod.rs:1448:5: replace tool_input -> Option<Input<'a>> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1451:50: replace == with != in tool_input
+crates/silico-app/src/sketch/mod.rs:1468:5: replace on_curve -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/mod.rs:1468:5: replace on_curve -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/mod.rs:1468:5: replace on_curve -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/mod.rs:1468:5: replace on_curve -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/mod.rs:1472:27: replace > with == in on_curve
+crates/silico-app/src/sketch/mod.rs:1472:27: replace > with < in on_curve
+crates/silico-app/src/sketch/mod.rs:1472:27: replace > with >= in on_curve
+crates/silico-app/src/sketch/mod.rs:1473:40: replace / with % in on_curve
+crates/silico-app/src/sketch/mod.rs:1473:40: replace / with * in on_curve
+crates/silico-app/src/sketch/mod.rs:1486:16: delete ! in on_curve
+crates/silico-app/src/sketch/mod.rs:1486:30: replace > with == in on_curve
+crates/silico-app/src/sketch/mod.rs:1486:30: replace > with < in on_curve
+crates/silico-app/src/sketch/mod.rs:1486:30: replace > with >= in on_curve
+crates/silico-app/src/sketch/mod.rs:1486:36: replace && with || in on_curve
+crates/silico-app/src/sketch/mod.rs:1489:37: replace - with + in on_curve
+crates/silico-app/src/sketch/mod.rs:1489:37: replace - with / in on_curve
+crates/silico-app/src/sketch/mod.rs:1490:34: replace >= with < in on_curve
+crates/silico-app/src/sketch/mod.rs:1490:59: replace || with && in on_curve
+crates/silico-app/src/sketch/mod.rs:1490:68: replace <= with > in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:29: replace - with + in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:29: replace - with / in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:37: replace < with == in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:37: replace < with > in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:37: replace < with <= in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:61: replace - with + in on_curve
+crates/silico-app/src/sketch/mod.rs:1492:61: replace - with / in on_curve
+crates/silico-app/src/sketch/mod.rs:1497:45: replace + with - in on_curve
+crates/silico-app/src/sketch/mod.rs:1497:45: replace + with * in on_curve
+crates/silico-app/src/sketch/mod.rs:1500:24: replace && with || in on_curve
+crates/silico-app/src/sketch/mod.rs:1518:5: replace axis_near -> bool with true
+crates/silico-app/src/sketch/mod.rs:1518:5: replace axis_near -> bool with false
+crates/silico-app/src/sketch/mod.rs:1522:24: replace - with + in axis_near
+crates/silico-app/src/sketch/mod.rs:1522:24: replace - with / in axis_near
+crates/silico-app/src/sketch/mod.rs:1522:32: replace - with + in axis_near
+crates/silico-app/src/sketch/mod.rs:1522:32: replace - with / in axis_near
+crates/silico-app/src/sketch/mod.rs:1523:33: replace > with == in axis_near
+crates/silico-app/src/sketch/mod.rs:1523:33: replace > with < in axis_near
+crates/silico-app/src/sketch/mod.rs:1523:33: replace > with >= in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:15: replace * with + in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:15: replace * with / in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:23: replace - with + in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:23: replace - with / in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:30: replace * with + in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:30: replace * with / in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:45: replace / with % in axis_near
+crates/silico-app/src/sketch/mod.rs:1524:45: replace / with * in axis_near
+crates/silico-app/src/sketch/mod.rs:1528:12: replace <= with > in axis_near
+crates/silico-app/src/sketch/mod.rs:1537:5: replace axes_at -> Option<([f64; 2], Scale, Axes)> with None
+crates/silico-app/src/sketch/mod.rs:1537:5: replace axes_at -> Option<([f64; 2], Scale, Axes)> with Some(([0.0; 2], Default::default(), Default::default()))
+crates/silico-app/src/sketch/mod.rs:1537:5: replace axes_at -> Option<([f64; 2], Scale, Axes)> with Some(([1.0; 2], Default::default(), Default::default()))
+crates/silico-app/src/sketch/mod.rs:1537:5: replace axes_at -> Option<([f64; 2], Scale, Axes)> with Some(([-1.0; 2], Default::default(), Default::default()))
+crates/silico-app/src/sketch/mod.rs:1550:5: replace scale_at -> Option<Scale> with None
+crates/silico-app/src/sketch/mod.rs:1550:5: replace scale_at -> Option<Scale> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1551:30: replace + with - in scale_at
+crates/silico-app/src/sketch/mod.rs:1551:30: replace + with * in scale_at
+crates/silico-app/src/sketch/mod.rs:1552:28: replace + with - in scale_at
+crates/silico-app/src/sketch/mod.rs:1552:28: replace + with * in scale_at
+crates/silico-app/src/sketch/mod.rs:1553:44: replace - with + in scale_at
+crates/silico-app/src/sketch/mod.rs:1553:44: replace - with / in scale_at
+crates/silico-app/src/sketch/mod.rs:1553:60: replace - with + in scale_at
+crates/silico-app/src/sketch/mod.rs:1553:60: replace - with / in scale_at
+crates/silico-app/src/sketch/mod.rs:1554:25: replace + with - in scale_at
+crates/silico-app/src/sketch/mod.rs:1554:25: replace + with * in scale_at
+crates/silico-app/src/sketch/mod.rs:1554:36: replace / with % in scale_at
+crates/silico-app/src/sketch/mod.rs:1554:36: replace / with * in scale_at
+crates/silico-app/src/sketch/mod.rs:1555:9: replace > with == in scale_at
+crates/silico-app/src/sketch/mod.rs:1555:9: replace > with < in scale_at
+crates/silico-app/src/sketch/mod.rs:1555:9: replace > with >= in scale_at
+crates/silico-app/src/sketch/mod.rs:1555:15: replace && with || in scale_at
+crates/silico-app/src/sketch/mod.rs:1609:9: replace SketchReads::poll with ()
+crates/silico-app/src/sketch/mod.rs:1625:25: replace && with || in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1625:36: replace != with == in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1626:25: replace && with || in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1629:60: replace == with != in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1639:56: replace == with != in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1647:35: replace match guard !ran with true in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1647:35: replace match guard !ran with false in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1647:35: delete ! in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1663:69: replace == with != in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1664:59: delete ! in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1673:40: replace != with == in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1673:51: replace && with || in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1673:78: replace != with == in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1681:24: replace += with -= in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1681:24: replace += with *= in SketchReads::poll
+crates/silico-app/src/sketch/mod.rs:1689:9: replace SketchReads::prefix -> Option<&'static str> with None
+crates/silico-app/src/sketch/mod.rs:1689:9: replace SketchReads::prefix -> Option<&'static str> with Some("")
+crates/silico-app/src/sketch/mod.rs:1689:9: replace SketchReads::prefix -> Option<&'static str> with Some("xyzzy")
+crates/silico-app/src/sketch/mod.rs:1695:9: replace SketchReads::state -> Option<SketchState> with None
+crates/silico-app/src/sketch/mod.rs:1695:9: replace SketchReads::state -> Option<SketchState> with Some(Default::default())
+crates/silico-app/src/sketch/mod.rs:1696:36: replace match guard open == id with true in SketchReads::state
+crates/silico-app/src/sketch/mod.rs:1696:36: replace match guard open == id with false in SketchReads::state
+crates/silico-app/src/sketch/mod.rs:1696:41: replace == with != in SketchReads::state
+crates/silico-app/src/sketch/mod.rs:1704:9: replace SketchReads::held -> Option<&Held> with None
+crates/silico-app/src/sketch/mod.rs:1704:9: replace SketchReads::held -> Option<&Held> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/mod.rs:1709:9: replace SketchReads::reading -> Option<&FeatureId> with None
+crates/silico-app/src/sketch/mod.rs:1709:9: replace SketchReads::reading -> Option<&FeatureId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/screen.rs:37:9: replace Screen::of -> Option<Screen> with None
+crates/silico-app/src/sketch/screen.rs:37:9: replace Screen::of -> Option<Screen> with Some(Default::default())
+crates/silico-app/src/sketch/screen.rs:52:9: replace Screen::project -> Option<Pos2> with None
+crates/silico-app/src/sketch/screen.rs:52:9: replace Screen::project -> Option<Pos2> with Some(Default::default())
+crates/silico-app/src/sketch/screen.rs:61:9: replace Screen::to_plane -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/screen.rs:61:9: replace Screen::to_plane -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/screen.rs:61:9: replace Screen::to_plane -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/screen.rs:61:9: replace Screen::to_plane -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/screen.rs:112:9: replace Placed::pixel_of -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/screen.rs:112:9: replace Placed::pixel_of -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/screen.rs:112:9: replace Placed::pixel_of -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/screen.rs:112:9: replace Placed::pixel_of -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/screen.rs:112:12: delete ! in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:56: replace + with - in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:56: replace + with * in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:64: replace * with + in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:64: replace * with / in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:71: replace + with - in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:71: replace + with * in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:79: replace * with + in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:120:79: replace * with / in Placed::pixel_of
+crates/silico-app/src/sketch/screen.rs:130:9: replace Placed::on_plane -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/screen.rs:130:9: replace Placed::on_plane -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/screen.rs:130:9: replace Placed::on_plane -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/screen.rs:130:9: replace Placed::on_plane -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/screen.rs:133:63: replace / with % in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:133:63: replace / with * in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:134:87: replace || with && in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:134:92: replace > with == in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:134:92: replace > with < in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:134:92: replace > with >= in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:135:19: replace == with != in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:135:26: replace || with && in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:135:29: delete ! in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:135:44: replace || with && in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:135:47: delete ! in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:138:63: replace + with - in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:138:63: replace + with * in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:138:67: replace * with + in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:138:67: replace * with / in Placed::on_plane
+crates/silico-app/src/sketch/screen.rs:147:9: replace Placed::project -> Option<Pos2> with None
+crates/silico-app/src/sketch/screen.rs:147:9: replace Placed::project -> Option<Pos2> with Some(Default::default())
+crates/silico-app/src/sketch/screen.rs:150:38: replace + with - in Placed::project
+crates/silico-app/src/sketch/screen.rs:150:38: replace + with * in Placed::project
+crates/silico-app/src/sketch/screen.rs:150:42: replace / with % in Placed::project
+crates/silico-app/src/sketch/screen.rs:150:42: replace / with * in Placed::project
+crates/silico-app/src/sketch/screen.rs:151:38: replace + with - in Placed::project
+crates/silico-app/src/sketch/screen.rs:151:38: replace + with * in Placed::project
+crates/silico-app/src/sketch/screen.rs:151:42: replace / with % in Placed::project
+crates/silico-app/src/sketch/screen.rs:151:42: replace / with * in Placed::project
+crates/silico-app/src/sketch/screen.rs:154:30: replace && with || in Placed::project
+crates/silico-app/src/sketch/screen.rs:161:9: replace Placed::to_plane -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/screen.rs:161:9: replace Placed::to_plane -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/screen.rs:161:9: replace Placed::to_plane -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/screen.rs:161:9: replace Placed::to_plane -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/screen.rs:166:9: replace Placed::pixel_at -> [f64; 2] with [0.0; 2]
+crates/silico-app/src/sketch/screen.rs:166:9: replace Placed::pixel_at -> [f64; 2] with [1.0; 2]
+crates/silico-app/src/sketch/screen.rs:166:9: replace Placed::pixel_at -> [f64; 2] with [-1.0; 2]
+crates/silico-app/src/sketch/screen.rs:168:30: replace - with + in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:168:30: replace - with / in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:168:58: replace * with + in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:168:58: replace * with / in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:169:30: replace - with + in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:169:30: replace - with / in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:169:58: replace * with + in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:169:58: replace * with / in Placed::pixel_at
+crates/silico-app/src/sketch/screen.rs:176:5: replace finite -> bool with true
+crates/silico-app/src/sketch/screen.rs:176:5: replace finite -> bool with false
+crates/silico-app/src/sketch/screen.rs:176:22: replace && with || in finite
+crates/silico-app/src/sketch/selection.rs:29:9: replace SketchSelection::is_empty -> bool with true
+crates/silico-app/src/sketch/selection.rs:29:9: replace SketchSelection::is_empty -> bool with false
+crates/silico-app/src/sketch/selection.rs:34:9: replace SketchSelection::contains -> bool with true
+crates/silico-app/src/sketch/selection.rs:34:9: replace SketchSelection::contains -> bool with false
+crates/silico-app/src/sketch/selection.rs:39:9: replace SketchSelection::clear with ()
+crates/silico-app/src/sketch/selection.rs:47:9: replace SketchSelection::click with ()
+crates/silico-app/src/sketch/selection.rs:55:49: replace != with == in SketchSelection::click
+crates/silico-app/src/sketch/selection.rs:56:38: replace == with != in SketchSelection::click
+crates/silico-app/src/sketch/selection.rs:69:9: replace SketchSelection::boxed with ()
+crates/silico-app/src/sketch/selection.rs:74:36: delete ! in SketchSelection::boxed
+crates/silico-app/src/sketch/selection.rs:82:36: delete ! in SketchSelection::boxed
+crates/silico-app/src/sketch/selection.rs:85:43: delete ! in SketchSelection::boxed
+crates/silico-app/src/sketch/selection.rs:93:9: replace SketchSelection::members -> impl Iterator<Item =&Hit> with ::std::iter::empty()
+crates/silico-app/src/sketch/selection.rs:93:9: replace SketchSelection::members -> impl Iterator<Item =&Hit> with ::std::iter::once(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/selection.rs:99:9: replace SketchSelection::references -> Vec<Reference> with vec![]
+crates/silico-app/src/sketch/selection.rs:99:9: replace SketchSelection::references -> Vec<Reference> with vec![Default::default()]
+crates/silico-app/src/sketch/selection.rs:105:9: replace SketchSelection::retain_held with ()
+crates/silico-app/src/sketch/selection.rs:130:5: replace construction_switch -> Option<ConstructionSwitch> with None
+crates/silico-app/src/sketch/selection.rs:130:5: replace construction_switch -> Option<ConstructionSwitch> with Some(Default::default())
+crates/silico-app/src/sketch/selection.rs:131:62: replace == with != in construction_switch
+crates/silico-app/src/sketch/selection.rs:132:70: replace == with != in construction_switch
+crates/silico-app/src/sketch/selection.rs:133:58: replace == with != in construction_switch
+crates/silico-app/src/sketch/selection.rs:151:24: delete ! in construction_switch
+crates/silico-app/src/sketch/selection.rs:154:39: replace != with == in construction_switch
+crates/silico-app/src/sketch/style.rs:16:5: replace color32 -> Color32 with Default::default()
+crates/silico-app/src/sketch/style.rs:21:5: replace hex -> Color32 with Default::default()
+crates/silico-app/src/sketch/style.rs:27:5: replace hex_alpha -> Color32 with Default::default()
+crates/silico-app/src/sketch/style.rs:33:5: replace rgba8 -> Rgba8 with Default::default()
+crates/silico-app/src/sketch/style.rs:222:5: replace field_frame -> egui::Frame with Default::default()
+crates/silico-app/src/sketch/style.rs:223:30: replace match guard hovered && !focused with true in field_frame
+crates/silico-app/src/sketch/style.rs:223:30: replace match guard hovered && !focused with false in field_frame
+crates/silico-app/src/sketch/style.rs:223:38: replace && with || in field_frame
+crates/silico-app/src/sketch/style.rs:223:41: delete ! in field_frame
+crates/silico-app/src/sketch/tools.rs:108:9: replace Input<'_>::context -> Context<'_> with Default::default()
+crates/silico-app/src/sketch/tools.rs:122:9: replace Input<'_>::tolerance -> f64 with 0.0
+crates/silico-app/src/sketch/tools.rs:122:9: replace Input<'_>::tolerance -> f64 with 1.0
+crates/silico-app/src/sketch/tools.rs:122:9: replace Input<'_>::tolerance -> f64 with -1.0
+crates/silico-app/src/sketch/tools.rs:122:39: replace && with || in Input<'_>::tolerance
+crates/silico-app/src/sketch/tools.rs:122:57: replace > with == in Input<'_>::tolerance
+crates/silico-app/src/sketch/tools.rs:122:57: replace > with < in Input<'_>::tolerance
+crates/silico-app/src/sketch/tools.rs:122:57: replace > with >= in Input<'_>::tolerance
+crates/silico-app/src/sketch/tools.rs:239:9: replace Tools::choice -> Option<Choice> with None
+crates/silico-app/src/sketch/tools.rs:239:9: replace Tools::choice -> Option<Choice> with Some(Default::default())
+crates/silico-app/src/sketch/tools.rs:252:9: replace Tools::choose with ()
+crates/silico-app/src/sketch/tools.rs:252:19: replace == with != in Tools::choose
+crates/silico-app/src/sketch/tools.rs:271:9: replace Tools::busy -> bool with true
+crates/silico-app/src/sketch/tools.rs:271:9: replace Tools::busy -> bool with false
+crates/silico-app/src/sketch/tools.rs:276:67: replace || with && in Tools::busy
+crates/silico-app/src/sketch/tools.rs:283:9: replace Tools::preview -> &Preview with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/sketch/tools.rs:288:9: replace Tools::said -> Option<&str> with None
+crates/silico-app/src/sketch/tools.rs:288:9: replace Tools::said -> Option<&str> with Some("")
+crates/silico-app/src/sketch/tools.rs:288:9: replace Tools::said -> Option<&str> with Some("xyzzy")
+crates/silico-app/src/sketch/tools.rs:293:9: replace Tools::take_requests -> Vec<Request> with vec![]
+crates/silico-app/src/sketch/tools.rs:293:9: replace Tools::take_requests -> Vec<Request> with vec![Default::default()]
+crates/silico-app/src/sketch/tools.rs:298:9: replace Tools::added with ()
+crates/silico-app/src/sketch/tools.rs:299:13: delete match arm Some(Active::Draw(tool)) in Tools::added
+crates/silico-app/src/sketch/tools.rs:300:13: delete match arm Some(Active::Dimension(tool)) in Tools::added
+crates/silico-app/src/sketch/tools.rs:307:9: replace Tools::refused with ()
+crates/silico-app/src/sketch/tools.rs:308:13: delete match arm Some(Active::Draw(tool)) in Tools::refused
+crates/silico-app/src/sketch/tools.rs:309:13: delete match arm Some(Active::Dimension(tool)) in Tools::refused
+crates/silico-app/src/sketch/tools.rs:316:9: replace Tools::dimension_preview -> Option<&DimensionPreview> with None
+crates/silico-app/src/sketch/tools.rs:316:9: replace Tools::dimension_preview -> Option<&DimensionPreview> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/tools.rs:317:13: delete match arm Some(Active::Dimension(tool)) in Tools::dimension_preview
+crates/silico-app/src/sketch/tools.rs:325:9: replace Tools::modify_at -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/tools.rs:325:9: replace Tools::modify_at -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/tools.rs:325:9: replace Tools::modify_at -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/tools.rs:325:9: replace Tools::modify_at -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/tools.rs:332:9: replace Tools::open_offer -> Option<&Offer> with None
+crates/silico-app/src/sketch/tools.rs:332:9: replace Tools::open_offer -> Option<&Offer> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/sketch/tools.rs:333:13: delete match arm Some(Active::Dimension(tool)) in Tools::open_offer
+crates/silico-app/src/sketch/tools.rs:341:9: replace Tools::extend_refused with ()
+crates/silico-app/src/sketch/tools.rs:349:9: replace Tools::extend_made with ()
+crates/silico-app/src/sketch/tools.rs:350:13: replace && with || in Tools::extend_made
+crates/silico-app/src/sketch/tools.rs:352:67: replace >= with < in Tools::extend_made
+crates/silico-app/src/sketch/tools.rs:363:9: replace Tools::dismiss_offer with ()
+crates/silico-app/src/sketch/tools.rs:375:9: replace Tools::settle with ()
+crates/silico-app/src/sketch/tools.rs:376:61: replace > with == in Tools::settle
+crates/silico-app/src/sketch/tools.rs:376:61: replace > with < in Tools::settle
+crates/silico-app/src/sketch/tools.rs:376:61: replace > with >= in Tools::settle
+crates/silico-app/src/sketch/tools.rs:380:17: replace && with || in Tools::settle
+crates/silico-app/src/sketch/tools.rs:380:35: replace >= with < in Tools::settle
+crates/silico-app/src/sketch/tools.rs:385:17: replace && with || in Tools::settle
+crates/silico-app/src/sketch/tools.rs:401:9: replace Tools::dimension with ()
+crates/silico-app/src/sketch/tools.rs:422:9: replace Tools::dimension_took with ()
+crates/silico-app/src/sketch/tools.rs:427:13: delete match arm (Some(_), None) in Tools::dimension_took
+crates/silico-app/src/sketch/tools.rs:428:36: replace += with -= in Tools::dimension_took
+crates/silico-app/src/sketch/tools.rs:428:36: replace += with *= in Tools::dimension_took
+crates/silico-app/src/sketch/tools.rs:431:13: delete match arm (None, Some(_)) in Tools::dimension_took
+crates/silico-app/src/sketch/tools.rs:441:9: replace Tools::took with ()
+crates/silico-app/src/sketch/tools.rs:456:9: replace Tools::forget_pending with ()
+crates/silico-app/src/sketch/tools.rs:481:9: replace Tools::escape -> bool with true
+crates/silico-app/src/sketch/tools.rs:481:9: replace Tools::escape -> bool with false
+crates/silico-app/src/sketch/tools.rs:509:9: replace Tools::cancel with ()
+crates/silico-app/src/sketch/tools.rs:530:9: replace Tools::last -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/tools.rs:530:9: replace Tools::last -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/tools.rs:530:9: replace Tools::last -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/tools.rs:530:9: replace Tools::last -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/tools.rs:536:9: replace Tools::handle with ()
+crates/silico-app/src/sketch/tools.rs:587:9: replace Tools::say with ()
+crates/silico-app/src/sketch/tools.rs:589:39: replace > with == in Tools::say
+crates/silico-app/src/sketch/tools.rs:589:39: replace > with < in Tools::say
+crates/silico-app/src/sketch/tools.rs:589:39: replace > with >= in Tools::say
+crates/silico-app/src/sketch/tools.rs:603:5: replace curve_at -> Option<(ElementId, ElementKind, Curve)> with None
+crates/silico-app/src/sketch/tools.rs:603:5: replace curve_at -> Option<(ElementId, ElementKind, Curve)> with Some((Default::default(), Default::default(), Default::default()))
+crates/silico-app/src/sketch/tools.rs:603:8: delete ! in curve_at
+crates/silico-app/src/sketch/tools.rs:603:28: replace && with || in curve_at
+crates/silico-app/src/sketch/tools.rs:603:50: replace || with && in curve_at
+crates/silico-app/src/sketch/tools.rs:603:72: replace || with && in curve_at
+crates/silico-app/src/sketch/tools.rs:603:85: replace < with == in curve_at
+crates/silico-app/src/sketch/tools.rs:603:85: replace < with > in curve_at
+crates/silico-app/src/sketch/tools.rs:603:85: replace < with <= in curve_at
+crates/silico-app/src/sketch/tools.rs:609:30: replace <= with > in curve_at
+crates/silico-app/src/sketch/tools.rs:617:5: replace distance -> f64 with 0.0
+crates/silico-app/src/sketch/tools.rs:617:5: replace distance -> f64 with 1.0
+crates/silico-app/src/sketch/tools.rs:617:5: replace distance -> f64 with -1.0
+crates/silico-app/src/sketch/tools.rs:626:38: replace - with + in distance
+crates/silico-app/src/sketch/tools.rs:626:38: replace - with / in distance
+crates/silico-app/src/sketch/tools.rs:626:63: replace <= with > in distance
+crates/silico-app/src/sketch/tools.rs:627:22: replace >= with < in distance
+crates/silico-app/src/sketch/tools.rs:627:29: replace || with && in distance
+crates/silico-app/src/sketch/tools.rs:628:30: replace - with + in distance
+crates/silico-app/src/sketch/tools.rs:628:30: replace - with / in distance
+crates/silico-app/src/sketch/tools.rs:631:74: replace + with - in distance
+crates/silico-app/src/sketch/tools.rs:631:74: replace + with * in distance
+crates/silico-app/src/sketch/tools.rs:640:5: replace onto -> Option<[f64; 2]> with None
+crates/silico-app/src/sketch/tools.rs:640:5: replace onto -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-app/src/sketch/tools.rs:640:5: replace onto -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-app/src/sketch/tools.rs:640:5: replace onto -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-app/src/sketch/tools.rs:645:16: delete ! in onto
+crates/silico-app/src/sketch/tools.rs:645:20: replace > with == in onto
+crates/silico-app/src/sketch/tools.rs:645:20: replace > with < in onto
+crates/silico-app/src/sketch/tools.rs:645:20: replace > with >= in onto
+crates/silico-app/src/sketch/tools.rs:645:26: replace && with || in onto
+crates/silico-app/src/sketch/tools.rs:648:41: replace / with % in onto
+crates/silico-app/src/sketch/tools.rs:648:41: replace / with * in onto
+crates/silico-app/src/sketch/tools.rs:651:24: replace && with || in onto
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(0.0, [0.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(0.0, [1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(0.0, [-1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(1.0, [0.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(1.0, [1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(1.0, [-1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(-1.0, [0.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(-1.0, [1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:658:5: replace crossings -> Vec<(f64, [f64; 2])> with vec![(-1.0, [-1.0; 2])]
+crates/silico-app/src/sketch/tools.rs:664:28: replace == with != in crossings
+crates/silico-app/src/sketch/tools.rs:664:35: replace || with && in crossings
+crates/silico-app/src/sketch/tools.rs:664:38: delete ! in crossings
+crates/silico-app/src/sketch/tools.rs:668:33: replace / with % in crossings
+crates/silico-app/src/sketch/tools.rs:668:33: replace / with * in crossings
+crates/silico-app/src/sketch/tools.rs:669:33: replace / with % in crossings
+crates/silico-app/src/sketch/tools.rs:669:33: replace / with * in crossings
+crates/silico-app/src/sketch/tools.rs:670:26: replace && with || in crossings
+crates/silico-app/src/sketch/tools.rs:686:31: replace - with + in crossings
+crates/silico-app/src/sketch/tools.rs:686:31: replace - with / in crossings
+crates/silico-app/src/sketch/tools.rs:686:40: replace * with + in crossings
+crates/silico-app/src/sketch/tools.rs:686:40: replace * with / in crossings
+crates/silico-app/src/sketch/tools.rs:687:34: replace * with + in crossings
+crates/silico-app/src/sketch/tools.rs:687:34: replace * with / in crossings
+crates/silico-app/src/sketch/tools.rs:687:38: replace - with + in crossings
+crates/silico-app/src/sketch/tools.rs:687:38: replace - with / in crossings
+crates/silico-app/src/sketch/tools.rs:687:42: replace * with + in crossings
+crates/silico-app/src/sketch/tools.rs:687:42: replace * with / in crossings
+crates/silico-app/src/sketch/tools.rs:688:18: replace <= with > in crossings
+crates/silico-app/src/sketch/tools.rs:688:25: replace || with && in crossings
+crates/silico-app/src/sketch/tools.rs:688:28: delete ! in crossings
+crates/silico-app/src/sketch/tools.rs:688:54: replace || with && in crossings
+crates/silico-app/src/sketch/tools.rs:688:70: replace < with == in crossings
+crates/silico-app/src/sketch/tools.rs:688:70: replace < with > in crossings
+crates/silico-app/src/sketch/tools.rs:688:70: replace < with <= in crossings
+crates/silico-app/src/sketch/tools.rs:693:24: delete - in crossings
+crates/silico-app/src/sketch/tools.rs:693:27: replace - with + in crossings
+crates/silico-app/src/sketch/tools.rs:693:27: replace - with / in crossings
+crates/silico-app/src/sketch/tools.rs:693:35: replace / with % in crossings
+crates/silico-app/src/sketch/tools.rs:693:35: replace / with * in crossings
+crates/silico-app/src/sketch/tools.rs:693:41: delete - in crossings
+crates/silico-app/src/sketch/tools.rs:693:44: replace + with - in crossings
+crates/silico-app/src/sketch/tools.rs:693:44: replace + with * in crossings
+crates/silico-app/src/sketch/tools.rs:693:52: replace / with % in crossings
+crates/silico-app/src/sketch/tools.rs:693:52: replace / with * in crossings
+crates/silico-app/src/sketch/tools.rs:694:20: delete ! in crossings
+crates/silico-app/src/sketch/tools.rs:694:31: replace || with && in crossings
+crates/silico-app/src/sketch/tools.rs:694:67: replace == with != in crossings
+crates/silico-app/src/sketch/tools.rs:699:27: replace >= with < in crossings
+crates/silico-app/src/sketch/tools.rs:699:34: replace || with && in crossings
+crates/silico-app/src/sketch/tools.rs:699:61: replace - with + in crossings
+crates/silico-app/src/sketch/tools.rs:699:61: replace - with / in crossings
+crates/silico-app/src/sketch/tools.rs:699:86: replace <= with > in crossings
+crates/silico-app/src/sketch/tools.rs:710:5: replace cross -> f64 with 0.0
+crates/silico-app/src/sketch/tools.rs:710:5: replace cross -> f64 with 1.0
+crates/silico-app/src/sketch/tools.rs:710:5: replace cross -> f64 with -1.0
+crates/silico-app/src/sketch/tools.rs:710:10: replace * with + in cross
+crates/silico-app/src/sketch/tools.rs:710:10: replace * with / in cross
+crates/silico-app/src/sketch/tools.rs:710:17: replace - with + in cross
+crates/silico-app/src/sketch/tools.rs:710:17: replace - with / in cross
+crates/silico-app/src/sketch/tools.rs:710:24: replace * with + in cross
+crates/silico-app/src/sketch/tools.rs:710:24: replace * with / in cross
+crates/silico-app/src/sketch/tools.rs:723:5: replace trim_event -> Option<&'static str> with None
+crates/silico-app/src/sketch/tools.rs:723:5: replace trim_event -> Option<&'static str> with Some("")
+crates/silico-app/src/sketch/tools.rs:723:5: replace trim_event -> Option<&'static str> with Some("xyzzy")
+crates/silico-app/src/sketch/tools.rs:751:44: replace > with == in trim_event
+crates/silico-app/src/sketch/tools.rs:751:44: replace > with < in trim_event
+crates/silico-app/src/sketch/tools.rs:751:44: replace > with >= in trim_event
+crates/silico-app/src/sketch/tools.rs:754:24: replace &= with |= in trim_event
+crates/silico-app/src/sketch/tools.rs:756:74: replace <= with > in trim_event
+crates/silico-app/src/sketch/tools.rs:757:27: replace && with || in trim_event
+crates/silico-app/src/sketch/tools.rs:758:56: replace - with + in trim_event
+crates/silico-app/src/sketch/tools.rs:758:56: replace - with / in trim_event
+crates/silico-app/src/sketch/tools.rs:759:29: replace += with -= in trim_event
+crates/silico-app/src/sketch/tools.rs:759:29: replace += with *= in trim_event
+crates/silico-app/src/sketch/tools.rs:759:38: replace + with - in trim_event
+crates/silico-app/src/sketch/tools.rs:759:38: replace + with * in trim_event
+crates/silico-app/src/sketch/tools.rs:759:60: replace - with + in trim_event
+crates/silico-app/src/sketch/tools.rs:759:60: replace - with / in trim_event
+crates/silico-app/src/sketch/tools.rs:761:31: replace == with != in trim_event
+crates/silico-app/src/sketch/tools.rs:766:32: replace > with == in trim_event
+crates/silico-app/src/sketch/tools.rs:766:32: replace > with < in trim_event
+crates/silico-app/src/sketch/tools.rs:766:32: replace > with >= in trim_event
+crates/silico-app/src/sketch/tools.rs:767:47: replace - with + in trim_event
+crates/silico-app/src/sketch/tools.rs:767:47: replace - with / in trim_event
+crates/silico-app/src/sketch/tools.rs:789:5: replace cross_path with ()
+crates/silico-app/src/sketch/tools.rs:815:5: replace released -> Option<&'static str> with None
+crates/silico-app/src/sketch/tools.rs:815:5: replace released -> Option<&'static str> with Some("")
+crates/silico-app/src/sketch/tools.rs:815:5: replace released -> Option<&'static str> with Some("xyzzy")
+crates/silico-app/src/sketch/tools.rs:827:8: delete ! in released
+crates/silico-app/src/sketch/tools.rs:878:5: replace off_carrier -> f64 with 0.0
+crates/silico-app/src/sketch/tools.rs:878:5: replace off_carrier -> f64 with 1.0
+crates/silico-app/src/sketch/tools.rs:878:5: replace off_carrier -> f64 with -1.0
+crates/silico-app/src/sketch/tools.rs:880:73: replace - with + in off_carrier
+crates/silico-app/src/sketch/tools.rs:880:73: replace - with / in off_carrier
+crates/silico-app/src/sketch/tools.rs:889:5: replace past_end -> Option<End> with None
+crates/silico-app/src/sketch/tools.rs:889:5: replace past_end -> Option<End> with Some(Default::default())
+crates/silico-app/src/sketch/tools.rs:893:19: replace <= with > in past_end
+crates/silico-app/src/sketch/tools.rs:893:26: replace || with && in past_end
+crates/silico-app/src/sketch/tools.rs:893:29: delete ! in past_end
+crates/silico-app/src/sketch/tools.rs:896:43: replace / with % in past_end
+crates/silico-app/src/sketch/tools.rs:896:43: replace / with * in past_end
+crates/silico-app/src/sketch/tools.rs:897:18: replace > with == in past_end
+crates/silico-app/src/sketch/tools.rs:897:18: replace > with < in past_end
+crates/silico-app/src/sketch/tools.rs:897:18: replace > with >= in past_end
+crates/silico-app/src/sketch/tools.rs:899:25: replace < with == in past_end
+crates/silico-app/src/sketch/tools.rs:899:25: replace < with > in past_end
+crates/silico-app/src/sketch/tools.rs:899:25: replace < with <= in past_end
+crates/silico-app/src/sketch/tools.rs:911:22: replace >= with < in past_end
+crates/silico-app/src/sketch/tools.rs:914:51: replace - with + in past_end
+crates/silico-app/src/sketch/tools.rs:914:51: replace - with / in past_end
+crates/silico-app/src/sketch/tools.rs:916:32: replace > with == in past_end
+crates/silico-app/src/sketch/tools.rs:916:32: replace > with < in past_end
+crates/silico-app/src/sketch/tools.rs:916:32: replace > with >= in past_end
+crates/silico-app/src/sketch/tools.rs:917:25: replace - with + in past_end
+crates/silico-app/src/sketch/tools.rs:917:25: replace - with / in past_end
+crates/silico-app/src/sketch/tools.rs:917:33: replace < with == in past_end
+crates/silico-app/src/sketch/tools.rs:917:33: replace < with > in past_end
+crates/silico-app/src/sketch/tools.rs:917:33: replace < with <= in past_end
+crates/silico-app/src/sketch/tools.rs:917:39: replace - with + in past_end
+crates/silico-app/src/sketch/tools.rs:917:39: replace - with / in past_end
+crates/silico-app/src/sketch/tools.rs:925:32: replace + with - in past_end
+crates/silico-app/src/sketch/tools.rs:925:32: replace + with * in past_end
+crates/silico-app/src/sketch/tools.rs:926:24: replace > with == in past_end
+crates/silico-app/src/sketch/tools.rs:926:24: replace > with < in past_end
+crates/silico-app/src/sketch/tools.rs:926:24: replace > with >= in past_end
+crates/silico-app/src/sketch/tools.rs:928:31: replace < with == in past_end
+crates/silico-app/src/sketch/tools.rs:928:31: replace < with > in past_end
+crates/silico-app/src/sketch/tools.rs:928:31: replace < with <= in past_end
+crates/silico-app/src/sketch/tools.rs:941:5: replace headed -> End with Default::default()
+crates/silico-app/src/sketch/tools.rs:942:73: replace > with == in headed
+crates/silico-app/src/sketch/tools.rs:942:73: replace > with < in headed
+crates/silico-app/src/sketch/tools.rs:942:73: replace > with >= in headed
+crates/silico-app/src/sketch/tools.rs:943:82: replace > with == in headed
+crates/silico-app/src/sketch/tools.rs:943:82: replace > with < in headed
+crates/silico-app/src/sketch/tools.rs:943:82: replace > with >= in headed
+crates/silico-app/src/sketch/tools.rs:950:5: replace trim_preview -> Preview with Default::default()
+crates/silico-app/src/sketch/tools.rs:972:5: replace split_event -> Option<&'static str> with None
+crates/silico-app/src/sketch/tools.rs:972:5: replace split_event -> Option<&'static str> with Some("")
+crates/silico-app/src/sketch/tools.rs:972:5: replace split_event -> Option<&'static str> with Some("xyzzy")
+crates/silico-app/src/sketch/tools.rs:978:17: replace && with || in split_event
+crates/silico-app/src/sketch/tools.rs:978:43: replace <= with > in split_event
+crates/silico-app/src/sketch/tools.rs:1006:5: replace split_click -> Option<&'static str> with None
+crates/silico-app/src/sketch/tools.rs:1006:5: replace split_click -> Option<&'static str> with Some("")
+crates/silico-app/src/sketch/tools.rs:1006:5: replace split_click -> Option<&'static str> with Some("xyzzy")
+crates/silico-app/src/sketch/tools.rs:1012:13: replace != with == in split_click
+crates/silico-app/src/sketch/tools.rs:1021:36: replace match guard first == curve with true in split_click
+crates/silico-app/src/sketch/tools.rs:1021:36: replace match guard first == curve with false in split_click
+crates/silico-app/src/sketch/tools.rs:1021:42: replace == with != in split_click
+crates/silico-app/src/sketch/tools.rs:1047:5: replace extend_event -> Option<Option<String>> with None
+crates/silico-app/src/sketch/tools.rs:1047:5: replace extend_event -> Option<Option<String>> with Some(None)
+crates/silico-app/src/sketch/tools.rs:1047:5: replace extend_event -> Option<Option<String>> with Some(Some(String::new()))
+crates/silico-app/src/sketch/tools.rs:1047:5: replace extend_event -> Option<Option<String>> with Some(Some("xyzzy".into()))
+crates/silico-app/src/sketch/tools.rs:1047:53: replace > with == in extend_event
+crates/silico-app/src/sketch/tools.rs:1047:53: replace > with < in extend_event
+crates/silico-app/src/sketch/tools.rs:1047:53: replace > with >= in extend_event
+crates/silico-app/src/sketch/tools.rs:1060:17: replace && with || in extend_event
+crates/silico-app/src/sketch/tools.rs:1061:17: replace && with || in extend_event
+crates/silico-app/src/sketch/tools.rs:1061:43: replace <= with > in extend_event
+crates/silico-app/src/sketch/tools.rs:1062:17: replace && with || in extend_event
+crates/silico-app/src/sketch/tools.rs:1066:35: replace > with == in extend_event
+crates/silico-app/src/sketch/tools.rs:1066:35: replace > with < in extend_event
+crates/silico-app/src/sketch/tools.rs:1066:35: replace > with >= in extend_event
+crates/silico-app/src/sketch/tools.rs:1094:5: replace extend_pick -> Result<(ElementId, End, Preview), Unextended> with Ok((Default::default(), Default::default(), Default::default()))
+crates/silico-app/src/sketch/tools.rs:1098:13: replace == with != in extend_pick
+crates/silico-app/src/sketch/tools.rs:1113:5: replace extend_hover -> (Preview, Option<String>) with (Default::default(), None)
+crates/silico-app/src/sketch/tools.rs:1113:5: replace extend_hover -> (Preview, Option<String>) with (Default::default(), Some(String::new()))
+crates/silico-app/src/sketch/tools.rs:1113:5: replace extend_hover -> (Preview, Option<String>) with (Default::default(), Some("xyzzy".into()))
+crates/silico-app/src/sketch/tools.rs:1126:5: replace extend_click -> Option<String> with None
+crates/silico-app/src/sketch/tools.rs:1126:5: replace extend_click -> Option<String> with Some(String::new())
+crates/silico-app/src/sketch/tools.rs:1126:5: replace extend_click -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/app.rs:63:5: replace system_time -> Option<jiff::Timestamp> with None
+crates/silico-app/src/app.rs:63:5: replace system_time -> Option<jiff::Timestamp> with Some(Default::default())
+crates/silico-app/src/app.rs:68:5: replace not_utf8 -> String with String::new()
+crates/silico-app/src/app.rs:68:5: replace not_utf8 -> String with "xyzzy".into()
+crates/silico-app/src/app.rs:82:5: replace stopped_words -> String with String::new()
+crates/silico-app/src/app.rs:82:5: replace stopped_words -> String with "xyzzy".into()
+crates/silico-app/src/app.rs:99:5: replace filter_keys -> Vec<toolbar::FilterKind> with vec![]
+crates/silico-app/src/app.rs:99:5: replace filter_keys -> Vec<toolbar::FilterKind> with vec![Default::default()]
+crates/silico-app/src/app.rs:108:58: replace | with & in filter_keys
+crates/silico-app/src/app.rs:108:58: replace | with ^ in filter_keys
+crates/silico-app/src/app.rs:108:68: replace == with != in filter_keys
+crates/silico-app/src/app.rs:118:5: replace save_offered -> bool with true

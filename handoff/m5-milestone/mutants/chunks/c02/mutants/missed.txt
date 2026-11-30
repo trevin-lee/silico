@@ -1,0 +1,14 @@
+crates/silico-core/src/document/suppression.rs:278:52: replace < with <= in ConsumerForest::on_way
+crates/silico-core/src/document/suppression.rs:306:5: replace any_tool_suppressed -> bool with true
+crates/silico-core/src/document/suppression.rs:309:39: replace && with || in any_tool_suppressed
+crates/silico-core/src/document/suppression.rs:313:55: replace == with != in has_tool
+crates/silico-core/src/document/suppression.rs:313:5: replace has_tool -> bool with true
+crates/silico-core/src/document/suppression.rs:342:32: replace < with <= in effective_inputs
+crates/silico-core/src/document/suppression.rs:541:32: replace < with <= in dependents
+crates/silico-core/src/document/suppression.rs:733:67: replace < with <= in unsuppressing
+crates/silico-core/src/document/suppression.rs:751:67: replace < with <= in unsuppressing
+crates/silico-core/src/document/suppression.rs:763:58: replace < with <= in unsuppressing
+crates/silico-core/src/document/undo.rs:205:9: replace Plan<K, X>::restored -> Option<K> with None
+crates/silico-core/src/drag.rs:549:32: replace && with || in DragSession::finish
+crates/silico-core/src/drag.rs:549:57: replace && with || in DragSession::finish
+crates/silico-core/src/drag/sketch.rs:438:40: replace || with && in reading

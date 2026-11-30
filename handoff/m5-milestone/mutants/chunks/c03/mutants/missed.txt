@@ -1,0 +1,10 @@
+crates/silico-core/src/extend.rs:440:37: replace < with <= in extend_line
+crates/silico-core/src/extend.rs:672:36: replace > with >= in extend_arc
+crates/silico-core/src/extend.rs:708:29: replace > with >= in extend_arc
+crates/silico-core/src/face_plane.rs:36:26: replace * with / in frame
+crates/silico-core/src/face_plane.rs:37:28: replace * with / in frame
+crates/silico-core/src/fake.rs:1732:9: delete match arm 0 in one_solid
+crates/silico-core/src/fake.rs:2687:56: replace & with ^ in Measured::placed
+crates/silico-core/src/fake.rs:2687:60: replace == with != in Measured::placed
+crates/silico-core/src/fake.rs:2755:32: replace match guard v.len() == 7 with true in parse_placement
+crates/silico-core/src/fake.rs:2763:42: replace match guard v.len() == 10 with true in parse_placement

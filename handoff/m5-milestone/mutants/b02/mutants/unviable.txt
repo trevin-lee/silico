@@ -1,0 +1,142 @@
+crates/silico-core/src/disk.rs:138:9: replace Digest::of -> Self with Default::default()
+crates/silico-core/src/disk.rs:264:9: replace DiskWatch::reading -> Self with Default::default()
+crates/silico-core/src/disk.rs:277:9: replace DiskWatch::clocked -> Self with Default::default()
+crates/silico-core/src/disk.rs:370:9: replace DiskWatch::saving -> Saving<'_> with Default::default()
+crates/silico-core/src/disk.rs:382:9: replace DiskWatch::finding -> Option<Disk> with Some(Default::default())
+crates/silico-core/src/disk.rs:390:13: replace && with || in DiskWatch::finding
+crates/silico-core/src/disk.rs:391:13: replace && with || in DiskWatch::finding
+crates/silico-core/src/disk.rs:470:13: replace && with || in compare_once
+crates/silico-core/src/disk.rs:474:9: replace && with || in compare_once
+crates/silico-core/src/disk.rs:475:9: replace && with || in compare_once
+crates/silico-core/src/disk.rs:513:5: replace read -> Found with Default::default()
+crates/silico-core/src/document/chain.rs:1036:5: replace rewired -> Vec<Rewired> with vec![Default::default()]
+crates/silico-core/src/document/chain.rs:175:5: replace remove -> Result<Removed, Error> with Ok(Default::default())
+crates/silico-core/src/document/chain.rs:191:5: replace remove_all -> Result<Removed, Refusals> with Ok(Default::default())
+crates/silico-core/src/document/chain.rs:239:9: replace Refusals::one -> Self with Default::default()
+crates/silico-core/src/document/chain.rs:254:5: replace removal_refusals -> Refusals with Default::default()
+crates/silico-core/src/document/chain.rs:326:5: replace move_feature -> Result<Moved, Error> with Ok(Default::default())
+crates/silico-core/src/document/chain.rs:364:9: replace && with || in move_feature
+crates/silico-core/src/document/chain.rs:373:9: replace && with || in move_feature
+crates/silico-core/src/document/chain.rs:425:15: replace && with || in move_feature
+crates/silico-core/src/document/chain.rs:514:17: delete match arm Some((boolean, "tool")) in join
+crates/silico-core/src/document/chain.rs:528:9: replace && with || in join
+crates/silico-core/src/document/chain.rs:693:5: replace lineage_broken -> Option<(FeatureId, FeatureId)> with Some((Default::default(), Default::default()))
+crates/silico-core/src/document/chain.rs:733:9: replace Lineage<'a>::of -> Self with Default::default()
+crates/silico-core/src/document/chain.rs:74:5: replace insert -> Result<Inserted, Error> with Ok(Default::default())
+crates/silico-core/src/document/chain.rs:768:17: replace && with || in Lineage<'a>::of
+crates/silico-core/src/document/chain.rs:79:9: replace && with || in insert
+crates/silico-core/src/document/chain.rs:828:5: replace children -> impl Iterator<Item =(&'a Feature, Child)>+'a with ::std::iter::once((Box::leak(Box::new(Default::default())), Default::default()))
+crates/silico-core/src/document/chain.rs:861:5: replace come_before -> Error with Default::default()
+crates/silico-core/src/document/chain.rs:876:5: replace no_feature -> Error with Default::default()
+crates/silico-core/src/document/chain.rs:897:5: replace makers_named -> Vec<&'a FeatureId> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/document/chain.rs:912:5: replace name_makers -> Vec<&'a FeatureId> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/document/chain.rs:932:9: replace Index<'a>::of -> Self with Default::default()
+crates/silico-core/src/document/chain.rs:952:9: replace Index<'a>::feature -> Option<&'a Feature> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/chain.rs:973:5: replace input_fields -> Vec<(&'static str, Option<&FeatureId>)> with vec![("", Some(Box::leak(Box::new(Default::default()))))]
+crates/silico-core/src/document/chain.rs:973:5: replace input_fields -> Vec<(&'static str, Option<&FeatureId>)> with vec![("xyzzy", Some(Box::leak(Box::new(Default::default()))))]
+crates/silico-core/src/document/decode.rs:1040:5: replace extent -> Result<Extent, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:1303:5: replace plane -> Result<Plane, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:1334:5: replace face_plane -> Result<FacePlane, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:1445:5: replace constraint -> Result<SketchConstraint, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:392:5: replace feature -> Result<Feature, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:483:5: replace fingerprint -> Result<Fingerprint, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:586:5: replace operation -> Result<Operation, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:693:5: replace copies -> Result<Copies, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:742:5: replace directions -> Result<Vec<LinearDirection>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/decode.rs:774:5: replace linear_distribution -> Result<LinearDistribution, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:787:5: replace polar_distribution -> Result<PolarDistribution, Error> with Ok(Default::default())
+crates/silico-core/src/document/decode.rs:799:5: replace distribution_form -> Result<(Fields, String), Error> with Ok((Default::default(), "xyzzy".into()))
+crates/silico-core/src/document/decode.rs:799:5: replace distribution_form -> Result<(Fields, String), Error> with Ok((Default::default(), String::new()))
+crates/silico-core/src/document/decode.rs:828:5: replace skip -> Result<Vec<Skipped>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/decode.rs:877:5: replace origin_or_name -> Result<OriginOrName<O>, Error> with Ok(OriginOrName::from(Default::default()))
+crates/silico-core/src/document/decode.rs:877:5: replace origin_or_name -> Result<OriginOrName<O>, Error> with Ok(OriginOrName::from_iter([Default::default()]))
+crates/silico-core/src/document/decode.rs:877:5: replace origin_or_name -> Result<OriginOrName<O>, Error> with Ok(OriginOrName::new())
+crates/silico-core/src/document/decode.rs:877:5: replace origin_or_name -> Result<OriginOrName<O>, Error> with Ok(OriginOrName::new(Default::default()))
+crates/silico-core/src/document/diff.rs:133:5: replace keys -> Vec<Key> with vec![Default::default()]
+crates/silico-core/src/document/diff.rs:148:5: replace ranks -> BTreeMap<&'a Key, usize> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), 0)])
+crates/silico-core/src/document/diff.rs:148:5: replace ranks -> BTreeMap<&'a Key, usize> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), 1)])
+crates/silico-core/src/document/diff.rs:162:5: replace placed_change -> Change with Default::default()
+crates/silico-core/src/document/diff.rs:244:5: replace union -> Option<Feature> with Some(Default::default())
+crates/silico-core/src/document/diff.rs:268:9: replace && with || in union
+crates/silico-core/src/document/diff.rs:277:5: replace unreadable -> Error with Default::default()
+crates/silico-core/src/document/diff.rs:381:5: replace value -> Option<&'n Node> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/diff.rs:386:5: replace plain -> Plain with Default::default()
+crates/silico-core/src/document/diff.rs:416:5: replace merged -> Vec<K> with vec![Default::default()]
+crates/silico-core/src/document/diff.rs:55:5: replace diff -> Result<Vec<Change>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/diff.rs:65:5: replace diff_until -> Result<Vec<Change>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/fingerprint.rs:139:9: replace Fingerprint::differences -> Vec<Difference> with vec![Default::default()]
+crates/silico-core/src/document/fingerprint.rs:98:9: replace Fingerprint::of -> Option<Self> with Some(Default::default())
+crates/silico-core/src/document/mod.rs:108:5: replace read_extent -> Result<Extent, Error> with Ok(Default::default())
+crates/silico-core/src/document/model.rs:1028:9: replace Operation::inputs -> Vec<(&'static str, &FeatureId)> with vec![("", Box::leak(Box::new(Default::default())))]
+crates/silico-core/src/document/model.rs:1028:9: replace Operation::inputs -> Vec<(&'static str, &FeatureId)> with vec![("xyzzy", Box::leak(Box::new(Default::default())))]
+crates/silico-core/src/document/model.rs:1059:9: replace Operation::uses -> impl Iterator<Item = FeatureId>+'_ with ::std::iter::once(Default::default())
+crates/silico-core/src/document/model.rs:1066:9: replace Operation::uses_but_originals -> impl Iterator<Item = FeatureId>+'_ with ::std::iter::once(Default::default())
+crates/silico-core/src/document/model.rs:1080:9: replace Operation::base -> Option<&FeatureId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/model.rs:1088:9: replace Operation::copies -> Option<&Copies> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/model.rs:1099:9: replace Operation::originals -> &[FeatureId] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/document/model.rs:1105:9: replace Operation::skip -> &[Skipped] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/document/model.rs:1117:9: replace Operation::stored_names -> impl Iterator<Item =(NameField, &ElementName)> with ::std::iter::once((Default::default(), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/document/model.rs:1153:9: replace Operation::edges -> &[ElementName] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/document/model.rs:1176:9: replace Operation::sketch -> Option<&FeatureId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/model.rs:1200:9: replace Operation::axis -> Option<&Axis> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/model.rs:1223:9: replace Operation::extent -> Option<Extent> with Some(Default::default())
+crates/silico-core/src/document/model.rs:504:9: replace NameField::kinds -> &'static[ElementKind] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/document/model.rs:873:9: replace Operation::in_written_order -> Operation with Default::default()
+crates/silico-core/src/document/model.rs:875:13: delete match arm Operation::LinearPattern{copies, skip, ..} | Operation::PolarPattern{copies, skip, ..} in Operation::in_written_order
+crates/silico-core/src/document/model.rs:895:9: replace Operation::made -> Made with Default::default()
+crates/silico-core/src/document/model.rs:952:9: replace Operation::primitive -> Option<Primitive> with Some(Default::default())
+crates/silico-core/src/document/reach.rs:115:5: replace net_reach -> BTreeSet<FeatureId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/document/reach.rs:128:5: replace net_reach_but -> BTreeSet<FeatureId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/document/reach.rs:184:5: replace changed -> BTreeSet<FeatureId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/document/reach.rs:226:5: replace with_users -> BTreeSet<FeatureId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/document/sketch.rs:1052:9: replace Form::hold -> Option<(&Reference, &Reference)> with Some((Box::leak(Box::new(Default::default())), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/document/sketch.rs:283:9: replace Plane::origin -> Option<OriginPlane> with Some(Default::default())
+crates/silico-core/src/document/sketch.rs:291:9: replace Plane::face -> Option<&FacePlane> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/sketch.rs:300:9: replace <impl From<OriginPlane> for Plane>::from -> Self with Default::default()
+crates/silico-core/src/document/sketch.rs:331:9: replace <impl From<OriginPlane> for silico_protocol::SketchPlane>::from -> Self with Default::default()
+crates/silico-core/src/document/sketch.rs:363:9: replace FacePlane::feature -> Option<FeatureId> with Some(Default::default())
+crates/silico-core/src/document/sketch.rs:407:9: replace AxisToken::of_word -> Option<Self> with Some(Default::default())
+crates/silico-core/src/document/sketch.rs:429:9: replace AxisToken::default_x -> Self with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:1024:5: replace too_few -> Error with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:154:21: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:186:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:187:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:188:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:189:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:190:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:191:13: replace && with || in remove
+crates/silico-core/src/document/sketch_edit.rs:242:5: replace unjoin -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit.rs:258:5: replace unjoin_with -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit.rs:375:5: replace merge -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit.rs:475:17: replace && with || in merge
+crates/silico-core/src/document/sketch_edit.rs:485:17: replace && with || in merge
+crates/silico-core/src/document/sketch_edit.rs:486:17: replace && with || in merge
+crates/silico-core/src/document/sketch_edit.rs:539:5: replace implied_ons -> BTreeSet<ElementId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/document/sketch_edit.rs:55:9: replace <impl Named for ElementId>::member -> Option<&ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/sketch_edit.rs:569:5: replace tangents_at_shared_ends -> Vec<ElementId> with vec![Default::default()]
+crates/silico-core/src/document/sketch_edit.rs:621:5: replace kept_side -> Direction with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:642:5: replace drawn -> Direction with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:64:9: replace <impl Named for Reference>::member -> Option<&ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/sketch_edit.rs:771:21: delete match arm (Some(a), Some(b)) in own_curve
+crates/silico-core/src/document/sketch_edit.rs:839:5: replace kinds_of -> BTreeMap<ElementId, ElementKind> with BTreeMap::from_iter([(Default::default(), Default::default())])
+crates/silico-core/src/document/sketch_edit.rs:848:5: replace curves -> Vec<(ElementKind, &ElementId, Vec<&ElementId>)> with vec![(Default::default(), Box::leak(Box::new(Default::default())), vec![Box::leak(Box::new(Default::default()))])]
+crates/silico-core/src/document/sketch_edit.rs:848:5: replace curves -> Vec<(ElementKind, &ElementId, Vec<&ElementId>)> with vec![(Default::default(), Box::leak(Box::new(Default::default())), vec![])]
+crates/silico-core/src/document/sketch_edit.rs:868:5: replace ordered -> Vec<ElementId> with vec![Default::default()]
+crates/silico-core/src/document/sketch_edit.rs:879:5: replace references_mut -> Vec<&mut Reference> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/document/sketch_edit.rs:89:5: replace remove -> Result<Edited, Refused> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit.rs:912:5: replace point_in_use -> Error with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:920:43: delete ! in point_in_use
+crates/silico-core/src/document/sketch_edit.rs:950:5: replace no_member -> Error with Default::default()
+crates/silico-core/src/document/sketch_edit.rs:985:5: replace new_ids -> Result<Vec<ElementId>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/sketch_edit/add.rs:31:9: replace Members::ids -> Vec<&ElementId> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/document/sketch_edit/add.rs:43:9: replace Members::all -> impl Iterator<Item =(ElementKind, &ElementId)> with ::std::iter::once((Default::default(), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/document/sketch_edit/add.rs:86:5: replace add -> Result<Edited, Refused> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/join.rs:61:5: replace join -> Result<Joined, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:350:5: replace next -> Result<ElementId, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:361:5: replace coordinate -> Result<Coordinate, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:418:9: replace Shape::of -> Result<Shape, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:498:9: replace Shape::end_problem -> Option<(&ElementId, EndProblem)> with Some((Box::leak(Box::new(Default::default())), Default::default()))
+crates/silico-core/src/document/sketch_edit/split.rs:54:5: replace split -> Result<Split, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:591:9: replace Pieces<'_>::holding -> &Reference with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/document/sketch_edit/split.rs:65:5: replace split_with -> Result<Split, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/split.rs:667:9: replace Pieces<'_>::carry -> Option<Form> with Some(Default::default())

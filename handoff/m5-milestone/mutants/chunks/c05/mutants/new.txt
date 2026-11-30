@@ -1,0 +1,4 @@
+crates/silico-core/src/recompute.rs:605:13: delete field entries from struct Model expression in Model::unnamed
+crates/silico-core/src/sketch.rs:152:9: replace SketchSolver::drag_end -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch_tools/arc.rs:232:40: replace > with >= in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:660:40: replace || with && in ThreePoint::end

@@ -1,0 +1,36 @@
+crates/silico-core/src/document/sketch_edit/trim.rs:1028:9: replace Geo::of_reference -> Option<Geo> with Some(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:1137:9: replace Layout::of -> Option<Layout> with Some(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:1181:9: replace Layout::cuts -> Vec<(&Cut, Side)> with vec![(Box::leak(Box::new(Default::default())), Default::default())]
+crates/silico-core/src/document/sketch_edit/trim.rs:1220:5: replace best_at -> Cut with Default::default()
+crates/silico-core/src/document/sketch_edit/trim.rs:1245:9: replace Placing<'_>::touching -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:1265:9: replace Placing<'_>::holding -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:1319:9: replace Original::of -> Result<Original, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:1350:9: replace Original::end_points -> Vec<ElementId> with vec![Default::default()]
+crates/silico-core/src/document/sketch_edit/trim.rs:1363:9: replace Original::cut -> Result<Vec<ElementId>, Error> with Ok(vec![Default::default()])
+crates/silico-core/src/document/sketch_edit/trim.rs:489:5: replace piece_at -> Reference with Default::default()
+crates/silico-core/src/document/sketch_edit/trim.rs:505:5: replace mapped -> Direction with Default::default()
+crates/silico-core/src/document/sketch_edit/trim.rs:527:5: replace carry -> Result<Option<Form>, Error> with Ok(Some(Default::default()))
+crates/silico-core/src/document/sketch_edit/trim.rs:66:5: replace trim -> Result<Trim, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:712:9: replace && with || in contact
+crates/silico-core/src/document/sketch_edit/trim.rs:765:9: replace Cut::rank -> Rank with Default::default()
+crates/silico-core/src/document/sketch_edit/trim.rs:77:5: replace trim_with -> Result<Trim, Error> with Ok(Default::default())
+crates/silico-core/src/document/sketch_edit/trim.rs:801:5: replace cuts -> Vec<Cut> with vec![Default::default()]
+crates/silico-core/src/document/sketch_edit/trim.rs:889:5: replace end_ids -> Vec<&'s ElementId> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/document/sketch_edit/trim.rs:997:9: replace Geo::of -> Option<Geo> with Some(Default::default())
+crates/silico-core/src/document/sketch_gate.rs:1147:5: replace tangent_on_at -> Option<TangentOnAt> with Some(Default::default())
+crates/silico-core/src/document/sketch_gate.rs:1192:5: replace tangency -> Option<&'a ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/document/sketch_gate.rs:503:17: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:678:33: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:679:33: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:755:21: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:756:21: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:757:21: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:774:21: replace && with || in check
+crates/silico-core/src/document/sketch_gate.rs:829:21: replace && with || in check
+crates/silico-core/src/document/suppression.rs:125:9: replace Links<'a>::of -> Self with Default::default()
+crates/silico-core/src/document/suppression.rs:134:21: replace && with || in Links<'a>::of
+crates/silico-core/src/document/suppression.rs:186:9: replace ConsumerForest::of -> Self with Default::default()
+crates/silico-core/src/document/suppression.rs:192:17: replace && with || in ConsumerForest::of
+crates/silico-core/src/document/suppression.rs:193:17: replace && with || in ConsumerForest::of
+crates/silico-core/src/document/suppression.rs:233:9: replace ConsumerForest::settled -> Self with Default::default()
+crates/silico-core/src/document/suppression.rs:88:5: replace consumed -> BTreeSet<&'a FeatureId> with BTreeSet::from_iter([Box::leak(Box::new(Default::default()))])

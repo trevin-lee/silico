@@ -1,0 +1,15 @@
+crates/silico-core/src/fake.rs:3058:56: replace + with - in frame_box
+crates/silico-core/src/fake.rs:3840:22: replace += with *= in <impl SketchSolver for FakeSketches>::drag_begin
+crates/silico-core/src/fake.rs:3902:22: replace += with *= in <impl SketchSolver for FakeSketches>::drag_end
+crates/silico-core/src/fake.rs:3902:22: replace += with -= in <impl SketchSolver for FakeSketches>::drag_end
+crates/silico-core/src/file.rs:2017:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in put_in_place
+crates/silico-core/src/kernel.rs:135:9: replace Clients::warm -> usize with 0
+crates/silico-core/src/meshes.rs:272:31: replace > with >= in Inner<K>::keep_made
+crates/silico-core/src/pool.rs:579:35: replace || with && in KernelPool::warm
+crates/silico-core/src/profile.rs:1852:26: replace * with / in area_centre
+crates/silico-core/src/profile.rs:1861:11: replace > with >= in area_centre
+crates/silico-core/src/recompute.rs:115:42: replace | with ^ in Key::parse
+crates/silico-core/src/recompute.rs:1684:49: replace || with && in Counted::firm_up
+crates/silico-core/src/recompute.rs:1776:9: replace <impl Drop for EndsCount>::drop with ()
+crates/silico-core/src/recompute.rs:2056:22: replace > with >= in <impl Drop for Warming<'_>>::drop
+crates/silico-core/src/recompute.rs:605:13: delete field entries from struct Model expression in Model::unnamed

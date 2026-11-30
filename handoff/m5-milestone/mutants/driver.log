@@ -1,0 +1,19 @@
+2026-11-27T20:21:55Z run 45963654014 done: caught 813 missed 11 timeout 0 unviable 142; cancelled
+2026-11-27T20:21:56Z batch 2: 975 listed, 9 untested
+2026-11-27T20:22:18Z c00: 9 mutants, run 46063127937
+2026-11-28T02:22:48Z run 46063127937 done: caught 17 missed 1 timeout 0 unviable 0; cancelled
+2026-11-28T02:23:11Z c01: 580 mutants, run 46097778419
+2026-11-28T11:23:52Z run 46097778419 done: caught 532 missed 13 timeout 0 unviable 36; failure
+2026-11-28T11:24:15Z c02: 580 mutants, run 46139694688
+2026-11-28T17:24:41Z run 46139694688 done: caught 442 missed 14 timeout 0 unviable 126; failure
+2026-11-28T17:25:03Z c03: 580 mutants, run 46170330821
+2026-11-29T02:15:44Z run 46170330821 done: caught 514 missed 10 timeout 0 unviable 61; failure
+2026-11-29T02:16:06Z c04: 580 mutants, run 46214962880
+2026-11-29T09:06:37Z run 46214962880 done: caught 468 missed 15 timeout 0 unviable 105; failure
+2026-11-29T09:06:59Z c05: 580 mutants, run 46245768318
+2026-11-29T14:57:26Z run 46245768318 done: caught 444 missed 9 timeout 0 unviable 132; failure
+2026-11-29T14:57:48Z c06: 580 mutants, run 46275661644
+2026-11-29T20:48:13Z run 46275661644 done: caught 511 missed 7 timeout 0 unviable 62; failure
+2026-11-29T20:48:35Z c07: 580 mutants, run 46308552602
+2026-11-30T02:18:58Z run 46308552602 done: caught 485 missed 9 timeout 0 unviable 86; failure
+2026-11-30T02:19:20Z c08: 580 mutants, run 46340109092

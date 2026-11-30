@@ -1,0 +1,580 @@
+crates/silico-render/src/render.rs:2153:74: replace * with / in View::offset_of
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with None
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((0.0, 0.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((0.0, 1.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((0.0, -1.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((1.0, 0.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((1.0, 1.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((1.0, -1.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((-1.0, 0.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((-1.0, 1.0))
+crates/silico-render/src/render.rs:2160:9: replace View::cut_segment -> Option<(f64, f64)> with Some((-1.0, -1.0))
+crates/silico-render/src/render.rs:2179:9: replace View::anchor -> [f64; 3] with [0.0; 3]
+crates/silico-render/src/render.rs:2179:9: replace View::anchor -> [f64; 3] with [1.0; 3]
+crates/silico-render/src/render.rs:2179:9: replace View::anchor -> [f64; 3] with [-1.0; 3]
+crates/silico-render/src/render.rs:2180:62: replace / with % in View::anchor
+crates/silico-render/src/render.rs:2180:62: replace / with * in View::anchor
+crates/silico-render/src/render.rs:2180:68: replace - with + in View::anchor
+crates/silico-render/src/render.rs:2180:68: replace - with / in View::anchor
+crates/silico-render/src/render.rs:2180:77: replace / with % in View::anchor
+crates/silico-render/src/render.rs:2180:77: replace / with * in View::anchor
+crates/silico-render/src/render.rs:2183:75: replace - with + in View::anchor
+crates/silico-render/src/render.rs:2183:75: replace - with / in View::anchor
+crates/silico-render/src/render.rs:2186:21: replace * with + in View::anchor
+crates/silico-render/src/render.rs:2186:21: replace * with / in View::anchor
+crates/silico-render/src/render.rs:2190:28: replace * with + in View::anchor
+crates/silico-render/src/render.rs:2190:28: replace * with / in View::anchor
+crates/silico-render/src/render.rs:2190:43: replace * with + in View::anchor
+crates/silico-render/src/render.rs:2190:43: replace * with / in View::anchor
+crates/silico-render/src/render.rs:2191:13: replace <= with > in View::anchor
+crates/silico-render/src/render.rs:2191:23: replace / with % in View::anchor
+crates/silico-render/src/render.rs:2191:23: replace / with * in View::anchor
+crates/silico-render/src/render.rs:2191:48: replace * with + in View::anchor
+crates/silico-render/src/render.rs:2191:48: replace * with / in View::anchor
+crates/silico-render/src/render.rs:2202:52: replace + with - in View::anchor
+crates/silico-render/src/render.rs:2202:52: replace + with * in View::anchor
+crates/silico-render/src/render.rs:2202:73: replace * with + in View::anchor
+crates/silico-render/src/render.rs:2202:73: replace * with / in View::anchor
+crates/silico-render/src/render.rs:2218:9: replace View::cut_strip -> Vec<Vec<glam::Vec3>> with vec![]
+crates/silico-render/src/render.rs:2218:9: replace View::cut_strip -> Vec<Vec<glam::Vec3>> with vec![vec![]]
+crates/silico-render/src/render.rs:2218:9: replace View::cut_strip -> Vec<Vec<glam::Vec3>> with vec![vec![Default::default()]]
+crates/silico-render/src/render.rs:2228:61: delete - in View::cut_strip
+crates/silico-render/src/render.rs:2234:32: replace > with == in View::cut_strip
+crates/silico-render/src/render.rs:2234:32: replace > with < in View::cut_strip
+crates/silico-render/src/render.rs:2234:32: replace > with >= in View::cut_strip
+crates/silico-render/src/render.rs:2240:60: replace + with - in View::cut_strip
+crates/silico-render/src/render.rs:2240:60: replace + with * in View::cut_strip
+crates/silico-render/src/render.rs:2240:68: replace - with + in View::cut_strip
+crates/silico-render/src/render.rs:2240:68: replace - with / in View::cut_strip
+crates/silico-render/src/render.rs:2240:76: replace * with + in View::cut_strip
+crates/silico-render/src/render.rs:2240:76: replace * with / in View::cut_strip
+crates/silico-render/src/render.rs:2241:22: replace > with == in View::cut_strip
+crates/silico-render/src/render.rs:2241:22: replace > with < in View::cut_strip
+crates/silico-render/src/render.rs:2241:22: replace > with >= in View::cut_strip
+crates/silico-render/src/render.rs:2241:28: replace || with && in View::cut_strip
+crates/silico-render/src/render.rs:2242:32: replace > with == in View::cut_strip
+crates/silico-render/src/render.rs:2242:32: replace > with < in View::cut_strip
+crates/silico-render/src/render.rs:2242:32: replace > with >= in View::cut_strip
+crates/silico-render/src/render.rs:2249:22: replace < with == in View::cut_strip
+crates/silico-render/src/render.rs:2249:22: replace < with > in View::cut_strip
+crates/silico-render/src/render.rs:2249:22: replace < with <= in View::cut_strip
+crates/silico-render/src/render.rs:2253:24: replace > with == in View::cut_strip
+crates/silico-render/src/render.rs:2253:24: replace > with < in View::cut_strip
+crates/silico-render/src/render.rs:2253:24: replace > with >= in View::cut_strip
+crates/silico-render/src/render.rs:2266:9: replace View::disc_at -> glam::Vec3 with Default::default()
+crates/silico-render/src/render.rs:2278:9: replace View::strip_from_camera -> glam::Vec3 with Default::default()
+crates/silico-render/src/render.rs:2291:9: replace View::about_camera -> [f64; 3] with [0.0; 3]
+crates/silico-render/src/render.rs:2291:9: replace View::about_camera -> [f64; 3] with [1.0; 3]
+crates/silico-render/src/render.rs:2291:9: replace View::about_camera -> [f64; 3] with [-1.0; 3]
+crates/silico-render/src/render.rs:2295:37: replace - with + in View::about_camera
+crates/silico-render/src/render.rs:2295:37: replace - with / in View::about_camera
+crates/silico-render/src/render.rs:2307:5: replace view_projection -> ViewProjection with Default::default()
+crates/silico-render/src/render.rs:2315:52: replace / with % in view_projection
+crates/silico-render/src/render.rs:2315:52: replace / with * in view_projection
+crates/silico-render/src/render.rs:2316:40: replace / with % in view_projection
+crates/silico-render/src/render.rs:2316:40: replace / with * in view_projection
+crates/silico-render/src/render.rs:2331:5: replace unproject -> Option<[f64; 3]> with None
+crates/silico-render/src/render.rs:2331:5: replace unproject -> Option<[f64; 3]> with Some([0.0; 3])
+crates/silico-render/src/render.rs:2331:5: replace unproject -> Option<[f64; 3]> with Some([1.0; 3])
+crates/silico-render/src/render.rs:2331:5: replace unproject -> Option<[f64; 3]> with Some([-1.0; 3])
+crates/silico-render/src/render.rs:2333:18: replace / with % in unproject
+crates/silico-render/src/render.rs:2333:18: replace / with * in unproject
+crates/silico-render/src/render.rs:2333:26: replace * with + in unproject
+crates/silico-render/src/render.rs:2333:26: replace * with / in unproject
+crates/silico-render/src/render.rs:2333:32: replace - with + in unproject
+crates/silico-render/src/render.rs:2333:32: replace - with / in unproject
+crates/silico-render/src/render.rs:2334:13: replace - with + in unproject
+crates/silico-render/src/render.rs:2334:13: replace - with / in unproject
+crates/silico-render/src/render.rs:2334:24: replace / with % in unproject
+crates/silico-render/src/render.rs:2334:24: replace / with * in unproject
+crates/silico-render/src/render.rs:2334:33: replace * with + in unproject
+crates/silico-render/src/render.rs:2334:33: replace * with / in unproject
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with None
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([0.0; 3], [0.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([0.0; 3], [1.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([0.0; 3], [-1.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([1.0; 3], [0.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([1.0; 3], [1.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([1.0; 3], [-1.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([-1.0; 3], [0.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([-1.0; 3], [1.0; 3]))
+crates/silico-render/src/render.rs:2357:5: replace ray -> Option<([f64; 3], [f64; 3])> with Some(([-1.0; 3], [-1.0; 3]))
+crates/silico-render/src/render.rs:2358:14: replace == with != in ray
+crates/silico-render/src/render.rs:2358:19: replace || with && in ray
+crates/silico-render/src/render.rs:2358:29: replace == with != in ray
+crates/silico-render/src/render.rs:2358:34: replace || with && in ray
+crates/silico-render/src/render.rs:2358:37: delete ! in ray
+crates/silico-render/src/render.rs:2363:48: replace * with + in ray
+crates/silico-render/src/render.rs:2363:48: replace * with / in ray
+crates/silico-render/src/render.rs:2363:52: replace + with - in ray
+crates/silico-render/src/render.rs:2363:52: replace + with * in ray
+crates/silico-render/src/render.rs:2363:66: replace * with + in ray
+crates/silico-render/src/render.rs:2363:66: replace * with / in ray
+crates/silico-render/src/render.rs:2363:70: replace + with - in ray
+crates/silico-render/src/render.rs:2363:70: replace + with * in ray
+crates/silico-render/src/render.rs:2363:86: replace * with + in ray
+crates/silico-render/src/render.rs:2363:86: replace * with / in ray
+crates/silico-render/src/render.rs:2375:55: replace / with % in ray
+crates/silico-render/src/render.rs:2375:55: replace / with * in ray
+crates/silico-render/src/render.rs:2382:77: replace + with - in ray
+crates/silico-render/src/render.rs:2382:77: replace + with * in ray
+crates/silico-render/src/render.rs:2387:54: delete - in ray
+crates/silico-render/src/render.rs:2406:5: replace project -> Option<[f64; 2]> with None
+crates/silico-render/src/render.rs:2406:5: replace project -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-render/src/render.rs:2406:5: replace project -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-render/src/render.rs:2406:5: replace project -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-render/src/render.rs:2446:9: replace Projector::pixel -> Option<[f64; 2]> with None
+crates/silico-render/src/render.rs:2446:9: replace Projector::pixel -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-render/src/render.rs:2446:9: replace Projector::pixel -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-render/src/render.rs:2446:9: replace Projector::pixel -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-render/src/render.rs:2446:12: delete ! in Projector::pixel
+crates/silico-render/src/render.rs:2452:21: delete - in Projector::pixel
+crates/silico-render/src/render.rs:2453:29: replace && with || in Projector::pixel
+crates/silico-render/src/render.rs:2453:48: replace || with && in Projector::pixel
+crates/silico-render/src/render.rs:2453:57: replace < with == in Projector::pixel
+crates/silico-render/src/render.rs:2453:57: replace < with > in Projector::pixel
+crates/silico-render/src/render.rs:2453:57: replace < with <= in Projector::pixel
+crates/silico-render/src/render.rs:2462:9: replace Projector::view_of -> glam::DVec4 with Default::default()
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with None
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((0.0, 0.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((0.0, 1.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((0.0, -1.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((1.0, 0.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((1.0, 1.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((1.0, -1.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((-1.0, 0.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((-1.0, 1.0))
+crates/silico-render/src/render.rs:2478:9: replace Projector::near_cut -> Option<(f64, f64)> with Some((-1.0, -1.0))
+crates/silico-render/src/render.rs:2478:25: delete - in Projector::near_cut
+crates/silico-render/src/render.rs:2478:32: delete - in Projector::near_cut
+crates/silico-render/src/render.rs:2479:12: delete ! in Projector::near_cut
+crates/silico-render/src/render.rs:2479:29: replace && with || in Projector::near_cut
+crates/silico-render/src/render.rs:2482:19: replace - with + in Projector::near_cut
+crates/silico-render/src/render.rs:2482:19: replace - with / in Projector::near_cut
+crates/silico-render/src/render.rs:2482:42: replace - with + in Projector::near_cut
+crates/silico-render/src/render.rs:2482:42: replace - with / in Projector::near_cut
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with None
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([0.0; 2], 0.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([0.0; 2], 1.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([0.0; 2], -1.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([1.0; 2], 0.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([1.0; 2], 1.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([1.0; 2], -1.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([-1.0; 2], 0.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([-1.0; 2], 1.0))
+crates/silico-render/src/render.rs:2489:9: replace Projector::landing -> Option<([f64; 2], f64)> with Some(([-1.0; 2], -1.0))
+crates/silico-render/src/render.rs:2489:32: replace * with + in Projector::landing
+crates/silico-render/src/render.rs:2489:32: replace * with / in Projector::landing
+crates/silico-render/src/render.rs:2491:21: replace / with % in Projector::landing
+crates/silico-render/src/render.rs:2491:21: replace / with * in Projector::landing
+crates/silico-render/src/render.rs:2491:30: replace + with - in Projector::landing
+crates/silico-render/src/render.rs:2491:30: replace + with * in Projector::landing
+crates/silico-render/src/render.rs:2491:37: replace / with % in Projector::landing
+crates/silico-render/src/render.rs:2491:37: replace / with * in Projector::landing
+crates/silico-render/src/render.rs:2491:43: replace * with + in Projector::landing
+crates/silico-render/src/render.rs:2491:43: replace * with / in Projector::landing
+crates/silico-render/src/render.rs:2492:18: replace - with + in Projector::landing
+crates/silico-render/src/render.rs:2492:18: replace - with / in Projector::landing
+crates/silico-render/src/render.rs:2492:27: replace / with % in Projector::landing
+crates/silico-render/src/render.rs:2492:27: replace / with * in Projector::landing
+crates/silico-render/src/render.rs:2492:37: replace / with % in Projector::landing
+crates/silico-render/src/render.rs:2492:37: replace / with * in Projector::landing
+crates/silico-render/src/render.rs:2492:43: replace * with + in Projector::landing
+crates/silico-render/src/render.rs:2492:43: replace * with / in Projector::landing
+crates/silico-render/src/render.rs:2494:46: replace && with || in Projector::landing
+crates/silico-render/src/render.rs:2574:9: replace Pickable::mesh -> &Arc<Mesh> with Box::leak(Box::new(Arc::new(Default::default())))
+crates/silico-render/src/render.rs:2621:9: replace TreeNode::unfilled -> TreeNode with Default::default()
+crates/silico-render/src/render.rs:2638:5: replace joined -> Bounds with Default::default()
+crates/silico-render/src/render.rs:2646:5: replace union -> Option<Bounds> with None
+crates/silico-render/src/render.rs:2646:5: replace union -> Option<Bounds> with Some(Default::default())
+crates/silico-render/src/render.rs:2656:5: replace can_meet -> bool with true
+crates/silico-render/src/render.rs:2656:5: replace can_meet -> bool with false
+crates/silico-render/src/render.rs:2656:7: replace != with == in can_meet
+crates/silico-render/src/render.rs:2656:12: replace && with || in can_meet
+crates/silico-render/src/render.rs:2656:17: replace != with == in can_meet
+crates/silico-render/src/render.rs:2666:9: replace Tree::of -> Tree with Default::default()
+crates/silico-render/src/render.rs:2688:33: replace += with -= in Tree::of
+crates/silico-render/src/render.rs:2688:33: replace += with *= in Tree::of
+crates/silico-render/src/render.rs:2690:36: replace == with != in Tree::of
+crates/silico-render/src/render.rs:2714:39: replace <= with > in Tree::of
+crates/silico-render/src/render.rs:2726:36: replace - with + in Tree::of
+crates/silico-render/src/render.rs:2726:36: replace - with / in Tree::of
+crates/silico-render/src/render.rs:2726:45: replace > with == in Tree::of
+crates/silico-render/src/render.rs:2726:45: replace > with < in Tree::of
+crates/silico-render/src/render.rs:2726:45: replace > with >= in Tree::of
+crates/silico-render/src/render.rs:2726:58: replace - with + in Tree::of
+crates/silico-render/src/render.rs:2726:58: replace - with / in Tree::of
+crates/silico-render/src/render.rs:2733:39: replace / with % in Tree::of
+crates/silico-render/src/render.rs:2733:39: replace / with * in Tree::of
+crates/silico-render/src/render.rs:2742:34: replace + with - in Tree::of
+crates/silico-render/src/render.rs:2742:34: replace + with * in Tree::of
+crates/silico-render/src/render.rs:2742:45: replace + with - in Tree::of
+crates/silico-render/src/render.rs:2742:45: replace + with * in Tree::of
+crates/silico-render/src/render.rs:2743:48: replace + with - in Tree::of
+crates/silico-render/src/render.rs:2743:48: replace + with * in Tree::of
+crates/silico-render/src/render.rs:2766:9: replace Tree::walk -> bool with true
+crates/silico-render/src/render.rs:2766:9: replace Tree::walk -> bool with false
+crates/silico-render/src/render.rs:2769:54: replace && with || in Tree::walk
+crates/silico-render/src/render.rs:2772:12: delete ! in Tree::walk
+crates/silico-render/src/render.rs:2779:16: delete ! in Tree::walk
+crates/silico-render/src/render.rs:2809:64: replace + with - in Tree::walk
+crates/silico-render/src/render.rs:2809:64: replace + with * in Tree::walk
+crates/silico-render/src/render.rs:2809:84: replace * with + in Tree::walk
+crates/silico-render/src/render.rs:2809:84: replace * with / in Tree::walk
+crates/silico-render/src/render.rs:2811:44: replace && with || in Tree::walk
+crates/silico-render/src/render.rs:2882:5: replace hits -> Vec<Hit> with vec![]
+crates/silico-render/src/render.rs:2882:5: replace hits -> Vec<Hit> with vec![Default::default()]
+crates/silico-render/src/render.rs:2897:5: replace hits_among -> Vec<Hit> with vec![]
+crates/silico-render/src/render.rs:2897:5: replace hits_among -> Vec<Hit> with vec![Default::default()]
+crates/silico-render/src/render.rs:2922:20: replace > with == in hits_among
+crates/silico-render/src/render.rs:2922:20: replace > with < in hits_among
+crates/silico-render/src/render.rs:2922:20: replace > with >= in hits_among
+crates/silico-render/src/render.rs:2931:46: replace < with == in hits_among
+crates/silico-render/src/render.rs:2931:46: replace < with > in hits_among
+crates/silico-render/src/render.rs:2931:46: replace < with <= in hits_among
+crates/silico-render/src/render.rs:2954:5: replace face_hit -> Option<Hit> with None
+crates/silico-render/src/render.rs:2954:5: replace face_hit -> Option<Hit> with Some(Default::default())
+crates/silico-render/src/render.rs:2980:5: replace cast_through -> Option<(Caster, Line)> with None
+crates/silico-render/src/render.rs:2980:5: replace cast_through -> Option<(Caster, Line)> with Some((Default::default(), Default::default()))
+crates/silico-render/src/render.rs:2981:8: delete ! in cast_through
+crates/silico-render/src/render.rs:2981:26: replace && with || in cast_through
+crates/silico-render/src/render.rs:2981:33: replace > with == in cast_through
+crates/silico-render/src/render.rs:2981:33: replace > with < in cast_through
+crates/silico-render/src/render.rs:2981:33: replace > with >= in cast_through
+crates/silico-render/src/render.rs:2981:39: replace && with || in cast_through
+crates/silico-render/src/render.rs:2981:46: replace <= with > in cast_through
+crates/silico-render/src/render.rs:2987:40: replace && with || in cast_through
+crates/silico-render/src/render.rs:2987:46: replace >= with < in cast_through
+crates/silico-render/src/render.rs:2987:53: replace && with || in cast_through
+crates/silico-render/src/render.rs:2987:59: replace < with == in cast_through
+crates/silico-render/src/render.rs:2987:59: replace < with > in cast_through
+crates/silico-render/src/render.rs:2987:59: replace < with <= in cast_through
+crates/silico-render/src/render.rs:2988:8: delete ! in cast_through
+crates/silico-render/src/render.rs:2996:16: delete ! in cast_through
+crates/silico-render/src/render.rs:3009:5: replace rank -> u8 with 0
+crates/silico-render/src/render.rs:3009:5: replace rank -> u8 with 1
+crates/silico-render/src/render.rs:3020:29: replace / with %
+crates/silico-render/src/render.rs:3020:29: replace / with *
+crates/silico-render/src/render.rs:3033:9: replace Line::meets_box -> bool with true
+crates/silico-render/src/render.rs:3033:9: replace Line::meets_box -> bool with false
+crates/silico-render/src/render.rs:3039:36: replace - with + in Line::meets_box
+crates/silico-render/src/render.rs:3039:36: replace - with / in Line::meets_box
+crates/silico-render/src/render.rs:3039:51: replace + with - in Line::meets_box
+crates/silico-render/src/render.rs:3039:51: replace + with * in Line::meets_box
+crates/silico-render/src/render.rs:3041:18: replace == with != in Line::meets_box
+crates/silico-render/src/render.rs:3042:20: delete ! in Line::meets_box
+crates/silico-render/src/render.rs:3042:25: replace <= with > in Line::meets_box
+crates/silico-render/src/render.rs:3042:30: replace && with || in Line::meets_box
+crates/silico-render/src/render.rs:3042:35: replace <= with > in Line::meets_box
+crates/silico-render/src/render.rs:3047:31: replace - with + in Line::meets_box
+crates/silico-render/src/render.rs:3047:31: replace - with / in Line::meets_box
+crates/silico-render/src/render.rs:3047:36: replace / with % in Line::meets_box
+crates/silico-render/src/render.rs:3047:36: replace / with * in Line::meets_box
+crates/silico-render/src/render.rs:3047:45: replace - with + in Line::meets_box
+crates/silico-render/src/render.rs:3047:45: replace - with / in Line::meets_box
+crates/silico-render/src/render.rs:3047:50: replace / with % in Line::meets_box
+crates/silico-render/src/render.rs:3047:50: replace / with * in Line::meets_box
+crates/silico-render/src/render.rs:3051:15: replace <= with > in Line::meets_box
+crates/silico-render/src/render.rs:3059:9: replace Line::meets -> Option<f64> with None
+crates/silico-render/src/render.rs:3059:9: replace Line::meets -> Option<f64> with Some(0.0)
+crates/silico-render/src/render.rs:3059:9: replace Line::meets -> Option<f64> with Some(1.0)
+crates/silico-render/src/render.rs:3059:9: replace Line::meets -> Option<f64> with Some(-1.0)
+crates/silico-render/src/render.rs:3062:16: replace == with != in Line::meets
+crates/silico-render/src/render.rs:3062:23: replace || with && in Line::meets
+crates/silico-render/src/render.rs:3062:26: delete ! in Line::meets
+crates/silico-render/src/render.rs:3066:27: replace / with % in Line::meets
+crates/silico-render/src/render.rs:3066:27: replace / with * in Line::meets
+crates/silico-render/src/render.rs:3067:12: delete ! in Line::meets
+crates/silico-render/src/render.rs:3067:14: delete - in Line::meets
+crates/silico-render/src/render.rs:3067:32: replace + with - in Line::meets
+crates/silico-render/src/render.rs:3067:32: replace + with * in Line::meets
+crates/silico-render/src/render.rs:3071:40: replace / with % in Line::meets
+crates/silico-render/src/render.rs:3071:40: replace / with * in Line::meets
+crates/silico-render/src/render.rs:3072:12: delete ! in Line::meets
+crates/silico-render/src/render.rs:3072:16: replace >= with < in Line::meets
+crates/silico-render/src/render.rs:3072:19: delete - in Line::meets
+crates/silico-render/src/render.rs:3072:31: replace && with || in Line::meets
+crates/silico-render/src/render.rs:3072:36: replace + with - in Line::meets
+crates/silico-render/src/render.rs:3072:36: replace + with * in Line::meets
+crates/silico-render/src/render.rs:3072:40: replace <= with > in Line::meets
+crates/silico-render/src/render.rs:3072:47: replace + with - in Line::meets
+crates/silico-render/src/render.rs:3072:47: replace + with * in Line::meets
+crates/silico-render/src/render.rs:3075:28: replace / with % in Line::meets
+crates/silico-render/src/render.rs:3075:28: replace / with * in Line::meets
+crates/silico-render/src/render.rs:3076:24: replace && with || in Line::meets
+crates/silico-render/src/render.rs:3076:39: replace || with && in Line::meets
+crates/silico-render/src/render.rs:3076:44: replace >= with < in Line::meets
+crates/silico-render/src/render.rs:3142:9: replace Caster::depth -> f64 with 0.0
+crates/silico-render/src/render.rs:3142:9: replace Caster::depth -> f64 with 1.0
+crates/silico-render/src/render.rs:3142:9: replace Caster::depth -> f64 with -1.0
+crates/silico-render/src/render.rs:3149:9: replace Caster::depth_on -> f64 with 0.0
+crates/silico-render/src/render.rs:3149:9: replace Caster::depth_on -> f64 with 1.0
+crates/silico-render/src/render.rs:3149:9: replace Caster::depth_on -> f64 with -1.0
+crates/silico-render/src/render.rs:3150:15: replace * with + in Caster::depth_on
+crates/silico-render/src/render.rs:3150:15: replace * with / in Caster::depth_on
+crates/silico-render/src/render.rs:3162:9: replace Caster::nearest_depth -> f64 with 0.0
+crates/silico-render/src/render.rs:3162:9: replace Caster::nearest_depth -> f64 with 1.0
+crates/silico-render/src/render.rs:3162:9: replace Caster::nearest_depth -> f64 with -1.0
+crates/silico-render/src/render.rs:3163:32: replace >= with < in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:28: replace - with + in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:28: replace - with / in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:38: replace * with + in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:38: replace * with / in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:53: replace * with + in Caster::nearest_depth
+crates/silico-render/src/render.rs:3176:53: replace * with / in Caster::nearest_depth
+crates/silico-render/src/render.rs:3182:9: replace Caster::vertex_reach_at -> f64 with 0.0
+crates/silico-render/src/render.rs:3182:9: replace Caster::vertex_reach_at -> f64 with 1.0
+crates/silico-render/src/render.rs:3182:9: replace Caster::vertex_reach_at -> f64 with -1.0
+crates/silico-render/src/render.rs:3189:9: replace Caster::edge_reach_at -> f64 with 0.0
+crates/silico-render/src/render.rs:3189:9: replace Caster::edge_reach_at -> f64 with 1.0
+crates/silico-render/src/render.rs:3189:9: replace Caster::edge_reach_at -> f64 with -1.0
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (true, 0.0)
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (true, 1.0)
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (true, -1.0)
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (false, 0.0)
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (false, 1.0)
+crates/silico-render/src/render.rs:3198:9: replace Caster::ahead_of -> (bool, f64) with (false, -1.0)
+crates/silico-render/src/render.rs:3201:30: replace - with + in Caster::ahead_of
+crates/silico-render/src/render.rs:3201:30: replace - with / in Caster::ahead_of
+crates/silico-render/src/render.rs:3210:9: replace Caster::drawn -> bool with true
+crates/silico-render/src/render.rs:3210:9: replace Caster::drawn -> bool with false
+crates/silico-render/src/render.rs:3210:27: replace && with || in Caster::drawn
+crates/silico-render/src/render.rs:3210:31: delete ! in Caster::drawn
+crates/silico-render/src/render.rs:3210:59: replace || with && in Caster::drawn
+crates/silico-render/src/render.rs:3210:68: replace >= with < in Caster::drawn
+crates/silico-render/src/render.rs:3218:9: replace Caster::grown -> Option<f64> with None
+crates/silico-render/src/render.rs:3218:9: replace Caster::grown -> Option<f64> with Some(0.0)
+crates/silico-render/src/render.rs:3218:9: replace Caster::grown -> Option<f64> with Some(1.0)
+crates/silico-render/src/render.rs:3218:9: replace Caster::grown -> Option<f64> with Some(-1.0)
+crates/silico-render/src/render.rs:3219:12: delete ! in Caster::grown
+crates/silico-render/src/render.rs:3220:32: replace * with + in Caster::grown
+crates/silico-render/src/render.rs:3220:32: replace * with / in Caster::grown
+crates/silico-render/src/render.rs:3220:49: replace + with - in Caster::grown
+crates/silico-render/src/render.rs:3220:49: replace + with * in Caster::grown
+crates/silico-render/src/render.rs:3226:19: replace >= with < in Caster::grown
+crates/silico-render/src/render.rs:3226:57: replace * with + in Caster::grown
+crates/silico-render/src/render.rs:3226:57: replace * with / in Caster::grown
+crates/silico-render/src/render.rs:3226:74: replace * with + in Caster::grown
+crates/silico-render/src/render.rs:3226:74: replace * with / in Caster::grown
+crates/silico-render/src/render.rs:3226:85: replace + with - in Caster::grown
+crates/silico-render/src/render.rs:3226:85: replace + with * in Caster::grown
+crates/silico-render/src/render.rs:3232:9: replace Caster::faces_met with ()
+crates/silico-render/src/render.rs:3240:26: replace < with == in Caster::faces_met
+crates/silico-render/src/render.rs:3240:26: replace < with > in Caster::faces_met
+crates/silico-render/src/render.rs:3240:26: replace < with <= in Caster::faces_met
+crates/silico-render/src/render.rs:3272:9: replace Caster::edges_near with ()
+crates/silico-render/src/render.rs:3272:38: replace * with + in Caster::edges_near
+crates/silico-render/src/render.rs:3272:38: replace * with / in Caster::edges_near
+crates/silico-render/src/render.rs:3277:12: delete ! in Caster::edges_near
+crates/silico-render/src/render.rs:3282:16: delete ! in Caster::edges_near
+crates/silico-render/src/render.rs:3290:21: replace && with || in Caster::edges_near
+crates/silico-render/src/render.rs:3293:62: replace < with == in Caster::edges_near
+crates/silico-render/src/render.rs:3293:62: replace < with > in Caster::edges_near
+crates/silico-render/src/render.rs:3293:62: replace < with <= in Caster::edges_near
+crates/silico-render/src/render.rs:3293:66: replace || with && in Caster::edges_near
+crates/silico-render/src/render.rs:3293:79: replace == with != in Caster::edges_near
+crates/silico-render/src/render.rs:3293:84: replace && with || in Caster::edges_near
+crates/silico-render/src/render.rs:3293:93: replace < with == in Caster::edges_near
+crates/silico-render/src/render.rs:3293:93: replace < with > in Caster::edges_near
+crates/silico-render/src/render.rs:3293:93: replace < with <= in Caster::edges_near
+crates/silico-render/src/render.rs:3301:17: replace && with || in Caster::edges_near
+crates/silico-render/src/render.rs:3301:29: replace < with == in Caster::edges_near
+crates/silico-render/src/render.rs:3301:29: replace < with > in Caster::edges_near
+crates/silico-render/src/render.rs:3301:29: replace < with <= in Caster::edges_near
+crates/silico-render/src/render.rs:3311:32: replace - with + in Caster::edges_near
+crates/silico-render/src/render.rs:3311:32: replace - with / in Caster::edges_near
+crates/silico-render/src/render.rs:3322:9: replace Caster::edge_point -> EdgePoint with Default::default()
+crates/silico-render/src/render.rs:3323:20: delete ! in Caster::edge_point
+crates/silico-render/src/render.rs:3323:48: replace || with && in Caster::edge_point
+crates/silico-render/src/render.rs:3323:51: delete - in Caster::edge_point
+crates/silico-render/src/render.rs:3323:59: replace - with + in Caster::edge_point
+crates/silico-render/src/render.rs:3323:59: replace - with / in Caster::edge_point
+crates/silico-render/src/render.rs:3323:78: replace >= with < in Caster::edge_point
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with None
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [0.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [0.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [0.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [-1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [-1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((0.0, [-1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [0.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [0.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [0.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [-1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [-1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((1.0, [-1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [0.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [0.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [0.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [-1.0; 3], 0.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [-1.0; 3], 1.0))
+crates/silico-render/src/render.rs:3349:9: replace Caster::nearest_on -> Option<(f64, [f64; 3], f64)> with Some((-1.0, [-1.0; 3], -1.0))
+crates/silico-render/src/render.rs:3350:30: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3350:30: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3350:36: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3350:36: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3350:42: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3350:42: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3368:24: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3368:24: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3368:39: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3368:39: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:27: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:27: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:34: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:34: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:41: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3369:41: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3370:27: replace == with != in Caster::nearest_on
+crates/silico-render/src/render.rs:3372:22: replace > with == in Caster::nearest_on
+crates/silico-render/src/render.rs:3372:22: replace > with < in Caster::nearest_on
+crates/silico-render/src/render.rs:3372:22: replace > with >= in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:43: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:43: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:52: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:52: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:59: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:59: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:73: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:73: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:82: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3374:82: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3375:26: replace / with % in Caster::nearest_on
+crates/silico-render/src/render.rs:3375:26: replace / with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:25: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:25: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:32: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:32: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:43: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:43: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:50: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3377:50: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:26: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:26: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:31: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:31: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:36: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:36: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:40: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3382:40: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3383:18: replace == with != in Caster::nearest_on
+crates/silico-render/src/render.rs:3383:40: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3383:40: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3383:45: replace / with % in Caster::nearest_on
+crates/silico-render/src/render.rs:3383:45: replace / with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:24: replace + with - in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:24: replace + with * in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:33: replace - with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:33: replace - with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:42: replace * with + in Caster::nearest_on
+crates/silico-render/src/render.rs:3387:42: replace * with / in Caster::nearest_on
+crates/silico-render/src/render.rs:3390:13: delete - in Caster::nearest_on
+crates/silico-render/src/render.rs:3396:31: replace && with || in Caster::nearest_on
+crates/silico-render/src/render.rs:3396:52: replace && with || in Caster::nearest_on
+crates/silico-render/src/render.rs:3410:9: replace Caster::vertices_near with ()
+crates/silico-render/src/render.rs:3410:40: replace * with + in Caster::vertices_near
+crates/silico-render/src/render.rs:3410:40: replace * with / in Caster::vertices_near
+crates/silico-render/src/render.rs:3415:12: delete ! in Caster::vertices_near
+crates/silico-render/src/render.rs:3424:25: replace < with == in Caster::vertices_near
+crates/silico-render/src/render.rs:3424:25: replace < with > in Caster::vertices_near
+crates/silico-render/src/render.rs:3424:25: replace < with <= in Caster::vertices_near
+crates/silico-render/src/render.rs:3424:34: replace && with || in Caster::vertices_near
+crates/silico-render/src/render.rs:3433:32: replace - with + in Caster::vertices_near
+crates/silico-render/src/render.rs:3433:32: replace - with / in Caster::vertices_near
+crates/silico-render/src/render.rs:3444:9: replace Caster::hidden -> bool with true
+crates/silico-render/src/render.rs:3444:9: replace Caster::hidden -> bool with false
+crates/silico-render/src/render.rs:3448:16: delete ! in Caster::hidden
+crates/silico-render/src/render.rs:3448:37: replace && with || in Caster::hidden
+crates/silico-render/src/render.rs:3448:47: replace > with == in Caster::hidden
+crates/silico-render/src/render.rs:3448:47: replace > with < in Caster::hidden
+crates/silico-render/src/render.rs:3448:47: replace > with >= in Caster::hidden
+crates/silico-render/src/render.rs:3453:45: replace / with % in Caster::hidden
+crates/silico-render/src/render.rs:3453:45: replace / with * in Caster::hidden
+crates/silico-render/src/render.rs:3469:60: replace < with == in Caster::hidden
+crates/silico-render/src/render.rs:3469:60: replace < with > in Caster::hidden
+crates/silico-render/src/render.rs:3469:60: replace < with <= in Caster::hidden
+crates/silico-render/src/render.rs:3470:37: replace < with == in Caster::hidden
+crates/silico-render/src/render.rs:3470:37: replace < with > in Caster::hidden
+crates/silico-render/src/render.rs:3470:37: replace < with <= in Caster::hidden
+crates/silico-render/src/render.rs:3503:5: replace project_segment -> Option<[Option<[f64; 2]>; 2]> with None
+crates/silico-render/src/render.rs:3503:5: replace project_segment -> Option<[Option<[f64; 2]>; 2]> with Some([None; 2])
+crates/silico-render/src/render.rs:3503:5: replace project_segment -> Option<[Option<[f64; 2]>; 2]> with Some([Some([0.0; 2]); 2])
+crates/silico-render/src/render.rs:3503:5: replace project_segment -> Option<[Option<[f64; 2]>; 2]> with Some([Some([1.0; 2]); 2])
+crates/silico-render/src/render.rs:3503:5: replace project_segment -> Option<[Option<[f64; 2]>; 2]> with Some([Some([-1.0; 2]); 2])
+crates/silico-render/src/render.rs:3536:9: replace SegmentProjection::segment -> Option<DrawnSegment> with None
+crates/silico-render/src/render.rs:3536:9: replace SegmentProjection::segment -> Option<DrawnSegment> with Some(Default::default())
+crates/silico-render/src/render.rs:3536:12: delete ! in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:45: replace + with - in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:45: replace + with * in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:51: replace - with + in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:51: replace - with / in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:57: replace * with + in SegmentProjection::segment
+crates/silico-render/src/render.rs:3548:57: replace * with / in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:37: delete ! in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:60: replace || with && in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:63: delete - in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:68: replace - with + in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:68: replace - with / in SegmentProjection::segment
+crates/silico-render/src/render.rs:3551:87: replace >= with < in SegmentProjection::segment
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with None
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((0.0, 0.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((0.0, 1.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((0.0, -1.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((1.0, 0.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((1.0, 1.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((1.0, -1.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((-1.0, 0.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((-1.0, 1.0))
+crates/silico-render/src/render.rs:3566:5: replace cut_by -> Option<(f64, f64)> with Some((-1.0, -1.0))
+crates/silico-render/src/render.rs:3566:36: replace >= with < in cut_by
+crates/silico-render/src/render.rs:3566:47: replace >= with < in cut_by
+crates/silico-render/src/render.rs:3569:47: replace / with % in cut_by
+crates/silico-render/src/render.rs:3569:47: replace / with * in cut_by
+crates/silico-render/src/render.rs:3569:53: replace - with + in cut_by
+crates/silico-render/src/render.rs:3569:53: replace - with / in cut_by
+crates/silico-render/src/render.rs:3570:40: replace / with % in cut_by
+crates/silico-render/src/render.rs:3570:40: replace / with * in cut_by
+crates/silico-render/src/render.rs:3570:46: replace - with + in cut_by
+crates/silico-render/src/render.rs:3570:46: replace - with / in cut_by
+crates/silico-render/src/render.rs:3572:12: replace <= with > in cut_by
+crates/silico-render/src/render.rs:3589:5: replace vertex_reach -> f64 with 0.0
+crates/silico-render/src/render.rs:3589:5: replace vertex_reach -> f64 with 1.0
+crates/silico-render/src/render.rs:3589:5: replace vertex_reach -> f64 with -1.0
+crates/silico-render/src/render.rs:3597:5: replace edge_reach -> f64 with 0.0
+crates/silico-render/src/render.rs:3597:5: replace edge_reach -> f64 with 1.0
+crates/silico-render/src/render.rs:3597:5: replace edge_reach -> f64 with -1.0
+crates/silico-render/src/render.rs:3604:5: replace edge_fraction -> f64 with 0.0
+crates/silico-render/src/render.rs:3604:5: replace edge_fraction -> f64 with 1.0
+crates/silico-render/src/render.rs:3604:5: replace edge_fraction -> f64 with -1.0
+crates/silico-render/src/render.rs:3604:24: replace / with % in edge_fraction
+crates/silico-render/src/render.rs:3604:24: replace / with * in edge_fraction
+crates/silico-render/src/render.rs:3627:5: replace drawn_edge_fraction -> f64 with 0.0
+crates/silico-render/src/render.rs:3627:5: replace drawn_edge_fraction -> f64 with 1.0
+crates/silico-render/src/render.rs:3627:5: replace drawn_edge_fraction -> f64 with -1.0
+crates/silico-render/src/render.rs:3634:5: replace drawn_stroke_fraction -> f64 with 0.0
+crates/silico-render/src/render.rs:3634:5: replace drawn_stroke_fraction -> f64 with 1.0
+crates/silico-render/src/render.rs:3634:5: replace drawn_stroke_fraction -> f64 with -1.0
+crates/silico-render/src/render.rs:3634:33: replace / with % in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3634:33: replace / with * in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3634:39: replace * with + in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3634:39: replace * with / in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3635:35: replace * with + in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3635:35: replace * with / in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3635:42: replace + with - in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3635:42: replace + with * in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3636:13: replace / with % in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3636:13: replace / with * in drawn_stroke_fraction
+crates/silico-render/src/render.rs:3648:5: replace reach -> f64 with 0.0
+crates/silico-render/src/render.rs:3648:5: replace reach -> f64 with 1.0
+crates/silico-render/src/render.rs:3648:5: replace reach -> f64 with -1.0
+crates/silico-render/src/render.rs:3649:19: replace * with + in reach
+crates/silico-render/src/render.rs:3649:19: replace * with / in reach

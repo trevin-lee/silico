@@ -1,0 +1,1222 @@
+crates/silico-core/src/cache/at.rs:96:9: replace Meta::of -> Self with Default::default()
+crates/silico-core/src/cache/at.rs:98:36: replace < with <= in Meta::of
+crates/silico-core/src/cache/at.rs:98:36: replace < with == in Meta::of
+crates/silico-core/src/cache/at.rs:98:36: replace < with > in Meta::of
+crates/silico-core/src/cache/mod.rs:637:9: replace Cache::clear -> Result<u64, PartlyCleared> with Ok(0)
+crates/silico-core/src/cache/mod.rs:637:9: replace Cache::clear -> Result<u64, PartlyCleared> with Ok(1)
+crates/silico-core/src/cache/mod.rs:648:9: replace Cache::clear_unless_out -> Result<Cleared, PartlyCleared> with Ok(Default::default())
+crates/silico-core/src/cache/mod.rs:678:34: replace == with != in Cache::clear_unless_out
+crates/silico-core/src/command/call.rs:168:9: replace Command::as_str -> &'static str with ""
+crates/silico-core/src/command/call.rs:168:9: replace Command::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/command/call.rs:231:9: replace Command::answered_when_waited -> bool with false
+crates/silico-core/src/command/call.rs:231:9: replace Command::answered_when_waited -> bool with true
+crates/silico-core/src/command/call.rs:421:9: replace Calling::refused -> Self with Default::default()
+crates/silico-core/src/command/call.rs:448:9: replace Answered::refused -> Answered with Default::default()
+crates/silico-core/src/command/call.rs:454:9: replace Answered::refused_in -> Answered with Default::default()
+crates/silico-core/src/command/call.rs:499:5: replace meshed -> Answered with Default::default()
+crates/silico-core/src/command/call.rs:510:5: replace diffed -> Answered with Default::default()
+crates/silico-core/src/command/call.rs:557:5: replace typed -> Calling with Default::default()
+crates/silico-core/src/command/call.rs:570:5: replace later -> Calling with Default::default()
+crates/silico-core/src/command/call.rs:579:5: replace session_named -> Option<SessionId> with None
+crates/silico-core/src/command/call.rs:579:5: replace session_named -> Option<SessionId> with Some(Default::default())
+crates/silico-core/src/command/call.rs:584:35: replace == with != in session_named
+crates/silico-core/src/command/call.rs:586:13: delete match arm Value::String(text) in session_named
+crates/silico-core/src/command/call.rs:611:9: replace Sessions<P>::call_command -> Calling with Default::default()
+crates/silico-core/src/command/call.rs:622:9: replace Sessions<P>::named -> Named with Default::default()
+crates/silico-core/src/command/call.rs:632:9: replace Sessions<P>::dispatch -> Calling with Default::default()
+crates/silico-core/src/command/edit.rs:1000:43: replace == with != in leaves_out_x
+crates/silico-core/src/command/edit.rs:1001:24: replace match guard given.value.value == Value::Null with false in leaves_out_x
+crates/silico-core/src/command/edit.rs:1001:24: replace match guard given.value.value == Value::Null with true in leaves_out_x
+crates/silico-core/src/command/edit.rs:1001:42: replace == with != in leaves_out_x
+crates/silico-core/src/command/edit.rs:1030:5: replace with_default_x -> Result<Inserted, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1040:9: delete match arm Some(Operation::Sketch(sketch)) in with_default_x
+crates/silico-core/src/command/edit.rs:1075:9: replace && with || in with_default_x
+crates/silico-core/src/command/edit.rs:1097:5: replace sketch_id -> Result<FeatureId, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1109:5: replace no_default -> Problems with Default::default()
+crates/silico-core/src/command/edit.rs:1145:5: replace bug -> Error with Default::default()
+crates/silico-core/src/command/edit.rs:1157:5: replace kept_record -> Feature with Default::default()
+crates/silico-core/src/command/edit.rs:1158:63: replace == with != in kept_record
+crates/silico-core/src/command/edit.rs:1178:5: replace remove_feature -> Result<(chain::Removed, Candidate), Problems> with Ok((Default::default(), Default::default()))
+crates/silico-core/src/command/edit.rs:1199:5: replace move_feature -> Result<(chain::Moved, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1199:5: replace move_feature -> Result<(chain::Moved, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1201:8: delete ! in move_feature
+crates/silico-core/src/command/edit.rs:1218:5: replace suppress_feature -> Result<(suppression::Suppression, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1218:5: replace suppress_feature -> Result<(suppression::Suppression, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1220:8: delete ! in suppress_feature
+crates/silico-core/src/command/edit.rs:1247:5: replace sketch_add -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1247:5: replace sketch_add -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1268:5: replace sketch_remove -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1268:5: replace sketch_remove -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1282:5: replace sketch_replaced -> Result<Option<Candidate>, Problems> with Ok(None)
+crates/silico-core/src/command/edit.rs:1282:5: replace sketch_replaced -> Result<Option<Candidate>, Problems> with Ok(Some(Default::default()))
+crates/silico-core/src/command/edit.rs:1283:14: replace == with != in sketch_replaced
+crates/silico-core/src/command/edit.rs:1317:5: replace sketch_split -> Result<(Cut, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1317:5: replace sketch_split -> Result<(Cut, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1342:5: replace sketch_trim -> Result<(Cut, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1342:5: replace sketch_trim -> Result<(Cut, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1367:5: replace sketch_unjoin -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1367:5: replace sketch_unjoin -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1382:5: replace sketch_merge -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1382:5: replace sketch_merge -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1404:5: replace sketch_extend -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1404:5: replace sketch_extend -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:142:5: replace set_field -> Result<(FieldValues, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:142:5: replace set_field -> Result<(FieldValues, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1444:5: replace sketch_join -> Result<(Join, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1444:5: replace sketch_join -> Result<(Join, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1459:5: replace one -> Problems with Default::default()
+crates/silico-core/src/command/edit.rs:1480:5: replace referencing -> Vec<FeatureId> with vec![Default::default()]
+crates/silico-core/src/command/edit.rs:1480:5: replace referencing -> Vec<FeatureId> with vec![]
+crates/silico-core/src/command/edit.rs:1491:5: replace referencing_any -> Vec<FeatureId> with vec![Default::default()]
+crates/silico-core/src/command/edit.rs:1491:5: replace referencing_any -> Vec<FeatureId> with vec![]
+crates/silico-core/src/command/edit.rs:1509:37: replace == with != in referencing_any
+crates/silico-core/src/command/edit.rs:1523:5: replace reaches -> bool with false
+crates/silico-core/src/command/edit.rs:1523:5: replace reaches -> bool with true
+crates/silico-core/src/command/edit.rs:1524:53: replace == with != in reaches
+crates/silico-core/src/command/edit.rs:1524:63: replace && with || in reaches
+crates/silico-core/src/command/edit.rs:1524:9: delete match arm Name::Sketch{feature, id, ..} in reaches
+crates/silico-core/src/command/edit.rs:1539:5: replace sketch_of -> Result<(usize, &'a Feature, &'a Sketch), Problems> with Ok((0, Box::leak(Box::new(Default::default())), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/command/edit.rs:1539:5: replace sketch_of -> Result<(usize, &'a Feature, &'a Sketch), Problems> with Ok((1, Box::leak(Box::new(Default::default())), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/command/edit.rs:1563:29: replace == with != in sketch_of
+crates/silico-core/src/command/edit.rs:1585:5: replace read_members -> Result<sketch_edit::Members, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1597:52: replace == with != in read_members
+crates/silico-core/src/command/edit.rs:1609:9: delete match arm Operation::Sketch(sketch) in read_members
+crates/silico-core/src/command/edit.rs:1628:5: replace of_sketch -> Problems with Default::default()
+crates/silico-core/src/command/edit.rs:1649:5: replace sketch_edited -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/edit.rs:1649:5: replace sketch_edited -> Result<(SketchChanges, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/edit.rs:1660:14: replace == with != in sketch_edited
+crates/silico-core/src/command/edit.rs:1713:5: replace as_text -> Result<Candidate, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1760:9: replace FeatureIds::bytes -> Result<[u8; 5], Error> with Ok([0; 5])
+crates/silico-core/src/command/edit.rs:1760:9: replace FeatureIds::bytes -> Result<[u8; 5], Error> with Ok([1; 5])
+crates/silico-core/src/command/edit.rs:1791:9: replace FeatureIds::next_free -> Result<FeatureId, Error> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1812:9: replace FeatureIds::next_member -> Result<ElementId, Error> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:1821:16: delete ! in FeatureIds::next_member
+crates/silico-core/src/command/edit.rs:193:5: replace landed -> String with "xyzzy".into()
+crates/silico-core/src/command/edit.rs:193:5: replace landed -> String with String::new()
+crates/silico-core/src/command/edit.rs:206:36: replace == with != in landed
+crates/silico-core/src/command/edit.rs:211:48: replace == with != in landed
+crates/silico-core/src/command/edit.rs:218:48: replace == with != in landed
+crates/silico-core/src/command/edit.rs:310:12: replace == with != in optional
+crates/silico-core/src/command/edit.rs:310:5: replace optional -> Option<&'static str> with None
+crates/silico-core/src/command/edit.rs:310:5: replace optional -> Option<&'static str> with Some("")
+crates/silico-core/src/command/edit.rs:310:5: replace optional -> Option<&'static str> with Some("xyzzy")
+crates/silico-core/src/command/edit.rs:331:5: replace is_angle -> bool with false
+crates/silico-core/src/command/edit.rs:331:5: replace is_angle -> bool with true
+crates/silico-core/src/command/edit.rs:332:18: replace == with != in is_angle
+crates/silico-core/src/command/edit.rs:332:9: replace && with || in is_angle
+crates/silico-core/src/command/edit.rs:333:9: replace && with || in is_angle
+crates/silico-core/src/command/edit.rs:334:13: delete match arm Value::Object(members) in is_angle
+crates/silico-core/src/command/edit.rs:336:32: replace == with != in is_angle
+crates/silico-core/src/command/edit.rs:336:42: replace && with || in is_angle
+crates/silico-core/src/command/edit.rs:336:68: replace == with != in is_angle
+crates/silico-core/src/command/edit.rs:366:5: replace resolve -> Result<Target, Error> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:407:13: delete match arm Value::Object(members) in resolve
+crates/silico-core/src/command/edit.rs:408:65: replace == with != in resolve
+crates/silico-core/src/command/edit.rs:410:33: replace == with != in resolve
+crates/silico-core/src/command/edit.rs:411:25: replace && with || in resolve
+crates/silico-core/src/command/edit.rs:411:34: replace + with * in resolve
+crates/silico-core/src/command/edit.rs:411:34: replace + with - in resolve
+crates/silico-core/src/command/edit.rs:411:38: replace == with != in resolve
+crates/silico-core/src/command/edit.rs:412:25: replace && with || in resolve
+crates/silico-core/src/command/edit.rs:413:25: replace && with || in resolve
+crates/silico-core/src/command/edit.rs:451:5: replace origin_plane_member -> Option<Error> with None
+crates/silico-core/src/command/edit.rs:451:5: replace origin_plane_member -> Option<Error> with Some(Default::default())
+crates/silico-core/src/command/edit.rs:59:9: replace Candidate::parts -> (&[u8], &Gated) with (Vec::leak(Vec::new()), Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/edit.rs:59:9: replace Candidate::parts -> (&[u8], &Gated) with (Vec::leak(vec![0]), Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/edit.rs:59:9: replace Candidate::parts -> (&[u8], &Gated) with (Vec::leak(vec![1]), Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/edit.rs:644:5: replace put with ()
+crates/silico-core/src/command/edit.rs:64:9: replace Candidate::gated -> &Gated with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/command/edit.rs:663:13: replace && with || in put
+crates/silico-core/src/command/edit.rs:663:30: replace == with != in put
+crates/silico-core/src/command/edit.rs:663:45: replace && with || in put
+crates/silico-core/src/command/edit.rs:664:17: replace || with && in put
+crates/silico-core/src/command/edit.rs:664:25: replace == with != in put
+crates/silico-core/src/command/edit.rs:664:39: replace && with || in put
+crates/silico-core/src/command/edit.rs:664:54: replace == with != in put
+crates/silico-core/src/command/edit.rs:665:13: replace || with && in put
+crates/silico-core/src/command/edit.rs:665:23: replace && with || in put
+crates/silico-core/src/command/edit.rs:665:30: replace == with != in put
+crates/silico-core/src/command/edit.rs:665:42: replace && with || in put
+crates/silico-core/src/command/edit.rs:677:9: delete match arm (Step::Member(i), Value::Object(members)) in put
+crates/silico-core/src/command/edit.rs:69:9: replace Candidate::into_parts -> (Arc<Vec<u8>>, Arc<Gated>, Prepared) with (Arc::new(vec![0]), Arc::new(Default::default()), Default::default())
+crates/silico-core/src/command/edit.rs:69:9: replace Candidate::into_parts -> (Arc<Vec<u8>>, Arc<Gated>, Prepared) with (Arc::new(vec![1]), Arc::new(Default::default()), Default::default())
+crates/silico-core/src/command/edit.rs:69:9: replace Candidate::into_parts -> (Arc<Vec<u8>>, Arc<Gated>, Prepared) with (Arc::new(vec![]), Arc::new(Default::default()), Default::default())
+crates/silico-core/src/command/edit.rs:806:5: replace add_feature -> Result<Inserted, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:80:5: replace candidate -> Result<Candidate, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:870:5: replace new_feature -> Result<Feature, Problems> with Ok(Default::default())
+crates/silico-core/src/command/edit.rs:964:28: replace == with != in new_feature
+crates/silico-core/src/command/edit.rs:986:5: replace leaves_out_x -> bool with false
+crates/silico-core/src/command/edit.rs:986:5: replace leaves_out_x -> bool with true
+crates/silico-core/src/command/edit.rs:991:25: replace == with != in leaves_out_x
+crates/silico-core/src/command/elements.rs:112:5: replace impossible_named -> Error with Default::default()
+crates/silico-core/src/command/elements.rs:154:5: replace built -> Result<&'m Built, Problems> with Ok(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/elements.rs:386:5: replace worded_of -> Error with Default::default()
+crates/silico-core/src/command/elements.rs:387:35: replace && with || in worded_of
+crates/silico-core/src/command/elements.rs:387:51: replace != with == in worded_of
+crates/silico-core/src/command/elements.rs:81:5: replace solid -> Result<&'m[Entry], Problems> with Ok(Vec::leak(Vec::new()))
+crates/silico-core/src/command/elements.rs:81:5: replace solid -> Result<&'m[Entry], Problems> with Ok(Vec::leak(vec![Default::default()]))
+crates/silico-core/src/command/export.rs:127:9: replace Sessions<P>::export -> Running<Exported> with Running::from(Default::default())
+crates/silico-core/src/command/export.rs:127:9: replace Sessions<P>::export -> Running<Exported> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/export.rs:127:9: replace Sessions<P>::export -> Running<Exported> with Running::new()
+crates/silico-core/src/command/export.rs:127:9: replace Sessions<P>::export -> Running<Exported> with Running::new(Default::default())
+crates/silico-core/src/command/export.rs:343:5: replace export -> Result<Exported, Problems> with Ok(Default::default())
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![0], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![0], vec![]))
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![1], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![1], vec![]))
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:379:5: replace meshed -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![], vec![]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![0], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![0], vec![]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![1], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![1], vec![]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![], vec![Default::default()]))
+crates/silico-core/src/command/export.rs:439:5: replace stepped -> Result<(Vec<u8>, Vec<ExportedObject>), Problems> with Ok((vec![], vec![]))
+crates/silico-core/src/command/export.rs:495:5: replace timed_out -> Error with Default::default()
+crates/silico-core/src/command/export.rs:496:9: delete match arm (ErrorCode::WorkerTimeout, Some(crate::worker::Advice::SimplifyOrWait)) in timed_out
+crates/silico-core/src/command/export.rs:54:9: replace ExportFormat::extensions -> &'static[&'static str] with Vec::leak(Vec::new())
+crates/silico-core/src/command/export.rs:54:9: replace ExportFormat::extensions -> &'static[&'static str] with Vec::leak(vec![""])
+crates/silico-core/src/command/export.rs:54:9: replace ExportFormat::extensions -> &'static[&'static str] with Vec::leak(vec!["xyzzy"])
+crates/silico-core/src/command/lookup.rs:129:9: replace Lookup<'m>::selection -> Self with Default::default()
+crates/silico-core/src/command/lookup.rs:130:13: delete field selection from struct Lookup expression in Lookup<'m>::selection
+crates/silico-core/src/command/lookup.rs:141:9: replace Lookup<'m>::selection_in -> Self with Default::default()
+crates/silico-core/src/command/lookup.rs:142:13: delete field selection from struct Lookup expression in Lookup<'m>::selection_in
+crates/silico-core/src/command/lookup.rs:150:9: replace Lookup<'m>::find -> Option<Hit<'m>> with None
+crates/silico-core/src/command/lookup.rs:150:9: replace Lookup<'m>::find -> Option<Hit<'m>> with Some(Default::default())
+crates/silico-core/src/command/lookup.rs:190:9: replace Lookup<'m>::find_element -> Option<(&'m FeatureId, ElementRef)> with None
+crates/silico-core/src/command/lookup.rs:190:9: replace Lookup<'m>::find_element -> Option<(&'m FeatureId, ElementRef)> with Some((Box::leak(Box::new(Default::default())), Default::default()))
+crates/silico-core/src/command/lookup.rs:199:9: replace Lookup<'m>::found -> Found<'m> with Default::default()
+crates/silico-core/src/command/lookup.rs:287:39: replace && with || in Lookup<'m>::found
+crates/silico-core/src/command/lookup.rs:291:16: delete ! in Lookup<'m>::found
+crates/silico-core/src/command/lookup.rs:330:9: replace Lookup<'m>::located_now -> Located<'m> with Default::default()
+crates/silico-core/src/command/lookup.rs:378:9: replace Lookup<'m>::failures -> BTreeMap<FeatureId, Problems> with BTreeMap::from_iter([(Default::default(), Default::default())])
+crates/silico-core/src/command/lookup.rs:378:9: replace Lookup<'m>::failures -> BTreeMap<FeatureId, Problems> with BTreeMap::new()
+crates/silico-core/src/command/lookup.rs:385:9: replace Lookup<'m>::take -> Problems with Default::default()
+crates/silico-core/src/command/lookup.rs:409:5: replace failed_at -> Error with Default::default()
+crates/silico-core/src/command/lookup.rs:436:5: replace unnamed -> Error with Default::default()
+crates/silico-core/src/command/measure.rs:604:5: replace carrier -> Option<Carrier> with None
+crates/silico-core/src/command/measure.rs:604:5: replace carrier -> Option<Carrier> with Some(Default::default())
+crates/silico-core/src/command/measure.rs:610:9: delete match arm Seen::Face(face) in carrier
+crates/silico-core/src/command/measure.rs:611:13: delete match arm Surface::Plane{normal, ..} in carrier
+crates/silico-core/src/command/meshes.rs:132:9: replace Sessions<P>::meshes -> Running<MeshesRead> with Running::from(Default::default())
+crates/silico-core/src/command/meshes.rs:132:9: replace Sessions<P>::meshes -> Running<MeshesRead> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/meshes.rs:132:9: replace Sessions<P>::meshes -> Running<MeshesRead> with Running::new()
+crates/silico-core/src/command/meshes.rs:132:9: replace Sessions<P>::meshes -> Running<MeshesRead> with Running::new(Default::default())
+crates/silico-core/src/command/meshes.rs:156:5: replace meshes -> Result<MeshesRead, Problems> with Ok(Default::default())
+crates/silico-core/src/command/meshes.rs:176:24: replace match guard refused.is_empty() with false in meshes
+crates/silico-core/src/command/meshes.rs:176:24: replace match guard refused.is_empty() with true in meshes
+crates/silico-core/src/command/meshes.rs:209:39: delete ! in meshes
+crates/silico-core/src/command/meshes.rs:249:40: delete ! in meshes
+crates/silico-core/src/command/meshes.rs:267:17: replace && with || in meshes
+crates/silico-core/src/command/meshes.rs:267:45: replace != with == in meshes
+crates/silico-core/src/command/meshes.rs:285:44: replace > with < in meshes
+crates/silico-core/src/command/meshes.rs:285:44: replace > with == in meshes
+crates/silico-core/src/command/meshes.rs:285:44: replace > with >= in meshes
+crates/silico-core/src/command/meshes.rs:286:17: delete match arm (true, Some(floor_level)) in meshes
+crates/silico-core/src/command/meshes.rs:286:56: replace * with + in meshes
+crates/silico-core/src/command/meshes.rs:286:56: replace * with / in meshes
+crates/silico-core/src/command/meshes.rs:287:34: replace * with + in meshes
+crates/silico-core/src/command/meshes.rs:287:34: replace * with / in meshes
+crates/silico-core/src/command/meshes.rs:291:34: replace == with != in meshes
+crates/silico-core/src/command/meshes.rs:329:5: replace chosen -> Vec<(Body<'m>, Option<u32>)> with vec![(Default::default(), None)]
+crates/silico-core/src/command/meshes.rs:329:5: replace chosen -> Vec<(Body<'m>, Option<u32>)> with vec![(Default::default(), Some(0))]
+crates/silico-core/src/command/meshes.rs:329:5: replace chosen -> Vec<(Body<'m>, Option<u32>)> with vec![(Default::default(), Some(1))]
+crates/silico-core/src/command/meshes.rs:329:5: replace chosen -> Vec<(Body<'m>, Option<u32>)> with vec![]
+crates/silico-core/src/command/meshes.rs:344:12: delete ! in chosen
+crates/silico-core/src/command/meshes.rs:425:5: replace named -> Result<Vec<MeshElement>, Problems> with Ok(vec![Default::default()])
+crates/silico-core/src/command/meshes.rs:425:5: replace named -> Result<Vec<MeshElement>, Problems> with Ok(vec![])
+crates/silico-core/src/command/meshes.rs:429:25: replace != with == in named
+crates/silico-core/src/command/meshes.rs:429:9: replace && with || in named
+crates/silico-core/src/command/meshes.rs:459:25: delete ! in named
+crates/silico-core/src/command/meshes.rs:477:5: replace consistent -> Result<(), Problems> with Ok(())
+crates/silico-core/src/command/meshes.rs:486:13: replace == with != in consistent
+crates/silico-core/src/command/meshes.rs:502:5: replace inconsistent -> Problems with Default::default()
+crates/silico-core/src/command/meshes.rs:515:5: replace session_closed -> Error with Default::default()
+crates/silico-core/src/command/meshes.rs:520:5: replace unnamed -> Problems with Default::default()
+crates/silico-core/src/command/mod.rs:527:5: replace outline -> String with "xyzzy".into()
+crates/silico-core/src/command/mod.rs:527:5: replace outline -> String with String::new()
+crates/silico-core/src/command/mod.rs:628:5: replace values -> String with "xyzzy".into()
+crates/silico-core/src/command/mod.rs:628:5: replace values -> String with String::new()
+crates/silico-core/src/command/mod.rs:748:5: replace measures -> String with "xyzzy".into()
+crates/silico-core/src/command/mod.rs:748:5: replace measures -> String with String::new()
+crates/silico-core/src/command/mod.rs:771:5: replace bodies -> Vec<&document::FeatureId> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/command/mod.rs:771:5: replace bodies -> Vec<&document::FeatureId> with vec![]
+crates/silico-core/src/command/mod.rs:776:47: replace && with || in bodies
+crates/silico-core/src/command/mod.rs:776:50: delete ! in bodies
+crates/silico-core/src/command/mod.rs:776:64: replace && with || in bodies
+crates/silico-core/src/command/mod.rs:776:67: delete ! in bodies
+crates/silico-core/src/command/render.rs:119:9: replace AnsweredCamera::of -> Option<Self> with None
+crates/silico-core/src/command/render.rs:119:9: replace AnsweredCamera::of -> Option<Self> with Some(Default::default())
+crates/silico-core/src/command/render.rs:286:5: replace render -> Result<Rendering, Problems> with Ok(Default::default())
+crates/silico-core/src/command/render.rs:416:5: replace camera_for -> Result<(Camera, AnsweredCamera, Option<&'static str>), Problems> with Ok((Default::default(), Default::default(), None))
+crates/silico-core/src/command/render.rs:416:5: replace camera_for -> Result<(Camera, AnsweredCamera, Option<&'static str>), Problems> with Ok((Default::default(), Default::default(), Some("")))
+crates/silico-core/src/command/render.rs:416:5: replace camera_for -> Result<(Camera, AnsweredCamera, Option<&'static str>), Problems> with Ok((Default::default(), Default::default(), Some("xyzzy")))
+crates/silico-core/src/command/render.rs:470:9: delete match arm Some(answered) in camera_for
+crates/silico-core/src/command/render.rs:514:5: replace asked_view -> Option<Asked> with None
+crates/silico-core/src/command/render.rs:514:5: replace asked_view -> Option<Asked> with Some(Default::default())
+crates/silico-core/src/command/render.rs:535:55: replace && with || in asked_view
+crates/silico-core/src/command/render.rs:549:12: delete ! in asked_view
+crates/silico-core/src/command/render.rs:563:5: replace checked -> Result<Asked, Problems> with Ok(Default::default())
+crates/silico-core/src/command/render.rs:737:5: replace eye_outside -> Result<(), Problems> with Ok(())
+crates/silico-core/src/command/render.rs:784:5: replace level_of -> f64 with -1.0
+crates/silico-core/src/command/render.rs:784:5: replace level_of -> f64 with 0.0
+crates/silico-core/src/command/render.rs:784:5: replace level_of -> f64 with 1.0
+crates/silico-core/src/command/render.rs:813:5: replace meshed -> Result<Vec<Meshed>, Problems> with Ok(vec![Default::default()])
+crates/silico-core/src/command/render.rs:813:5: replace meshed -> Result<Vec<Meshed>, Problems> with Ok(vec![])
+crates/silico-core/src/command/session/cancel.rs:106:9: replace Ticket::running -> Option<RunningCommand> with None
+crates/silico-core/src/command/session/cancel.rs:106:9: replace Ticket::running -> Option<RunningCommand> with Some(Default::default())
+crates/silico-core/src/command/session/cancel.rs:115:9: replace Ticket::name -> &'static str with ""
+crates/silico-core/src/command/session/cancel.rs:115:9: replace Ticket::name -> &'static str with "xyzzy"
+crates/silico-core/src/command/session/cancel.rs:156:9: replace Ticket::closed -> bool with false
+crates/silico-core/src/command/session/cancel.rs:156:9: replace Ticket::closed -> bool with true
+crates/silico-core/src/command/session/cancel.rs:164:9: replace Ticket::interrupt_with with ()
+crates/silico-core/src/command/session/cancel.rs:258:5: replace not_running -> Error with Default::default()
+crates/silico-core/src/command/session/cancel.rs:77:9: replace Ticket::opening -> Arc<Self> with Arc::new(Default::default())
+crates/silico-core/src/command/session/cancel.rs:83:9: replace Ticket::reloading -> Arc<Self> with Arc::new(Default::default())
+crates/silico-core/src/command/session/cancel.rs:87:9: replace Ticket::of -> Arc<Self> with Arc::new(Default::default())
+crates/silico-core/src/command/session/cancel.rs:97:9: replace Ticket::command -> Option<SessionCommand> with None
+crates/silico-core/src/command/session/cancel.rs:97:9: replace Ticket::command -> Option<SessionCommand> with Some(Default::default())
+crates/silico-core/src/command/session/clearing.rs:45:5: replace leads_out -> Error with Default::default()
+crates/silico-core/src/command/session/clearing.rs:67:5: replace link_out -> Option<std::path::PathBuf> with None
+crates/silico-core/src/command/session/clearing.rs:67:5: replace link_out -> Option<std::path::PathBuf> with Some(Default::default())
+crates/silico-core/src/command/session/clearing.rs:73:13: replace && with || in link_out
+crates/silico-core/src/command/session/drag.rs:130:9: replace Frames::answer -> bool with false
+crates/silico-core/src/command/session/drag.rs:130:9: replace Frames::answer -> bool with true
+crates/silico-core/src/command/session/drag.rs:143:19: delete ! in Frames::answer
+crates/silico-core/src/command/session/drag.rs:159:39: replace || with && in Frames::answer
+crates/silico-core/src/command/session/drag.rs:177:12: delete ! in Frames::answer_then_wake
+crates/silico-core/src/command/session/drag.rs:177:9: replace Frames::answer_then_wake with ()
+crates/silico-core/src/command/session/drag.rs:187:12: delete ! in Frames::answer_then_wake
+crates/silico-core/src/command/session/drag.rs:194:9: replace Frames::stops -> Vec<Arc<Ticket>> with vec![Arc::new(Default::default())]
+crates/silico-core/src/command/session/drag.rs:194:9: replace Frames::stops -> Vec<Arc<Ticket>> with vec![]
+crates/silico-core/src/command/session/drag.rs:205:5: replace drag_frame -> Result<DragFrame, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/drag.rs:251:9: replace <impl Interrupt for MoveStop<C>>::interrupt with ()
+crates/silico-core/src/command/session/drag.rs:258:74: replace == with != in <impl Interrupt for MoveStop<C>>::interrupt
+crates/silico-core/src/command/session/drag.rs:269:9: replace <impl Interrupt for StopDrag>::interrupt with ()
+crates/silico-core/src/command/session/drag.rs:279:37: replace += with *= in QueuedBegin<C>::counted
+crates/silico-core/src/command/session/drag.rs:279:37: replace += with -= in QueuedBegin<C>::counted
+crates/silico-core/src/command/session/drag.rs:279:9: replace QueuedBegin<C>::counted -> Self with Default::default()
+crates/silico-core/src/command/session/drag.rs:286:9: replace <impl Drop for QueuedBegin<C>>::drop with ()
+crates/silico-core/src/command/session/drag.rs:296:5: replace no_drag -> Error with Default::default()
+crates/silico-core/src/command/session/drag.rs:316:5: replace already_open -> Error with Default::default()
+crates/silico-core/src/command/session/drag.rs:335:9: replace Session<C>::drag_open -> Option<DragOpen> with None
+crates/silico-core/src/command/session/drag.rs:335:9: replace Session<C>::drag_open -> Option<DragOpen> with Some(Default::default())
+crates/silico-core/src/command/session/drag.rs:344:9: replace Session<C>::drag_moves -> Vec<Arc<Ticket>> with vec![Arc::new(Default::default())]
+crates/silico-core/src/command/session/drag.rs:344:9: replace Session<C>::drag_moves -> Vec<Arc<Ticket>> with vec![]
+crates/silico-core/src/command/session/drag.rs:354:9: replace Session<C>::end_stale_drag with ()
+crates/silico-core/src/command/session/drag.rs:360:51: replace != with == in Session<C>::end_stale_drag
+crates/silico-core/src/command/session/drag.rs:375:9: replace Session<C>::stop_release with ()
+crates/silico-core/src/command/session/drag.rs:386:9: replace Session<C>::end_drag with ()
+crates/silico-core/src/command/session/drag.rs:407:9: replace Session<C>::begin_drag -> Result<DragBegun, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/drag.rs:412:36: replace && with || in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:422:52: replace && with || in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:422:69: replace == with != in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:537:35: replace match guard open.number == number with false in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:537:35: replace match guard open.number == number with true in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:537:47: replace == with != in Session<C>::begin_drag
+crates/silico-core/src/command/session/drag.rs:562:9: replace Session<C>::end_drag_with -> Result<DragEnded, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/drag.rs:565:44: replace > with < in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:565:44: replace > with == in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:565:44: replace > with >= in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:580:18: replace != with == in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:586:25: replace && with || in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:586:28: delete ! in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:594:33: replace match guard closed.code().is_kernel_fault() with false in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:594:33: replace match guard closed.code().is_kernel_fault() with true in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:615:23: replace == with != in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:615:38: replace || with && in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:615:41: delete ! in Session<C>::end_drag_with
+crates/silico-core/src/command/session/drag.rs:671:9: replace Sessions<P>::drag_begin -> Running<DragBegun> with Running::from(Default::default())
+crates/silico-core/src/command/session/drag.rs:671:9: replace Sessions<P>::drag_begin -> Running<DragBegun> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/drag.rs:671:9: replace Sessions<P>::drag_begin -> Running<DragBegun> with Running::new()
+crates/silico-core/src/command/session/drag.rs:671:9: replace Sessions<P>::drag_begin -> Running<DragBegun> with Running::new(Default::default())
+crates/silico-core/src/command/session/drag.rs:697:9: replace Sessions<P>::drag_move -> Running<DragFrame> with Running::from(Default::default())
+crates/silico-core/src/command/session/drag.rs:697:9: replace Sessions<P>::drag_move -> Running<DragFrame> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/drag.rs:697:9: replace Sessions<P>::drag_move -> Running<DragFrame> with Running::new()
+crates/silico-core/src/command/session/drag.rs:697:9: replace Sessions<P>::drag_move -> Running<DragFrame> with Running::new(Default::default())
+crates/silico-core/src/command/session/drag.rs:711:55: replace > with < in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:711:55: replace > with == in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:711:55: replace > with >= in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:713:12: delete ! in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:715:38: replace > with < in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:715:38: replace > with == in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:715:38: replace > with >= in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:718:33: replace match guard closed.code().is_kernel_fault() with false in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:718:33: replace match guard closed.code().is_kernel_fault() with true in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:724:42: replace == with != in Sessions<P>::drag_move
+crates/silico-core/src/command/session/drag.rs:784:9: replace Sessions<P>::drag_end -> Running<DragEnded> with Running::from(Default::default())
+crates/silico-core/src/command/session/drag.rs:784:9: replace Sessions<P>::drag_end -> Running<DragEnded> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/drag.rs:784:9: replace Sessions<P>::drag_end -> Running<DragEnded> with Running::new()
+crates/silico-core/src/command/session/drag.rs:784:9: replace Sessions<P>::drag_end -> Running<DragEnded> with Running::new(Default::default())
+crates/silico-core/src/command/session/drag.rs:79:9: replace OpenDrag::end_quietly with ()
+crates/silico-core/src/command/session/drag.rs:87:9: replace OpenDrag::shown -> DragOpen with Default::default()
+crates/silico-core/src/command/session/edits.rs:158:9: replace Base<'a>::checked -> Result<&'a Checked, Problems> with Ok(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/session/edits.rs:231:5: replace stale -> Error with Default::default()
+crates/silico-core/src/command/session/edits.rs:25:9: replace Session<C>::hold -> Result<Revision, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/edits.rs:39:9: replace Session<C>::hold_then -> Result<Revision, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/edits.rs:53:13: replace && with || in Session<C>::hold_then
+crates/silico-core/src/command/session/edits.rs:53:31: replace > with < in Session<C>::hold_then
+crates/silico-core/src/command/session/edits.rs:53:31: replace > with == in Session<C>::hold_then
+crates/silico-core/src/command/session/edits.rs:53:31: replace > with >= in Session<C>::hold_then
+crates/silico-core/src/command/session/edits.rs:83:9: replace Session<C>::edit -> Result<Edited<T>, Problems> with Ok(Edited::from(Default::default()))
+crates/silico-core/src/command/session/edits.rs:83:9: replace Session<C>::edit -> Result<Edited<T>, Problems> with Ok(Edited::from_iter([Default::default()]))
+crates/silico-core/src/command/session/edits.rs:83:9: replace Session<C>::edit -> Result<Edited<T>, Problems> with Ok(Edited::new())
+crates/silico-core/src/command/session/edits.rs:83:9: replace Session<C>::edit -> Result<Edited<T>, Problems> with Ok(Edited::new(Default::default()))
+crates/silico-core/src/command/session/edits.rs:90:50: replace > with < in Session<C>::edit
+crates/silico-core/src/command/session/edits.rs:90:50: replace > with == in Session<C>::edit
+crates/silico-core/src/command/session/edits.rs:90:50: replace > with >= in Session<C>::edit
+crates/silico-core/src/command/session/mod.rs:1008:9: replace Sessions<P>::read_current_or -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1008:9: replace Sessions<P>::read_current_or -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1008:9: replace Sessions<P>::read_current_or -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1008:9: replace Sessions<P>::read_current_or -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1038:9: replace Sessions<P>::check_current -> Running<CheckAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1038:9: replace Sessions<P>::check_current -> Running<CheckAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1038:9: replace Sessions<P>::check_current -> Running<CheckAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1038:9: replace Sessions<P>::check_current -> Running<CheckAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1080:9: replace Sessions<P>::cache_clear -> Running<CacheCleared> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1080:9: replace Sessions<P>::cache_clear -> Running<CacheCleared> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1080:9: replace Sessions<P>::cache_clear -> Running<CacheCleared> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1080:9: replace Sessions<P>::cache_clear -> Running<CacheCleared> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1142:9: replace Sessions<P>::read_model -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1142:9: replace Sessions<P>::read_model -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1142:9: replace Sessions<P>::read_model -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1142:9: replace Sessions<P>::read_model -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1157:9: replace Sessions<P>::read_model_or -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1157:9: replace Sessions<P>::read_model_or -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1157:9: replace Sessions<P>::read_model_or -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1157:9: replace Sessions<P>::read_model_or -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1232:9: replace Sessions<P>::published -> Response<Published> with Response::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1232:9: replace Sessions<P>::published -> Response<Published> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1232:9: replace Sessions<P>::published -> Response<Published> with Response::new()
+crates/silico-core/src/command/session/mod.rs:1232:9: replace Sessions<P>::published -> Response<Published> with Response::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1267:9: replace Sessions<P>::timeline -> Running<TimelineAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1267:9: replace Sessions<P>::timeline -> Running<TimelineAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1267:9: replace Sessions<P>::timeline -> Running<TimelineAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1267:9: replace Sessions<P>::timeline -> Running<TimelineAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1314:9: replace Sessions<P>::diff -> Running<DiffAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1314:9: replace Sessions<P>::diff -> Running<DiffAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1314:9: replace Sessions<P>::diff -> Running<DiffAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1314:9: replace Sessions<P>::diff -> Running<DiffAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1381:9: replace Sessions<P>::save_as -> Running<Committed> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1381:9: replace Sessions<P>::save_as -> Running<Committed> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1381:9: replace Sessions<P>::save_as -> Running<Committed> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1381:9: replace Sessions<P>::save_as -> Running<Committed> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1421:56: replace != with == in Sessions<P>::save_as
+crates/silico-core/src/command/session/mod.rs:1473:9: replace Sessions<P>::undo -> Running<Stepped> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1473:9: replace Sessions<P>::undo -> Running<Stepped> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1473:9: replace Sessions<P>::undo -> Running<Stepped> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1473:9: replace Sessions<P>::undo -> Running<Stepped> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1488:9: replace Sessions<P>::redo -> Running<Stepped> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1488:9: replace Sessions<P>::redo -> Running<Stepped> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1488:9: replace Sessions<P>::redo -> Running<Stepped> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1488:9: replace Sessions<P>::redo -> Running<Stepped> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1555:9: replace Sessions<P>::add_feature -> Running<Added> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1555:9: replace Sessions<P>::add_feature -> Running<Added> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1555:9: replace Sessions<P>::add_feature -> Running<Added> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1555:9: replace Sessions<P>::add_feature -> Running<Added> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1637:9: replace Sessions<P>::set_field -> Running<FieldSet> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1637:9: replace Sessions<P>::set_field -> Running<FieldSet> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1637:9: replace Sessions<P>::set_field -> Running<FieldSet> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1637:9: replace Sessions<P>::set_field -> Running<FieldSet> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1689:9: replace Sessions<P>::remove_feature -> Running<Removed> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1689:9: replace Sessions<P>::remove_feature -> Running<Removed> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1689:9: replace Sessions<P>::remove_feature -> Running<Removed> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1689:9: replace Sessions<P>::remove_feature -> Running<Removed> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1739:9: replace Sessions<P>::move_feature -> Running<Moved> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1739:9: replace Sessions<P>::move_feature -> Running<Moved> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1739:9: replace Sessions<P>::move_feature -> Running<Moved> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1739:9: replace Sessions<P>::move_feature -> Running<Moved> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1785:9: replace Sessions<P>::suppress_feature -> Running<Suppressed> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1785:9: replace Sessions<P>::suppress_feature -> Running<Suppressed> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1785:9: replace Sessions<P>::suppress_feature -> Running<Suppressed> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1785:9: replace Sessions<P>::suppress_feature -> Running<Suppressed> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1907:9: replace Sessions<P>::queued_reading -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1907:9: replace Sessions<P>::queued_reading -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1907:9: replace Sessions<P>::queued_reading -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1907:9: replace Sessions<P>::queued_reading -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1910:37: replace == with != in Sessions<P>::queued_reading
+crates/silico-core/src/command/session/mod.rs:1931:9: replace Sessions<P>::queued_with -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1931:9: replace Sessions<P>::queued_with -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1931:9: replace Sessions<P>::queued_with -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1931:9: replace Sessions<P>::queued_with -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:1951:9: replace Sessions<P>::queued_then -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:1951:9: replace Sessions<P>::queued_then -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:1951:9: replace Sessions<P>::queued_then -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:1951:9: replace Sessions<P>::queued_then -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:2073:5: replace start_published -> Result<(), Response<T>> with Ok(())
+crates/silico-core/src/command/session/mod.rs:2168:5: replace status_in -> Response<Status> with Response::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:2168:5: replace status_in -> Response<Status> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:2168:5: replace status_in -> Response<Status> with Response::new()
+crates/silico-core/src/command/session/mod.rs:2168:5: replace status_in -> Response<Status> with Response::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:2184:37: replace || with && in status_in
+crates/silico-core/src/command/session/mod.rs:2184:52: replace == with != in status_in
+crates/silico-core/src/command/session/mod.rs:2192:24: replace != with == in status_in
+crates/silico-core/src/command/session/mod.rs:2193:13: replace && with || in status_in
+crates/silico-core/src/command/session/mod.rs:2197:19: delete field progress from struct Rebuild expression in status_in
+crates/silico-core/src/command/session/mod.rs:2259:5: replace cancel_in -> Response<Cancelled> with Response::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:2259:5: replace cancel_in -> Response<Cancelled> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:2259:5: replace cancel_in -> Response<Cancelled> with Response::new()
+crates/silico-core/src/command/session/mod.rs:2259:5: replace cancel_in -> Response<Cancelled> with Response::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:2279:9: replace Session<C>::cancel_command -> Result<Cancelled, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/mod.rs:2282:47: replace == with != in Session<C>::cancel_command
+crates/silico-core/src/command/session/mod.rs:2304:9: replace Session<C>::cancel_rebuild -> Result<Cancelled, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/mod.rs:2316:12: delete ! in Session<C>::cancel_rebuild
+crates/silico-core/src/command/session/mod.rs:2333:9: replace Session<C>::running_tickets -> Vec<Arc<Ticket>> with vec![Arc::new(Default::default())]
+crates/silico-core/src/command/session/mod.rs:2333:9: replace Session<C>::running_tickets -> Vec<Arc<Ticket>> with vec![]
+crates/silico-core/src/command/session/mod.rs:2351:9: replace Session<C>::not_running -> Problems with Default::default()
+crates/silico-core/src/command/session/mod.rs:2365:9: replace Session<C>::rebuild_running -> bool with false
+crates/silico-core/src/command/session/mod.rs:2365:9: replace Session<C>::rebuild_running -> bool with true
+crates/silico-core/src/command/session/mod.rs:2367:67: replace == with != in Session<C>::rebuild_running
+crates/silico-core/src/command/session/mod.rs:2390:9: replace WeakSessions<P>::info -> Option<SessionInfo> with None
+crates/silico-core/src/command/session/mod.rs:2390:9: replace WeakSessions<P>::info -> Option<SessionInfo> with Some(Default::default())
+crates/silico-core/src/command/session/mod.rs:2404:9: replace WeakSessions<P>::cancel -> Response<Cancelled> with Response::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:2404:9: replace WeakSessions<P>::cancel -> Response<Cancelled> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:2404:9: replace WeakSessions<P>::cancel -> Response<Cancelled> with Response::new()
+crates/silico-core/src/command/session/mod.rs:2404:9: replace WeakSessions<P>::cancel -> Response<Cancelled> with Response::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:2451:5: replace named_disk -> Problems with Default::default()
+crates/silico-core/src/command/session/mod.rs:2455:30: replace == with != in named_disk
+crates/silico-core/src/command/session/mod.rs:324:9: replace Session<C>::info_of -> SessionInfo with Default::default()
+crates/silico-core/src/command/session/mod.rs:365:9: replace Session<C>::close with ()
+crates/silico-core/src/command/session/mod.rs:445:9: replace Sessions<P>::warm -> (usize, usize) with (0, 0)
+crates/silico-core/src/command/session/mod.rs:445:9: replace Sessions<P>::warm -> (usize, usize) with (0, 1)
+crates/silico-core/src/command/session/mod.rs:445:9: replace Sessions<P>::warm -> (usize, usize) with (1, 0)
+crates/silico-core/src/command/session/mod.rs:445:9: replace Sessions<P>::warm -> (usize, usize) with (1, 1)
+crates/silico-core/src/command/session/mod.rs:474:9: replace Sessions<P>::build -> Self with Default::default()
+crates/silico-core/src/command/session/mod.rs:520:9: replace Sessions<P>::on_change with ()
+crates/silico-core/src/command/session/mod.rs:530:9: replace Sessions<P>::rebuild_told -> Option<(u64, u64)> with None
+crates/silico-core/src/command/session/mod.rs:530:9: replace Sessions<P>::rebuild_told -> Option<(u64, u64)> with Some((0, 0))
+crates/silico-core/src/command/session/mod.rs:530:9: replace Sessions<P>::rebuild_told -> Option<(u64, u64)> with Some((0, 1))
+crates/silico-core/src/command/session/mod.rs:530:9: replace Sessions<P>::rebuild_told -> Option<(u64, u64)> with Some((1, 0))
+crates/silico-core/src/command/session/mod.rs:530:9: replace Sessions<P>::rebuild_told -> Option<(u64, u64)> with Some((1, 1))
+crates/silico-core/src/command/session/mod.rs:544:9: replace Sessions<P>::watching_disk -> Result<Self, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/mod.rs:552:12: delete ! in Sessions<P>::watching_disk
+crates/silico-core/src/command/session/mod.rs:552:64: replace == with != in Sessions<P>::watching_disk
+crates/silico-core/src/command/session/mod.rs:700:9: replace Sessions<P>::open -> Running<Opened> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:700:9: replace Sessions<P>::open -> Running<Opened> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:700:9: replace Sessions<P>::open -> Running<Opened> with Running::new()
+crates/silico-core/src/command/session/mod.rs:700:9: replace Sessions<P>::open -> Running<Opened> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:730:9: replace Sessions<P>::open_untitled -> Running<Opened> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:730:9: replace Sessions<P>::open_untitled -> Running<Opened> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:730:9: replace Sessions<P>::open_untitled -> Running<Opened> with Running::new()
+crates/silico-core/src/command/session/mod.rs:730:9: replace Sessions<P>::open_untitled -> Running<Opened> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:736:9: replace Sessions<P>::open_as -> Running<Opened> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:736:9: replace Sessions<P>::open_as -> Running<Opened> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:736:9: replace Sessions<P>::open_as -> Running<Opened> with Running::new()
+crates/silico-core/src/command/session/mod.rs:736:9: replace Sessions<P>::open_as -> Running<Opened> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:849:9: replace Sessions<P>::disk -> Result<Option<Disk>, Error> with Ok(None)
+crates/silico-core/src/command/session/mod.rs:849:9: replace Sessions<P>::disk -> Result<Option<Disk>, Error> with Ok(Some(Default::default()))
+crates/silico-core/src/command/session/mod.rs:875:9: replace Sessions<P>::cancel -> Response<Cancelled> with Response::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:875:9: replace Sessions<P>::cancel -> Response<Cancelled> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:875:9: replace Sessions<P>::cancel -> Response<Cancelled> with Response::new()
+crates/silico-core/src/command/session/mod.rs:875:9: replace Sessions<P>::cancel -> Response<Cancelled> with Response::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:891:9: replace Sessions<P>::text -> Running<TextAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:891:9: replace Sessions<P>::text -> Running<TextAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:891:9: replace Sessions<P>::text -> Running<TextAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:891:9: replace Sessions<P>::text -> Running<TextAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:910:9: replace Sessions<P>::text_at -> Running<TextAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:910:9: replace Sessions<P>::text_at -> Running<TextAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:910:9: replace Sessions<P>::text_at -> Running<TextAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:910:9: replace Sessions<P>::text_at -> Running<TextAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:961:9: replace Sessions<P>::check -> Running<CheckAnswer> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:961:9: replace Sessions<P>::check -> Running<CheckAnswer> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:961:9: replace Sessions<P>::check -> Running<CheckAnswer> with Running::new()
+crates/silico-core/src/command/session/mod.rs:961:9: replace Sessions<P>::check -> Running<CheckAnswer> with Running::new(Default::default())
+crates/silico-core/src/command/session/mod.rs:994:9: replace Sessions<P>::read_current -> Running<T> with Running::from(Default::default())
+crates/silico-core/src/command/session/mod.rs:994:9: replace Sessions<P>::read_current -> Running<T> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/mod.rs:994:9: replace Sessions<P>::read_current -> Running<T> with Running::new()
+crates/silico-core/src/command/session/mod.rs:994:9: replace Sessions<P>::read_current -> Running<T> with Running::new(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:1052:5: replace watch with ()
+crates/silico-core/src/command/session/rebuilds.rs:1065:20: replace != with == in watch
+crates/silico-core/src/command/session/rebuilds.rs:1066:13: replace && with || in watch
+crates/silico-core/src/command/session/rebuilds.rs:109:9: replace Rebuilds<C>::stop_running -> bool with false
+crates/silico-core/src/command/session/rebuilds.rs:109:9: replace Rebuilds<C>::stop_running -> bool with true
+crates/silico-core/src/command/session/rebuilds.rs:1103:41: replace match guard label.cancelled.load(Ordering::SeqCst) with false in watch
+crates/silico-core/src/command/session/rebuilds.rs:1103:41: replace match guard label.cancelled.load(Ordering::SeqCst) with true in watch
+crates/silico-core/src/command/session/rebuilds.rs:112:62: replace == with != in Rebuilds<C>::stop_running
+crates/silico-core/src/command/session/rebuilds.rs:126:9: replace Rebuilds<C>::reported -> Rebuild with Default::default()
+crates/silico-core/src/command/session/rebuilds.rs:127:13: replace || with && in Rebuilds<C>::reported
+crates/silico-core/src/command/session/rebuilds.rs:260:9: replace Newest::forget_candidate with ()
+crates/silico-core/src/command/session/rebuilds.rs:274:9: replace Newest::of -> Option<Progress> with None
+crates/silico-core/src/command/session/rebuilds.rs:274:9: replace Newest::of -> Option<Progress> with Some(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:276:41: replace && with || in Newest::of
+crates/silico-core/src/command/session/rebuilds.rs:277:27: replace == with != in Newest::of
+crates/silico-core/src/command/session/rebuilds.rs:277:39: replace || with && in Newest::of
+crates/silico-core/src/command/session/rebuilds.rs:291:9: replace Newest::told -> Option<(u64, u64)> with None
+crates/silico-core/src/command/session/rebuilds.rs:291:9: replace Newest::told -> Option<(u64, u64)> with Some((0, 0))
+crates/silico-core/src/command/session/rebuilds.rs:291:9: replace Newest::told -> Option<(u64, u64)> with Some((0, 1))
+crates/silico-core/src/command/session/rebuilds.rs:291:9: replace Newest::told -> Option<(u64, u64)> with Some((1, 0))
+crates/silico-core/src/command/session/rebuilds.rs:291:9: replace Newest::told -> Option<(u64, u64)> with Some((1, 1))
+crates/silico-core/src/command/session/rebuilds.rs:661:9: replace Session<C>::current_with -> Result<Current, Unbuilt> with Ok(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:674:13: delete match arm Gated::Checked(checked) in Session<C>::current_with
+crates/silico-core/src/command/session/rebuilds.rs:702:9: replace Session<C>::published_now -> (Option<SessionInfo>, Result<(Published, Checking), Unbuilt>) with (None, Ok((Default::default(), Default::default())))
+crates/silico-core/src/command/session/rebuilds.rs:702:9: replace Session<C>::published_now -> (Option<SessionInfo>, Result<(Published, Checking), Unbuilt>) with (Some(Default::default()), Ok((Default::default(), Default::default())))
+crates/silico-core/src/command/session/rebuilds.rs:720:13: delete match arm Gated::Checked(checked) in Session<C>::published_now
+crates/silico-core/src/command/session/rebuilds.rs:726:56: replace <= with > in Session<C>::published_now
+crates/silico-core/src/command/session/rebuilds.rs:805:9: replace Session<C>::candidate_model -> Result<Arc<Model>, Problems> with Ok(Arc::new(Default::default()))
+crates/silico-core/src/command/session/rebuilds.rs:82:9: replace Rebuilds<C>::stopped -> Result<(), Problems> with Ok(())
+crates/silico-core/src/command/session/rebuilds.rs:83:13: replace || with && in Rebuilds<C>::stopped
+crates/silico-core/src/command/session/rebuilds.rs:869:9: replace Unbuilt::problems -> Problems with Default::default()
+crates/silico-core/src/command/session/rebuilds.rs:87:12: delete ! in Rebuilds<C>::stopped
+crates/silico-core/src/command/session/rebuilds.rs:87:30: replace && with || in Rebuilds<C>::stopped
+crates/silico-core/src/command/session/rebuilds.rs:87:33: delete ! in Rebuilds<C>::stopped
+crates/silico-core/src/command/session/rebuilds.rs:886:5: replace published_answer -> Response<T> with Response::from(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:886:5: replace published_answer -> Response<T> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/rebuilds.rs:886:5: replace published_answer -> Response<T> with Response::new()
+crates/silico-core/src/command/session/rebuilds.rs:886:5: replace published_answer -> Response<T> with Response::new(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:911:5: replace gated_problems -> Result<T, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/rebuilds.rs:942:5: replace kept_fault -> Error with Default::default()
+crates/silico-core/src/command/session/rebuilds.rs:962:9: replace TryAgainBy<'_>::how -> String with "xyzzy".into()
+crates/silico-core/src/command/session/rebuilds.rs:962:9: replace TryAgainBy<'_>::how -> String with String::new()
+crates/silico-core/src/command/session/rebuilds.rs:988:5: replace fault_suggestion -> String with "xyzzy".into()
+crates/silico-core/src/command/session/rebuilds.rs:988:5: replace fault_suggestion -> String with String::new()
+crates/silico-core/src/command/session/rebuilds.rs:992:13: delete match arm (ErrorCode::WorkerCrashed, Some(_)) in fault_suggestion
+crates/silico-core/src/command/session/registry.rs:141:9: replace Book<C>::release with ()
+crates/silico-core/src/command/session/registry.rs:152:27: replace != with == in Book<C>::release
+crates/silico-core/src/command/session/registry.rs:159:9: replace Book<C>::held_by -> Vec<FileId> with vec![Default::default()]
+crates/silico-core/src/command/session/registry.rs:159:9: replace Book<C>::held_by -> Vec<FileId> with vec![]
+crates/silico-core/src/command/session/registry.rs:161:48: replace == with != in Book<C>::held_by
+crates/silico-core/src/command/session/registry.rs:230:5: replace start -> Option<Started<P::Client>> with None
+crates/silico-core/src/command/session/registry.rs:230:5: replace start -> Option<Started<P::Client>> with Some(Started::from(Default::default()))
+crates/silico-core/src/command/session/registry.rs:230:5: replace start -> Option<Started<P::Client>> with Some(Started::from_iter([Default::default()]))
+crates/silico-core/src/command/session/registry.rs:230:5: replace start -> Option<Started<P::Client>> with Some(Started::new())
+crates/silico-core/src/command/session/registry.rs:230:5: replace start -> Option<Started<P::Client>> with Some(Started::new(Default::default()))
+crates/silico-core/src/command/session/registry.rs:376:5: replace watch_file -> bool with false
+crates/silico-core/src/command/session/registry.rs:376:5: replace watch_file -> bool with true
+crates/silico-core/src/command/session/registry.rs:439:5: replace watch_saved with ()
+crates/silico-core/src/command/session/registry.rs:439:8: delete ! in watch_saved
+crates/silico-core/src/command/session/registry.rs:504:5: replace open -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), None, None))
+crates/silico-core/src/command/session/registry.rs:504:5: replace open -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), None, Some(Default::default())))
+crates/silico-core/src/command/session/registry.rs:504:5: replace open -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), Some(Default::default()), None))
+crates/silico-core/src/command/session/registry.rs:504:5: replace open -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), Some(Default::default()), Some(Default::default())))
+crates/silico-core/src/command/session/registry.rs:542:5: replace untitled -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), None, None))
+crates/silico-core/src/command/session/registry.rs:542:5: replace untitled -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), None, Some(Default::default())))
+crates/silico-core/src/command/session/registry.rs:542:5: replace untitled -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), Some(Default::default()), None))
+crates/silico-core/src/command/session/registry.rs:542:5: replace untitled -> Result<(Held, Opened, Option<Cache>, Option<MadeFile>), Problems> with Ok((Default::default(), Default::default(), Some(Default::default()), Some(Default::default())))
+crates/silico-core/src/command/session/registry.rs:550:5: replace held -> (Held, Opened) with (Default::default(), Default::default())
+crates/silico-core/src/command/session/registry.rs:580:5: replace empty_document -> Result<Vec<u8>, Error> with Ok(vec![0])
+crates/silico-core/src/command/session/registry.rs:580:5: replace empty_document -> Result<Vec<u8>, Error> with Ok(vec![1])
+crates/silico-core/src/command/session/registry.rs:580:5: replace empty_document -> Result<Vec<u8>, Error> with Ok(vec![])
+crates/silico-core/src/command/session/registry.rs:597:5: replace made -> Result<(PathBuf, Vec<u8>, MadeFile), Problems> with Ok((Default::default(), vec![0], Default::default()))
+crates/silico-core/src/command/session/registry.rs:597:5: replace made -> Result<(PathBuf, Vec<u8>, MadeFile), Problems> with Ok((Default::default(), vec![1], Default::default()))
+crates/silico-core/src/command/session/registry.rs:597:5: replace made -> Result<(PathBuf, Vec<u8>, MadeFile), Problems> with Ok((Default::default(), vec![], Default::default()))
+crates/silico-core/src/command/session/registry.rs:681:5: replace claim -> Result<(), Unclaimed> with Ok(())
+crates/silico-core/src/command/session/registry.rs:694:53: replace == with != in claim
+crates/silico-core/src/command/session/registry.rs:695:42: replace != with == in claim
+crates/silico-core/src/command/session/registry.rs:699:22: replace || with && in claim
+crates/silico-core/src/command/session/registry.rs:699:25: delete ! in claim
+crates/silico-core/src/command/session/registry.rs:762:5: replace reclaim with ()
+crates/silico-core/src/command/session/registry.rs:775:42: replace != with == in reclaim
+crates/silico-core/src/command/session/registry.rs:799:5: replace reserve -> Result<(), SessionId> with Ok(())
+crates/silico-core/src/command/session/registry.rs:818:5: replace holder -> Option<SessionId> with None
+crates/silico-core/src/command/session/registry.rs:818:5: replace holder -> Option<SessionId> with Some(Default::default())
+crates/silico-core/src/command/session/registry.rs:825:5: replace file_at -> Option<FileId> with None
+crates/silico-core/src/command/session/registry.rs:825:5: replace file_at -> Option<FileId> with Some(Default::default())
+crates/silico-core/src/command/session/registry.rs:841:5: replace held_in -> Option<SessionId> with None
+crates/silico-core/src/command/session/registry.rs:841:5: replace held_in -> Option<SessionId> with Some(Default::default())
+crates/silico-core/src/command/session/registry.rs:845:32: replace != with == in held_in
+crates/silico-core/src/command/session/registry.rs:856:5: replace unreserve with ()
+crates/silico-core/src/command/session/registry.rs:857:31: replace == with != in unreserve
+crates/silico-core/src/command/session/registry.rs:873:5: replace moved with ()
+crates/silico-core/src/command/session/registry.rs:883:43: replace != with == in moved
+crates/silico-core/src/command/session/registry.rs:885:48: replace != with == in moved
+crates/silico-core/src/command/session/registry.rs:903:9: replace Registry<P>::engine -> Recompute<P::Client> with Recompute::from(Default::default())
+crates/silico-core/src/command/session/registry.rs:903:9: replace Registry<P>::engine -> Recompute<P::Client> with Recompute::from_iter([Default::default()])
+crates/silico-core/src/command/session/registry.rs:903:9: replace Registry<P>::engine -> Recompute<P::Client> with Recompute::new()
+crates/silico-core/src/command/session/registry.rs:903:9: replace Registry<P>::engine -> Recompute<P::Client> with Recompute::new(Default::default())
+crates/silico-core/src/command/session/reload.rs:101:12: delete ! in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:102:13: replace || with && in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:103:13: replace || with && in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:104:32: replace == with != in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:105:21: replace && with || in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:105:39: replace == with != in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:106:21: replace && with || in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:106:37: replace == with != in Session<C>::reload_wanted
+crates/silico-core/src/command/session/reload.rs:123:9: replace Session<C>::reloaded_itself -> bool with false
+crates/silico-core/src/command/session/reload.rs:123:9: replace Session<C>::reloaded_itself -> bool with true
+crates/silico-core/src/command/session/reload.rs:128:21: replace && with || in Session<C>::reloaded_itself
+crates/silico-core/src/command/session/reload.rs:129:21: replace && with || in Session<C>::reloaded_itself
+crates/silico-core/src/command/session/reload.rs:172:9: replace Session<C>::reload_settled -> SettledReload with Default::default()
+crates/silico-core/src/command/session/reload.rs:183:12: delete ! in Session<C>::reload_settled
+crates/silico-core/src/command/session/reload.rs:183:26: replace && with || in Session<C>::reload_settled
+crates/silico-core/src/command/session/reload.rs:183:29: delete ! in Session<C>::reload_settled
+crates/silico-core/src/command/session/reload.rs:201:30: replace match guard read_settled with false in Session<C>::reload_settled
+crates/silico-core/src/command/session/reload.rs:201:30: replace match guard read_settled with true in Session<C>::reload_settled
+crates/silico-core/src/command/session/reload.rs:217:9: replace Session<C>::found_now -> Option<FoundFile> with None
+crates/silico-core/src/command/session/reload.rs:217:9: replace Session<C>::found_now -> Option<FoundFile> with Some(Default::default())
+crates/silico-core/src/command/session/reload.rs:234:5: replace reloader -> crate::disk::Changed with Default::default()
+crates/silico-core/src/command/session/reload.rs:258:5: replace reload_job -> Job<P::Client> with Job::from(Default::default())
+crates/silico-core/src/command/session/reload.rs:258:5: replace reload_job -> Job<P::Client> with Job::from_iter([Default::default()])
+crates/silico-core/src/command/session/reload.rs:258:5: replace reload_job -> Job<P::Client> with Job::new()
+crates/silico-core/src/command/session/reload.rs:258:5: replace reload_job -> Job<P::Client> with Job::new(Default::default())
+crates/silico-core/src/command/session/reload.rs:83:9: replace Session<C>::reload_wanted -> bool with false
+crates/silico-core/src/command/session/reload.rs:83:9: replace Session<C>::reload_wanted -> bool with true
+crates/silico-core/src/command/session/reload.rs:89:43: replace || with && in Session<C>::reload_wanted
+crates/silico-core/src/command/session/revisions.rs:108:5: replace not_held -> Error with Default::default()
+crates/silico-core/src/command/session/revisions.rs:110:9: delete match arm [] in not_held
+crates/silico-core/src/command/session/revisions.rs:111:9: delete match arm [one] in not_held
+crates/silico-core/src/command/session/revisions.rs:137:5: replace not_utf8 -> Error with Default::default()
+crates/silico-core/src/command/session/revisions.rs:178:5: replace no_feature_at -> Error with Default::default()
+crates/silico-core/src/command/session/revisions.rs:195:5: replace read_side -> Result<SideDocument, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:238:9: replace SideDocument::document -> Option<&Document> with None
+crates/silico-core/src/command/session/revisions.rs:238:9: replace SideDocument::document -> Option<&Document> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/session/revisions.rs:250:5: replace untitled_disk -> Error with Default::default()
+crates/silico-core/src/command/session/revisions.rs:273:9: replace Session<C>::text_at -> Result<HeldText, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:286:9: replace Session<C>::side -> Result<HeldText, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:303:9: replace Session<C>::on_disk -> Result<HeldText, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:360:9: replace Session<C>::text -> Result<String, Problems> with Ok("xyzzy".into())
+crates/silico-core/src/command/session/revisions.rs:360:9: replace Session<C>::text -> Result<String, Problems> with Ok(String::new())
+crates/silico-core/src/command/session/revisions.rs:380:20: delete ! in Session<C>::text
+crates/silico-core/src/command/session/revisions.rs:380:34: replace && with || in Session<C>::text
+crates/silico-core/src/command/session/revisions.rs:380:37: delete ! in Session<C>::text
+crates/silico-core/src/command/session/revisions.rs:380:76: replace == with != in Session<C>::text
+crates/silico-core/src/command/session/revisions.rs:401:9: replace Session<C>::diff -> Result<DiffAnswer, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:58:9: replace Held::text_at -> Result<HeldText, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/revisions.rs:67:18: replace == with != in Held::text_at
+crates/silico-core/src/command/session/revisions.rs:71:13: replace && with || in Held::text_at
+crates/silico-core/src/command/session/revisions.rs:71:36: replace == with != in Held::text_at
+crates/silico-core/src/command/session/revisions.rs:82:13: replace && with || in Held::text_at
+crates/silico-core/src/command/session/revisions.rs:82:26: replace == with != in Held::text_at
+crates/silico-core/src/command/session/revisions.rs:96:9: replace Held::held_revisions -> Vec<Revision> with vec![Default::default()]
+crates/silico-core/src/command/session/revisions.rs:96:9: replace Held::held_revisions -> Vec<Revision> with vec![]
+crates/silico-core/src/command/session/sketch_edits.rs:101:9: replace Sessions<P>::sketch_remove -> Running<SketchEdited> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:101:9: replace Sessions<P>::sketch_remove -> Running<SketchEdited> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:101:9: replace Sessions<P>::sketch_remove -> Running<SketchEdited> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:101:9: replace Sessions<P>::sketch_remove -> Running<SketchEdited> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:146:9: replace Sessions<P>::sketch_split -> Running<SketchCut> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:146:9: replace Sessions<P>::sketch_split -> Running<SketchCut> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:146:9: replace Sessions<P>::sketch_split -> Running<SketchCut> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:146:9: replace Sessions<P>::sketch_split -> Running<SketchCut> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:195:9: replace Sessions<P>::sketch_trim -> Running<SketchCut> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:195:9: replace Sessions<P>::sketch_trim -> Running<SketchCut> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:195:9: replace Sessions<P>::sketch_trim -> Running<SketchCut> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:195:9: replace Sessions<P>::sketch_trim -> Running<SketchCut> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:241:9: replace Sessions<P>::sketch_unjoin -> Running<SketchEdited> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:241:9: replace Sessions<P>::sketch_unjoin -> Running<SketchEdited> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:241:9: replace Sessions<P>::sketch_unjoin -> Running<SketchEdited> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:241:9: replace Sessions<P>::sketch_unjoin -> Running<SketchEdited> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:290:9: replace Sessions<P>::sketch_merge -> Running<SketchEdited> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:290:9: replace Sessions<P>::sketch_merge -> Running<SketchEdited> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:290:9: replace Sessions<P>::sketch_merge -> Running<SketchEdited> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:290:9: replace Sessions<P>::sketch_merge -> Running<SketchEdited> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:339:9: replace Sessions<P>::sketch_extend -> Running<SketchEdited> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:339:9: replace Sessions<P>::sketch_extend -> Running<SketchEdited> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:339:9: replace Sessions<P>::sketch_extend -> Running<SketchEdited> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:339:9: replace Sessions<P>::sketch_extend -> Running<SketchEdited> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:402:9: replace Sessions<P>::sketch_join -> Running<SketchJoined> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:402:9: replace Sessions<P>::sketch_join -> Running<SketchJoined> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:402:9: replace Sessions<P>::sketch_join -> Running<SketchJoined> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:402:9: replace Sessions<P>::sketch_join -> Running<SketchJoined> with Running::new(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:435:5: replace sketch_edited -> SketchEdited with Default::default()
+crates/silico-core/src/command/session/sketch_edits.rs:453:5: replace sketch_cut -> SketchCut with Default::default()
+crates/silico-core/src/command/session/sketch_edits.rs:478:5: replace sketch_joined -> SketchJoined with Default::default()
+crates/silico-core/src/command/session/sketch_edits.rs:505:5: replace with_ids -> T with Default::default()
+crates/silico-core/src/command/session/sketch_edits.rs:529:5: replace judged -> Result<(T, Option<Candidate>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/session/sketch_edits.rs:529:5: replace judged -> Result<(T, Option<Candidate>), Problems> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/command/session/sketch_edits.rs:536:9: delete match arm 0 in judged
+crates/silico-core/src/command/session/sketch_edits.rs:537:9: delete match arm UNBUILDABLE in judged
+crates/silico-core/src/command/session/sketch_edits.rs:552:5: replace checked_of -> Result<&Checked, Problems> with Ok(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/session/sketch_edits.rs:571:9: replace <impl Interrupt for SolveStop>::interrupt with ()
+crates/silico-core/src/command/session/sketch_edits.rs:591:5: replace solved -> Result<Judged, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:619:14: replace match guard stop.closed() with false in solved
+crates/silico-core/src/command/session/sketch_edits.rs:619:14: replace match guard stop.closed() with true in solved
+crates/silico-core/src/command/session/sketch_edits.rs:620:9: delete match arm Err(error) in solved
+crates/silico-core/src/command/session/sketch_edits.rs:621:9: delete match arm Ok(answer) in solved
+crates/silico-core/src/command/session/sketch_edits.rs:625:23: replace match guard error.code().is_kernel_fault() with false in solved
+crates/silico-core/src/command/session/sketch_edits.rs:625:23: replace match guard error.code().is_kernel_fault() with true in solved
+crates/silico-core/src/command/session/sketch_edits.rs:67:9: replace Sessions<P>::sketch_add -> Running<SketchEdited> with Running::from(Default::default())
+crates/silico-core/src/command/session/sketch_edits.rs:67:9: replace Sessions<P>::sketch_add -> Running<SketchEdited> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/session/sketch_edits.rs:67:9: replace Sessions<P>::sketch_add -> Running<SketchEdited> with Running::new()
+crates/silico-core/src/command/session/sketch_edits.rs:67:9: replace Sessions<P>::sketch_add -> Running<SketchEdited> with Running::new(Default::default())
+crates/silico-core/src/command/session/transaction.rs:1032:9: replace Session<C>::commit_candidate -> Result<(Committed, Option<Arc<Gated>>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/session/transaction.rs:1032:9: replace Session<C>::commit_candidate -> Result<(Committed, Option<Arc<Gated>>), Problems> with Ok((Default::default(), Some(Arc::new(Default::default()))))
+crates/silico-core/src/command/session/transaction.rs:1085:9: replace Session<C>::save_state -> Result<(Committed, Option<Arc<Gated>>), Problems> with Ok((Default::default(), None))
+crates/silico-core/src/command/session/transaction.rs:1085:9: replace Session<C>::save_state -> Result<(Committed, Option<Arc<Gated>>), Problems> with Ok((Default::default(), Some(Arc::new(Default::default()))))
+crates/silico-core/src/command/session/transaction.rs:1110:25: delete ! in Session<C>::save_state
+crates/silico-core/src/command/session/transaction.rs:1129:24: replace match guard unchanged && to.is_none() with false in Session<C>::save_state
+crates/silico-core/src/command/session/transaction.rs:1129:24: replace match guard unchanged && to.is_none() with true in Session<C>::save_state
+crates/silico-core/src/command/session/transaction.rs:1129:34: replace && with || in Session<C>::save_state
+crates/silico-core/src/command/session/transaction.rs:1154:22: replace && with || in Session<C>::save_state
+crates/silico-core/src/command/session/transaction.rs:1198:9: replace Session<C>::unwritten -> Result<(), Problems> with Ok(())
+crates/silico-core/src/command/session/transaction.rs:1255:9: replace Session<C>::format -> Result<Reformatted, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:1257:22: replace && with || in Session<C>::format
+crates/silico-core/src/command/session/transaction.rs:1257:52: replace && with || in Session<C>::format
+crates/silico-core/src/command/session/transaction.rs:1321:33: replace != with == in Session<C>::format
+crates/silico-core/src/command/session/transaction.rs:1322:22: replace && with || in Session<C>::format
+crates/silico-core/src/command/session/transaction.rs:1341:64: replace == with != in Session<C>::format
+crates/silico-core/src/command/session/transaction.rs:1424:9: replace Session<C>::write -> Result<Arc<Gated>, Problems> with Ok(Arc::new(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:1543:9: replace Session<C>::reload -> Result<Reload, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:1553:9: replace Session<C>::reread -> Result<Option<Reread>, Problems> with Ok(None)
+crates/silico-core/src/command/session/transaction.rs:1553:9: replace Session<C>::reread -> Result<Option<Reread>, Problems> with Ok(Some(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:1570:20: replace == with != in Session<C>::reread
+crates/silico-core/src/command/session/transaction.rs:1570:38: replace || with && in Session<C>::reread
+crates/silico-core/src/command/session/transaction.rs:1570:54: replace && with || in Session<C>::reread
+crates/silico-core/src/command/session/transaction.rs:1570:65: replace != with == in Session<C>::reread
+crates/silico-core/src/command/session/transaction.rs:1600:9: replace Session<C>::reload_from -> Result<Reload, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:1621:17: replace && with || in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1621:24: replace == with != in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1633:38: replace match guard now == *held with false in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1633:38: replace match guard now == *held with true in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1633:42: replace == with != in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1637:33: replace match guard now.len() > MAX_INPUT_LEN with false in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1637:33: replace match guard now.len() > MAX_INPUT_LEN with true in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1637:43: replace > with < in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1637:43: replace > with == in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1637:43: replace > with >= in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:163:9: replace Formatted::cost -> usize with 0
+crates/silico-core/src/command/session/transaction.rs:163:9: replace Formatted::cost -> usize with 1
+crates/silico-core/src/command/session/transaction.rs:1645:31: replace match guard gone() with false in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1645:31: replace match guard gone() with true in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:164:13: replace + with * in Formatted::cost
+crates/silico-core/src/command/session/transaction.rs:164:13: replace + with - in Formatted::cost
+crates/silico-core/src/command/session/transaction.rs:1662:16: replace == with != in Session<C>::reload_from
+crates/silico-core/src/command/session/transaction.rs:1720:9: replace Session<C>::save -> Result<Option<crate::disk::Saving<'_>>, Problems> with Ok(None)
+crates/silico-core/src/command/session/transaction.rs:1720:9: replace Session<C>::save -> Result<Option<crate::disk::Saving<'_>>, Problems> with Ok(Some(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:1758:9: replace Session<C>::save_to -> Result<PathBuf, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:1786:9: replace Session<C>::unsaved -> Problems with Default::default()
+crates/silico-core/src/command/session/transaction.rs:1787:13: replace && with || in Session<C>::unsaved
+crates/silico-core/src/command/session/transaction.rs:179:9: replace <impl crate::document::undo::Extra for Arc<Formatted>>::shared -> Option<usize> with None
+crates/silico-core/src/command/session/transaction.rs:179:9: replace <impl crate::document::undo::Extra for Arc<Formatted>>::shared -> Option<usize> with Some(0)
+crates/silico-core/src/command/session/transaction.rs:179:9: replace <impl crate::document::undo::Extra for Arc<Formatted>>::shared -> Option<usize> with Some(1)
+crates/silico-core/src/command/session/transaction.rs:1820:9: replace Saver::conflict -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:183:9: replace <impl crate::document::undo::Extra for Arc<Formatted>>::cost -> usize with 0
+crates/silico-core/src/command/session/transaction.rs:183:9: replace <impl crate::document::undo::Extra for Arc<Formatted>>::cost -> usize with 1
+crates/silico-core/src/command/session/transaction.rs:1904:5: replace unread_by_commit -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:191:9: replace Snapshot::held -> (Arc<Vec<u8>>, Arc<Gated>) with (Arc::new(vec![0]), Arc::new(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:191:9: replace Snapshot::held -> (Arc<Vec<u8>>, Arc<Gated>) with (Arc::new(vec![1]), Arc::new(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:191:9: replace Snapshot::held -> (Arc<Vec<u8>>, Arc<Gated>) with (Arc::new(vec![]), Arc::new(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:197:9: replace Snapshot::set_formatted with ()
+crates/silico-core/src/command/session/transaction.rs:2007:9: replace Rereads::needed -> Rereads with Default::default()
+crates/silico-core/src/command/session/transaction.rs:2052:5: replace messages -> String with "xyzzy".into()
+crates/silico-core/src/command/session/transaction.rs:2052:5: replace messages -> String with String::new()
+crates/silico-core/src/command/session/transaction.rs:2061:5: replace leads_to -> Option<PathBuf> with None
+crates/silico-core/src/command/session/transaction.rs:2061:5: replace leads_to -> Option<PathBuf> with Some(Default::default())
+crates/silico-core/src/command/session/transaction.rs:207:9: replace Snapshot::differs -> bool with false
+crates/silico-core/src/command/session/transaction.rs:207:9: replace Snapshot::differs -> bool with true
+crates/silico-core/src/command/session/transaction.rs:214:9: replace Snapshot::differs_after -> bool with false
+crates/silico-core/src/command/session/transaction.rs:214:9: replace Snapshot::differs_after -> bool with true
+crates/silico-core/src/command/session/transaction.rs:215:38: delete ! in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:215:38: replace match guard !(self.formatted.layout || formats) with false in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:215:38: replace match guard !(self.formatted.layout || formats) with true in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:215:62: replace || with && in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:216:17: delete ! in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:218:39: replace != with == in Snapshot::differs_after
+crates/silico-core/src/command/session/transaction.rs:276:9: replace SaveTo<'_>::rules -> file::Output<'w> with Default::default()
+crates/silico-core/src/command/session/transaction.rs:292:9: replace SaveTo<'_>::target -> Result<PathBuf, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:297:21: replace == with != in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:297:32: replace && with || in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:297:43: replace == with != in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:301:13: replace && with || in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:301:24: replace == with != in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:302:17: replace || with && in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:316:26: replace && with || in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:316:29: delete ! in SaveTo<'_>::target
+crates/silico-core/src/command/session/transaction.rs:327:5: replace left_part_written -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:343:5: replace held_elsewhere -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:359:5: replace untitled_commit -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:371:5: replace untitled_save -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:385:5: replace untitled_cache -> Error with Default::default()
+crates/silico-core/src/command/session/transaction.rs:427:9: replace Held::change with ()
+crates/silico-core/src/command/session/transaction.rs:445:9: replace Held::snapshot -> Snapshot with Default::default()
+crates/silico-core/src/command/session/transaction.rs:460:9: replace Held::begun -> Option<Arc<Gated>> with None
+crates/silico-core/src/command/session/transaction.rs:460:9: replace Held::begun -> Option<Arc<Gated>> with Some(Arc::new(Default::default()))
+crates/silico-core/src/command/session/transaction.rs:474:9: replace Held::reaching -> Reaching with Default::default()
+crates/silico-core/src/command/session/transaction.rs:496:9: replace Held::hold -> Option<Pushed> with None
+crates/silico-core/src/command/session/transaction.rs:496:9: replace Held::hold -> Option<Pushed> with Some(Default::default())
+crates/silico-core/src/command/session/transaction.rs:542:9: replace Reaching::reach -> BTreeSet<FeatureId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/command/session/transaction.rs:542:9: replace Reaching::reach -> BTreeSet<FeatureId> with BTreeSet::new()
+crates/silico-core/src/command/session/transaction.rs:628:9: replace Reached::committing -> &BTreeSet<FeatureId> with Box::leak(Box::new(BTreeSet::from_iter([Default::default()])))
+crates/silico-core/src/command/session/transaction.rs:628:9: replace Reached::committing -> &BTreeSet<FeatureId> with Box::leak(Box::new(BTreeSet::new()))
+crates/silico-core/src/command/session/transaction.rs:631:50: replace || with && in Reached::committing
+crates/silico-core/src/command/session/transaction.rs:667:9: replace Checking::of -> Self with Default::default()
+crates/silico-core/src/command/session/transaction.rs:682:9: replace Checking::now -> Option<(Revision, &Gated)> with None
+crates/silico-core/src/command/session/transaction.rs:682:9: replace Checking::now -> Option<(Revision, &Gated)> with Some((Default::default(), Box::leak(Box::new(Default::default()))))
+crates/silico-core/src/command/session/transaction.rs:694:9: replace Checking::excepted -> Excepted with Default::default()
+crates/silico-core/src/command/session/transaction.rs:727:9: replace Checking::spared -> Cow<'a, BTreeSet<FeatureId>> with Cow::Borrowed(BTreeSet::from_iter([Default::default()]))
+crates/silico-core/src/command/session/transaction.rs:727:9: replace Checking::spared -> Cow<'a, BTreeSet<FeatureId>> with Cow::Borrowed(BTreeSet::new())
+crates/silico-core/src/command/session/transaction.rs:727:9: replace Checking::spared -> Cow<'a, BTreeSet<FeatureId>> with Cow::Owned(BTreeSet::from_iter([Default::default()]).to_owned())
+crates/silico-core/src/command/session/transaction.rs:727:9: replace Checking::spared -> Cow<'a, BTreeSet<FeatureId>> with Cow::Owned(BTreeSet::new().to_owned())
+crates/silico-core/src/command/session/transaction.rs:754:61: replace || with && in Checking::spared
+crates/silico-core/src/command/session/transaction.rs:754:64: delete ! in Checking::spared
+crates/silico-core/src/command/session/transaction.rs:781:5: replace end_transaction -> Option<(Snapshot, Kept)> with None
+crates/silico-core/src/command/session/transaction.rs:781:5: replace end_transaction -> Option<(Snapshot, Kept)> with Some((Default::default(), Default::default()))
+crates/silico-core/src/command/session/transaction.rs:792:9: replace Session<C>::begin -> Result<Begun, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:831:9: replace Session<C>::transaction -> Result<Snapshot, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:935:9: replace Session<C>::commit -> Result<Committed, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:979:9: replace Session<C>::commit_as -> Result<Committed, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/transaction.rs:99:9: replace Open::status -> Transaction with Default::default()
+crates/silico-core/src/command/session/types.rs:1044:9: replace FrameEnd::as_str -> &'static str with ""
+crates/silico-core/src/command/session/types.rs:1044:9: replace FrameEnd::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/command/session/types.rs:1166:9: replace Progress::elapsed_ms -> u64 with 0
+crates/silico-core/src/command/session/types.rs:1166:9: replace Progress::elapsed_ms -> u64 with 1
+crates/silico-core/src/command/session/types.rs:1172:9: replace <impl From<&StepCount> for Progress>::from -> Self with Default::default()
+crates/silico-core/src/command/session/types.rs:172:9: replace Read<'_, C>::path -> Option<&str> with None
+crates/silico-core/src/command/session/types.rs:172:9: replace Read<'_, C>::path -> Option<&str> with Some("")
+crates/silico-core/src/command/session/types.rs:172:9: replace Read<'_, C>::path -> Option<&str> with Some("xyzzy")
+crates/silico-core/src/command/session/types.rs:527:9: replace Running<T>::wait -> Response<T> with Response::from(Default::default())
+crates/silico-core/src/command/session/types.rs:527:9: replace Running<T>::wait -> Response<T> with Response::from_iter([Default::default()])
+crates/silico-core/src/command/session/types.rs:527:9: replace Running<T>::wait -> Response<T> with Response::new()
+crates/silico-core/src/command/session/types.rs:527:9: replace Running<T>::wait -> Response<T> with Response::new(Default::default())
+crates/silico-core/src/command/session/types.rs:535:9: replace Running<T>::wait_timeout -> Result<Response<T>, Self> with Ok(Response::from(Default::default()))
+crates/silico-core/src/command/session/types.rs:535:9: replace Running<T>::wait_timeout -> Result<Response<T>, Self> with Ok(Response::from_iter([Default::default()]))
+crates/silico-core/src/command/session/types.rs:535:9: replace Running<T>::wait_timeout -> Result<Response<T>, Self> with Ok(Response::new())
+crates/silico-core/src/command/session/types.rs:535:9: replace Running<T>::wait_timeout -> Result<Response<T>, Self> with Ok(Response::new(Default::default()))
+crates/silico-core/src/command/session/types.rs:617:9: replace CheckAnswer::of -> Self with Default::default()
+crates/silico-core/src/command/session/types.rs:669:9: replace TimelineAnswer::of -> Self with Default::default()
+crates/silico-core/src/command/session/types.rs:675:21: delete field model from struct TimelineAnswer expression in TimelineAnswer::of
+crates/silico-core/src/command/session/types.rs:676:21: delete field bodies from struct TimelineAnswer expression in TimelineAnswer::of
+crates/silico-core/src/command/session/types.rs:701:9: replace TimelineAnswer::refused -> Self with Default::default()
+crates/silico-core/src/command/session/types.rs:932:9: replace NewMembers::of -> Result<NewMembers, Error> with Ok(Default::default())
+crates/silico-core/src/command/session/undo.rs:133:5: replace no_transaction -> Error with Default::default()
+crates/silico-core/src/command/session/undo.rs:150:5: replace refused -> Problems with Default::default()
+crates/silico-core/src/command/session/undo.rs:202:5: replace not_held -> Error with Default::default()
+crates/silico-core/src/command/session/undo.rs:203:38: replace match guard first == last with false in not_held
+crates/silico-core/src/command/session/undo.rs:203:38: replace match guard first == last with true in not_held
+crates/silico-core/src/command/session/undo.rs:203:44: replace == with != in not_held
+crates/silico-core/src/command/session/undo.rs:204:9: delete match arm (Some(first), Some(last)) in not_held
+crates/silico-core/src/command/session/undo.rs:33:9: replace Way::name -> &'static str with ""
+crates/silico-core/src/command/session/undo.rs:33:9: replace Way::name -> &'static str with "xyzzy"
+crates/silico-core/src/command/session/undo.rs:55:9: replace Session<C>::step -> Result<Stepped, Problems> with Ok(Default::default())
+crates/silico-core/src/command/session/undo.rs:69:30: replace != with == in Session<C>::step
+crates/silico-core/src/command/session/waking.rs:18:9: replace Waker::set with ()
+crates/silico-core/src/command/session/waking.rs:25:9: replace Waker::wake with ()
+crates/silico-core/src/command/session_command.rs:104:9: replace SessionCommand::command -> Command with Default::default()
+crates/silico-core/src/command/session_command.rs:169:9: replace RunningCommand::as_str -> &'static str with ""
+crates/silico-core/src/command/session_command.rs:169:9: replace RunningCommand::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/command/session_command.rs:177:9: replace RunningCommand::command -> Option<SessionCommand> with None
+crates/silico-core/src/command/session_command.rs:177:9: replace RunningCommand::command -> Option<SessionCommand> with Some(Default::default())
+crates/silico-core/src/command/session_command.rs:200:60: replace + with *
+crates/silico-core/src/command/session_command.rs:200:60: replace + with -
+crates/silico-core/src/command/session_command.rs:201:72: replace + with *
+crates/silico-core/src/command/session_command.rs:201:72: replace + with -
+crates/silico-core/src/command/session_command.rs:203:18: replace < with <=
+crates/silico-core/src/command/session_command.rs:203:18: replace < with ==
+crates/silico-core/src/command/session_command.rs:203:18: replace < with >
+crates/silico-core/src/command/session_command.rs:205:16: replace += with *=
+crates/silico-core/src/command/session_command.rs:205:16: replace += with -=
+crates/silico-core/src/command/session_command.rs:212:9: replace Cancellable::as_str -> &'static str with ""
+crates/silico-core/src/command/session_command.rs:212:9: replace Cancellable::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/command/session_command.rs:220:9: replace Cancellable::command -> Option<SessionCommand> with None
+crates/silico-core/src/command/session_command.rs:220:9: replace Cancellable::command -> Option<SessionCommand> with Some(Default::default())
+crates/silico-core/src/command/session_command.rs:229:9: replace <impl From<SessionCommand> for Cancellable>::from -> Self with Default::default()
+crates/silico-core/src/command/session_command.rs:235:9: replace <impl std::fmt::Display for Cancellable>::fmt -> std::fmt::Result with Ok(Default::default())
+crates/silico-core/src/command/session_command.rs:285:9: replace ReadCommand::command -> SessionCommand with Default::default()
+crates/silico-core/src/command/sketch.rs:107:5: replace read_sketch -> Result<SketchRead, Problems> with Ok(Default::default())
+crates/silico-core/src/command/sketch.rs:157:5: replace plane_of -> Result<Result<SketchPlane, Error>, Problems> with Ok(Ok(Default::default()))
+crates/silico-core/src/command/sketch.rs:164:9: delete match arm Some(FeatureOutcome::Failed(_) | FeatureOutcome::Broken{..} | FeatureOutcome::Blocked{..},) in plane_of
+crates/silico-core/src/command/sketch.rs:179:5: replace unplaced -> Error with Default::default()
+crates/silico-core/src/command/sketch.rs:194:5: replace state_word -> Option<&'static str> with None
+crates/silico-core/src/command/sketch.rs:194:5: replace state_word -> Option<&'static str> with Some("")
+crates/silico-core/src/command/sketch.rs:194:5: replace state_word -> Option<&'static str> with Some("xyzzy")
+crates/silico-core/src/command/sketch.rs:212:5: replace every_member_stated -> Result<(), Error> with Ok(())
+crates/silico-core/src/command/sketch.rs:231:5: replace unsolved -> Error with Default::default()
+crates/silico-core/src/command/sketch.rs:232:9: delete match arm Some([first, ..]) in unsolved
+crates/silico-core/src/command/sketch.rs:248:5: replace sketch_of -> Result<&'m Sketch, Problems> with Ok(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/sketch.rs:269:51: replace == with != in sketch_of
+crates/silico-core/src/command/sketch.rs:272:37: replace match guard feature.suppressed with false in sketch_of
+crates/silico-core/src/command/sketch.rs:272:37: replace match guard feature.suppressed with true in sketch_of
+crates/silico-core/src/command/sketch.rs:286:5: replace regions -> Vec<Region> with vec![Default::default()]
+crates/silico-core/src/command/sketch.rs:286:5: replace regions -> Vec<Region> with vec![]
+crates/silico-core/src/command/sketch.rs:45:9: replace Sessions<P>::sketch -> Running<SketchRead> with Running::from(Default::default())
+crates/silico-core/src/command/sketch.rs:45:9: replace Sessions<P>::sketch -> Running<SketchRead> with Running::from_iter([Default::default()])
+crates/silico-core/src/command/sketch.rs:45:9: replace Sessions<P>::sketch -> Running<SketchRead> with Running::new()
+crates/silico-core/src/command/sketch.rs:45:9: replace Sessions<P>::sketch -> Running<SketchRead> with Running::new(Default::default())
+crates/silico-core/src/command/wire/drag.rs:102:5: replace nullable_element -> Option<Option<ElementId>> with None
+crates/silico-core/src/command/wire/drag.rs:102:5: replace nullable_element -> Option<Option<ElementId>> with Some(None)
+crates/silico-core/src/command/wire/drag.rs:102:5: replace nullable_element -> Option<Option<ElementId>> with Some(Some(Default::default()))
+crates/silico-core/src/command/wire/drag.rs:107:32: replace match guard let Some(id) = ElementId::new(text) with false in nullable_element
+crates/silico-core/src/command/wire/drag.rs:107:32: replace match guard let Some(id) = ElementId::new(text) with true in nullable_element
+crates/silico-core/src/command/wire/drag.rs:119:5: replace cursor -> Option<[f64; 2]> with None
+crates/silico-core/src/command/wire/drag.rs:119:5: replace cursor -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-core/src/command/wire/drag.rs:119:5: replace cursor -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-core/src/command/wire/drag.rs:119:5: replace cursor -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-core/src/command/wire/drag.rs:125:5: replace nullable_cursor -> Option<Option<[f64; 2]>> with None
+crates/silico-core/src/command/wire/drag.rs:125:5: replace nullable_cursor -> Option<Option<[f64; 2]>> with Some(None)
+crates/silico-core/src/command/wire/drag.rs:125:5: replace nullable_cursor -> Option<Option<[f64; 2]>> with Some(Some([-1.0; 2]))
+crates/silico-core/src/command/wire/drag.rs:125:5: replace nullable_cursor -> Option<Option<[f64; 2]>> with Some(Some([0.0; 2]))
+crates/silico-core/src/command/wire/drag.rs:125:5: replace nullable_cursor -> Option<Option<[f64; 2]>> with Some(Some([1.0; 2]))
+crates/silico-core/src/command/wire/drag.rs:136:5: replace cursor_of -> Option<[f64; 2]> with None
+crates/silico-core/src/command/wire/drag.rs:136:5: replace cursor_of -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-core/src/command/wire/drag.rs:136:5: replace cursor_of -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-core/src/command/wire/drag.rs:136:5: replace cursor_of -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-core/src/command/wire/drag.rs:152:13: delete match arm Value::Number(text) in cursor_of
+crates/silico-core/src/command/wire/drag.rs:170:5: replace pair -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:176:5: replace grab_members -> [(&'static str, Json<'_>); 3] with [("", Default::default()); 3]
+crates/silico-core/src/command/wire/drag.rs:176:5: replace grab_members -> [(&'static str, Json<'_>); 3] with [("xyzzy", Default::default()); 3]
+crates/silico-core/src/command/wire/drag.rs:193:9: replace <impl ToWire for DragBeginRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:214:9: replace DragMoveRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/drag.rs:228:9: replace <impl ToWire for DragMoveRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:243:9: replace DragEndRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/drag.rs:257:9: replace <impl ToWire for DragEndRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:268:9: replace <impl ToWire for DragBegun>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:287:9: replace <impl ToWire for DragFrame>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:315:5: replace kept_word -> &'static str with ""
+crates/silico-core/src/command/wire/drag.rs:315:5: replace kept_word -> &'static str with "xyzzy"
+crates/silico-core/src/command/wire/drag.rs:325:9: replace <impl ToWire for DragEnded>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:340:9: replace <impl ToWire for DragOpen>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/drag.rs:41:9: replace DragBeginRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/drag.rs:421:9: replace <impl JsonSchema for FrameEndSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/drag.rs:421:9: replace <impl JsonSchema for FrameEndSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/drag.rs:421:9: replace <impl JsonSchema for FrameEndSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/drag.rs:421:9: replace <impl JsonSchema for FrameEndSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/drag.rs:425:9: replace <impl JsonSchema for FrameEndSchema>::json_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/drag.rs:495:9: replace <impl JsonSchema for KeptSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/drag.rs:495:9: replace <impl JsonSchema for KeptSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/drag.rs:495:9: replace <impl JsonSchema for KeptSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/drag.rs:495:9: replace <impl JsonSchema for KeptSchema>::schema_name -> std::borrow::Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/drag.rs:499:9: replace <impl JsonSchema for KeptSchema>::json_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/drag.rs:65:5: replace grabbed -> Option<DragGrab> with None
+crates/silico-core/src/command/wire/drag.rs:65:5: replace grabbed -> Option<DragGrab> with Some(Default::default())
+crates/silico-core/src/command/wire/edits.rs:104:9: replace <impl ToWire for MoveFeatureRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:129:9: replace SuppressFeatureRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/edits.rs:147:9: replace <impl ToWire for SuppressFeatureRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:276:9: replace <impl ToWire for Rewired>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:287:5: replace rewired -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:294:9: replace <impl ToWire for Added>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:329:9: replace <impl ToWire for Removed>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:346:9: replace <impl ToWire for Moved>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:364:9: replace <impl ToWire for Suppressed>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:406:9: replace <impl JsonSchema for NewFeatureSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/edits.rs:42:9: replace AddFeatureRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/edits.rs:468:34: replace == with != in <impl JsonSchema for NewFeatureSchema>::json_schema
+crates/silico-core/src/command/wire/edits.rs:469:25: replace && with || in <impl JsonSchema for NewFeatureSchema>::json_schema
+crates/silico-core/src/command/wire/edits.rs:483:5: replace plane_request -> serde_json::Value with Default::default()
+crates/silico-core/src/command/wire/edits.rs:593:9: replace <impl JsonSchema for InputFieldSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/edits.rs:593:9: replace <impl JsonSchema for InputFieldSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/edits.rs:593:9: replace <impl JsonSchema for InputFieldSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/edits.rs:593:9: replace <impl JsonSchema for InputFieldSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/edits.rs:597:9: replace <impl JsonSchema for InputFieldSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/edits.rs:61:9: replace <impl ToWire for AddFeatureRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/edits.rs:86:9: replace MoveFeatureRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/meshes.rs:103:5: replace read_held -> Option<Held> with None
+crates/silico-core/src/command/wire/meshes.rs:103:5: replace read_held -> Option<Held> with Some(Default::default())
+crates/silico-core/src/command/wire/meshes.rs:105:13: delete match arm Value::String(text) in read_held
+crates/silico-core/src/command/wire/meshes.rs:117:13: delete match arm Value::Number(text) in read_held
+crates/silico-core/src/command/wire/meshes.rs:119:32: replace > with < in read_held
+crates/silico-core/src/command/wire/meshes.rs:119:32: replace > with == in read_held
+crates/silico-core/src/command/wire/meshes.rs:119:32: replace > with >= in read_held
+crates/silico-core/src/command/wire/meshes.rs:144:31: replace == with != in coordinate
+crates/silico-core/src/command/wire/meshes.rs:144:5: replace coordinate -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:149:5: replace point -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:154:5: replace held_to_wire -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:163:9: replace <impl ToWire for MeshesRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:183:5: replace elements -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:195:5: replace vertices -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:205:9: replace <impl ToWire for MeshedBody>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:214:9: replace MeshedBody::owned_wire -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:280:9: replace <impl ToWire for MeshesRead>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:295:5: replace answer_text -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/meshes.rs:295:5: replace answer_text -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/meshes.rs:295:5: replace answer_text -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/meshes.rs:295:5: replace answer_text -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/meshes.rs:305:5: replace answer_within -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/meshes.rs:305:5: replace answer_within -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/meshes.rs:305:5: replace answer_within -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/meshes.rs:305:5: replace answer_within -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/meshes.rs:306:31: replace > with < in answer_within
+crates/silico-core/src/command/wire/meshes.rs:306:31: replace > with == in answer_within
+crates/silico-core/src/command/wire/meshes.rs:306:31: replace > with >= in answer_within
+crates/silico-core/src/command/wire/meshes.rs:306:9: replace && with || in answer_within
+crates/silico-core/src/command/wire/meshes.rs:323:5: replace least_length -> u64 with 0
+crates/silico-core/src/command/wire/meshes.rs:323:5: replace least_length -> u64 with 1
+crates/silico-core/src/command/wire/meshes.rs:347:5: replace too_long -> Error with Default::default()
+crates/silico-core/src/command/wire/meshes.rs:63:9: replace MeshesRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/meshes.rs:92:5: replace never_too_many -> Error with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1001:9: replace RequestFields<'a>::nullable_revision -> Option<Option<Revision>> with None
+crates/silico-core/src/command/wire/mod.rs:1001:9: replace RequestFields<'a>::nullable_revision -> Option<Option<Revision>> with Some(None)
+crates/silico-core/src/command/wire/mod.rs:1001:9: replace RequestFields<'a>::nullable_revision -> Option<Option<Revision>> with Some(Some(Default::default()))
+crates/silico-core/src/command/wire/mod.rs:1014:9: replace RequestFields<'a>::nullable_named -> Option<Option<Named>> with None
+crates/silico-core/src/command/wire/mod.rs:1014:9: replace RequestFields<'a>::nullable_named -> Option<Option<Named>> with Some(None)
+crates/silico-core/src/command/wire/mod.rs:1014:9: replace RequestFields<'a>::nullable_named -> Option<Option<Named>> with Some(Some(Default::default()))
+crates/silico-core/src/command/wire/mod.rs:1019:36: replace match guard text == DISK with false in RequestFields<'a>::nullable_named
+crates/silico-core/src/command/wire/mod.rs:1019:36: replace match guard text == DISK with true in RequestFields<'a>::nullable_named
+crates/silico-core/src/command/wire/mod.rs:1019:41: replace == with != in RequestFields<'a>::nullable_named
+crates/silico-core/src/command/wire/mod.rs:1020:13: delete match arm Value::Number(text) in RequestFields<'a>::nullable_named
+crates/silico-core/src/command/wire/mod.rs:133:12: delete ! in Json<'a>::single
+crates/silico-core/src/command/wire/mod.rs:133:9: replace Json<'a>::single -> Self with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1657:5: replace error_code_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1663:5: replace warning_code_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1668:5: replace codes -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/mod.rs:168:9: replace Json<'a>::each -> Self with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1751:5: replace advice_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1764:5: replace no_advice_schema -> schemars::Schema with Default::default()
+crates/silico-core/src/command/wire/mod.rs:1908:5: replace snapshot_of -> MakeSnapshot with Default::default()
+crates/silico-core/src/command/wire/mod.rs:240:9: replace Json<'a>::sketch_lists -> [(ElementKind, Json<'a>); 5] with [(Default::default(), Default::default()); 5]
+crates/silico-core/src/command/wire/mod.rs:388:9: replace <impl ToWire for Named>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:398:9: replace <impl fmt::Display for Named>::fmt -> fmt::Result with Ok(Default::default())
+crates/silico-core/src/command/wire/mod.rs:437:9: replace <impl ToWire for SessionInfo>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:453:9: replace <impl ToWire for ModelRead>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:495:5: replace said_as -> Json<'a> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:531:5: replace names -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:537:5: replace rank -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/mod.rs:641:5: replace answer_within -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:641:5: replace answer_within -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/mod.rs:641:5: replace answer_within -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:641:5: replace answer_within -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/mod.rs:653:5: replace answer_within_or -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:653:5: replace answer_within_or -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/mod.rs:653:5: replace answer_within_or -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:653:5: replace answer_within_or -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/mod.rs:668:5: replace refused_too_long -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:668:5: replace refused_too_long -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/mod.rs:668:5: replace refused_too_long -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/mod.rs:668:5: replace refused_too_long -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/mod.rs:809:9: replace RequestFields<'a>::take_rest with ()
+crates/silico-core/src/command/wire/mod.rs:93:9: replace Json<'a>::integer -> Self with Default::default()
+crates/silico-core/src/command/wire/reads.rs:154:9: replace TimelineRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/reads.rs:168:9: replace <impl ToWire for TimelineRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:179:9: replace <impl ToWire for Entry>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:196:9: replace <impl ToWire for TimelineAnswer>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:238:9: replace DiffRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/reads.rs:254:9: replace <impl ToWire for DiffRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:266:9: replace <impl ToWire for Change>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:272:5: replace change -> Json<'a> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:288:9: replace <impl ToWire for DiffAnswer>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:294:5: replace diff_answer -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:315:9: replace <impl ToWire for Nameless<'_>>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/reads.rs:322:5: replace diff_answer_text -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/reads.rs:322:5: replace diff_answer_text -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/reads.rs:322:5: replace diff_answer_text -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/reads.rs:322:5: replace diff_answer_text -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/reads.rs:331:5: replace diff_answer_within -> (bool, String) with (false, "xyzzy".into())
+crates/silico-core/src/command/wire/reads.rs:331:5: replace diff_answer_within -> (bool, String) with (false, String::new())
+crates/silico-core/src/command/wire/reads.rs:331:5: replace diff_answer_within -> (bool, String) with (true, "xyzzy".into())
+crates/silico-core/src/command/wire/reads.rs:331:5: replace diff_answer_within -> (bool, String) with (true, String::new())
+crates/silico-core/src/command/wire/reads.rs:346:5: replace written_length -> u64 with 0
+crates/silico-core/src/command/wire/reads.rs:346:5: replace written_length -> u64 with 1
+crates/silico-core/src/command/wire/reads.rs:356:32: replace match guard std::sync::Arc::ptr_eq(name, &c.name) with false in written_length
+crates/silico-core/src/command/wire/reads.rs:356:32: replace match guard std::sync::Arc::ptr_eq(name, &c.name) with true in written_length
+crates/silico-core/src/command/wire/reads.rs:372:37: replace == with != in diff_too_long
+crates/silico-core/src/command/wire/reads.rs:372:52: replace || with && in diff_too_long
+crates/silico-core/src/command/wire/reads.rs:372:5: replace diff_too_long -> Error with Default::default()
+crates/silico-core/src/command/wire/reads.rs:372:65: replace == with != in diff_too_long
+crates/silico-core/src/command/wire/reads.rs:50:9: replace TextRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/reads.rs:619:5: replace named_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/reads.rs:630:5: replace nullable_named_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/reads.rs:644:9: replace <impl JsonSchema for DiffValueSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/reads.rs:644:9: replace <impl JsonSchema for DiffValueSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/reads.rs:644:9: replace <impl JsonSchema for DiffValueSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/reads.rs:644:9: replace <impl JsonSchema for DiffValueSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/reads.rs:648:9: replace <impl JsonSchema for DiffValueSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/reads.rs:664:9: replace <impl JsonSchema for HealthSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/reads.rs:664:9: replace <impl JsonSchema for HealthSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/reads.rs:664:9: replace <impl JsonSchema for HealthSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/reads.rs:664:9: replace <impl JsonSchema for HealthSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/reads.rs:668:9: replace <impl JsonSchema for HealthSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/reads.rs:66:9: replace <impl ToWire for TextRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/session.rs:122:14: replace < with <=
+crates/silico-core/src/command/wire/session.rs:122:14: replace < with ==
+crates/silico-core/src/command/wire/session.rs:122:14: replace < with >
+crates/silico-core/src/command/wire/session.rs:124:12: replace += with *=
+crates/silico-core/src/command/wire/session.rs:124:12: replace += with -=
+crates/silico-core/src/command/wire/session.rs:142:9: replace CancelRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/session.rs:170:9: replace <impl ToWire for Limits>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/session.rs:222:9: replace <impl ToWire for Opened>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/session.rs:248:9: replace <impl ToWire for Rebuild>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/session.rs:291:9: replace <impl ToWire for Status>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/session.rs:338:9: replace <impl JsonSchema for CancellableSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/session.rs:353:9: replace <impl JsonSchema for RunningCommandSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/session.rs:353:9: replace <impl JsonSchema for RunningCommandSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/session.rs:353:9: replace <impl JsonSchema for RunningCommandSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/session.rs:353:9: replace <impl JsonSchema for RunningCommandSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/session.rs:357:9: replace <impl JsonSchema for RunningCommandSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/session.rs:59:9: replace OpenRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/session.rs:63:31: replace && with || in OpenRequest::read
+crates/silico-core/src/command/wire/session.rs:63:34: delete ! in OpenRequest::read
+crates/silico-core/src/command/wire/session.rs:84:9: replace <impl ToWire for OpenRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:121:9: replace <impl ToWire for Region>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:130:5: replace curves -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:278:9: replace <impl JsonSchema for SketchConstraintReadSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/sketch.rs:278:9: replace <impl JsonSchema for SketchConstraintReadSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/sketch.rs:278:9: replace <impl JsonSchema for SketchConstraintReadSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:278:9: replace <impl JsonSchema for SketchConstraintReadSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:282:9: replace <impl JsonSchema for SketchConstraintReadSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:311:51: delete ! in <impl JsonSchema for SketchConstraintReadSchema>::json_schema
+crates/silico-core/src/command/wire/sketch.rs:325:5: replace optional_properties -> Vec<serde_json::Value> with vec![Default::default()]
+crates/silico-core/src/command/wire/sketch.rs:325:5: replace optional_properties -> Vec<serde_json::Value> with vec![]
+crates/silico-core/src/command/wire/sketch.rs:332:23: delete ! in optional_properties
+crates/silico-core/src/command/wire/sketch.rs:33:9: replace SketchRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch.rs:341:9: replace <impl JsonSchema for SketchStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/sketch.rs:341:9: replace <impl JsonSchema for SketchStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/sketch.rs:341:9: replace <impl JsonSchema for SketchStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:341:9: replace <impl JsonSchema for SketchStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:345:9: replace <impl JsonSchema for SketchStateSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:361:9: replace <impl JsonSchema for MemberStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/sketch.rs:361:9: replace <impl JsonSchema for MemberStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/sketch.rs:361:9: replace <impl JsonSchema for MemberStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:361:9: replace <impl JsonSchema for MemberStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:365:9: replace <impl JsonSchema for MemberStateSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:380:9: replace <impl JsonSchema for ConstraintStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("")
+crates/silico-core/src/command/wire/sketch.rs:380:9: replace <impl JsonSchema for ConstraintStateSchema>::schema_name -> Cow<'static, str> with Cow::Borrowed("xyzzy")
+crates/silico-core/src/command/wire/sketch.rs:380:9: replace <impl JsonSchema for ConstraintStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:380:9: replace <impl JsonSchema for ConstraintStateSchema>::schema_name -> Cow<'static, str> with Cow::Owned("xyzzy".to_owned())
+crates/silico-core/src/command/wire/sketch.rs:384:9: replace <impl JsonSchema for ConstraintStateSchema>::json_schema -> Schema with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:49:9: replace <impl ToWire for SketchRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch.rs:66:9: replace <impl ToWire for SketchRead>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:116:9: replace SketchRemoveRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:134:5: replace references -> Option<Vec<Reference>> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:134:5: replace references -> Option<Vec<Reference>> with Some(vec![Default::default()])
+crates/silico-core/src/command/wire/sketch_edits.rs:134:5: replace references -> Option<Vec<Reference>> with Some(vec![])
+crates/silico-core/src/command/wire/sketch_edits.rs:143:36: replace match guard let Some(reference) = Reference::new(text) with false in references
+crates/silico-core/src/command/wire/sketch_edits.rs:143:36: replace match guard let Some(reference) = Reference::new(text) with true in references
+crates/silico-core/src/command/wire/sketch_edits.rs:165:9: replace <impl ToWire for SketchRemoveRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:181:9: replace <impl ToWire for SketchEdited>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:197:5: replace members -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:292:9: replace SketchSplitRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:314:9: replace <impl ToWire for SketchSplitRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:345:9: replace SketchTrimRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:367:9: replace <impl ToWire for SketchTrimRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:395:9: replace SketchUnjoinRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:417:9: replace <impl ToWire for SketchUnjoinRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:41:9: replace SketchAddRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:443:9: replace SketchMergeRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:461:9: replace <impl ToWire for SketchMergeRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:508:9: replace SketchExtendRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:545:9: replace <impl ToWire for SketchExtendRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:588:9: replace SketchJoinRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:606:9: replace <impl ToWire for SketchJoinRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:620:9: replace <impl ToWire for SketchJoined>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:643:9: replace <impl ToWire for SketchCut>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:665:5: replace member -> Option<ElementId> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:665:5: replace member -> Option<ElementId> with Some(Default::default())
+crates/silico-core/src/command/wire/sketch_edits.rs:667:32: replace match guard let Some(id) = ElementId::new(text) with false in member
+crates/silico-core/src/command/wire/sketch_edits.rs:667:32: replace match guard let Some(id) = ElementId::new(text) with true in member
+crates/silico-core/src/command/wire/sketch_edits.rs:66:5: replace list -> Option<&'a Node> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:66:5: replace list -> Option<&'a Node> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/command/wire/sketch_edits.rs:682:5: replace members_list -> Option<Vec<ElementId>> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:682:5: replace members_list -> Option<Vec<ElementId>> with Some(vec![Default::default()])
+crates/silico-core/src/command/wire/sketch_edits.rs:682:5: replace members_list -> Option<Vec<ElementId>> with Some(vec![])
+crates/silico-core/src/command/wire/sketch_edits.rs:68:9: delete match arm Value::Array(_) in list
+crates/silico-core/src/command/wire/sketch_edits.rs:693:5: replace member_items -> Option<Vec<ElementId>> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:693:5: replace member_items -> Option<Vec<ElementId>> with Some(vec![Default::default()])
+crates/silico-core/src/command/wire/sketch_edits.rs:693:5: replace member_items -> Option<Vec<ElementId>> with Some(vec![])
+crates/silico-core/src/command/wire/sketch_edits.rs:697:36: replace match guard let Some(id) = ElementId::new(text) with false in member_items
+crates/silico-core/src/command/wire/sketch_edits.rs:697:36: replace match guard let Some(id) = ElementId::new(text) with true in member_items
+crates/silico-core/src/command/wire/sketch_edits.rs:717:5: replace new_ids -> Option<Option<Vec<ElementId>>> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:717:5: replace new_ids -> Option<Option<Vec<ElementId>>> with Some(None)
+crates/silico-core/src/command/wire/sketch_edits.rs:717:5: replace new_ids -> Option<Option<Vec<ElementId>>> with Some(Some(vec![Default::default()]))
+crates/silico-core/src/command/wire/sketch_edits.rs:717:5: replace new_ids -> Option<Option<Vec<ElementId>>> with Some(Some(vec![]))
+crates/silico-core/src/command/wire/sketch_edits.rs:731:5: replace position -> Option<[f64; 2]> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:731:5: replace position -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:731:5: replace position -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:731:5: replace position -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:737:5: replace position_of -> Option<[f64; 2]> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:737:5: replace position_of -> Option<[f64; 2]> with Some([-1.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:737:5: replace position_of -> Option<[f64; 2]> with Some([0.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:737:5: replace position_of -> Option<[f64; 2]> with Some([1.0; 2])
+crates/silico-core/src/command/wire/sketch_edits.rs:756:13: delete match arm Value::Number(text) in position_of
+crates/silico-core/src/command/wire/sketch_edits.rs:778:5: replace positions -> Option<Vec<[f64; 2]>> with None
+crates/silico-core/src/command/wire/sketch_edits.rs:778:5: replace positions -> Option<Vec<[f64; 2]>> with Some(vec![[-1.0; 2]])
+crates/silico-core/src/command/wire/sketch_edits.rs:778:5: replace positions -> Option<Vec<[f64; 2]>> with Some(vec![[0.0; 2]])
+crates/silico-core/src/command/wire/sketch_edits.rs:778:5: replace positions -> Option<Vec<[f64; 2]>> with Some(vec![[1.0; 2]])
+crates/silico-core/src/command/wire/sketch_edits.rs:778:5: replace positions -> Option<Vec<[f64; 2]>> with Some(vec![])
+crates/silico-core/src/command/wire/sketch_edits.rs:796:5: replace position_wire -> Json<'static> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:801:5: replace ids_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/sketch_edits.rs:80:9: replace <impl ToWire for SketchAddRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:102:31: replace && with || in CommitRequest::read
+crates/silico-core/src/command/wire/transaction.rs:127:9: replace <impl ToWire for CommitRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:186:9: replace <impl ToWire for Transaction>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:201:9: replace <impl ToWire for Stepped>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:239:9: replace <impl ToWire for Reformatted>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:59:9: replace StepRequest::read -> Result<Self, Problems> with Ok(Default::default())
+crates/silico-core/src/command/wire/transaction.rs:75:9: replace <impl ToWire for StepRequest>::to_wire -> Json<'_> with Default::default()
+crates/silico-core/src/command/wire/transaction.rs:97:9: replace CommitRequest::read -> Result<Self, Problems> with Ok(Default::default())

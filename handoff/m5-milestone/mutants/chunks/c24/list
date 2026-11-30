@@ -1,0 +1,580 @@
+crates/silico-app/src/tab.rs:2724:9: replace Tab::take_toasts -> Vec<Toast> with vec![]
+crates/silico-app/src/tab.rs:2724:9: replace Tab::take_toasts -> Vec<Toast> with vec![Default::default()]
+crates/silico-app/src/tab.rs:2730:9: replace Tab::take_stopped -> Option<StoppedAt> with None
+crates/silico-app/src/tab.rs:2730:9: replace Tab::take_stopped -> Option<StoppedAt> with Some(Default::default())
+crates/silico-app/src/tab.rs:2735:9: replace Tab::select_other -> &crate::select_other::SelectOther with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2741:9: replace Tab::select_other_key with ()
+crates/silico-app/src/tab.rs:2746:9: replace Tab::boxing with ()
+crates/silico-app/src/tab.rs:2752:9: replace Tab::selection -> &crate::selection::Selection with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2757:9: replace Tab::selection_mut -> &mut crate::selection::Selection with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2765:9: replace Tab::light_selection with ()
+crates/silico-app/src/tab.rs:2774:9: replace Tab::menu_selects -> bool with true
+crates/silico-app/src/tab.rs:2774:9: replace Tab::menu_selects -> bool with false
+crates/silico-app/src/tab.rs:2775:9: delete ! in Tab::menu_selects
+crates/silico-app/src/tab.rs:2775:21: replace && with || in Tab::menu_selects
+crates/silico-app/src/tab.rs:2775:24: delete ! in Tab::menu_selects
+crates/silico-app/src/tab.rs:2784:9: replace Tab::canvas_unshown with ()
+crates/silico-app/src/tab.rs:2785:12: delete ! in Tab::canvas_unshown
+crates/silico-app/src/tab.rs:2793:9: replace Tab::measures -> &crate::measures::Measures with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2800:9: replace Tab::menu_face -> &crate::measures::Measures with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2813:9: replace Tab::menu_face_read with ()
+crates/silico-app/src/tab.rs:2844:9: replace Tab::measure with ()
+crates/silico-app/src/tab.rs:2851:15: replace == with != in Tab::measure
+crates/silico-app/src/tab.rs:2861:9: replace Tab::published_model -> Option<crate::model_measures::ModelKey> with None
+crates/silico-app/src/tab.rs:2861:9: replace Tab::published_model -> Option<crate::model_measures::ModelKey> with Some(Default::default())
+crates/silico-app/src/tab.rs:2868:9: replace Tab::model_measures -> &crate::model_measures::ModelMeasures with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/tab.rs:2881:9: replace Tab::measure_model with ()
+crates/silico-app/src/tab.rs:2902:9: replace Tab::anything_wrong -> bool with true
+crates/silico-app/src/tab.rs:2902:9: replace Tab::anything_wrong -> bool with false
+crates/silico-app/src/tab.rs:2909:9: replace Tab::rebuilt_ms -> Option<u64> with None
+crates/silico-app/src/tab.rs:2909:9: replace Tab::rebuilt_ms -> Option<u64> with Some(0)
+crates/silico-app/src/tab.rs:2909:9: replace Tab::rebuilt_ms -> Option<u64> with Some(1)
+crates/silico-app/src/tab.rs:2911:35: replace == with != in Tab::rebuilt_ms
+crates/silico-app/src/tab.rs:2918:9: replace Tab::errors -> u64 with 0
+crates/silico-app/src/tab.rs:2918:9: replace Tab::errors -> u64 with 1
+crates/silico-app/src/tab.rs:2930:9: replace Tab::name -> &str with ""
+crates/silico-app/src/tab.rs:2930:9: replace Tab::name -> &str with "xyzzy"
+crates/silico-app/src/tab.rs:2938:9: replace Tab::is_untitled -> bool with true
+crates/silico-app/src/tab.rs:2938:9: replace Tab::is_untitled -> bool with false
+crates/silico-app/src/tab.rs:2946:9: replace Tab::changed -> bool with true
+crates/silico-app/src/tab.rs:2946:9: replace Tab::changed -> bool with false
+crates/silico-app/src/tab.rs:2946:26: replace != with == in Tab::changed
+crates/silico-app/src/tab.rs:2955:9: replace Tab::transaction -> Option<&silico_core::command::Transaction> with None
+crates/silico-app/src/tab.rs:2955:9: replace Tab::transaction -> Option<&silico_core::command::Transaction> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/tab.rs:2963:9: replace Tab::synced -> bool with true
+crates/silico-app/src/tab.rs:2963:9: replace Tab::synced -> bool with false
+crates/silico-app/src/tab.rs:2963:23: replace == with != in Tab::synced
+crates/silico-app/src/tab.rs:2968:9: replace Tab::stepping -> bool with true
+crates/silico-app/src/tab.rs:2968:9: replace Tab::stepping -> bool with false
+crates/silico-app/src/tab.rs:2972:13: replace || with && in Tab::stepping
+crates/silico-app/src/tab.rs:2995:9: replace Tab::undoable -> bool with true
+crates/silico-app/src/tab.rs:2995:9: replace Tab::undoable -> bool with false
+crates/silico-app/src/tab.rs:2995:27: replace || with && in Tab::undoable
+crates/silico-app/src/tab.rs:2996:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:2996:16: delete ! in Tab::undoable
+crates/silico-app/src/tab.rs:2997:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:2997:16: delete ! in Tab::undoable
+crates/silico-app/src/tab.rs:2998:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:2998:16: delete ! in Tab::undoable
+crates/silico-app/src/tab.rs:2999:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:3000:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:3000:16: delete ! in Tab::undoable
+crates/silico-app/src/tab.rs:3001:13: replace && with || in Tab::undoable
+crates/silico-app/src/tab.rs:3002:17: replace || with && in Tab::undoable
+crates/silico-app/src/tab.rs:3002:20: delete ! in Tab::undoable
+crates/silico-app/src/tab.rs:3003:17: replace || with && in Tab::undoable
+crates/silico-app/src/tab.rs:3005:65: replace > with == in Tab::undoable
+crates/silico-app/src/tab.rs:3005:65: replace > with < in Tab::undoable
+crates/silico-app/src/tab.rs:3005:65: replace > with >= in Tab::undoable
+crates/silico-app/src/tab.rs:3014:9: replace Tab::next_redo -> Option<(&Revision, &Step)> with None
+crates/silico-app/src/tab.rs:3014:9: replace Tab::next_redo -> Option<(&Revision, &Step)> with Some((Box::leak(Box::new(Default::default())), Box::leak(Box::new(Default::default()))))
+crates/silico-app/src/tab.rs:3015:58: replace != with == in Tab::next_redo
+crates/silico-app/src/tab.rs:3028:9: replace Tab::redoable -> bool with true
+crates/silico-app/src/tab.rs:3028:9: replace Tab::redoable -> bool with false
+crates/silico-app/src/tab.rs:3029:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3029:16: delete ! in Tab::redoable
+crates/silico-app/src/tab.rs:3030:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3030:16: delete ! in Tab::redoable
+crates/silico-app/src/tab.rs:3031:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3031:16: delete ! in Tab::redoable
+crates/silico-app/src/tab.rs:3032:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3032:67: replace > with == in Tab::redoable
+crates/silico-app/src/tab.rs:3032:67: replace > with < in Tab::redoable
+crates/silico-app/src/tab.rs:3032:67: replace > with >= in Tab::redoable
+crates/silico-app/src/tab.rs:3033:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3035:43: replace != with == in Tab::redoable
+crates/silico-app/src/tab.rs:3036:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3037:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3037:16: delete ! in Tab::redoable
+crates/silico-app/src/tab.rs:3038:13: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3038:18: delete ! in Tab::redoable
+crates/silico-app/src/tab.rs:3038:33: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3039:17: replace || with && in Tab::redoable
+crates/silico-app/src/tab.rs:3040:21: replace && with || in Tab::redoable
+crates/silico-app/src/tab.rs:3042:69: replace > with == in Tab::redoable
+crates/silico-app/src/tab.rs:3042:69: replace > with < in Tab::redoable
+crates/silico-app/src/tab.rs:3042:69: replace > with >= in Tab::redoable
+crates/silico-app/src/tab.rs:3051:9: replace Tab::undo_step -> Option<String> with None
+crates/silico-app/src/tab.rs:3051:9: replace Tab::undo_step -> Option<String> with Some(String::new())
+crates/silico-app/src/tab.rs:3051:9: replace Tab::undo_step -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/tab.rs:3051:12: delete ! in Tab::undo_step
+crates/silico-app/src/tab.rs:3051:29: replace || with && in Tab::undo_step
+crates/silico-app/src/tab.rs:3051:32: delete ! in Tab::undo_step
+crates/silico-app/src/tab.rs:3062:9: replace Tab::redo_step -> Option<String> with None
+crates/silico-app/src/tab.rs:3062:9: replace Tab::redo_step -> Option<String> with Some(String::new())
+crates/silico-app/src/tab.rs:3062:9: replace Tab::redo_step -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/tab.rs:3062:12: delete ! in Tab::redo_step
+crates/silico-app/src/tab.rs:3062:29: replace || with && in Tab::redo_step
+crates/silico-app/src/tab.rs:3062:32: delete ! in Tab::redo_step
+crates/silico-app/src/tab.rs:3074:9: replace Tab::step_label -> Option<String> with None
+crates/silico-app/src/tab.rs:3074:9: replace Tab::step_label -> Option<String> with Some(String::new())
+crates/silico-app/src/tab.rs:3074:9: replace Tab::step_label -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/tab.rs:3077:17: replace && with || in Tab::step_label
+crates/silico-app/src/tab.rs:3078:31: replace == with != in Tab::step_label
+crates/silico-app/src/tab.rs:3080:33: replace == with != in Tab::step_label
+crates/silico-app/src/tab.rs:3103:9: replace Tab::nothing_to_step with ()
+crates/silico-app/src/tab.rs:3109:13: replace || with && in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3109:16: delete ! in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3110:13: replace || with && in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3111:13: replace || with && in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3112:13: replace || with && in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3112:16: delete ! in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3113:13: replace || with && in Tab::nothing_to_step
+crates/silico-app/src/tab.rs:3128:9: replace Tab::disk_unchanged -> bool with true
+crates/silico-app/src/tab.rs:3128:9: replace Tab::disk_unchanged -> bool with false
+crates/silico-app/src/tab.rs:3130:47: replace == with != in Tab::disk_unchanged
+crates/silico-app/src/tab.rs:3140:9: replace Tab::nothing_to_save -> bool with true
+crates/silico-app/src/tab.rs:3140:9: replace Tab::nothing_to_save -> bool with false
+crates/silico-app/src/tab.rs:3140:27: replace || with && in Tab::nothing_to_save
+crates/silico-app/src/tab.rs:3140:49: replace || with && in Tab::nothing_to_save
+crates/silico-app/src/tab.rs:3140:52: delete ! in Tab::nothing_to_save
+crates/silico-app/src/tab.rs:3154:9: replace Tab::step_text -> Option<String> with None
+crates/silico-app/src/tab.rs:3154:9: replace Tab::step_text -> Option<String> with Some(String::new())
+crates/silico-app/src/tab.rs:3154:9: replace Tab::step_text -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/tab.rs:3178:9: replace Tab::unsaved_edits -> usize with 0
+crates/silico-app/src/tab.rs:3178:9: replace Tab::unsaved_edits -> usize with 1
+crates/silico-app/src/tab.rs:3189:9: replace Tab::edits_now -> usize with 0
+crates/silico-app/src/tab.rs:3189:9: replace Tab::edits_now -> usize with 1
+crates/silico-app/src/tab.rs:3192:12: delete ! in Tab::edits_now
+crates/silico-app/src/tab.rs:3197:21: replace match guard self.in_dialog() with true in Tab::edits_now
+crates/silico-app/src/tab.rs:3197:21: replace match guard self.in_dialog() with false in Tab::edits_now
+crates/silico-app/src/tab.rs:3207:9: replace Tab::count_to -> usize with 0
+crates/silico-app/src/tab.rs:3207:9: replace Tab::count_to -> usize with 1
+crates/silico-app/src/tab.rs:3210:46: replace != with == in Tab::count_to
+crates/silico-app/src/tab.rs:3214:66: replace <= with > in Tab::count_to
+crates/silico-app/src/tab.rs:3217:54: replace < with == in Tab::count_to
+crates/silico-app/src/tab.rs:3217:54: replace < with > in Tab::count_to
+crates/silico-app/src/tab.rs:3217:54: replace < with <= in Tab::count_to
+crates/silico-app/src/tab.rs:3229:9: replace Tab::count_closed with ()
+crates/silico-app/src/tab.rs:3231:16: replace && with || in Tab::count_closed
+crates/silico-app/src/tab.rs:3231:49: replace != with == in Tab::count_closed
+crates/silico-app/src/tab.rs:3231:57: replace || with && in Tab::count_closed
+crates/silico-app/src/tab.rs:3231:60: delete ! in Tab::count_closed
+crates/silico-app/src/tab.rs:3231:79: replace || with && in Tab::count_closed
+crates/silico-app/src/tab.rs:3232:53: replace + with - in Tab::count_closed
+crates/silico-app/src/tab.rs:3232:53: replace + with * in Tab::count_closed
+crates/silico-app/src/tab.rs:3242:9: replace Tab::sketch_lets_undo -> bool with true
+crates/silico-app/src/tab.rs:3242:9: replace Tab::sketch_lets_undo -> bool with false
+crates/silico-app/src/tab.rs:3246:42: replace != with == in Tab::sketch_lets_undo
+crates/silico-app/src/tab.rs:3246:66: replace || with && in Tab::sketch_lets_undo
+crates/silico-app/src/tab.rs:3254:9: replace Tab::change_under_way -> bool with true
+crates/silico-app/src/tab.rs:3254:9: replace Tab::change_under_way -> bool with false
+crates/silico-app/src/tab.rs:3254:9: delete ! in Tab::change_under_way
+crates/silico-app/src/tab.rs:3254:28: replace || with && in Tab::change_under_way
+crates/silico-app/src/tab.rs:3260:9: replace Tab::sketch_name -> String with String::new()
+crates/silico-app/src/tab.rs:3260:9: replace Tab::sketch_name -> String with "xyzzy".into()
+crates/silico-app/src/tab.rs:3263:78: replace == with != in Tab::sketch_name
+crates/silico-app/src/tab.rs:3270:9: replace Tab::sketch_opened_at -> Option<Revision> with None
+crates/silico-app/src/tab.rs:3270:9: replace Tab::sketch_opened_at -> Option<Revision> with Some(Default::default())
+crates/silico-app/src/tab.rs:3280:9: replace Tab::unsaved -> bool with true
+crates/silico-app/src/tab.rs:3280:9: replace Tab::unsaved -> bool with false
+crates/silico-app/src/tab.rs:3281:13: replace || with && in Tab::unsaved
+crates/silico-app/src/tab.rs:3281:16: delete ! in Tab::unsaved
+crates/silico-app/src/tab.rs:3282:13: replace || with && in Tab::unsaved
+crates/silico-app/src/tab.rs:3283:13: replace || with && in Tab::unsaved
+crates/silico-app/src/tab.rs:3283:34: replace && with || in Tab::unsaved
+crates/silico-app/src/tab.rs:3283:37: delete ! in Tab::unsaved
+crates/silico-app/src/tab.rs:3293:9: replace Tab::changing -> bool with true
+crates/silico-app/src/tab.rs:3293:9: replace Tab::changing -> bool with false
+crates/silico-app/src/tab.rs:3352:16: replace || with && in Tab::changing
+crates/silico-app/src/tab.rs:3352:25: replace || with && in Tab::changing
+crates/silico-app/src/tab.rs:3368:9: replace Tab::save_as with ()
+crates/silico-app/src/tab.rs:3384:9: replace Tab::take_replace_asked -> Option<(String, bool)> with None
+crates/silico-app/src/tab.rs:3384:9: replace Tab::take_replace_asked -> Option<(String, bool)> with Some((String::new(), true))
+crates/silico-app/src/tab.rs:3384:9: replace Tab::take_replace_asked -> Option<(String, bool)> with Some((String::new(), false))
+crates/silico-app/src/tab.rs:3384:9: replace Tab::take_replace_asked -> Option<(String, bool)> with Some(("xyzzy".into(), true))
+crates/silico-app/src/tab.rs:3384:9: replace Tab::take_replace_asked -> Option<(String, bool)> with Some(("xyzzy".into(), false))
+crates/silico-app/src/tab.rs:3389:9: replace Tab::saving_as -> bool with true
+crates/silico-app/src/tab.rs:3389:9: replace Tab::saving_as -> bool with false
+crates/silico-app/src/tab.rs:3393:13: replace || with && in Tab::saving_as
+crates/silico-app/src/tab.rs:3401:9: replace Tab::take_close_refused -> bool with true
+crates/silico-app/src/tab.rs:3401:9: replace Tab::take_close_refused -> bool with false
+crates/silico-app/src/tab.rs:3407:9: replace Tab::poll with ()
+crates/silico-app/src/tab.rs:3419:17: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3419:37: replace != with == in Tab::poll
+crates/silico-app/src/tab.rs:3420:17: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3420:20: delete ! in Tab::poll
+crates/silico-app/src/tab.rs:3421:17: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3422:17: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3435:33: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3435:36: delete ! in Tab::poll
+crates/silico-app/src/tab.rs:3443:41: replace == with != in Tab::poll
+crates/silico-app/src/tab.rs:3444:21: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3445:39: replace == with != in Tab::poll
+crates/silico-app/src/tab.rs:3446:29: replace && with || in Tab::poll
+crates/silico-app/src/tab.rs:3447:33: delete ! in Tab::poll
+crates/silico-app/src/tab.rs:3501:9: replace Tab::read_sketches with ()
+crates/silico-app/src/tab.rs:3542:9: replace Tab::announce_reload with ()
+crates/silico-app/src/tab.rs:3542:21: replace += with -= in Tab::announce_reload
+crates/silico-app/src/tab.rs:3542:21: replace += with *= in Tab::announce_reload
+crates/silico-app/src/tab.rs:3555:26: delete ! in Tab::announce_reload
+crates/silico-app/src/tab.rs:3573:9: replace Tab::reload_is_new -> bool with true
+crates/silico-app/src/tab.rs:3573:9: replace Tab::reload_is_new -> bool with false
+crates/silico-app/src/tab.rs:3573:47: replace > with == in Tab::reload_is_new
+crates/silico-app/src/tab.rs:3573:47: replace > with < in Tab::reload_is_new
+crates/silico-app/src/tab.rs:3573:47: replace > with >= in Tab::reload_is_new
+crates/silico-app/src/tab.rs:3586:9: replace Tab::reload_in with ()
+crates/silico-app/src/tab.rs:3589:30: replace || with && in Tab::reload_in
+crates/silico-app/src/tab.rs:3589:50: replace != with == in Tab::reload_in
+crates/silico-app/src/tab.rs:3589:62: replace && with || in Tab::reload_in
+crates/silico-app/src/tab.rs:3609:9: replace Tab::reload_after_end with ()
+crates/silico-app/src/tab.rs:3610:13: replace && with || in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3610:16: delete ! in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3611:13: replace && with || in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3611:16: delete ! in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3612:13: replace && with || in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3612:33: replace < with == in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3612:33: replace < with > in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3612:33: replace < with <= in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3613:13: replace && with || in Tab::reload_after_end
+crates/silico-app/src/tab.rs:3622:9: replace Tab::took_session with ()
+crates/silico-app/src/tab.rs:3623:13: replace && with || in Tab::took_session
+crates/silico-app/src/tab.rs:3623:33: replace >= with < in Tab::took_session
+crates/silico-app/src/tab.rs:3631:9: replace Tab::take_answers with ()
+crates/silico-app/src/tab.rs:3650:35: replace match guard !reached && self.published.is_some() with true in Tab::take_answers
+crates/silico-app/src/tab.rs:3650:35: replace match guard !reached && self.published.is_some() with false in Tab::take_answers
+crates/silico-app/src/tab.rs:3650:35: delete ! in Tab::take_answers
+crates/silico-app/src/tab.rs:3650:44: replace && with || in Tab::take_answers
+crates/silico-app/src/tab.rs:3667:32: replace && with || in Tab::take_answers
+crates/silico-app/src/tab.rs:3703:9: replace Tab::took_check_answer with ()
+crates/silico-app/src/tab.rs:3721:13: delete ! in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3721:25: replace && with || in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3721:43: replace && with || in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3721:51: replace == with != in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3723:36: replace && with || in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3723:52: replace == with != in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3726:13: replace && with || in Tab::took_check_answer
+crates/silico-app/src/tab.rs:3736:9: replace Tab::take_diffs with ()
+crates/silico-app/src/tab.rs:3746:54: delete ! in Tab::take_diffs
+crates/silico-app/src/tab.rs:3759:13: replace && with || in Tab::take_diffs
+crates/silico-app/src/tab.rs:3764:13: replace && with || in Tab::take_diffs
+crates/silico-app/src/tab.rs:3777:9: replace Tab::show_changes with ()
+crates/silico-app/src/tab.rs:3794:9: replace Tab::hide_changes with ()
+crates/silico-app/src/tab.rs:3811:9: replace Tab::restore with ()
+crates/silico-app/src/tab.rs:3811:27: replace || with && in Tab::restore
+crates/silico-app/src/tab.rs:3811:45: replace || with && in Tab::restore
+crates/silico-app/src/tab.rs:3824:9: replace Tab::restoring -> bool with true
+crates/silico-app/src/tab.rs:3824:9: replace Tab::restoring -> bool with false
+crates/silico-app/src/tab.rs:3828:13: replace || with && in Tab::restoring
+crates/silico-app/src/tab.rs:3837:9: replace Tab::restore_refused with ()
+crates/silico-app/src/tab.rs:3839:31: replace match guard reloaded.from == revision with true in Tab::restore_refused
+crates/silico-app/src/tab.rs:3839:31: replace match guard reloaded.from == revision with false in Tab::restore_refused
+crates/silico-app/src/tab.rs:3839:45: replace == with != in Tab::restore_refused
+crates/silico-app/src/tab.rs:3847:9: replace Tab::took_refusal with ()
+crates/silico-app/src/tab.rs:3856:9: replace Tab::took_timeline with ()
+crates/silico-app/src/tab.rs:3856:12: delete ! in Tab::took_timeline
+crates/silico-app/src/tab.rs:3860:37: replace == with != in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:48: replace > with == in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:48: replace > with < in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:48: replace > with >= in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:52: replace || with && in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:70: replace > with == in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:70: replace > with < in Tab::took_timeline
+crates/silico-app/src/tab.rs:3867:70: replace > with >= in Tab::took_timeline
+crates/silico-app/src/tab.rs:3873:30: replace == with != in Tab::took_timeline
+crates/silico-app/src/tab.rs:3888:9: replace Tab::take -> Option<Under> with None
+crates/silico-app/src/tab.rs:3888:9: replace Tab::take -> Option<Under> with Some(Default::default())
+crates/silico-app/src/tab.rs:3921:25: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:3921:28: delete ! in Tab::take
+crates/silico-app/src/tab.rs:3925:29: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:3926:29: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:3929:73: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:3970:44: replace |= with &= in Tab::take
+crates/silico-app/src/tab.rs:3972:39: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:3977:46: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:3983:52: replace |= with &= in Tab::take
+crates/silico-app/src/tab.rs:4007:48: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4007:69: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4007:72: delete ! in Tab::take
+crates/silico-app/src/tab.rs:4008:37: replace += with -= in Tab::take
+crates/silico-app/src/tab.rs:4008:37: replace += with *= in Tab::take
+crates/silico-app/src/tab.rs:4036:64: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4036:85: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4050:36: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4061:34: replace match guard self.edits.idle() with true in Tab::take
+crates/silico-app/src/tab.rs:4061:34: replace match guard self.edits.idle() with false in Tab::take
+crates/silico-app/src/tab.rs:4061:67: replace += with -= in Tab::take
+crates/silico-app/src/tab.rs:4061:67: replace += with *= in Tab::take
+crates/silico-app/src/tab.rs:4063:42: replace match guard offered with true in Tab::take
+crates/silico-app/src/tab.rs:4063:42: replace match guard offered with false in Tab::take
+crates/silico-app/src/tab.rs:4188:57: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4202:37: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4202:44: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4248:37: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4250:29: delete match arm (Ok(_), Some(session)) in Tab::take
+crates/silico-app/src/tab.rs:4299:79: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4357:42: replace != with == in Tab::take
+crates/silico-app/src/tab.rs:4367:47: replace match guard stale(problems) with true in Tab::take
+crates/silico-app/src/tab.rs:4367:47: replace match guard stale(problems) with false in Tab::take
+crates/silico-app/src/tab.rs:4377:77: replace != with == in Tab::take
+crates/silico-app/src/tab.rs:4432:88: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4465:66: delete ! in Tab::take
+crates/silico-app/src/tab.rs:4468:37: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4476:29: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4476:32: delete ! in Tab::take
+crates/silico-app/src/tab.rs:4477:29: replace && with || in Tab::take
+crates/silico-app/src/tab.rs:4479:58: replace != with == in Tab::take
+crates/silico-app/src/tab.rs:4606:29: delete ! in Tab::take
+crates/silico-app/src/tab.rs:4609:49: delete ! in Tab::take
+crates/silico-app/src/tab.rs:4638:71: replace == with != in Tab::take
+crates/silico-app/src/tab.rs:4643:45: replace += with -= in Tab::take
+crates/silico-app/src/tab.rs:4643:45: replace += with *= in Tab::take
+crates/silico-app/src/tab.rs:4653:44: replace |= with &= in Tab::take
+crates/silico-app/src/tab.rs:4687:9: replace Tab::stack_gone with ()
+crates/silico-app/src/tab.rs:4694:45: replace == with != in Tab::stack_gone
+crates/silico-app/src/tab.rs:4705:9: replace Tab::ended with ()
+crates/silico-app/src/tab.rs:4709:24: replace |= with &= in Tab::ended
+crates/silico-app/src/tab.rs:4717:36: replace |= with &= in Tab::ended
+crates/silico-app/src/tab.rs:4728:9: replace Tab::advance with ()
+crates/silico-app/src/tab.rs:4798:15: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:4803:16: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:4804:17: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4821:25: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4822:25: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4822:28: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:4823:25: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4823:28: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:4825:37: replace += with -= in Tab::advance
+crates/silico-app/src/tab.rs:4825:37: replace += with *= in Tab::advance
+crates/silico-app/src/tab.rs:4851:22: replace match guard kind.sweeps() && read_at != self.revision with true in Tab::advance
+crates/silico-app/src/tab.rs:4851:22: replace match guard kind.sweeps() && read_at != self.revision with false in Tab::advance
+crates/silico-app/src/tab.rs:4851:36: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4851:47: replace != with == in Tab::advance
+crates/silico-app/src/tab.rs:4864:22: replace match guard kind.sweeps() with true in Tab::advance
+crates/silico-app/src/tab.rs:4864:22: replace match guard kind.sweeps() with false in Tab::advance
+crates/silico-app/src/tab.rs:4886:56: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:4886:66: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:4895:60: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:4956:41: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5084:50: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5111:41: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5217:44: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5280:37: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5338:24: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5344:57: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5345:39: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5345:43: replace || with && in Tab::advance
+crates/silico-app/src/tab.rs:5345:57: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5346:31: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5346:53: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5346:56: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5391:48: replace match guard !self.transaction with true in Tab::advance
+crates/silico-app/src/tab.rs:5391:48: replace match guard !self.transaction with false in Tab::advance
+crates/silico-app/src/tab.rs:5391:48: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5401:50: replace match guard !self.transaction with true in Tab::advance
+crates/silico-app/src/tab.rs:5401:50: replace match guard !self.transaction with false in Tab::advance
+crates/silico-app/src/tab.rs:5401:50: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5426:32: replace += with -= in Tab::advance
+crates/silico-app/src/tab.rs:5426:32: replace += with *= in Tab::advance
+crates/silico-app/src/tab.rs:5435:32: replace += with -= in Tab::advance
+crates/silico-app/src/tab.rs:5435:32: replace += with *= in Tab::advance
+crates/silico-app/src/tab.rs:5465:41: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5465:91: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5467:25: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5469:50: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5471:50: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5477:41: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5477:47: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5477:56: replace != with == in Tab::advance
+crates/silico-app/src/tab.rs:5478:33: replace || with && in Tab::advance
+crates/silico-app/src/tab.rs:5478:36: delete ! in Tab::advance
+crates/silico-app/src/tab.rs:5478:54: replace || with && in Tab::advance
+crates/silico-app/src/tab.rs:5478:70: replace || with && in Tab::advance
+crates/silico-app/src/tab.rs:5499:49: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5499:59: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5499:66: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5500:50: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5500:60: replace && with || in Tab::advance
+crates/silico-app/src/tab.rs:5500:69: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5504:48: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5505:51: replace == with != in Tab::advance
+crates/silico-app/src/tab.rs:5534:9: replace Tab::read_restored_from with ()
+crates/silico-app/src/tab.rs:5539:12: delete ! in Tab::read_restored_from
+crates/silico-app/src/tab.rs:5539:16: replace && with || in Tab::read_restored_from
+crates/silico-app/src/tab.rs:5539:19: delete ! in Tab::read_restored_from
+crates/silico-app/src/tab.rs:5558:9: replace Tab::judge_created with ()
+crates/silico-app/src/tab.rs:5558:68: replace == with != in Tab::judge_created
+crates/silico-app/src/tab.rs:5585:9: replace Tab::blocked -> bool with true
+crates/silico-app/src/tab.rs:5585:9: replace Tab::blocked -> bool with false
+crates/silico-app/src/tab.rs:5586:13: replace || with && in Tab::blocked
+crates/silico-app/src/tab.rs:5587:13: replace || with && in Tab::blocked
+crates/silico-app/src/tab.rs:5588:13: replace || with && in Tab::blocked
+crates/silico-app/src/tab.rs:5619:9: replace Tab::dragging -> bool with true
+crates/silico-app/src/tab.rs:5619:9: replace Tab::dragging -> bool with false
+crates/silico-app/src/tab.rs:5628:9: replace Tab::leave_drag with ()
+crates/silico-app/src/tab.rs:5631:12: delete ! in Tab::leave_drag
+crates/silico-app/src/tab.rs:5642:9: replace Tab::cancel_drag -> bool with true
+crates/silico-app/src/tab.rs:5642:9: replace Tab::cancel_drag -> bool with false
+crates/silico-app/src/tab.rs:5648:12: delete ! in Tab::cancel_drag
+crates/silico-app/src/tab.rs:5660:9: replace Tab::quiet -> bool with true
+crates/silico-app/src/tab.rs:5660:9: replace Tab::quiet -> bool with false
+crates/silico-app/src/tab.rs:5661:13: replace && with || in Tab::quiet
+crates/silico-app/src/tab.rs:5662:13: replace && with || in Tab::quiet
+crates/silico-app/src/tab.rs:5663:13: replace && with || in Tab::quiet
+crates/silico-app/src/tab.rs:5663:16: delete ! in Tab::quiet
+crates/silico-app/src/tab.rs:5664:13: replace && with || in Tab::quiet
+crates/silico-app/src/tab.rs:5664:16: delete ! in Tab::quiet
+crates/silico-app/src/tab.rs:5671:9: replace Tab::unsettled -> bool with true
+crates/silico-app/src/tab.rs:5671:9: replace Tab::unsettled -> bool with false
+crates/silico-app/src/tab.rs:5671:9: delete ! in Tab::unsettled
+crates/silico-app/src/tab.rs:5679:9: replace Tab::applying -> bool with true
+crates/silico-app/src/tab.rs:5679:9: replace Tab::applying -> bool with false
+crates/silico-app/src/tab.rs:5679:9: delete ! in Tab::applying
+crates/silico-app/src/tab.rs:5680:13: replace || with && in Tab::applying
+crates/silico-app/src/tab.rs:5683:58: replace < with == in Tab::applying
+crates/silico-app/src/tab.rs:5683:58: replace < with > in Tab::applying
+crates/silico-app/src/tab.rs:5683:58: replace < with <= in Tab::applying
+crates/silico-app/src/tab.rs:5689:9: replace Tab::closing -> bool with true
+crates/silico-app/src/tab.rs:5689:9: replace Tab::closing -> bool with false
+crates/silico-app/src/tab.rs:5699:12: replace || with && in Tab::closing
+crates/silico-app/src/tab.rs:5719:9: replace Tab::edit with ()
+crates/silico-app/src/tab.rs:5730:9: replace Tab::edit_with_words with ()
+crates/silico-app/src/tab.rs:5746:9: replace Tab::move_feature with ()
+crates/silico-app/src/tab.rs:5775:9: replace Tab::suppress_feature with ()
+crates/silico-app/src/tab.rs:5799:9: replace Tab::remove_feature with ()
+crates/silico-app/src/tab.rs:5803:27: replace || with && in Tab::remove_feature
+crates/silico-app/src/tab.rs:5814:9: replace Tab::removing -> bool with true
+crates/silico-app/src/tab.rs:5814:9: replace Tab::removing -> bool with false
+crates/silico-app/src/tab.rs:5818:13: replace || with && in Tab::removing
+crates/silico-app/src/tab.rs:5832:9: replace Tab::rename with ()
+crates/silico-app/src/tab.rs:5853:9: replace Tab::finish_rename -> bool with true
+crates/silico-app/src/tab.rs:5853:9: replace Tab::finish_rename -> bool with false
+crates/silico-app/src/tab.rs:5858:44: replace == with != in Tab::finish_rename
+crates/silico-app/src/tab.rs:5871:9: replace Tab::start_rename with ()
+crates/silico-app/src/tab.rs:5871:29: replace || with && in Tab::start_rename
+crates/silico-app/src/tab.rs:5879:52: replace match guard !self.in_browser(&feature) with true in Tab::start_rename
+crates/silico-app/src/tab.rs:5879:52: replace match guard !self.in_browser(&feature) with false in Tab::start_rename
+crates/silico-app/src/tab.rs:5879:52: delete ! in Tab::start_rename
+crates/silico-app/src/tab.rs:5898:9: replace Tab::in_browser -> bool with true
+crates/silico-app/src/tab.rs:5898:9: replace Tab::in_browser -> bool with false
+crates/silico-app/src/tab.rs:5902:32: replace == with != in Tab::in_browser
+crates/silico-app/src/tab.rs:5907:9: replace Tab::name_of -> String with String::new()
+crates/silico-app/src/tab.rs:5907:9: replace Tab::name_of -> String with "xyzzy".into()
+crates/silico-app/src/tab.rs:5914:9: replace Tab::hush with ()
+crates/silico-app/src/tab.rs:5923:9: replace Tab::say_to_check with ()
+crates/silico-app/src/tab.rs:5923:28: replace != with == in Tab::say_to_check
+crates/silico-app/src/tab.rs:5923:54: replace || with && in Tab::say_to_check
+crates/silico-app/src/tab.rs:5944:9: replace Tab::curve_kind -> Option<ElementKind> with None
+crates/silico-app/src/tab.rs:5944:9: replace Tab::curve_kind -> Option<ElementKind> with Some(Default::default())
+crates/silico-app/src/tab.rs:5947:41: replace == with != in Tab::curve_kind
+crates/silico-app/src/tab.rs:5954:9: replace Tab::pieces_kind -> Option<ElementKind> with None
+crates/silico-app/src/tab.rs:5954:9: replace Tab::pieces_kind -> Option<ElementKind> with Some(Default::default())
+crates/silico-app/src/tab.rs:5959:38: replace == with != in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5959:48: replace || with && in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5959:59: replace == with != in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5964:37: replace == with != in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5964:47: replace || with && in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5964:58: replace == with != in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5968:31: replace == with != in Tab::pieces_kind
+crates/silico-app/src/tab.rs:5975:9: replace Tab::save with ()
+crates/silico-app/src/tab.rs:5980:13: delete match arm Some(Queued::Save{then_close:last}) in Tab::save
+crates/silico-app/src/tab.rs:5980:62: replace |= with &= in Tab::save
+crates/silico-app/src/tab.rs:5996:9: replace Tab::revert with ()
+crates/silico-app/src/tab.rs:6020:36: replace + with - in Tab::revert
+crates/silico-app/src/tab.rs:6020:36: replace + with * in Tab::revert
+crates/silico-app/src/tab.rs:6023:13: replace || with && in Tab::revert
+crates/silico-app/src/tab.rs:6036:17: delete match arm Queued::Click{click, ..} | Queued::Relate{click, ..} in Tab::revert
+crates/silico-app/src/tab.rs:6059:9: replace Tab::send_close with ()
+crates/silico-app/src/tab.rs:6063:45: replace && with || in Tab::send_close
+crates/silico-app/src/tab.rs:6063:48: delete ! in Tab::send_close
+crates/silico-app/src/tab.rs:6063:66: replace && with || in Tab::send_close
+crates/silico-app/src/tab.rs:6063:75: replace == with != in Tab::send_close
+crates/silico-app/src/tab.rs:6081:9: replace Tab::take_closing_picture -> Option<crate::thumbs::Closing> with None
+crates/silico-app/src/tab.rs:6081:9: replace Tab::take_closing_picture -> Option<crate::thumbs::Closing> with Some(Default::default())
+crates/silico-app/src/tab.rs:6089:9: replace Tab::close with ()
+crates/silico-app/src/tab.rs:6089:29: replace || with && in Tab::close
+crates/silico-app/src/tab.rs:6100:9: replace Tab::step with ()
+crates/silico-app/src/tab.rs:6118:9: replace Tab::export with ()
+crates/silico-app/src/tab.rs:6127:31: replace > with == in Tab::export
+crates/silico-app/src/tab.rs:6127:31: replace > with < in Tab::export
+crates/silico-app/src/tab.rs:6127:31: replace > with >= in Tab::export
+crates/silico-app/src/tab.rs:6136:9: replace Tab::replace_export with ()
+crates/silico-app/src/tab.rs:6145:9: replace Tab::stop_export with ()
+crates/silico-app/src/tab.rs:6156:9: replace Tab::export_opened with ()
+crates/silico-app/src/tab.rs:6166:9: replace Tab::exporting -> bool with true
+crates/silico-app/src/tab.rs:6166:9: replace Tab::exporting -> bool with false
+crates/silico-app/src/tab.rs:6171:9: replace Tab::take_exported -> bool with true
+crates/silico-app/src/tab.rs:6171:9: replace Tab::take_exported -> bool with false
+crates/silico-app/src/tab.rs:6178:9: replace Tab::take_export with ()
+crates/silico-app/src/tab.rs:6185:26: replace match guard disowned with true in Tab::take_export
+crates/silico-app/src/tab.rs:6185:26: replace match guard disowned with false in Tab::take_export
+crates/silico-app/src/tab.rs:6186:21: delete match arm Ok(_) in Tab::take_export
+crates/silico-app/src/tab.rs:6187:21: delete match arm Err(problems) in Tab::take_export
+crates/silico-app/src/tab.rs:6190:29: replace == with != in Tab::take_export
+crates/silico-app/src/tab.rs:6193:73: replace != with == in Tab::take_export
+crates/silico-app/src/tab.rs:6211:9: replace Tab::stoppable -> bool with true
+crates/silico-app/src/tab.rs:6211:9: replace Tab::stoppable -> bool with false
+crates/silico-app/src/tab.rs:6213:56: replace == with != in Tab::stoppable
+crates/silico-app/src/tab.rs:6221:9: replace Tab::stop with ()
+crates/silico-app/src/tab.rs:6234:9: replace Tab::stop_said with ()
+crates/silico-app/src/tab.rs:6243:9: replace Tab::stop_seen with ()
+crates/silico-app/src/tab.rs:6247:29: replace == with != in Tab::stop_seen
+crates/silico-app/src/tab.rs:6247:38: replace && with || in Tab::stop_seen
+crates/silico-app/src/tab.rs:6247:55: replace == with != in Tab::stop_seen
+crates/silico-app/src/tab.rs:6251:29: replace == with != in Tab::stop_seen
+crates/silico-app/src/tab.rs:6252:13: replace && with || in Tab::stop_seen
+crates/silico-app/src/tab.rs:6252:33: replace == with != in Tab::stop_seen
+crates/silico-app/src/tab.rs:6253:13: replace && with || in Tab::stop_seen
+crates/silico-app/src/tab.rs:6253:30: replace == with != in Tab::stop_seen
+crates/silico-app/src/tab.rs:6287:9: replace Tab::halt -> Result<(), Problems> with Ok(())
+crates/silico-app/src/tab.rs:6298:9: replace Tab::halt_with -> Result<(), Problems> with Ok(())
+crates/silico-app/src/tab.rs:6302:45: replace || with && in Tab::halt_with
+crates/silico-app/src/tab.rs:6308:13: replace && with || in Tab::halt_with
+crates/silico-app/src/tab.rs:6309:41: replace == with != in Tab::halt_with
+crates/silico-app/src/tab.rs:6310:21: replace && with || in Tab::halt_with
+crates/silico-app/src/tab.rs:6310:45: replace == with != in Tab::halt_with
+crates/silico-app/src/tab.rs:6326:9: replace Tab::cancel_own_reads -> (bool, bool) with (true, true)
+crates/silico-app/src/tab.rs:6326:9: replace Tab::cancel_own_reads -> (bool, bool) with (true, false)
+crates/silico-app/src/tab.rs:6326:9: replace Tab::cancel_own_reads -> (bool, bool) with (false, true)
+crates/silico-app/src/tab.rs:6326:9: replace Tab::cancel_own_reads -> (bool, bool) with (false, false)
+crates/silico-app/src/tab.rs:6334:18: replace == with != in Tab::cancel_own_reads
+crates/silico-app/src/tab.rs:6344:9: replace Tab::cancel_own -> bool with true
+crates/silico-app/src/tab.rs:6344:9: replace Tab::cancel_own -> bool with false
+crates/silico-app/src/tab.rs:6346:17: delete ! in Tab::cancel_own
+crates/silico-app/src/tab.rs:6347:21: replace && with || in Tab::cancel_own
+crates/silico-app/src/tab.rs:6353:17: delete ! in Tab::cancel_own
+crates/silico-app/src/tab.rs:6354:21: replace && with || in Tab::cancel_own
+crates/silico-app/src/tab.rs:6367:9: replace Tab::rebuild with ()
+crates/silico-app/src/tab.rs:6367:12: delete ! in Tab::rebuild
+crates/silico-app/src/tab.rs:6377:23: replace += with -= in Tab::rebuild
+crates/silico-app/src/tab.rs:6377:23: replace += with *= in Tab::rebuild
+crates/silico-app/src/tab.rs:6389:9: replace Tab::rebuild_all with ()
+crates/silico-app/src/tab.rs:6389:12: delete ! in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6395:55: replace > with == in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6395:55: replace > with < in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6395:55: replace > with >= in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6404:27: replace += with -= in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6404:27: replace += with *= in Tab::rebuild_all
+crates/silico-app/src/tab.rs:6409:9: replace Tab::file_gone -> bool with true
+crates/silico-app/src/tab.rs:6409:9: replace Tab::file_gone -> bool with false
+crates/silico-app/src/tab.rs:6411:47: replace == with != in Tab::file_gone
+crates/silico-app/src/tab.rs:6432:9: replace Tab::reload with ()
+crates/silico-app/src/tab.rs:6441:12: delete ! in Tab::reload
+crates/silico-app/src/tab.rs:6443:31: replace || with && in Tab::reload
+crates/silico-app/src/tab.rs:6455:9: replace Tab::can_rebuild_all -> bool with true
+crates/silico-app/src/tab.rs:6455:9: replace Tab::can_rebuild_all -> bool with false
+crates/silico-app/src/tab.rs:6455:33: replace && with || in Tab::can_rebuild_all
+crates/silico-app/src/tab.rs:6455:36: delete ! in Tab::can_rebuild_all
+crates/silico-app/src/tab.rs:6455:54: replace && with || in Tab::can_rebuild_all
+crates/silico-app/src/tab.rs:6455:57: delete ! in Tab::can_rebuild_all
+crates/silico-app/src/tab.rs:6455:73: replace && with || in Tab::can_rebuild_all
+crates/silico-app/src/tab.rs:6462:9: replace Tab::can_rebuild -> bool with true
+crates/silico-app/src/tab.rs:6462:9: replace Tab::can_rebuild -> bool with false
+crates/silico-app/src/tab.rs:6462:32: replace && with || in Tab::can_rebuild
+crates/silico-app/src/tab.rs:6462:35: delete ! in Tab::can_rebuild
+crates/silico-app/src/tab.rs:6477:9: replace Tab::escape_first -> bool with true
+crates/silico-app/src/tab.rs:6477:9: replace Tab::escape_first -> bool with false
+crates/silico-app/src/tab.rs:6477:39: replace || with && in Tab::escape_first
+crates/silico-app/src/tab.rs:6510:9: replace Tab::escape with ()
+crates/silico-app/src/tab.rs:6521:28: delete ! in Tab::escape
+crates/silico-app/src/tab.rs:6528:19: delete ! in Tab::escape
+crates/silico-app/src/tab.rs:6539:9: replace Tab::stop_quietly -> bool with true
+crates/silico-app/src/tab.rs:6539:9: replace Tab::stop_quietly -> bool with false
+crates/silico-app/src/tab.rs:6559:9: replace Tab::dialog_escape -> bool with true
+crates/silico-app/src/tab.rs:6559:9: replace Tab::dialog_escape -> bool with false
+crates/silico-app/src/tab.rs:6562:9: delete ! in Tab::dialog_escape
+crates/silico-app/src/tab.rs:6562:37: replace && with || in Tab::dialog_escape
+crates/silico-app/src/tab.rs:6562:40: delete ! in Tab::dialog_escape
+crates/silico-app/src/tab.rs:6562:66: replace && with || in Tab::dialog_escape
+crates/silico-app/src/tab.rs:6572:9: replace Tab::offer_disk_choice with ()
+crates/silico-app/src/tab.rs:6574:61: replace < with == in Tab::offer_disk_choice

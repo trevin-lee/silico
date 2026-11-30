@@ -1,0 +1,4 @@
+crates/silico-core/src/sketch_tools/infer.rs:492:28: replace && with || in pick_in
+crates/silico-core/src/sketch_tools/infer.rs:495:59: replace > with >= in pick_in
+crates/silico-core/src/sketch_tools/relate.rs:448:76: replace && with || in repeats
+crates/silico-core/src/sketch_tools/relate.rs:456:34: replace && with || in repeats

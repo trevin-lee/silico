@@ -1,0 +1,2 @@
+crates/silico-core/src/document/sketch_edit.rs:58:9: replace <impl Named for ElementId>::text -> &str with ""
+crates/silico-core/src/document/sketch_edit.rs:58:9: replace <impl Named for ElementId>::text -> &str with "xyzzy"

@@ -1,0 +1,7 @@
+crates/silico-core/src/sketch_tools/dimension.rs:1144:23: replace > with >= in off_line
+crates/silico-core/src/sketch_tools/dimension.rs:1163:24: replace > with >= in across
+crates/silico-core/src/sketch_tools/dimension.rs:1163:53: replace < with <= in across
+crates/silico-core/src/sketch_tools/dimension.rs:1220:44: replace > with >= in inside
+crates/silico-core/src/sketch_tools/dimension.rs:1220:61: replace > with >= in inside
+crates/silico-core/src/sketch_tools/dimension.rs:1357:43: replace > with >= in lines
+crates/silico-core/src/sketch_tools/geometry.rs:60:21: replace > with >= in to_segment

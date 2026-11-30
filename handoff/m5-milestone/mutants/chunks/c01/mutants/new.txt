@@ -1,0 +1,4 @@
+crates/silico-core/src/document/sketch_edit/trim.rs:131:21: replace > with >= in trim_with
+crates/silico-core/src/document/sketch_gate.rs:678:42: replace < with <= in check
+crates/silico-core/src/document/sketch_gate.rs:679:78: replace < with <= in check
+crates/silico-core/src/document/sketch_gate.rs:689:44: replace < with <= in check

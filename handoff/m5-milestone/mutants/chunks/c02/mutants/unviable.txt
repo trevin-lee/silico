@@ -1,0 +1,126 @@
+crates/silico-core/src/document/suppression.rs:260:17: replace && with || in ConsumerForest::settle
+crates/silico-core/src/document/suppression.rs:261:17: replace && with || in ConsumerForest::settle
+crates/silico-core/src/document/suppression.rs:262:17: replace && with || in ConsumerForest::settle
+crates/silico-core/src/document/suppression.rs:287:13: replace && with || in ConsumerForest::stop
+crates/silico-core/src/document/suppression.rs:318:5: replace first_places -> BTreeMap<&FeatureId, usize> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), 0)])
+crates/silico-core/src/document/suppression.rs:318:5: replace first_places -> BTreeMap<&FeatureId, usize> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), 1)])
+crates/silico-core/src/document/suppression.rs:371:5: replace suppressed_parent -> Option<(usize, Cause)> with Some((0, Default::default()))
+crates/silico-core/src/document/suppression.rs:371:5: replace suppressed_parent -> Option<(usize, Cause)> with Some((1, Default::default()))
+crates/silico-core/src/document/suppression.rs:374:9: replace && with || in suppressed_parent
+crates/silico-core/src/document/suppression.rs:385:9: replace && with || in suppressed_parent
+crates/silico-core/src/document/suppression.rs:391:13: replace && with || in suppressed_parent
+crates/silico-core/src/document/suppression.rs:401:13: replace && with || in suppressed_parent
+crates/silico-core/src/document/suppression.rs:402:13: replace && with || in suppressed_parent
+crates/silico-core/src/document/suppression.rs:426:5: replace lost -> Option<(usize, Cause)> with Some((0, Default::default()))
+crates/silico-core/src/document/suppression.rs:426:5: replace lost -> Option<(usize, Cause)> with Some((1, Default::default()))
+crates/silico-core/src/document/suppression.rs:457:5: replace makers -> Vec<(NameField, usize)> with vec![(Default::default(), 0)]
+crates/silico-core/src/document/suppression.rs:457:5: replace makers -> Vec<(NameField, usize)> with vec![(Default::default(), 1)]
+crates/silico-core/src/document/suppression.rs:496:5: replace dependents -> (Vec<bool>, Vec<Dependent>) with (vec![], vec![Default::default()])
+crates/silico-core/src/document/suppression.rs:496:5: replace dependents -> (Vec<bool>, Vec<Dependent>) with (vec![false], vec![Default::default()])
+crates/silico-core/src/document/suppression.rs:496:5: replace dependents -> (Vec<bool>, Vec<Dependent>) with (vec![true], vec![Default::default()])
+crates/silico-core/src/document/suppression.rs:504:13: replace && with || in dependents
+crates/silico-core/src/document/suppression.rs:632:5: replace set_suppressed -> Result<Suppression, Error> with Ok(Default::default())
+crates/silico-core/src/document/suppression.rs:644:5: replace suppress -> Result<Suppression, Error> with Ok(Default::default())
+crates/silico-core/src/document/suppression.rs:679:5: replace unsuppress -> Result<Suppression, Error> with Ok(Default::default())
+crates/silico-core/src/document/suppression.rs:802:5: replace flagged -> Document with Default::default()
+crates/silico-core/src/document/suppression.rs:810:5: replace unchanged -> Suppression with Default::default()
+crates/silico-core/src/document/suppression.rs:818:5: replace no_feature -> Error with Default::default()
+crates/silico-core/src/document/undo.rs:200:9: replace Plan<K, X>::extra -> &X with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/document/undo.rs:205:9: replace Plan<K, X>::restored -> Option<K> with Some(Default::default())
+crates/silico-core/src/document/undo.rs:228:9: replace Applied<K>::with_text -> Restored<K> with Restored::from(Default::default())
+crates/silico-core/src/document/undo.rs:228:9: replace Applied<K>::with_text -> Restored<K> with Restored::from_iter([Default::default()])
+crates/silico-core/src/document/undo.rs:228:9: replace Applied<K>::with_text -> Restored<K> with Restored::new()
+crates/silico-core/src/document/undo.rs:228:9: replace Applied<K>::with_text -> Restored<K> with Restored::new(Default::default())
+crates/silico-core/src/document/undo.rs:298:9: replace UndoStack<K, X>::holding -> Self with Default::default()
+crates/silico-core/src/document/undo.rs:32:35: replace * with +
+crates/silico-core/src/document/undo.rs:32:35: replace * with /
+crates/silico-core/src/document/undo.rs:32:42: replace * with +
+crates/silico-core/src/document/undo.rs:32:42: replace * with /
+crates/silico-core/src/document/undo.rs:333:9: replace UndoStack<K, X>::edit -> Pushed with Default::default()
+crates/silico-core/src/document/undo.rs:365:9: replace UndoStack<K, X>::undo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::from(Default::default()))
+crates/silico-core/src/document/undo.rs:365:9: replace UndoStack<K, X>::undo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::from_iter([Default::default()]))
+crates/silico-core/src/document/undo.rs:365:9: replace UndoStack<K, X>::undo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::new())
+crates/silico-core/src/document/undo.rs:365:9: replace UndoStack<K, X>::undo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::new(Default::default()))
+crates/silico-core/src/document/undo.rs:374:9: replace UndoStack<K, X>::redo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::from(Default::default()))
+crates/silico-core/src/document/undo.rs:374:9: replace UndoStack<K, X>::redo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::from_iter([Default::default()]))
+crates/silico-core/src/document/undo.rs:374:9: replace UndoStack<K, X>::redo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::new())
+crates/silico-core/src/document/undo.rs:374:9: replace UndoStack<K, X>::redo -> Result<Restored<K>, Refusal<K>> with Ok(Restored::new(Default::default()))
+crates/silico-core/src/document/undo.rs:383:9: replace UndoStack<K, X>::plan_undo -> Result<Plan<K, X>, Refusal<K>> with Ok(Default::default())
+crates/silico-core/src/document/undo.rs:398:9: replace UndoStack<K, X>::plan_redo -> Result<Plan<K, X>, Refusal<K>> with Ok(Default::default())
+crates/silico-core/src/document/undo.rs:412:9: replace UndoStack<K, X>::plan -> Result<Plan<K, X>, Refusal<K>> with Ok(Default::default())
+crates/silico-core/src/document/undo.rs:432:9: replace UndoStack<K, X>::apply -> Result<Applied<K>, Refusal<K>> with Ok(Applied::from(Default::default()))
+crates/silico-core/src/document/undo.rs:432:9: replace UndoStack<K, X>::apply -> Result<Applied<K>, Refusal<K>> with Ok(Applied::from_iter([Default::default()]))
+crates/silico-core/src/document/undo.rs:432:9: replace UndoStack<K, X>::apply -> Result<Applied<K>, Refusal<K>> with Ok(Applied::new())
+crates/silico-core/src/document/undo.rs:432:9: replace UndoStack<K, X>::apply -> Result<Applied<K>, Refusal<K>> with Ok(Applied::new(Default::default()))
+crates/silico-core/src/document/undo.rs:496:9: replace UndoStack<K, X>::not_held -> Refusal<K> with Refusal::from(Default::default())
+crates/silico-core/src/document/undo.rs:496:9: replace UndoStack<K, X>::not_held -> Refusal<K> with Refusal::from_iter([Default::default()])
+crates/silico-core/src/document/undo.rs:496:9: replace UndoStack<K, X>::not_held -> Refusal<K> with Refusal::new()
+crates/silico-core/src/document/undo.rs:496:9: replace UndoStack<K, X>::not_held -> Refusal<K> with Refusal::new(Default::default())
+crates/silico-core/src/document/undo.rs:512:9: replace UndoStack<K, X>::restore -> Applied<K> with Applied::from(Default::default())
+crates/silico-core/src/document/undo.rs:512:9: replace UndoStack<K, X>::restore -> Applied<K> with Applied::from_iter([Default::default()])
+crates/silico-core/src/document/undo.rs:512:9: replace UndoStack<K, X>::restore -> Applied<K> with Applied::new()
+crates/silico-core/src/document/undo.rs:512:9: replace UndoStack<K, X>::restore -> Applied<K> with Applied::new(Default::default())
+crates/silico-core/src/document/undo.rs:514:13: replace && with || in UndoStack<K, X>::restore
+crates/silico-core/src/document/undo.rs:558:9: replace UndoStack<K, X>::chunked -> Vec<Arc<Chunk>> with vec![Arc::new(Default::default())]
+crates/silico-core/src/document/undo.rs:559:13: delete match arm Some(Text::Chunked(chunks)) in UndoStack<K, X>::chunked
+crates/silico-core/src/document/undo.rs:576:13: replace && with || in UndoStack<K, X>::hold_at
+crates/silico-core/src/document/undo.rs:60:9: replace Prepared::of -> Result<Prepared, Error> with Ok(Default::default())
+crates/silico-core/src/document/undo.rs:615:13: replace && with || in UndoStack<K, X>::release
+crates/silico-core/src/document/undo.rs:94:9: replace Chunk::of -> Chunk with Default::default()
+crates/silico-core/src/document/validate.rs:353:17: replace && with || in validate
+crates/silico-core/src/document/validate.rs:549:13: replace && with || in validate
+crates/silico-core/src/document/validate.rs:719:9: replace PatternField::of -> Option<Self> with Some(Default::default())
+crates/silico-core/src/document/validate.rs:847:9: replace Checked::try_new -> Result<Self, (Document, Invalid)> with Ok(Default::default())
+crates/silico-core/src/document/write.rs:221:5: replace feature -> Out<'_> with Default::default()
+crates/silico-core/src/document/write.rs:263:5: replace fingerprint -> Out<'static> with Default::default()
+crates/silico-core/src/document/write.rs:295:5: replace fields -> Vec<(&'static str, Out<'_>)> with vec![("", Default::default())]
+crates/silico-core/src/document/write.rs:295:5: replace fields -> Vec<(&'static str, Out<'_>)> with vec![("xyzzy", Default::default())]
+crates/silico-core/src/document/write.rs:430:5: replace copies -> Out<'_> with Default::default()
+crates/silico-core/src/document/write.rs:447:5: replace direction -> Out<'_> with Default::default()
+crates/silico-core/src/document/write.rs:469:5: replace polar_distribution -> Out<'static> with Default::default()
+crates/silico-core/src/document/write.rs:478:5: replace skipped -> (&'static str, Out<'_>) with ("", Default::default())
+crates/silico-core/src/document/write.rs:478:5: replace skipped -> (&'static str, Out<'_>) with ("xyzzy", Default::default())
+crates/silico-core/src/document/write.rs:527:5: replace sketch_lists -> (&Plane, [(ElementKind, Vec<Out<'_>>); 5]) with (Box::leak(Box::new(Default::default())), [(Default::default(), vec![Default::default()]); 5])
+crates/silico-core/src/document/write.rs:527:5: replace sketch_lists -> (&Plane, [(ElementKind, Vec<Out<'_>>); 5]) with (Box::leak(Box::new(Default::default())), [(Default::default(), vec![]); 5])
+crates/silico-core/src/document/write.rs:538:5: replace sketch_members -> [(ElementKind, Vec<(&ElementId, Out<'_>)>); 5] with [(Default::default(), vec![(Box::leak(Box::new(Default::default())), Default::default())]); 5]
+crates/silico-core/src/document/write.rs:538:5: replace sketch_members -> [(ElementKind, Vec<(&ElementId, Out<'_>)>); 5] with [(Default::default(), vec![]); 5]
+crates/silico-core/src/document/write.rs:617:5: replace sketch -> Vec<(&'static str, Out<'_>)> with vec![("", Default::default())]
+crates/silico-core/src/document/write.rs:617:5: replace sketch -> Vec<(&'static str, Out<'_>)> with vec![("xyzzy", Default::default())]
+crates/silico-core/src/document/write.rs:631:5: replace plane_out -> Out<'_> with Default::default()
+crates/silico-core/src/document/write.rs:675:5: replace constraint -> Out<'_> with Default::default()
+crates/silico-core/src/document/write.rs:844:5: replace field_list -> Out<'a> with Default::default()
+crates/silico-core/src/drag.rs:1006:5: replace no_drag -> Error with Default::default()
+crates/silico-core/src/drag.rs:197:9: replace DragStop::run -> Result<T, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:208:9: replace DragStop::under -> Result<T, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:227:5: replace cancelled -> Error with Default::default()
+crates/silico-core/src/drag.rs:237:5: replace begin -> Result<Begun, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:254:5: replace begin_with -> Result<Begun, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:266:5: replace begin_under -> Result<Begun, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:318:5: replace prepared -> Result<(DragBegin, DragStarted), Error> with Ok((Default::default(), Default::default()))
+crates/silico-core/src/drag.rs:348:9: replace && with || in checked_begin
+crates/silico-core/src/drag.rs:349:9: replace && with || in checked_begin
+crates/silico-core/src/drag.rs:439:9: replace DragSession::move_to -> Result<MoveTicket, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:506:9: replace DragSession::closed -> Option<Error> with Some(Default::default())
+crates/silico-core/src/drag.rs:519:9: replace DragSession::end -> Result<Ended, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:530:9: replace DragSession::release -> Result<Ended, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:535:9: replace DragSession::close -> Result<Ended, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:548:9: replace DragSession::finish -> Result<Ended, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:553:17: replace && with || in DragSession::finish
+crates/silico-core/src/drag.rs:604:9: replace MoveTicket::wait -> MoveOutcome with Default::default()
+crates/silico-core/src/drag.rs:619:9: replace MoveTicket::try_take -> Option<MoveOutcome> with Some(Default::default())
+crates/silico-core/src/drag.rs:686:5: replace drag -> Option<Box<dyn SketchSolver>> with Some(Box::new(Default::default()))
+crates/silico-core/src/drag.rs:758:17: delete match arm Err(error) in drag
+crates/silico-core/src/drag.rs:762:17: delete match arm Ok(_) in drag
+crates/silico-core/src/drag.rs:827:5: replace ending -> Result<Ended, Error> with Ok(Default::default())
+crates/silico-core/src/drag.rs:920:5: replace startable -> Moved with Default::default()
+crates/silico-core/src/drag.rs:941:5: replace unbuildable_at_cursor -> Error with Default::default()
+crates/silico-core/src/drag/sketch.rs:151:5: replace begin -> Result<Opened, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:181:5: replace begin_stoppable -> Result<Opened, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:207:5: replace begin_edge -> Result<Opened, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:256:5: replace start -> Result<Opened, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:260:13: delete match arm Operation::Sketch(sketch) in start
+crates/silico-core/src/drag/sketch.rs:420:5: replace solved_or_drawn -> Result<(Sketch, Option<Error>), Error> with Ok((Default::default(), None))
+crates/silico-core/src/drag/sketch.rs:420:5: replace solved_or_drawn -> Result<(Sketch, Option<Error>), Error> with Ok((Default::default(), Some(Default::default())))
+crates/silico-core/src/drag/sketch.rs:433:5: replace reading -> Reading with Default::default()
+crates/silico-core/src/drag/sketch.rs:453:9: replace SketchDrag::move_to -> Result<FrameTicket, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:74:9: replace Held<'a>::of -> Option<Self> with Some(Default::default())

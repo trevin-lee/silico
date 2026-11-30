@@ -1,0 +1,1 @@
+crates/silico-render/src/render/planes.rs crates/silico-render/src/worker.rs crates/silico-app/src/sketch/bar.rs crates/silico-app/src/sketch/bounds.rs crates/silico-app/src/sketch/boxing.rs crates/silico-app/src/sketch/dimension.rs crates/silico-app/src/sketch/drag.rs crates/silico-app/src/sketch/draw.rs crates/silico-app/src/sketch/hit.rs

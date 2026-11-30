@@ -1,0 +1,580 @@
+crates/silico-app/src/box_select.rs:338:25: replace += with -= in BoxSelect::ask
+crates/silico-app/src/box_select.rs:338:25: replace += with *= in BoxSelect::ask
+crates/silico-app/src/box_select.rs:339:28: replace > with == in BoxSelect::ask
+crates/silico-app/src/box_select.rs:339:28: replace > with < in BoxSelect::ask
+crates/silico-app/src/box_select.rs:339:28: replace > with >= in BoxSelect::ask
+crates/silico-app/src/box_select.rs:351:28: replace match guard asked == ours with true in BoxSelect::ask
+crates/silico-app/src/box_select.rs:351:28: replace match guard asked == ours with false in BoxSelect::ask
+crates/silico-app/src/box_select.rs:351:34: replace == with != in BoxSelect::ask
+crates/silico-app/src/box_select.rs:352:28: replace match guard Some(centre_of(asked)) != hover with true in BoxSelect::ask
+crates/silico-app/src/box_select.rs:352:28: replace match guard Some(centre_of(asked)) != hover with false in BoxSelect::ask
+crates/silico-app/src/box_select.rs:352:51: replace != with == in BoxSelect::ask
+crates/silico-app/src/box_select.rs:363:9: replace BoxSelect::step -> Vec<Effect> with vec![]
+crates/silico-app/src/box_select.rs:363:9: replace BoxSelect::step -> Vec<Effect> with vec![Default::default()]
+crates/silico-app/src/box_select.rs:369:13: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:369:28: replace == with != in BoxSelect::step
+crates/silico-app/src/box_select.rs:370:13: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:372:55: replace >= with < in BoxSelect::step
+crates/silico-app/src/box_select.rs:376:36: replace != with == in BoxSelect::step
+crates/silico-app/src/box_select.rs:382:13: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:403:61: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:403:76: replace == with != in BoxSelect::step
+crates/silico-app/src/box_select.rs:425:25: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:425:28: delete ! in BoxSelect::step
+crates/silico-app/src/box_select.rs:430:40: replace == with != in BoxSelect::step
+crates/silico-app/src/box_select.rs:431:29: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:431:67: replace > with == in BoxSelect::step
+crates/silico-app/src/box_select.rs:431:67: replace > with < in BoxSelect::step
+crates/silico-app/src/box_select.rs:431:67: replace > with >= in BoxSelect::step
+crates/silico-app/src/box_select.rs:452:36: replace == with != in BoxSelect::step
+crates/silico-app/src/box_select.rs:453:25: replace && with || in BoxSelect::step
+crates/silico-app/src/box_select.rs:453:63: replace > with == in BoxSelect::step
+crates/silico-app/src/box_select.rs:453:63: replace > with < in BoxSelect::step
+crates/silico-app/src/box_select.rs:453:63: replace > with >= in BoxSelect::step
+crates/silico-app/src/box_select.rs:473:9: replace BoxSelect::learn with ()
+crates/silico-app/src/box_select.rs:476:24: replace && with || in BoxSelect::learn
+crates/silico-app/src/box_select.rs:476:39: replace == with != in BoxSelect::learn
+crates/silico-app/src/box_select.rs:480:13: replace && with || in BoxSelect::learn
+crates/silico-app/src/box_select.rs:480:16: delete ! in BoxSelect::learn
+crates/silico-app/src/box_select.rs:481:13: replace && with || in BoxSelect::learn
+crates/silico-app/src/box_select.rs:482:13: replace && with || in BoxSelect::learn
+crates/silico-app/src/box_select.rs:482:23: replace == with != in BoxSelect::learn
+crates/silico-app/src/box_select.rs:483:13: replace && with || in BoxSelect::learn
+crates/silico-app/src/box_select.rs:487:24: replace == with != in BoxSelect::learn
+crates/silico-app/src/box_select.rs:502:12: delete ! in BoxSelect::learn
+crates/silico-app/src/box_select.rs:511:47: replace < with == in BoxSelect::learn
+crates/silico-app/src/box_select.rs:511:47: replace < with > in BoxSelect::learn
+crates/silico-app/src/box_select.rs:511:47: replace < with <= in BoxSelect::learn
+crates/silico-app/src/box_select.rs:526:5: replace box_words -> String with String::new()
+crates/silico-app/src/box_select.rs:526:5: replace box_words -> String with "xyzzy".into()
+crates/silico-app/src/box_select.rs:527:27: replace == with != in box_words
+crates/silico-app/src/box_select.rs:544:9: replace ScreenBox::in_rect -> ScreenBox with Default::default()
+crates/silico-app/src/box_select.rs:557:9: replace ScreenBox::clamped -> ScreenBox with Default::default()
+crates/silico-app/src/box_select.rs:570:9: replace ScreenBox::takes -> bool with true
+crates/silico-app/src/box_select.rs:570:9: replace ScreenBox::takes -> bool with false
+crates/silico-app/src/box_select.rs:581:44: replace match guard points.len() > 1 with true in ScreenBox::takes
+crates/silico-app/src/box_select.rs:581:44: replace match guard points.len() > 1 with false in ScreenBox::takes
+crates/silico-app/src/box_select.rs:581:57: replace > with == in ScreenBox::takes
+crates/silico-app/src/box_select.rs:581:57: replace > with < in ScreenBox::takes
+crates/silico-app/src/box_select.rs:581:57: replace > with >= in ScreenBox::takes
+crates/silico-app/src/box_select.rs:590:20: delete ! in ScreenBox::takes
+crates/silico-app/src/box_select.rs:590:26: replace || with && in ScreenBox::takes
+crates/silico-app/src/box_select.rs:590:29: delete ! in ScreenBox::takes
+crates/silico-app/src/box_select.rs:596:9: delete ! in ScreenBox::takes
+crates/silico-app/src/box_select.rs:596:19: replace && with || in ScreenBox::takes
+crates/silico-app/src/box_select.rs:600:9: replace ScreenBox::holds -> bool with true
+crates/silico-app/src/box_select.rs:600:9: replace ScreenBox::holds -> bool with false
+crates/silico-app/src/box_select.rs:600:21: replace <= with > in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:29: replace && with || in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:37: replace <= with > in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:52: replace && with || in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:67: replace <= with > in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:75: replace && with || in ScreenBox::holds
+crates/silico-app/src/box_select.rs:600:83: replace <= with > in ScreenBox::holds
+crates/silico-app/src/box_select.rs:604:9: replace ScreenBox::corners -> [[f64; 2]; 4] with [[0.0; 2]; 4]
+crates/silico-app/src/box_select.rs:604:9: replace ScreenBox::corners -> [[f64; 2]; 4] with [[1.0; 2]; 4]
+crates/silico-app/src/box_select.rs:604:9: replace ScreenBox::corners -> [[f64; 2]; 4] with [[-1.0; 2]; 4]
+crates/silico-app/src/box_select.rs:614:9: replace ScreenBox::overlaps_bounds -> bool with true
+crates/silico-app/src/box_select.rs:614:9: replace ScreenBox::overlaps_bounds -> bool with false
+crates/silico-app/src/box_select.rs:620:17: replace <= with > in ScreenBox::overlaps_bounds
+crates/silico-app/src/box_select.rs:620:32: replace && with || in ScreenBox::overlaps_bounds
+crates/silico-app/src/box_select.rs:620:47: replace <= with > in ScreenBox::overlaps_bounds
+crates/silico-app/src/box_select.rs:629:9: replace ScreenBox::meets_segment -> bool with true
+crates/silico-app/src/box_select.rs:629:9: replace ScreenBox::meets_segment -> bool with false
+crates/silico-app/src/box_select.rs:629:12: delete ! in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:9: delete ! in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:35: replace > with == in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:35: replace > with < in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:35: replace > with >= in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:42: replace || with && in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:69: replace < with == in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:69: replace < with > in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:633:69: replace < with <= in ScreenBox::meets_segment
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (0.0, 0.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (0.0, 1.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (0.0, -1.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (1.0, 0.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (1.0, 1.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (1.0, -1.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (-1.0, 0.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (-1.0, 1.0)
+crates/silico-app/src/box_select.rs:641:5: replace side -> (f64, f64) with (-1.0, -1.0)
+crates/silico-app/src/box_select.rs:666:5: replace orient -> f64 with 0.0
+crates/silico-app/src/box_select.rs:666:5: replace orient -> f64 with 1.0
+crates/silico-app/src/box_select.rs:666:5: replace orient -> f64 with -1.0
+crates/silico-app/src/box_select.rs:666:11: replace - with + in orient
+crates/silico-app/src/box_select.rs:666:11: replace - with / in orient
+crates/silico-app/src/box_select.rs:666:19: replace * with + in orient
+crates/silico-app/src/box_select.rs:666:19: replace * with / in orient
+crates/silico-app/src/box_select.rs:666:27: replace - with + in orient
+crates/silico-app/src/box_select.rs:666:27: replace - with / in orient
+crates/silico-app/src/box_select.rs:666:35: replace - with + in orient
+crates/silico-app/src/box_select.rs:666:35: replace - with / in orient
+crates/silico-app/src/box_select.rs:666:43: replace - with + in orient
+crates/silico-app/src/box_select.rs:666:43: replace - with / in orient
+crates/silico-app/src/box_select.rs:666:51: replace * with + in orient
+crates/silico-app/src/box_select.rs:666:51: replace * with / in orient
+crates/silico-app/src/box_select.rs:666:59: replace - with + in orient
+crates/silico-app/src/box_select.rs:666:59: replace - with / in orient
+crates/silico-app/src/box_select.rs:702:9: replace Sight<'a>::depth -> Option<f64> with None
+crates/silico-app/src/box_select.rs:702:9: replace Sight<'a>::depth -> Option<f64> with Some(0.0)
+crates/silico-app/src/box_select.rs:702:9: replace Sight<'a>::depth -> Option<f64> with Some(1.0)
+crates/silico-app/src/box_select.rs:702:9: replace Sight<'a>::depth -> Option<f64> with Some(-1.0)
+crates/silico-app/src/box_select.rs:702:36: delete - in Sight<'a>::depth
+crates/silico-app/src/box_select.rs:708:9: replace Sight<'a>::kept -> bool with true
+crates/silico-app/src/box_select.rs:708:9: replace Sight<'a>::kept -> bool with false
+crates/silico-app/src/box_select.rs:708:48: replace >= with < in Sight<'a>::kept
+crates/silico-app/src/box_select.rs:716:9: replace Sight<'a>::drawn -> Drawn with Default::default()
+crates/silico-app/src/box_select.rs:721:23: replace < with == in Sight<'a>::drawn
+crates/silico-app/src/box_select.rs:721:23: replace < with > in Sight<'a>::drawn
+crates/silico-app/src/box_select.rs:721:23: replace < with <= in Sight<'a>::drawn
+crates/silico-app/src/box_select.rs:756:5: replace decide -> bool with true
+crates/silico-app/src/box_select.rs:756:5: replace decide -> bool with false
+crates/silico-app/src/box_select.rs:779:5: replace taken -> Vec<String> with vec![]
+crates/silico-app/src/box_select.rs:779:5: replace taken -> Vec<String> with vec![String::new()]
+crates/silico-app/src/box_select.rs:779:5: replace taken -> Vec<String> with vec!["xyzzy".into()]
+crates/silico-app/src/box_select.rs:783:24: delete ! in taken
+crates/silico-app/src/box_select.rs:792:50: delete ! in taken
+crates/silico-app/src/box_select.rs:801:21: replace && with || in taken
+crates/silico-app/src/box_select.rs:817:5: replace draw_box with ()
+crates/silico-app/src/box_select.rs:818:43: replace + with - in draw_box
+crates/silico-app/src/box_select.rs:818:43: replace + with * in draw_box
+crates/silico-app/src/box_select.rs:818:61: replace / with % in draw_box
+crates/silico-app/src/box_select.rs:818:61: replace / with * in draw_box
+crates/silico-app/src/box_select.rs:818:73: replace / with % in draw_box
+crates/silico-app/src/box_select.rs:818:73: replace / with * in draw_box
+crates/silico-app/src/box_select.rs:826:5: replace draw_rect with ()
+crates/silico-app/src/box_select.rs:826:8: delete ! in draw_rect
+crates/silico-app/src/box_select.rs:826:29: replace && with || in draw_rect
+crates/silico-app/src/box_select.rs:826:51: replace && with || in draw_rect
+crates/silico-app/src/box_select.rs:826:71: replace && with || in draw_rect
+crates/silico-app/src/box_select.rs:827:9: replace || with && in draw_rect
+crates/silico-app/src/box_select.rs:827:17: replace == with != in draw_rect
+crates/silico-app/src/box_select.rs:844:13: replace < with == in draw_rect
+crates/silico-app/src/box_select.rs:844:13: replace < with > in draw_rect
+crates/silico-app/src/box_select.rs:844:13: replace < with <= in draw_rect
+crates/silico-app/src/box_select.rs:855:5: replace pixel_of -> [u32; 2] with [0; 2]
+crates/silico-app/src/box_select.rs:855:5: replace pixel_of -> [u32; 2] with [1; 2]
+crates/silico-app/src/boxes.rs:37:5: replace pickable -> Build with Default::default()
+crates/silico-app/src/boxes.rs:61:9: replace Ask::let_go with ()
+crates/silico-app/src/boxes.rs:66:9: replace Ask::wanted -> bool with true
+crates/silico-app/src/boxes.rs:66:9: replace Ask::wanted -> bool with false
+crates/silico-app/src/boxes.rs:108:9: replace <impl std::fmt::Debug for Boxes>::fmt -> std::fmt::Result with Ok(Default::default())
+crates/silico-app/src/boxes.rs:119:5: replace same -> bool with true
+crates/silico-app/src/boxes.rs:119:5: replace same -> bool with false
+crates/silico-app/src/boxes.rs:144:9: replace Boxes::hold with ()
+crates/silico-app/src/boxes.rs:152:16: delete ! in Boxes::hold
+crates/silico-app/src/boxes.rs:158:16: delete ! in Boxes::hold
+crates/silico-app/src/boxes.rs:158:47: replace && with || in Boxes::hold
+crates/silico-app/src/boxes.rs:158:50: delete ! in Boxes::hold
+crates/silico-app/src/boxes.rs:167:9: replace Boxes::take_made with ()
+crates/silico-app/src/boxes.rs:198:9: replace Boxes::ask with ()
+crates/silico-app/src/boxes.rs:215:9: replace Boxes::start with ()
+crates/silico-app/src/boxes.rs:234:9: replace Boxes::fail with ()
+crates/silico-app/src/boxes.rs:240:9: replace Boxes::made_of -> Option<&Pickable> with None
+crates/silico-app/src/boxes.rs:240:9: replace Boxes::made_of -> Option<&Pickable> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-app/src/boxes.rs:247:9: replace Boxes::failed -> bool with true
+crates/silico-app/src/boxes.rs:247:9: replace Boxes::failed -> bool with false
+crates/silico-app/src/boxes.rs:252:9: replace Boxes::meshes -> impl Iterator<Item =&Arc<Mesh>> with ::std::iter::empty()
+crates/silico-app/src/boxes.rs:252:9: replace Boxes::meshes -> impl Iterator<Item =&Arc<Mesh>> with ::std::iter::once(Box::leak(Box::new(Arc::new(Default::default()))))
+crates/silico-app/src/boxes.rs:260:5: replace make_each with ()
+crates/silico-app/src/boxes.rs:264:12: delete ! in make_each
+crates/silico-app/src/browse.rs:89:9: replace Native::on -> Self with Default::default()
+crates/silico-app/src/browse.rs:92:29: replace && with || in Native::on
+crates/silico-app/src/browse.rs:106:9: replace <impl Browse for Native>::browse -> Option<Answer> with None
+crates/silico-app/src/browse.rs:106:9: replace <impl Browse for Native>::browse -> Option<Answer> with Some(Default::default())
+crates/silico-app/src/browse.rs:139:38: replace && with || in <impl Browse for Native>::browse
+crates/silico-app/src/browse.rs:139:49: replace != with == in <impl Browse for Native>::browse
+crates/silico-app/src/browse.rs:153:9: replace <impl Wake for Repaint>::wake with ()
+crates/silico-app/src/browse.rs:157:9: replace <impl Wake for Repaint>::wake_by_ref with ()
+crates/silico-app/src/browse.rs:190:9: replace Browsing<T>::poll -> Option<Option<PathBuf>> with None
+crates/silico-app/src/browse.rs:190:9: replace Browsing<T>::poll -> Option<Option<PathBuf>> with Some(None)
+crates/silico-app/src/browse.rs:190:9: replace Browsing<T>::poll -> Option<Option<PathBuf>> with Some(Some(Default::default()))
+crates/silico-app/src/browse.rs:198:9: replace Browsing<T>::poll_answer -> Option<Option<PathBuf>> with None
+crates/silico-app/src/browse.rs:198:9: replace Browsing<T>::poll_answer -> Option<Option<PathBuf>> with Some(None)
+crates/silico-app/src/browse.rs:198:9: replace Browsing<T>::poll_answer -> Option<Option<PathBuf>> with Some(Some(Default::default()))
+crates/silico-app/src/browse.rs:215:5: replace button -> crate::modal::Button<'static> with Default::default()
+crates/silico-app/src/browse.rs:220:5: replace clicked -> bool with true
+crates/silico-app/src/browse.rs:220:5: replace clicked -> bool with false
+crates/silico-app/src/browse.rs:245:5: replace document_path -> (String, bool) with (String::new(), true)
+crates/silico-app/src/browse.rs:245:5: replace document_path -> (String, bool) with (String::new(), false)
+crates/silico-app/src/browse.rs:245:5: replace document_path -> (String, bool) with ("xyzzy".into(), true)
+crates/silico-app/src/browse.rs:245:5: replace document_path -> (String, bool) with ("xyzzy".into(), false)
+crates/silico-app/src/browse.rs:249:24: delete ! in document_path
+crates/silico-app/src/browse.rs:254:8: delete ! in document_path
+crates/silico-app/src/browse.rs:254:22: replace || with && in document_path
+crates/silico-app/src/browse.rs:262:5: replace export_filters -> Vec<Filter> with vec![]
+crates/silico-app/src/browse.rs:262:5: replace export_filters -> Vec<Filter> with vec![Default::default()]
+crates/silico-app/src/browse.rs:281:5: replace folder_of -> Option<PathBuf> with None
+crates/silico-app/src/browse.rs:281:5: replace folder_of -> Option<PathBuf> with Some(Default::default())
+crates/silico-app/src/browse.rs:283:26: delete ! in folder_of
+crates/silico-app/src/browse.rs:289:5: replace file_name_of -> Option<String> with None
+crates/silico-app/src/browse.rs:289:5: replace file_name_of -> Option<String> with Some(String::new())
+crates/silico-app/src/browse.rs:289:5: replace file_name_of -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/canvas_hint.rs:46:5: replace shown -> bool with true
+crates/silico-app/src/canvas_hint.rs:46:5: replace shown -> bool with false
+crates/silico-app/src/canvas_hint.rs:51:11: replace && with || in shown
+crates/silico-app/src/canvas_hint.rs:51:31: replace && with || in shown
+crates/silico-app/src/canvas_hint.rs:57:5: replace empty_part with ()
+crates/silico-app/src/canvas_hint.rs:57:8: delete ! in empty_part
+crates/silico-app/src/canvas_hint.rs:90:5: replace plane_pick with ()
+crates/silico-app/src/canvas_hint.rs:139:5: replace chip -> Response with Default::default()
+crates/silico-app/src/canvas_hint.rs:145:13: replace * with + in chip
+crates/silico-app/src/canvas_hint.rs:145:13: replace * with / in chip
+crates/silico-app/src/canvas_hint.rs:146:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:146:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:147:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:147:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:148:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:148:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:149:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:149:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:150:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:150:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:151:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:151:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:152:13: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:152:13: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:153:13: replace * with + in chip
+crates/silico-app/src/canvas_hint.rs:153:13: replace * with / in chip
+crates/silico-app/src/canvas_hint.rs:153:35: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:153:35: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:153:48: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:153:48: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:153:54: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:153:54: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:156:36: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:156:36: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:157:42: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:157:42: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:157:70: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:157:70: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:159:59: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:159:59: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:159:68: replace / with % in chip
+crates/silico-app/src/canvas_hint.rs:159:68: replace / with * in chip
+crates/silico-app/src/canvas_hint.rs:183:37: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:183:37: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:183:59: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:183:59: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:183:72: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:183:72: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:183:78: replace / with % in chip
+crates/silico-app/src/canvas_hint.rs:183:78: replace / with * in chip
+crates/silico-app/src/canvas_hint.rs:184:41: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:184:41: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:184:63: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:184:63: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:190:48: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:190:48: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:190:60: replace / with % in chip
+crates/silico-app/src/canvas_hint.rs:190:60: replace / with * in chip
+crates/silico-app/src/canvas_hint.rs:194:40: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:194:40: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:194:52: replace + with - in chip
+crates/silico-app/src/canvas_hint.rs:194:52: replace + with * in chip
+crates/silico-app/src/canvas_hint.rs:198:41: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:198:41: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:198:56: replace / with % in chip
+crates/silico-app/src/canvas_hint.rs:198:56: replace / with * in chip
+crates/silico-app/src/canvas_hint.rs:201:44: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:201:44: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:201:66: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:201:66: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:201:81: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:201:81: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:203:42: replace - with + in chip
+crates/silico-app/src/canvas_hint.rs:203:42: replace - with / in chip
+crates/silico-app/src/canvas_hint.rs:203:61: replace / with % in chip
+crates/silico-app/src/canvas_hint.rs:203:61: replace / with * in chip
+crates/silico-app/src/canvas_menu.rs:137:9: replace Shown::of -> Shown with Default::default()
+crates/silico-app/src/canvas_menu.rs:149:9: replace Shown::keys -> Shown with Default::default()
+crates/silico-app/src/canvas_menu.rs:150:13: delete field caps from struct Shown expression in Shown::keys
+crates/silico-app/src/canvas_menu.rs:157:9: replace Shown::line -> menu::Item<'_> with Default::default()
+crates/silico-app/src/canvas_menu.rs:172:9: replace Shown::said -> String with String::new()
+crates/silico-app/src/canvas_menu.rs:172:9: replace Shown::said -> String with "xyzzy".into()
+crates/silico-app/src/canvas_menu.rs:201:9: replace Under::kind -> &'static str with ""
+crates/silico-app/src/canvas_menu.rs:201:9: replace Under::kind -> &'static str with "xyzzy"
+crates/silico-app/src/canvas_menu.rs:206:9: replace Under::label -> String with String::new()
+crates/silico-app/src/canvas_menu.rs:206:9: replace Under::label -> String with "xyzzy".into()
+crates/silico-app/src/canvas_menu.rs:213:5: replace kind_of -> (&'static str, u32) with ("", 0)
+crates/silico-app/src/canvas_menu.rs:213:5: replace kind_of -> (&'static str, u32) with ("", 1)
+crates/silico-app/src/canvas_menu.rs:213:5: replace kind_of -> (&'static str, u32) with ("xyzzy", 0)
+crates/silico-app/src/canvas_menu.rs:213:5: replace kind_of -> (&'static str, u32) with ("xyzzy", 1)
+crates/silico-app/src/canvas_menu.rs:391:9: replace CanvasMenu::separated -> bool with true
+crates/silico-app/src/canvas_menu.rs:391:9: replace CanvasMenu::separated -> bool with false
+crates/silico-app/src/canvas_menu.rs:401:9: replace CanvasMenu::on -> bool with true
+crates/silico-app/src/canvas_menu.rs:401:9: replace CanvasMenu::on -> bool with false
+crates/silico-app/src/canvas_menu.rs:408:9: replace CanvasMenu::step -> Option<usize> with None
+crates/silico-app/src/canvas_menu.rs:408:9: replace CanvasMenu::step -> Option<usize> with Some(0)
+crates/silico-app/src/canvas_menu.rs:408:9: replace CanvasMenu::step -> Option<usize> with Some(1)
+crates/silico-app/src/canvas_menu.rs:409:72: replace > with == in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:409:72: replace > with < in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:409:72: replace > with >= in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:410:73: replace == with != in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:412:21: replace match guard by >= 0 with true in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:412:21: replace match guard by >= 0 with false in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:412:24: replace >= with < in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:412:32: delete - in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:416:24: replace + with - in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:416:24: replace + with * in CanvasMenu::step
+crates/silico-app/src/canvas_menu.rs:423:9: replace CanvasMenu::width -> f32 with 0.0
+crates/silico-app/src/canvas_menu.rs:423:9: replace CanvasMenu::width -> f32 with 1.0
+crates/silico-app/src/canvas_menu.rs:423:9: replace CanvasMenu::width -> f32 with -1.0
+crates/silico-app/src/canvas_menu.rs:429:9: replace CanvasMenu::draw -> Drawn with Default::default()
+crates/silico-app/src/canvas_menu.rs:439:69: replace == with != in CanvasMenu::draw
+crates/silico-app/src/canvas_menu.rs:443:36: replace && with || in CanvasMenu::draw
+crates/silico-app/src/changes.rs:69:9: replace Changes::refused -> Self with Default::default()
+crates/silico-app/src/changes.rs:82:5: replace shown -> String with String::new()
+crates/silico-app/src/changes.rs:82:5: replace shown -> String with "xyzzy".into()
+crates/silico-app/src/changes.rs:90:5: replace values -> usize with 0
+crates/silico-app/src/changes.rs:90:5: replace values -> usize with 1
+crates/silico-app/src/changes.rs:93:15: replace += with -= in values
+crates/silico-app/src/changes.rs:93:15: replace += with *= in values
+crates/silico-app/src/changes.rs:94:18: replace > with == in values
+crates/silico-app/src/changes.rs:94:18: replace > with < in values
+crates/silico-app/src/changes.rs:94:18: replace > with >= in values
+crates/silico-app/src/changes.rs:110:5: replace value -> String with String::new()
+crates/silico-app/src/changes.rs:110:5: replace value -> String with "xyzzy".into()
+crates/silico-app/src/changes.rs:110:38: replace > with == in value
+crates/silico-app/src/changes.rs:110:38: replace > with < in value
+crates/silico-app/src/changes.rs:110:38: replace > with >= in value
+crates/silico-app/src/changes.rs:112:13: delete match arm Plain::Array(_) in value
+crates/silico-app/src/changes.rs:126:5: replace place -> Option<String> with None
+crates/silico-app/src/changes.rs:126:5: replace place -> Option<String> with Some(String::new())
+crates/silico-app/src/changes.rs:126:5: replace place -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/changes.rs:127:9: delete match arm Plain::Number(text) in place
+crates/silico-app/src/changes.rs:140:5: replace row -> Row with Default::default()
+crates/silico-app/src/changes.rs:162:5: replace values_text -> String with String::new()
+crates/silico-app/src/changes.rs:162:5: replace values_text -> String with "xyzzy".into()
+crates/silico-app/src/changes.rs:172:5: replace listed -> Listed with Default::default()
+crates/silico-app/src/changes.rs:178:31: replace > with == in listed
+crates/silico-app/src/changes.rs:178:31: replace > with < in listed
+crates/silico-app/src/changes.rs:178:31: replace > with >= in listed
+crates/silico-app/src/changes.rs:179:34: replace - with + in listed
+crates/silico-app/src/changes.rs:179:34: replace - with / in listed
+crates/silico-app/src/changes.rs:181:18: replace == with != in listed
+crates/silico-app/src/changes.rs:187:31: replace == with != in listed
+crates/silico-app/src/changes.rs:205:5: replace marks -> BTreeMap<FeatureId, String> with BTreeMap::new()
+crates/silico-app/src/changes.rs:205:5: replace marks -> BTreeMap<FeatureId, String> with BTreeMap::from_iter([(Default::default(), String::new())])
+crates/silico-app/src/changes.rs:205:5: replace marks -> BTreeMap<FeatureId, String> with BTreeMap::from_iter([(Default::default(), "xyzzy".into())])
+crates/silico-app/src/changes.rs:207:46: replace && with || in marks
+crates/silico-app/src/changes.rs:212:16: replace += with -= in marks
+crates/silico-app/src/changes.rs:212:16: replace += with *= in marks
+crates/silico-app/src/changes.rs:213:23: replace < with == in marks
+crates/silico-app/src/changes.rs:213:23: replace < with > in marks
+crates/silico-app/src/changes.rs:213:23: replace < with <= in marks
+crates/silico-app/src/changes.rs:226:22: replace > with == in marks
+crates/silico-app/src/changes.rs:226:22: replace > with < in marks
+crates/silico-app/src/changes.rs:226:22: replace > with >= in marks
+crates/silico-app/src/changes.rs:238:5: replace not_held -> bool with true
+crates/silico-app/src/changes.rs:238:5: replace not_held -> bool with false
+crates/silico-app/src/changes.rs:240:27: replace == with != in not_held
+crates/silico-app/src/changes.rs:241:13: replace && with || in not_held
+crates/silico-app/src/changes.rs:241:16: delete ! in not_held
+crates/silico-app/src/changes.rs:242:13: replace && with || in not_held
+crates/silico-app/src/changes.rs:242:16: delete ! in not_held
+crates/silico-app/src/changes.rs:250:5: replace unlisted -> Option<String> with None
+crates/silico-app/src/changes.rs:250:5: replace unlisted -> Option<String> with Some(String::new())
+crates/silico-app/src/changes.rs:250:5: replace unlisted -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/changes.rs:270:5: replace refused -> String with String::new()
+crates/silico-app/src/changes.rs:270:5: replace refused -> String with "xyzzy".into()
+crates/silico-app/src/clicks.rs:30:9: replace Count::click -> bool with true
+crates/silico-app/src/clicks.rs:30:9: replace Count::click -> bool with false
+crates/silico-app/src/clicks.rs:31:34: replace < with == in Count::click
+crates/silico-app/src/clicks.rs:31:34: replace < with > in Count::click
+crates/silico-app/src/clicks.rs:31:34: replace < with <= in Count::click
+crates/silico-app/src/clicks.rs:31:59: replace * with + in Count::click
+crates/silico-app/src/clicks.rs:31:59: replace * with / in Count::click
+crates/silico-app/src/clicks.rs:34:27: replace && with || in Count::click
+crates/silico-app/src/clicks.rs:34:69: replace - with + in Count::click
+crates/silico-app/src/clicks.rs:34:69: replace - with / in Count::click
+crates/silico-app/src/clicks.rs:34:76: replace < with == in Count::click
+crates/silico-app/src/clicks.rs:34:76: replace < with > in Count::click
+crates/silico-app/src/clicks.rs:34:76: replace < with <= in Count::click
+crates/silico-app/src/clicks.rs:35:27: replace && with || in Count::click
+crates/silico-app/src/clicks.rs:35:69: replace - with + in Count::click
+crates/silico-app/src/clicks.rs:35:69: replace - with / in Count::click
+crates/silico-app/src/clicks.rs:35:76: replace < with == in Count::click
+crates/silico-app/src/clicks.rs:35:76: replace < with > in Count::click
+crates/silico-app/src/clicks.rs:35:76: replace < with <= in Count::click
+crates/silico-app/src/clicks.rs:35:84: replace * with + in Count::click
+crates/silico-app/src/clicks.rs:35:84: replace * with / in Count::click
+crates/silico-app/src/clicks.rs:38:16: replace && with || in Count::click
+crates/silico-app/src/clicks.rs:38:19: delete ! in Count::click
+crates/silico-app/src/clicks.rs:47:5: replace double_clicked -> bool with true
+crates/silico-app/src/clicks.rs:47:5: replace double_clicked -> bool with false
+crates/silico-app/src/clicks.rs:60:5: replace double_clicked_by -> bool with true
+crates/silico-app/src/clicks.rs:60:5: replace double_clicked_by -> bool with false
+crates/silico-app/src/clicks.rs:60:8: delete ! in double_clicked_by
+crates/silico-app/src/clicks.rs:75:17: replace && with || in double_clicked_by
+crates/silico-app/src/clicks.rs:75:29: replace == with != in double_clicked_by
+crates/silico-app/src/clicks.rs:95:16: replace |= with &= in double_clicked_by
+crates/silico-app/src/clicks.rs:104:5: replace count_id -> Id with Default::default()
+crates/silico-app/src/columns.rs:35:9: replace Side::min -> f32 with 0.0
+crates/silico-app/src/columns.rs:35:9: replace Side::min -> f32 with 1.0
+crates/silico-app/src/columns.rs:35:9: replace Side::min -> f32 with -1.0
+crates/silico-app/src/columns.rs:54:9: replace Laid::of -> f32 with 0.0
+crates/silico-app/src/columns.rs:54:9: replace Laid::of -> f32 with 1.0
+crates/silico-app/src/columns.rs:54:9: replace Laid::of -> f32 with -1.0
+crates/silico-app/src/columns.rs:72:5: replace fit -> Laid with Default::default()
+crates/silico-app/src/columns.rs:78:24: replace + with - in fit
+crates/silico-app/src/columns.rs:78:24: replace + with * in fit
+crates/silico-app/src/columns.rs:78:37: replace + with - in fit
+crates/silico-app/src/columns.rs:78:37: replace + with * in fit
+crates/silico-app/src/columns.rs:78:56: replace - with + in fit
+crates/silico-app/src/columns.rs:78:56: replace - with / in fit
+crates/silico-app/src/columns.rs:79:13: replace <= with > in fit
+crates/silico-app/src/columns.rs:82:27: replace - with + in fit
+crates/silico-app/src/columns.rs:82:27: replace - with / in fit
+crates/silico-app/src/columns.rs:82:37: replace - with + in fit
+crates/silico-app/src/columns.rs:82:37: replace - with / in fit
+crates/silico-app/src/columns.rs:86:32: replace - with + in fit
+crates/silico-app/src/columns.rs:86:32: replace - with / in fit
+crates/silico-app/src/columns.rs:87:38: replace - with + in fit
+crates/silico-app/src/columns.rs:87:38: replace - with / in fit
+crates/silico-app/src/columns.rs:88:29: replace + with - in fit
+crates/silico-app/src/columns.rs:88:29: replace + with * in fit
+crates/silico-app/src/columns.rs:89:13: replace >= with < in fit
+crates/silico-app/src/columns.rs:92:28: replace - with + in fit
+crates/silico-app/src/columns.rs:92:28: replace - with / in fit
+crates/silico-app/src/columns.rs:92:44: replace - with + in fit
+crates/silico-app/src/columns.rs:92:44: replace - with / in fit
+crates/silico-app/src/columns.rs:101:31: replace * with + in fit
+crates/silico-app/src/columns.rs:101:31: replace * with / in fit
+crates/silico-app/src/columns.rs:101:46: replace / with % in fit
+crates/silico-app/src/columns.rs:101:46: replace / with * in fit
+crates/silico-app/src/columns.rs:105:34: replace - with + in fit
+crates/silico-app/src/columns.rs:105:34: replace - with / in fit
+crates/silico-app/src/columns.rs:106:30: replace - with + in fit
+crates/silico-app/src/columns.rs:106:30: replace - with / in fit
+crates/silico-app/src/columns.rs:108:26: replace - with + in fit
+crates/silico-app/src/columns.rs:108:26: replace - with / in fit
+crates/silico-app/src/columns.rs:110:32: replace - with + in fit
+crates/silico-app/src/columns.rs:110:32: replace - with / in fit
+crates/silico-app/src/columns.rs:121:5: replace fit_strip -> Laid with Default::default()
+crates/silico-app/src/columns.rs:125:20: replace - with + in fit_strip
+crates/silico-app/src/columns.rs:125:20: replace - with / in fit_strip
+crates/silico-app/src/columns.rs:125:38: replace - with + in fit_strip
+crates/silico-app/src/columns.rs:125:38: replace - with / in fit_strip
+crates/silico-app/src/columns.rs:129:24: replace - with + in fit_strip
+crates/silico-app/src/columns.rs:129:24: replace - with / in fit_strip
+crates/silico-app/src/columns.rs:129:42: replace - with + in fit_strip
+crates/silico-app/src/columns.rs:129:42: replace - with / in fit_strip
+crates/silico-app/src/columns.rs:141:5: replace dragged -> f32 with 0.0
+crates/silico-app/src/columns.rs:141:5: replace dragged -> f32 with 1.0
+crates/silico-app/src/columns.rs:141:5: replace dragged -> f32 with -1.0
+crates/silico-app/src/columns.rs:142:32: replace + with - in dragged
+crates/silico-app/src/columns.rs:142:32: replace + with * in dragged
+crates/silico-app/src/columns.rs:143:35: replace - with + in dragged
+crates/silico-app/src/columns.rs:143:35: replace - with / in dragged
+crates/silico-app/src/columns.rs:145:23: replace - with + in dragged
+crates/silico-app/src/columns.rs:145:23: replace - with / in dragged
+crates/silico-app/src/columns.rs:145:31: replace - with + in dragged
+crates/silico-app/src/columns.rs:145:31: replace - with / in dragged
+crates/silico-app/src/columns.rs:188:9: replace Columns::keeping with ()
+crates/silico-app/src/columns.rs:193:9: replace Columns::chosen -> Widths with Default::default()
+crates/silico-app/src/columns.rs:198:9: replace Columns::collapsed -> bool with true
+crates/silico-app/src/columns.rs:198:9: replace Columns::collapsed -> bool with false
+crates/silico-app/src/columns.rs:205:9: replace Columns::toggle_browser with ()
+crates/silico-app/src/columns.rs:206:26: delete ! in Columns::toggle_browser
+crates/silico-app/src/columns.rs:214:9: replace Columns::keeps -> Kept with Default::default()
+crates/silico-app/src/columns.rs:222:9: replace Columns::kept -> &KeptLayout with Box::leak(Box::new(Default::default()))
+crates/silico-app/src/columns.rs:229:9: replace Columns::poll with ()
+crates/silico-app/src/columns.rs:230:13: replace && with || in Columns::poll
+crates/silico-app/src/columns.rs:230:16: delete ! in Columns::poll
+crates/silico-app/src/columns.rs:239:9: replace Columns::waking with ()
+crates/silico-app/src/columns.rs:249:9: replace Columns::laid -> Laid with Default::default()
+crates/silico-app/src/columns.rs:272:9: replace Columns::handles with ()
+crates/silico-app/src/columns.rs:274:21: replace == with != in Columns::handles
+crates/silico-app/src/columns.rs:274:38: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:278:46: replace + with - in Columns::handles
+crates/silico-app/src/columns.rs:278:46: replace + with * in Columns::handles
+crates/silico-app/src/columns.rs:278:61: replace - with + in Columns::handles
+crates/silico-app/src/columns.rs:278:61: replace - with / in Columns::handles
+crates/silico-app/src/columns.rs:279:49: replace + with - in Columns::handles
+crates/silico-app/src/columns.rs:279:49: replace + with * in Columns::handles
+crates/silico-app/src/columns.rs:279:64: replace + with - in Columns::handles
+crates/silico-app/src/columns.rs:279:64: replace + with * in Columns::handles
+crates/silico-app/src/columns.rs:281:54: replace + with - in Columns::handles
+crates/silico-app/src/columns.rs:281:54: replace + with * in Columns::handles
+crates/silico-app/src/columns.rs:287:30: replace | with & in Columns::handles
+crates/silico-app/src/columns.rs:287:30: replace | with ^ in Columns::handles
+crates/silico-app/src/columns.rs:294:17: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:308:63: replace == with != in Columns::handles
+crates/silico-app/src/columns.rs:309:46: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:309:49: delete ! in Columns::handles
+crates/silico-app/src/columns.rs:310:24: replace || with && in Columns::handles
+crates/silico-app/src/columns.rs:310:33: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:314:17: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:314:71: replace == with != in Columns::handles
+crates/silico-app/src/columns.rs:315:17: replace && with || in Columns::handles
+crates/silico-app/src/columns.rs:317:35: replace - with + in Columns::handles
+crates/silico-app/src/columns.rs:317:35: replace - with / in Columns::handles
+crates/silico-app/src/columns.rs:338:9: replace Columns::settle with ()
+crates/silico-app/src/columns.rs:339:13: delete ! in Columns::settle
+crates/silico-app/src/columns.rs:340:17: replace || with && in Columns::settle
+crates/silico-app/src/columns.rs:345:32: replace && with || in Columns::settle
+crates/silico-app/src/columns.rs:353:9: replace Columns::end with ()
+crates/silico-app/src/dialog.rs:77:9: replace Kind::type_name -> &'static str with ""
+crates/silico-app/src/dialog.rs:77:9: replace Kind::type_name -> &'static str with "xyzzy"
+crates/silico-app/src/dialog.rs:97:9: replace Kind::title -> &'static str with ""
+crates/silico-app/src/dialog.rs:97:9: replace Kind::title -> &'static str with "xyzzy"
+crates/silico-app/src/dialog.rs:118:9: replace Kind::a_noun -> &'static str with ""
+crates/silico-app/src/dialog.rs:118:9: replace Kind::a_noun -> &'static str with "xyzzy"
+crates/silico-app/src/dialog.rs:138:9: replace Kind::noun -> &'static str with ""
+crates/silico-app/src/dialog.rs:138:9: replace Kind::noun -> &'static str with "xyzzy"
+crates/silico-app/src/dialog.rs:146:9: replace Kind::of -> Option<Kind> with None
+crates/silico-app/src/dialog.rs:146:9: replace Kind::of -> Option<Kind> with Some(Default::default())
+crates/silico-app/src/dialog.rs:148:43: replace == with != in Kind::of
+crates/silico-app/src/dialog.rs:153:9: replace Kind::sweeps -> bool with true
+crates/silico-app/src/dialog.rs:153:9: replace Kind::sweeps -> bool with false
+crates/silico-app/src/dialog.rs:161:9: replace Kind::cuts -> bool with true
+crates/silico-app/src/dialog.rs:161:9: replace Kind::cuts -> bool with false
+crates/silico-app/src/dialog.rs:166:9: replace Kind::dresses -> bool with true
+crates/silico-app/src/dialog.rs:166:9: replace Kind::dresses -> bool with false
+crates/silico-app/src/dialog.rs:173:9: replace Kind::combines -> bool with true
+crates/silico-app/src/dialog.rs:173:9: replace Kind::combines -> bool with false
+crates/silico-app/src/dialog.rs:178:9: replace Kind::modifies -> bool with true
+crates/silico-app/src/dialog.rs:178:9: replace Kind::modifies -> bool with false
+crates/silico-app/src/dialog.rs:178:24: replace || with && in Kind::modifies
+crates/silico-app/src/dialog.rs:185:9: replace Kind::remembers -> bool with true
+crates/silico-app/src/dialog.rs:185:9: replace Kind::remembers -> bool with false
+crates/silico-app/src/dialog.rs:201:9: replace Remembered::keep with ()
+crates/silico-app/src/dialog.rs:201:12: delete ! in Remembered::keep
+crates/silico-app/src/dialog.rs:208:17: delete match arm Value::Length(text) | Value::Angle(text) in Remembered::keep
+crates/silico-app/src/dialog.rs:217:9: replace Remembered::apply with ()
+crates/silico-app/src/dialog.rs:221:72: replace == with != in Remembered::apply
+crates/silico-app/src/dialog.rs:261:9: replace Part::field -> &'static str with ""
+crates/silico-app/src/dialog.rs:261:9: replace Part::field -> &'static str with "xyzzy"
+crates/silico-app/src/dialog.rs:340:9: replace Says::text -> &str with ""
+crates/silico-app/src/dialog.rs:340:9: replace Says::text -> &str with "xyzzy"
+crates/silico-app/src/dialog.rs:347:9: replace Says::ink -> egui::Color32 with Default::default()
+crates/silico-app/src/dialog.rs:368:9: replace Names::text -> Option<String> with None
+crates/silico-app/src/dialog.rs:368:9: replace Names::text -> Option<String> with Some(String::new())
+crates/silico-app/src/dialog.rs:368:9: replace Names::text -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/dialog.rs:368:10: delete ! in Names::text
+crates/silico-app/src/dialog.rs:376:9: replace Names::count -> String with String::new()
+crates/silico-app/src/dialog.rs:376:9: replace Names::count -> String with "xyzzy".into()
+crates/silico-app/src/dialog.rs:376:40: replace == with != in Names::count
+crates/silico-app/src/dialog.rs:413:5: replace words -> String with String::new()
+crates/silico-app/src/dialog.rs:413:5: replace words -> String with "xyzzy".into()
+crates/silico-app/src/dialog.rs:428:5: replace number -> Option<String> with None
+crates/silico-app/src/dialog.rs:428:5: replace number -> Option<String> with Some(String::new())
+crates/silico-app/src/dialog.rs:428:5: replace number -> Option<String> with Some("xyzzy".into())
+crates/silico-app/src/dialog.rs:429:9: delete match arm Ok(Node{value:Json::Number(number), ..}) in number
+crates/silico-app/src/dialog.rs:526:5: replace length -> Input with Default::default()
+crates/silico-app/src/dialog.rs:535:5: replace options -> Vec<(String, String)> with vec![]
+crates/silico-app/src/dialog.rs:535:5: replace options -> Vec<(String, String)> with vec![(String::new(), String::new())]
+crates/silico-app/src/dialog.rs:535:5: replace options -> Vec<(String, String)> with vec![(String::new(), "xyzzy".into())]
+crates/silico-app/src/dialog.rs:535:5: replace options -> Vec<(String, String)> with vec![("xyzzy".into(), String::new())]
+crates/silico-app/src/dialog.rs:535:5: replace options -> Vec<(String, String)> with vec![("xyzzy".into(), "xyzzy".into())]
+crates/silico-app/src/dialog.rs:710:9: replace Dialog::load -> Option<Self> with None
+crates/silico-app/src/dialog.rs:710:9: replace Dialog::load -> Option<Self> with Some(Default::default())
+crates/silico-app/src/dialog.rs:715:21: delete match arm Some(Json::Array(items)) in Dialog::load
+crates/silico-app/src/dialog.rs:733:17: delete match arm (Value::Length(text) | Value::Angle(text), Json::Number(number)) in Dialog::load
+crates/silico-app/src/dialog.rs:736:17: delete match arm (Value::Toggle(on), Json::Bool(value)) in Dialog::load
+crates/silico-app/src/dialog.rs:737:17: delete match arm (Value::Selection(picked), Json::String(text)) in Dialog::load
+crates/silico-app/src/dialog.rs:740:17: delete match arm (Value::Body(held), Json::String(text)) in Dialog::load
+crates/silico-app/src/dialog.rs:743:17: delete match arm (Value::Names(names), Json::Array(items)) in Dialog::load
+crates/silico-app/src/dialog.rs:747:29: delete match arm Json::String(name) in Dialog::load

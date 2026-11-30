@@ -1,0 +1,580 @@
+crates/silico-core/src/drag/sketch.rs:463:9: replace SketchDrag::cancel_move -> bool with false
+crates/silico-core/src/drag/sketch.rs:468:9: replace SketchDrag::abandon with ()
+crates/silico-core/src/drag/sketch.rs:473:9: replace SketchDrag::is_open -> bool with true
+crates/silico-core/src/drag/sketch.rs:473:9: replace SketchDrag::is_open -> bool with false
+crates/silico-core/src/drag/sketch.rs:478:9: replace SketchDrag::closed -> Option<Error> with None
+crates/silico-core/src/drag/sketch.rs:478:9: replace SketchDrag::closed -> Option<Error> with Some(Default::default())
+crates/silico-core/src/drag/sketch.rs:483:9: replace SketchDrag::stop -> DragStop with Default::default()
+crates/silico-core/src/drag/sketch.rs:496:9: replace SketchDrag::end -> Result<SketchEnded, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:499:37: replace != with == in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:510:13: delete match arm (Kept::Cursor, Some(values)) in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:524:20: replace match guard error.code().is_kernel_fault() || error.code() == ErrorCode::Cancelled with true in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:524:20: replace match guard error.code().is_kernel_fault() || error.code() == ErrorCode::Cancelled with false in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:524:51: replace || with && in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:524:67: replace == with != in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:534:38: replace != with == in SketchDrag::end
+crates/silico-core/src/drag/sketch.rs:551:9: replace FrameTicket::wait -> Result<Frame, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:556:9: replace FrameTicket::try_take -> Option<Result<Frame, Error>> with None
+crates/silico-core/src/drag/sketch.rs:556:9: replace FrameTicket::try_take -> Option<Result<Frame, Error>> with Some(Ok(Default::default()))
+crates/silico-core/src/drag/sketch.rs:560:9: replace FrameTicket::frame -> Result<Frame, Error> with Ok(Default::default())
+crates/silico-core/src/drag/sketch.rs:562:17: delete match arm (SolveStatus::Success, Some(values)) in FrameTicket::frame
+crates/silico-core/src/drag/sketch.rs:563:17: delete match arm (SolveStatus::SolvedInvalid, _) in FrameTicket::frame
+crates/silico-core/src/drag/sketch.rs:582:9: replace FrameTicket::solved -> Frame with Default::default()
+crates/silico-core/src/elements.rs:149:5: replace stable_name -> Option<Arc<Name>> with None
+crates/silico-core/src/elements.rs:149:5: replace stable_name -> Option<Arc<Name>> with Some(Arc::new(Default::default()))
+crates/silico-core/src/elements.rs:151:22: delete ! in stable_name
+crates/silico-core/src/elements.rs:167:5: replace entry -> Result<Entry, Error> with Ok(Default::default())
+crates/silico-core/src/error.rs:232:5: replace advice_word -> Result<S::Ok, S::Error> with Ok(Default::default())
+crates/silico-core/src/error.rs:240:9: replace <impl PartialEq for Fields<C>>::eq -> bool with true
+crates/silico-core/src/error.rs:240:9: replace <impl PartialEq for Fields<C>>::eq -> bool with false
+crates/silico-core/src/error.rs:315:9: replace Fields<C>::said -> Said<'_> with Default::default()
+crates/silico-core/src/error.rs:412:5: replace listed -> String with String::new()
+crates/silico-core/src/error.rs:412:5: replace listed -> String with "xyzzy".into()
+crates/silico-core/src/error.rs:419:5: replace listed_first -> String with String::new()
+crates/silico-core/src/error.rs:419:5: replace listed_first -> String with "xyzzy".into()
+crates/silico-core/src/error.rs:420:32: replace match guard more > 0 with true in listed_first
+crates/silico-core/src/error.rs:420:32: replace match guard more > 0 with false in listed_first
+crates/silico-core/src/error.rs:420:37: replace > with == in listed_first
+crates/silico-core/src/error.rs:420:37: replace > with < in listed_first
+crates/silico-core/src/error.rs:420:37: replace > with >= in listed_first
+crates/silico-core/src/error.rs:421:34: replace match guard more > 0 with true in listed_first
+crates/silico-core/src/error.rs:421:34: replace match guard more > 0 with false in listed_first
+crates/silico-core/src/error.rs:421:39: replace > with == in listed_first
+crates/silico-core/src/error.rs:421:39: replace > with < in listed_first
+crates/silico-core/src/error.rs:421:39: replace > with >= in listed_first
+crates/silico-core/src/error.rs:428:5: replace article -> String with String::new()
+crates/silico-core/src/error.rs:428:5: replace article -> String with "xyzzy".into()
+crates/silico-core/src/error.rs:429:9: delete match arm Some('a' | 'e' | 'i' | 'o' | 'u') in article
+crates/silico-core/src/error.rs:436:5: replace either -> String with String::new()
+crates/silico-core/src/error.rs:436:5: replace either -> String with "xyzzy".into()
+crates/silico-core/src/error.rs:440:5: replace joined -> String with String::new()
+crates/silico-core/src/error.rs:440:5: replace joined -> String with "xyzzy".into()
+crates/silico-core/src/error.rs:459:9: replace Error::with_message -> Self with Default::default()
+crates/silico-core/src/error.rs:516:9: replace Error::with_elements_as -> Self with Default::default()
+crates/silico-core/src/error.rs:568:9: replace Error::reworded -> Self with Default::default()
+crates/silico-core/src/error.rs:585:9: replace Error::with_candidates -> Self with Default::default()
+crates/silico-core/src/error.rs:598:9: replace Error::with_ranked -> Self with Default::default()
+crates/silico-core/src/error.rs:665:9: replace Error::ranking -> &[Rank] with Vec::leak(Vec::new())
+crates/silico-core/src/error.rs:665:9: replace Error::ranking -> &[Rank] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/error.rs:674:9: replace Error::would_crash_again -> bool with true
+crates/silico-core/src/error.rs:674:9: replace Error::would_crash_again -> bool with false
+crates/silico-core/src/export.rs:788:5: replace within_triangles -> Result<(), Error> with Ok(())
+crates/silico-core/src/extend.rs:112:5: replace extend -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:126:5: replace extend_under -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:137:5: replace extended -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:138:60: replace == with != in extended
+crates/silico-core/src/extend.rs:157:58: replace == with != in extended
+crates/silico-core/src/extend.rs:196:5: replace next_crossing -> Result<Option<Crossing>, Error> with Ok(None)
+crates/silico-core/src/extend.rs:196:5: replace next_crossing -> Result<Option<Crossing>, Error> with Ok(Some(Default::default()))
+crates/silico-core/src/extend.rs:223:33: replace <= with > in next_crossing
+crates/silico-core/src/extend.rs:223:42: replace || with && in next_crossing
+crates/silico-core/src/extend.rs:223:65: replace <= with > in next_crossing
+crates/silico-core/src/extend.rs:229:32: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:229:32: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:229:54: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:229:54: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:230:28: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:230:28: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:230:47: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:230:47: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:232:43: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:232:43: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:232:52: replace / with % in next_crossing
+crates/silico-core/src/extend.rs:232:52: replace / with * in next_crossing
+crates/silico-core/src/extend.rs:232:70: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:232:70: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:232:79: replace / with % in next_crossing
+crates/silico-core/src/extend.rs:232:79: replace / with * in next_crossing
+crates/silico-core/src/extend.rs:233:23: replace * with + in next_crossing
+crates/silico-core/src/extend.rs:233:23: replace * with / in next_crossing
+crates/silico-core/src/extend.rs:233:30: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:233:30: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:233:37: replace * with + in next_crossing
+crates/silico-core/src/extend.rs:233:37: replace * with / in next_crossing
+crates/silico-core/src/extend.rs:233:44: replace > with == in next_crossing
+crates/silico-core/src/extend.rs:233:44: replace > with < in next_crossing
+crates/silico-core/src/extend.rs:233:44: replace > with >= in next_crossing
+crates/silico-core/src/extend.rs:242:47: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:242:47: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:242:66: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:242:66: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:245:47: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:245:47: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:246:42: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:246:42: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:246:47: replace / with % in next_crossing
+crates/silico-core/src/extend.rs:246:47: replace / with * in next_crossing
+crates/silico-core/src/extend.rs:249:41: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:249:41: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:250:40: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:250:40: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:250:45: replace / with % in next_crossing
+crates/silico-core/src/extend.rs:250:45: replace / with * in next_crossing
+crates/silico-core/src/extend.rs:254:31: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:254:31: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:254:40: replace * with + in next_crossing
+crates/silico-core/src/extend.rs:254:40: replace * with / in next_crossing
+crates/silico-core/src/extend.rs:255:31: replace + with - in next_crossing
+crates/silico-core/src/extend.rs:255:31: replace + with * in next_crossing
+crates/silico-core/src/extend.rs:255:40: replace * with + in next_crossing
+crates/silico-core/src/extend.rs:255:40: replace * with / in next_crossing
+crates/silico-core/src/extend.rs:257:21: replace > with == in next_crossing
+crates/silico-core/src/extend.rs:257:21: replace > with < in next_crossing
+crates/silico-core/src/extend.rs:257:21: replace > with >= in next_crossing
+crates/silico-core/src/extend.rs:257:27: replace && with || in next_crossing
+crates/silico-core/src/extend.rs:257:33: replace < with == in next_crossing
+crates/silico-core/src/extend.rs:257:33: replace < with > in next_crossing
+crates/silico-core/src/extend.rs:257:33: replace < with <= in next_crossing
+crates/silico-core/src/extend.rs:257:39: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:257:39: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:257:52: replace - with + in next_crossing
+crates/silico-core/src/extend.rs:257:52: replace - with / in next_crossing
+crates/silico-core/src/extend.rs:271:40: delete ! in next_crossing
+crates/silico-core/src/extend.rs:291:26: replace != with == in next_crossing
+crates/silico-core/src/extend.rs:302:39: replace <= with > in next_crossing
+crates/silico-core/src/extend.rs:305:47: replace && with || in next_crossing
+crates/silico-core/src/extend.rs:305:50: delete ! in next_crossing
+crates/silico-core/src/extend.rs:305:89: replace <= with > in next_crossing
+crates/silico-core/src/extend.rs:310:16: delete ! in next_crossing
+crates/silico-core/src/extend.rs:319:35: replace <= with > in next_crossing
+crates/silico-core/src/extend.rs:319:44: replace && with || in next_crossing
+crates/silico-core/src/extend.rs:341:5: replace no_next_curve -> Error with Default::default()
+crates/silico-core/src/extend.rs:341:74: replace == with != in no_next_curve
+crates/silico-core/src/extend.rs:372:5: replace extendable -> Result<Geo, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:374:41: replace match guard distance(from, to) <= 0.0 with true in extendable
+crates/silico-core/src/extend.rs:374:41: replace match guard distance(from, to) <= 0.0 with false in extendable
+crates/silico-core/src/extend.rs:374:60: replace <= with > in extendable
+crates/silico-core/src/extend.rs:376:17: replace match guard sketch.arcs.iter().any(|a| &a.id == curve) with true in extendable
+crates/silico-core/src/extend.rs:376:17: replace match guard sketch.arcs.iter().any(|a| &a.id == curve) with false in extendable
+crates/silico-core/src/extend.rs:376:50: replace == with != in extendable
+crates/silico-core/src/extend.rs:383:5: replace no_length -> Error with Default::default()
+crates/silico-core/src/extend.rs:393:5: replace not_extendable -> Error with Default::default()
+crates/silico-core/src/extend.rs:395:29: replace == with != in not_extendable
+crates/silico-core/src/extend.rs:422:5: replace extend_line -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:423:35: replace - with + in extend_line
+crates/silico-core/src/extend.rs:423:35: replace - with / in extend_line
+crates/silico-core/src/extend.rs:423:48: replace - with + in extend_line
+crates/silico-core/src/extend.rs:423:48: replace - with / in extend_line
+crates/silico-core/src/extend.rs:428:33: replace + with - in extend_line
+crates/silico-core/src/extend.rs:428:33: replace + with * in extend_line
+crates/silico-core/src/extend.rs:429:24: replace == with != in extend_line
+crates/silico-core/src/extend.rs:432:23: replace <= with > in extend_line
+crates/silico-core/src/extend.rs:438:33: replace / with % in extend_line
+crates/silico-core/src/extend.rs:438:33: replace / with * in extend_line
+crates/silico-core/src/extend.rs:439:32: replace + with - in extend_line
+crates/silico-core/src/extend.rs:439:32: replace + with * in extend_line
+crates/silico-core/src/extend.rs:439:40: replace - with + in extend_line
+crates/silico-core/src/extend.rs:439:40: replace - with / in extend_line
+crates/silico-core/src/extend.rs:439:48: replace * with + in extend_line
+crates/silico-core/src/extend.rs:439:48: replace * with / in extend_line
+crates/silico-core/src/extend.rs:439:62: replace + with - in extend_line
+crates/silico-core/src/extend.rs:439:62: replace + with * in extend_line
+crates/silico-core/src/extend.rs:439:70: replace - with + in extend_line
+crates/silico-core/src/extend.rs:439:70: replace - with / in extend_line
+crates/silico-core/src/extend.rs:439:78: replace * with + in extend_line
+crates/silico-core/src/extend.rs:439:78: replace * with / in extend_line
+crates/silico-core/src/extend.rs:440:37: replace < with == in extend_line
+crates/silico-core/src/extend.rs:440:37: replace < with > in extend_line
+crates/silico-core/src/extend.rs:440:37: replace < with <= in extend_line
+crates/silico-core/src/extend.rs:451:29: replace || with && in extend_line
+crates/silico-core/src/extend.rs:451:36: replace > with == in extend_line
+crates/silico-core/src/extend.rs:451:36: replace > with < in extend_line
+crates/silico-core/src/extend.rs:451:36: replace > with >= in extend_line
+crates/silico-core/src/extend.rs:455:26: replace == with != in extend_line
+crates/silico-core/src/extend.rs:455:34: replace && with || in extend_line
+crates/silico-core/src/extend.rs:455:47: replace == with != in extend_line
+crates/silico-core/src/extend.rs:458:48: replace - with + in extend_line
+crates/silico-core/src/extend.rs:458:48: replace - with / in extend_line
+crates/silico-core/src/extend.rs:458:66: replace - with + in extend_line
+crates/silico-core/src/extend.rs:458:66: replace - with / in extend_line
+crates/silico-core/src/extend.rs:460:28: replace - with + in extend_line
+crates/silico-core/src/extend.rs:460:28: replace - with / in extend_line
+crates/silico-core/src/extend.rs:460:36: replace * with + in extend_line
+crates/silico-core/src/extend.rs:460:36: replace * with / in extend_line
+crates/silico-core/src/extend.rs:460:44: replace - with + in extend_line
+crates/silico-core/src/extend.rs:460:44: replace - with / in extend_line
+crates/silico-core/src/extend.rs:460:52: replace + with - in extend_line
+crates/silico-core/src/extend.rs:460:52: replace + with * in extend_line
+crates/silico-core/src/extend.rs:460:65: replace - with + in extend_line
+crates/silico-core/src/extend.rs:460:65: replace - with / in extend_line
+crates/silico-core/src/extend.rs:460:73: replace * with + in extend_line
+crates/silico-core/src/extend.rs:460:73: replace * with / in extend_line
+crates/silico-core/src/extend.rs:460:81: replace - with + in extend_line
+crates/silico-core/src/extend.rs:460:81: replace - with / in extend_line
+crates/silico-core/src/extend.rs:460:89: replace > with == in extend_line
+crates/silico-core/src/extend.rs:460:89: replace > with < in extend_line
+crates/silico-core/src/extend.rs:460:89: replace > with >= in extend_line
+crates/silico-core/src/extend.rs:461:23: replace <= with > in extend_line
+crates/silico-core/src/extend.rs:461:32: replace || with && in extend_line
+crates/silico-core/src/extend.rs:461:35: delete ! in extend_line
+crates/silico-core/src/extend.rs:499:34: replace == with != in extend_line
+crates/silico-core/src/extend.rs:553:28: delete ! in extend_line
+crates/silico-core/src/extend.rs:582:33: replace - with + in extend_line
+crates/silico-core/src/extend.rs:582:33: replace - with / in extend_line
+crates/silico-core/src/extend.rs:582:48: replace - with + in extend_line
+crates/silico-core/src/extend.rs:582:48: replace - with / in extend_line
+crates/silico-core/src/extend.rs:583:27: replace - with + in extend_line
+crates/silico-core/src/extend.rs:583:27: replace - with / in extend_line
+crates/silico-core/src/extend.rs:583:36: replace * with + in extend_line
+crates/silico-core/src/extend.rs:583:36: replace * with / in extend_line
+crates/silico-core/src/extend.rs:583:44: replace - with + in extend_line
+crates/silico-core/src/extend.rs:583:44: replace - with / in extend_line
+crates/silico-core/src/extend.rs:583:52: replace + with - in extend_line
+crates/silico-core/src/extend.rs:583:52: replace + with * in extend_line
+crates/silico-core/src/extend.rs:583:61: replace - with + in extend_line
+crates/silico-core/src/extend.rs:583:61: replace - with / in extend_line
+crates/silico-core/src/extend.rs:583:70: replace * with + in extend_line
+crates/silico-core/src/extend.rs:583:70: replace * with / in extend_line
+crates/silico-core/src/extend.rs:583:78: replace - with + in extend_line
+crates/silico-core/src/extend.rs:583:78: replace - with / in extend_line
+crates/silico-core/src/extend.rs:583:86: replace > with == in extend_line
+crates/silico-core/src/extend.rs:583:86: replace > with < in extend_line
+crates/silico-core/src/extend.rs:583:86: replace > with >= in extend_line
+crates/silico-core/src/extend.rs:584:12: replace <= with > in extend_line
+crates/silico-core/src/extend.rs:584:21: replace || with && in extend_line
+crates/silico-core/src/extend.rs:584:24: delete ! in extend_line
+crates/silico-core/src/extend.rs:588:8: delete ! in extend_line
+crates/silico-core/src/extend.rs:588:37: replace == with != in extend_line
+crates/silico-core/src/extend.rs:631:5: replace extend_arc -> Result<Edited, Error> with Ok(Default::default())
+crates/silico-core/src/extend.rs:636:51: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:636:51: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:636:64: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:636:64: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:637:30: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:637:30: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:642:35: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:642:35: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:642:48: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:642:48: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:647:26: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:651:31: replace + with - in extend_arc
+crates/silico-core/src/extend.rs:651:31: replace + with * in extend_arc
+crates/silico-core/src/extend.rs:652:22: replace <= with > in extend_arc
+crates/silico-core/src/extend.rs:652:29: replace || with && in extend_arc
+crates/silico-core/src/extend.rs:652:39: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:652:39: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:652:47: replace <= with > in extend_arc
+crates/silico-core/src/extend.rs:653:59: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:653:59: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:655:32: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:655:48: delete - in extend_arc
+crates/silico-core/src/extend.rs:657:34: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:657:34: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:657:47: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:657:47: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:658:32: replace + with - in extend_arc
+crates/silico-core/src/extend.rs:658:32: replace + with * in extend_arc
+crates/silico-core/src/extend.rs:658:37: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:658:37: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:658:43: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:658:43: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:658:48: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:658:48: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:658:60: replace + with - in extend_arc
+crates/silico-core/src/extend.rs:658:60: replace + with * in extend_arc
+crates/silico-core/src/extend.rs:658:65: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:658:65: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:658:71: replace + with - in extend_arc
+crates/silico-core/src/extend.rs:658:71: replace + with * in extend_arc
+crates/silico-core/src/extend.rs:658:76: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:658:76: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:663:16: delete ! in extend_arc
+crates/silico-core/src/extend.rs:672:29: replace || with && in extend_arc
+crates/silico-core/src/extend.rs:672:36: replace > with == in extend_arc
+crates/silico-core/src/extend.rs:672:36: replace > with < in extend_arc
+crates/silico-core/src/extend.rs:672:36: replace > with >= in extend_arc
+crates/silico-core/src/extend.rs:676:26: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:676:34: replace && with || in extend_arc
+crates/silico-core/src/extend.rs:676:47: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:680:44: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:680:44: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:681:47: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:681:47: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:684:23: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:684:23: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:684:31: replace <= with > in extend_arc
+crates/silico-core/src/extend.rs:685:59: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:685:59: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:701:14: replace >= with < in extend_arc
+crates/silico-core/src/extend.rs:706:27: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:707:30: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:707:30: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:707:52: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:707:52: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:707:64: replace <= with > in extend_arc
+crates/silico-core/src/extend.rs:708:29: replace > with == in extend_arc
+crates/silico-core/src/extend.rs:708:29: replace > with < in extend_arc
+crates/silico-core/src/extend.rs:708:29: replace > with >= in extend_arc
+crates/silico-core/src/extend.rs:711:44: replace * with + in extend_arc
+crates/silico-core/src/extend.rs:711:44: replace * with / in extend_arc
+crates/silico-core/src/extend.rs:715:38: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:715:38: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:715:56: replace - with + in extend_arc
+crates/silico-core/src/extend.rs:715:56: replace - with / in extend_arc
+crates/silico-core/src/extend.rs:716:13: replace <= with > in extend_arc
+crates/silico-core/src/extend.rs:734:18: replace == with != in extend_arc
+crates/silico-core/src/extend.rs:754:5: replace point -> Result<[f64; 2], Error> with Ok([0.0; 2])
+crates/silico-core/src/extend.rs:754:5: replace point -> Result<[f64; 2], Error> with Ok([1.0; 2])
+crates/silico-core/src/extend.rs:754:5: replace point -> Result<[f64; 2], Error> with Ok([-1.0; 2])
+crates/silico-core/src/extend.rs:757:25: replace == with != in point
+crates/silico-core/src/extend.rs:772:5: replace changed -> Vec<ElementId> with vec![]
+crates/silico-core/src/extend.rs:772:5: replace changed -> Vec<ElementId> with vec![Default::default()]
+crates/silico-core/src/extend.rs:785:21: delete ! in changed
+crates/silico-core/src/extend.rs:792:21: delete ! in changed
+crates/silico-core/src/extend.rs:801:39: replace != with == in changed
+crates/silico-core/src/extend.rs:810:5: replace place -> Result<(), ()> with Ok(())
+crates/silico-core/src/extend.rs:814:18: replace == with != in place
+crates/silico-core/src/extend.rs:824:5: replace gated -> Result<(), Error> with Ok(())
+crates/silico-core/src/extend.rs:834:5: replace refused -> Error with Default::default()
+crates/silico-core/src/extend.rs:840:5: replace nothing -> Error with Default::default()
+crates/silico-core/src/extend.rs:849:5: replace too_short -> Error with Default::default()
+crates/silico-core/src/extend.rs:849:27: replace == with != in too_short
+crates/silico-core/src/extend.rs:863:5: replace past_reach -> Error with Default::default()
+crates/silico-core/src/extend.rs:879:5: replace no_sweep -> Error with Default::default()
+crates/silico-core/src/extend.rs:890:5: replace nothing_there -> Error with Default::default()
+crates/silico-core/src/extend.rs:900:5: replace off_carrier -> Error with Default::default()
+crates/silico-core/src/extend.rs:900:27: replace == with != in off_carrier
+crates/silico-core/src/extend.rs:913:5: replace to_point -> String with String::new()
+crates/silico-core/src/extend.rs:913:5: replace to_point -> String with "xyzzy".into()
+crates/silico-core/src/face_plane.rs:33:5: replace frame -> Result<FaceFrame, FaceFrameError> with Ok(Default::default())
+crates/silico-core/src/face_plane.rs:33:30: delete - in frame
+crates/silico-core/src/face_plane.rs:36:26: replace * with + in frame
+crates/silico-core/src/face_plane.rs:36:26: replace * with / in frame
+crates/silico-core/src/face_plane.rs:37:28: replace * with + in frame
+crates/silico-core/src/face_plane.rs:37:28: replace * with / in frame
+crates/silico-core/src/face_plane.rs:44:5: replace working_tokens -> Vec<&'static str> with vec![]
+crates/silico-core/src/face_plane.rs:44:5: replace working_tokens -> Vec<&'static str> with vec![""]
+crates/silico-core/src/face_plane.rs:44:5: replace working_tokens -> Vec<&'static str> with vec!["xyzzy"]
+crates/silico-core/src/face_plane.rs:47:13: delete ! in working_tokens
+crates/silico-core/src/face_plane.rs:109:5: replace place -> Resolved with Default::default()
+crates/silico-core/src/face_plane.rs:141:5: replace default_x -> Defaulted with Default::default()
+crates/silico-core/src/face_plane.rs:170:5: replace placed -> Result<Placed, FeatureId> with Ok(Default::default())
+crates/silico-core/src/face_plane.rs:185:50: replace match guard !is_unit(normal) with true in placed
+crates/silico-core/src/face_plane.rs:185:50: replace match guard !is_unit(normal) with false in placed
+crates/silico-core/src/face_plane.rs:185:50: delete ! in placed
+crates/silico-core/src/face_plane.rs:224:5: replace found_face -> Result<Found, FeatureId> with Ok(Default::default())
+crates/silico-core/src/face_plane.rs:323:5: replace is_unit -> bool with true
+crates/silico-core/src/face_plane.rs:323:5: replace is_unit -> bool with false
+crates/silico-core/src/face_plane.rs:323:42: replace - with + in is_unit
+crates/silico-core/src/face_plane.rs:323:42: replace - with / in is_unit
+crates/silico-core/src/face_plane.rs:323:55: replace <= with > in is_unit
+crates/silico-core/src/face_plane.rs:328:5: replace silico_bug -> Error with Default::default()
+crates/silico-core/src/face_plane.rs:333:5: replace waiting -> Option<FeatureId> with None
+crates/silico-core/src/face_plane.rs:333:5: replace waiting -> Option<FeatureId> with Some(Default::default())
+crates/silico-core/src/face_plane.rs:343:5: replace built -> Vec<(&'a ElementMap, &'s Result<&'a Description, Error>)> with vec![]
+crates/silico-core/src/face_plane.rs:343:5: replace built -> Vec<(&'a ElementMap, &'s Result<&'a Description, Error>)> with vec![(Box::leak(Box::new(Default::default())), Box::leak(Box::new(Ok(Box::leak(Box::new(Default::default()))))))]
+crates/silico-core/src/face_plane.rs:361:5: replace beyond_reach -> Option<Error> with None
+crates/silico-core/src/face_plane.rs:361:5: replace beyond_reach -> Option<Error> with Some(Default::default())
+crates/silico-core/src/face_plane.rs:375:40: replace && with || in beyond_reach
+crates/silico-core/src/face_plane.rs:375:51: replace <= with > in beyond_reach
+crates/silico-core/src/face_plane.rs:376:14: delete ! in beyond_reach
+crates/silico-core/src/face_plane.rs:397:5: replace parallel -> Error with Default::default()
+crates/silico-core/src/face_plane.rs:419:5: replace planar_faces -> Vec<String> with vec![]
+crates/silico-core/src/face_plane.rs:419:5: replace planar_faces -> Vec<String> with vec![String::new()]
+crates/silico-core/src/face_plane.rs:419:5: replace planar_faces -> Vec<String> with vec!["xyzzy".into()]
+crates/silico-core/src/face_plane.rs:430:16: delete ! in planar_faces
+crates/silico-core/src/face_plane.rs:438:46: replace != with == in planar_faces
+crates/silico-core/src/fake.rs:290:9: replace FakeKernel::hold -> Hold with Default::default()
+crates/silico-core/src/fake.rs:303:9: replace FakeKernel::hold_past_supersede -> Hold with Default::default()
+crates/silico-core/src/fake.rs:311:9: replace FakeKernel::holding -> Hold with Default::default()
+crates/silico-core/src/fake.rs:334:9: replace FakeKernel::hold_clients -> ClientHold with Default::default()
+crates/silico-core/src/fake.rs:341:42: replace - with + in FakeKernel::hold_clients
+crates/silico-core/src/fake.rs:341:42: replace - with / in FakeKernel::hold_clients
+crates/silico-core/src/fake.rs:383:9: replace FakeKernel::resized -> Option<ShapeData> with None
+crates/silico-core/src/fake.rs:383:9: replace FakeKernel::resized -> Option<ShapeData> with Some(Default::default())
+crates/silico-core/src/fake.rs:383:67: replace + with - in FakeKernel::resized
+crates/silico-core/src/fake.rs:383:67: replace + with * in FakeKernel::resized
+crates/silico-core/src/fake.rs:384:28: replace || with && in FakeKernel::resized
+crates/silico-core/src/fake.rs:384:38: replace <= with > in FakeKernel::resized
+crates/silico-core/src/fake.rs:440:9: replace <impl Clients for FakeKernel>::client -> FakeClient with Default::default()
+crates/silico-core/src/fake.rs:444:33: delete ! in <impl Clients for FakeKernel>::client
+crates/silico-core/src/fake.rs:458:37: delete ! in <impl Clients for FakeKernel>::client
+crates/silico-core/src/fake.rs:615:9: replace ClientHold::release with ()
+crates/silico-core/src/fake.rs:626:9: replace <impl Drop for ClientHold>::drop with ()
+crates/silico-core/src/fake.rs:726:5: replace serve with ()
+crates/silico-core/src/fake.rs:768:41: delete ! in serve
+crates/silico-core/src/fake.rs:768:56: replace && with || in serve
+crates/silico-core/src/fake.rs:774:13: replace && with || in serve
+crates/silico-core/src/fake.rs:774:16: delete ! in serve
+crates/silico-core/src/fake.rs:775:13: replace && with || in serve
+crates/silico-core/src/fake.rs:776:17: replace || with && in serve
+crates/silico-core/src/fake.rs:776:21: delete ! in serve
+crates/silico-core/src/fake.rs:777:21: replace && with || in serve
+crates/silico-core/src/fake.rs:851:5: replace answer -> Result<Reply, Error> with Ok(Default::default())
+crates/silico-core/src/fake.rs:1106:5: replace fake_mesh -> Result<Reply, Error> with Ok(Default::default())
+crates/silico-core/src/fake.rs:1278:5: replace described -> Result<Reply, Error> with Ok(Default::default())
+crates/silico-core/src/fake.rs:1557:9: replace SweepNumbers::topology -> Topology with Default::default()
+crates/silico-core/src/fake.rs:1605:16: delete ! in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:33: replace + with - in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:33: replace + with * in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:40: replace + with - in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:40: replace + with * in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:44: replace + with - in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1606:44: replace + with * in SweepNumbers::topology
+crates/silico-core/src/fake.rs:1624:5: replace copies -> Result<Reply, Error> with Ok(Default::default())
+crates/silico-core/src/fake.rs:1718:5: replace copies_counts -> ElementCounts with Default::default()
+crates/silico-core/src/fake.rs:1731:5: replace one_solid -> Vec<Vec<u32>> with vec![]
+crates/silico-core/src/fake.rs:1731:5: replace one_solid -> Vec<Vec<u32>> with vec![vec![]]
+crates/silico-core/src/fake.rs:1731:5: replace one_solid -> Vec<Vec<u32>> with vec![vec![0]]
+crates/silico-core/src/fake.rs:1731:5: replace one_solid -> Vec<Vec<u32>> with vec![vec![1]]
+crates/silico-core/src/fake.rs:1732:9: delete match arm 0 in one_solid
+crates/silico-core/src/fake.rs:1733:9: delete match arm 1 in one_solid
+crates/silico-core/src/fake.rs:1742:5: replace primitive_topology -> Topology with Default::default()
+crates/silico-core/src/fake.rs:1808:5: replace shifted -> Topology with Default::default()
+crates/silico-core/src/fake.rs:1951:9: replace Symbolic::boolean -> Self with Default::default()
+crates/silico-core/src/fake.rs:1955:9: replace Symbolic::copies -> Self with Default::default()
+crates/silico-core/src/fake.rs:1966:9: replace Symbolic::joined -> Self with Default::default()
+crates/silico-core/src/fake.rs:1986:28: replace + with - in Symbolic::joined
+crates/silico-core/src/fake.rs:1986:28: replace + with * in Symbolic::joined
+crates/silico-core/src/fake.rs:1987:28: replace + with - in Symbolic::joined
+crates/silico-core/src/fake.rs:1987:28: replace + with * in Symbolic::joined
+crates/silico-core/src/fake.rs:2006:32: replace - with + in Symbolic::joined
+crates/silico-core/src/fake.rs:2006:32: replace - with / in Symbolic::joined
+crates/silico-core/src/fake.rs:2007:31: replace - with + in Symbolic::joined
+crates/silico-core/src/fake.rs:2007:31: replace - with / in Symbolic::joined
+crates/silico-core/src/fake.rs:2017:9: replace Symbolic::text -> String with String::new()
+crates/silico-core/src/fake.rs:2017:9: replace Symbolic::text -> String with "xyzzy".into()
+crates/silico-core/src/fake.rs:2071:9: replace Symbolic::read -> Result<Self, Error> with Ok(Default::default())
+crates/silico-core/src/fake.rs:2098:94: replace > with == in Symbolic::read
+crates/silico-core/src/fake.rs:2098:94: replace > with < in Symbolic::read
+crates/silico-core/src/fake.rs:2098:94: replace > with >= in Symbolic::read
+crates/silico-core/src/fake.rs:2099:21: replace && with || in Symbolic::read
+crates/silico-core/src/fake.rs:2099:30: replace == with != in Symbolic::read
+crates/silico-core/src/fake.rs:2099:39: replace - with + in Symbolic::read
+crates/silico-core/src/fake.rs:2099:39: replace - with / in Symbolic::read
+crates/silico-core/src/fake.rs:2174:9: replace Symbolic::topology -> Topology with Default::default()
+crates/silico-core/src/fake.rs:2235:9: replace Symbolic::summary -> ShapeSummary with Default::default()
+crates/silico-core/src/fake.rs:2248:43: replace match guard swept with true in Symbolic::summary
+crates/silico-core/src/fake.rs:2248:43: replace match guard swept with false in Symbolic::summary
+crates/silico-core/src/fake.rs:2250:29: delete field bounds from struct Measured expression in Symbolic::summary
+crates/silico-core/src/fake.rs:2254:29: delete field bounds from struct Measured expression in Symbolic::summary
+crates/silico-core/src/fake.rs:2271:46: replace match guard swept with true in Symbolic::summary
+crates/silico-core/src/fake.rs:2271:46: replace match guard swept with false in Symbolic::summary
+crates/silico-core/src/fake.rs:2305:9: replace Symbolic::describe -> String with String::new()
+crates/silico-core/src/fake.rs:2305:9: replace Symbolic::describe -> String with "xyzzy".into()
+crates/silico-core/src/fake.rs:2375:5: replace step_counts -> ElementCounts with Default::default()
+crates/silico-core/src/fake.rs:2477:9: replace Measured::faces -> Self with Default::default()
+crates/silico-core/src/fake.rs:2590:9: replace Measured::less -> Self with Default::default()
+crates/silico-core/src/fake.rs:2601:34: replace - with + in Measured::less
+crates/silico-core/src/fake.rs:2601:34: replace - with / in Measured::less
+crates/silico-core/src/fake.rs:2601:42: replace * with + in Measured::less
+crates/silico-core/src/fake.rs:2601:42: replace * with / in Measured::less
+crates/silico-core/src/fake.rs:2613:9: replace Measured::within -> Self with Default::default()
+crates/silico-core/src/fake.rs:2617:37: replace - with + in Measured::within
+crates/silico-core/src/fake.rs:2617:37: replace - with / in Measured::within
+crates/silico-core/src/fake.rs:2620:30: replace > with == in Measured::within
+crates/silico-core/src/fake.rs:2620:30: replace > with < in Measured::within
+crates/silico-core/src/fake.rs:2620:30: replace > with >= in Measured::within
+crates/silico-core/src/fake.rs:2621:29: replace / with % in Measured::within
+crates/silico-core/src/fake.rs:2621:29: replace / with * in Measured::within
+crates/silico-core/src/fake.rs:2626:27: replace * with + in Measured::within
+crates/silico-core/src/fake.rs:2626:27: replace * with / in Measured::within
+crates/silico-core/src/fake.rs:2627:25: replace * with + in Measured::within
+crates/silico-core/src/fake.rs:2627:25: replace * with / in Measured::within
+crates/silico-core/src/fake.rs:2628:47: replace * with + in Measured::within
+crates/silico-core/src/fake.rs:2628:47: replace * with / in Measured::within
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [0.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [0.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [0.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [-1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [-1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[0.0; 3]; 3], [-1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [0.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [0.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [0.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [-1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [-1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[1.0; 3]; 3], [-1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [0.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [0.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [0.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [-1.0; 3], [0.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [-1.0; 3], [1.0; 3])
+crates/silico-core/src/fake.rs:2651:5: replace affine -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) with ([[-1.0; 3]; 3], [-1.0; 3], [-1.0; 3])
+crates/silico-core/src/fake.rs:2655:28: delete - in affine
+crates/silico-core/src/fake.rs:2655:54: delete - in affine
+crates/silico-core/src/fake.rs:2655:63: delete - in affine
+crates/silico-core/src/fake.rs:2657:35: replace * with + in affine
+crates/silico-core/src/fake.rs:2657:35: replace * with / in affine
+crates/silico-core/src/fake.rs:2657:52: replace + with - in affine
+crates/silico-core/src/fake.rs:2657:52: replace + with * in affine
+crates/silico-core/src/fake.rs:2657:58: replace * with + in affine
+crates/silico-core/src/fake.rs:2657:58: replace * with / in affine
+crates/silico-core/src/fake.rs:2657:72: replace + with - in affine
+crates/silico-core/src/fake.rs:2657:72: replace + with * in affine
+crates/silico-core/src/fake.rs:2657:79: replace - with + in affine
+crates/silico-core/src/fake.rs:2657:79: replace - with / in affine
+crates/silico-core/src/fake.rs:2657:86: replace * with + in affine
+crates/silico-core/src/fake.rs:2657:86: replace * with / in affine
+crates/silico-core/src/fake.rs:2657:93: replace * with + in affine
+crates/silico-core/src/fake.rs:2657:93: replace * with / in affine
+crates/silico-core/src/fake.rs:2664:64: replace - with + in affine
+crates/silico-core/src/fake.rs:2664:64: replace - with / in affine
+crates/silico-core/src/fake.rs:2664:70: replace * with + in affine
+crates/silico-core/src/fake.rs:2664:70: replace * with / in affine
+crates/silico-core/src/fake.rs:2664:77: replace * with + in affine
+crates/silico-core/src/fake.rs:2664:77: replace * with / in affine
+crates/silico-core/src/fake.rs:2680:9: replace Measured::placed -> Self with Default::default()
+crates/silico-core/src/fake.rs:2683:44: replace + with - in Measured::placed
+crates/silico-core/src/fake.rs:2683:44: replace + with * in Measured::placed
+crates/silico-core/src/fake.rs:2683:56: replace + with - in Measured::placed
+crates/silico-core/src/fake.rs:2683:56: replace + with * in Measured::placed
+crates/silico-core/src/fake.rs:2687:51: replace >> with << in Measured::placed
+crates/silico-core/src/fake.rs:2687:56: replace & with | in Measured::placed
+crates/silico-core/src/fake.rs:2687:56: replace & with ^ in Measured::placed
+crates/silico-core/src/fake.rs:2687:60: replace == with != in Measured::placed
+crates/silico-core/src/fake.rs:2695:37: replace == with != in Measured::placed
+crates/silico-core/src/fake.rs:2698:41: replace / with % in Measured::placed
+crates/silico-core/src/fake.rs:2698:41: replace / with * in Measured::placed
+crates/silico-core/src/fake.rs:2698:67: replace * with + in Measured::placed
+crates/silico-core/src/fake.rs:2698:67: replace * with / in Measured::placed
+crates/silico-core/src/fake.rs:2701:13: delete field moment from struct Measured expression in Measured::placed
+crates/silico-core/src/fake.rs:2702:13: delete field bounds from struct Measured expression in Measured::placed
+crates/silico-core/src/fake.rs:2713:5: replace placement_word -> String with String::new()
+crates/silico-core/src/fake.rs:2713:5: replace placement_word -> String with "xyzzy".into()
+crates/silico-core/src/fake.rs:2744:5: replace parse_placement -> Option<Placement> with None
+crates/silico-core/src/fake.rs:2744:5: replace parse_placement -> Option<Placement> with Some(Default::default())
+crates/silico-core/src/fake.rs:2754:9: delete match arm ("t", &[x, y, z]) in parse_placement
+crates/silico-core/src/fake.rs:2755:32: replace match guard v.len() == 7 with true in parse_placement
+crates/silico-core/src/fake.rs:2755:32: replace match guard v.len() == 7 with false in parse_placement
+crates/silico-core/src/fake.rs:2755:40: replace == with != in parse_placement
+crates/silico-core/src/fake.rs:2759:9: delete match arm ("m", &[ox, oy, oz, nx, ny, nz]) in parse_placement
+crates/silico-core/src/fake.rs:2763:42: replace match guard v.len() == 10 with true in parse_placement
+crates/silico-core/src/fake.rs:2763:42: replace match guard v.len() == 10 with false in parse_placement
+crates/silico-core/src/fake.rs:2763:50: replace == with != in parse_placement
+crates/silico-core/src/fake.rs:2810:5: replace parse_step -> Option<Step> with None
+crates/silico-core/src/fake.rs:2810:5: replace parse_step -> Option<Step> with Some(Default::default())
+crates/silico-core/src/fake.rs:2960:5: replace sketch_box -> [[f64; 2]; 2] with [[0.0; 2]; 2]
+crates/silico-core/src/fake.rs:2960:5: replace sketch_box -> [[f64; 2]; 2] with [[1.0; 2]; 2]
+crates/silico-core/src/fake.rs:2960:5: replace sketch_box -> [[f64; 2]; 2] with [[-1.0; 2]; 2]
+crates/silico-core/src/fake.rs:2974:36: replace - with + in sketch_box
+crates/silico-core/src/fake.rs:2974:36: replace - with / in sketch_box
+crates/silico-core/src/fake.rs:2974:56: replace - with + in sketch_box
+crates/silico-core/src/fake.rs:2974:56: replace - with / in sketch_box
+crates/silico-core/src/fake.rs:2975:36: replace + with - in sketch_box
+crates/silico-core/src/fake.rs:2975:36: replace + with * in sketch_box
+crates/silico-core/src/fake.rs:2975:56: replace + with - in sketch_box
+crates/silico-core/src/fake.rs:2975:56: replace + with * in sketch_box
+crates/silico-core/src/fake.rs:2991:45: replace / with % in sketch_box
+crates/silico-core/src/fake.rs:2991:45: replace / with * in sketch_box
+crates/silico-core/src/fake.rs:2992:25: replace * with + in sketch_box
+crates/silico-core/src/fake.rs:2992:25: replace * with / in sketch_box
+crates/silico-core/src/fake.rs:2992:35: replace <= with > in sketch_box
+crates/silico-core/src/fake.rs:2994:25: delete match arm 0 in sketch_box
+crates/silico-core/src/fake.rs:2995:25: delete match arm 1 in sketch_box
+crates/silico-core/src/fake.rs:2996:25: delete match arm 2 in sketch_box
+crates/silico-core/src/fake.rs:2996:31: delete - in sketch_box
+crates/silico-core/src/fake.rs:2997:36: delete - in sketch_box
+crates/silico-core/src/fake.rs:2999:40: replace + with - in sketch_box
+crates/silico-core/src/fake.rs:2999:40: replace + with * in sketch_box
+crates/silico-core/src/fake.rs:2999:49: replace * with + in sketch_box
+crates/silico-core/src/fake.rs:2999:49: replace * with / in sketch_box

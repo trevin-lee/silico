@@ -1,0 +1,13 @@
+crates/silico-core/src/document/sketch_edit/trim.rs:131:21: replace > with >= in trim_with
+crates/silico-core/src/document/sketch_edit/trim.rs:479:47: replace match guard join.tangent.is_some() with true in joins_constraint
+crates/silico-core/src/document/sketch_edit/trim.rs:676:14: replace match guard a == curve || b == curve with true in carry
+crates/silico-core/src/document/sketch_edit/trim.rs:932:21: replace > with == in crossings
+crates/silico-core/src/document/sketch_edit/trim.rs:932:21: replace > with >= in crossings
+crates/silico-core/src/document/sketch_edit/trim.rs:956:46: replace < with <= in crossings
+crates/silico-core/src/document/sketch_edit/trim.rs:959:22: replace > with >= in crossings
+crates/silico-core/src/document/sketch_edit/trim.rs:959:41: replace < with <= in crossings
+crates/silico-core/src/document/sketch_gate.rs:678:42: replace < with <= in check
+crates/silico-core/src/document/sketch_gate.rs:679:78: replace < with <= in check
+crates/silico-core/src/document/sketch_gate.rs:689:44: replace < with <= in check
+crates/silico-core/src/document/suppression.rs:72:38: replace < with <= in standing
+crates/silico-core/src/document/suppression.rs:97:46: replace < with <= in consumed

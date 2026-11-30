@@ -1,0 +1,9 @@
+crates/silico-core/src/sketch_tools/infer.rs:1087:54: replace > with >= in tangent_arc
+crates/silico-core/src/sketch_tools/infer.rs:1093:48: replace < with <= in counter_clockwise
+crates/silico-core/src/sketch_tools/infer.rs:492:28: replace && with || in pick_in
+crates/silico-core/src/sketch_tools/infer.rs:495:59: replace > with >= in pick_in
+crates/silico-core/src/sketch_tools/mod.rs:670:79: replace > with >= in SketchTool::handle
+crates/silico-core/src/sketch_tools/relate.rs:448:76: replace && with || in repeats
+crates/silico-core/src/sketch_tools/relate.rs:456:34: replace && with || in repeats
+crates/silico-core/src/sweep.rs:1066:32: replace * with / in prism_direction
+crates/silico-core/src/sweep.rs:968:40: replace < with <= in judged

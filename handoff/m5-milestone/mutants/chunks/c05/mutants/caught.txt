@@ -1,0 +1,444 @@
+crates/silico-core/src/recompute.rs:3826:17: delete match arm Some(Ok(base)) in Plan::verdict
+crates/silico-core/src/recompute.rs:3832:74: replace > with < in Plan::verdict
+crates/silico-core/src/recompute.rs:3832:74: replace > with == in Plan::verdict
+crates/silico-core/src/recompute.rs:3832:74: replace > with >= in Plan::verdict
+crates/silico-core/src/recompute.rs:3892:9: replace Plan::states -> Found with Default::default()
+crates/silico-core/src/recompute.rs:3904:61: replace == with != in Plan::states
+crates/silico-core/src/recompute.rs:3906:17: replace && with || in Plan::states
+crates/silico-core/src/recompute.rs:3907:17: replace && with || in Plan::states
+crates/silico-core/src/recompute.rs:3940:25: delete match arm Some(Err(error)) in Plan::states
+crates/silico-core/src/recompute.rs:3945:41: replace match guard inputs_firm with false in Plan::states
+crates/silico-core/src/recompute.rs:3945:41: replace match guard inputs_firm with true in Plan::states
+crates/silico-core/src/recompute.rs:3954:26: replace match guard planned.steps.iter().any(|key| doomed.contains(key)) with false in Plan::states
+crates/silico-core/src/recompute.rs:3954:26: replace match guard planned.steps.iter().any(|key| doomed.contains(key)) with true in Plan::states
+crates/silico-core/src/recompute.rs:3955:21: delete match arm (None, Some(Some(Ok(_)))) in Plan::states
+crates/silico-core/src/recompute.rs:3959:29: replace == with != in Plan::states
+crates/silico-core/src/recompute.rs:3959:49: replace && with || in Plan::states
+crates/silico-core/src/recompute.rs:3959:64: replace && with || in Plan::states
+crates/silico-core/src/recompute.rs:3959:67: delete ! in Plan::states
+crates/silico-core/src/recompute.rs:3973:9: replace Plan::passed -> Vec<usize> with vec![0]
+crates/silico-core/src/recompute.rs:3973:9: replace Plan::passed -> Vec<usize> with vec![1]
+crates/silico-core/src/recompute.rs:3973:9: replace Plan::passed -> Vec<usize> with vec![]
+crates/silico-core/src/recompute.rs:3978:48: replace == with != in Plan::passed
+crates/silico-core/src/recompute.rs:3990:9: replace Plan::unmeasured_failures -> Vec<(usize, StepState)> with vec![]
+crates/silico-core/src/recompute.rs:4011:9: replace Plan::unmeasured_failure -> Option<&'a Error> with None
+crates/silico-core/src/recompute.rs:4023:21: delete match arm Some(Ok(_)) in Plan::unmeasured_failure
+crates/silico-core/src/recompute.rs:4054:9: replace Plan::judge -> Vec<usize> with vec![0]
+crates/silico-core/src/recompute.rs:4054:9: replace Plan::judge -> Vec<usize> with vec![1]
+crates/silico-core/src/recompute.rs:4054:9: replace Plan::judge -> Vec<usize> with vec![]
+crates/silico-core/src/recompute.rs:4108:9: replace Plan::dress -> (Vec<Key>, Vec<usize>) with (vec![], vec![0])
+crates/silico-core/src/recompute.rs:4108:9: replace Plan::dress -> (Vec<Key>, Vec<usize>) with (vec![], vec![1])
+crates/silico-core/src/recompute.rs:4108:9: replace Plan::dress -> (Vec<Key>, Vec<usize>) with (vec![], vec![])
+crates/silico-core/src/recompute.rs:4186:9: replace Plan::sources -> Result<BTreeMap<usize, MapSource>, Key> with Ok(BTreeMap::new())
+crates/silico-core/src/recompute.rs:4287:5: replace fits -> bool with false
+crates/silico-core/src/recompute.rs:4287:5: replace fits -> bool with true
+crates/silico-core/src/recompute.rs:4336:5: replace replaces -> bool with false
+crates/silico-core/src/recompute.rs:4336:5: replace replaces -> bool with true
+crates/silico-core/src/recompute.rs:4340:40: replace || with && in replaces
+crates/silico-core/src/recompute.rs:4363:8: delete ! in kept_if_hung
+crates/silico-core/src/recompute.rs:4379:18: replace == with != in kept_hang
+crates/silico-core/src/recompute.rs:4379:5: replace kept_hang -> bool with false
+crates/silico-core/src/recompute.rs:4379:5: replace kept_hang -> bool with true
+crates/silico-core/src/recompute.rs:4380:9: replace && with || in kept_hang
+crates/silico-core/src/recompute.rs:4580:22: replace > with < in Engine<K>::run
+crates/silico-core/src/recompute.rs:4580:22: replace > with == in Engine<K>::run
+crates/silico-core/src/recompute.rs:4582:37: replace != with == in Engine<K>::run
+crates/silico-core/src/recompute.rs:4582:51: replace || with && in Engine<K>::run
+crates/silico-core/src/recompute.rs:4601:16: delete ! in Engine<K>::run
+crates/silico-core/src/recompute.rs:4604:23: delete ! in Engine<K>::run
+crates/silico-core/src/recompute.rs:4618:30: replace + with * in Engine<K>::run
+crates/silico-core/src/recompute.rs:4618:30: replace + with - in Engine<K>::run
+crates/silico-core/src/recompute.rs:4627:29: replace != with == in Engine<K>::run
+crates/silico-core/src/recompute.rs:4627:43: replace || with && in Engine<K>::run
+crates/silico-core/src/recompute.rs:4632:12: delete ! in Engine<K>::run
+crates/silico-core/src/recompute.rs:4680:9: replace Engine<K>::build_round -> Result<Option<Round>, Error> with Ok(None)
+crates/silico-core/src/recompute.rs:4688:26: replace == with != in Engine<K>::build_round
+crates/silico-core/src/recompute.rs:4689:41: replace == with != in Engine<K>::build_round
+crates/silico-core/src/recompute.rs:4713:24: delete ! in Engine<K>::build_round
+crates/silico-core/src/recompute.rs:4720:24: delete ! in Engine<K>::build_round
+crates/silico-core/src/recompute.rs:4824:59: replace || with && in Engine<K>::build_round
+crates/silico-core/src/recompute.rs:4910:9: replace Engine<K>::solve_swept -> Result<Option<SolvedFirst>, Error> with Ok(None)
+crates/silico-core/src/recompute.rs:4910:9: replace Engine<K>::solve_swept -> Result<Option<SolvedFirst>, Error> with Ok(Some(Default::default()))
+crates/silico-core/src/recompute.rs:5044:9: replace Engine<K>::keep_solutions with ()
+crates/silico-core/src/recompute.rs:5050:17: replace && with || in Engine<K>::keep_solutions
+crates/silico-core/src/recompute.rs:5077:9: replace Engine<K>::solve_sketches -> Option<SketchRun> with None
+crates/silico-core/src/recompute.rs:5077:9: replace Engine<K>::solve_sketches -> Option<SketchRun> with Some(Default::default())
+crates/silico-core/src/recompute.rs:5172:9: replace Engine<K>::serve with ()
+crates/silico-core/src/recompute.rs:5224:29: delete match arm Some(Ok(built)) in Engine<K>::serve
+crates/silico-core/src/recompute.rs:5267:29: delete match arm (Some(step), Some(base)) in Engine<K>::serve
+crates/silico-core/src/recompute.rs:5392:56: replace && with || in Engine<K>::serve
+crates/silico-core/src/recompute.rs:5575:12: delete ! in Engine<K>::copied
+crates/silico-core/src/recompute.rs:5594:69: replace == with != in Engine<K>::copied
+crates/silico-core/src/recompute.rs:5918:5: replace placed_faces -> Faces with Default::default()
+crates/silico-core/src/recompute.rs:5988:5: replace default_x -> Option<Defaulted> with None
+crates/silico-core/src/recompute.rs:6048:5: replace faces_at -> Vec<(FeatureId, AtPlace<R>)> with vec![]
+crates/silico-core/src/recompute.rs:604:13: delete field maps from struct Model expression in Model::unnamed
+crates/silico-core/src/recompute.rs:606:13: delete field live from struct Model expression in Model::unnamed
+crates/silico-core/src/recompute.rs:6153:16: delete ! in faces_at
+crates/silico-core/src/recompute.rs:6153:36: replace && with || in faces_at
+crates/silico-core/src/recompute.rs:6165:71: replace < with == in faces_at
+crates/silico-core/src/recompute.rs:6165:71: replace < with > in faces_at
+crates/silico-core/src/recompute.rs:6173:61: replace < with == in faces_at
+crates/silico-core/src/recompute.rs:6173:61: replace < with > in faces_at
+crates/silico-core/src/recompute.rs:6177:28: replace && with || in faces_at
+crates/silico-core/src/recompute.rs:6177:38: replace == with != in faces_at
+crates/silico-core/src/recompute.rs:6214:29: delete ! in faces_at
+crates/silico-core/src/recompute.rs:6240:5: replace face_walked with ()
+crates/silico-core/src/recompute.rs:6260:5: replace placeable -> Option<Error> with None
+crates/silico-core/src/recompute.rs:6271:31: replace || with && in placeable
+crates/silico-core/src/recompute.rs:6271:34: delete ! in placeable
+crates/silico-core/src/recompute.rs:6271:41: replace || with && in placeable
+crates/silico-core/src/recompute.rs:6271:71: replace != with == in placeable
+crates/silico-core/src/recompute.rs:6278:36: replace && with || in placeable
+crates/silico-core/src/recompute.rs:6278:47: replace <= with > in placeable
+crates/silico-core/src/recompute.rs:6280:10: delete ! in placeable
+crates/silico-core/src/recompute.rs:631:13: delete field entries from struct Model expression in Model::unnamable
+crates/silico-core/src/recompute.rs:6334:18: replace match guard planned.suppressed with false in model
+crates/silico-core/src/recompute.rs:6334:18: replace match guard planned.suppressed with true in model
+crates/silico-core/src/recompute.rs:6445:21: delete match arm Some(Ok(built)) in model
+crates/silico-core/src/recompute.rs:6547:5: replace naming -> Vec<Option<FeatureNaming>> with vec![None]
+crates/silico-core/src/recompute.rs:6547:5: replace naming -> Vec<Option<FeatureNaming>> with vec![]
+crates/silico-core/src/recompute.rs:6593:5: replace named_as -> Option<ElementMap> with None
+crates/silico-core/src/recompute.rs:6624:21: delete match arm (Some((original, sweep)), Copied::Tool) in named_as
+crates/silico-core/src/recompute.rs:6626:52: replace + with * in named_as
+crates/silico-core/src/recompute.rs:6626:52: replace + with - in named_as
+crates/silico-core/src/recompute.rs:6627:30: replace += with *= in named_as
+crates/silico-core/src/recompute.rs:6627:30: replace += with -= in named_as
+crates/silico-core/src/recompute.rs:6630:21: delete match arm (None, Copied::Solid) in named_as
+crates/silico-core/src/recompute.rs:6708:61: replace + with * in naming_key
+crates/silico-core/src/recompute.rs:6708:61: replace + with - in naming_key
+crates/silico-core/src/recompute.rs:6773:17: delete match arm FeatureOutcome::Built{key, built} in checked
+crates/silico-core/src/recompute.rs:6779:13: delete match arm (Some(before), Some(after)) in checked
+crates/silico-core/src/recompute.rs:6827:5: replace pattern_holds -> Option<bool> with None
+crates/silico-core/src/recompute.rs:6827:5: replace pattern_holds -> Option<bool> with Some(false)
+crates/silico-core/src/recompute.rs:6827:5: replace pattern_holds -> Option<bool> with Some(true)
+crates/silico-core/src/recompute.rs:6829:65: replace > with < in pattern_holds
+crates/silico-core/src/recompute.rs:6829:65: replace > with == in pattern_holds
+crates/silico-core/src/recompute.rs:6829:65: replace > with >= in pattern_holds
+crates/silico-core/src/recompute.rs:6833:12: delete ! in pattern_holds
+crates/silico-core/src/recompute.rs:6850:5: replace pattern_checked -> Result<(), Error> with Ok(())
+crates/silico-core/src/recompute.rs:6858:13: delete match arm FeatureOutcome::Built{key, ..} in pattern_checked
+crates/silico-core/src/recompute.rs:6875:37: replace > with < in pattern_checked
+crates/silico-core/src/recompute.rs:6875:37: replace > with == in pattern_checked
+crates/silico-core/src/recompute.rs:6875:37: replace > with >= in pattern_checked
+crates/silico-core/src/references.rs:122:32: replace != with == in look_up
+crates/silico-core/src/references.rs:156:5: replace resolve -> Result<(Vec<u32>, EdgeNames), Broken> with Ok((vec![0], Default::default()))
+crates/silico-core/src/references.rs:156:5: replace resolve -> Result<(Vec<u32>, EdgeNames), Broken> with Ok((vec![1], Default::default()))
+crates/silico-core/src/references.rs:156:5: replace resolve -> Result<(Vec<u32>, EdgeNames), Broken> with Ok((vec![], Default::default()))
+crates/silico-core/src/references.rs:188:5: replace find -> Result<Vec<ElementRef>, Broken> with Ok(vec![])
+crates/silico-core/src/references.rs:244:5: replace unstable -> String with "xyzzy".into()
+crates/silico-core/src/references.rs:244:5: replace unstable -> String with String::new()
+crates/silico-core/src/references.rs:291:9: replace Candidates::of_name -> Vec<(String, Rank)> with vec![]
+crates/silico-core/src/references.rs:299:47: replace == with != in Candidates::of_name
+crates/silico-core/src/references.rs:313:41: replace == with != in Candidates::of_name
+crates/silico-core/src/references.rs:390:9: replace Index::nearest -> Vec<(&Arc<Name>, &Name, u32)> with vec![]
+crates/silico-core/src/references.rs:414:43: replace == with != in Index::nearest
+crates/silico-core/src/references.rs:422:35: replace == with != in Index::nearest
+crates/silico-core/src/references.rs:434:5: replace retyped -> Option<(&'a FeatureId, &'static str, &'static str)> with None
+crates/silico-core/src/render.rs:383:5: replace serve with ()
+crates/silico-core/src/selection.rs:250:20: replace > with < in read
+crates/silico-core/src/selection.rs:250:20: replace > with == in read
+crates/silico-core/src/selection.rs:250:20: replace > with >= in read
+crates/silico-core/src/selection.rs:277:12: delete ! in read
+crates/silico-core/src/selection.rs:326:12: delete ! in read
+crates/silico-core/src/selection.rs:92:9: replace Selected::stable -> bool with false
+crates/silico-core/src/selection.rs:92:9: replace Selected::stable -> bool with true
+crates/silico-core/src/sketch.rs:129:9: replace SketchSolver::session_stopper -> Result<Option<SolveStopper>, Error> with Ok(None)
+crates/silico-core/src/sketch.rs:1421:9: replace Translation::constraint -> Result<Option<SolverConstraint>, Error> with Ok(None)
+crates/silico-core/src/sketch.rs:1868:27: replace match guard e.code() == ErrorCode::InvalidInput && first.outcome().is_err() with false in Translation::solve
+crates/silico-core/src/sketch.rs:1868:27: replace match guard e.code() == ErrorCode::InvalidInput && first.outcome().is_err() with true in Translation::solve
+crates/silico-core/src/sketch.rs:1868:36: replace == with != in Translation::solve
+crates/silico-core/src/sketch.rs:1868:63: replace && with || in Translation::solve
+crates/silico-core/src/sketch.rs:1953:9: replace Translation::check_reply -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch.rs:1958:9: replace Translation::point_geometry -> Option<Geometry> with None
+crates/silico-core/src/sketch.rs:1964:9: replace Translation::curve_geometry -> Option<Geometry> with None
+crates/silico-core/src/sketch.rs:1973:9: replace Translation::point_values -> impl Iterator<Item =(&ElementId, PointValues)> with ::std::iter::empty()
+crates/silico-core/src/sketch.rs:1978:9: replace Translation::radius_values -> Vec<(&ElementId, Value)> with vec![]
+crates/silico-core/src/sketch.rs:2059:23: replace match guard crate::sketch_states::refusal_state(e.code()).is_none() with false in Translation::read_diagnosed
+crates/silico-core/src/sketch.rs:2059:23: replace match guard crate::sketch_states::refusal_state(e.code()).is_none() with true in Translation::read_diagnosed
+crates/silico-core/src/sketch.rs:2123:12: delete ! in Translation::read_noting
+crates/silico-core/src/sketch.rs:2438:9: replace Translation::references -> Result<BTreeMap<ElementId, Measured>, Error> with Ok(BTreeMap::new())
+crates/silico-core/src/sketch.rs:2492:17: delete match arm Form::Angle{a, b, reversed, value, driving:false,} in Translation::references
+crates/silico-core/src/sketch.rs:2696:9: replace Translation::gap -> f64 with -1.0
+crates/silico-core/src/sketch.rs:2696:9: replace Translation::gap -> f64 with 0.0
+crates/silico-core/src/sketch.rs:2696:9: replace Translation::gap -> f64 with 1.0
+crates/silico-core/src/sketch.rs:2768:65: replace - with + in Translation::gap
+crates/silico-core/src/sketch.rs:2768:65: replace - with / in Translation::gap
+crates/silico-core/src/sketch.rs:2864:17: delete field outcome from struct Diagnosed expression in refusal
+crates/silico-core/src/sketch.rs:2908:5: replace along -> [f64; 2] with [-1.0; 2]
+crates/silico-core/src/sketch.rs:2908:5: replace along -> [f64; 2] with [0.0; 2]
+crates/silico-core/src/sketch.rs:2908:5: replace along -> [f64; 2] with [1.0; 2]
+crates/silico-core/src/sketch.rs:333:9: replace <impl SketchSolver for SketchWorker>::session_stopper -> Result<Option<SolveStopper>, Error> with Ok(None)
+crates/silico-core/src/sketch.rs:335:13: replace || with && in <impl SketchSolver for SketchWorker>::session_stopper
+crates/silico-core/src/sketch.rs:383:9: replace <impl SketchSolver for SketchWorker>::drag_end -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch.rs:398:9: replace SketchWorker::usable -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch.rs:465:5: replace check_solved -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch.rs:471:28: replace != with == in check_solved
+crates/silico-core/src/sketch.rs:480:12: delete ! in check_solved
+crates/silico-core/src/sketch.rs:480:21: replace && with || in check_solved
+crates/silico-core/src/sketch.rs:480:36: replace != with == in check_solved
+crates/silico-core/src/sketch.rs:484:26: replace != with == in check_solved
+crates/silico-core/src/sketch.rs:484:56: replace && with || in check_solved
+crates/silico-core/src/sketch.rs:484:59: delete ! in check_solved
+crates/silico-core/src/sketch.rs:499:41: replace >= with < in check_solved
+crates/silico-core/src/sketch.rs:499:50: replace || with && in check_solved
+crates/silico-core/src/sketch.rs:499:73: delete ! in check_solved
+crates/silico-core/src/sketch.rs:503:44: replace >= with < in check_solved
+crates/silico-core/src/sketch.rs:504:9: replace || with && in check_solved
+crates/silico-core/src/sketch.rs:523:17: replace != with == in check_solved
+crates/silico-core/src/sketch.rs:847:27: replace != with == in unmeasurable
+crates/silico-core/src/sketch.rs:916:9: replace Diagnosis::untranslated -> Result<Self, Error> with Ok(Default::default())
+crates/silico-core/src/sketch.rs:928:13: delete field dofs from struct Diagnosis expression in Diagnosis::untranslated
+crates/silico-core/src/sketch.rs:929:13: delete field free from struct Diagnosis expression in Diagnosis::untranslated
+crates/silico-core/src/sketch.rs:955:9: replace Diagnosed::untranslated -> Result<Option<Self>, Error> with Ok(None)
+crates/silico-core/src/sketch.rs:966:9: replace Diagnosed::diagnosis -> &Diagnosis with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter(["xyzzy".into()]), BTreeSet::from_iter(["xyzzy".into()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter(["xyzzy".into()]), BTreeSet::from_iter([String::new()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter(["xyzzy".into()]), BTreeSet::new())
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter([String::new()]), BTreeSet::from_iter(["xyzzy".into()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter([String::new()]), BTreeSet::from_iter([String::new()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::from_iter([String::new()]), BTreeSet::new())
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::new(), BTreeSet::from_iter(["xyzzy".into()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::new(), BTreeSet::from_iter([String::new()]))
+crates/silico-core/src/sketch_judge.rs:112:5: replace flagged -> (BTreeSet<String>, BTreeSet<String>) with (BTreeSet::new(), BTreeSet::new())
+crates/silico-core/src/sketch_judge.rs:127:5: replace judge -> Option<Error> with None
+crates/silico-core/src/sketch_judge.rs:128:13: replace == with != in judge
+crates/silico-core/src/sketch_judge.rs:135:27: replace == with != in judge
+crates/silico-core/src/sketch_judge.rs:135:42: replace || with && in judge
+crates/silico-core/src/sketch_judge.rs:135:50: replace > with < in judge
+crates/silico-core/src/sketch_judge.rs:135:50: replace > with == in judge
+crates/silico-core/src/sketch_judge.rs:135:50: replace > with >= in judge
+crates/silico-core/src/sketch_judge.rs:136:20: replace && with || in judge
+crates/silico-core/src/sketch_judge.rs:136:48: replace && with || in judge
+crates/silico-core/src/sketch_judge.rs:136:8: delete ! in judge
+crates/silico-core/src/sketch_judge.rs:159:23: replace match guard error.code() == ErrorCode::OverConstrained with false in judge
+crates/silico-core/src/sketch_judge.rs:159:23: replace match guard error.code() == ErrorCode::OverConstrained with true in judge
+crates/silico-core/src/sketch_judge.rs:159:36: replace == with != in judge
+crates/silico-core/src/sketch_judge.rs:167:32: replace match guard error.code() == ErrorCode::SolveFailed with false in judge
+crates/silico-core/src/sketch_judge.rs:167:32: replace match guard error.code() == ErrorCode::SolveFailed with true in judge
+crates/silico-core/src/sketch_judge.rs:167:45: replace == with != in judge
+crates/silico-core/src/sketch_judge.rs:89:5: replace severity -> u8 with 0
+crates/silico-core/src/sketch_judge.rs:89:5: replace severity -> u8 with 1
+crates/silico-core/src/sketch_judge.rs:90:25: replace match guard solution.redundant.is_empty() with false in severity
+crates/silico-core/src/sketch_judge.rs:90:25: replace match guard solution.redundant.is_empty() with true in severity
+crates/silico-core/src/sketch_judge.rs:93:43: replace match guard judged.diagnosis.as_ref().is_some_and(|d| d.dofs < 0) with false in severity
+crates/silico-core/src/sketch_judge.rs:93:43: replace match guard judged.diagnosis.as_ref().is_some_and(|d| d.dofs < 0) with true in severity
+crates/silico-core/src/sketch_judge.rs:93:92: replace < with <= in severity
+crates/silico-core/src/sketch_judge.rs:93:92: replace < with == in severity
+crates/silico-core/src/sketch_judge.rs:93:92: replace < with > in severity
+crates/silico-core/src/sketch_judge.rs:96:13: delete match arm ErrorCode::OverConstrained in severity
+crates/silico-core/src/sketch_judge.rs:97:13: delete match arm ErrorCode::SolveFailed in severity
+crates/silico-core/src/sketch_states.rs:129:9: replace ConstraintState::as_str -> &'static str with ""
+crates/silico-core/src/sketch_states.rs:129:9: replace ConstraintState::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/sketch_states.rs:141:9: replace ConstraintState::flagged -> bool with false
+crates/silico-core/src/sketch_states.rs:141:9: replace ConstraintState::flagged -> bool with true
+crates/silico-core/src/sketch_states.rs:182:9: replace SketchStates::over_defining -> impl Iterator<Item =&'a SketchConstraint>+'a with ::std::iter::empty()
+crates/silico-core/src/sketch_states.rs:270:62: replace || with && in states
+crates/silico-core/src/sketch_states.rs:303:5: replace is_empty -> bool with false
+crates/silico-core/src/sketch_states.rs:303:5: replace is_empty -> bool with true
+crates/silico-core/src/sketch_states.rs:304:9: replace && with || in is_empty
+crates/silico-core/src/sketch_states.rs:305:9: replace && with || in is_empty
+crates/silico-core/src/sketch_states.rs:306:9: replace && with || in is_empty
+crates/silico-core/src/sketch_states.rs:307:9: replace && with || in is_empty
+crates/silico-core/src/sketch_states.rs:328:5: replace refusal_state -> Option<SketchState> with None
+crates/silico-core/src/sketch_states.rs:329:9: delete match arm ErrorCode::OverConstrained in refusal_state
+crates/silico-core/src/sketch_states.rs:330:9: delete match arm ErrorCode::SolveFailed in refusal_state
+crates/silico-core/src/sketch_states.rs:331:9: delete match arm ErrorCode::InvalidResult | ErrorCode::InvalidInput in refusal_state
+crates/silico-core/src/sketch_states.rs:346:17: replace match guard over_defining with false in sketch_state
+crates/silico-core/src/sketch_states.rs:346:17: replace match guard over_defining with true in sketch_state
+crates/silico-core/src/sketch_states.rs:347:17: replace match guard dofs > 0 with false in sketch_state
+crates/silico-core/src/sketch_states.rs:347:17: replace match guard dofs > 0 with true in sketch_state
+crates/silico-core/src/sketch_states.rs:347:22: replace > with < in sketch_state
+crates/silico-core/src/sketch_states.rs:347:22: replace > with == in sketch_state
+crates/silico-core/src/sketch_states.rs:347:22: replace > with >= in sketch_state
+crates/silico-core/src/sketch_states.rs:360:33: replace != with == in constraint_state
+crates/silico-core/src/sketch_states.rs:361:13: replace && with || in constraint_state
+crates/silico-core/src/sketch_states.rs:363:20: replace && with || in constraint_state
+crates/silico-core/src/sketch_states.rs:365:20: replace && with || in constraint_state
+crates/silico-core/src/sketch_states.rs:388:11: replace == with != in over_defines
+crates/silico-core/src/sketch_states.rs:388:43: replace || with && in over_defines
+crates/silico-core/src/sketch_states.rs:388:5: replace over_defines -> bool with false
+crates/silico-core/src/sketch_states.rs:388:5: replace over_defines -> bool with true
+crates/silico-core/src/sketch_states.rs:388:63: replace && with || in over_defines
+crates/silico-core/src/sketch_states.rs:436:5: replace curve_over_defined -> bool with false
+crates/silico-core/src/sketch_states.rs:436:5: replace curve_over_defined -> bool with true
+crates/silico-core/src/sketch_states.rs:59:9: replace SketchState::as_str -> &'static str with ""
+crates/silico-core/src/sketch_states.rs:59:9: replace SketchState::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/sketch_states.rs:91:9: replace MemberState::as_str -> &'static str with ""
+crates/silico-core/src/sketch_states.rs:91:9: replace MemberState::as_str -> &'static str with "xyzzy"
+crates/silico-core/src/sketch_tools/adds.rs:109:9: replace Adds::forget_settled with ()
+crates/silico-core/src/sketch_tools/adds.rs:110:59: replace > with < in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:110:59: replace > with == in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:110:59: replace > with >= in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:111:12: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:115:37: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:116:36: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:117:38: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:118:35: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:119:42: delete ! in Adds::forget_settled
+crates/silico-core/src/sketch_tools/adds.rs:126:9: replace Adds::members -> Members with Default::default()
+crates/silico-core/src/sketch_tools/adds.rs:58:25: replace += with *= in Adds::issue
+crates/silico-core/src/sketch_tools/adds.rs:58:25: replace += with -= in Adds::issue
+crates/silico-core/src/sketch_tools/adds.rs:69:73: replace == with != in Adds::added
+crates/silico-core/src/sketch_tools/adds.rs:69:9: replace Adds::added with ()
+crates/silico-core/src/sketch_tools/adds.rs:76:41: replace != with == in Adds::refused
+crates/silico-core/src/sketch_tools/adds.rs:76:9: replace Adds::refused with ()
+crates/silico-core/src/sketch_tools/adds.rs:81:9: replace Adds::clear with ()
+crates/silico-core/src/sketch_tools/adds.rs:86:9: replace Adds::sketch -> Option<&FeatureId> with None
+crates/silico-core/src/sketch_tools/adds.rs:94:45: replace != with == in Adds::settle
+crates/silico-core/src/sketch_tools/adds.rs:94:9: replace Adds::settle -> bool with false
+crates/silico-core/src/sketch_tools/adds.rs:94:9: replace Adds::settle -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:138:31: replace && with || in on_top
+crates/silico-core/src/sketch_tools/arc.rs:138:49: replace == with != in on_top
+crates/silico-core/src/sketch_tools/arc.rs:138:5: replace on_top -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:138:5: replace on_top -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:139:36: replace && with || in on_top
+crates/silico-core/src/sketch_tools/arc.rs:139:66: replace <= with > in on_top
+crates/silico-core/src/sketch_tools/arc.rs:139:9: replace || with && in on_top
+crates/silico-core/src/sketch_tools/arc.rs:144:5: replace reach -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:144:5: replace reach -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:146:39: replace || with && in reach
+crates/silico-core/src/sketch_tools/arc.rs:182:5: replace turn -> f64 with -1.0
+crates/silico-core/src/sketch_tools/arc.rs:182:5: replace turn -> f64 with 0.0
+crates/silico-core/src/sketch_tools/arc.rs:182:5: replace turn -> f64 with 1.0
+crates/silico-core/src/sketch_tools/arc.rs:183:10: replace - with + in turn
+crates/silico-core/src/sketch_tools/arc.rs:183:10: replace - with / in turn
+crates/silico-core/src/sketch_tools/arc.rs:183:17: replace + with * in turn
+crates/silico-core/src/sketch_tools/arc.rs:183:39: replace - with + in turn
+crates/silico-core/src/sketch_tools/arc.rs:183:39: replace - with / in turn
+crates/silico-core/src/sketch_tools/arc.rs:188:9: delete ! in Centerpoint::busy
+crates/silico-core/src/sketch_tools/arc.rs:188:9: replace Centerpoint::busy -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:188:9: replace Centerpoint::busy -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:193:9: replace Centerpoint::revalidate with ()
+crates/silico-core/src/sketch_tools/arc.rs:206:9: replace Centerpoint::sweep_from -> CenterState with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:223:9: replace Centerpoint::handle -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:232:40: replace > with < in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:232:40: replace > with == in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:235:20: replace += with *= in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:235:20: replace += with -= in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:239:13: delete match arm (_, Event::Escape) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:243:13: delete match arm (CenterState::Idle, Event::Press(at)) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:245:20: delete ! in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:256:13: delete match arm (CenterState::Pressed{press, dragged, ..}, Event::Move(at)) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:257:41: replace > with < in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:257:41: replace > with == in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:257:41: replace > with >= in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:262:13: delete match arm (CenterState::Pressed{centre, press, dragged,}, Event::Release(at),) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:271:29: replace && with || in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:271:53: replace <= with > in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:275:36: replace || with && in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:275:60: replace > with < in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:275:60: replace > with == in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:275:60: replace > with >= in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:285:13: delete match arm (CenterState::Centre{pressed, ..} | CenterState::Sweep{pressed, ..}, Event::Press(_),) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:292:13: delete match arm (CenterState::Centre{centre, pressed}, Event::Release(at)) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:293:20: delete ! in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:301:13: delete match arm (CenterState::Sweep{centre, start, swept, pressed, ..}, Event::Release(at),) in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:311:20: delete ! in Centerpoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:331:9: replace Centerpoint::start -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:346:12: delete ! in Centerpoint::start
+crates/silico-core/src/sketch_tools/arc.rs:358:9: replace Centerpoint::draw with ()
+crates/silico-core/src/sketch_tools/arc.rs:396:5: replace show with ()
+crates/silico-core/src/sketch_tools/arc.rs:412:5: replace end_on_circle -> Option<Placed> with None
+crates/silico-core/src/sketch_tools/arc.rs:416:46: replace - with + in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:416:46: replace - with / in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:416:62: replace <= with > in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:423:24: delete ! in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:430:16: replace <= with > in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:430:42: replace && with || in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:430:55: replace || with && in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:430:72: replace && with || in end_on_circle
+crates/silico-core/src/sketch_tools/arc.rs:442:42: replace >= with < in oriented
+crates/silico-core/src/sketch_tools/arc.rs:44:9: replace Drawn::sized -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:44:9: replace Drawn::sized -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:452:5: replace finish_centerpoint -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:453:15: replace <= with > in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:456:15: replace > with < in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:456:15: replace > with == in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:456:15: replace > with >= in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:45:13: replace <= with > in Drawn::sized
+crates/silico-core/src/sketch_tools/arc.rs:462:34: replace || with && in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:462:43: replace == with != in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:472:24: replace || with && in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:472:27: delete ! in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:472:8: delete ! in finish_centerpoint
+crates/silico-core/src/sketch_tools/arc.rs:51:9: replace Drawn::too_small -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:51:9: replace Drawn::too_small -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:521:5: replace through_three -> Option<Drawn> with None
+crates/silico-core/src/sketch_tools/arc.rs:532:9: delete ! in ThreePoint::busy
+crates/silico-core/src/sketch_tools/arc.rs:532:9: replace ThreePoint::busy -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:532:9: replace ThreePoint::busy -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:537:9: replace ThreePoint::revalidate with ()
+crates/silico-core/src/sketch_tools/arc.rs:53:41: replace <= with > in Drawn::too_small
+crates/silico-core/src/sketch_tools/arc.rs:54:13: replace || with && in Drawn::too_small
+crates/silico-core/src/sketch_tools/arc.rs:54:46: replace <= with > in Drawn::too_small
+crates/silico-core/src/sketch_tools/arc.rs:555:9: replace ThreePoint::handle -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:556:13: delete match arm (_, Event::Escape) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:55:13: replace || with && in Drawn::too_small
+crates/silico-core/src/sketch_tools/arc.rs:55:45: replace <= with > in Drawn::too_small
+crates/silico-core/src/sketch_tools/arc.rs:560:13: delete match arm (ThreeState::Idle, Event::Press(at)) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:562:20: delete ! in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:573:13: delete match arm (ThreeState::Pressed{press, dragged, ..}, Event::Move(at)) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:574:41: replace > with < in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:574:41: replace > with == in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:574:41: replace > with >= in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:579:13: delete match arm (ThreeState::Pressed{start, press, dragged,}, Event::Release(at),) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:588:29: replace && with || in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:588:53: replace <= with > in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:592:36: replace || with && in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:592:60: replace > with < in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:592:60: replace > with == in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:592:60: replace > with >= in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:602:13: delete match arm (ThreeState::Start{pressed, ..} | ThreeState::Ends{pressed, ..}, Event::Press(_),) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:609:13: delete match arm (ThreeState::Start{start, pressed}, Event::Release(at)) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:610:20: delete ! in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:618:13: delete match arm (ThreeState::Ends{start, end, pressed,}, Event::Release(at),) in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:626:20: delete ! in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:631:47: replace <= with > in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:631:60: replace || with && in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:631:84: replace <= with > in ThreePoint::handle
+crates/silico-core/src/sketch_tools/arc.rs:652:9: replace ThreePoint::end -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:660:43: delete ! in ThreePoint::end
+crates/silico-core/src/sketch_tools/arc.rs:681:9: replace ThreePoint::draw with ()
+crates/silico-core/src/sketch_tools/arc.rs:710:5: replace finish_three -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:715:23: replace || with && in finish_three
+crates/silico-core/src/sketch_tools/arc.rs:715:26: delete ! in finish_three
+crates/silico-core/src/sketch_tools/arc.rs:715:8: delete ! in finish_three
+crates/silico-core/src/sketch_tools/arc.rs:773:5: replace tangent_from -> Option<Drawn> with None
+crates/silico-core/src/sketch_tools/arc.rs:779:9: delete ! in Tangent::busy
+crates/silico-core/src/sketch_tools/arc.rs:779:9: replace Tangent::busy -> bool with false
+crates/silico-core/src/sketch_tools/arc.rs:779:9: replace Tangent::busy -> bool with true
+crates/silico-core/src/sketch_tools/arc.rs:786:9: replace Tangent::revalidate with ()
+crates/silico-core/src/sketch_tools/arc.rs:792:46: replace match guard *curve == base.curve with false in Tangent::revalidate
+crates/silico-core/src/sketch_tools/arc.rs:792:46: replace match guard *curve == base.curve with true in Tangent::revalidate
+crates/silico-core/src/sketch_tools/arc.rs:792:53: replace == with != in Tangent::revalidate
+crates/silico-core/src/sketch_tools/arc.rs:806:9: replace Tangent::handle -> Outcome with Default::default()
+crates/silico-core/src/sketch_tools/arc.rs:807:13: delete match arm (_, Event::Escape) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:811:13: delete match arm (TangentState::Idle, Event::Press(at)) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:822:13: delete match arm (TangentState::Pressed{press, dragged, ..}, Event::Move(at)) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:823:41: replace > with < in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:823:41: replace > with == in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:823:41: replace > with >= in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:828:13: delete match arm (TangentState::Pressed{base, press, dragged,}, Event::Release(at),) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:82:5: replace measure_radius with ()
+crates/silico-core/src/sketch_tools/arc.rs:837:29: replace || with && in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:837:53: replace > with < in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:837:53: replace > with == in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:837:53: replace > with >= in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:851:13: delete match arm (TangentState::Clicked{pressed, ..}, Event::Press(_)) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:855:13: delete match arm (TangentState::Clicked{base, pressed}, Event::Release(at)) in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:856:20: delete ! in Tangent::handle
+crates/silico-core/src/sketch_tools/arc.rs:879:9: replace Tangent::draw with ()
+crates/silico-core/src/sketch_tools/arc.rs:90:5: replace draw_arc with ()
+crates/silico-core/src/sketch_tools/arc.rs:931:5: replace finish_tangent -> Option<Outcome> with None
+crates/silico-core/src/sketch_tools/arc.rs:931:5: replace finish_tangent -> Option<Outcome> with Some(Default::default())
+crates/silico-core/src/sketch_tools/arc.rs:932:21: replace == with != in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:933:36: replace && with || in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:933:65: replace <= with > in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:933:9: replace || with && in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:940:8: delete ! in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:948:23: replace || with && in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:948:26: delete ! in finish_tangent
+crates/silico-core/src/sketch_tools/arc.rs:948:8: delete ! in finish_tangent
+crates/silico-core/src/sketch_tools/build.rs:123:9: replace Builder<'i>::constraint -> Result<(), Error> with Ok(())
+crates/silico-core/src/sketch_tools/build.rs:39:12: delete ! in Builder<'i>::id

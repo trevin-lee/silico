@@ -1,0 +1,86 @@
+crates/silico-core/src/sketch_tools/infer.rs:163:17: replace && with || in View<'s>::of
+crates/silico-core/src/sketch_tools/infer.rs:205:9: replace View<'s>::geo -> Option<Geo> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:221:9: replace View<'s>::ids -> BTreeSet<ElementId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/sketch_tools/infer.rs:226:9: replace View<'s>::points_near -> Vec<ElementId> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/infer.rs:241:9: replace View<'s>::ends_at -> Vec<(ElementId, Xy, EndOf)> with vec![(Default::default(), Default::default(), Default::default())]
+crates/silico-core/src/sketch_tools/infer.rs:251:17: replace && with || in View<'s>::ends_at
+crates/silico-core/src/sketch_tools/infer.rs:267:17: replace && with || in View<'s>::ends_at
+crates/silico-core/src/sketch_tools/infer.rs:280:5: replace at_origin -> [Form; 2] with [Default::default(); 2]
+crates/silico-core/src/sketch_tools/infer.rs:344:9: replace Placed::shared -> Option<&ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/infer.rs:354:9: replace Placed::revalidated -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:382:9: replace Placed::relations -> Vec<Form> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/infer.rs:418:9: replace Placed::shown -> Vec<Shown> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/infer.rs:492:5: replace pick_in -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:526:9: replace Unnamed::of -> Option<Unnamed> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:537:9: replace Unnamed::ids -> Option<Vec<ElementId>> with Some(vec![Default::default()])
+crates/silico-core/src/sketch_tools/infer.rs:568:5: replace nearest_of -> Option<T> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:573:5: replace nearest -> Option<T> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:581:9: replace Pointer<'_, '_>::implied -> &Implied with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:586:9: replace Pointer<'_, '_>::point_near -> Option<(f64, ElementId)> with Some((-1.0, Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:586:9: replace Pointer<'_, '_>::point_near -> Option<(f64, ElementId)> with Some((0.0, Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:586:9: replace Pointer<'_, '_>::point_near -> Option<(f64, ElementId)> with Some((1.0, Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:599:9: replace Pointer<'_, '_>::point_or_origin -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:623:9: replace Pointer<'_, '_>::snap -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:634:9: replace Pointer<'_, '_>::snap_after -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:685:9: replace Pointer<'_, '_>::ons_not_implied -> Vec<Reference> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/infer.rs:727:9: replace Pointer<'_, '_>::pick -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/sketch_tools/infer.rs:737:9: replace Pointer<'_, '_>::shared_only -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:744:9: replace Pointer<'_, '_>::shared -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:750:9: replace Pointer<'_, '_>::midpoint_near -> Option<(Xy, ElementId)> with Some((Default::default(), Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:764:9: replace Pointer<'_, '_>::curves_near -> Vec<Near> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/infer.rs:773:17: replace && with || in Pointer<'_, '_>::curves_near
+crates/silico-core/src/sketch_tools/infer.rs:774:17: replace && with || in Pointer<'_, '_>::curves_near
+crates/silico-core/src/sketch_tools/infer.rs:775:17: replace && with || in Pointer<'_, '_>::curves_near
+crates/silico-core/src/sketch_tools/infer.rs:843:9: replace Pointer<'_, '_>::crossing_near -> Option<(Xy, Reference, Reference)> with Some((Default::default(), Default::default(), Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:948:9: replace Along::form -> Form with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:971:9: replace Along::relation -> Relation with Default::default()
+crates/silico-core/src/sketch_tools/infer.rs:994:5: replace along -> Option<(Vec<Along>, Xy)> with Some((vec![Default::default()], Default::default()))
+crates/silico-core/src/sketch_tools/line.rs:277:5: replace end_of -> End with Default::default()
+crates/silico-core/src/sketch_tools/line.rs:292:13: replace && with || in end_of
+crates/silico-core/src/sketch_tools/line.rs:322:5: replace not_implied -> Vec<Along> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/line.rs:359:5: replace segment -> Click with Default::default()
+crates/silico-core/src/sketch_tools/line.rs:48:9: replace Start::of -> Start with Default::default()
+crates/silico-core/src/sketch_tools/line.rs:62:9: replace Start::id -> Option<&ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/mod.rs:490:9: replace <impl NewIds for SystemIds>::next -> Result<ElementId, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/mod.rs:564:9: replace SketchTool::kind -> ToolKind with Default::default()
+crates/silico-core/src/sketch_tools/mod.rs:653:13: replace && with || in SketchTool::handle
+crates/silico-core/src/sketch_tools/mod.rs:759:5: replace not_finite -> Error with Default::default()
+crates/silico-core/src/sketch_tools/mod.rs:792:5: replace pick -> Option<Reference> with Some(Default::default())
+crates/silico-core/src/sketch_tools/point.rs:53:5: replace placed_at -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/rectangle.rs:155:9: replace Rectangle::first -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/rectangle.rs:170:9: replace Rectangle::corner_at -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/rectangle.rs:42:9: replace Rectangle::corner -> Self with Default::default()
+crates/silico-core/src/sketch_tools/rectangle.rs:49:9: replace Rectangle::centre -> Self with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:1022:5: replace made -> Form with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:1029:5: replace star -> Vec<Form> with vec![Default::default()]
+crates/silico-core/src/sketch_tools/relate.rs:1045:5: replace holds -> Holds with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:177:9: replace Related::revision -> Revision with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:184:9: replace Related::edit -> Option<&RelateEdit> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/relate.rs:193:9: replace Related::repeated -> &[ElementId] with Vec::leak(vec![Default::default()])
+crates/silico-core/src/sketch_tools/relate.rs:200:9: replace Related::message -> Option<&Message> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/relate.rs:301:5: replace relate -> Result<Related, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:410:9: replace Repeats<'s>::of -> Self with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:419:9: replace Repeats<'s>::find -> Option<&'s ElementId> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/relate.rs:429:5: replace key -> (&'static str, Vec<&Reference>) with ("", vec![Box::leak(Box::new(Default::default()))])
+crates/silico-core/src/sketch_tools/relate.rs:429:5: replace key -> (&'static str, Vec<&Reference>) with ("xyzzy", vec![Box::leak(Box::new(Default::default()))])
+crates/silico-core/src/sketch_tools/relate.rs:486:5: replace kinds -> BTreeMap<&ElementId, ElementKind> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), Default::default())])
+crates/silico-core/src/sketch_tools/relate.rs:502:9: replace Picked<'p>::kind -> Kind with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:521:9: replace Picked<'p>::of -> Vec<&'p Reference> with vec![Box::leak(Box::new(Default::default()))]
+crates/silico-core/src/sketch_tools/relate.rs:526:9: replace Picked<'p>::refused -> Error with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:532:9: replace Picked<'p>::refusal -> Error with Default::default()
+crates/silico-core/src/sketch_tools/relate.rs:594:9: replace Picked<'p>::aligned -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:632:9: replace Picked<'p>::coincident -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:716:9: replace Picked<'p>::with_first -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:729:9: replace Picked<'p>::perpendicular -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:748:9: replace Picked<'p>::midpoint -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:769:9: replace Picked<'p>::symmetric -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:798:9: replace Picked<'p>::fix -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:824:9: replace Picked<'p>::tangent -> Result<Plan, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/relate.rs:931:9: replace Picked<'p>::places -> BTreeMap<&'p ElementId, Place<'p>> with BTreeMap::from_iter([(Box::leak(Box::new(Default::default())), Default::default())])
+crates/silico-core/src/sketch_tools/relate.rs:963:9: replace Picked<'p>::edge_tangent -> Result<Form, Error> with Ok(Default::default())
+crates/silico-core/src/sweep.rs:1076:5: replace prism -> Option<Prism> with Some(Default::default())
+crates/silico-core/src/timeline.rs:101:5: replace inputs -> Vec<FeatureId> with vec![Default::default()]
+crates/silico-core/src/timeline.rs:130:5: replace timeline -> Timeline with Default::default()
+crates/silico-core/src/timeline.rs:183:5: replace bodies -> Vec<FeatureId> with vec![Default::default()]
+crates/silico-core/src/timeline.rs:196:5: replace bodies_of -> Vec<FeatureId> with vec![Default::default()]
+crates/silico-core/src/timeline.rs:232:5: replace marks -> BTreeMap<FeatureId, Mark> with BTreeMap::from_iter([(Default::default(), Default::default())])

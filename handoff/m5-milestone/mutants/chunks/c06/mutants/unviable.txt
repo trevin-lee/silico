@@ -1,0 +1,62 @@
+crates/silico-core/src/sketch_tools/circle.rs:186:5: replace centre_at -> Placed with Default::default()
+crates/silico-core/src/sketch_tools/circle.rs:39:5: replace rim -> (Xy, Option<Reference>) with (Default::default(), Some(Default::default()))
+crates/silico-core/src/sketch_tools/dimension.rs:1027:5: replace points -> Result<Offered, NotOffered> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1080:5: replace distance_along -> Result<Form, Message> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1138:5: replace off_line -> Result<Off, NotOff> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1171:5: replace point_line -> Result<Offered, NotOffered> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1195:9: replace && with || in point_line
+crates/silico-core/src/sketch_tools/dimension.rs:1196:9: replace && with || in point_line
+crates/silico-core/src/sketch_tools/dimension.rs:1285:5: replace lines -> Result<Offered, NotOffered> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1315:13: replace && with || in lines
+crates/silico-core/src/sketch_tools/dimension.rs:1316:13: replace && with || in lines
+crates/silico-core/src/sketch_tools/dimension.rs:1422:9: replace TypedValue::node -> Node with Default::default()
+crates/silico-core/src/sketch_tools/dimension.rs:1443:5: replace read_typed -> Result<TypedValue, Message> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1478:5: replace typed -> Result<Form, Message> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1548:9: replace OfferRequest::driven -> Self with Default::default()
+crates/silico-core/src/sketch_tools/dimension.rs:1563:9: replace Offer::request -> Option<OfferRequest> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1606:5: replace conflicting -> BTreeSet<ElementId> with BTreeSet::from_iter([Default::default()])
+crates/silico-core/src/sketch_tools/dimension.rs:1682:5: replace offer -> Option<Offer> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:1699:5: replace offer_of -> Option<Offer> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:202:9: replace PlacementKind::add_on -> Self with Default::default()
+crates/silico-core/src/sketch_tools/dimension.rs:211:9: replace PlacementKind::edit_on -> Self with Default::default()
+crates/silico-core/src/sketch_tools/dimension.rs:294:9: replace Placed::placement -> Option<Placement> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:309:9: replace <impl NewIds for NoIds>::next -> Result<ElementId, Error> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:376:9: replace Item::of -> Option<Item> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:438:9: replace Item::centred -> Item with Default::default()
+crates/silico-core/src/sketch_tools/dimension.rs:508:13: replace && with || in SmartDimension::added
+crates/silico-core/src/sketch_tools/dimension.rs:548:9: replace SmartDimension::open_offer -> Option<&Offer> with Some(Box::leak(Box::new(Default::default())))
+crates/silico-core/src/sketch_tools/dimension.rs:553:9: replace SmartDimension::placement -> Option<Placement> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:598:13: replace && with || in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:614:13: replace && with || in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:615:13: replace && with || in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:616:13: replace && with || in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:681:13: delete match arm DimensionEvent::Typed(text) in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:688:13: delete match arm DimensionEvent::Enter in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:699:13: delete match arm DimensionEvent::Escape in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:714:13: delete match arm DimensionEvent::Cancel in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:716:13: delete match arm DimensionEvent::Press(_) in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:720:13: delete match arm DimensionEvent::Move(_) in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:725:13: delete match arm DimensionEvent::Release(_) in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:726:13: delete match arm DimensionEvent::RightClick(at) in SmartDimension::step
+crates/silico-core/src/sketch_tools/dimension.rs:746:9: replace SmartDimension::revalidate -> Option<Message> with Some(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:791:13: replace && with || in SmartDimension::click
+crates/silico-core/src/sketch_tools/dimension.rs:792:13: replace && with || in SmartDimension::click
+crates/silico-core/src/sketch_tools/dimension.rs:945:5: replace offered -> Result<Offered, NotOffered> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/dimension.rs:972:5: replace single -> Result<Offered, NotOffered> with Ok(Default::default())
+crates/silico-core/src/sketch_tools/extend_entities.rs:31:5: replace extend_end -> Result<Option<End>, Error> with Ok(Some(Default::default()))
+crates/silico-core/src/sketch_tools/implied.rs:107:9: replace Key::of -> Option<Key> with Some(Default::default())
+crates/silico-core/src/sketch_tools/implied.rs:172:13: replace && with || in Classes::find
+crates/silico-core/src/sketch_tools/implied.rs:205:9: replace Classes::join -> Option<Vec<Key>> with Some(vec![Default::default()])
+crates/silico-core/src/sketch_tools/implied.rs:292:9: replace Implied::of -> Implied with Default::default()
+crates/silico-core/src/sketch_tools/implied.rs:348:9: replace Implied::rel -> ClassRel with Default::default()
+crates/silico-core/src/sketch_tools/implied.rs:409:9: replace Implied::line_ends -> ClassRel with Default::default()
+crates/silico-core/src/sketch_tools/implied.rs:421:9: replace Implied::reads -> Option<Vec<Key>> with Some(vec![Default::default()])
+crates/silico-core/src/sketch_tools/implied.rs:506:25: replace && with || in Implied::join
+crates/silico-core/src/sketch_tools/implied.rs:507:25: replace && with || in Implied::join
+crates/silico-core/src/sketch_tools/implied.rs:522:9: replace Implied::flatten -> Vec<(Key, Key)> with vec![(Default::default(), Default::default())]
+crates/silico-core/src/sketch_tools/implied.rs:541:9: replace Implied::classes -> &Classes with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/sketch_tools/implied.rs:548:9: replace Implied::classes_mut -> &mut Classes with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/sketch_tools/implied.rs:555:9: replace Implied::flat -> &BTreeSet<ElementId> with Box::leak(Box::new(BTreeSet::from_iter([Default::default()])))
+crates/silico-core/src/sketch_tools/implied.rs:562:9: replace Implied::flat_mut -> &mut BTreeSet<ElementId> with Box::leak(Box::new(BTreeSet::from_iter([Default::default()])))
+crates/silico-core/src/sketch_tools/implied.rs:87:9: replace ViewClasses::of -> &Implied with Box::leak(Box::new(Default::default()))
+crates/silico-core/src/sketch_tools/infer.rs:107:9: replace View<'s>::of -> View<'s> with Default::default()

@@ -1,0 +1,6 @@
+crates/silico-core/src/document/suppression.rs:733:67: replace < with <= in unsuppressing
+crates/silico-core/src/document/suppression.rs:751:67: replace < with <= in unsuppressing
+crates/silico-core/src/document/suppression.rs:763:58: replace < with <= in unsuppressing
+crates/silico-core/src/document/undo.rs:205:9: replace Plan<K, X>::restored -> Option<K> with None
+crates/silico-core/src/drag.rs:549:32: replace && with || in DragSession::finish
+crates/silico-core/src/drag.rs:549:57: replace && with || in DragSession::finish
