@@ -3881,6 +3881,21 @@ fn a_reads_client_interrupted_by_its_stop_is_superseded_and_one_added_after_at_o
 }
 
 #[test]
+fn a_sessions_kernel_says_its_kernels_capacity_through_every_wrapper() {
+    // M5's milestone review: a session's rebuilds run on an `Arc` of a read's client of the
+    // kernel's client, and look ahead as the kernel has room (`Kernel::capacity`), so each
+    // of them says the kernel's threads, three here, not the default's unbounded room.
+    let kernel = FakeKernel::new(3).unwrap();
+    assert_eq!(Kernel::capacity(&kernel), 3);
+    assert_eq!(kernel.client().capacity(), 3);
+    assert_eq!(Arc::new(kernel.client()).capacity(), 3);
+    let read = Arc::new(ReadClient::new(kernel.client()));
+    assert_eq!(read.capacity(), 3);
+    // A fake of no threads runs one.
+    assert_eq!(Kernel::capacity(&FakeKernel::new(0).unwrap()), 1);
+}
+
+#[test]
 fn a_reads_client_is_its_kernels_and_advances_it() {
     // The mutation run: a read's client's identity and advance went untested. It names the
     // kernel it's a client of, and advancing it supersedes what it asks for after, at the

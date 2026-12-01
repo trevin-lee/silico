@@ -56,6 +56,15 @@ pub trait Kernel: Send + Sync {
         generation: Generation,
         request: KernelRequest<T>,
     ) -> Pending<T>;
+
+    /// How many requests the kernel runs at once, at most: a recompute looks ahead at its
+    /// sketches' faces only while it has room for what it would place (`recompute`'s
+    /// `Schedule::take_look`). Unbounded, unless the kernel says: for a stand-in that doesn't,
+    /// a round's own bound on the jobs it runs at once, `recompute::MOST_AT_ONCE`, is the
+    /// room.
+    fn capacity(&self) -> usize {
+        usize::MAX
+    }
 }
 
 /// A kernel shared as one client, by the recomputes of several documents run one after
@@ -83,6 +92,10 @@ impl<K: Kernel> Kernel for Arc<K> {
         request: KernelRequest<T>,
     ) -> Pending<T> {
         (**self).submit(generation, request)
+    }
+
+    fn capacity(&self) -> usize {
+        (**self).capacity()
     }
 }
 
@@ -1689,6 +1702,42 @@ pub(crate) fn cone_caps(radius1: f64, radius2: f64, height: f64) -> (bool, bool)
 mod tests {
 
     use super::*;
+
+    /// A kernel that says nothing of its capacity: the fake's work, under the trait's
+    /// default.
+    struct Silent(crate::fake::FakeKernel);
+
+    impl Kernel for Silent {
+        fn identity(&self) -> &str {
+            self.0.identity()
+        }
+
+        fn generation(&self) -> Generation {
+            self.0.generation()
+        }
+
+        fn advance(&self, generation: Generation) {
+            self.0.advance(generation);
+        }
+
+        fn submit<T: Send + 'static>(
+            &self,
+            generation: Generation,
+            request: KernelRequest<T>,
+        ) -> Pending<T> {
+            self.0.submit(generation, request)
+        }
+    }
+
+    #[test]
+    fn a_kernel_that_says_nothing_of_its_capacity_is_unbounded() {
+        // M5's milestone review: a stand-in that doesn't say is given no bound of its own,
+        // so a recompute's room on it is the round's own (`recompute::MOST_AT_ONCE`), never
+        // one slot or none; and an `Arc` of it says the same.
+        let silent = Silent(crate::fake::FakeKernel::new(2).unwrap());
+        assert_eq!(silent.capacity(), usize::MAX);
+        assert_eq!(Arc::new(silent).capacity(), usize::MAX);
+    }
 
     /// A mesh that holds together: one triangle, one face.
     fn triangle() -> Mesh {

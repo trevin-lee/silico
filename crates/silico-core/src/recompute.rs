@@ -1916,18 +1916,39 @@ struct Engine<K> {
 pub(crate) enum LookPanics {
     #[default]
     Never,
-    /// The look ahead a round starts with, on its own thread.
+    /// The engine's first look ahead: in its first rebuild, the one the round starts with,
+    /// on its own thread.
     First,
-    /// A look ahead a round's thread starts when a feature a sketch waits on settles.
+    /// Every later one: in a rebuild of one round, those a round's thread starts as a
+    /// feature a sketch waits on settles.
     Watched,
 }
 
-/// A test's view of an engine's looks ahead: how many have ended, and which panic.
+/// A test's view of an engine's looks ahead: which panic, and how much they've done.
 #[cfg(test)]
 #[derive(Default)]
 struct LookHook {
-    state: Mutex<(LookPanics, usize)>,
+    state: Mutex<Looked>,
     changed: Condvar,
+}
+
+/// What a [`LookHook`] holds.
+#[cfg(test)]
+#[derive(Default)]
+struct Looked {
+    panics: LookPanics,
+    /// How many looks ahead have ended, panicked or not.
+    ended: usize,
+    /// How many passes they've made, each a model of the round so far looked at.
+    passes: usize,
+    /// How many threads each round has started to serve its jobs, in turn.
+    spawned: Vec<usize>,
+    /// The number of a round's thread whose start fails, once: a test's stand-in for the
+    /// system refusing a thread ([`Recompute::refuse_thread`]).
+    refused: Option<usize>,
+    /// Whether the start of the next round's look ahead thread fails, once
+    /// ([`Recompute::refuse_ahead_thread`]).
+    refused_ahead: bool,
 }
 
 /// A test's hold on an engine's background naming ([`Recompute::hold_naming`]): while
@@ -2570,7 +2591,7 @@ impl<K: Kernel + 'static> Recompute<K> {
     /// Makes the looks ahead `when` says panic, from now on.
     #[cfg(test)]
     pub(crate) fn panic_looking(&self, when: LookPanics) {
-        lock(&self.engine.looks.state).0 = when;
+        lock(&self.engine.looks.state).panics = when;
     }
 
     /// Waits up to `timeout` until `n` looks ahead have ended, panicked or not: whether they
@@ -2581,15 +2602,52 @@ impl<K: Kernel + 'static> Recompute<K> {
         let state = lock(&hook.state);
         let (state, _) = hook
             .changed
-            .wait_timeout_while(state, timeout, |(_, ended)| *ended < n)
+            .wait_timeout_while(state, timeout, |looked| looked.ended < n)
             .unwrap_or_else(PoisonError::into_inner);
-        state.1 >= n
+        state.ended >= n
     }
 
     /// How many looks ahead have ended, panicked or not.
     #[cfg(test)]
     pub(crate) fn looks_ended(&self) -> usize {
-        lock(&self.engine.looks.state).1
+        lock(&self.engine.looks.state).ended
+    }
+
+    /// How many passes the looks ahead have made, each a model of its round so far.
+    #[cfg(test)]
+    pub(crate) fn look_passes(&self) -> usize {
+        lock(&self.engine.looks.state).passes
+    }
+
+    /// The most threads any one round has started to serve its jobs.
+    #[cfg(test)]
+    pub(crate) fn most_threads(&self) -> usize {
+        lock(&self.engine.looks.state)
+            .spawned
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// How many threads each round has started to serve its jobs, in turn.
+    #[cfg(test)]
+    pub(crate) fn threads_by_round(&self) -> Vec<usize> {
+        lock(&self.engine.looks.state).spawned.clone()
+    }
+
+    /// Makes the start of the next round's thread numbered `n` (`recompute-{generation}-{n}`)
+    /// fail, once, as the system refusing a thread would.
+    #[cfg(test)]
+    pub(crate) fn refuse_thread(&self, n: usize) {
+        lock(&self.engine.looks.state).refused = Some(n);
+    }
+
+    /// Makes the start of the next round's look ahead thread (`recompute-{generation}-ahead`)
+    /// fail, once, as the system refusing a thread would.
+    #[cfg(test)]
+    pub(crate) fn refuse_ahead_thread(&self) {
+        lock(&self.engine.looks.state).refused_ahead = true;
     }
 
     /// Lets the background's naming held by [`hold_naming`](Self::hold_naming) go on.
@@ -4854,6 +4912,15 @@ struct Round {
     keys: Arc<BTreeSet<Key>>,
 }
 
+/// Whether a round that runs `capacity` jobs at once has room for more beside `running` jobs
+/// running and `ready` queued for a thread. The steps a look ahead places are queued behind
+/// those ready, so a job ready counts as one running does: counted apart, a round whose
+/// threads were all busy would still have room on a kernel with more slots than its
+/// threads, and be looked ahead for at each sketch's settle.
+fn has_room(running: usize, ready: usize, capacity: usize) -> bool {
+    running.saturating_add(ready) < capacity
+}
+
 /// A recompute's steps in flight.
 struct Schedule {
     /// The plan its jobs run by: the round's, or, once sketches' faces are placed ahead of
@@ -4885,8 +4952,17 @@ struct Schedule {
     idle: usize,
     /// How many threads it has started.
     threads: usize,
+    /// How many threads it has started, as counted apart from `threads`: a test's.
+    #[cfg(test)]
+    spawned: usize,
     /// The sketches on faces it waits on to look ahead again.
     watch: Watch,
+    /// Whether a look ahead runs now: one at a time.
+    looking: bool,
+    /// Whether a look ahead is due and hasn't run: a sketch on a face has nothing left to
+    /// wait on, and a look was running, or the kernel had no room for what it would place
+    /// ([`take_look`](Self::take_look)).
+    look_due: bool,
     superseded: bool,
     /// A step that panicked, a bug in Silico: the recompute stops, and fails with this.
     broken: Option<Error>,
@@ -4915,6 +4991,27 @@ impl Schedule {
     /// Whether nothing is left to run: every thread stops.
     fn finished(&self) -> bool {
         self.stopped() || (self.ready.is_empty() && self.running == 0)
+    }
+
+    /// Whether the thread of a job ending now is to look ahead ([`Engine::look_ahead`]),
+    /// marked as looking if so: a look is due, none is running, the recompute isn't stopping,
+    /// and the round has room ([`has_room`]) beside `besides` jobs running (all but its own)
+    /// and those ready, for `capacity` (its kernel's, [`Kernel::capacity`], at most its
+    /// threads). A look while the round is full would place steps that wait behind those, so
+    /// it waits too, and then takes every sketch whose face has settled meanwhile at once: a
+    /// wide document's looks are as many as the times the round has room, not one a sketch.
+    /// A job's end asks (`Engine::job_ended`), so the round's last job to end takes a look
+    /// still due, unless jobs ready then leave the queue unrun (a step only refused
+    /// features need, or one waiting on its base): a look left so is the round's end's,
+    /// which places what it would have, as a round without a look ahead does.
+    fn take_look(&mut self, besides: usize, capacity: usize) -> bool {
+        let room = has_room(besides, self.ready.len(), capacity);
+        let take = self.look_due && !self.looking && !self.stopped() && room;
+        if take {
+            self.looking = true;
+            self.look_due = false;
+        }
+        take
     }
 
     /// Each step of `to`, a plan holding every step of `from` (the plan its jobs ran by) and
@@ -5007,6 +5104,9 @@ impl Schedule {
 struct Serving<'a> {
     schedule: Mutex<Schedule>,
     changed: Condvar,
+    /// How many jobs it runs at once: its kernel's capacity ([`Kernel::capacity`]), at
+    /// least one, and at most its threads, [`MOST_AT_ONCE`].
+    capacity: usize,
     rebuild: Rebuild<'a>,
     frames: &'a BTreeMap<FeatureId, Placed>,
     solutions: &'a SketchResults,
@@ -5016,10 +5116,11 @@ struct Serving<'a> {
 }
 
 impl Serving<'_> {
-    /// A job counted as running no longer (the look ahead a round starts with): if it was
-    /// the last, every thread is told nothing is left.
+    /// The look ahead a round starts with, its thread unstarted: counted as running, and
+    /// looking, no longer; if it was the last job, every thread is told nothing is left.
     fn stopped_running(&self) {
         let mut s = lock(&self.schedule);
+        s.looking = false;
         s.running = s.running.saturating_sub(1);
         let finished = s.finished();
         drop(s);
@@ -5321,7 +5422,11 @@ impl<K: Kernel + 'static> Engine<K> {
             running: 0,
             idle: 0,
             threads: 0,
+            #[cfg(test)]
+            spawned: 0,
             watch: Watch::default(),
+            looking: false,
+            look_due: false,
             superseded: false,
             broken: None,
         };
@@ -5362,11 +5467,13 @@ impl<K: Kernel + 'static> Engine<K> {
             && !to_look(&schedule.plan, &lock(ahead)).is_empty();
         if looks {
             schedule.running += 1;
+            schedule.looking = true;
         }
         let threads = (schedule.ready.len() + schedule.waiting.len()).min(MOST_AT_ONCE);
         let shared = Serving {
             schedule: Mutex::new(schedule),
             changed: Condvar::new(),
+            capacity: self.kernel.capacity().clamp(1, MOST_AT_ONCE),
             rebuild: *rebuild,
             frames,
             solutions,
@@ -5390,14 +5497,22 @@ impl<K: Kernel + 'static> Engine<K> {
             };
             self.servers(serving, scope, threads)?;
             if looks {
-                let looking = std::thread::Builder::new()
-                    .name(format!("recompute-{}-ahead", generation.0))
-                    .spawn_scoped(scope, move || {
-                        let _entered = serving.parent.enter();
-                        self.look_ahead_caught(serving, scope);
-                        serving.stopped_running();
-                    })
-                    .map(drop);
+                #[cfg(test)]
+                let refused = std::mem::take(&mut lock(&self.looks.state).refused_ahead);
+                #[cfg(not(test))]
+                let refused = false;
+                let looking = if refused {
+                    Err(std::io::Error::other("a test's refused thread"))
+                } else {
+                    std::thread::Builder::new()
+                        .name(format!("recompute-{}-ahead", generation.0))
+                        .spawn_scoped(scope, move || {
+                            let _entered = serving.parent.enter();
+                            self.look_ahead_caught(serving, scope);
+                            self.job_ended(serving, scope);
+                        })
+                        .map(drop)
+                };
                 // No look ahead: what waits is placed at the round's end, as without one.
                 if looking.is_err() {
                     serving.stopped_running();
@@ -5424,6 +5539,10 @@ impl<K: Kernel + 'static> Engine<K> {
             .schedule
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        {
+            lock(&self.looks.state).spawned.push(schedule.spawned);
+        }
         if let Some(error) = schedule.broken {
             return Err(error);
         }
@@ -5499,6 +5618,14 @@ impl<K: Kernel + 'static> Engine<K> {
             (n, first)
         };
         let started = start_threads(n, |k| {
+            #[cfg(test)]
+            {
+                let mut looked = lock(&self.looks.state);
+                if looked.refused == Some(first + k) {
+                    looked.refused = None;
+                    return Err(std::io::Error::other("a test's refused thread"));
+                }
+            }
             std::thread::Builder::new()
                 .name(format!(
                     "recompute-{}-{}",
@@ -5513,6 +5640,10 @@ impl<K: Kernel + 'static> Engine<K> {
         });
         let mut s = lock(&serving.schedule);
         s.threads -= n - started.as_ref().map_or(0, |started| *started);
+        #[cfg(test)]
+        {
+            s.spawned += started.as_ref().map_or(0, |started| *started);
+        }
         started.map(drop)
     }
 
@@ -6066,9 +6197,12 @@ impl<K: Kernel + 'static> Engine<K> {
             if let Job::Measure(key) = job {
                 s.measuring.remove(&key);
             }
-            // The last feature a sketch on a face waits on settled: looked at again, before
-            // this job stops counting as running, so the round can't end meanwhile.
-            let look = Watch::settled(&mut s, &plan, &key);
+            // The last feature a sketch on a face waits on settled: a look ahead is due, taken
+            // before this job stops counting as running, so the round can't end meanwhile,
+            // if the round has room ([`Schedule::take_look`]).
+            if Watch::settled(&mut s, &plan, &key) {
+                s.look_due = true;
+            }
             // A job counts as running until its result is written to the cache, so a
             // recompute doesn't end before its results are on disk; the jobs it made ready
             // start meanwhile.
@@ -6079,17 +6213,34 @@ impl<K: Kernel + 'static> Engine<K> {
             if let (Some(cache), Some(built)) = (self.cache.get(), to_keep) {
                 cache.put(self.kernel.identity(), &key, &built);
             }
-            if look {
+            self.job_ended(serving, scope);
+        }
+    }
+
+    /// A job's end on its thread, the job still counted as running: each look ahead due
+    /// taken first, as the round has room for it ([`Schedule::take_look`]), so a look put
+    /// off for a full round is taken by a job that ends with room; then the job counted as
+    /// running no longer, and, once nothing is left, every thread told.
+    fn job_ended<'scope, 'env: 'scope>(
+        &'env self,
+        serving: &'env Serving<'env>,
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+    ) {
+        loop {
+            let mut s = lock(&serving.schedule);
+            let besides = s.running.saturating_sub(1);
+            if s.take_look(besides, serving.capacity) {
+                drop(s);
                 self.look_ahead_caught(serving, scope);
+                continue;
             }
-            let mut s = lock(schedule);
             s.running -= 1;
-            // Every thread, once nothing is left.
             let finished = s.finished();
             drop(s);
             if finished {
-                changed.notify_all();
+                serving.changed.notify_all();
             }
+            return;
         }
     }
 
@@ -6107,11 +6258,12 @@ impl<K: Kernel + 'static> Engine<K> {
         }));
         #[cfg(test)]
         {
-            lock(&self.looks.state).1 += 1;
+            lock(&self.looks.state).ended += 1;
             self.looks.changed.notify_all();
         }
+        let mut s = lock(&serving.schedule);
+        s.looking = false;
         if let Err(panic) = looked {
-            let mut s = lock(&serving.schedule);
             if s.broken.is_none() {
                 s.broken = Some(
                     Error::new(
@@ -6157,14 +6309,15 @@ impl<K: Kernel + 'static> Engine<K> {
         // A test's stand-in for a bug in Silico under a look ahead.
         #[cfg(test)]
         {
-            let first = std::thread::current()
-                .name()
-                .is_some_and(|name| name.ends_with("-ahead"));
-            let panics = match lock(&self.looks.state).0 {
+            let looked = lock(&self.looks.state);
+            // Looks run one at a time, and a test's rebuild's first is its round's own.
+            let first = looked.ended == 0;
+            let panics = match looked.panics {
                 LookPanics::Never => false,
                 LookPanics::First => first,
                 LookPanics::Watched => !first,
             };
+            drop(looked);
             if panics {
                 std::panic::resume_unwind(Box::new("a look ahead's test panic"));
             }
@@ -6194,6 +6347,10 @@ impl<K: Kernel + 'static> Engine<K> {
                 unmeasured: &unmeasured,
                 unresolved: &unresolved,
             };
+            #[cfg(test)]
+            {
+                lock(&self.looks.state).passes += 1;
+            }
             let model = model(
                 document,
                 &plan,
@@ -8030,6 +8187,208 @@ mod tests {
             Err(_) => panic!("the rebuild didn't finish"),
         }
         assert_eq!(engine.looks_ended(), 3);
+    }
+
+    /// `k` boxes in a row, 20 mm apart, each with a sketch on its top, padded onto it: each
+    /// sketch's square at its own place, so no two pads share a step.
+    fn wide(k: usize) -> Vec<String> {
+        let mut features = Vec::new();
+        for i in 0..k {
+            let x = 20.0 * i as f64;
+            features.push(format!(
+                r#"{{"id": "b{i:07}", "type": "box", "v": 1, "name": "B", "position": [{x}, 0, 0], "length": 10, "width": 10, "height": 10}}"#
+            ));
+            features.push(face_sketch(
+                &format!("s{i:07}"),
+                &format!("b{i:07}.box.Face6"),
+                x + 1.0,
+            ));
+            features.push(face_pad(
+                &format!("p{i:07}"),
+                &format!("b{i:07}"),
+                &format!("s{i:07}"),
+            ));
+        }
+        features
+    }
+
+    /// An engine on a fake kernel of `size` threads that describes every face as the
+    /// plane z = 10, so every sketch on a face is placed and padded.
+    fn planar_engine(size: usize) -> Recompute<crate::fake::FakeKernel> {
+        let kernel = crate::fake::FakeKernel::new(size).unwrap();
+        kernel.answer_instead(|op| {
+            let crate::kernel::Op::DescribeAll { shape } = op else {
+                return None;
+            };
+            let mut description = crate::fake::FakeKernel::described(shape)?;
+            for face in &mut description.faces {
+                face.surface = silico_protocol::Surface::Plane {
+                    normal: [0.0, 0.0, 1.0],
+                    location: [0.0, 0.0, 10.0],
+                };
+            }
+            Some(silico_protocol::Reply::DescribedAll(description))
+        });
+        Recompute::new(kernel).with_sketches(crate::fake::FakeSketches::new())
+    }
+
+    /// `features` rebuilt on `engine`, every pad built.
+    fn published_wide(engine: &Recompute<crate::fake::FakeKernel>, features: &[String], k: usize) {
+        match engine
+            .start(checked_of(features))
+            .wait_timeout(Duration::from_secs(60))
+        {
+            Ok(Ok(RunOutcome::Published(model))) => {
+                for i in 0..k {
+                    let pad = FeatureId::new(&format!("p{i:07}")).unwrap();
+                    assert!(
+                        matches!(model.outcome(&pad), Some(FeatureOutcome::Built { .. })),
+                        "{pad}: {:?}",
+                        model.outcome(&pad)
+                    );
+                }
+            }
+            Ok(other) => panic!("not published: {other:?}"),
+            Err(_) => panic!("the rebuild didn't finish"),
+        }
+    }
+
+    #[test]
+    fn a_wide_rebuild_looks_ahead_as_often_as_its_kernel_has_room_not_once_a_sketch() {
+        // M5's milestone review: each look ahead models and plans the whole document, so one
+        // a sketch, as each box settled, cost a wide part's cold rebuild its sketches times
+        // its features. On a kernel of one thread the boxes queue behind one another, so a
+        // look waits while the kernel is full, and takes every sketch whose box has settled
+        // at once: a look at the round's start, which finds no box settled, and then at
+        // most a few once the kernel empties, however many boxes there are.
+        for k in [40, 80] {
+            let engine = planar_engine(1);
+            published_wide(&engine, &wide(k), k);
+            let (looks, passes) = (engine.looks_ended(), engine.look_passes());
+            assert!(looks <= 4, "{k} boxes: {looks} looks");
+            assert!(passes <= 8, "{k} boxes: {passes} passes");
+            // Each look passes at least once: the round's first finds every sketch waiting.
+            assert!(
+                passes >= looks && looks >= 1,
+                "{k} boxes: {looks} looks, {passes} passes"
+            );
+        }
+    }
+
+    #[test]
+    fn a_look_ahead_starts_no_thread_past_most_at_once() {
+        // M5's milestone review: a round starts at most MOST_AT_ONCE threads in all, a look
+        // ahead's among them. Eighty boxes give the round's start its 64; its look ahead,
+        // placing eighty pads' steps once the kernel empties, finds them all started.
+        let engine = planar_engine(1);
+        published_wide(&engine, &wide(80), 80);
+        assert_eq!(engine.most_threads(), MOST_AT_ONCE);
+    }
+
+    #[test]
+    fn a_look_ahead_waits_while_the_jobs_ready_fill_a_round_whose_kernel_runs_as_many_as_its_threads()
+     {
+        // M5's milestone review: a look's steps are queued behind the round's jobs ready, so
+        // those count against its room as the jobs running do. Eighty boxes on a kernel of
+        // MOST_AT_ONCE threads (every box one make, each moved but b0), the moves of b1 to
+        // b63 held: 63 of the round's threads wait on them, and the one left runs the rest,
+        // settling b0 and b64 to b79 one at a time. Each settle finds 63 jobs running beside
+        // it, so the round has room only once nothing else is ready, at the last: one look
+        // then, besides the round's first (let finish before the boxes' make is let go),
+        // placing all seventeen sketches settled. Counting the jobs running alone, it had
+        // room at every settle: a look each.
+        use crate::kernel::{Op, Primitive};
+        let engine = planar_engine(MOST_AT_ONCE);
+        let make = engine
+            .kernel()
+            .hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+        let moves = engine.kernel().hold(
+            |op| matches!(op, Op::Translate { offset, .. } if (20.0..=1260.0).contains(&offset[0])),
+        );
+        let run = engine.start(checked_of(&wide(80)));
+        assert!(engine.wait_looks(1, Duration::from_secs(60)));
+        make.release();
+        // The seventeen pads' prisms, each asked once its sketch is placed, on the one
+        // thread that looks: so every look before them has ended.
+        let prisms = || {
+            engine
+                .kernel()
+                .asked()
+                .iter()
+                .filter(|call| matches!(call.op, Op::Prism { .. }))
+                .count()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while prisms() < 17 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} prisms asked",
+                prisms()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let looks = engine.looks_ended();
+        moves.release();
+        assert!(matches!(
+            run.wait_timeout(Duration::from_secs(60)),
+            Ok(Ok(RunOutcome::Published(_)))
+        ));
+        assert_eq!(looks, 2);
+    }
+
+    #[test]
+    fn a_thread_a_round_couldnt_start_is_given_back_so_its_look_ahead_starts_one_in_its_place() {
+        // #614's mutants: a thread the system refuses is given back to the round's count of
+        // threads started. Eighty boxes ask for MOST_AT_ONCE threads at the round's start,
+        // and the second is refused, so one starts; the look ahead, placing eighty pads'
+        // steps once the kernel empties, starts the other 63: MOST_AT_ONCE in all, as with
+        // none refused. Kept as started, the refused 63 would leave it none to start.
+        let engine = planar_engine(1);
+        engine.refuse_thread(1);
+        published_wide(&engine, &wide(80), 80);
+        // The refusal came, and the round that met it, the first, started MOST_AT_ONCE: not
+        // a later round, which starts afresh.
+        assert_eq!(lock(&engine.engine.looks.state).refused, None);
+        assert_eq!(engine.threads_by_round().first(), Some(&MOST_AT_ONCE));
+    }
+
+    #[test]
+    fn a_round_whose_look_ahead_thread_cant_start_places_its_sketches_at_its_end() {
+        // #623's mutants: the round's own look ahead, counted as running before its thread
+        // starts, is counted so no longer if the thread can't start, so the round still
+        // ends, and places its sketches' faces there, as a round without a look ahead does:
+        // every pad built, with no look taken. Kept as running, the round never ended.
+        let engine = planar_engine(2);
+        engine.refuse_ahead_thread();
+        published_wide(&engine, &wide(4), 4);
+        assert!(!lock(&engine.engine.looks.state).refused_ahead);
+        assert_eq!(engine.looks_ended(), 0);
+    }
+
+    #[test]
+    fn a_round_has_room_to_look_ahead_while_its_jobs_running_and_ready_are_fewer_than_its_kernel_runs()
+     {
+        // (other jobs running, jobs ready, capacity, room), each counted by hand: room while
+        // running and ready together are fewer than the capacity.
+        for (running, ready, capacity, room) in [
+            (0, 0, 1, true),
+            (1, 0, 1, false),
+            (0, 1, 1, false),
+            (2, 1, 4, true),
+            (2, 2, 4, false),
+            (3, 0, 4, true),
+            // Every thread of a wide round busy, sixteen boxes queued: no room, though the
+            // kernel runs as many as the round's threads.
+            (63, 16, 64, false),
+            (63, 0, 64, true),
+            (usize::MAX, 1, usize::MAX, false),
+        ] {
+            assert_eq!(
+                has_room(running, ready, capacity),
+                room,
+                "{running} running, {ready} ready, capacity {capacity}"
+            );
+        }
     }
 
     #[test]

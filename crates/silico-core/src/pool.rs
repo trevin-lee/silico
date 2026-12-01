@@ -688,6 +688,11 @@ impl crate::kernel::Kernel for KernelPool {
     ) -> Pending<T> {
         KernelPool::submit(self, generation, request)
     }
+
+    /// Its slots, or, until it opens, those it opens with ([`Shared::capacity`]).
+    fn capacity(&self) -> usize {
+        self.shared.capacity()
+    }
 }
 
 impl Clients for KernelPool {
@@ -728,6 +733,11 @@ impl crate::kernel::Kernel for PoolClient {
         request: KernelRequest<T>,
     ) -> Pending<T> {
         self.shared.submit(self.id, generation, request)
+    }
+
+    /// Its pool's slots, which every client shares ([`Shared::capacity`]).
+    fn capacity(&self) -> usize {
+        self.shared.capacity()
     }
 }
 
@@ -971,6 +981,16 @@ impl Activity {
 }
 
 impl Shared {
+    /// How many requests the pool runs at once, at least one: its slots, or, until it
+    /// opens, those it opens with once it finds its worker, so a rebuild whose round starts
+    /// before the pool opens isn't paced as if it had one slot.
+    fn capacity(&self) -> usize {
+        match self.size.load(Ordering::Relaxed) {
+            0 => lock(&self.unopened).as_ref().map_or(1, |u| u.size).max(1),
+            size => size,
+        }
+    }
+
     /// The executable's identity; for a pool that couldn't be opened, one no kept result
     /// carries, since nothing is built on it.
     fn identity(&self) -> &str {
@@ -2197,6 +2217,28 @@ mod tests {
             Some(false),
             "Some(true): freed under the lock; None: never freed"
         );
+    }
+
+    #[test]
+    fn a_pools_capacity_is_its_slots_or_those_it_opens_with_and_each_client_says_the_same() {
+        // M5's milestone review: a recompute looks ahead as the kernel has room
+        // (`Kernel::capacity`), so the pool, and each of its clients, says its slots.
+        use crate::kernel::Kernel as _;
+        use crate::{Error, ErrorCode};
+        // Opened on demand, its five slots, no worker started: any regular file opens it.
+        let exe = tempfile::NamedTempFile::new().unwrap();
+        let pool = super::KernelPool::start_on_demand(exe.path(), 5).unwrap();
+        assert_eq!((pool.capacity(), pool.client().capacity()), (5, 5));
+        // Not yet open: the six it opens with once it finds its worker, not its none now.
+        let why = Error::new(ErrorCode::WorkerUnavailable, "no kernel worker here");
+        let pool = super::KernelPool::unopened(why.clone(), None, 6);
+        assert_eq!(
+            (pool.size(), pool.capacity(), pool.client().capacity()),
+            (0, 6, 6)
+        );
+        // Never to open: one, never none.
+        let pool = super::KernelPool::refusing(why);
+        assert_eq!((pool.capacity(), pool.client().capacity()), (1, 1));
     }
 
     #[test]
