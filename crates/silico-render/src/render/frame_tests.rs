@@ -9040,6 +9040,81 @@ fn a_face_whose_mesh_is_of_an_earlier_view_is_drawn_by_it_till_its_made_again() 
 }
 
 #[test]
+fn a_body_no_stroke_or_face_of_can_reach_the_image_takes_none_of_a_frames_budget() {
+    on_lavapipe(
+        "render::frame_tests::a_body_no_stroke_or_face_of_can_reach_the_image_takes_none_of_a_frames_budget",
+        |r| {
+            // The eye at the origin looking along (1, 1, 0), z up, 60° high, 64 by 48 pixels:
+            // a point's x across the view is (x − y)/√2, its depth (x + y)/√2. The image's
+            // right side is x across = tan 30° × 4/3 depth = 0.76980 depth; a highlighted
+            // edge's 4-pixel stroke reaches it from 2 × 2 tan 30°/48 = 0.04811 depth farther
+            // out, 0.81791 depth.
+            //
+            // Body 1, a strip 1 mm under the eye, x from −8.9 to 20 and y from −1.2 to −1.1:
+            // at each corner of its box, depth × 0.81791 − x across is −0.2682 at (−8.9, −1.1),
+            // −0.3966 at (−8.9, −1.2), −3.989 at (20, −1.1), and −4.118 at (20, −1.2), so
+            // every corner is right of where any stroke reaches the image from: nothing of
+            // it can have a pixel. Its box isn't wholly outside the image's own frustum,
+            // though: (−8.9, −1.1) is behind the eye, 0.0721 mm inside the right side's
+            // plane extended behind it (depth × 0.76980 − x across), and (20, −1.1) is
+            // ahead, inside the left side, the top, and the bottom. So only the body's cull
+            // by the stroke keeps its face unplaced: placed, it's cut to the view's pyramid,
+            // and made, taking budget.
+            //
+            // Body 2, a 4 mm cube 28 mm ahead on the view's axis, every face placed. Each
+            // frame makes one face (a budget of 1): the cube's six take six frames, and
+            // nothing more is made.
+            let strip = Arc::new(Mesh {
+                positions: vec![
+                    [-8.9, -1.2, -1.0],
+                    [20.0, -1.2, -1.0],
+                    [20.0, -1.1, -1.0],
+                    [-8.9, -1.1, -1.0],
+                ],
+                normals: vec![[0.0, 0.0, 1.0]; 4],
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                face_triangles: vec![2],
+                valid: None,
+                edge_points: Vec::new(),
+                edge_point_counts: Vec::new(),
+                vertex_points: Vec::new(),
+            });
+            let camera = Camera {
+                projection: Projection::Perspective {
+                    field_of_view: 60.0,
+                },
+                eye: [0.0; 3],
+                target: [20.0, 20.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+            };
+            r.upload(1, &strip).unwrap();
+            r.upload(2, &Arc::new(box_mesh([18.0, 18.0, -2.0], [4.0; 3])))
+                .unwrap();
+            r.budget = 1;
+            let mut frames = 0;
+            loop {
+                draw(r, &frame(&camera, &[1, 2], &[], None));
+                frames += 1;
+                if !r.uploading() || frames > 12 {
+                    break;
+                }
+            }
+            assert_eq!((frames, r.uploads()), (6, 6));
+            assert!(
+                r.bodies[&1].faces.iter().all(|face| !face.placed),
+                "the strip's face placed"
+            );
+            // The cube drawn, at the image's centre.
+            let ids = drawn_ids(r, &frame(&camera, &[1, 2], &[], None));
+            assert_eq!(
+                ids[(HEIGHT as usize / 2) * WIDTH as usize + WIDTH as usize / 2][0],
+                2
+            );
+        },
+    );
+}
+
+#[test]
 fn a_face_drawn_by_an_earlier_views_mesh_is_drawn_where_it_is() {
     on_lavapipe(
         "render::frame_tests::a_face_drawn_by_an_earlier_views_mesh_is_drawn_where_it_is",
