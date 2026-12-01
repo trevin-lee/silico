@@ -1916,9 +1916,11 @@ struct Engine<K> {
 pub(crate) enum LookPanics {
     #[default]
     Never,
-    /// The look ahead a round starts with, on its own thread.
+    /// The engine's first look ahead: in its first rebuild, the one the round starts with,
+    /// on its own thread.
     First,
-    /// A look ahead a round's thread starts when a feature a sketch waits on settles.
+    /// Every later one: in a rebuild of one round, those a round's thread starts as a
+    /// feature a sketch waits on settles.
     Watched,
 }
 
@@ -1939,8 +1941,8 @@ struct Looked {
     ended: usize,
     /// How many passes they've made, each a model of the round so far looked at.
     passes: usize,
-    /// The most threads any one round has started to serve its jobs.
-    spawned: usize,
+    /// How many threads each round has started to serve its jobs, in turn.
+    spawned: Vec<usize>,
     /// The number of a round's thread whose start fails, once: a test's stand-in for the
     /// system refusing a thread ([`Recompute::refuse_thread`]).
     refused: Option<usize>,
@@ -2617,7 +2619,18 @@ impl<K: Kernel + 'static> Recompute<K> {
     /// The most threads any one round has started to serve its jobs.
     #[cfg(test)]
     pub(crate) fn most_threads(&self) -> usize {
-        lock(&self.engine.looks.state).spawned
+        lock(&self.engine.looks.state)
+            .spawned
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// How many threads each round has started to serve its jobs, in turn.
+    #[cfg(test)]
+    pub(crate) fn threads_by_round(&self) -> Vec<usize> {
+        lock(&self.engine.looks.state).spawned.clone()
     }
 
     /// Makes the start of the next round's thread numbered `n` (`recompute-{generation}-{n}`)
@@ -4970,17 +4983,19 @@ impl Schedule {
         self.stopped() || (self.ready.is_empty() && self.running == 0)
     }
 
-    /// Whether the thread of a job ending now (still counted as running) is to look ahead
-    /// ([`Engine::look_ahead`]), marked as looking if so: a look is due, none is running, the
-    /// recompute isn't stopping, and the round has room ([`has_room`]) beside the other jobs
-    /// running and those ready, for `capacity` (its kernel's, [`Kernel::capacity`], at most
-    /// its threads). A look while the round is full would place steps that wait behind
-    /// those, so it waits too, and then takes every sketch whose face has settled meanwhile
-    /// at once: a wide document's looks are as many as the times the round has room, not one
-    /// a sketch. A job ready is run, and ends here, on a thread of the round, so the round's
-    /// last job finds it empty, and a look due is never left untaken by a round.
-    fn take_look(&mut self, capacity: usize) -> bool {
-        let room = has_room(self.running.saturating_sub(1), self.ready.len(), capacity);
+    /// Whether a thread of the round is to look ahead ([`Engine::look_ahead`]), marked as
+    /// looking if so: a look is due, none is running, the recompute isn't stopping, and the
+    /// round has room ([`has_room`]) beside `besides` jobs running (all but the thread's own)
+    /// and those ready, for `capacity` (its kernel's, [`Kernel::capacity`], at most its
+    /// threads). A look while the round is full would place steps that wait behind those, so
+    /// it waits too, and then takes every sketch whose face has settled meanwhile at once: a
+    /// wide document's looks are as many as the times the round has room, not one a sketch.
+    /// A job's end asks (`Engine::job_ended`), and so does a thread before it takes a job
+    /// (`Engine::serve`), as one ready leaves the queue unrun: so a round ends only once a
+    /// thread has asked with nothing running or ready beside it, and a look due is never
+    /// left untaken by a round.
+    fn take_look(&mut self, besides: usize, capacity: usize) -> bool {
+        let room = has_room(besides, self.ready.len(), capacity);
         let take = self.look_due && !self.looking && !self.stopped() && room;
         if take {
             self.looking = true;
@@ -5508,8 +5523,7 @@ impl<K: Kernel + 'static> Engine<K> {
             .unwrap_or_else(PoisonError::into_inner);
         #[cfg(test)]
         {
-            let mut looked = lock(&self.looks.state);
-            looked.spawned = looked.spawned.max(schedule.spawned);
+            lock(&self.looks.state).spawned.push(schedule.spawned);
         }
         if let Some(error) = schedule.broken {
             return Err(error);
@@ -5888,6 +5902,19 @@ impl<K: Kernel + 'static> Engine<K> {
             let (job, inputs, sources, named_on, plan) = {
                 let mut s = lock(schedule);
                 let (job, sources, named_on, plan) = loop {
+                    // A look due that a job's end put off for a full round, now that one
+                    // ready has left the queue unrun (a step only refused features need,
+                    // or one waiting on its base): taken counted as running, as a job's
+                    // end takes it, so the round can't end under it.
+                    let besides = s.running;
+                    if s.take_look(besides, serving.capacity) {
+                        s.running += 1;
+                        drop(s);
+                        self.look_ahead_caught(serving, scope);
+                        self.job_ended(serving, scope);
+                        s = lock(schedule);
+                        continue;
+                    }
                     if s.finished() {
                         changed.notify_all();
                         return;
@@ -6167,7 +6194,7 @@ impl<K: Kernel + 'static> Engine<K> {
             }
             // The last feature a sketch on a face waits on settled: a look ahead is due, taken
             // before this job stops counting as running, so the round can't end meanwhile,
-            // if the kernel has room ([`Schedule::take_look`]).
+            // if the round has room ([`Schedule::take_look`]).
             if Watch::settled(&mut s, &plan, &key) {
                 s.look_due = true;
             }
@@ -6186,10 +6213,10 @@ impl<K: Kernel + 'static> Engine<K> {
     }
 
     /// A job's end on its thread, the job still counted as running: each look ahead due
-    /// taken first, as the kernel has room for it ([`Schedule::take_look`]), so a look put
-    /// off for a full kernel is taken by a job that ends with room, the round's last at the
-    /// latest; then the job counted as running no longer, and, once nothing is left, every
-    /// thread told.
+    /// taken first, as the round has room for it ([`Schedule::take_look`]), so a look put
+    /// off for a full round is taken by a job that ends with room, or a thread before its
+    /// next job; then the job counted as running no longer, and, once nothing is left,
+    /// every thread told.
     fn job_ended<'scope, 'env: 'scope>(
         &'env self,
         serving: &'env Serving<'env>,
@@ -6197,7 +6224,8 @@ impl<K: Kernel + 'static> Engine<K> {
     ) {
         loop {
             let mut s = lock(&serving.schedule);
-            if s.take_look(serving.capacity) {
+            let besides = s.running.saturating_sub(1);
+            if s.take_look(besides, serving.capacity) {
                 drop(s);
                 self.look_ahead_caught(serving, scope);
                 continue;
@@ -6277,14 +6305,15 @@ impl<K: Kernel + 'static> Engine<K> {
         // A test's stand-in for a bug in Silico under a look ahead.
         #[cfg(test)]
         {
-            let first = std::thread::current()
-                .name()
-                .is_some_and(|name| name.ends_with("-ahead"));
-            let panics = match lock(&self.looks.state).panics {
+            let looked = lock(&self.looks.state);
+            // Looks run one at a time, and a test's rebuild's first is its round's own.
+            let first = looked.ended == 0;
+            let panics = match looked.panics {
                 LookPanics::Never => false,
                 LookPanics::First => first,
                 LookPanics::Watched => !first,
             };
+            drop(looked);
             if panics {
                 std::panic::resume_unwind(Box::new("a look ahead's test panic"));
             }
@@ -8248,6 +8277,57 @@ mod tests {
     }
 
     #[test]
+    fn a_look_ahead_waits_while_the_jobs_ready_fill_a_round_whose_kernel_runs_as_many_as_its_threads()
+     {
+        // M5's milestone review: a look's steps are queued behind the round's jobs ready, so
+        // those count against its room as the jobs running do. Eighty boxes on a kernel of
+        // MOST_AT_ONCE threads (every box one make, each moved but b0), the moves of b1 to
+        // b63 held: 63 of the round's threads wait on them, and the one left runs the rest,
+        // settling b0 and b64 to b79 one at a time. Each settle finds 63 jobs running beside
+        // it, so the round has room only once nothing else is ready, at the last: one look
+        // then, besides the round's first (let finish before the boxes' make is let go),
+        // placing all seventeen sketches settled. Counting the jobs running alone, it had
+        // room at every settle: a look each.
+        use crate::kernel::{Op, Primitive};
+        let engine = planar_engine(MOST_AT_ONCE);
+        let make = engine
+            .kernel()
+            .hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+        let moves = engine.kernel().hold(
+            |op| matches!(op, Op::Translate { offset, .. } if (20.0..=1260.0).contains(&offset[0])),
+        );
+        let run = engine.start(checked_of(&wide(80)));
+        assert!(engine.wait_looks(1, Duration::from_secs(60)));
+        make.release();
+        // The seventeen pads' prisms, each asked once its sketch is placed, on the one
+        // thread that looks: so every look before them has ended.
+        let prisms = || {
+            engine
+                .kernel()
+                .asked()
+                .iter()
+                .filter(|call| matches!(call.op, Op::Prism { .. }))
+                .count()
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while prisms() < 17 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} prisms asked",
+                prisms()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let looks = engine.looks_ended();
+        moves.release();
+        assert!(matches!(
+            run.wait_timeout(Duration::from_secs(60)),
+            Ok(Ok(RunOutcome::Published(_)))
+        ));
+        assert_eq!(looks, 2);
+    }
+
+    #[test]
     fn a_thread_a_round_couldnt_start_is_given_back_so_its_look_ahead_starts_one_in_its_place() {
         // #614's mutants: a thread the system refuses is given back to the round's count of
         // threads started. Eighty boxes ask for MOST_AT_ONCE threads at the round's start,
@@ -8257,7 +8337,10 @@ mod tests {
         let engine = planar_engine(1);
         engine.refuse_thread(1);
         published_wide(&engine, &wide(80), 80);
-        assert_eq!(engine.most_threads(), MOST_AT_ONCE);
+        // The refusal came, and the round that met it, the first, started MOST_AT_ONCE: not
+        // a later round, which starts afresh.
+        assert_eq!(lock(&engine.engine.looks.state).refused, None);
+        assert_eq!(engine.threads_by_round().first(), Some(&MOST_AT_ONCE));
     }
 
     #[test]
