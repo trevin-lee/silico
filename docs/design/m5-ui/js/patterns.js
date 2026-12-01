@@ -270,6 +270,13 @@
     if (type === 'polar_pattern') return { q: String(P.count), ang: A().fmt(P.angle === 360 && P.dist === 'extent' ? 180 : P.angle, 9) };
     return {};
   }
+  // The dialog's boxes in order: Objects, then Axis 1 and Axis 2 (or Axis, or Mirror Plane). One is
+  // always active (lit); a pick goes there (dialog.rs's rule for Combine's boxes).
+  const axisBoxes = (type) => (type === 'linear_pattern' ? ['axis0', 'axis1'] : type === 'polar_pattern' ? ['axis'] : ['plane']);
+  const BOX_LABEL = { objects: 'Objects', axis0: 'Axis 1', axis1: 'Axis 2', axis: 'Axis', plane: 'Mirror Plane' };
+  const boxGet = (P, b) => (b === 'axis' ? P.axis : b === 'plane' ? P.plane : P.directions[+b[4]].along);
+  const boxEmpty = (P, b) => (b === 'objects' ? P.copies.type === 'features' && !P.copies.features.length : !boxGet(P, b));
+  const firstEmpty = (type, P) => ['objects', ...axisBoxes(type)].find((b) => boxEmpty(P, b));
   function nextId(d, c) { let n = 1; while (d.features.some((f) => f.id === c + String(n).padStart(7, '0'))) n++; return c + String(n).padStart(7, '0'); }
   function open(type, featureId) {
     const app = A(); const d = app.doc(); if (!d) return;
@@ -287,7 +294,7 @@
     if (type === 'polar_pattern') polarDist = P.dist === 'spacing' ? 'spacing' : P.angle === 360 ? 'full' : 'partial';
     const mixed = type === 'linear_pattern' && P.directions[1].count > 1 && P.directions[0].dist !== P.directions[1].dist;
     S().dialog = { type, pattern: true, featureId: id, isNew: !f, name, draft: P, polarDist, mixed, t: texts(type, P), bad: {},
-      openSnap: app.snap(d), openUndo: d.undo.length, openRev: d.rev, activeBox: f ? null : 'objects', suppression: false };
+      openSnap: app.snap(d), openUndo: d.undo.length, openRev: d.rev, activeBox: firstEmpty(type, P) || 'objects', suppression: false };
     S().sel = []; S().selFeature = f ? f.id : null;
     app.syncHighlight(); app.render();
   }
@@ -470,19 +477,32 @@
   }
   function removeObj(id) { const D = S().dialog; D.draft.copies.features = D.draft.copies.features.filter((x) => x !== id); D.activeBox = 'objects'; apply(); }
 
-  // A pick while a pattern's dialog is open: into the active box if it fits there, else the first
-  // empty box it fits (an origin axis can only be an axis, a feature only an object).
+  // A pick while a pattern's dialog is open (P8): into the active box if it fits there (Objects takes a
+  // feature in, or out if it's already there; a box of one takes it in place of what it held); else into
+  // the first other box it fits, only if that box gains by it (Objects, if the feature isn't in it yet; an
+  // axis box or Mirror Plane, if it's empty); else refused in a toast, and nothing changes.
   function pick(what) {
     const app = A(); const D = S().dialog; const d = app.doc(); const P = D.draft;
-    const boxes = D.type === 'linear_pattern' ? ['axis0', 'axis1'] : D.type === 'polar_pattern' ? ['axis'] : ['plane'];
+    const boxes = axisBoxes(D.type);
     const fitsBox = (b) => {
-      if (b === 'objects') return what.feature != null && (D.activeBox === 'objects' || !P.copies.features.length || what.kind == null);
+      // A feature from the timeline or the browser fits Objects whichever box is active; a face only while Objects is.
+      if (b === 'objects') return what.feature != null && (what.kind == null || D.activeBox === 'objects');
       if (b === 'plane') return what.word ? what.word.length === 2 : what.kind === 'face' && what.ref.kind === 'plane';
       if (b === 'axis') return what.word ? what.word.length === 1 : what.kind === 'edge';
       return what.word ? what.word.length === 1 : (what.kind === 'edge' && what.ref.kind === 'line') || (what.kind === 'face' && what.ref.kind === 'plane');
     };
-    const get = (b) => (b === 'objects' ? null : b === 'axis' ? P.axis : b === 'plane' ? P.plane : P.directions[+b[4]].along);
-    let box = D.activeBox && fitsBox(D.activeBox) ? D.activeBox : ['objects', ...boxes].find((b) => fitsBox(b) && !get(b)) || ['objects', ...boxes].find(fitsBox);
+    const featureName = () => { const f = d.features.find((x) => x.id === what.feature); return f ? f.name : what.feature; };
+    let box = fitsBox(D.activeBox) ? D.activeBox : null;
+    if (!box) {
+      const others = ['objects', ...boxes].filter((b) => b !== D.activeBox && fitsBox(b));
+      box = others.find((b) => (b === 'objects' ? !P.copies.features.includes(what.feature) : !boxGet(P, b))) || null;
+      if (!box && others.length) {
+        const b = others[0];
+        if (b === 'objects') app.toast(`${featureName()} is already in Objects. Click Objects, then it, to take it out.`, 'warn', 'err');
+        else app.toast(`${BOX_LABEL[b]} holds ${refLabel(boxGet(P, b))}. Click ${BOX_LABEL[b]}, then pick, to change it.`, 'warn', 'err');
+        return;
+      }
+    }
     if (!box) {
       if (what.kind === 'edge' && D.type === 'linear_pattern') app.toast(`${what.id} is a circle: a direction is a straight edge or a flat face. A circle is a Circular Pattern's axis.`, 'warn', 'err');
       else if (what.word) app.toast(`${refLabel({ word: what.word })} can't go here: ${D.type === 'mirror' ? 'a mirror takes a plane' : 'this box takes an axis'}.`, 'warn', 'err');
@@ -501,7 +521,8 @@
       if (!D.isNew && at >= 0 && d.features.findIndex((x) => x.id === f.id) > at) { app.toast(`${f.name} comes after ${D.name}: a pattern copies features before it.`, 'warn', 'err'); return; }
       const has = P.copies.features.includes(f.id);
       P.copies.features = has ? P.copies.features.filter((x) => x !== f.id) : [...P.copies.features, f.id];
-      if (!has && !get(boxes[0])) D.activeBox = boxes[0];
+      // An object added while Axis 1 (or Axis, or Mirror Plane) is empty makes that box active; taking one out changes nothing.
+      if (!has && !boxGet(P, boxes[0])) D.activeBox = boxes[0];
       if (has) app.toast(f.name + ' taken out of Objects');
     } else {
       let r;
@@ -510,7 +531,8 @@
       else if (what.kind === 'edge') r = { name: what.ref.stable, kind: 'edge', label: what.id + ' (circle)', vec: [0, 0, 1], point: [what.ref.center[0], what.ref.center[1], 0] };
       else { const f = what.ref; const o = f.frame.o; r = { name: f.stable, kind: 'face', label: what.id + ' (face)', vec: f.normal, normal: f.normal, origin: [o.x, o.y, o.z].map(R) }; }
       if (box === 'axis') P.axis = r; else if (box === 'plane') P.plane = r; else P.directions[+box[4]].along = r;
-      D.activeBox = null; // a single pick fills its box; the next goes to the first empty box it fits
+      // A box of one filled: the first empty box is active next; if none is, the box just filled stays active.
+      D.activeBox = firstEmpty(D.type, P) || box;
     }
     apply();
   }
@@ -550,13 +572,14 @@
     const type = sh.dialog ? sh.dialog.type : d.features.find((x) => x.id === sh.id).type;
     let s = '';
     const pr = (p) => VP.project(new T.Vector3(...p));
-    // The mirror plane, as a square about the original's anchor, in the selection's blue.
+    // The mirror plane, a 50 mm square (the origin planes' side) along the plane's own axes, centred where
+    // the original's anchor falls on it, in the selection's blue.
     if (type === 'mirror' && P.plane && inst && inst.anchor) {
       const pl = P.plane.word ? PLANES[P.plane.word] : { origin: P.plane.origin, normal: P.plane.normal };
       const n = new T.Vector3(...pl.normal); const o = new T.Vector3(...pl.origin);
       const a0 = new T.Vector3(...inst.anchor); const c = a0.clone().sub(n.clone().multiplyScalar(a0.clone().sub(o).dot(n)));
       const u = Math.abs(n.z) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 0, 1); const v = new T.Vector3().crossVectors(n, u);
-      const sz = 36; const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => pr(c.clone().addScaledVector(u, i * sz * (Math.abs(n.z) > 0.9 ? 1.6 : 0.5)).addScaledVector(v, j * sz)));
+      const half = 25; const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => pr(c.clone().addScaledVector(u, i * half).addScaledVector(v, j * half)));
       s += `<polygon points="${pts.map((p) => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ')}" fill="#186add" fill-opacity=".16" stroke="#4676ff" stroke-width="1" stroke-dasharray="5 3"/>`;
     }
     // Flip arrows from the original's anchor, along each direction (a turn's sense for a circular pattern).
@@ -566,8 +589,8 @@
         const b = pr(a.clone().addScaledVector(new T.Vector3(...dir), 10)); const L = Math.hypot(b.x - A0.x, b.y - A0.y); if (L < 2) return '';
         const ux = (b.x - A0.x) / L, uy = (b.y - A0.y) / L, tip = { x: A0.x + ux * 48, y: A0.y + uy * 48 };
         hits.push({ kind: 'flip', k, x: tip.x, y: tip.y, r: 12 });
-        return `<line x1="${A0.x.toFixed(1)}" y1="${A0.y.toFixed(1)}" x2="${tip.x.toFixed(1)}" y2="${tip.y.toFixed(1)}" stroke="#4676ff" stroke-width="2.2"/>
-          <path d="M${(tip.x + ux * 11).toFixed(1)},${(tip.y + uy * 11).toFixed(1)} L${(tip.x - uy * 5.5).toFixed(1)},${(tip.y + ux * 5.5).toFixed(1)} L${(tip.x + uy * 5.5).toFixed(1)},${(tip.y - ux * 5.5).toFixed(1)} Z" fill="#4676ff"/>
+        return `<line x1="${A0.x.toFixed(1)}" y1="${A0.y.toFixed(1)}" x2="${tip.x.toFixed(1)}" y2="${tip.y.toFixed(1)}" stroke="#4676ff" stroke-width="2.5"/>
+          <path d="M${(tip.x + ux * 12).toFixed(1)},${(tip.y + uy * 12).toFixed(1)} L${(tip.x - uy * 6).toFixed(1)},${(tip.y + ux * 6).toFixed(1)} L${(tip.x + uy * 6).toFixed(1)},${(tip.y - ux * 6).toFixed(1)} Z" fill="#4676ff"/>
           <rect x="${(tip.x + ux * 18 - 8).toFixed(1)}" y="${(tip.y + uy * 18 - 8).toFixed(1)}" width="16" height="16" rx="3" fill="#212121" stroke="#4676ff"/><text x="${(tip.x + ux * 18).toFixed(1)}" y="${(tip.y + uy * 18 + 3.8).toFixed(1)}" fill="#fff" font-size="10.5" text-anchor="middle" font-family="Inter Silico, Inter">${label}</text>`;
       };
       if (type === 'linear_pattern') P.directions.forEach((x, k) => { if (x.along && (k === 0 || x.count > 1)) s += arrow(dirOf(x.along, x.reversed), 'axis' + k, k + 1); });
@@ -583,23 +606,32 @@
     }
     if (!inst || !inst.list) return s;
     const box = sh.dialog && sh.dialog.suppression && type !== 'mirror';
+    // Each instance's index in a small dark tag, 3 points under its box (or its ring or mark), whenever one
+    // shows; a mirror has one instance, so its mark has none.
+    const tag = (cx, top, lbl) => { const w = 6 * lbl.length + 6;
+      return `<rect x="${(cx - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w}" height="13" rx="3" fill="#212121" fill-opacity=".9"/><text x="${cx.toFixed(1)}" y="${(top + 9.6).toFixed(1)}" fill="#cfcfcf" font-size="10" text-anchor="middle" font-family="JetBrains Mono, monospace">${lbl}</text>`; };
     for (const x of inst.list) {
       const p = pr(x.anchor); if (p.z > 1 || p.z < -1) continue;
+      let bottom = null; // the bottom edge of what's drawn at the anchor
       if (box) {
         const on = x.state !== 'skipped';
         s += `<g><rect x="${(p.x - 6.5).toFixed(1)}" y="${(p.y - 6.5).toFixed(1)}" width="13" height="13" rx="3" fill="${on ? '#186add' : '#171717'}" stroke="${on ? '#186add' : '#525151'}" stroke-width="1"/>${on ? `<path d="M${(p.x - 3.8).toFixed(1)},${(p.y + 0.3).toFixed(1)} l2.5,2.5 l4.8,-5.2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>` : ''}</g>`;
         hits.push({ kind: 'skip', index: x.index, x: p.x, y: p.y, r: 9 });
+        bottom = p.y + 6.5;
       } else if (x.state === 'skipped') {
-        s += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="none" stroke="#9f9f9f" stroke-width="1.2" stroke-dasharray="2 2"/>`;
+        // A dark disc under the dashed ring, so it reads on the body.
+        s += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="7" fill="#212121" fill-opacity=".85"/><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="none" stroke="#939090" stroke-width="1.2" stroke-dasharray="2 2"/>`;
+        bottom = p.y + 4.5;
       }
       const mk = box ? { x: p.x + 15, y: p.y - 1 } : p;
-      if (x.state === 'changed_nothing') s += `<g transform="translate(${(mk.x - 8).toFixed(1)},${(mk.y - 8).toFixed(1)})"><rect width="16" height="16" rx="3" fill="#2a1d0b" stroke="#ff7a0c"/><g transform="translate(2,2) scale(0.6)" stroke="#ff7a0c" fill="none" stroke-width="2.4" stroke-linecap="round">${ICONS.warn}</g></g>`;
-      if (x.state === 'off_base') s += `<g transform="translate(${(mk.x - 8).toFixed(1)},${(mk.y - 8).toFixed(1)})"><rect width="16" height="16" rx="3" fill="#2a0a12" stroke="#ff3865"/><g transform="translate(2,2) scale(0.6)" stroke="#ff3865" fill="none" stroke-width="2.4" stroke-linecap="round">${ICONS.error}</g></g>`;
-      if (x.state === null) s += `<text x="${mk.x.toFixed(1)}" y="${(mk.y + 4).toFixed(1)}" fill="#939090" font-size="11" text-anchor="middle" font-family="Inter Silico, Inter">?</text>`;
-      if ((box || x.state === 'changed_nothing' || x.state === 'off_base') && sh.dialog) {
-        const lbl = idxText(x.index); const lx = box ? p.x - 7 : mk.x - 8;
-        s += `<text x="${lx.toFixed(1)}" y="${(p.y + (box ? 20 : 21)).toFixed(1)}" fill="#939090" font-size="10" font-family="JetBrains Mono, monospace">${lbl}</text>`;
-      }
+      const chip = (fill, stroke, inner) => `<g transform="translate(${(mk.x - 8).toFixed(1)},${(mk.y - 8).toFixed(1)})"><rect width="16" height="16" rx="3" fill="${fill}" stroke="${stroke}"/>${inner}</g>`;
+      let marked = true;
+      if (x.state === 'changed_nothing') s += chip('#2a1d0b', '#ff7a0c', `<g transform="translate(2,2) scale(0.6)" stroke="#ff7a0c" fill="none" stroke-width="2.4" stroke-linecap="round">${ICONS.warn}</g>`);
+      else if (x.state === 'off_base') s += chip('#2a0a12', '#ff3865', `<g transform="translate(2,2) scale(0.6)" stroke="#ff3865" fill="none" stroke-width="2.4" stroke-linecap="round">${ICONS.error}</g>`);
+      else if (x.state === null) s += chip('#212121', '#525151', `<text x="8" y="12" fill="#939090" font-size="11" text-anchor="middle" font-family="Inter Silico, Inter">?</text>`);
+      else marked = false;
+      if (marked && bottom == null) bottom = mk.y + 8;
+      if (bottom != null && type !== 'mirror') s += tag(p.x, bottom + 3, idxText(x.index));
     }
     return s;
   }
@@ -633,7 +665,7 @@
       const all = f.type === 'linear_pattern' ? P.directions.reduce((s, x) => s * x.count, 1) : P.count;
       rows += prop('Instances', `${all}${f.type === 'linear_pattern' && P.directions.length > 1 ? ` (${P.directions.map((x) => x.count).join(' × ')})` : ''}, the original counted`);
       rows += prop('Skipped', (P.skip || []).length ? `<span class="mono">${P.skip.map((s) => '[' + s.join(', ') + ']').join(' ')}</span>` : 'None');
-      if (inst && inst.list) { const n = inst.list.filter((x) => x.state === 'changed_nothing').length; if (n) rows += prop('Changed nothing', `<span class="warn-text">${n}, marked in the canvas</span>`); }
+      if (inst && inst.list) { const n = inst.list.filter((x) => x.state === 'changed_nothing').length; if (n) rows += prop('Did nothing', `<span class="warn-text">${n}, marked in the canvas</span>`); }
     }
     return rows;
   }

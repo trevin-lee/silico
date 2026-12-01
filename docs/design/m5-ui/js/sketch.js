@@ -245,6 +245,7 @@
     if (!K) return;
     if (['rect', 'circle', 'arc', 'point', 'trim'].includes(t) && K.kind === 'bracket') { A().toast('This prototype draws lines (L) in a new sketch, and places dimensions (D).'); }
     if (t === 'line' && K.kind === 'bracket') { A().toast('Lines are drawn in a new sketch in this prototype: Create Sketch, then pick a plane.'); return; }
+    if (K.measure) closeMeasure(); // a tool takes every click, so Measure closes, as measure() drops the tool
     K.tool = K.tool === t ? null : t; K.chain = null; K.inf = null; K.modify = null;
     document.getElementById('canvas-wrap').classList.toggle('tool-line', K.tool === 'line');
     A().render();
@@ -323,7 +324,7 @@
     }
     if (K.opts.points || K.unjoined) for (const [k, p] of Object.entries(S)) {
       const c = st.under.has(k) ? COL.under : st.def === 'over' ? COL.over : COL.full;
-      const on = hot('point', k) || picked('point', k);
+      const on = hot('point', k) || picked('point', k) || (K.menuHl && K.menuHl.point === k);
       if (on) s += `<rect x="${(p.x - 6).toFixed(1)}" y="${(p.y - 6).toFixed(1)}" width="12" height="12" rx="2" fill="${COL.sel}" fill-opacity=".35"/>`;
       if (K.opts.points) s += `<rect x="${(p.x - 2.5).toFixed(1)}" y="${(p.y - 2.5).toFixed(1)}" width="5" height="5" fill="${on ? '#ffffff' : c}"/>`;
       // An unjoined end: a second point at the same place, drawn open, with check's warning beside it.
@@ -507,29 +508,38 @@
   }
   const nameOf = (h) => (h.kind === 'point' ? PID[h.id] : h.id);
   // A negative value's minus is a true minus (U+2212), as the app writes a direction's.
-  const mm = (v) => A().fmt(Math.abs(v) < 5e-10 ? 0 : v, 3).replace('-', '\u2212') + ' mm';
+  const numText = (v) => A().fmt(Math.abs(v) < 5e-10 ? 0 : v, 3).replace('-', '−');
+  const mm = (v) => numText(v) + ' mm';
   const deg = (v) => A().fmt(v, 3) + '°';
+  // Each number shown is its own copy target (M4): a click copies the number alone, as a field reads one,
+  // to the document's nanometre, a plain hyphen for a minus, no unit and no grouping.
+  const copyText = (v) => String(Math.round(v * 1e6) / 1e6 + 0);
+  const N = (v) => { const c = copyText(v); return `<span class="measure-v" data-act="copy" data-text="${c}" data-tip="Copy" data-tipd="Copies ${c}">${numText(v)}</span>`; };
   function segPt(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return [a[0] + t * dx, a[1] + t * dy]; }
   const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  // Each row: its label, its value (each number a target), its drawing's key, and its text for the status bar.
   function one(h) {
     const g = geomOf(h); const r = [];
     if (g.kind === 'line') {
-      const du = g.b[0] - g.a[0], dv = g.b[1] - g.a[1];
-      r.push(['Length', mm(Math.hypot(du, dv)), 'len']);
-      r.push(['Angle', deg(((Math.atan2(dv, du) * 180 / Math.PI) + 360) % 180) + ` <span class="subdued">to ${K.uL}</span>`, 'ang', deg(((Math.atan2(dv, du) * 180 / Math.PI) + 360) % 180)]);
-      r.push(['Δ' + K.uL + ', Δ' + K.vL, `${mm(du)}, ${mm(dv)}`, 'd']);
+      const du = g.b[0] - g.a[0], dv = g.b[1] - g.a[1]; const L = Math.hypot(du, dv);
+      const ang = ((Math.atan2(dv, du) * 180 / Math.PI) + 360) % 180;
+      r.push(['Length', `${N(L)} mm`, 'len', mm(L)]);
+      r.push(['Angle', `${N(ang)}° <span class="subdued">to ${K.uL}</span>`, 'ang', deg(ang)]);
+      r.push(['Δ' + K.uL + ', Δ' + K.vL, `${N(du)} mm, ${N(dv)} mm`, 'd', `${mm(du)}, ${mm(dv)}`]);
     } else {
       const f = frameOf(K); const w = f.o.clone().addScaledVector(f.U, g.p[0]).addScaledVector(f.V, g.p[1]);
-      r.push(['Position', `${K.uL} ${A().fmt(g.p[0], 3)} · ${K.vL} ${A().fmt(g.p[1], 3)} mm`, 'pos']);
-      r.push(['In the model', `(${[w.x, w.y, w.z].map((c) => A().fmt(c, 3)).join(', ')}) mm`, 'model']);
+      r.push(['Position', `${K.uL} ${N(g.p[0])} · ${K.vL} ${N(g.p[1])} mm`, 'pos', `${K.uL} ${numText(g.p[0])} · ${K.vL} ${numText(g.p[1])} mm`]);
+      r.push(['In the model', `(${[w.x, w.y, w.z].map(N).join(', ')}) mm`, 'model', `(${[w.x, w.y, w.z].map(numText).join(', ')}) mm`]);
     }
     return r;
   }
   // Two members: Fusion's Results (the shortest distance; the angle of two lines), with SolidWorks' dX and dY.
+  // Δ runs from Selection 1 to Selection 2 (M6).
   function pair(a, b) {
     const A1 = geomOf(a), B1 = geomOf(b); const r = []; let draw = null;
+    const delta = (p, q) => ['Δ' + K.uL + ', Δ' + K.vL, `${N(q[0] - p[0])} mm, ${N(q[1] - p[1])} mm`, 'delta', `${mm(q[0] - p[0])}, ${mm(q[1] - p[1])}`];
     if (A1.kind === 'point' && B1.kind === 'point') {
-      r.push(['Distance', mm(dist(A1.p, B1.p)), 'dist']); r.push(['Δ' + K.uL + ', Δ' + K.vL, `${mm(B1.p[0] - A1.p[0])}, ${mm(B1.p[1] - A1.p[1])}`, 'delta']);
+      r.push(['Distance', `${N(dist(A1.p, B1.p))} mm`, 'dist', mm(dist(A1.p, B1.p))]); r.push(delta(A1.p, B1.p));
       draw = { p: A1.p, q: B1.p, delta: true };
     } else if (A1.kind === 'line' && B1.kind === 'line') {
       const u = [A1.b[0] - A1.a[0], A1.b[1] - A1.a[1]], v = [B1.b[0] - B1.a[0], B1.b[1] - B1.a[1]];
@@ -539,34 +549,36 @@
       const md = dist(...cands[0]);
       if (Math.abs(cr) < 1e-12 * Math.hypot(...u) * Math.hypot(...v)) {
         const n = Math.abs((B1.a[0] - A1.a[0]) * u[1] - (B1.a[1] - A1.a[1]) * u[0]) / Math.hypot(...u);
-        r.push(['Angle', deg(0) + ' <span class="subdued">· parallel</span>', 'ang', deg(0)]); r.push(['Distance', mm(n) + ' <span class="subdued">· between the lines</span>', 'dist', mm(n)]);
-        if (Math.abs(md - n) > 1e-9) r.push(['Minimum', mm(md), 'min']);
+        r.push(['Angle', `${N(0)}° <span class="subdued">· parallel</span>`, 'ang', deg(0)]); r.push(['Distance', `${N(n)} mm <span class="subdued">· between the lines</span>`, 'dist', mm(n)]);
+        if (Math.abs(md - n) > 1e-9) r.push(['Minimum', `${N(md)} mm`, 'min', mm(md)]);
         draw = { p: cands[0][0], q: segPt(cands[0][0], ...(dist(cands[0][0], A1.a) < 1e-9 || dist(cands[0][0], A1.b) < 1e-9 ? [B1.a.map((c, i) => c - u[i] * 1e3), B1.a.map((c, i) => c + u[i] * 1e3)] : [A1.a, A1.b])) };
       } else {
-        r.push(['Angle', deg(ang), 'ang']); r.push(['Minimum', mm(md) + (md < 1e-9 ? ' <span class="subdued">· they meet</span>' : ''), 'min', mm(md)]);
+        r.push(['Angle', `${N(ang)}°`, 'ang', deg(ang)]); r.push(['Minimum', `${N(md)} mm` + (md < 1e-9 ? ' <span class="subdued">· they meet</span>' : ''), 'min', mm(md)]);
         draw = { p: cands[0][0], q: cands[0][1], angle: { A1, B1, ang } };
       }
     } else {
-      const [P1, L1] = A1.kind === 'point' ? [A1, B1] : [B1, A1];
+      const pointFirst = A1.kind === 'point';
+      const [P1, L1] = pointFirst ? [A1, B1] : [B1, A1];
       const q = segPt(P1.p, L1.a, L1.b);
-      r.push(['Distance', mm(dist(P1.p, q)) + ' <span class="subdued">· shortest</span>', 'dist', mm(dist(P1.p, q))]);
-      r.push(['Δ' + K.uL + ', Δ' + K.vL, `${mm(q[0] - P1.p[0])}, ${mm(q[1] - P1.p[1])}`, 'delta']);
+      r.push(['Distance', `${N(dist(P1.p, q))} mm <span class="subdued">· shortest</span>`, 'dist', mm(dist(P1.p, q))]);
+      // Selection 2's nearest point less Selection 1's: q − P with the point first, P − q with the line first.
+      r.push(pointFirst ? delta(P1.p, q) : delta(q, P1.p));
       draw = { p: P1.p, q, delta: true };
     }
     return { rows: r, draw };
   }
-  function valueRow(k, v, key, copy) {
-    const plain = copy || v.replace(/<[^>]+>[^<]*<\/[^>]+>/g, '').trim();
-    return `<div class="prop" data-mhl="${key}"><span class="k">${k}</span><span class="v"><span class="measure-v" data-act="copy" data-text="${A().esc(plain)}" data-tip="Copy" data-tipd="Copies ${A().esc(plain)}">${v}</span></span></div>`;
+  function valueRow(k, v, key) {
+    // One inline run (the pane's value cell is a flex row), each number in it its own target.
+    return `<div class="prop" data-mhl="${key}"><span class="k">${k}</span><span class="v"><span>${v}</span></span></div>`;
   }
   const memberIcon = (h) => ({ line: 'line', point: 'point', dim: 'dimension' }[h.kind]);
   const memberSub = (h) => (h.kind === 'line' ? 'Line' : h.kind === 'point' ? 'Point' : 'Dimension') + ' · Bracket profile';
   function selectionSummary() {
-    if (K.sel.length === 2 && K.sel.every((x) => x.kind !== 'dim')) { const r = pair(K.sel[0], K.sel[1]).rows; return `${r[0][0]} ${r[0][3] || r[0][1].replace(/<[^>]+>[^<]*<\/[^>]+>/g, '')}`; }
+    if (K.sel.length === 2 && K.sel.every((x) => x.kind !== 'dim')) { const r = pair(K.sel[0], K.sel[1]).rows; return `${r[0][0]} ${r[0][3]}`; }
     if (K.sel.length !== 1) return K.sel.length + ' selected';
     const h = K.sel[0];
     if (h.kind === 'dim') { const i = dimInfo(h.id); return `${h.id} · ${isDriven(h.id) ? 'driven ' : ''}${A().fmt(i.value)} mm`; }
-    const r = one(h)[0]; return `${nameOf(h)} · ${r[0]} ${r[1]}`;
+    const r = one(h)[0]; return `${nameOf(h)} · ${r[0]} ${r[3]}`;
   }
   function endRows(h) {
     // A point's curves, each with Unjoin: SolidWorks lists a shared end's Merge relation under the point,
@@ -593,28 +605,28 @@
           <div style="display:flex;gap:6px;padding:8px var(--pad)"><button class="btn btn-ghost" data-act="skDelSel">Delete <span class="kbd">${A().KEYNAME.Del}</span></button></div>
           <div class="hint-block">${dr ? 'Driven: grey, in parentheses, and it holds nothing. Clear <b>Driven</b> to make it drive. If the sketch is already defined there, you\'re asked first.' : 'Driving: it holds the sketch. Check <b>Driven</b> to keep it as a measure only. Double-click it to change its value.'}</div>`;
       } else {
-        body += `<div class="section">Measures</div>${one(h).map(([k, v, key, c]) => valueRow(k, v, key, c)).join('')}`;
+        body += `<div class="section">Measures</div>${one(h).map(([k, v, key]) => valueRow(k, v, key)).join('')}`;
         if (h.kind === 'point') body += `<div class="section">Ends</div>${endRows(h)}`;
-        else { const l = lineOf(h.id); body += `<div class="section">Ends</div>${[l[1], l[2]].map((pk) => { const other = linesAt(pk).find((x) => x !== h.id); const open = K.unjoined && K.unjoined.point === pk; return prop(PID[pk], `${open && K.unjoined.curve === h.id ? `<span class="warn-text">${K.unjoined.newId}, unjoined</span>` : `<span class="subdued">with</span>&nbsp;<span class="mono">${other}</span>`}${open ? '' : `<button class="btn btn-ghost" style="margin-left:auto;height:20px" data-act="skUnjoin" data-p="${pk}" data-c="${h.id}" data-tip="Unjoin this end" data-tipd="This line's end at ${PID[pk]} comes away from ${other}">${icon('unjoin')} Unjoin</button>`}`); }).join('')}`; }
+        else { const l = lineOf(h.id); body += `<div class="section">Ends</div>${[l[1], l[2]].map((pk) => { const other = linesAt(pk).find((x) => x !== h.id); const open = K.unjoined && K.unjoined.point === pk; return prop(PID[pk], `${open && K.unjoined.curve === h.id ? `<span class="warn-text">${K.unjoined.newId}, unjoined</span>` : `<span class="mono" data-tip="Shared with ${other}">${other}</span>`}${open ? '' : `<button class="btn btn-ghost" style="margin-left:auto;height:20px" data-act="skUnjoin" data-p="${pk}" data-c="${h.id}" data-tip="Unjoin this end" data-tipd="This line's end at ${PID[pk]} comes away from ${other}">${icon('unjoin')} Unjoin</button>`}`); }).join('')}`; }
         body += `<div class="hint-block">${A().KEYNAME.Mod}-click a second curve or point for the distance and angle between them. <b>Measure</b> (INSPECT) keeps two and draws them.</div>`;
       }
       return `${title}<div class="panel-body"><div class="prop-head"><div class="ph-icon">${icon(memberIcon(h))}</div><div><div class="ph-title mono" style="font-size:12px">${h.kind === 'dim' ? h.id : nameOf(h)}</div><div class="ph-sub">${memberSub(h)}${h.kind === 'dim' ? (isDriven(h.id) ? ' · driven' : ' · driving') : ''}</div></div></div>${body}</div>`;
     }
     const geo = K.sel.filter((x) => x.kind !== 'dim');
     let body = '';
-    if (geo.length === 2 && K.sel.length === 2) body += `<div class="section">Measure</div>${pair(geo[0], geo[1]).rows.map(([k, v, key, c]) => valueRow(k, v, key, c)).join('')}`;
+    if (geo.length === 2 && K.sel.length === 2) body += `<div class="section">Measure</div>${pair(geo[0], geo[1]).rows.map(([k, v, key]) => valueRow(k, v, key)).join('')}`;
     body += `<div class="section">Selection</div>${K.sel.map((h) => prop(h.kind === 'dim' ? 'Dimension' : h.kind === 'line' ? 'Line' : 'Point', `<span class="mono">${h.kind === 'dim' ? h.id : nameOf(h)}</span>`)).join('')}`;
     return `${title}<div class="panel-body"><div class="prop-head"><div class="ph-icon">${icon('sketch')}</div><div><div class="ph-title">${K.sel.length} selected</div><div class="ph-sub">Bracket profile</div></div></div>${body}</div>`;
   }
   // INSPECT › Measure in a sketch: Fusion's Measure dialog (Selection 1, Selection 2, Results), docked as every dialog is.
   function measureProps() {
     const M = K.measure; const [a, b] = M.picks;
-    const selSec = (h, n) => `<div class="section">Selection ${n}</div>${h ? `<div class="prop"><span class="k"></span><div class="selbox"><span class="chip">${icon(memberIcon(h))} ${nameOf(h)}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">${h.kind === 'line' ? 'Line' : 'Point'}</span></div></div>${one(h).map(([k, v, key, c]) => valueRow(k, v, n + key, c)).join('')}` : `<div class="prop"><span class="k"></span><div class="selbox ${(n === 1 && !a) || (n === 2 && a && !b) ? 'active' : ''}"><span class="subdued">${n === 1 ? 'Click a curve or a point' : 'Click a second one'}</span></div></div>`}`;
-    const res = a && b ? pair(a, b).rows.map(([k, v, key, c]) => valueRow(k, v, key, c)).join('') : '<div class="hint-block" style="margin-top:4px">Two selections give the distance between them, and two lines their angle.</div>';
+    const selSec = (h, n) => `<div class="section">Selection ${n}</div>${h ? `<div class="prop"><span class="k"></span><div class="selbox"><span class="chip">${icon(memberIcon(h))} ${nameOf(h)}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">${h.kind === 'line' ? 'Line' : 'Point'}</span></div></div>${one(h).map(([k, v, key]) => valueRow(k, v, n + key)).join('')}` : `<div class="prop"><span class="k"></span><div class="selbox ${(n === 1 && !a) || (n === 2 && a && !b) ? 'active' : ''}"><span class="subdued">${n === 1 ? 'Click a curve or a point' : 'Click a second one'}</span></div></div>`}`;
+    const res = a && b ? pair(a, b).rows.map(([k, v, key]) => valueRow(k, v, key)).join('') : '<div class="hint-block" style="margin-top:4px">Two selections give the distance between them, and two lines their angle.</div>';
     return `<div class="panel-title">${icon('measure')}<span>Measure</span><span class="grow"></span><button class="ab-btn" data-act="skMeasureClose" aria-label="Close" data-tip="Close" data-tipk="Esc">${icon('close')}</button></div>
       <div class="panel-body">${selSec(a, 1)}${selSec(b, 2)}<div class="section">Results</div>${res}
         <div style="display:flex;gap:6px;padding:10px var(--pad)"><button class="btn btn-secondary" data-act="skMeasureClear" ${M.picks.length ? '' : 'disabled'}>${icon('rebuild')} Clear selection</button></div>
-        <div class="hint-block">Click a value to copy it. A third pick replaces Selection 2; a click on a pick takes it out, and one on empty space clears both. Measure changes nothing in the sketch.</div></div>
+        <div class="hint-block">Click a number to copy it, without its unit, as a field takes it. A third pick replaces Selection 2; a click on a pick takes it out, and one on empty space clears both. Measure changes nothing in the sketch.</div></div>
       <div class="dlg-footer"><button class="btn btn-secondary" data-act="skMeasureClose">Close <span class="kbd">Esc</span></button></div>`;
   }
   let hotKey = null;
@@ -648,11 +660,8 @@
   }
   function unjoinedCard() {
     const u = K.unjoined;
-    return `<div class="err-card warn" role="alert"><div class="ec-head">${icon('warn')}<span class="t">Ends not joined at ${PID[u.point]}</span><span class="ec-code">ends_not_joined</span></div><div class="ec-body">
-      <p>Points ${PID[u.point]} and ${u.newId}, which end lines ${linesAt(u.point).filter((l) => l !== u.curve).join(', ')} and ${u.curve}, are at one place but aren't one point, so the profile is open there. Legs won't build from it until they're joined or the gap is closed.</p>
-      <div class="ec-kv"><span class="k">Elements</span><span><span class="el-chip">${PID[u.point]}</span> <span class="el-chip">${u.newId}</span></span></div>
-      <div class="ec-fix">Join them, or drag ${u.curve}'s end away and close the profile another way.</div>
-      <div class="ec-actions"><button class="btn btn-secondary" data-act="skJoin">${icon('join')} Join them</button><button class="btn btn-ghost" data-act="skSelPoint" data-p="${u.point}">Select ${PID[u.point]}</button></div></div></div>`;
+    return A().errCard(A().endsNotJoined('s0000001', PID[u.point], u.newId), { noEdit: true, noShow: true,
+      first: `<button class="btn btn-secondary" data-act="skJoin">${icon('join')} Join them</button><button class="btn btn-ghost" data-act="skSelPoint" data-p="${u.point}">Select ${PID[u.point]}</button>` });
   }
   function setDriven(id, driven) {
     if (driven) {
@@ -696,7 +705,8 @@
   }
   function closeMeasure() { if (K) { K.measure = null; hotKey = null; A().render(); } }
   function clearMeasure() { if (K && K.measure) { K.measure.picks = []; A().render(); } }
-  function menuHover(hl) { const id = hl ? hl.id : null; if ((K.menuHl && K.menuHl.id) !== id) { K.menuHl = hl || null; VP.request(); } }
+  // A menu item that lights what it means: a line ({ id }) or a point ({ point }), compared whole.
+  function menuHover(hl) { if (JSON.stringify(K.menuHl || null) !== JSON.stringify(hl || null)) { K.menuHl = hl || null; VP.request(); } }
   function contextItems(e) {
     const common = [{ label: 'End chain', keys: ['Esc'], disabled: !K.chain, run: () => esc() }, { label: 'Smart Dimension', icon: 'dimension', keys: ['D'], run: () => setTool('dimension') }, { label: 'Measure', icon: 'measure', run: () => measure() },
       'sep', { label: 'Finish Sketch', icon: 'check', keys: ['Mod', 'Enter'], run: () => finish() }, { label: 'Cancel sketch', run: () => cancel() }];
@@ -706,21 +716,21 @@
     let items = [];
     if (h.kind === 'dim') {
       const dr = isDriven(h.id); const i = dimInfo(h.id);
-      items = [{ head: `Dimension · ${dr ? '(' + A().fmt(i.value) + ')' : A().fmt(i.value)} mm` },
+      items = [{ head: 'Dimension', id: h.id, tail: dr ? ' · driven' : ' · driving' },
         { label: (dr ? '✓ ' : '   ') + 'Driven', run: () => setDriven(h.id, !dr) },
         { label: 'Edit value…', icon: 'edit', sub: dr ? 'driven' : 'double-click', disabled: dr, run: () => onDbl({ clientX: e.clientX, clientY: e.clientY }) },
         'sep', { label: 'Delete', danger: true, keys: ['Del'], run: () => del([h]) }];
     } else if (h.kind === 'point') {
       const ls = linesAt(h.id);
-      items = [{ head: `Point ${PID[h.id]} · 2 lines end here` }];
+      items = [{ head: 'Point', id: PID[h.id], tail: ` · ${ls.length} lines end here` }];
       if (K.unjoined && K.unjoined.point === h.id) items.push({ label: `Join ${PID[h.id]} and ${K.unjoined.newId}`, icon: 'join', run: () => join() });
       else ls.forEach((l) => items.push({ label: `Unjoin ${l}`, icon: 'unjoin', sub: `${ls.find((x) => x !== l)} keeps ${PID[h.id]}`, hover: true, hl: { id: l }, run: () => unjoin(h.id, l) }));
     } else {
       const l = lineOf(h.id); const m = canvasPt(e); const ea = w2s(...lpoints()[l[1]]), eb = w2s(...lpoints()[l[2]]);
       const end = Math.hypot(m.x - ea.x, m.y - ea.y) <= Math.hypot(m.x - eb.x, m.y - eb.y) ? l[1] : l[2];
       const other = linesAt(end).find((x) => x !== h.id);
-      items = [{ head: `Line ${h.id}` }];
-      if (!(K.unjoined && K.unjoined.point === end)) items.push({ label: 'Unjoin this end', icon: 'unjoin', sub: `at ${PID[end]}, from ${other}`, run: () => unjoin(end, h.id) });
+      items = [{ head: 'Line', id: h.id }];
+      if (!(K.unjoined && K.unjoined.point === end)) items.push({ label: 'Unjoin this end', icon: 'unjoin', sub: `at ${PID[end]}, from ${other}`, hover: true, hl: { point: end }, run: () => unjoin(end, h.id) });
       else items.push({ label: `Join ${PID[end]} and ${K.unjoined.newId}`, icon: 'join', run: () => join() });
     }
     return items.concat(['sep'], common);

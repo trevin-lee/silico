@@ -122,6 +122,12 @@
   const dirty = (d) => snap(d) !== d.saved;
 
   // ───────── The model: health, problems, and what to build (stands in for the core) ─────────
+  // check's ends_not_joined warning, in the core's words: one definition, used by the timeline and
+  // What's Wrong (evaluate) and by sketch mode's card (sketch.js).
+  function endsNotJoined(feature, kept, added) {
+    return { feature, severity: 'warning', code: 'ends_not_joined', title: 'Ends not joined at ' + kept,
+      message: "2 points that end curves are at one place but aren't one point, so the profile is open there", elements: [kept, added], fix: 'share one point: make the curves that end at the points named end at one of them' };
+  }
   function evaluate(d) {
     const health = {}, problems = [];
     const roll = d.rollback == null ? d.features.length : d.rollback;
@@ -153,8 +159,7 @@
           message: "Bracket profile's profile is open at pa000004: points pa000004 and pa000008 are at one place but aren't one point (ends_not_joined).",
           elements: ['pa000004', 'pa000008'], param: 'sketch', fix: 'Edit Bracket profile and join the two points (Join them, sketch_merge), or close the profile another way.' });
         // check's warning on the sketch itself, which the timeline marks as a warning (m5.0-app.md, M5.1's timeline).
-        problems.push({ feature: 's0000001', severity: 'warning', code: 'ends_not_joined', title: 'Ends not joined at pa000004',
-          message: "2 points that end curves are at one place but aren't one point, so the profile is open there", elements: ['pa000004', 'pa000008'], fix: 'share one point: make the curves that end at the points named end at one of them' });
+        problems.push(endsNotJoined('s0000001', 'pa000004', 'pa000008'));
         ['h0000001', 'h0000002', 'f0000001'].forEach((id) => { if (ok(id)) health[id] = 'blocked'; });
       }
       if (ok('s0000003') && d.sketchState.s0000003 === 'under') { /* builds: SolidWorks builds from under-defined sketches */ }
@@ -414,7 +419,7 @@
     } else {
       const hasEdge = S.sel.some((s) => s.kind === 'edge');
       panels = `
-        <div class="tb-panel"><div class="tb-row">${tbBtn('createSketch', { on: !!S.pickPlane })}${tbBtn('pad')}${tbBtn('pocket')}${tbBtn('revolve')}${tbBtn('groove')}${tbBtn('rectPattern', { on: !!(S.dialog && S.dialog.type === 'linear_pattern') })}${tbBtn('mirror', { on: !!(S.dialog && S.dialog.type === 'mirror') })}</div><button class="tb-label" data-act="createMenu" aria-haspopup="menu">Create ${icon('down')}</button></div>
+        <div class="tb-panel"><div class="tb-row">${tbBtn('createSketch', { on: !!S.pickPlane })}${tbBtn('pad')}${tbBtn('pocket')}${tbBtn('revolve')}${tbBtn('groove')}${tbBtn('rectPattern', { on: !!(S.dialog && S.dialog.type === 'linear_pattern') })}${tbBtn('circPattern', { on: !!(S.dialog && S.dialog.type === 'polar_pattern') })}${tbBtn('mirror', { on: !!(S.dialog && S.dialog.type === 'mirror') })}</div><button class="tb-label" data-act="createMenu" aria-haspopup="menu">Create ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">${tbBtn('fillet', { why: hasEdge ? 'Rounds the ' + S.sel.filter((s) => s.kind === 'edge').length + ' selected edge(s)' : 'Rounds edges. Select them first, or after' })}${tbBtn('chamfer')}${tbBtn('union')}${tbBtn('subtract')}${tbBtn('intersect')}</div><button class="tb-label" data-act="modifyMenu" aria-haspopup="menu">Modify ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">${tbBtn('measure')}</div><button class="tb-label" data-act="noop">Inspect ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">
@@ -434,7 +439,7 @@
       ${o.prefix ? `<span class="prefix ${o.prefixCls || ''}" data-tip="${esc(o.prefixTip || '')}">${o.prefix}</span>` : ''}
       <span class="r-name">${esc(o.name)}</span>
       ${o.meta ? `<span class="r-meta">${o.meta}</span>` : ''}
-      ${o.mark === 'error' ? `<span class="r-err" data-tip="${esc(o.markTip || 'Has an error')}">${icon('error')}</span>` : o.mark === 'warn' ? `<span class="r-warn">${icon('warn')}</span>` : o.mark === 'outside' ? '<span class="state-dot" style="background:var(--outside)" data-tip="Changed on disk since you opened it"></span>' : ''}
+      ${o.mark === 'error' ? `<span class="r-err" data-tip="${esc(o.markTip || 'Has an error')}">${icon('error')}</span>` : o.mark === 'warn' ? `<span class="r-warn" data-tip="${esc(o.markTip || 'Has a warning')}">${icon('warn')}</span>` : o.mark === 'outside' ? '<span class="state-dot" style="background:var(--outside)" data-tip="Changed on disk since you opened it"></span>' : ''}
     </div>`;
   }
   function renderBrowser() {
@@ -460,8 +465,10 @@
         if (E.bodies) {
           if (bodies) {
             const bodyErr = d.problems.find((p) => p.severity === 'error');
+            // A warning in the body's chain marks its row too, as SolidWorks marks a warning's parent (panes.rs).
+            const bodyWarn = d.problems.find((p) => p.severity === 'warning' && (d.features.find((f) => f.id === p.feature) || {}).type !== 'sketch');
             const lastHealthy = [...d.features].reverse().find((f) => f.type !== 'sketch' && d.health[f.id] === 'healthy');
-            body += row({ id: 'body1', depth: 2, icon: 'body', name: 'Body1', meta: lastHealthy ? esc(lastHealthy.name) : '', eye: S.vis.body, hidden: !S.vis.body, selected: S.selRow === 'body1', mark: bodyErr ? 'error' : null, markTip: bodyErr ? bodyErr.title : '', act: 'bodyRow' });
+            body += row({ id: 'body1', depth: 2, icon: 'body', name: 'Body1', meta: lastHealthy ? esc(lastHealthy.name) : '', eye: S.vis.body, hidden: !S.vis.body, selected: S.selRow === 'body1', mark: bodyErr ? 'error' : bodyWarn ? 'warn' : null, markTip: bodyErr ? bodyErr.title : bodyWarn ? bodyWarn.title : '', act: 'bodyRow' });
           } else body += `<div class="tree-empty">${d.features.length ? 'No body: ' + (d.problems[0] ? esc(d.problems[0].title) : 'nothing builds one yet') : 'None yet. A pad makes one.'}</div>`;
         }
         const sketches = d.features.filter((f) => f.type === 'sketch');
@@ -472,8 +479,9 @@
             const st = sketchDefState(d, f.id);
             const prefix = st === 'under' ? '(–)' : st === 'over' ? '(+)' : st === 'unsolvable' ? '(?)' : '';
             const h = d.health[f.id];
+            const warn = d.problems.find((p) => p.severity === 'warning' && p.feature === f.id);
             body += row({ id: 'sk-' + f.id, feature: f.id, depth: 2, icon: 'sketch', name: f.name, prefix, prefixCls: st, prefixTip: st === 'under' ? 'Under defined' : st === 'over' ? 'Over defined' : '',
-              eye: !!S.vis.sketches[f.id], hidden: !S.vis.sketches[f.id], selected: S.selFeature === f.id, err: h === 'error', mark: h === 'error' ? 'error' : d.outside[f.id] ? 'outside' : null, act: 'featureRow', meta: f.plane });
+              eye: !!S.vis.sketches[f.id], hidden: !S.vis.sketches[f.id], selected: S.selFeature === f.id, err: h === 'error', mark: h === 'error' ? 'error' : warn ? 'warn' : d.outside[f.id] ? 'outside' : null, markTip: warn ? warn.title : '', act: 'featureRow', meta: f.plane });
           }
         }
       }
@@ -506,7 +514,7 @@
         html += `<div class="cand" data-act="noop" data-cand="${c.edge}"><div class="c-main"><span class="mono">${esc(c.name)}</span><span class="why">${i === 0 ? 'Closest · ' : ''}${esc(c.why)}</span></div><button class="btn btn-secondary" data-act="useCand" data-cand="${c.edge}">Use</button></div>`;
       });
     }
-    html += `<div class="ec-actions">
+    html += `<div class="ec-actions">${opts.first || ''}
       ${opts.noEdit ? '' : `<button class="btn btn-secondary" data-act="editFeature" data-id="${pr.feature}">${icon('edit')} Edit ${esc(f ? f.name : '')}</button>`}
       ${pr.candidates ? `<button class="btn btn-ghost" data-act="removeRef">Remove the edge</button>` : ''}
       ${pr.skipThem ? `<button class="btn btn-secondary" data-act="skipThem" data-id="${pr.feature}" data-tip="Skip them" data-tipd="Writes these instances into skip, as the suggestion says">Skip them</button>` : ''}
@@ -843,7 +851,7 @@
       const M = S.menu;
       html += `<div class="menu ${M.cls || ''}" role="menu" style="left:${M.x}px;top:${M.y}px" id="menu">${M.items.map((it, i) => {
         if (it === 'sep') return '<div class="msep"></div>';
-        if (it.head) return `<div class="mh">${esc(it.head)}</div>`;
+        if (it.head) return `<div class="mh">${esc(it.head)}${it.id ? ` <span class="mono" style="text-transform:none">${esc(it.id)}</span>` : ''}${it.tail ? esc(it.tail) : ''}</div>`;
         return `<button class="mi ${it.danger ? 'danger' : ''} ${M.kfocus === i ? 'kfocus' : ''}" role="menuitem" data-act="menuItem" data-i="${i}" ${it.disabled ? 'disabled' : ''} ${it.hover ? `data-hover="${i}"` : ''}>${it.icon ? icon(it.icon) : '<span style="width:14px"></span>'}<span>${esc(it.label)}</span>${it.sub ? `<span class="subdued" style="margin-left:8px;font-size:11px">${esc(it.sub)}</span>` : ''}<span class="sc">${kbd(it.keys)}</span></button>`;
       }).join('')}${M.foot ? `<div class="foot">${M.foot}</div>` : ''}</div>`;
     }
@@ -1012,7 +1020,7 @@
   // Expose for sketch.js and interactions.
   window.APP = { S, CMD, KEYNAME, kbd, esc, fmt, fmtF, doc, render, renderStatus, renderTimeline, renderRight, renderCanvasUI, renderFloating, toast, edit, undo, redo, save, setSel, toggleSel, syncHighlight,
     startRebuild, stopRebuild, resumeRebuild, publish, openDialog, okDialog, cancelDialog, dialogInput, makeDoc, evaluate, snap, restore, dirty, featName, paletteItems, CHILDREN, FEATURE_KIND, MAC, parseValue, renderBrowser,
-    propHtml: prop, sectionHtml: section, errCard };
+    propHtml: prop, sectionHtml: section, errCard, endsNotJoined };
   APP.syncSketchLines = () => syncSketchLines();
   function syncSketchLines() {
     const d = doc(); if (!d) { VP.setSketchLines([]); return; }

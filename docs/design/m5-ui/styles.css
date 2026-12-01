@@ -226,8 +226,8 @@ body.sashing, body.sashing * { cursor: col-resize !important; user-select: none;
 .row .eye:hover { background: var(--g350); color: var(--g1000); }
 .row .eye.off { color: var(--g400); }
 .row .r-icon { color: var(--g500); display: grid; place-items: center; }
-.row .r-name { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-.row .r-meta { color: var(--g550); font-size: var(--fs-small); }
+.row .r-name { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 48px; }
+.row .r-meta { color: var(--g550); font-size: var(--fs-small); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.selected .r-meta { color: var(--blue-text); }
 .row .r-err { color: var(--red); }
 .row .r-warn { color: var(--orange); }
@@ -530,7 +530,7 @@ button.st-item:hover { background: var(--g300); color: var(--g1000); }
 .field.off input { color: var(--g500); }
 #proto .proto-list { max-height: calc(100vh - 40px); overflow-y: auto; }
 /* Sketch mode: a measure's values, each a click to copy (Fusion's Measure) */
-.measure-v { cursor: copy; border-radius: 3px; padding: 0 3px; margin-left: -3px; }
+.measure-v { cursor: copy; border-radius: 3px; padding: 0 3px; margin: 0 -3px; }
 .measure-v:hover { background: var(--g250); color: var(--g1000); }
 .err-card .ec-head { flex-wrap: wrap; }
 .err-card .ec-head .t { flex: 1 1 120px; }
