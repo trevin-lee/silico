@@ -9,8 +9,11 @@
 //!   as stored, moved once to the target, and ended, in one request held to a solve's
 //!   limits and time, not a drag's (an extend isn't a drag), so its constraints win (a line with a
 //!   length slides rather than grows, 1.1.3), and every curve sharing the end follows. The
-//!   frame's values seed the rest of the edited sketch, and the moving end is written at
-//!   the target, exactly; the edit's solve then settles them, as a drag's end does.
+//!   frame's values seed the rest of the edited sketch, and the moving end, within a
+//!   nanometre of the target ([`HELD_SHORT`]), is written there, exactly; the edit's solve
+//!   then settles them, as a drag's end does. An end the drag leaves farther from the
+//!   target, its constraints holding it there, is refused, where FreeCAD keeps the drag's
+//!   frame, short of what was asked (Fable, 2026-12-01).
 //! - **An arc's end** moves by an `Angle`, written: its point turned about the centre
 //!   (the start back, the end on, so a positive angle lengthens the arc either way, as
 //!   FreeCAD's `setRange(start − increment, end)` and `(start, end + increment)` do). The
@@ -20,8 +23,9 @@
 //! Refused, as the port note recommends: a member that isn't a line or an arc, the wrong
 //! kind of increment for it, an increment of nothing, and a result whose line or arc is
 //! 1e-7 mm or less, flipped, or a whole turn or more. A line's end the drag can't move (its
-//! constraints hold it, or the drag's frame isn't a success) is refused too, where FreeCAD
-//! returns its solver's failure, or its success with nothing moved; so is an arc's end a
+//! constraints hold it, or the drag's frame isn't a success), or can't bring within a
+//! nanometre of the target, is refused too, where FreeCAD returns its solver's failure, or
+//! its success with nothing moved or the end short; so is an arc's end a
 //! turn too small to move. Any result the gate would refuse (a neighbour the move
 //! collapses, a radius rounding leaves at the floor) is refused as the edit's, naming what
 //! the gate names. Every member the edit changes in place is `modified`: the points it
@@ -596,10 +600,25 @@ fn extend_line(
         .with_parameter("by")
         .with_suggestion("remove or change the constraints that hold the line's end"));
     }
-    // The drag's frame seeds the rest of the sketch; the end is written where the request
-    // named, exactly (PlaneGCS's SQP stops on its step, never checking the pin's residual,
-    // so the drag leaves it short). The command's solve then settles it, moving it back only
-    // where constraints pull it.
+    // An end the drag left farther than a nanometre from the target: its constraints hold it
+    // there, so writing the target would leave a sketch that breaks them, whose next solve
+    // has no one answer (Fable, 2026-12-01). Refused, as an end held where it is is, with
+    // how far from the target.
+    if let Some(short) = held_short(target, point(&edited, moving)?) {
+        return Err(Error::new(
+            ErrorCode::InvalidResult,
+            format!(
+                "extending line {curve} {said} can't take its end {moving} there: its constraints hold it {short} mm from the target"
+            ),
+        )
+        .with_elements([curve.to_string(), moving.to_string()])
+        .with_parameter("by")
+        .with_suggestion("extend it by less, or remove or change the constraints that hold the line's end"));
+    }
+    // The drag's frame seeds the rest of the sketch; the end, within a nanometre of the
+    // target, is written there, exactly (PlaneGCS's SQP stops on its step, never checking
+    // the pin's residual, so the drag leaves it about 1.6e-7 mm short). The command's solve
+    // then settles it, moving it back only where constraints pull it.
     place(&mut edited, moving, target).map_err(|()| {
         past_reach(
             curve,
@@ -747,6 +766,19 @@ fn extend_arc(
         added: Vec::new(),
         removed: Vec::new(),
     })
+}
+
+/// How far the drag's frame may leave a line's end from its target and the end still be
+/// written there: one nanometre, the document's length unit (`Length`, whole nanometres).
+/// PlaneGCS's drag stops about 1.6e-7 mm short of a target its constraints allow; short of
+/// one they don't, by as much as they hold the end back.
+pub const HELD_SHORT: f64 = 1e-6;
+
+/// How far from `target` the drag's frame left the end, at `end`, if farther than
+/// [`HELD_SHORT`]: none where the end may be written at the target.
+fn held_short(target: [f64; 2], end: [f64; 2]) -> Option<f64> {
+    let short = libm::hypot(end[0] - target[0], end[1] - target[1]);
+    (short > HELD_SHORT || short.is_nan()).then_some(short)
 }
 
 /// Point `id`'s place, in millimetres.

@@ -1,8 +1,9 @@
 //! `silico_core::extend` on the fake sketch solver (docs/ports/sketch-edit.md, §7, decision
 //! 11): a line's end through one drag from the sketch as stored, an arc's end turned about its
-//! centre, and the refusals. Expected values by hand: the fake answers a drag's move with the
-//! dragged point at the cursor nudged by a thousandth of where it began; an arc's turned end
-//! is its rotation about the centre.
+//! centre, and the refusals. Expected values by hand: the fake answers an extend's one move
+//! with the dragged point at the cursor nudged 1e-7 mm in x, as PlaneGCS's drag stops short
+//! of a free end's target (`FakeSketches::moved_once`); an arc's turned end is its rotation
+//! about the centre.
 
 use std::time::Duration;
 
@@ -138,8 +139,8 @@ fn an_arc() -> Document {
 #[test]
 fn a_lines_end_is_dragged_once_from_the_stored_sketch_to_the_new_length() {
     // FreeCAD's target: from p0 along the line, 10 + 5 = 15 mm: (15, 0). The fake's frame
-    // puts p1 there nudged by its begin (10, 0) / 1000, (15.01, 0), and seeds the rest
-    // (p0 where it was); the end is written at the target, exactly.
+    // puts p1 there nudged 1e-7 mm in x, (15.0000001, 0), within a nanometre, and seeds the
+    // rest (p0 where it was); the end is written at the target, exactly.
     let before = a_line("");
     let mut fake = FakeSketches::new();
     let edited = extend(
@@ -166,8 +167,71 @@ fn a_lines_end_is_dragged_once_from_the_stored_sketch_to_the_new_length() {
 }
 
 #[test]
+fn a_frame_that_leaves_the_end_farther_than_a_nanometre_from_the_target_is_refused() {
+    // a0 from (0, 0) to (10, 0), its end on by 5: the target (15, 0). A frame whose end is
+    // 1e-6 mm off it (hypot(0, 1e-6) is 1e-6 exactly) is within the nanometre: the end is
+    // written at the target, exactly. The next float past it, and 1e-3 mm off, are held
+    // short (Fable, 2026-12-01): refused as a result, naming the line and its end, with how
+    // far, the frame's (0, 1e-3) from (15, 0).
+    let before = a_line("");
+    let extended = |off: f64| {
+        let mut fake = FakeSketches::new();
+        fake.answer_moves(move |begin, _| Ok(frame_at(begin, [15.0, off])));
+        extend(
+            sketch_of(&before),
+            &id("a0000000"),
+            End::End,
+            mm(5.0),
+            &mut fake,
+        )
+    };
+    let made = extended(1e-6).unwrap();
+    assert_eq!(at(&gated(&before, &made), "p0000001"), [15.0, 0.0]);
+    assert_eq!(made.modified, [id("p0000001")]);
+    for (off, said_off) in [
+        (
+            f64::from_bits(1e-6_f64.to_bits() + 1),
+            "0.0000010000000000000002",
+        ),
+        (1e-3, "0.001"),
+    ] {
+        let e = extended(off).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
+        assert_eq!(
+            said(&e),
+            (
+                format!(
+                    "extending line a0000000 by 5 mm can't take its end p0000001 there: its constraints hold it {said_off} mm from the target"
+                )
+                .as_str(),
+                Some("by"),
+                vec!["a0000000", "p0000001"]
+            ),
+            "{off:e}"
+        );
+        assert!(
+            e.suggestion().is_some_and(|s| s.contains("constraints")),
+            "{e}"
+        );
+    }
+    // Past the target as well as short of it: 1e-3 mm on, (15.001, 0).
+    let mut fake = FakeSketches::new();
+    fake.answer_moves(|begin, _| Ok(frame_at(begin, [15.001, 0.0])));
+    let e = extend(
+        sketch_of(&before),
+        &id("a0000000"),
+        End::End,
+        mm(5.0),
+        &mut fake,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
+    assert!(e.message().contains("mm from the target"), "{e}");
+}
+
+#[test]
 fn a_lines_start_and_a_tilted_lines_end_go_along_the_line() {
-    // The start of a0, back 5: (−5, 0), the frame's nudge by (0, 0) / 1000 none.
+    // The start of a0, back 5: (−5, 0), the frame's nudged 1e-7 mm in x, written there.
     let before = a_line("");
     let mut fake = FakeSketches::new();
     let edited = extend(
@@ -181,7 +245,7 @@ fn a_lines_start_and_a_tilted_lines_end_go_along_the_line() {
     assert_eq!(at(&gated(&before, &edited), "p0000000"), [-5.0, 0.0]);
     assert_eq!(edited.modified, [id("p0000000")]);
     // A 3-4-5 line from (0, 0) to (3, 4), its end on by 5: (6, 8), where the frame put it
-    // nudged by (3, 4) / 1000, written at the target.
+    // nudged 1e-7 mm in x, written at the target.
     let before = doc(
         &[point("p0000000", 0.0, 0.0), point("p0000001", 3.0, 4.0)],
         &[line("a0000000", "p0000000", "p0000001")],
@@ -268,18 +332,24 @@ fn a_drag_that_flips_or_collapses_the_line_is_refused_after_it() {
         assert!(e.message().contains("flipped"), "{e}");
         assert_eq!(fake.drag_calls().last(), Some(&DragCall::End));
     }
-    // 2e-7 mm from it: past the floor, so made, its end written at the target, (15, 0).
+    // 2e-7 mm from it: past the floor, so not flipped, but held 15 − 2e-7 mm short of the
+    // target, (15, 0), which is refused next (Fable, 2026-12-01).
     let mut fake = FakeSketches::new();
     fake.answer_moves(|begin, _| Ok(frame_at(begin, [2e-7, 0.0])));
-    let edited = extend(
+    let e = extend(
         sketch_of(&before),
         &id("a0000000"),
         End::End,
         mm(5.0),
         &mut fake,
     )
-    .unwrap();
-    assert_eq!(at(&edited.sketch, "p0000001"), [15.0, 0.0]);
+    .unwrap_err();
+    assert!(!e.message().contains("flipped"), "{e}");
+    assert!(
+        e.message()
+            .ends_with(&format!("hold it {} mm from the target", 15.0 - 2e-7)),
+        "{e}"
+    );
 }
 
 #[test]

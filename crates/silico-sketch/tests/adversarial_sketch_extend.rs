@@ -610,11 +610,13 @@ fn a_construction_line_extends_to_a_circle_its_end_on_the_circle_and_the_sketch_
 }
 
 #[test]
-fn an_end_held_on_an_axis_extended_past_it_saves_a_sketch_that_solves_to_its_file() {
+fn an_end_held_on_an_axis_extended_past_it_is_refused_as_held_short_its_file_as_it_was() {
     // n000000a from (-10, -10) to (0, 0), its end held on the y axis. Lengthened by 2 along
     // it, the end's target, (√2, √2), is off the axis: the drag slides the end up the axis
-    // as far as it can, so the extend is made. The saved sketch must solve to its own
-    // file (no drift), with the end on the axis (x = 0), as its constraint holds it.
+    // to the nearest place it may be, (0, √2), √2 mm from the target (by hand). Writing the
+    // target there would leave a sketch that breaks its `on` (Fable, 2026-12-01), so the
+    // extend is refused, naming the line and its end, with how far; the session's sketch is
+    // as it was, and its file solves to itself (no drift), the end on the axis.
     for inside in [false, true] {
         let text = document(&[&sketch(
             &[p("p0000001", -10.0, -10.0), p("p0000002", 0.0, 0.0)],
@@ -632,8 +634,29 @@ fn an_end_held_on_an_axis_extended_past_it_saves_a_sketch_that_solves_to_its_fil
             "sketch_extend",
             &extend(1, "n000000a", "end", json!({"type": "length", "length": 2})),
         );
-        // Made, not refused: the drag slides the end up the axis, so it moves.
-        assert_eq!(envelope["ok"], true, "inside {inside}: {envelope}");
+        assert_eq!(envelope["ok"], false, "inside {inside}: {envelope}");
+        let error = &envelope["errors"][0];
+        assert_eq!(
+            error["code"], "invalid_result",
+            "inside {inside}: {envelope}"
+        );
+        assert_eq!(
+            error["elements"],
+            json!(["n000000a", "p0000002"]),
+            "inside {inside}: {envelope}"
+        );
+        let message = error["message"].as_str().unwrap();
+        let short: f64 = message
+            .strip_prefix(
+                "extending line n000000a by 2 mm can't take its end p0000002 there: its constraints hold it ",
+            )
+            .and_then(|rest| rest.strip_suffix(" mm from the target"))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("inside {inside}: {message}"));
+        assert!(
+            (short - std::f64::consts::SQRT_2).abs() <= 1e-6,
+            "inside {inside}: {short}"
+        );
         if inside {
             f.ran(
                 "commit",
@@ -644,11 +667,7 @@ fn an_end_held_on_an_axis_extended_past_it_saves_a_sketch_that_solves_to_its_fil
         f.close();
         f.open();
         assert_eq!(f.problems(), json!([]), "inside {inside}: reopened");
-        let end = f.saved_point("p0000002");
-        assert!(
-            end[0].abs() <= 1e-9,
-            "inside {inside}: the end left the axis: {end:?}"
-        );
+        assert_eq!(f.saved_point("p0000002"), [0.0, 0.0], "inside {inside}");
     }
 }
 

@@ -805,6 +805,7 @@ fn rolled_back_by_hand(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        dragged_end: None,
     }
 }
 
@@ -1143,6 +1144,7 @@ fn as_modelled(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        dragged_end: None,
     }
 }
 
@@ -1384,6 +1386,74 @@ fn a_held_lines_refusal_is_the_rule_by_its_code_and_the_line_and_end_it_names() 
             "{curve} {code} {elements:?}"
         );
     }
+}
+
+#[test]
+fn an_end_held_short_is_its_rule_by_its_words_and_excused_only_where_freecads_drag_is_short_too() {
+    // The line n0000003 from p0000001 (0, 0) to p0000002 (1, 0), its end extended by 1: the
+    // target (2, 0), by hand.
+    let sketch = sketch_of(
+        &[("p0000001", 0.0, 0.0), ("p0000002", 1.0, 0.0)],
+        &[("n0000003", "p0000001", "p0000002")],
+        &[],
+        &[],
+        &[],
+    );
+    let refused = |message: &str, elements: &[&str]| {
+        prepared_with(
+            sketch.clone(),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(1.0)),
+            SilicoSide::Refused(Refusal {
+                code: "invalid_result".to_owned(),
+                message: message.to_owned(),
+                elements: elements.iter().map(|e| (*e).to_owned()).collect(),
+                parameter: Some("by".to_owned()),
+                text: message.to_owned(),
+            }),
+        )
+    };
+    let words = "extending line n0000003 by 1 mm can't take its end p0000002 there: its constraints hold it 0.25 mm from the target";
+    let p = refused(words, &["n0000003", "p0000002"]);
+    assert_eq!(rule(&p), Some(Rule::ExtendHeldShort));
+    // A third element, or the end alone: not the rule; the held line's words stay its own.
+    assert_eq!(
+        rule(&refused(words, &["n0000003", "p0000002", "p0000001"])),
+        None
+    );
+    assert_eq!(
+        rule(&refused(
+            "extending line n0000003 by 1 mm changes nothing: its constraints hold its end p0000002 where it is",
+            &["n0000003", "p0000002"]
+        )),
+        Some(Rule::ExtendHeld)
+    );
+    let freecad = |end: Option<[f64; 2]>| {
+        let mut fc = as_modelled(&p);
+        fc.dragged_end = end;
+        excused(&p, &Rule::ExtendHeldShort, &fc)
+    };
+    // FreeCAD's drag 0.25 mm short, and 0.5 past: excused, citing the rule's anchor.
+    for end in [[1.75, 0.0], [2.0, 0.5]] {
+        let why = freecad(Some(end)).unwrap_or_default();
+        assert!(
+            why.contains(&format!("{NOTE}#se-an-end-held-short-of-its-target")),
+            "{end:?}: {why}"
+        );
+    }
+    // FreeCAD's drag at the target, within its slop (1.6e-7 mm), exactly a nanometre off, or
+    // not reported: Silico's refusal isn't FreeCAD's, so it isn't excused.
+    for end in [
+        Some([2.0, 0.0]),
+        Some([2.0, 1.6e-7]),
+        Some([2.0, 1e-6]),
+        None,
+    ] {
+        assert_eq!(freecad(end), None, "{end:?}");
+    }
+    // The next float past the nanometre: excused.
+    assert!(freecad(Some([2.0, f64::from_bits(1e-6_f64.to_bits() + 1)])).is_some());
+    // Its pinned outcome: FreeCAD makes the edit, so a refusal of FreeCAD's is a difference.
+    assert_eq!(Rule::ExtendHeldShort.pinned(), Some(Pinned::Edits));
 }
 
 #[test]

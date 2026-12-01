@@ -1023,6 +1023,10 @@ pub struct FreecadEdited {
     /// one's place, as Silico places them, then merged: FreeCAD's solve from Silico's start.
     #[serde(default)]
     pub placed: Option<PlacedSolve>,
+    /// For an extend, where FreeCAD's own edit left the curve's moving end, before the harness
+    /// writes it at the target: a line's drag frame (#se-an-end-held-short-of-its-target).
+    #[serde(default)]
+    pub dragged_end: Option<[f64; 2]>,
 }
 
 /// FreeCAD's merge of the sketch placed as Silico places it, solved: its solve, and the
@@ -1208,8 +1212,8 @@ pub const KNOWN: &[Known] = &[
     // `sketch-extend-sweep --seed 45 --count 500`'s case 455.
     Known {
         case: "extend_45_455",
-        shows: Shows::Varies(Rule::ExtendGated),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: an extend whose result collapses a circle to a radius of 4.9e-11 mm, which the gate refuses and Silico refuses as the edit's (#se-each-result-is-checked-by-the). FreeCAD's drag fails and its extend raises \"Not able to extend geometry\" in 7 of 10 runs, and makes the edit in 3, each at a different place",
+        shows: Shows::Varies(Rule::ExtendHeldShort),
+        why: "FreeCAD 1.1.3 isn't the same run to run here: an extend whose drag leaves the line's end 15.304 mm from its target, its constraints holding it there, which Silico refuses (#se-an-end-held-short-of-its-target; written at the target, the result would collapse a circle to a radius of 4.9e-11 mm, which the gate refuses). FreeCAD's drag fails and its extend raises \"Not able to extend geometry\" in 7 of 10 runs, and makes the edit in 3, each at a different place",
     },
     // `sketch-edit-sweep --seed 32 --count 500`'s case 154.
     Known {
@@ -1809,18 +1813,11 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                     ));
                     v.modulo.push("se-a-line-s-end-goes-through".to_owned());
                 }
-                let settles = SETTLES_OTHERWISE.contains(&p.name.as_str());
-                if settles {
-                    v.excused.push(format!(
-                        "harness limit: FreeCAD 1.1.3's solve after its extend, from the end written at the target as Silico's is ({NOTE}#se-extend-built), settles the sketch's free places otherwise run to run here, so after the solve only the points neither solve moved are compared by place; the constraints, the degrees of freedom, the diagnostics, and the outcome in full"
-                    ));
-                }
                 let unsettled = Unsettled {
                     merged: merged.as_ref(),
                     band: band.as_ref(),
                     shared: shared.as_ref(),
                     dragged,
-                    settles,
                 };
                 let compared = compare_edited(
                     p,
@@ -1983,6 +1980,9 @@ pub enum Rule {
     ExtendTurnTooSmall,
     /// A line's end its constraints hold where it is (#se-each-result-is-checked-by-the).
     ExtendHeld,
+    /// A line's end the drag leaves farther than a nanometre from its target, its constraints
+    /// holding it there (#se-an-end-held-short-of-its-target).
+    ExtendHeldShort,
     /// A drag frame that isn't a success (#se-a-frame-that-isn-t-a).
     ExtendFrame,
     /// A result 1e-7 mm or less, or flipped: the request's own target
@@ -2056,6 +2056,7 @@ impl Rule {
                 vec!["se-each-result-is-checked-by-the"]
             }
             Rule::ExtendFrame => vec!["se-a-frame-that-isn-t-a"],
+            Rule::ExtendHeldShort => vec!["se-an-end-held-short-of-its-target"],
             Rule::ExtendShortOrFlipped => vec![
                 "se-refuse-a-result-of-size-1e",
                 "se-an-increment-whose-target-is-1e",
@@ -2093,6 +2094,7 @@ impl Rule {
             | Rule::ExtendZero
             | Rule::ExtendTurnTooSmall
             | Rule::ExtendHeld
+            | Rule::ExtendHeldShort
             | Rule::ExtendGated
             | Rule::ExtendWholeTurn
             | Rule::ExtendSolveFails => Some(Pinned::Edits),
@@ -2522,6 +2524,11 @@ fn extend_rule(
         if r.message.contains("the drag") {
             return Some(Rule::ExtendFrame);
         }
+        // An end the drag left short of the target, farther than a nanometre: its words say
+        // how far ("mm from the target").
+        if r.message.contains("mm from the target") {
+            return (r.elements.len() == 2).then_some(Rule::ExtendHeldShort);
+        }
         // A line its constraints hold where it is: the result, naming the line and its
         // moving end and nothing else, whatever its words.
         return (r.elements.len() == 2).then_some(Rule::ExtendHeld);
@@ -2724,6 +2731,19 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
             fc_untouched(p, fc).then(|| {
                 format!(
                     "an extend whose drag would take the line to nothing: Silico refuses it ({NOTE}#se-refuse-a-result-of-size-1e, #se-a-drag-that-leaves-the-line), FreeCAD 1.1.3's drag fails, leaves the sketch as it was, and returns success (#se-extend-unchecked)"
+                )
+            })
+        }
+        // FreeCAD's own drag, before the harness writes its end, left that end short of the
+        // target as well, farther than the nanometre Silico writes across: 1.1.3 keeps it
+        // there and solves, a partial success (SketchObject.cpp:3002-3046).
+        Rule::ExtendHeldShort => {
+            let (_, target) = written_end(&p.edit, &Shape::of(&p.sketch))?;
+            let [x, y] = fc.dragged_end?;
+            let short = libm::hypot(x - target[0], y - target[1]);
+            (short > silico_core::extend::HELD_SHORT).then(|| {
+                format!(
+                    "an extend whose drag leaves the line's end {short} mm from its target, its constraints holding it there: Silico refuses it ({NOTE}#se-an-end-held-short-of-its-target), FreeCAD 1.1.3 keeps the drag's end short of the target and solves"
                 )
             })
         }
@@ -3716,16 +3736,6 @@ const SOLVE_VARIES: &[&str] = &[
     "extend_140_36",
 ];
 
-/// The sweep's line extends whose solve, from the end written at the target in both
-/// (#se-extend-built), FreeCAD 1.1.3 settles otherwise run to run, the sketch's free places landing
-/// in one run where Silico's do and in another elsewhere, as its unknowns' order follows its
-/// allocator (docs/ports/sketcher.md:51), measured alone and in whole sweeps:
-/// `extend_44_183` apart in 3 of 3 runs alone and 2 of 3 sweeps, `extend_44_305` in 3 of 3
-/// alone and 1 of 3 sweeps, `extend_84_412` in none of 3 alone and 3 of 4 sweeps. A harness
-/// limit: after the solve only the points neither solve moved are compared by place, and
-/// the constraints, the degrees of freedom, the diagnostics, and the outcome in full.
-const SETTLES_OTHERWISE: &[&str] = &["extend_44_183", "extend_44_305", "extend_84_412"];
-
 /// What an edit leaves unsettled, whose places or curves the comparison takes only where
 /// both sides settle them alike: points merged from apart (#se-the-first-point-the-request-names),
 /// a trim's curves within decision 6's band (#se-where-trim-finds-intersections), an extended arc's
@@ -3737,9 +3747,6 @@ struct Unsettled<'a> {
     band: Option<&'a Band>,
     shared: Option<&'a SharedArcEnd>,
     dragged: bool,
-    /// A line's extend whose solve, from the end written at the target, FreeCAD settles
-    /// otherwise run to run ([`SETTLES_OTHERWISE`]).
-    settles: bool,
 }
 
 impl Unsettled<'_> {
@@ -3747,7 +3754,7 @@ impl Unsettled<'_> {
     /// solve moved are compared. A band's curves aren't compared at all, and every other
     /// place is, so it isn't one.
     fn any(&self) -> bool {
-        self.merged.is_some() || self.shared.is_some() || self.dragged || self.settles
+        self.merged.is_some() || self.shared.is_some() || self.dragged
     }
 }
 
@@ -4431,7 +4438,6 @@ fn compare_edited(
         band,
         shared,
         dragged,
-        settles,
     } = *unsettled;
     let mut how = Vec::new();
     let before = Shape::of(&p.sketch);
@@ -5032,8 +5038,8 @@ fn compare_edited(
         sketch::compare_outcomes_apart(model, &ours, &theirs, !unsettled.any(), details);
     how.extend(outcome);
     // The points the drag moved, and the radii of the curves they're on, after the solve,
-    // within its band; none where FreeCAD's solve settles them otherwise run to run.
-    if let (Ok(solution), 0, false) = (&s.ours.outcome, theirs.code, settles) {
+    // within its band.
+    if let (Ok(solution), 0) = (&s.ours.outcome, theirs.code) {
         for point in &drag_moved {
             let Some(id) = ElementId::new(point) else {
                 continue;

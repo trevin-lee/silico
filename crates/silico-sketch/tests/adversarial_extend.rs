@@ -348,3 +348,110 @@ fn extend_a_line_whose_constraints_conflict_is_refused_naming_them() {
     assert_eq!(e.elements(), ["k0000000", "k0000001"]);
     still_works(&mut worker);
 }
+
+/// The distance its message says the drag left `curve`'s end `end` from the target, by `by`.
+#[track_caller]
+fn held_short_by(e: &silico_core::Error, curve: &str, by: &str, end: &str) -> f64 {
+    assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
+    assert_eq!(e.parameter(), Some("by"), "{e}");
+    assert_eq!(e.elements(), [curve, end], "{e}");
+    e.message()
+        .strip_prefix(&format!(
+            "extending line {curve} {by} can't take its end {end} there: its constraints hold it "
+        ))
+        .and_then(|rest| rest.strip_suffix(" mm from the target"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{e}"))
+}
+
+#[test]
+fn a_free_line_at_the_edge_of_the_reach_extends_its_end_exactly_not_held_short() {
+    // break-it for the nanometre (Fable, 2026-12-01): PlaneGCS's slop where coordinates are
+    // ten thousand times the sweep's, and increments of one nanometre and of 500 m. A
+    // free line has nothing to hold its end, so every one is made, its end at the target
+    // exactly, by hand: never refused as held short.
+    for (from, to, by, want) in [
+        // Horizontal, 999 m out, on by 5: (999,995, 0).
+        ([999_000.0, 0.0], [999_990.0, 0.0], 5.0, [999_995.0, 0.0]),
+        // Vertical, on by a nanometre.
+        ([3.0, 1.0], [3.0, 11.0], 1e-6, [3.0, 11.000001]),
+        // A 3-4-5 line from (−600, −800), on by 500 m along it: (3 × 1e5, 4 × 1e5).
+        (
+            [-600.0, -800.0],
+            [0.0, 0.0],
+            500_000.0,
+            [300_000.0, 400_000.0],
+        ),
+    ] {
+        let before = doc(
+            &[
+                point("p0000000", from[0], from[1]),
+                point("p0000001", to[0], to[1]),
+            ],
+            &[line("a0000000", "p0000000", "p0000001")],
+            "",
+            "",
+        );
+        let mut worker = worker();
+        let edited = extend(
+            sketch_of(&before),
+            &id("a0000000"),
+            End::End,
+            mm(by),
+            &mut worker,
+        )
+        .unwrap_or_else(|e| panic!("{from:?}–{to:?} by {by}: {e}"));
+        let end = at(&edited.sketch, "p0000001");
+        assert!(
+            (end[0] - want[0]).abs() <= 1e-9 * want[0].abs().max(1.0)
+                && (end[1] - want[1]).abs() <= 1e-9 * want[1].abs().max(1.0),
+            "{from:?}–{to:?} by {by}: {end:?} against {want:?}"
+        );
+        assert!(gate(&before, &edited.sketch).is_empty());
+    }
+}
+
+#[test]
+fn an_end_held_on_the_x_axis_a_hair_off_its_line_is_written_within_the_nanometre_and_refused_past_it()
+ {
+    // a0 from (0, −1e-4) to (10, 0), its end held on the x axis, extended by `by`: the target
+    // is off the axis by by × 1e-4 / |a0| (similar triangles), and the nearest place the `on`
+    // allows is the target's foot on the axis, that far (by hand). By 0.003 that's 3e-8 mm,
+    // within the nanometre with PlaneGCS's slop: made. By 0.03, 3e-7 mm: made. By 0.3,
+    // 3e-6 mm: refused as held short, its message within the solver's slop of 3e-6.
+    let length = libm::hypot(10.0, 1e-4);
+    for (by, made) in [(0.003, true), (0.03, true), (0.3, false)] {
+        let before = doc(
+            &[point("p0000000", 0.0, -1e-4), point("p0000001", 10.0, 0.0)],
+            &[line("a0000000", "p0000000", "p0000001")],
+            "",
+            r#"{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "x_axis"}"#,
+        );
+        assert!(gate(&before, sketch_of(&before)).is_empty());
+        let mut worker = worker();
+        let got = extend(
+            sketch_of(&before),
+            &id("a0000000"),
+            End::End,
+            mm(by),
+            &mut worker,
+        );
+        let off = by * 1e-4 / length;
+        match (got, made) {
+            (Ok(edited), true) => {
+                // Written at the target, off the axis by `off`: the command's solve settles it.
+                let end = at(&edited.sketch, "p0000001");
+                assert!((end[1] - off).abs() <= 1e-15, "by {by}: {end:?}");
+            }
+            (Err(e), false) => {
+                let short = held_short_by(&e, "a0000000", &format!("by {by} mm"), "p0000001");
+                assert!(
+                    (short - off).abs() <= 2e-7,
+                    "by {by}: {short} against {off}"
+                );
+            }
+            (got, _) => panic!("by {by}: {got:?}"),
+        }
+        still_works(&mut worker);
+    }
+}

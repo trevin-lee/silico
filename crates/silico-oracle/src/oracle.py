@@ -1049,8 +1049,13 @@ def edit_extend(s, e, applied):
     # FreeCAD's own extend (SketchObject::extend): a line's end through moveGeometry's drag,
     # an arc's range written by setRange, each then solved (sketch-edit.md section 7).
     edit_call(s.extend, e["geometry"], e["increment"], e["position"])
+    # Where FreeCAD's own extend left the moving end, before anything here writes it: the
+    # drag's frame, which Silico refuses where it's held short of the target
+    # (sketch-edit.md#se-an-end-held-short-of-its-target).
+    at = s.getPoint(e["geometry"], e["position"])
+    dragged = [at.x, at.y]
     if e["target"] is None:
-        return
+        return dragged
     # A line's moving end, written at the request's target after the drag, as decision (3)
     # writes Silico's (sketch-edit.md#se-extend-built), at each of FreeCAD's places that are
     # Silico's point, so both solves start alike; the rest of FreeCAD's drag frame as it left it. An
@@ -1091,6 +1096,7 @@ def edit_extend(s, e, applied):
         if s.getConstruction(i) != was:
             s.setConstruction(i, was)
     applied.append("se-extend-built")
+    return dragged
 
 
 SKETCH_EDITS = {
@@ -1171,7 +1177,8 @@ def sketch_edit(doc, job):
     before = solve_state(s)
     ids_before = [s.getGeometryId(i) for i in range(len(s.Geometry))]
     applied = []
-    SKETCH_EDITS[job["edit"]["kind"]](s, job["edit"], applied)
+    # An extend gives where its own edit left the moving end; the other edits give nothing.
+    dragged = SKETCH_EDITS[job["edit"]["kind"]](s, job["edit"], applied)
     edited = geometry_now(s)
     after = solve_state(s)
     return {
@@ -1186,6 +1193,7 @@ def sketch_edit(doc, job):
         "after": after,
         "applied": sorted(set(applied)),
         "placed": placed_solve(doc, job) if job["edit"].get("placed") else None,
+        "dragged_end": dragged,
     }
 
 

@@ -192,6 +192,56 @@ fn a_lines_end_an_arc_starts_at_pins_only_that_end_as_freecads_line_extend_does(
 }
 
 #[test]
+fn a_lines_end_its_constraints_hold_short_of_the_target_is_refused_saying_how_far() {
+    // A line from (0, 0) to (10, 0), its end p1 held 5 mm from q, which distances fix at
+    // (10, −5), extended by 5: the target (15, 0), 5√2 mm from q. The nearest place the
+    // constraint allows is on q's circle toward the target, (10 + 5/√2, −5 + 5/√2), so the
+    // drag stops 5√2 − 5 = 5(√2 − 1) = 2.0710678… mm short (by hand), and writing (15, 0)
+    // would break the distance: refused (Fable, 2026-12-01), naming the line and its end,
+    // where FreeCAD keeps the drag's end short and solves.
+    let text = document(&fields(
+        &[
+            point("p0000000", 0.0, 0.0),
+            point("p0000001", 10.0, 0.0),
+            point("q0000000", 10.0, -5.0),
+        ]
+        .join(", "),
+        &line("a0000000", "p0000000", "p0000001"),
+        "",
+        "",
+        r#"{"id": "k0000000", "type": "distance", "a": "p0000001", "b": "q0000000", "value": 5, "driving": true}, {"id": "k0000001", "type": "distance_x", "a": "origin", "b": "q0000000", "value": 10, "driving": true}, {"id": "k0000002", "type": "distance_y", "a": "origin", "b": "q0000000", "value": -5, "driving": true}"#,
+    ));
+    let before = read(text.as_bytes()).unwrap();
+    validate(&before).unwrap();
+    let Operation::Sketch(sketch) = &before.features[0].operation else {
+        panic!("not a sketch")
+    };
+    let mut worker = SketchWorker::start_worker(Path::new(WORKER)).unwrap();
+    let e = extend(
+        sketch,
+        &ElementId::new("a0000000").unwrap(),
+        End::End,
+        By::Length(Length::rounded(5.0).unwrap()),
+        &mut worker,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), silico_core::ErrorCode::InvalidResult, "{e}");
+    let named: Vec<&str> = e.elements().iter().map(String::as_str).collect();
+    assert_eq!(named, ["a0000000", "p0000001"], "{e}");
+    assert_eq!(e.parameter(), Some("by"), "{e}");
+    let short: f64 = e
+        .message()
+        .strip_prefix(
+            "extending line a0000000 by 5 mm can't take its end p0000001 there: its constraints hold it ",
+        )
+        .and_then(|rest| rest.strip_suffix(" mm from the target"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{e}"));
+    let by_hand = 5.0 * (std::f64::consts::SQRT_2 - 1.0);
+    assert!((short - by_hand).abs() <= 1e-6, "{short} against {by_hand}");
+}
+
+#[test]
 fn a_line_extended_to_the_next_curve_ends_on_it() {
     // A free line from (1, 2) to (4, 3) and a circle about (10, 7) of radius 4. Its line's
     // foot from the centre is (10.6, 5.2), √3.6 mm off, so it meets the circle √12.4 mm
