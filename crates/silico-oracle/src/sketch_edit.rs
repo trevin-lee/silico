@@ -1024,7 +1024,7 @@ pub struct FreecadEdited {
     #[serde(default)]
     pub placed: Option<PlacedSolve>,
     /// For an extend, where FreeCAD's own edit left the curve's moving end, before the harness
-    /// writes it at the target: a line's drag frame ([`SETTLES_OTHERWISE`]).
+    /// writes it at the target: a line's drag frame ([`SETTLES_OTHERWISE`]'s condition).
     #[serde(default)]
     pub dragged_end: Option<[f64; 2]>,
 }
@@ -1816,7 +1816,7 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                 let settles = settles_otherwise(p, fc);
                 if settles {
                     v.excused.push(format!(
-                        "harness limit: FreeCAD 1.1.3's solve after its extend, from the end written at the target as Silico's is ({NOTE}#se-extend-built), its drag held more than 1e-6 mm short of it by the constraints, settles the sketch's free places otherwise run to run here, and the drag stalls where it does: so before the solve the places the drag moved aren't compared, and after it only the points neither solve moved are, by place; the moving end, the constraints, the degrees of freedom, the diagnostics, and the outcome in full"
+                        "harness limit: FreeCAD 1.1.3's solve after its extend, from the end written at the target as Silico's is ({NOTE}#se-extend-built), its drag stopping more than 1e-6 mm short of it, settles the sketch's free places otherwise than Silico's here, its unknowns in another order: so before the solve the places the drag moved aren't compared, but for the moving end, and after it only the points neither solve moved are, by place; the constraints, the degrees of freedom, the diagnostics, and the outcome in full"
                     ));
                 }
                 let unsettled = Unsettled {
@@ -3720,23 +3720,25 @@ const SOLVE_VARIES: &[&str] = &[
     "extend_140_36",
 ];
 
-/// The sweep's line extends whose solve, from the end written at the target in both
-/// (#se-extend-built), FreeCAD 1.1.3 settles otherwise run to run, the sketch's free places landing
-/// in one run where Silico's do and in another elsewhere, as its unknowns' order follows its
-/// allocator (docs/ports/sketcher.md:51), measured alone and in whole sweeps:
+/// The sweep's line extends whose constraints hold the moving end off the target, so both
+/// drags stop short (FreeCAD's 7.585, 0.657, 1.000, 2.919, 0.387, and 0.242 mm) and both
+/// solves start from an end written far from where the constraints allow (#se-extend-built).
+/// A held drag pins only its moving end, and the solve from far off has far to go, so what
+/// the constraints leave free lands where each solver's path takes it, which follows the
+/// order of its unknowns, FreeCAD's set by its allocator (docs/ports/sketcher.md:51), never
+/// Silico's. In some it varies run to run, measured alone and in whole sweeps:
 /// `extend_44_183` apart in 3 of 3 runs alone and 2 of 3 sweeps, `extend_44_305` in 3 of 3
-/// alone and 1 of 3 sweeps, `extend_84_412` in none of 3 alone and 3 of 4 sweeps; and
-/// `extend_185_300`, `extend_225_186`, and `extend_225_221`, the nightly sweep's, apart
-/// where their sweeps ran them (`extend_225_221`'s FreeCAD places after the solve apart by
-/// up to 2.3e-3 mm in 3 runs). Each is a line whose constraints hold its end off the target,
-/// so both drags stop short (FreeCAD's 7.585, 0.657, 1.000, 2.919, 0.387, and 0.242 mm) and
-/// both solves start from an
-/// end written far from where the constraints allow. A harness limit, taken only where
-/// FreeCAD's own drag left the end farther than [`FAR_SEED`] from the target
-/// ([`settles_otherwise`]): before the solve the places the drag moved aren't compared (a
-/// drag held short stops where its solver stalls, `extend_225_186`'s arc 0.3 mm apart), and
-/// after it only the points neither solve moved are, by place; the moving end written at the
-/// target, the constraints, the degrees of freedom, the diagnostics, and the outcome in full.
+/// alone and 1 of 3 sweeps, `extend_84_412` in none of 3 alone and 3 of 4 sweeps, and
+/// `extend_225_221`'s places after the solve by up to 2.3e-3 mm in 3 runs. In the nightly
+/// sweep's `extend_185_300` and `extend_225_186` it is the same in every run, 4 of 4 alone
+/// (#631's port review), but not Silico's: their moving ends agree within 6e-8 mm, and what
+/// the drag moved besides lands apart, by up to 0.32 mm before the solve (`extend_225_186`'s
+/// arc a0000019) and 1.0 mm after it (`extend_185_300`'s p0000026 and p0000027). A harness
+/// limit, taken only where FreeCAD's own drag left the end farther than [`DRAG_SHORT`] from
+/// the target ([`settles_otherwise`]): before the solve the places and radii the drag moved
+/// aren't compared, but for the moving end, written at the target on both sides; after it
+/// only the points neither solve moved are, by place; the constraints, the degrees of
+/// freedom, the diagnostics, and the outcome in full.
 const SETTLES_OTHERWISE: &[&str] = &[
     "extend_44_183",
     "extend_44_305",
@@ -3747,19 +3749,21 @@ const SETTLES_OTHERWISE: &[&str] = &[
 ];
 
 /// How far FreeCAD's drag must leave a line's end from its target for [`SETTLES_OTHERWISE`]'s
-/// limit: one nanometre, the document's length unit. A drag the constraints let reach the
-/// target stops within about 3e-7 mm of it (the sweeps' most, five seeds).
-const FAR_SEED: f64 = 1e-6;
+/// limit to be taken: it only sorts the listed cases, whose drags were measured 0.242 mm or
+/// more short, from a drag that reaches the target. It is no test of an end held by its
+/// constraints: a drag stalls short of targets they allow, and slips past a nanometre far
+/// from the origin (#se-extend-built).
+const DRAG_SHORT: f64 = 1e-6;
 
 /// Whether `p` is one of [`SETTLES_OTHERWISE`]'s extends and FreeCAD's own drag, its end read
-/// before the harness writes it (`dragged_end`), left that end farther than [`FAR_SEED`] from
-/// the request's target: the written end far from where the constraints allow, which is the
-/// limit's cause. A case on the list whose FreeCAD drag reaches the target isn't excused.
+/// before the harness writes it (`dragged_end`), left that end farther than [`DRAG_SHORT`]
+/// from the request's target, as the list's cases were measured. A case on the list whose
+/// FreeCAD drag reaches the target isn't excused.
 fn settles_otherwise(p: &Prepared, fc: &FreecadEdited) -> bool {
     let far = || {
         let (_, target) = written_end(&p.edit, &Shape::of(&p.sketch))?;
         let [x, y] = fc.dragged_end?;
-        Some(libm::hypot(x - target[0], y - target[1]) > FAR_SEED)
+        Some(libm::hypot(x - target[0], y - target[1]) > DRAG_SHORT)
     };
     SETTLES_OTHERWISE.contains(&p.name.as_str()) && far() == Some(true)
 }
@@ -4804,11 +4808,12 @@ fn compare_edited(
                     continue;
                 };
                 let point = fc_name_place(gi, pos, false);
-                // A drag its constraints hold short ([`SETTLES_OTHERWISE`]) stops where its
-                // solver stalls, which FreeCAD's unknowns' order takes elsewhere than
-                // Silico's: the places it moved aren't compared before the solve (its moving
-                // end is, written at the target on both sides).
-                if exempt(&point) || (settles && drag_moved.contains(&point)) {
+                // A drag its constraints hold short ([`SETTLES_OTHERWISE`]) leaves what it moved
+                // where its solver's path takes it, which FreeCAD's unknowns' order takes
+                // elsewhere than Silico's: those places aren't compared before the solve, but
+                // for the moving end, written at the target on both sides.
+                let moving_end = written_end.as_ref().is_some_and(|(end, _)| *end == point);
+                if exempt(&point) || (settles && drag_moved.contains(&point) && !moving_end) {
                     continue;
                 }
                 // The shared arc end's neighbour, which FreeCAD's setRange leaves where the case

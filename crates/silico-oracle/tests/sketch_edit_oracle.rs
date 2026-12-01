@@ -4894,6 +4894,53 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
         );
         let unread = doctored(&theirs[0], |fc| fc.dragged_end = None);
         assert!(!verdict(p, Some(&unread)).how.is_empty(), "{name}");
+        // The limit is narrow: before the solve, a FreeCAD place on a line Silico's drag left
+        // where the case drew it, 1e-3 mm off, and FreeCAD's moving end 1e-3 mm off the
+        // target, are each still a difference.
+        let drawn = |sketch: &silico_core::document::Sketch, id: &str| {
+            sketch
+                .points
+                .iter()
+                .find(|q| q.id.as_str() == id)
+                .map(|q| [q.x.mm(), q.y.mm()])
+        };
+        let still = p
+            .sketch
+            .lines
+            .iter()
+            .find(|l| {
+                [&l.from, &l.to]
+                    .iter()
+                    .all(|q| drawn(&p.sketch, q.as_str()) == drawn(&s.edited.sketch, q.as_str()))
+            })
+            .unwrap_or_else(|| panic!("{name}: every line moved"));
+        let moving = p
+            .sketch
+            .lines
+            .iter()
+            .find(|l| l.from.as_str() == end || l.to.as_str() == end)
+            .unwrap();
+        let at_end = if moving.to.as_str() == end { "2" } else { "1" };
+        for (line, pos) in [(&still.id, "1"), (&moving.id, at_end)] {
+            let i = p
+                .model
+                .elements
+                .iter()
+                .position(|e| e == line.as_str())
+                .unwrap();
+            let off = doctored(&theirs[0], |fc| {
+                let id = fc.ids_before[i];
+                let g = fc.edited.iter_mut().find(|g| g.id == id).unwrap();
+                g.points.get_mut(pos).unwrap()[0] += 1e-3;
+            });
+            let v = verdict(p, Some(&off));
+            assert!(
+                v.how
+                    .iter()
+                    .any(|h| h.starts_with("after the edit, before the solve")),
+                "{name}: {line} at {pos}: {v}"
+            );
+        }
     }
 }
 

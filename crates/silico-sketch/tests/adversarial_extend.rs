@@ -505,10 +505,21 @@ fn a_line_on_a_circle_of_free_radius_500_m_out_extended_by_300_is_made() {
         &mut worker,
     )
     .unwrap();
-    let end = at(&edited.sketch, "p0000001");
-    assert!(
-        libm::hypot(end[0] - 500297.851, end[1] - 500068.127) < 1e-3,
-        "{end:?}"
+    // The target, 300 mm on from p1 along a0: within a micrometre of the reviewer's figures,
+    // and the end written there exactly, not the drag's frame 2.4e-4 mm short of it.
+    let (p0, p1) = (
+        [499963.9119140498, 499964.58591927943],
+        [500011.3089351837, 499979.28184647934],
     );
+    let along = 300.0 / libm::hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    let target = [
+        p1[0] + (p1[0] - p0[0]) * along,
+        p1[1] + (p1[1] - p0[1]) * along,
+    ];
+    assert!(
+        libm::hypot(target[0] - 500297.851, target[1] - 500068.127) < 1e-3,
+        "{target:?}"
+    );
+    assert_eq!(at(&edited.sketch, "p0000001"), target);
     assert!(gate(&before, &edited.sketch).is_empty());
 }
