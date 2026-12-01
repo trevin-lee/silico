@@ -6944,18 +6944,36 @@ fn a_refusal_by_a_rule_where_freecads_runs_give_other_outcomes_is_varying_not_a_
         assert_eq!(verdict(&p, Some(other)).how.len(), 1);
     }
     let raised = Theirs::Failed("ValueError: refused by hand".to_owned());
-    for runs in [
-        [Some(redundant.clone()), fc.clone(), Some(made.clone())],
-        [fc.clone(), Some(made.clone()), Some(made.clone())],
+    let hung = Theirs::Lost("FreeCAD took longer than 120 s building it".to_owned());
+    for (runs, said) in [
+        (
+            [Some(redundant.clone()), fc.clone(), Some(made.clone())],
+            "its solve (run 1 code -2",
+        ),
+        (
+            [fc.clone(), Some(made.clone()), Some(made.clone())],
+            "its solve (run 1 code -3",
+        ),
         // The last run alone otherwise.
-        [fc.clone(), fc.clone(), Some(made.clone())],
-        // Its edit raising in one run, rolled back in the others.
-        [fc.clone(), Some(raised.clone()), fc.clone()],
+        (
+            [fc.clone(), fc.clone(), Some(made.clone())],
+            "its solve (run 1 code -3",
+        ),
+        // Its edit raising in one run and made in another.
+        (
+            [Some(raised.clone()), fc.clone(), Some(made.clone())],
+            "its outcome (run 1 raised \"ValueError: refused by hand\", run 2 rolled its merge back, run 3 made the edit)",
+        ),
+        // A hung first run, which answered nothing, beside the two kinds.
+        (
+            [Some(hung.clone()), fc.clone(), Some(made.clone())],
+            "its outcome (run 1 crashed or hung (FreeCAD took longer than 120 s building it), run 2 rolled its merge back, run 3 made the edit)",
+        ),
     ] {
         let (v, reran) = rejudge(&p, &runs);
         agrees(&v);
         let (varied, uncompared) = varied_as(&reran);
-        assert!(!varied.is_empty(), "{varied:?}");
+        assert!(varied.iter().any(|w| w.starts_with(said)), "{varied:?}");
         // Each run's difference listed with the runs that gave it, none dropped unsaid.
         let mut listed: Vec<String> = Vec::new();
         for (i, run) in runs.iter().enumerate() {
@@ -6992,8 +7010,9 @@ fn a_refusal_by_a_rule_where_freecads_runs_give_other_outcomes_is_varying_not_a_
 #[test]
 fn freecads_runs_of_one_kind_of_outcome_or_none_keep_the_difference_they_all_give() {
     // edit_230_466 again. Its runs varying, but each rolled back (by another code), each
-    // raising (in other words), each made, or one crashing or hanging: FreeCAD answered
-    // whether it makes the edit alike in every run that answered, so the difference is kept.
+    // raising (in other words), each refusing it one way or the other, each made, or one
+    // crashing or hanging: FreeCAD answered whether it makes the edit alike in every run that
+    // answered, so the difference is kept.
     let (p, fc) = worse_merge();
     let redundant = doctored(&fc, |fc| {
         fc.after.code = -2;
@@ -7012,7 +7031,10 @@ fn freecads_runs_of_one_kind_of_outcome_or_none_keep_the_difference_they_all_giv
             raised("ValueError: b"),
             raised("ValueError: a"),
         ],
+        // Refused each run, rolled back or raising: no run made it.
+        [fc.clone(), raised("ValueError: a"), fc.clone()],
         [Some(made.clone()), lost(hung), Some(made.clone())],
+        [lost(hung), Some(made.clone()), Some(made.clone())],
         [fc.clone(), lost(segfault), fc.clone()],
         [lost(segfault), lost(hung), lost(hung)],
     ] {
