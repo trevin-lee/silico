@@ -776,7 +776,10 @@ crates/silico-core/src/command/pattern.rs | anchor | replace > with >= | #603
 crates/silico-core/src/command/pattern.rs | anchor | replace && with || | #603
 crates/silico-oracle/src/features.rs | part_design | replace < with <= | #600
 crates/silico-render/src/render.rs | edges | replace > with >= | #613
-crates/silico-app/src/selection.rs | Selection::overlay | replace > with >= | #615
+# Equivalent (#615). `seen_by` culls a body by its widest edge stroke's frustum, the view's
+# widened outward: a body wholly outside it has every face's box outside the view's frustum
+# (`View::place` gives `Placed::Not`) and every edge's box outside its own stroke's, so
+# settling and drawing it anyway places and draws nothing. It saves CPU only.
 crates/silico-render/src/render.rs | seen_by | replace seen_by -> bool with true | #615
 # Unreachable (#618). `not_held`'s `[] => "none"` arm: its one caller, `Held::text_at`,
 # passes `held_revisions`, which always holds the session's current revision, so the list

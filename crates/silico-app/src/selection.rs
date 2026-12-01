@@ -3746,6 +3746,62 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stale_answer_to_the_pick_asked_before_a_click_leaves_the_click_as_it_was() {
+        // The hover's pick carried by frame 6, and a click made before its answer comes:
+        // that answer, though of a frame that passed over a body drawn otherwise, is the
+        // hover's, not the click's. The click asks again, of a frame after 6, counting each
+        // frame it asks in (two by the answer's frame), and isn't let go by it, said, even
+        // CLICK_WAIT on: only its own stale answers, of frames after 6, can let it go.
+        use LeftKind::{Press, Release};
+        let of = (1, Revision::from_number(1).unwrap());
+        let faces: Vec<Arc<Name>> = (1..=3).map(|n| named("aaaaaaaa", face(n))).collect();
+        let ctx = egui::Context::default();
+        let rect = square([20.0, 20.0], [100, 100], 3);
+        let passed_over = |frame| Picking {
+            frame,
+            rect,
+            hit: None,
+            edge: None,
+            stale: true,
+        };
+        let click = frame_of(vec![
+            event(Press, [20.0, 20.0], false),
+            event(Release, [20.0, 20.0], false),
+        ]);
+        for late in [Duration::ZERO, CLICK_WAIT] {
+            let mut selection = one_box();
+            selection.pick("aaaaaaaa.box.Face1", How::Replace);
+            let mut view = View::holding(BTreeMap::from([(1, view_body("aaaaaaaa", &faces))]));
+            // Frame 6 carried the hover's pick, and its answer hasn't come yet.
+            view.answered_as(of, passed_over(6));
+            assert!(view.pick(rect));
+            view.take_asked();
+            selection.overlay(&mut view, &click, &ctx, &no_face);
+            let made = selection.click.expect("the click not made");
+            assert_eq!((made.after, made.frames), (Some(6), 1));
+            assert_eq!(view.take_asked(), Some(made.rect));
+            // Frame 6's answer comes.
+            view.answered_as(of, passed_over(6));
+            let answered = ViewFrame {
+                now: made.at + late,
+                ..frame_of(Vec::new())
+            };
+            selection.overlay(&mut view, &answered, &ctx, &no_face);
+            let waiting = selection
+                .click
+                .expect("the click let go by an answer to the pick before it");
+            assert_eq!(
+                (waiting.after, waiting.frames, waiting.answered),
+                (Some(6), 2, None),
+                "{late:?} on"
+            );
+            assert_eq!(view.asking(), Some(made.rect));
+            assert_eq!(selection.said(), None);
+            assert_eq!(selection.names(), ["aaaaaaaa.box.Face1"]);
+        }
+    }
+
+    #[test]
     fn a_click_answered_past_a_body_drawn_otherwise_asks_again_clearing_nothing() {
         // The renderer draws a body by its mesh before its newest while the new one's faces
         // are made, and passes over its pixels: an answer finding nothing there is no click
