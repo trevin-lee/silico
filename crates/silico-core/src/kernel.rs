@@ -58,9 +58,10 @@ pub trait Kernel: Send + Sync {
     ) -> Pending<T>;
 
     /// How many requests the kernel runs at once, at most: a recompute looks ahead at its
-    /// sketches' faces only while the kernel has room for what it would place
-    /// (`recompute`'s `Schedule::take_look`). Unbounded, unless the kernel says: a stand-in
-    /// that doesn't is looked ahead for at every settle.
+    /// sketches' faces only while it has room for what it would place (`recompute`'s
+    /// `Schedule::take_look`). Unbounded, unless the kernel says: for a stand-in that doesn't,
+    /// a round's own bound on the jobs it runs at once, `recompute::MOST_AT_ONCE`, is the
+    /// room.
     fn capacity(&self) -> usize {
         usize::MAX
     }

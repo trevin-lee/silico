@@ -1941,6 +1941,9 @@ struct Looked {
     passes: usize,
     /// The most threads any one round has started to serve its jobs.
     spawned: usize,
+    /// The number of a round's thread whose start fails, once: a test's stand-in for the
+    /// system refusing a thread ([`Recompute::refuse_thread`]).
+    refused: Option<usize>,
 }
 
 /// A test's hold on an engine's background naming ([`Recompute::hold_naming`]): while
@@ -2615,6 +2618,13 @@ impl<K: Kernel + 'static> Recompute<K> {
     #[cfg(test)]
     pub(crate) fn most_threads(&self) -> usize {
         lock(&self.engine.looks.state).spawned
+    }
+
+    /// Makes the start of the next round's thread numbered `n` (`recompute-{generation}-{n}`)
+    /// fail, once, as the system refusing a thread would.
+    #[cfg(test)]
+    pub(crate) fn refuse_thread(&self, n: usize) {
+        lock(&self.engine.looks.state).refused = Some(n);
     }
 
     /// Lets the background's naming held by [`hold_naming`](Self::hold_naming) go on.
@@ -4879,6 +4889,15 @@ struct Round {
     keys: Arc<BTreeSet<Key>>,
 }
 
+/// Whether a round that runs `capacity` jobs at once has room for more beside `running` jobs
+/// running and `ready` queued for a thread. The steps a look ahead places are queued behind
+/// those ready, so a job ready counts as one running does: counted apart, a round whose
+/// threads were all busy would still have room on a kernel with more slots than its
+/// threads, and be looked ahead for at each sketch's settle.
+fn has_room(running: usize, ready: usize, capacity: usize) -> bool {
+    running.saturating_add(ready) < capacity
+}
+
 /// A recompute's steps in flight.
 struct Schedule {
     /// The plan its jobs run by: the round's, or, once sketches' faces are placed ahead of
@@ -4953,14 +4972,15 @@ impl Schedule {
 
     /// Whether the thread of a job ending now (still counted as running) is to look ahead
     /// ([`Engine::look_ahead`]), marked as looking if so: a look is due, none is running, the
-    /// recompute isn't stopping, and the kernel has room beside the jobs running, fewer of
-    /// them than `capacity` (the kernel's, [`Kernel::capacity`]). A look while the kernel is
-    /// full would place steps that wait behind those running, so it waits too, and then
-    /// takes every sketch whose face has settled meanwhile at once: a wide document's looks
-    /// are as many as the times the kernel has room, not one a sketch. The last job of a
-    /// round finds the kernel empty, so a look due is never left untaken by a round.
+    /// recompute isn't stopping, and the round has room ([`has_room`]) beside the other jobs
+    /// running and those ready, for `capacity` (its kernel's, [`Kernel::capacity`], at most
+    /// its threads). A look while the round is full would place steps that wait behind
+    /// those, so it waits too, and then takes every sketch whose face has settled meanwhile
+    /// at once: a wide document's looks are as many as the times the round has room, not one
+    /// a sketch. A job ready is run, and ends here, on a thread of the round, so the round's
+    /// last job finds it empty, and a look due is never left untaken by a round.
     fn take_look(&mut self, capacity: usize) -> bool {
-        let room = self.running.saturating_sub(1) < capacity;
+        let room = has_room(self.running.saturating_sub(1), self.ready.len(), capacity);
         let take = self.look_due && !self.looking && !self.stopped() && room;
         if take {
             self.looking = true;
@@ -5059,7 +5079,8 @@ impl Schedule {
 struct Serving<'a> {
     schedule: Mutex<Schedule>,
     changed: Condvar,
-    /// How many requests its kernel runs at once, at least one ([`Kernel::capacity`]).
+    /// How many jobs it runs at once: its kernel's capacity ([`Kernel::capacity`]), at
+    /// least one, and at most its threads, [`MOST_AT_ONCE`].
     capacity: usize,
     rebuild: Rebuild<'a>,
     frames: &'a BTreeMap<FeatureId, Placed>,
@@ -5427,7 +5448,7 @@ impl<K: Kernel + 'static> Engine<K> {
         let shared = Serving {
             schedule: Mutex::new(schedule),
             changed: Condvar::new(),
-            capacity: self.kernel.capacity().max(1),
+            capacity: self.kernel.capacity().clamp(1, MOST_AT_ONCE),
             rebuild: *rebuild,
             frames,
             solutions,
@@ -5565,6 +5586,14 @@ impl<K: Kernel + 'static> Engine<K> {
             (n, first)
         };
         let started = start_threads(n, |k| {
+            #[cfg(test)]
+            {
+                let mut looked = lock(&self.looks.state);
+                if looked.refused == Some(first + k) {
+                    looked.refused = None;
+                    return Err(std::io::Error::other("a test's refused thread"));
+                }
+            }
             std::thread::Builder::new()
                 .name(format!(
                     "recompute-{}-{}",
@@ -8216,6 +8245,45 @@ mod tests {
         let engine = planar_engine(1);
         published_wide(&engine, &wide(80), 80);
         assert_eq!(engine.most_threads(), MOST_AT_ONCE);
+    }
+
+    #[test]
+    fn a_thread_a_round_couldnt_start_is_given_back_so_its_look_ahead_starts_one_in_its_place() {
+        // #614's mutants: a thread the system refuses is given back to the round's count of
+        // threads started. Eighty boxes ask for MOST_AT_ONCE threads at the round's start,
+        // and the second is refused, so one starts; the look ahead, placing eighty pads'
+        // steps once the kernel empties, starts the other 63: MOST_AT_ONCE in all, as with
+        // none refused. Kept as started, the refused 63 would leave it none to start.
+        let engine = planar_engine(1);
+        engine.refuse_thread(1);
+        published_wide(&engine, &wide(80), 80);
+        assert_eq!(engine.most_threads(), MOST_AT_ONCE);
+    }
+
+    #[test]
+    fn a_round_has_room_to_look_ahead_while_its_jobs_running_and_ready_are_fewer_than_its_kernel_runs()
+     {
+        // (other jobs running, jobs ready, capacity, room), each counted by hand: room while
+        // running and ready together are fewer than the capacity.
+        for (running, ready, capacity, room) in [
+            (0, 0, 1, true),
+            (1, 0, 1, false),
+            (0, 1, 1, false),
+            (2, 1, 4, true),
+            (2, 2, 4, false),
+            (3, 0, 4, true),
+            // Every thread of a wide round busy, sixteen boxes queued: no room, though the
+            // kernel runs as many as the round's threads.
+            (63, 16, 64, false),
+            (63, 0, 64, true),
+            (usize::MAX, 1, usize::MAX, false),
+        ] {
+            assert_eq!(
+                has_room(running, ready, capacity),
+                room,
+                "{running} running, {ready} ready, capacity {capacity}"
+            );
+        }
     }
 
     #[test]
