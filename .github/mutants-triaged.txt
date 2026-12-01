@@ -808,7 +808,6 @@ crates/silico-core/src/sketch_tools/infer.rs | picking | replace > with >= | #62
 # equalities or neither.
 crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #625
 crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #625
-# A frame's edge picks: their count is only logged. Its vertices' discs: a point cloud of
-# none is drawn as nothing by re_renderer (`PointCloudDrawData::new`'s empty vertices).
-crates/silico-render/src/render.rs | Renderer::build | replace += with *= | #625
+# A frame's vertices' discs: a point cloud of none is drawn as nothing by re_renderer
+# (`PointCloudDrawData::new`'s empty vertices).
 crates/silico-render/src/render.rs | Renderer::build | replace > with >= | #625
