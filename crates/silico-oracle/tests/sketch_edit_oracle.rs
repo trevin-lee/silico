@@ -3611,23 +3611,71 @@ fn a_drag_a_reference_reaches_is_compared_in_full_freecads_reference_left_out() 
         end.x = silico_core::document::Coordinate::new(14.5).unwrap();
     });
     let v = verdict(&p, theirs[0].as_ref());
-    let before: Vec<&String> = v
-        .how
-        .iter()
-        .filter(|h| h.starts_with("after the edit, before the solve") && h.contains("p0000002"))
-        .collect();
-    assert!(
-        before.len() >= 2
-            && before.iter().any(|h| h.starts_with(
-                "after the edit, before the solve, Silico's p0000002, the line's moving end, is at [14.5, 0.0], not the request's target [14.0, 0.0] exactly"
-            )),
+    assert_eq!(
+        v.how,
+        [
+            "after the edit, before the solve, Silico's p0000002, the line's moving end, is at [14.5, 0.0], not the request's target [14.0, 0.0] exactly (docs/ports/sketch-edit.md#se-extend-built)",
+            "after the edit, before the solve, Silico's point p0000002 is at [14.5, 0.0], FreeCAD's n0000003's end at [14.0, 0.0]",
+            "reference k0000005 measures 14.5, FreeCAD's 14",
+            "after the solve, Silico's point p0000002, which the drag moved, is at [14.5, 0.0], FreeCAD's at [14.0, 0.0], farther apart than the drag's band (5e-7 mm)",
+        ],
         "{v:?}"
     );
-    assert!(
-        v.how
-            .iter()
-            .any(|h| h.starts_with("after the solve") && h.contains("p0000002")),
+    // The lone point, which nothing joins to the line, elsewhere: reported before the solve
+    // and after it.
+    let p = changed(&cases[0], &prepared[0], |s| {
+        let lone = s
+            .points
+            .iter_mut()
+            .find(|q| q.id == id("p0000006"))
+            .unwrap();
+        lone.x = silico_core::document::Coordinate::new(21.0).unwrap();
+    });
+    let v = verdict(&p, theirs[0].as_ref());
+    assert_eq!(
+        v.how,
+        [
+            "after the edit, before the solve, Silico's point p0000006 is at [21.0, 20.0], FreeCAD's p0000006's start at [20.0, 20.0]",
+            "after the solve, Silico's point p0000006, which the drag moved, is at [21.0, 20.0], FreeCAD's at [20.0, 20.0], farther apart than the drag's band (5e-7 mm)",
+        ],
         "{v:?}"
+    );
+}
+
+#[test]
+fn a_reference_an_edit_carries_is_measured_from_freecads_geometry_not_its_stored_value() {
+    // A line (0, 0)-(10, 0) whose reference length is stored as 7, split at x 4: FreeCAD's
+    // split carries the reference to the distance between the line's far ends, (0, 0) and
+    // (10, 0), 10 mm by hand. The harness reports it measured, 10, not the 7 stored, as
+    // FreeCAD main and Silico evaluate a reference (#se-references-left-out).
+    let split = case_of(
+        "split_a_line_with_a_reference_length",
+        r#""points": [{"id": "p0000001", "x": 0, "y": 0, "construction": false}, {"id": "p0000002", "x": 10, "y": 0, "construction": false}],
+        "lines": [{"id": "n0000003", "from": "p0000001", "to": "p0000002", "construction": false}], "circles": [], "arcs": [],
+        "constraints": [{"id": "k0000004", "type": "length", "line": "n0000003", "value": 7, "driving": false}]"#,
+        Edit::Split {
+            curve: "n0000003".to_owned(),
+            at: vec![[4.0, 0.0]],
+        },
+    );
+    let mut worker = SketchWorker::start().unwrap();
+    let prepared = vec![prepare(&split, &mut worker).unwrap()];
+    let theirs = freecad_outcomes(&prepared).unwrap();
+    let Some(Theirs::Edited(fc)) = &theirs[0] else {
+        panic!("{:?}", theirs[0]);
+    };
+    let r = fc
+        .constraints
+        .iter()
+        .find(|c| c.name == "s_k0000004")
+        .unwrap();
+    assert!(
+        r.kind == "Distance"
+            && !r.driving
+            && r.refs.len() == 2
+            && r.refs.iter().all(|[_, pos]| *pos != 0)
+            && (r.value - 10.0).abs() <= 1e-9,
+        "{r:?}"
     );
 }
 
@@ -6715,10 +6763,27 @@ fn a_tangencys_side_silicos_solve_refuses_is_excused_only_where_freecads_circle_
             "{what}: {v:?}"
         );
     }
-    // Silico's refusal naming a constraint that isn't a tangency (the symmetric k0000023), or
-    // another refusal of its solve: no excuse.
+    // FreeCAD's solve failing (conflicting, -3), its circle where it was: no excuse, the
+    // two outcomes compared.
+    let failed = doctored(&theirs[0], |fc| fc.after.code = -3);
+    let v = verdict(p, Some(&failed));
+    assert!(
+        v.excused.is_empty()
+            && v.how
+                .iter()
+                .any(|h| h.starts_with("FreeCAD's solve gave -3")),
+        "{v:?}"
+    );
+    // Silico's refusal naming a constraint that isn't a tangency (the symmetric k0000023),
+    // alone or beside the tangency, or nothing, or another refusal of its solve: no excuse.
     for (what, message, elements) in [
         ("a symmetric named", None, vec!["k0000023".to_owned()]),
+        (
+            "the tangency and a symmetric named",
+            None,
+            vec!["k0000020".to_owned(), "k0000023".to_owned()],
+        ),
+        ("nothing named", None, Vec::new()),
         (
             "another refusal",
             Some("the solution leaves an arc's ends unmirrored about the line through its centre"),
@@ -6764,7 +6829,11 @@ fn one_redundancy_each_side_names_otherwise_is_excused_only_where_freecads_names
         panic!("{:?}", theirs[0]);
     };
     assert_eq!(fc.after.redundant.len(), 1, "{:?}", fc.after);
-    assert!(!fc.also_redundant.is_empty(), "{:?}", fc.also_redundant);
+    // FreeCAD's constraints 9 and 10 are the two pieces' horizontals, 11 and 12 their parallels
+    // (12 Silico's w0000004), 13 and 14 their angles (14 FreeCAD's named one): without any of
+    // the four, FreeCAD names 14 again, and without it and 14 solves clean.
+    assert_eq!(fc.also_redundant, [9, 10, 11, 12]);
+    assert_eq!(fc.after.redundant, [14]);
     let v = verdict(p, theirs[0].as_ref());
     agrees(&v);
     assert!(
