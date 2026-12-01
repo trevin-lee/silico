@@ -9052,6 +9052,7 @@ mod tests {
             .pop()
             .unwrap()
             .replace(r#""base": "f0000001""#, r#""base": "g0000001""#);
+        assert!(pad.contains(r#""base": "g0000001""#), "{pad}");
         let sketch = features.pop().unwrap();
         features.extend([
             r#"{"id": "a0000003", "type": "box", "v": 1, "name": "C", "position": [10, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
