@@ -1050,8 +1050,8 @@ def edit_extend(s, e, applied):
     # an arc's range written by setRange, each then solved (sketch-edit.md section 7).
     edit_call(s.extend, e["geometry"], e["increment"], e["position"])
     # Where FreeCAD's own extend left the moving end, before anything here writes it: the
-    # drag's frame, which Silico refuses where it's held short of the target
-    # (sketch-edit.md#se-an-end-held-short-of-its-target).
+    # drag's frame, short of the target where the constraints hold the end, which the
+    # harness's SETTLES_OTHERWISE limit reads (sketch-edit.md#se-extend-built).
     at = s.getPoint(e["geometry"], e["position"])
     dragged = [at.x, at.y]
     if e["target"] is None:

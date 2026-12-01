@@ -4785,20 +4785,79 @@ fn a_shared_arc_ends_neighbour_is_where_the_case_drew_it_within_1e_8_exactly() {
 }
 
 #[test]
-fn a_line_extend_its_constraints_hold_short_is_refused_where_freecads_own_drag_stops_short() {
-    // The sweeps' line extends whose drag leaves the end short of its target (Fable,
-    // 2026-12-01, #se-an-end-held-short-of-its-target): seed 185's case 300 and seed 225's
-    // case 186, where the nightly sweep found the end written at the target breaking the
-    // sketch's own constraints, and seed 44's case 305, whose solve from that write FreeCAD
-    // settled otherwise run to run. Silico refuses each as held short, naming the line and
-    // its end. FreeCAD 1.1.3's own drag, read before the harness writes its end, stops
-    // short too, by as much as Silico's message says (the independent check): so the
-    // refusal is excused by its rule. FreeCAD's drag end unread, it isn't.
-    for (seed, index, curve) in [
-        (185, 300, "n0000006"),
-        (225, 186, "n0000015"),
-        (44, 305, "n0000006"),
-    ] {
+fn a_line_extend_freecad_settles_otherwise_compares_only_what_both_settle_alike() {
+    // `sketch-extend-sweep --seed 44 --count 500`'s case 305: n0000006's start extended
+    // 6.715 mm, written at the target (#se-extend-built), off where n0000005's length lets it be,
+    // so both solves have far to go, and FreeCAD 1.1.3 settles the perpendicular n0000016's free
+    // places otherwise run to run (SETTLES_OTHERWISE). After the solve only the points
+    // neither solve moved are compared by place, and the rest in full.
+    let mut sweep = silico_oracle::generate::sketch_extend_cases(44, 500).unwrap();
+    let case = sweep.swap_remove(305);
+    assert_eq!(case.name, "extend_44_305");
+    let mut worker = SketchWorker::start().unwrap();
+    let prepared = vec![prepare(&case, &mut worker).unwrap()];
+    let p = &prepared[0];
+    let theirs = freecad_outcomes(&prepared).unwrap();
+    let v = verdict(p, theirs[0].as_ref());
+    agrees(&v);
+    assert!(
+        v.excused
+            .iter()
+            .any(|e| e.starts_with("harness limit: FreeCAD 1.1.3's solve after its extend")),
+        "{v:?}"
+    );
+    let solved = |fc: &mut FreecadEdited, element: &str| {
+        let i = p.model.elements.iter().position(|e| e == element).unwrap();
+        let id = fc.ids_before[i];
+        fc.geometry.iter_mut().position(|g| g.id == id).unwrap()
+    };
+    // FreeCAD's n0000016's start (p0000014, which the solves move) 1e-3 off after the solve:
+    // not compared here; in a case not on the list, past the band, reported.
+    let moved = doctored(&theirs[0], |fc| {
+        let i = solved(fc, "n0000016");
+        fc.geometry[i].points.get_mut("1").unwrap()[0] += 1e-3;
+    });
+    agrees(&verdict(p, Some(&moved)));
+    let unlisted = Prepared {
+        name: "extend_44_305_unlisted".to_owned(),
+        ..p.clone()
+    };
+    let v = verdict(&unlisted, Some(&moved));
+    assert!(
+        v.how.iter().any(|h| h
+            .starts_with("after the solve, Silico's point p0000014, which the drag moved, is at")),
+        "{v}"
+    );
+    // FreeCAD's perpendicular k0000017 gone, or its degrees of freedom one fewer: compared
+    // still, reported.
+    let dropped = doctored(&theirs[0], |fc| {
+        fc.constraints.retain(|c| c.name != "s_k0000017");
+    });
+    let v = verdict(p, Some(&dropped));
+    assert!(
+        v.how
+            .iter()
+            .any(|h| h.starts_with("Silico has Perpendicular") && h.contains("k0000017")),
+        "{v}"
+    );
+    let fewer = doctored(&theirs[0], |fc| fc.after.dof -= 1);
+    let v = verdict(p, Some(&fewer));
+    assert!(
+        v.how.iter().any(|h| h.starts_with("degrees of freedom")),
+        "{v}"
+    );
+}
+
+#[test]
+fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_seed_limit() {
+    // `extend_185_300` and `extend_225_186`, which the nightly sweep found apart: each line's
+    // constraints hold its end off the target, so both drags stop short, FreeCAD 1.1.3's by
+    // 2.919 and 0.387 mm (its drag end read before the harness writes it; measured in the
+    // sweeps of PR #631). Silico makes each, its end written at the target and the sketch
+    // solved from there (#se-extend-built), and the two agree under SETTLES_OTHERWISE's
+    // harness limit. With FreeCAD's drag end unread, the limit isn't taken, and they differ.
+    for (seed, index, end, short) in [(185, 300, "p0000002", 2.919), (225, 186, "p0000014", 0.387)]
+    {
         let name = format!("extend_{seed}_{index}");
         let mut sweep = silico_oracle::generate::sketch_extend_cases(seed, 500).unwrap();
         let case = sweep.swap_remove(index);
@@ -4806,47 +4865,33 @@ fn a_line_extend_its_constraints_hold_short_is_refused_where_freecads_own_drag_s
         let mut worker = SketchWorker::start().unwrap();
         let prepared = vec![prepare(&case, &mut worker).unwrap()];
         let p = &prepared[0];
-        assert_eq!(
-            rule(p),
-            Some(Rule::ExtendHeldShort),
-            "{name}: {:?}",
-            p.silico
-        );
-        let SilicoSide::Refused(refusal) = &p.silico else {
+        let SilicoSide::Edited(s) = &p.silico else {
             panic!("{name}: {:?}", p.silico)
         };
-        assert_eq!(refusal.code, "invalid_result", "{name}");
-        assert_eq!(refusal.elements[0], curve, "{name}");
-        let ours: f64 = refusal
-            .message
-            .split("its constraints hold it ")
-            .nth(1)
-            .and_then(|rest| rest.strip_suffix(" mm from the target"))
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("{name}: {}", refusal.message));
+        assert!(s.ours.outcome.is_ok(), "{name}: {:?}", s.ours.outcome);
+        let target = s
+            .edited
+            .sketch
+            .points
+            .iter()
+            .find(|q| q.id.as_str() == end)
+            .map(|q| [q.x.mm(), q.y.mm()])
+            .unwrap();
         let theirs = freecad_outcomes(&prepared).unwrap();
         let Some(Theirs::Edited(fc)) = &theirs[0] else {
             panic!("{name}: FreeCAD didn't make the edit: {:?}", theirs[0]);
         };
+        let [x, y] = fc.dragged_end.unwrap();
+        let freecads = libm::hypot(x - target[0], y - target[1]);
+        assert!((freecads - short).abs() <= 1e-3, "{name}: {freecads}");
         let v = verdict(p, theirs[0].as_ref());
         agrees(&v);
-        let why = v
-            .excused
-            .iter()
-            .find(|e| e.contains("#se-an-end-held-short-of-its-target"))
-            .unwrap_or_else(|| panic!("{name}: {v:?}"));
-        // FreeCAD's shortfall, as the excusal measures it from its drag's end.
-        let freecads: f64 = why
-            .strip_prefix("an extend whose drag leaves the line's end ")
-            .and_then(|rest| rest.split(" mm from its target").next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("{name}: {why}"));
-        assert!(freecads > 1e-6, "{name}: {freecads}");
         assert!(
-            (ours - freecads).abs() <= 1e-6,
-            "{name}: Silico's {ours} against FreeCAD's {freecads}"
+            v.excused
+                .iter()
+                .any(|e| e.starts_with("harness limit: FreeCAD 1.1.3's solve after its extend")),
+            "{name}: {v:?}"
         );
-        assert!(fc.dragged_end.is_some(), "{name}");
         let unread = doctored(&theirs[0], |fc| fc.dragged_end = None);
         assert!(!verdict(p, Some(&unread)).how.is_empty(), "{name}");
     }

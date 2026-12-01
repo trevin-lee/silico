@@ -3799,22 +3799,6 @@ impl FakeSketches {
     /// from a later frame answers otherwise; every other value as it began (a target on a
     /// curve moves nothing).
     pub fn dragged(begin: &DragBegin, to: [f64; 2]) -> Moved {
-        Self::pinned(begin, to, |[bx, by]| [bx / 1000.0, by / 1000.0])
-    }
-
-    /// One move of `begin`'s drag to `to`, as the fake answers a `MoveOnce` (an extend's):
-    /// as [`dragged`](Self::dragged), but each point a pin holds at the cursor and its offset
-    /// 1e-7 mm past it in x, as PlaneGCS's drag stops a little short of where its pin is
-    /// free to go: within the nanometre an extend writes its end across
-    /// (`extend::HELD_SHORT`), and not on the target, so a result at the target is the
-    /// extend's write.
-    pub fn moved_once(begin: &DragBegin, to: [f64; 2]) -> Moved {
-        Self::pinned(begin, to, |_| [1e-7, 0.0])
-    }
-
-    /// A move of `begin`'s drag to `to`: each point a pin holds at the cursor and its
-    /// offset, plus `nudge` of where it began; every other value as it began.
-    fn pinned(begin: &DragBegin, to: [f64; 2], nudge: impl Fn([f64; 2]) -> [f64; 2]) -> Moved {
         let mut values = begin.system.values.clone();
         for pin in begin.pins() {
             let (silico_protocol::PinAt::Point(point), Some(follow)) = (pin.at, pin.follows) else {
@@ -3827,50 +3811,13 @@ impl FakeSketches {
             if let (Some(&bx), Some(&by)) = (begin.system.values.get(x), begin.system.values.get(y))
             {
                 let [tx, ty] = follow.at(to);
-                let [nx, ny] = nudge([bx, by]);
-                values[x] = tx + nx;
-                values[y] = ty + ny;
+                values[x] = tx + bx / 1000.0;
+                values[y] = ty + by / 1000.0;
             }
         }
         Moved {
             status: SolveStatus::Success,
             values: Some(values),
-        }
-    }
-
-    /// A move of the drag under way to `to`, under `timeout`: answered by
-    /// [`answer_moves`](Self::answer_moves)' answer if one is set, else by `unanswered`.
-    fn move_to(
-        &self,
-        to: [f64; 2],
-        timeout: Duration,
-        unanswered: fn(&DragBegin, [f64; 2]) -> Moved,
-    ) -> Result<Moved, Error> {
-        let mut state = lock(&self.shared.state);
-        state.solves += 1;
-        let solve = state.solves;
-        state.drag_calls.push(DragCall::Move(to));
-        state.move_timeouts.push(timeout);
-        let (mut state, stopped) = self.held_until(state, solve);
-        if stopped {
-            // Stopped as a worker is, its session with it.
-            state.drag = None;
-            return Err(Error::new(
-                ErrorCode::WorkerCrashed,
-                "the fake sketch solver was stopped mid-move",
-            ));
-        }
-        let Some(begin) = state.drag.clone() else {
-            return Err(Error::new(
-                ErrorCode::InvalidInput,
-                "the fake sketch solver has no drag under way",
-            ));
-        };
-        let answer = state.move_answer.clone();
-        drop(state);
-        match answer {
-            Some(answer) => answer(&begin, to),
-            None => Ok(unanswered(&begin, to)),
         }
     }
 
@@ -3980,7 +3927,32 @@ impl SketchSolver for FakeSketches {
     }
 
     fn drag_move(&mut self, to: [f64; 2], timeout: Duration) -> Result<Moved, Error> {
-        self.move_to(to, timeout, Self::dragged)
+        let mut state = lock(&self.shared.state);
+        state.solves += 1;
+        let solve = state.solves;
+        state.drag_calls.push(DragCall::Move(to));
+        state.move_timeouts.push(timeout);
+        let (mut state, stopped) = self.held_until(state, solve);
+        if stopped {
+            // Stopped as a worker is, its session with it.
+            state.drag = None;
+            return Err(Error::new(
+                ErrorCode::WorkerCrashed,
+                "the fake sketch solver was stopped mid-move",
+            ));
+        }
+        let Some(begin) = state.drag.clone() else {
+            return Err(Error::new(
+                ErrorCode::InvalidInput,
+                "the fake sketch solver has no drag under way",
+            ));
+        };
+        let answer = state.move_answer.clone();
+        drop(state);
+        match answer {
+            Some(answer) => answer(&begin, to),
+            None => Ok(Self::dragged(&begin, to)),
+        }
     }
 
     /// One move as the worker's `MoveOnce`: its begin, the move under no time but the
@@ -3998,7 +3970,7 @@ impl SketchSolver for FakeSketches {
             return Ok(crate::sketch::MovedOnce::Conflicting(started.conflicting));
         }
         lock(&self.shared.state).solves = before;
-        let moved = self.move_to(to, Duration::MAX, Self::moved_once);
+        let moved = self.drag_move(to, Duration::MAX);
         let _ = self.drag_end();
         lock(&self.shared.state).solves = before + 1;
         Ok(crate::sketch::MovedOnce::Moved(moved?))

@@ -777,11 +777,11 @@ fn an_arc_meets_the_next_arc_of_its_own_circle_at_its_end() {
 }
 
 #[test]
-fn a_line_whose_drag_lands_short_of_the_point_is_refused_saying_how_far() {
+fn a_line_whose_drag_lands_short_of_the_point_is_written_at_the_point() {
     // The worker's move puts the end halfway to (15, 0), at (12.5, 0), as constraints that
-    // win would: 2.5 mm short. Writing (15, 0) would leave a sketch its constraints don't
-    // allow, so the edit is refused (Fable, 2026-12-01, revising the write of 2026-10-29),
-    // naming the line and its end, with how far.
+    // win would. The edit writes what its request named (Fable, 2026-10-29: an edit writes
+    // exactly what it names, the drag's frame seeding the rest): the end at (15, 0), on the
+    // curve it was sent to; the command's solve then moves it back where constraints pull.
     let before = doc(
         &[
             p("p0000000", [0.0, 0.0]),
@@ -798,20 +798,15 @@ fn a_line_whose_drag_lands_short_of_the_point_is_refused_saying_how_far() {
     );
     let mut fake = FakeSketches::new();
     fake.answer_moves(|begin, to| Ok(frame_at(begin, [(10.0 + to[0]) / 2.0, to[1] / 2.0])));
-    let e = extend(
+    let edited = extend(
         sketch_of(&before),
         &id("a0000000"),
         End::End,
         By::To(xy(15.0, 0.0)),
         &mut fake,
     )
-    .unwrap_err();
-    assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
-    assert_eq!(
-        e.message(),
-        "extending line a0000000 to (15, 0) can't take its end p0000001 there: its constraints hold it 2.5 mm from the target"
-    );
-    assert_eq!(e.elements(), ["a0000000", "p0000001"]);
+    .unwrap();
+    assert_eq!(at(&edited.sketch, "p0000001"), [15.0, 0.0]);
 }
 
 // ---------------------------------------------------------------------------------------

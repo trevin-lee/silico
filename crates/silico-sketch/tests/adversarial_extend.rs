@@ -10,8 +10,8 @@ use std::path::Path;
 
 use silico_core::ErrorCode;
 use silico_core::document::{Document, ElementId, Form, Length, Operation, Sketch, read, validate};
-use silico_core::extend::{By, End, extend};
-use silico_core::sketch::SketchWorker;
+use silico_core::extend::{By, End, extend, next_crossing};
+use silico_core::sketch::{SketchWorker, Translation};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-sketch-worker");
 
@@ -349,27 +349,11 @@ fn extend_a_line_whose_constraints_conflict_is_refused_naming_them() {
     still_works(&mut worker);
 }
 
-/// The distance its message says the drag left `curve`'s end `end` from the target, by `by`.
-#[track_caller]
-fn held_short_by(e: &silico_core::Error, curve: &str, by: &str, end: &str) -> f64 {
-    assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
-    assert_eq!(e.parameter(), Some("by"), "{e}");
-    assert_eq!(e.elements(), [curve, end], "{e}");
-    e.message()
-        .strip_prefix(&format!(
-            "extending line {curve} {by} can't take its end {end} there: its constraints hold it "
-        ))
-        .and_then(|rest| rest.strip_suffix(" mm from the target"))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("{e}"))
-}
-
 #[test]
-fn a_free_line_at_the_edge_of_the_reach_extends_its_end_exactly_not_held_short() {
-    // break-it for the nanometre (Fable, 2026-12-01): PlaneGCS's slop where coordinates are
-    // ten thousand times the sweep's, and increments of one nanometre and of 500 m. A
-    // free line has nothing to hold its end, so every one is made, its end at the target
-    // exactly, by hand: never refused as held short.
+fn a_free_line_far_out_extends_its_end_exactly_by_a_nanometre_or_by_500_m() {
+    // break-it (#631): PlaneGCS's slop where coordinates are ten thousand times the sweep's,
+    // and increments of one nanometre and of 500 m. A free line has nothing to hold its end,
+    // so every one is made, its end at the target, by hand.
     for (from, to, by, want) in [
         // Horizontal, 999 m out, on by 5: (999,995, 0).
         ([999_000.0, 0.0], [999_990.0, 0.0], 5.0, [999_995.0, 0.0]),
@@ -412,15 +396,15 @@ fn a_free_line_at_the_edge_of_the_reach_extends_its_end_exactly_not_held_short()
 }
 
 #[test]
-fn an_end_held_on_the_x_axis_a_hair_off_its_line_is_written_within_the_nanometre_and_refused_past_it()
- {
+fn an_end_held_on_the_x_axis_a_hair_off_its_line_is_written_at_the_target_whatever_the_gap() {
     // a0 from (0, −1e-4) to (10, 0), its end held on the x axis, extended by `by`: the target
-    // is off the axis by by × 1e-4 / |a0| (similar triangles), and the nearest place the `on`
-    // allows is the target's foot on the axis, that far (by hand). By 0.003 that's 3e-8 mm,
-    // within the nanometre with PlaneGCS's slop: made. By 0.03, 3e-7 mm: made. By 0.3,
-    // 3e-6 mm: refused as held short, its message within the solver's slop of 3e-6.
+    // is off the axis by by × 1e-4 / |a0| (similar triangles), 3e-8, 3e-7, and 3e-6 mm, by
+    // hand, and the drag stops at its foot on the axis, that far short. Each is made, the
+    // end written at the target, off the axis by that much: the edit's solve settles it
+    // (#se-extend-built: no distance from the drag's frame says the constraints forbid a
+    // target, so none refuses).
     let length = libm::hypot(10.0, 1e-4);
-    for (by, made) in [(0.003, true), (0.03, true), (0.3, false)] {
+    for by in [0.003, 0.03, 0.3] {
         let before = doc(
             &[point("p0000000", 0.0, -1e-4), point("p0000001", 10.0, 0.0)],
             &[line("a0000000", "p0000000", "p0000001")],
@@ -429,29 +413,102 @@ fn an_end_held_on_the_x_axis_a_hair_off_its_line_is_written_within_the_nanometre
         );
         assert!(gate(&before, sketch_of(&before)).is_empty());
         let mut worker = worker();
-        let got = extend(
+        let edited = extend(
             sketch_of(&before),
             &id("a0000000"),
             End::End,
             mm(by),
             &mut worker,
-        );
+        )
+        .unwrap_or_else(|e| panic!("by {by}: {e}"));
+        let end = at(&edited.sketch, "p0000001");
         let off = by * 1e-4 / length;
-        match (got, made) {
-            (Ok(edited), true) => {
-                // Written at the target, off the axis by `off`: the command's solve settles it.
-                let end = at(&edited.sketch, "p0000001");
-                assert!((end[1] - off).abs() <= 1e-15, "by {by}: {end:?}");
-            }
-            (Err(e), false) => {
-                let short = held_short_by(&e, "a0000000", &format!("by {by} mm"), "p0000001");
-                assert!(
-                    (short - off).abs() <= 2e-7,
-                    "by {by}: {short} against {off}"
-                );
-            }
-            (got, _) => panic!("by {by}: {got:?}"),
-        }
+        assert!((end[1] - off).abs() <= 1e-15, "by {by}: {end:?}");
         still_works(&mut worker);
     }
+}
+
+#[test]
+fn a_line_on_a_fixed_circle_extended_to_its_far_crossing_lands_there_exactly() {
+    // #631's robustness review: a0 from (−20, 3) to p1 at (−√91, 3), p1 on c0, the circle
+    // about the origin of diameter 20, its centre held. The line's line, y = 3, meets c0 at
+    // x = ±√91 (x² + 9 = 100, by hand): the next curve past p1 is c0's far side, (√91, 3).
+    // PlaneGCS's drag stalls at p1's antipode, 20 mm from it, a place no constraint holds
+    // it; the end is written at the crossing, which every constraint allows, so the edit's
+    // solve leaves it there exactly.
+    let near = -libm::sqrt(91.0);
+    let before = doc(
+        &[
+            point("p0000000", -20.0, 3.0),
+            point("p0000001", near, 3.0),
+            point("z0000000", 0.0, 0.0),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &circle("c0000000", "z0000000", 10.0),
+        r#"{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "c0000000"}, {"id": "k0000001", "type": "distance_x", "a": "origin", "b": "z0000000", "value": 0, "driving": true}, {"id": "k0000002", "type": "distance_y", "a": "origin", "b": "z0000000", "value": 0, "driving": true}, {"id": "k0000003", "type": "diameter", "curve": "c0000000", "value": 20, "driving": true}"#,
+    );
+    assert!(gate(&before, sketch_of(&before)).is_empty());
+    let a = id("a0000000");
+    let far = [libm::sqrt(91.0), 3.0];
+    let crossing = next_crossing(sketch_of(&before), &a, End::End)
+        .unwrap()
+        .unwrap();
+    assert_eq!(crossing.curve, id("c0000000"));
+    assert_eq!(crossing.at.map(|c| c.mm()), far);
+    let mut worker = worker();
+    let edited = extend(
+        sketch_of(&before),
+        &a,
+        End::End,
+        By::To(crossing.at),
+        &mut worker,
+    )
+    .unwrap();
+    assert_eq!(at(&edited.sketch, "p0000001"), far);
+    assert!(gate(&before, &edited.sketch).is_empty());
+    let solved = Translation::new(&edited.sketch)
+        .unwrap()
+        .solve(&mut worker)
+        .unwrap()
+        .into_outcome()
+        .unwrap();
+    assert_eq!(solved.point(&id("p0000001")), Some(far));
+}
+
+#[test]
+fn a_line_on_a_circle_of_free_radius_500_m_out_extended_by_300_is_made() {
+    // #631's port review: p1 on c0, its centre held at (500021.434, 499986.126), its radius
+    // free, so every place p1 can go is allowed. PlaneGCS's drag stops 2.4252e-4 mm short of
+    // the target (FreeCAD 1.1.3's the same): slop, not a hold. The extend is made, its end
+    // at the target, 300 mm on along a0 from p1: (500297.851, 500068.127) to the
+    // millimetre's thousandth (the reviewer's figures, by hand).
+    let (cx, cy) = (500021.434, 499986.126);
+    let before = doc(
+        &[
+            point("p0000000", 499963.9119140498, 499964.58591927943),
+            point("p0000001", 500011.3089351837, 499979.28184647934),
+            point("z0000000", cx, cy),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &circle("c0000000", "z0000000", 12.221267321694537),
+        &format!(
+            r#"{{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "c0000000"}}, {{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "z0000000", "value": {cx}, "driving": true}}, {{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "z0000000", "value": {cy}, "driving": true}}"#
+        ),
+    );
+    assert!(gate(&before, sketch_of(&before)).is_empty());
+    let mut worker = worker();
+    let edited = extend(
+        sketch_of(&before),
+        &id("a0000000"),
+        End::End,
+        mm(300.0),
+        &mut worker,
+    )
+    .unwrap();
+    let end = at(&edited.sketch, "p0000001");
+    assert!(
+        libm::hypot(end[0] - 500297.851, end[1] - 500068.127) < 1e-3,
+        "{end:?}"
+    );
+    assert!(gate(&before, &edited.sketch).is_empty());
 }

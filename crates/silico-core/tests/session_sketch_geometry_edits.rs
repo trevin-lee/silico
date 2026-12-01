@@ -1999,10 +1999,10 @@ fn the_extends_examples_are_the_designs_own_text_and_its_requests_read_and_write
 }
 
 #[test]
-fn an_extend_writes_its_end_exactly_where_named_from_a_frame_within_a_nanometre() {
-    // The fake's frame nudges the dragged point 1e-7 mm off the cursor, within a nanometre
-    // (`FakeSketches::moved_once`): the end is written at the target, (60, 7), exactly, the
-    // frame seeding only the rest (Fable, 2026-10-29), and the edit's solve then asked.
+fn an_extend_writes_its_end_exactly_where_named_whatever_the_fakes_frame_says() {
+    // The fake's frame nudges the dragged point a thousandth of where it began off the
+    // cursor (`FakeSketches::dragged`): the end is written at the target, (60, 7), exactly,
+    // the frame seeding only the rest (Fable, 2026-10-29), and the edit's solve then asked.
     let f = opened(&bracket());
     f.checked();
     f.begin();
