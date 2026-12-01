@@ -11,9 +11,10 @@ MUTANTS_VERSION=27.1.0
 MUTANTS_SHA256=dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
 
 # Runs a download, a pipeline, up to five times, 10, 20, 30 and 40 s apart: a hosted runner's
-# download fails now and then (curl's "error: 618" failed a gate and a mutants run on 2026-12-01), and one
-# failure shouldn't fail a gate. Whole pipelines, not curl's own --retry, since a retry after
-# part of a file has gone down the pipe would feed the installer its start twice.
+# download fails now and then (curl's "error: 618" failed a gate and a mutants run on
+# 2026-12-01), and one failure shouldn't fail a gate. Whole pipelines, not curl's own --retry,
+# since a retry after part of a file has gone down the pipe would feed the installer its start
+# twice.
 retry() {
   local retry_attempt
   for retry_attempt in 1 2 3 4 5; do
