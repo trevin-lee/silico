@@ -5002,11 +5002,12 @@ impl Schedule {
     /// wide document's looks are as many as the times the round has room, not one a sketch.
     /// Every job's end asks (`Engine::job_ended`), so a look put off is taken by the next job
     /// to end with room, whatever feature it settles, and the round's last job to end, which
-    /// finds none running beside it, takes a look still due unless jobs are ready then. A
-    /// job ready that leaves the queue unrun (a step only refused features need, or one
-    /// waiting on its base, until that's built) doesn't end, so it doesn't ask: a look still
-    /// due when the queue empties so, with no job left to end, is the round's end's, which
-    /// places what it would have, as a round without a look ahead does.
+    /// finds none running beside it, takes a look still due unless the jobs ready then leave
+    /// no room (as many as the capacity). A job ready that leaves the queue unrun (a step
+    /// only refused features need, or one waiting on its base, until that's built) doesn't
+    /// end, so it doesn't ask: a look still due when the queue empties so, with no job left
+    /// to end, is the round's end's, which places what it would have, as a round without a
+    /// look ahead does.
     fn take_look(&mut self, besides: usize, capacity: usize) -> bool {
         let room = has_room(besides, self.ready.len(), capacity);
         let take = self.look_due && !self.looking && !self.stopped() && room;
