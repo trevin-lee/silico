@@ -1316,6 +1316,12 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         )
     };
     let hold = engine.kernel().hold(fuse);
+    // b3's last step, its move (b2's is kept from the first rebuild), held too: the fuse is
+    // then asked while b3, a branch the pad isn't made from, is still running, and the cut
+    // made from it unsettled, the order PR #622's gate met by chance (nothing orders them).
+    let b3_held = engine
+        .kernel()
+        .hold(|op: &Op| matches!(op, Op::Translate { .. }));
     let run = engine.start(checked_document(&strs(&features)));
     let progress = run.progress();
     let deadline = Instant::now() + WAIT;
@@ -1331,6 +1337,7 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         held.steps,
         "only the held fuse is left: {held:?}"
     );
+    b3_held.release();
     hold.release();
     let model = match run.wait_timeout(WAIT) {
         Ok(Ok(RunOutcome::Published(model))) => model,
