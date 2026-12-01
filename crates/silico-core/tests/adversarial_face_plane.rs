@@ -28,7 +28,7 @@ use silico_core::document::{Checked, Operation, read, write};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{Generation, Kernel, KernelRequest, Op};
 use silico_core::pool::Pending;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome, StepState};
 use silico_core::sketch::SketchSolver;
 use silico_core::timeline::{Excepted, Health, timeline};
 use silico_core::{Error, ErrorCode};
@@ -1316,6 +1316,12 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         )
     };
     let hold = engine.kernel().hold(fuse);
+    // b3's last step, its move (b2's is kept from the first rebuild), held too: the fuse is
+    // then asked while b3, a branch the pad isn't made from, is still running, and the cut
+    // made from it unsettled, the order PR #622's gate met by chance (nothing orders them).
+    let b3_held = engine
+        .kernel()
+        .hold(|op: &Op| matches!(op, Op::Translate { .. }));
     let run = engine.start(checked_document(&strs(&features)));
     let progress = run.progress();
     let deadline = Instant::now() + WAIT;
@@ -1323,8 +1329,29 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         assert!(Instant::now() < deadline, "the pad's fuse was never asked");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let held = progress.now();
+    // Twelve steps, counted by hand: b1's box; b2's box and move; q1's faces, prism, and
+    // cut; b3's box and move; c1's cut; p1's faces, prism, and fuse. The fuse, b3's move,
+    // and the cut that waits on it can't have settled yet.
+    let asked = progress.now();
+    assert_eq!(asked.steps, 12, "{asked:?}");
+    assert!(asked.done + 3 <= asked.steps, "{asked:?}");
+    // b3's branch let go, the fuse still held: b3's move settles, and then the cut, never
+    // run. Waited for, since nothing orders them with the fuse; then only the fuse is left.
+    b3_held.release();
+    let deadline = Instant::now() + WAIT;
+    let held = loop {
+        let now = progress.now();
+        if now.done + 1 >= now.steps || Instant::now() >= deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
     assert_eq!(progress.rounds(), 1, "{held:?}");
+    assert_eq!(
+        held.features.get(&id("b0000003")),
+        Some(StepState::Built),
+        "{held:?}"
+    );
     assert!(held.done < held.steps, "{held:?}");
     assert_eq!(
         held.done + 1,
