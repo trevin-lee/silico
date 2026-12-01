@@ -1492,6 +1492,38 @@ fn a_centrepoint_arc_runs_the_way_the_pointer_swept() {
 }
 
 #[test]
+fn a_centrepoint_arcs_pointer_on_its_centre_turns_it_no_way() {
+    // Centre (50, 50), start (60, 50); swept through (50, 60) to (40, 50), 180°; then the
+    // pointer exactly on the centre, where it's at no angle; then the end clicked at
+    // (50, 40), 90° on the short way from 180°: 270° counter-clockwise, the long arc from
+    // the start, as without the centre. (Taken there as at 0°, the sweep would turn back to
+    // 0 and on clockwise to −90°: the short arc from (50, 40) to the start.)
+    let mut d = Drive::new(ToolKind::CenterpointArc, empty());
+    d.click(50.0, 50.0)
+        .click(60.0, 50.0)
+        .to(50.0, 60.0)
+        .to(40.0, 50.0)
+        .to(50.0, 50.0)
+        .click(50.0, 40.0);
+    assert!(
+        d.adds()[0].contains(&"arc (50, 50) (60, 50)->(50, 40)".to_owned()),
+        "{:?}",
+        d.adds()
+    );
+}
+
+#[test]
+fn a_three_point_arcs_end_past_a_kilometre_is_refused_saying_so_and_its_start_kept() {
+    // The start clicked at (10, 10), the end at (10, 2000000), past the reach: too far,
+    // nothing added, the start still set for another end.
+    let mut d = Drive::new(ToolKind::ThreePointArc, empty());
+    d.click(10.0, 10.0).click(10.0, 2e6);
+    assert_eq!(d.messages, [Message::TooFar]);
+    assert!(d.adds().is_empty());
+    assert!(d.tool.busy());
+}
+
+#[test]
 fn a_centrepoint_arcs_preview_runs_the_way_the_pointer_sweeps() {
     // The same arcs, before their last click: counter-clockwise through (13, 20) toward
     // (4, 18), the arc from the start (18, 16) to (4, 18); clockwise through (19, 6) toward

@@ -574,16 +574,10 @@ impl KernelPool {
         };
         let mut starting = 0;
         while starting < budget {
-            let slot = {
-                let mut state = lock(&self.shared.state);
-                if state.stopping || state.started >= n {
-                    break;
-                }
-                let Some(slot) = state.unstarted.pop() else {
-                    break;
-                };
-                state.started += 1;
-                slot
+            // The pool's lock let go before the slot starts, which takes it.
+            let taken = warm_slot(&mut lock(&self.shared.state), n);
+            let Some(slot) = taken else {
+                break;
             };
             if let Err(e) = start_slot(&self.shared, slot, SlotStart::Now(ready_tx.clone())) {
                 tracing::warn!("couldn't start a kernel pool slot ahead of its requests: {e}");
@@ -782,6 +776,18 @@ fn spawn_slot(
     spawn_thread(format!("kernel-pool-{slot}"), move || {
         serve(slot, &shared, start);
     })
+}
+
+/// The slot a warm start of `n` takes next, counted started: none while the pool stops, nor
+/// once `n` are started, by it or by any other start since it counted its budget (another
+/// warm start's, or a request's), nor with none left to start.
+fn warm_slot(state: &mut State, n: usize) -> Option<usize> {
+    if state.stopping || state.started >= n {
+        return None;
+    }
+    let slot = state.unstarted.pop()?;
+    state.started += 1;
+    Some(slot)
 }
 
 /// Starts another slot, on demand, if the requests waiting are more than the slots free to
@@ -1812,8 +1818,39 @@ mod tests {
     use std::cell::Cell;
     use std::sync::{Arc, Mutex, mpsc};
 
-    use super::{ClientQueues, ClientTask, Outcome, deliver};
+    use super::{ClientQueues, ClientTask, Outcome, State, deliver, warm_slot};
     use crate::kernel::{ClientId, Generation};
+
+    #[test]
+    fn a_warm_start_takes_a_slot_only_below_its_count_and_never_while_the_pool_stops() {
+        // A pool of four, its unstarted slots listed the lowest last.
+        let state = |stopping: bool, started: usize, unstarted: Vec<usize>| State {
+            clients: ClientQueues::new(),
+            stopping,
+            stop_after: std::time::Duration::ZERO,
+            started,
+            busy: 0,
+            unstarted,
+        };
+        // A warm start of two whose budget was two: two slots started meanwhile by others,
+        // so it takes none, however many are left.
+        let mut s = state(false, 2, vec![3, 2]);
+        assert_eq!(warm_slot(&mut s, 2), None);
+        assert_eq!((s.started, s.unstarted.clone()), (2, vec![3, 2]));
+        // One started: it takes the lowest left, slot 2, and then, two started, none.
+        let mut s = state(false, 1, vec![3, 2]);
+        assert_eq!(warm_slot(&mut s, 2), Some(2));
+        assert_eq!((s.started, s.unstarted.clone()), (2, vec![3]));
+        assert_eq!(warm_slot(&mut s, 2), None);
+        // Stopping: none, with none started.
+        let mut s = state(true, 0, vec![3, 2, 1, 0]);
+        assert_eq!(warm_slot(&mut s, 4), None);
+        assert_eq!(s.started, 0);
+        // None left to start.
+        let mut s = state(false, 0, Vec::new());
+        assert_eq!(warm_slot(&mut s, 1), None);
+        assert_eq!(s.started, 0);
+    }
 
     /// A request for the client bookkeeping's tests: its client, its generation, and its
     /// place in its client's submissions.

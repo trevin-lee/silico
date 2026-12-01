@@ -3343,6 +3343,12 @@ mod tests {
             "tm:0,0,0,0,0,1,1,0,0,0",
             "q:1,2,3",
             "t:NaN,0,0",
+            // Too few values for the axis a turn reads first: refused, never read past
+            // their end.
+            "r:1",
+            "r:0,0,0,0,1",
+            "tm:0,0,0,1",
+            "tm:0,0,0,0,1",
         ] {
             assert!(!read(refused), "{refused:?} was read");
         }
@@ -3444,6 +3450,68 @@ mod tests {
                 [3.0, 3.0, 0.0]
             ))
         );
+    }
+
+    #[test]
+    fn a_placed_shapes_box_is_the_box_round_all_eight_of_its_corners_placed() {
+        // A 2 × 3 × 4 box from the origin (volume 24, area 52, centre (1, 1.5, 2)) turned an
+        // eighth backwards about X (−45°): (y, z) to ((y + z)·c, (z − y)·c), c = √2/2. Its
+        // corners' y runs from 0, at y = z = 0, to 7c, at (3, 4); their z from −3c, at
+        // (3, 0), to 4c, at (0, 4); x as it was. The low y is one corner's alone.
+        let turned = measures(24.0, 52.0, [24.0, 36.0, 48.0], [0.0; 3], [2.0, 3.0, 4.0]).placed(
+            &Placement::Rotation {
+                axis: Axis {
+                    origin: [0.0; 3],
+                    direction: [1.0, 0.0, 0.0],
+                },
+                angle: -std::f64::consts::FRAC_PI_4,
+            },
+        );
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        let [low, high] = turned.bounds;
+        for (got, want) in low
+            .iter()
+            .chain(&high)
+            .zip([0.0, 0.0, -3.0 * c, 2.0, 7.0 * c, 4.0 * c])
+        {
+            assert!((got - want).abs() < 1e-12, "{low:?} {high:?}");
+        }
+    }
+
+    #[test]
+    fn a_fake_sketch_stopper_stops_the_one_request_after_it_a_drags_begin_and_end_included() {
+        // The fake numbers each request it's sent, a solve and a drag's begin, move, and end
+        // alike, and a stopper stops the request after it was given out, as a killed worker
+        // ends the request it was killed under. Given before a drag's begin, it stops the
+        // begin (which can't be held), never the move after; given before the end, the end,
+        // never the solve after.
+        let mut fake = FakeSketches::new();
+        let point = silico_protocol::PointValues {
+            x: silico_protocol::Value(0),
+            y: silico_protocol::Value(1),
+        };
+        let system = SketchSystem {
+            values: vec![4.0, 8.0],
+            unknowns: vec![silico_protocol::Value(0), silico_protocol::Value(1)],
+            geometry: vec![silico_protocol::SketchGeometry::Point(point)],
+            constraints: vec![],
+            algorithms: vec![Algorithm::DogLeg],
+        };
+        let begin = DragBegin {
+            system: system.clone(),
+            dragged: silico_protocol::Dragged::Point(silico_protocol::PointOf::Point(
+                silico_protocol::Geometry(0),
+            )),
+        };
+        let stopper = fake.stopper().unwrap().unwrap();
+        fake.drag_begin(begin).unwrap();
+        stopper.stop();
+        assert!(fake.drag_move([1.0, 1.0], Duration::from_secs(1)).is_ok());
+        let stopper = fake.stopper().unwrap().unwrap();
+        fake.drag_end().unwrap();
+        stopper.stop();
+        assert!(fake.solve(system).is_ok());
+        assert_eq!(fake.stops(), 0);
     }
 
     #[test]

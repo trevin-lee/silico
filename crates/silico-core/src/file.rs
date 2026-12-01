@@ -1561,6 +1561,40 @@ mod tests {
     }
 
     #[test]
+    fn on_a_file_system_without_hard_links_a_look_again_that_fails_refuses_the_write_saying_why() {
+        // The link fails as on a file system without hard links, and the look again at the
+        // target fails otherwise than finding nothing: its directory replaced by a file
+        // before the write is put in place, so the look finds no directory on its way
+        // (ENOTDIR). The write is refused for the look, saying why: only nothing found there
+        // lets it be renamed into place.
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let path = sub.join("view.png");
+        let moved = dir.path().join("moved");
+        let e = placing(
+            Placing {
+                before: Some(Box::new(move |target: &Path| {
+                    let parent = target.parent().unwrap();
+                    std::fs::rename(parent, &moved).unwrap();
+                    std::fs::write(parent, b"a file").unwrap();
+                })),
+                link_fails: Some(libc::EPERM),
+            },
+            || write_output(&path, b"ours", &png(false)),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::IoFailed, "{e}");
+        let why = std::io::Error::from_raw_os_error(libc::ENOTDIR);
+        assert!(
+            e.message().contains("couldn't look at")
+                && e.message().contains(&why.to_string())
+                && !e.message().contains("rename"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn a_hard_link_failing_otherwise_fails_the_write_and_leaves_nothing() {
         // Not a file system without hard links (EACCES is PermissionDenied as EPERM is, but
         // isn't one): the write fails, saying why, nothing is written there or left beside it,

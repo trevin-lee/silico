@@ -9037,6 +9037,78 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_whose_check_passes_before_its_bases_isnt_firm_so_what_it_decides_waits() {
+        // Two boxes fused (F), F fused with a third box (G), and a pad onto G of a segment,
+        // which makes no profile: refused by its plan. The model says the pad is blocked if
+        // F or G fails its check (one solid), failed if both pass. Driven by hand, as the
+        // recompute's threads drive the count: every step made, then G's check passed while
+        // F's isn't decided. G isn't firm, since F isn't, so the pad stays queued: a G taken
+        // as firm would say the pad's refusal now, and F's failure then could never block
+        // it. Then F's check passed: F firm, so G, and the pad's refusal is said, its
+        // model's outcome. Nothing goes back.
+        let features = [
+            r#"{"id": "a0000001", "type": "box", "v": 1, "name": "A", "position": [0, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
+            r#"{"id": "a0000002", "type": "box", "v": 1, "name": "B", "position": [5, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
+            r#"{"id": "f0000001", "type": "fuse", "v": 1, "name": "F", "base": "a0000001", "tool": "a0000002"}"#.to_owned(),
+            r#"{"id": "a0000003", "type": "box", "v": 1, "name": "C", "position": [10, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
+            r#"{"id": "g0000001", "type": "fuse", "v": 1, "name": "G", "base": "f0000001", "tool": "a0000003"}"#.to_owned(),
+            r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Segment", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 10, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}], "circles": [], "arcs": [], "constraints": []}"#.to_owned(),
+            r#"{"id": "p0000001", "type": "pad", "v": 1, "name": "P", "base": "g0000001", "sketch": "s0000001", "extent": {"type": "one_side", "length": 1, "reversed": false}}"#.to_owned(),
+        ];
+        let document = Arc::new(checked_of(&features));
+        let engine = Recompute::new(crate::fake::FakeKernel::new(2).unwrap())
+            .with_sketches(crate::fake::FakeSketches::new());
+        let generation = lock(&engine.engine.state).generation;
+        let RunOutcome::Published(model) = engine
+            .engine
+            .run(&document, generation, &StepCounter::default(), Reads::Kept)
+            .unwrap()
+        else {
+            panic!("not published");
+        };
+        let pad = FeatureId::new("p0000001").unwrap();
+        assert!(
+            matches!(model.outcome(&pad), Some(FeatureOutcome::Failed(_))),
+            "{:?}",
+            model.outcome(&pad)
+        );
+        let first = engine
+            .engine
+            .solve_swept(&document, generation, Reads::Kept, &StepCounter::default())
+            .unwrap()
+            .unwrap();
+        let plan = Plan::of(&document, &first.swept, &BTreeMap::new());
+        let at = |text: &str| document.place(&FeatureId::new(text).unwrap()).unwrap();
+        let counter = StepCounter::default();
+        counter.listing(&document);
+        let found = plan.states(
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &first.solutions,
+            &Refusals::default(),
+            &BTreeMap::new(),
+        );
+        counter.planned(plan.order.len(), [], plan.labels(&document), &found);
+        let mut copies = vec![counter.now()];
+        for &key in &plan.order {
+            counter.started(key, &plan);
+            copies.push(counter.now());
+            counter.settled(key, Settled::Made, &plan);
+            copies.push(counter.now());
+        }
+        assert_eq!(counter.now().features.get(&pad), Some(StepState::Queued));
+        counter.judged(&[at("g0000001")], &[], &plan);
+        copies.push(counter.now());
+        assert_eq!(counter.now().features.get(&pad), Some(StepState::Queued));
+        counter.judged(&[at("f0000001")], &[], &plan);
+        copies.push(counter.now());
+        assert_eq!(counter.now().features.get(&pad), Some(StepState::Failed));
+        never_back(&copies);
+        let want = StepState::of_outcome(model.outcome(&pad).unwrap());
+        assert_eq!(counter.now().features.get(&pad), want);
+    }
+
+    #[test]
     fn many_sketches_on_one_face_of_a_chain_cost_each_round_a_walk_linear_in_the_timeline() {
         // The robustness review: a box B, then K times a sketch S_k on B's top and a pad P_k
         // of it onto P_{k−1} (P_1 onto B). S_k's face is looked for in P_{k−1}, the last of

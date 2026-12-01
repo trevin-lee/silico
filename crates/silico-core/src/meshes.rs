@@ -469,14 +469,15 @@ mod tests {
         assert_eq!(other.known(&2, 0.25), Some(0.25));
         other.forget(&2, 0.25);
         assert_eq!(other.known(&2, 0.25), None);
-        // Kept as many as the floors, apart from them: a third step's drops the oldest's, and
-        // no floor.
+        // Kept as many as the floors, apart from them: a third step's drops the oldest's, the
+        // other two kept, and no floor.
         let few = MeshCache::with_floors(0, 2);
         few.put(&1u32, 1.0 / 128.0, at(0.0173, mesh(1)));
         for key in [2, 3, 4] {
             few.put(&key, 0.25, at(0.25, mesh(1)));
         }
         assert_eq!(few.known(&2, 0.25), None);
+        assert_eq!(few.known(&3, 0.25), Some(0.25));
         assert_eq!(few.known(&4, 0.25), Some(0.25));
         assert_eq!(few.deflection_for(&1, 1e-9), 0.0173);
         // A cache that keeps no floors knows nothing.

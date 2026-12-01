@@ -1336,6 +1336,28 @@ fn a_plan_made_before_the_stack_moved_restores_nothing() {
     );
 }
 
+#[test]
+fn a_plan_names_the_revision_its_state_was_made_at_not_one_it_was_found_by() {
+    // Begun at 1, edits at 2 and 3. A plan to undo to 1 restores `begin`'s state, made at 1;
+    // applied at 4, that state is the session's at 1 and 4. A plan to redo to 2 restores the
+    // first edit's, made at 2; applied at 5. Then a plan to undo to 4 finds `begin`'s state
+    // by its later revision, and still names the one it was made at, 1; a plan to redo, the
+    // second edit's, made at 3.
+    let mut stack = begun(b"begin", 1, UNDO_BYTES);
+    stack.edit(After::Whole(Arc::new(b"a".to_vec())), 2);
+    stack.edit(After::Whole(Arc::new(b"bb".to_vec())), 3);
+    let plan = stack.plan_undo(Some(1)).unwrap();
+    assert_eq!(plan.restored(), Some(1));
+    stack.apply(plan, 4).unwrap();
+    let plan = stack.plan_redo(Some(2)).unwrap();
+    assert_eq!(plan.restored(), Some(2));
+    stack.apply(plan, 5).unwrap();
+    let plan = stack.plan_undo(Some(4)).unwrap();
+    assert_eq!(plan.restored(), Some(1));
+    let plan = stack.plan_redo(None).unwrap();
+    assert_eq!(plan.restored(), Some(3));
+}
+
 // ---------------------------------------------------------------------------------------
 // What a state holds beside its text (`Extra`): kept with the state, given back by a step,
 // taken by the edits after it, dropped and counted with the states that hold it.
