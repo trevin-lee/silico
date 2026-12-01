@@ -28,7 +28,7 @@ use silico_core::document::{Checked, Operation, read, write};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{Generation, Kernel, KernelRequest, Op};
 use silico_core::pool::Pending;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome, StepState};
 use silico_core::sketch::SketchSolver;
 use silico_core::timeline::{Excepted, Health, timeline};
 use silico_core::{Error, ErrorCode};
@@ -1329,15 +1329,35 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         assert!(Instant::now() < deadline, "the pad's fuse was never asked");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let held = progress.now();
+    // Twelve steps, counted by hand: b1's box; b2's box and move; q1's faces, prism, and
+    // cut; b3's box and move; c1's cut; p1's faces, prism, and fuse. The fuse, b3's move,
+    // and the cut that waits on it can't have settled yet.
+    let asked = progress.now();
+    assert_eq!(asked.steps, 12, "{asked:?}");
+    assert!(asked.done + 3 <= asked.steps, "{asked:?}");
+    // b3's branch let go, the fuse still held: b3's move settles, and then the cut, never
+    // run. Waited for, since nothing orders them with the fuse; then only the fuse is left.
+    b3_held.release();
+    let deadline = Instant::now() + WAIT;
+    let held = loop {
+        let now = progress.now();
+        if now.done + 1 >= now.steps || Instant::now() >= deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
     assert_eq!(progress.rounds(), 1, "{held:?}");
+    assert_eq!(
+        held.features.get(&id("b0000003")),
+        Some(StepState::Built),
+        "{held:?}"
+    );
     assert!(held.done < held.steps, "{held:?}");
     assert_eq!(
         held.done + 1,
         held.steps,
         "only the held fuse is left: {held:?}"
     );
-    b3_held.release();
     hold.release();
     let model = match run.wait_timeout(WAIT) {
         Ok(Ok(RunOutcome::Published(model))) => model,
