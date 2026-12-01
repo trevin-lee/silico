@@ -4921,7 +4921,14 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
             .find(|l| l.from.as_str() == end || l.to.as_str() == end)
             .unwrap();
         let at_end = if moving.to.as_str() == end { "2" } else { "1" };
-        for (line, pos) in [(&still.id, "1"), (&moving.id, at_end)] {
+        // FreeCAD's moving end is compared within the drag's band, 5e-7 mm: 1e-6 mm off is
+        // reported too, and 4e-7 mm off isn't.
+        for (line, pos, by, reported) in [
+            (&still.id, "1", 1e-3, true),
+            (&moving.id, at_end, 1e-3, true),
+            (&moving.id, at_end, 1e-6, true),
+            (&moving.id, at_end, 4e-7, false),
+        ] {
             let i = p
                 .model
                 .elements
@@ -4931,14 +4938,15 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
             let off = doctored(&theirs[0], |fc| {
                 let id = fc.ids_before[i];
                 let g = fc.edited.iter_mut().find(|g| g.id == id).unwrap();
-                g.points.get_mut(pos).unwrap()[0] += 1e-3;
+                g.points.get_mut(pos).unwrap()[0] += by;
             });
             let v = verdict(p, Some(&off));
-            assert!(
+            assert_eq!(
                 v.how
                     .iter()
                     .any(|h| h.starts_with("after the edit, before the solve")),
-                "{name}: {line} at {pos}: {v}"
+                reported,
+                "{name}: {line} at {pos} by {by}: {v}"
             );
         }
     }

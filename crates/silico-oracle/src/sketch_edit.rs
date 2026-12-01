@@ -3731,8 +3731,9 @@ const SOLVE_VARIES: &[&str] = &[
 /// alone and 1 of 3 sweeps, `extend_84_412` in none of 3 alone and 3 of 4 sweeps, and
 /// `extend_225_221`'s places after the solve by up to 2.3e-3 mm in 3 runs. In the nightly
 /// sweep's `extend_185_300` and `extend_225_186` it is the same in every run, 4 of 4 alone
-/// (#631's port review), but not Silico's: their moving ends agree within 6e-8 mm, and what
-/// the drag moved besides lands apart, by up to 0.32 mm before the solve (`extend_225_186`'s
+/// (#631's port review), but not Silico's, the cause there inferred, not measured (the two
+/// drags pin and solve alike, DogLeg with one pin per point, so the order is what's left):
+/// their moving ends agree within 6e-8 mm, and what the drag moved besides lands apart, by up to 0.32 mm before the solve (`extend_225_186`'s
 /// arc a0000019) and 1.0 mm after it (`extend_185_300`'s p0000026 and p0000027). A harness
 /// limit, taken only where FreeCAD's own drag left the end farther than [`DRAG_SHORT`] from
 /// the target ([`settles_otherwise`]): before the solve the places and radii the drag moved
