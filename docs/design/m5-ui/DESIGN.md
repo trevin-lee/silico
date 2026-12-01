@@ -233,7 +233,7 @@ Which show is one rule for every way a plane shows. Each plane's eye shows it; t
 
 ## Under review: patterns and mirror, and three sketch items (2026-11-25)
 
-Choices pre-decided by Fable for Trevin's approval, 2026-12-01; one question left for Trevin: M2.
+Choices pre-decided by Fable for Trevin's approval, 2026-12-01; M2 settled by Trevin, 2026-12-01: two selections.
 
 Drawn for Trevin's approval before M6.6 and M6.7 port the dialogs and the canvas's instances, and before the M5 port picks up the three sketch items it stopped on. Prototype states 8 to 9f show them. The m6.0 design's text is approved; what it leaves to the prototype is listed below, item by item, as **choices**. Fable read the PR, its screenshots, m6.0 (sections 4, 7, and 12), m5.0-app.md, fusion.md, solidworks.md, smart-dimension.md, and the app as built (dialog.rs, arrow.rs, panes.rs, theme.rs, tab.rs, warnings.rs), and decided each: of the 40, 29 are kept as drawn and 11 are changed, and the prototype now draws the changes. M2 is counted among the kept, since keeping it is what Fable recommends, but it's Trevin's to settle (*For Trevin: M2*, below). Each choice gives its decision and its basis.
 
@@ -354,7 +354,7 @@ Sources: Fusion's Measure dialog: Selection 1, Selection 2, Results, Clear Selec
 - M1. Measure docks at the right as every dialog does, not Fusion's floating dialog.
   **Kept.** *Basis:* *Layout*, above: dialogs dock at the right (open item 27, approved).
 - M2. Two selections, Fusion's, not SolidWorks' six. A third pick replaces Selection 2.
-  **Kept as drawn, recommended; Trevin's to settle.** *Basis:* below, *For Trevin: M2*.
+  **Kept as drawn: Trevin chose two, 2026-12-01.** *Basis:* below, *For Trevin: M2*.
 - M3. The rows above: a line's Angle and Δ and a point's model position are SolidWorks' additions to Fusion's Length.
   **Kept.** *Basis:* solidworks.md §7 (an entity alone, a point's coordinates, the smallest distance, dX and dY); fusion.md, *Measure* (Length, the angle of two lines).
 - M4. A click copies the number alone, as a field reads one: no unit, a plain hyphen for a minus, to six decimals (the document's nanometre), no grouping, each number of a row its own target ("Copies 75").
