@@ -4983,17 +4983,17 @@ impl Schedule {
         self.stopped() || (self.ready.is_empty() && self.running == 0)
     }
 
-    /// Whether a thread of the round is to look ahead ([`Engine::look_ahead`]), marked as
-    /// looking if so: a look is due, none is running, the recompute isn't stopping, and the
-    /// round has room ([`has_room`]) beside `besides` jobs running (all but the thread's own)
+    /// Whether the thread of a job ending now is to look ahead ([`Engine::look_ahead`]),
+    /// marked as looking if so: a look is due, none is running, the recompute isn't stopping,
+    /// and the round has room ([`has_room`]) beside `besides` jobs running (all but its own)
     /// and those ready, for `capacity` (its kernel's, [`Kernel::capacity`], at most its
     /// threads). A look while the round is full would place steps that wait behind those, so
     /// it waits too, and then takes every sketch whose face has settled meanwhile at once: a
     /// wide document's looks are as many as the times the round has room, not one a sketch.
-    /// A job's end asks (`Engine::job_ended`), and so does a thread before it takes a job
-    /// (`Engine::serve`), as one ready leaves the queue unrun: so a round ends only once a
-    /// thread has asked with nothing running or ready beside it, and a look due is never
-    /// left untaken by a round.
+    /// A job's end asks (`Engine::job_ended`), so the round's last job to end takes a look
+    /// still due, unless jobs ready then leave the queue unrun (a step only refused
+    /// features need, or one waiting on its base): a look left so is the round's end's,
+    /// which places what it would have, as a round without a look ahead does.
     fn take_look(&mut self, besides: usize, capacity: usize) -> bool {
         let room = has_room(besides, self.ready.len(), capacity);
         let take = self.look_due && !self.looking && !self.stopped() && room;
@@ -5902,19 +5902,6 @@ impl<K: Kernel + 'static> Engine<K> {
             let (job, inputs, sources, named_on, plan) = {
                 let mut s = lock(schedule);
                 let (job, sources, named_on, plan) = loop {
-                    // A look due that a job's end put off for a full round, now that one
-                    // ready has left the queue unrun (a step only refused features need,
-                    // or one waiting on its base): taken counted as running, as a job's
-                    // end takes it, so the round can't end under it.
-                    let besides = s.running;
-                    if s.take_look(besides, serving.capacity) {
-                        s.running += 1;
-                        drop(s);
-                        self.look_ahead_caught(serving, scope);
-                        self.job_ended(serving, scope);
-                        s = lock(schedule);
-                        continue;
-                    }
                     if s.finished() {
                         changed.notify_all();
                         return;
@@ -6214,9 +6201,8 @@ impl<K: Kernel + 'static> Engine<K> {
 
     /// A job's end on its thread, the job still counted as running: each look ahead due
     /// taken first, as the round has room for it ([`Schedule::take_look`]), so a look put
-    /// off for a full round is taken by a job that ends with room, or a thread before its
-    /// next job; then the job counted as running no longer, and, once nothing is left,
-    /// every thread told.
+    /// off for a full round is taken by a job that ends with room; then the job counted as
+    /// running no longer, and, once nothing is left, every thread told.
     fn job_ended<'scope, 'env: 'scope>(
         &'env self,
         serving: &'env Serving<'env>,
