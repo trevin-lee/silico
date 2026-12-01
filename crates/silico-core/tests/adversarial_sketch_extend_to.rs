@@ -493,7 +493,7 @@ fn an_arcs_end_sent_exactly_1e_7_mm_off_its_circle_is_taken() {
     // double is a whole number of 2^-73, r's ulp and r + 1e-7's, so both the sum and its
     // difference from r are exact. Within the tolerance, which takes 1e-7 itself, as a
     // line's: the end put there, half a turn from the start.
-    let r = 2f64.powi(-21);
+    let r = libm::exp2(-21.0);
     let to = r + 1e-7;
     assert_eq!(to - r, 1e-7);
     let before = doc(

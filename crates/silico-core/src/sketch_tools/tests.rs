@@ -1515,12 +1515,23 @@ fn a_centrepoint_arcs_pointer_on_its_centre_turns_it_no_way() {
 #[test]
 fn a_three_point_arcs_end_past_a_kilometre_is_refused_saying_so_and_its_start_kept() {
     // The start clicked at (10, 10), the end at (10, 2000000), past the reach: too far,
-    // nothing added, the start still set for another end.
+    // nothing added, the start still set for another end. Then the end at (30, 10) and
+    // through (20, 20): the arc from that start, as `a_three_point_arc_passes_through_its_third_click`.
     let mut d = Drive::new(ToolKind::ThreePointArc, empty());
     d.click(10.0, 10.0).click(10.0, 2e6);
     assert_eq!(d.messages, [Message::TooFar]);
     assert!(d.adds().is_empty());
     assert!(d.tool.busy());
+    d.click(30.0, 10.0).click(20.0, 20.0);
+    assert_eq!(
+        d.adds(),
+        [sorted(&[
+            "point (20, 10)",
+            "point (10, 10)",
+            "point (30, 10)",
+            "arc (20, 10) (30, 10)->(10, 10)",
+        ])]
+    );
 }
 
 #[test]

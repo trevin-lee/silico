@@ -9046,15 +9046,19 @@ mod tests {
         // as firm would say the pad's refusal now, and F's failure then could never block
         // it. Then F's check passed: F firm, so G, and the pad's refusal is said, its
         // model's outcome. Nothing goes back.
-        let features = [
-            r#"{"id": "a0000001", "type": "box", "v": 1, "name": "A", "position": [0, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
-            r#"{"id": "a0000002", "type": "box", "v": 1, "name": "B", "position": [5, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
-            r#"{"id": "f0000001", "type": "fuse", "v": 1, "name": "F", "base": "a0000001", "tool": "a0000002"}"#.to_owned(),
+        // `refused_pad_on_a_fuse`'s document, with C and G before the pad, and the pad on G.
+        let mut features = refused_pad_on_a_fuse();
+        let pad = features
+            .pop()
+            .unwrap()
+            .replace(r#""base": "f0000001""#, r#""base": "g0000001""#);
+        let sketch = features.pop().unwrap();
+        features.extend([
             r#"{"id": "a0000003", "type": "box", "v": 1, "name": "C", "position": [10, 0, 0], "length": 1, "width": 1, "height": 1}"#.to_owned(),
             r#"{"id": "g0000001", "type": "fuse", "v": 1, "name": "G", "base": "f0000001", "tool": "a0000003"}"#.to_owned(),
-            r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Segment", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 10, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}], "circles": [], "arcs": [], "constraints": []}"#.to_owned(),
-            r#"{"id": "p0000001", "type": "pad", "v": 1, "name": "P", "base": "g0000001", "sketch": "s0000001", "extent": {"type": "one_side", "length": 1, "reversed": false}}"#.to_owned(),
-        ];
+            sketch,
+            pad,
+        ]);
         let document = Arc::new(checked_of(&features));
         let engine = Recompute::new(crate::fake::FakeKernel::new(2).unwrap())
             .with_sketches(crate::fake::FakeSketches::new());

@@ -2956,10 +2956,17 @@ mod tests {
                 ))
             }
         }
-        let said = |e: Error| (e.code(), e.message().to_owned());
+        let said = |e: Error| {
+            (
+                e.code(),
+                e.message().to_owned(),
+                e.suggestion().map(str::to_owned),
+            )
+        };
         let refused = Err((
             ErrorCode::Internal,
             "this sketch solver can't drag a sketch".to_owned(),
+            Some(crate::worker::SILICO_BUG.to_owned()),
         ));
         let mut solver = Solves;
         assert_eq!(solver.drag_end().map_err(said), refused);

@@ -919,9 +919,10 @@ fn a_cursor_end_asked_for_while_a_cancelled_move_answers_is_refused_as_after_it(
 #[test]
 fn a_cursor_end_asked_for_after_an_abandon_while_its_move_answers_keeps_the_begin() {
     // An abandon (an app's cancel) asks for an end with nothing kept, and the drag's own end
-    // then answers with nothing kept (`abandon`'s doc). Here that end comes with a cursor,
-    // recorded (the notifier says so) while the abandoned move is still answering: nothing
-    // kept all the same, never the cursor's end, nor refused as an end after a cancel is.
+    // then answers with nothing kept (`abandon`'s doc). Here that end is asked for with a
+    // cursor while the abandoned move is still answering (the notifier says `finish` has
+    // looked at the end the abandon set): nothing kept all the same, the abandon's end never
+    // replaced by the cursor's, nor refused as an end after a cancel is.
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (solvers, started) = pool();
     let told = Arc::new(AtomicUsize::new(0));
@@ -947,8 +948,8 @@ fn a_cursor_end_asked_for_after_an_abandon_while_its_move_answers_keeps_the_begi
     session.abandon();
     let before = told.load(Ordering::SeqCst);
     let ending = std::thread::spawn(move || session.end(Some([1.0, 1.0])));
-    // The end recorded: `finish` tells the notifier once it has, and the drag's thread,
-    // in the move, tells it nothing meanwhile.
+    // `finish` tells the notifier once it has looked at the end, where it would set its own
+    // were none set; the drag's thread, in the move, tells it nothing meanwhile.
     let seen = Arc::clone(&told);
     assert!(within(move || {
         while seen.load(Ordering::SeqCst) == before {
