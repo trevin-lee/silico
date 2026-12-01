@@ -6883,6 +6883,31 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
         !v.refused && v.excused.is_empty() && v.how.len() == 1,
         "{v:?}"
     );
+    // The same beside a symmetric of other points: the rule names the `on`, not the
+    // symmetric, so FreeCAD's clean merge is no excuse.
+    let beside = case_of(
+        "merge_holds_own_centre_beside_a_symmetric",
+        r#""points": [{"id": "p0000001", "x": 0, "y": 0, "construction": false}, {"id": "p0000002", "x": 3, "y": 0, "construction": false}, {"id": "p0000003", "x": 0, "y": 3, "construction": false}, {"id": "p0000005", "x": -3, "y": 0, "construction": false}, {"id": "p0000010", "x": 6, "y": 6, "construction": false}, {"id": "p0000011", "x": 5, "y": 5, "construction": false}, {"id": "p0000012", "x": 7, "y": 7, "construction": false}],
+        "lines": [], "circles": [], "arcs": [{"id": "a0000004", "center": "p0000001", "start": "p0000002", "end": "p0000003", "construction": false}],
+        "constraints": [{"id": "k0000006", "type": "on", "point": "p0000005", "curve": "a0000004"}, {"id": "k0000013", "type": "symmetric", "a": "p0000011", "b": "p0000012", "about": "p0000010"}]"#,
+        Edit::Merge {
+            points: vec!["p0000001".to_owned(), "p0000005".to_owned()],
+        },
+    );
+    let prepared = vec![prepare(&beside, &mut worker).unwrap()];
+    let theirs = freecad_outcomes(&prepared).unwrap();
+    let beside = &prepared[0];
+    assert_eq!(
+        rule(beside),
+        Some(Rule::MergeHoldsOwn("k0000006".to_owned())),
+        "{:?}",
+        beside.silico
+    );
+    let v = verdict(beside, Some(&merged_clean(beside, &theirs[0])));
+    assert!(
+        !v.refused && v.excused.is_empty() && v.how.len() == 1,
+        "{v:?}"
+    );
     // The same doctoring of edit_229_361's own merge agrees: the `on` alone is why.
     let v = verdict(&p, Some(&merged_clean(&p, &fc)));
     agrees(&v);
@@ -6918,19 +6943,19 @@ fn a_refusal_by_a_rule_where_freecads_runs_give_other_outcomes_is_varying_not_a_
     for other in [&redundant, &made] {
         assert_eq!(verdict(&p, Some(other)).how.len(), 1);
     }
+    let raised = Theirs::Failed("ValueError: refused by hand".to_owned());
     for runs in [
         [Some(redundant.clone()), fc.clone(), Some(made.clone())],
         [fc.clone(), Some(made.clone()), Some(made.clone())],
-        // Only the solve's code apart: rolled back each run.
-        [fc.clone(), Some(redundant.clone()), fc.clone()],
+        // The last run alone otherwise.
+        [fc.clone(), fc.clone(), Some(made.clone())],
+        // Its edit raising in one run, rolled back in the others.
+        [fc.clone(), Some(raised.clone()), fc.clone()],
     ] {
         let (v, reran) = rejudge(&p, &runs);
         agrees(&v);
         let (varied, uncompared) = varied_as(&reran);
-        assert!(
-            varied.iter().any(|w| w.starts_with("its solve (")),
-            "{varied:?}"
-        );
+        assert!(!varied.is_empty(), "{varied:?}");
         // Each run's difference listed with the runs that gave it, none dropped unsaid.
         let mut listed: Vec<String> = Vec::new();
         for (i, run) in runs.iter().enumerate() {
@@ -6949,30 +6974,77 @@ fn a_refusal_by_a_rule_where_freecads_runs_give_other_outcomes_is_varying_not_a_
         }
         assert_eq!(uncompared.len(), listed.len(), "{uncompared:?}");
     }
-    // Raises with different words, or a crash beside a hang: outcomes apart too.
+    // A problem of the case's own is kept where its outcome varies: only the outcome goes
+    // uncompared.
+    let problem = Prepared {
+        problems: vec!["a problem of the case's, by hand".to_owned()],
+        ..p.clone()
+    };
+    let (v, reran) = rejudge(&problem, &[fc.clone(), Some(made.clone()), fc.clone()]);
+    varied_as(&reran);
+    assert_eq!(v.how, ["a problem of the case's, by hand"], "{v:?}");
+    // Every run the same answer: compared in full, the difference kept.
+    let (v, reran) = rejudge(&p, &[fc.clone(), fc.clone(), fc.clone()]);
+    assert_eq!(reran, Reran::Alike);
+    assert_eq!(v, first);
+}
+
+#[test]
+fn freecads_runs_of_one_kind_of_outcome_or_none_keep_the_difference_they_all_give() {
+    // edit_230_466 again. Its runs varying, but each rolled back (by another code), each
+    // raising (in other words), each made, or one crashing or hanging: FreeCAD answered
+    // whether it makes the edit alike in every run that answered, so the difference is kept.
+    let (p, fc) = worse_merge();
+    let redundant = doctored(&fc, |fc| {
+        fc.after.code = -2;
+        fc.after.conflicting = fc.before.conflicting.clone();
+        fc.after.redundant = vec![1];
+    });
+    let made = merged_clean(&p, &fc);
     let raised = |why: &str| Some(Theirs::Failed(why.to_owned()));
     let lost = |why: &str| Some(Theirs::Lost(why.to_owned()));
+    let segfault = "FreeCAD crashed building it by a segmentation fault (signal: 11 (SIGSEGV))";
+    let hung = "FreeCAD took longer than 120 s building it";
     for runs in [
+        [fc.clone(), Some(redundant.clone()), fc.clone()],
         [
             raised("ValueError: a"),
             raised("ValueError: b"),
             raised("ValueError: a"),
         ],
-        [
-            lost("FreeCAD crashed building it by a segmentation fault (signal: 11 (SIGSEGV))"),
-            lost("FreeCAD took longer than 60 s building it"),
-            lost("FreeCAD took longer than 60 s building it"),
-        ],
-        [fc.clone(), raised("ValueError: a"), fc.clone()],
+        [Some(made.clone()), lost(hung), Some(made.clone())],
+        [fc.clone(), lost(segfault), fc.clone()],
+        [lost(segfault), lost(hung), lost(hung)],
     ] {
+        let first = verdict(&p, runs[0].as_ref());
+        assert_eq!(first.how.len(), 1, "{first}");
         let (v, reran) = rejudge(&p, &runs);
-        agrees(&v);
-        varied_as(&reran);
+        let (_, uncompared) = varied_as(&reran);
+        assert_eq!(v.how.len(), 1, "{runs:?}: {v:?}");
+        assert!(
+            uncompared.iter().all(|u| !u.starts_with(&v.how[0])),
+            "{uncompared:?}"
+        );
     }
-    // Every run the same answer: compared in full, the difference kept.
-    let (v, reran) = rejudge(&p, &[fc.clone(), fc.clone(), fc.clone()]);
-    assert_eq!(reran, Reran::Alike);
-    assert_eq!(v, first);
+}
+
+#[test]
+fn an_edit_freecad_makes_against_the_note_every_run_is_kept_whatever_its_solves_code() {
+    // A trim of a point, which Silico refuses and the note has FreeCAD delete, nothing else
+    // changed (#se-what-may-be-trimmed): FreeCAD's line moved by 1 mm in every run, its solve
+    // reporting -2 in one. Every run made the edit against the note: kept.
+    let (_, prepared, theirs) = both(&["trim_point"]);
+    let p = &prepared[0];
+    assert_eq!(rule(p), Some(Rule::TrimPoint));
+    let moved = doctored(&theirs[0], |fc| {
+        fc.edited[0].points.get_mut("2").unwrap()[0] += 1.0;
+    });
+    let first = verdict(p, Some(&moved));
+    assert_eq!(first.how.len(), 1, "{first}");
+    let other_code = doctored(&Some(moved.clone()), |fc| fc.after.code = -2);
+    let (v, reran) = rejudge(p, &[Some(moved.clone()), Some(other_code), Some(moved)]);
+    varied_as(&reran);
+    assert_eq!(v.how, first.how, "{v:?}");
 }
 
 #[test]
