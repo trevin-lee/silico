@@ -5000,10 +5000,14 @@ impl Schedule {
     /// threads). A look while the round is full would place steps that wait behind those, so
     /// it waits too, and then takes every sketch whose face has settled meanwhile at once: a
     /// wide document's looks are as many as the times the round has room, not one a sketch.
-    /// A job's end asks (`Engine::job_ended`), so the round's last job to end takes a look
-    /// still due, unless jobs ready then leave the queue unrun (a step only refused
-    /// features need, or one waiting on its base): a look left so is the round's end's,
-    /// which places what it would have, as a round without a look ahead does.
+    /// Every job's end asks (`Engine::job_ended`), so a look put off is taken by the next job
+    /// to end with room, whatever feature it settles, and the round's last job to end, which
+    /// finds none running beside it, takes a look still due unless the jobs ready then leave
+    /// no room (as many as the capacity). A job ready that leaves the queue unrun (a step
+    /// only refused features need, or one waiting on its base, until that's built) doesn't
+    /// end, so it doesn't ask: a look still due when the queue empties so, with no job left
+    /// to end, is the round's end's, which places what it would have, as a round without a
+    /// look ahead does.
     fn take_look(&mut self, besides: usize, capacity: usize) -> bool {
         let room = has_room(besides, self.ready.len(), capacity);
         let take = self.look_due && !self.looking && !self.stopped() && room;
@@ -8215,6 +8219,11 @@ mod tests {
     /// An engine on a fake kernel of `size` threads that describes every face as the
     /// plane z = 10, so every sketch on a face is placed and padded.
     fn planar_engine(size: usize) -> Recompute<crate::fake::FakeKernel> {
+        Recompute::new(planar_kernel(size)).with_sketches(crate::fake::FakeSketches::new())
+    }
+
+    /// A fake kernel of `size` threads that describes every face as the plane z = 10.
+    fn planar_kernel(size: usize) -> crate::fake::FakeKernel {
         let kernel = crate::fake::FakeKernel::new(size).unwrap();
         kernel.answer_instead(|op| {
             let crate::kernel::Op::DescribeAll { shape } = op else {
@@ -8229,7 +8238,7 @@ mod tests {
             }
             Some(silico_protocol::Reply::DescribedAll(description))
         });
-        Recompute::new(kernel).with_sketches(crate::fake::FakeSketches::new())
+        kernel
     }
 
     /// `features` rebuilt on `engine`, every pad built.
@@ -8297,40 +8306,173 @@ mod tests {
         // then, besides the round's first (let finish before the boxes' make is let go),
         // placing all seventeen sketches settled. Counting the jobs running alone, it had
         // room at every settle: a look each.
-        use crate::kernel::{Op, Primitive};
         let engine = planar_engine(MOST_AT_ONCE);
-        let make = engine
-            .kernel()
-            .hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
-        let moves = engine.kernel().hold(
+        assert_eq!(looks_with_b1_to_b63_moved_held(&engine, engine.kernel()), 2);
+    }
+
+    /// How many prisms `fake` has been asked for.
+    fn prisms_asked(fake: &crate::fake::FakeKernel) -> usize {
+        fake.asked()
+            .iter()
+            .filter(|call| matches!(call.op, crate::kernel::Op::Prism { .. }))
+            .count()
+    }
+
+    /// Waits up to a minute until `fake` has been asked for `n` prisms.
+    fn wait_prisms(fake: &crate::fake::FakeKernel, n: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while prisms_asked(fake) < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} prisms asked",
+                prisms_asked(fake)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `wide(80)` rebuilt on `engine`, whose kernel's work is `fake`'s (MOST_AT_ONCE threads
+    /// or more), with the moves of b1 to b63 held: the looks ahead ended once the seventeen
+    /// pads whose boxes settle meanwhile (b0's, and b64's to b79's) have had their prisms
+    /// asked, which are asked once their sketches are placed, on the one thread that looks,
+    /// so every look before them has ended. The rebuild is then let finish, and published.
+    fn looks_with_b1_to_b63_moved_held<K: Kernel + 'static>(
+        engine: &Recompute<K>,
+        fake: &crate::fake::FakeKernel,
+    ) -> usize {
+        use crate::kernel::{Op, Primitive};
+        let make = fake.hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+        let moves = fake.hold(
             |op| matches!(op, Op::Translate { offset, .. } if (20.0..=1260.0).contains(&offset[0])),
         );
         let run = engine.start(checked_of(&wide(80)));
         assert!(engine.wait_looks(1, Duration::from_secs(60)));
         make.release();
-        // The seventeen pads' prisms, each asked once its sketch is placed, on the one
-        // thread that looks: so every look before them has ended.
-        let prisms = || {
-            engine
-                .kernel()
-                .asked()
-                .iter()
-                .filter(|call| matches!(call.op, Op::Prism { .. }))
-                .count()
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        while prisms() < 17 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{} prisms asked",
-                prisms()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_prisms(fake, 17);
         let looks = engine.looks_ended();
         moves.release();
         assert!(matches!(
             run.wait_timeout(Duration::from_secs(60)),
+            Ok(Ok(RunOutcome::Published(_)))
+        ));
+        looks
+    }
+
+    /// A kernel that says nothing of its capacity, so has the trait's default, unbounded: a
+    /// fake's work, the fake shared with the test, which holds and counts its requests.
+    struct Silent(Arc<crate::fake::FakeKernel>);
+
+    impl Kernel for Silent {
+        fn identity(&self) -> &str {
+            self.0.identity()
+        }
+
+        fn generation(&self) -> Generation {
+            self.0.generation()
+        }
+
+        fn advance(&self, generation: Generation) {
+            self.0.advance(generation);
+        }
+
+        fn submit<T: Send + 'static>(
+            &self,
+            generation: Generation,
+            request: KernelRequest<T>,
+        ) -> crate::pool::Pending<T> {
+            self.0.submit(generation, request)
+        }
+    }
+
+    #[test]
+    fn a_look_ahead_on_a_kernel_of_more_threads_than_a_round_waits_while_the_rounds_threads_are_full()
+     {
+        // M5's milestone review, round 5 (T5-M1): the room is the kernel's capacity at most
+        // the round's threads, MOST_AT_ONCE. The rebuild of the test above on a kernel of
+        // twice as many threads: the round still runs at most MOST_AT_ONCE jobs, 63 of them
+        // the held moves, so each of the seventeen settles but the last finds the jobs
+        // running beside it and those ready (63 + 16 down to 63 + 1) at least MOST_AT_ONCE,
+        // no room: two looks, as there. Taken uncapped, the room is 128, which 63 + 16 never
+        // reaches: a look at each settle, eighteen in all.
+        let engine = planar_engine(2 * MOST_AT_ONCE);
+        assert_eq!(looks_with_b1_to_b63_moved_held(&engine, engine.kernel()), 2);
+    }
+
+    #[test]
+    fn a_look_ahead_on_a_kernel_that_says_nothing_of_its_capacity_waits_while_the_rounds_threads_are_full()
+     {
+        // M5's milestone review, round 5 (T5-M1): a kernel that keeps the trait's unbounded
+        // capacity has the round's own room, MOST_AT_ONCE: two looks, as on the fake of as
+        // many threads. Taken uncapped, the room is usize::MAX: a look at each settle,
+        // eighteen in all.
+        let fake = Arc::new(planar_kernel(2 * MOST_AT_ONCE));
+        let engine = Recompute::new(Silent(Arc::clone(&fake)))
+            .with_sketches(crate::fake::FakeSketches::new());
+        assert_eq!(engine.kernel().capacity(), usize::MAX);
+        assert_eq!(looks_with_b1_to_b63_moved_held(&engine, &fake), 2);
+    }
+
+    #[test]
+    fn a_look_put_off_while_the_round_is_full_is_taken_by_a_later_job_that_ends_with_room() {
+        // M5's milestone review, round 5 (T5-M2): a look due while the round is full is kept,
+        // and taken by the next job to end with room, whatever feature it settles. The
+        // eighty boxes above, on a kernel of MOST_AT_ONCE threads, with a box x0 besides, at
+        // -100 with no sketch on it, last in the document, its measure held. Every box is the
+        // one make they share, b0's own, moved (but b0): once the make is let go, its users
+        // are queued in the document's order, the moves of b1 to b79 and then x0's, and b0's
+        // measure after them. The first 63, b1 to b63's, hold 63 of the round's 64 threads,
+        // and the one left runs the rest in the order they're queued: the moves of b64 to b79
+        // and x0, then the measures, each queued as its box is made, so b0's, b64's to
+        // b79's, and x0's last. Each of the seventeen boxes' measures settles a box a sketch
+        // waits on, so a look falls due, and finds 63 jobs running beside it and at least
+        // x0's measure ready: 64, no room. x0's measure, let go, ends with 63 running beside
+        // it and none ready: room, so the look due is taken then, placing the seventeen
+        // sketches, whose pads' prisms are asked while the moves are still held. A look
+        // dropped for want of room is never taken there: no prism is asked until the moves
+        // are let go.
+        use crate::kernel::{Op, Primitive};
+        fn of_x0(op: &Op) -> bool {
+            matches!(op, Op::Summarize { shape }
+                if crate::fake::FakeKernel::describe(shape)
+                    .is_some_and(|made| made.ends_with(", -100, 0, 0)")))
+        }
+        let engine = planar_engine(MOST_AT_ONCE);
+        let fake = engine.kernel();
+        let make = fake.hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+        let moves = fake.hold(
+            |op| matches!(op, Op::Translate { offset, .. } if (20.0..=1260.0).contains(&offset[0])),
+        );
+        let x0 = fake.hold(of_x0);
+        let mut features = wide(80);
+        features.push(
+            r#"{"id": "x0000000", "type": "box", "v": 1, "name": "X", "position": [-100, 0, 0], "length": 10, "width": 10, "height": 10}"#
+                .to_owned(),
+        );
+        let run = engine.start(checked_of(&features));
+        let wait = Duration::from_secs(60);
+        assert!(engine.wait_looks(1, wait));
+        make.release();
+        // x0's measure is asked by the one thread left, after the seventeen boxes' measures,
+        // each settled, its look put off.
+        let deadline = std::time::Instant::now() + wait;
+        while !fake.asked().iter().any(|call| of_x0(&call.op)) {
+            assert!(std::time::Instant::now() < deadline, "x0 wasn't measured");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let measured = fake
+            .asked()
+            .iter()
+            .filter(|call| matches!(call.op, Op::Summarize { .. }) && !of_x0(&call.op))
+            .count();
+        assert_eq!(measured, 17);
+        assert_eq!(engine.looks_ended(), 1);
+        assert_eq!(prisms_asked(fake), 0);
+        x0.release();
+        wait_prisms(fake, 17);
+        let looks = engine.looks_ended();
+        moves.release();
+        assert!(matches!(
+            run.wait_timeout(wait),
             Ok(Ok(RunOutcome::Published(_)))
         ));
         assert_eq!(looks, 2);
