@@ -2980,6 +2980,22 @@ fn a_parallel_line_across_a_centreline_is_refused_as_a_point_is() {
 }
 
 #[test]
+fn a_line_along_a_centreline_has_no_side_so_no_pointer_is_across_from_it() {
+    // The construction line (0, -10)-(0, 40) and L (0, 50)-(0, 70), on its line. L picked
+    // first, the centreline second: parallel, so SD4, the centreline's `from` (0, -10) to L,
+    // which it's on: no distance, wherever the pointer is. L is on neither side of the
+    // centreline, so the pointer on its right, (20, 5), or its left, (-20, 5), is never
+    // across from it.
+    let s = with_line(centreline(50.0), "n0000002", [0.0, 50.0], [0.0, 70.0]);
+    let mut d = Dim::new(s);
+    d.click(0.0, 60.0).click(0.0, 20.0).click(20.0, 5.0);
+    assert_eq!(d.messages, vec![Message::NoDistance]);
+    d.click(-20.0, 5.0);
+    assert_eq!(d.messages, vec![Message::NoDistance, Message::NoDistance]);
+    assert_eq!(d.modify(), None);
+}
+
+#[test]
 fn a_pointer_a_subnormal_distance_across_a_centreline_is_across() {
     // p a nanometre left of the y axis, (-1e-6, 5): 0.000001 to its left. The pointer at
     // (1e-320, 5), a subnormal distance to its right, is across: refused. (The product of the

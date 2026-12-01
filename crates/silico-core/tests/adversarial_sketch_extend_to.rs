@@ -487,6 +487,39 @@ fn an_arc_sent_to_its_own_end_written_with_a_negative_zero_changes_nothing() {
 }
 
 #[test]
+fn an_arcs_end_sent_exactly_1e_7_mm_off_its_circle_is_taken() {
+    // Arc r0 about the origin of radius r = 2^-21 mm, counter-clockwise from (−r, 0) to
+    // (0, r). Its end sent to (r + 1e-7, 0): 1e-7 mm off its circle exactly, since 1e-7 as a
+    // double is a whole number of 2^-73, r's ulp and r + 1e-7's, so both the sum and its
+    // difference from r are exact. Within the tolerance, which takes 1e-7 itself, as a
+    // line's: the end put there, half a turn from the start.
+    let r = libm::exp2(-21.0);
+    let to = r + 1e-7;
+    assert_eq!(to - r, 1e-7);
+    let before = doc(
+        &[
+            p("z0000000", [0.0, 0.0]),
+            p("s0000000", [-r, 0.0]),
+            p("e0000000", [0.0, r]),
+        ],
+        &[],
+        &[],
+        &[arc("r0000000", "z0000000", "s0000000", "e0000000")],
+    );
+    assert_eq!(gate_of(&before), Vec::<String>::new());
+    let edited = extend(
+        sketch_of(&before),
+        &id("r0000000"),
+        End::End,
+        By::To(xy(to, 0.0)),
+        &mut FakeSketches::new(),
+    )
+    .unwrap();
+    assert_eq!(at(&edited.sketch, "e0000000"), [to, 0.0]);
+    assert_eq!(edited.modified, [id("e0000000")]);
+}
+
+#[test]
 fn a_line_sent_an_ulp_past_its_end_moves_it_that_ulp() {
     // Exactly as given: (10 + ulp, 0) is a point other than the end.
     let before = doc(

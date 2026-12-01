@@ -916,6 +916,54 @@ fn a_cursor_end_asked_for_while_a_cancelled_move_answers_is_refused_as_after_it(
     assert!(fake.requests().is_empty());
 }
 
+#[test]
+fn a_cursor_end_asked_for_after_an_abandon_while_its_move_answers_keeps_the_begin() {
+    // An abandon (an app's cancel) asks for an end with nothing kept, and the drag's own end
+    // then answers with nothing kept (`abandon`'s doc). Here that end is asked for with a
+    // cursor while the abandoned move is still answering (the notifier says `finish` has
+    // looked at the end the abandon set): nothing kept all the same, the abandon's end never
+    // replaced by the cursor's, nor refused as an end after a cancel is.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (solvers, started) = pool();
+    let told = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&told);
+    let notify: Notify = Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let session = match begin_with(&solvers, Some(notify), |_| Ok(two_points())).unwrap() {
+        Begun::Open { session, .. } => session,
+        Begun::Conflicting(tags) => panic!("{tags:?}"),
+    };
+    let fake = started.lock().unwrap()[0].clone();
+    let (answering_tx, answering) = std::sync::mpsc::channel::<()>();
+    let (go, go_rx) = std::sync::mpsc::channel::<()>();
+    let (go_rx, answering_tx) = (Mutex::new(go_rx), Mutex::new(answering_tx));
+    fake.answer_moves(move |begin, to| {
+        answering_tx.lock().unwrap().send(()).unwrap();
+        go_rx.lock().unwrap().recv().unwrap();
+        Ok(FakeSketches::dragged(begin, to))
+    });
+    let moving = session.move_to([1.0, 1.0]).unwrap();
+    answering.recv_timeout(WAIT).unwrap();
+    session.abandon();
+    let before = told.load(Ordering::SeqCst);
+    let ending = std::thread::spawn(move || session.end(Some([1.0, 1.0])));
+    // `finish` tells the notifier once it has looked at the end, where it would set its own
+    // were none set; the drag's thread, in the move, tells it nothing meanwhile.
+    let seen = Arc::clone(&told);
+    assert!(within(move || {
+        while seen.load(Ordering::SeqCst) == before {
+            std::thread::yield_now();
+        }
+    }));
+    go.send(()).unwrap();
+    let ended = ending.join().unwrap().unwrap();
+    assert_eq!(ended.kept, Kept::Begin);
+    assert_eq!(ended.values, None);
+    assert_eq!(moving.wait(), MoveOutcome::Cancelled);
+    assert!(fake.requests().is_empty());
+}
+
 /// `ticket`'s outcome, within [`WAIT`]: a move held in the fake that a cancel didn't stop
 /// would wait forever, so it fails the test instead.
 fn answered(ticket: &MoveTicket) -> MoveOutcome {

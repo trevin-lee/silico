@@ -2944,6 +2944,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_solver_that_cant_drag_refuses_a_drags_move_and_end_as_silicos_bug() {
+        // The trait's own answers, for a solver that only solves ("a solver that can't drag
+        // refuses"): a drag's move and its end each refused as internal, never done.
+        struct Solves;
+        impl SketchSolver for Solves {
+            fn solve(&mut self, _: SketchSystem) -> Result<Solved, Error> {
+                Err(Error::new(
+                    ErrorCode::Internal,
+                    "no solve is asked of it here",
+                ))
+            }
+        }
+        let said = |e: Error| {
+            (
+                e.code(),
+                e.message().to_owned(),
+                e.suggestion().map(str::to_owned),
+            )
+        };
+        let refused = Err((
+            ErrorCode::Internal,
+            "this sketch solver can't drag a sketch".to_owned(),
+            Some(crate::worker::SILICO_BUG.to_owned()),
+        ));
+        let mut solver = Solves;
+        assert_eq!(solver.drag_end().map_err(said), refused);
+        assert_eq!(
+            solver
+                .drag_move([1.0, 1.0], Duration::from_secs(1))
+                .map(|_| ())
+                .map_err(said),
+            refused
+        );
+    }
+
+    #[test]
     fn a_reversed_angle_to_a_line_of_no_length_is_measured_as_planegcs_takes_its_differences() {
         // a runs along +x; b's ends are at one place. Taken from its end to its start, as
         // PlaneGCS takes it from the swapped points, b's direction is (5 − 5, 5 − 5) =

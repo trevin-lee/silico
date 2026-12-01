@@ -197,9 +197,6 @@ crates/silico-core/src/cache/at.rs | open_dir_through_links | replace | with ^ |
 crates/silico-core/src/cache/at.rs | path_of | replace path_of -> rustix::io::Result<PathBuf> with Ok(Default::default()) | #212
 # The stub for systems that are neither macOS nor Linux, the same key: not compiled on Linux.
 crates/silico-core/src/cache/at.rs | path_of | replace path_of -> rustix::io::Result<PathBuf> with Ok(Default::default()) | #212
-# The drag client's end once the drag is closed: && to || sets an end the thread never
-# reads, since it closed and returned with no move running (#246).
-crates/silico-core/src/drag.rs | DragSession::finish | replace && with || | #246
 # A drag's worker-gone check: its own stopper's flag is set only as it kills the worker,
 # and a stopped worker is reaped, so the exit check finds both (#246).
 crates/silico-core/src/sketch.rs | <impl SketchSolver for SketchWorker>::session_stopper | replace || with && | #246
@@ -207,7 +204,7 @@ crates/silico-core/src/sketch.rs | <impl SketchSolver for SketchWorker>::session
 # arc's ends within the floor at half a turn needs a radius the gate refuses (#259).
 crates/silico-core/src/extend.rs | extend_line | replace < with <= | #259
 crates/silico-core/src/extend.rs | extend_arc | replace > with >= | #259
-crates/silico-core/src/document/sketch_edit/trim.rs | trim | replace > with >= | #242
+crates/silico-core/src/document/sketch_edit/trim.rs | trim_with | replace > with >= | #242
 crates/silico-core/src/document/sketch_edit/trim.rs | joins_constraint | replace match guard join.tangent.is_some() with true | #242
 crates/silico-core/src/document/sketch_edit/trim.rs | carry | replace match guard a == curve || b == curve with true | #242
 crates/silico-core/src/document/sketch_edit/trim.rs | crossings | replace > with == | #242
@@ -273,24 +270,19 @@ crates/silico-core/src/document/suppression.rs | any_tool_suppressed | replace &
 crates/silico-core/src/document/suppression.rs | has_tool | replace == with != | #304
 crates/silico-core/src/document/suppression.rs | has_tool | replace has_tool -> bool with true | #304
 # Only the gate's documents reach these (the rebuild's plan and a model's timeline, and
-# `unsuppress`, all of a Checked), with each ID once: a feature's base, tool, sketch, or a
-# name's maker at its own place is its own ID, which the gate refuses ("a feature can't use
-# itself"; a name of a feature not before it doesn't parse).
+# `unsuppress`'s `unsuppressing`, all of a Checked), with each ID once: a feature's base,
+# tool, sketch, a pattern's original, or a name's maker at its own place is its own ID, which
+# the gate refuses ("a feature can't use itself"; a name of a feature not before it doesn't
+# parse).
 crates/silico-core/src/document/suppression.rs | effective_inputs | replace < with <= | #304
-crates/silico-core/src/document/suppression.rs | unsuppress | replace < with <= | #304
-crates/silico-core/src/document/suppression.rs | unsuppress | replace < with <= | #304
-crates/silico-core/src/document/suppression.rs | unsuppress | replace < with <= | #304
+crates/silico-core/src/document/suppression.rs | unsuppressing | replace < with <= | #304
+crates/silico-core/src/document/suppression.rs | unsuppressing | replace < with <= | #304
+crates/silico-core/src/document/suppression.rs | unsuppressing | replace < with <= | #304
 crates/silico-core/src/document/suppression.rs | suppressed_root | replace < with <= | #304
 # A base at the feature's own place: only a fillet or chamfer stores names, and its only
 # input is that base, itself, so no solid has it as consumer; the walk from each maker
 # (each before it) never reaches it and ends with no consumer or one past it, as `None`.
 crates/silico-core/src/document/suppression.rs | lost | replace < with <= | #304
-# In a document the gate took, no unsuppressed feature lacks its sketch, a name's maker, a
-# lost name's boolean, or a chain's root (the gate's own rule), and fewer suppressed lack
-# fewer; a feature already unsuppressed in this call was looked at already, and its needs
-# found then are unsuppressed now. So the features the guard skips, looked at again, add
-# nothing: the same flags.
-crates/silico-core/src/document/suppression.rs | unsuppress | replace match guard *flag with true | #304
 # An arc's placed end off its circle by exactly the f64 1e-8: the two distances it's the
 # difference of are within a few ulps of the radius, so it's a multiple of the radius's
 # ulp, at least 2^-76 for any radius the gate takes (over 1e-7 mm), and fl(1e-8) is an odd
@@ -786,3 +778,36 @@ crates/silico-render/src/render.rs | edges | replace > with >= | #613
 # error that bug's read words.
 crates/silico-core/src/command/session/revisions.rs | not_held | delete match arm [] | #618
 crates/silico-core/src/command/sketch.rs | unsolved | delete match arm Some([first, ..]) | #618
+# The M5 milestone mutants from batch 2 on (#625). `remove`'s `Named::text` is read only for
+# a member that names no member (`member()` none: a fixed reference); an `ElementId` always
+# names one, so its `text` is never read.
+crates/silico-core/src/document/sketch_edit.rs | <impl Named for ElementId>::text | replace <impl Named for ElementId>::text -> &str with "" | #625
+crates/silico-core/src/document/sketch_edit.rs | <impl Named for ElementId>::text | replace <impl Named for ElementId>::text -> &str with "xyzzy" | #625
+# The gate's tangent rule, three `<` in all with #277's: it compares the places of holds
+# (`on`, `tangent_on`, `midpoint`) with the place `i` of the `tangent` it judges, which is
+# no hold, so no place equals `i`; and two `tangent_on`s found at one place are one
+# constraint, the same tuple either way.
+crates/silico-core/src/document/sketch_gate.rs | check | replace < with <= | #625
+crates/silico-core/src/document/sketch_gate.rs | check | replace < with <= | #625
+# The fake's shapes: one of no solid lists no solid's faces (a primitive's one solid, a
+# sweep's one per region, a boolean's or copies' from its base, which has none when the
+# result has none), so `several` is empty where the arm gives `Vec::new()`; and a box's
+# corners taken low for a bit set rather than clear are the same eight corners.
+crates/silico-core/src/fake.rs | one_solid | delete match arm 0 | #625
+crates/silico-core/src/fake.rs | Measured::placed | replace == with != | #625
+# Smart Dimension: a point off a line at 0 is on it at the nanometre, refused before its
+# side is read.
+crates/silico-core/src/sketch_tools/dimension.rs | off_line | replace > with >= | #625
+# A pick's place with a coordinate that isn't finite makes every distance the pointer
+# measures NaN or infinite, never within a finite tolerance: nothing found either way. A
+# tolerance of 0 (or -0) kept as it is is 0 in every comparison the pointer makes.
+crates/silico-core/src/sketch_tools/infer.rs | picking | replace && with || | #625
+crates/silico-core/src/sketch_tools/infer.rs | picking | replace > with >= | #625
+# A relation is compared only with the sketch's of its type and its references (sorted):
+# with the same two (or, for a symmetric, the same about too), one swapped holds both
+# equalities or neither.
+crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #625
+crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #625
+# A frame's vertices' discs: a point cloud of none is drawn as nothing by re_renderer
+# (`PointCloudDrawData::new`'s empty vertices).
+crates/silico-render/src/render.rs | Renderer::build | replace > with >= | #625
