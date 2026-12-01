@@ -1946,6 +1946,9 @@ struct Looked {
     /// The number of a round's thread whose start fails, once: a test's stand-in for the
     /// system refusing a thread ([`Recompute::refuse_thread`]).
     refused: Option<usize>,
+    /// Whether the start of the next round's look ahead thread fails, once
+    /// ([`Recompute::refuse_ahead_thread`]).
+    refused_ahead: bool,
 }
 
 /// A test's hold on an engine's background naming ([`Recompute::hold_naming`]): while
@@ -2638,6 +2641,13 @@ impl<K: Kernel + 'static> Recompute<K> {
     #[cfg(test)]
     pub(crate) fn refuse_thread(&self, n: usize) {
         lock(&self.engine.looks.state).refused = Some(n);
+    }
+
+    /// Makes the start of the next round's look ahead thread (`recompute-{generation}-ahead`)
+    /// fail, once, as the system refusing a thread would.
+    #[cfg(test)]
+    pub(crate) fn refuse_ahead_thread(&self) {
+        lock(&self.engine.looks.state).refused_ahead = true;
     }
 
     /// Lets the background's naming held by [`hold_naming`](Self::hold_naming) go on.
@@ -5487,14 +5497,22 @@ impl<K: Kernel + 'static> Engine<K> {
             };
             self.servers(serving, scope, threads)?;
             if looks {
-                let looking = std::thread::Builder::new()
-                    .name(format!("recompute-{}-ahead", generation.0))
-                    .spawn_scoped(scope, move || {
-                        let _entered = serving.parent.enter();
-                        self.look_ahead_caught(serving, scope);
-                        self.job_ended(serving, scope);
-                    })
-                    .map(drop);
+                #[cfg(test)]
+                let refused = std::mem::take(&mut lock(&self.looks.state).refused_ahead);
+                #[cfg(not(test))]
+                let refused = false;
+                let looking = if refused {
+                    Err(std::io::Error::other("a test's refused thread"))
+                } else {
+                    std::thread::Builder::new()
+                        .name(format!("recompute-{}-ahead", generation.0))
+                        .spawn_scoped(scope, move || {
+                            let _entered = serving.parent.enter();
+                            self.look_ahead_caught(serving, scope);
+                            self.job_ended(serving, scope);
+                        })
+                        .map(drop)
+                };
                 // No look ahead: what waits is placed at the round's end, as without one.
                 if looking.is_err() {
                     serving.stopped_running();
@@ -8249,6 +8267,11 @@ mod tests {
             let (looks, passes) = (engine.looks_ended(), engine.look_passes());
             assert!(looks <= 4, "{k} boxes: {looks} looks");
             assert!(passes <= 8, "{k} boxes: {passes} passes");
+            // Each look passes at least once: the round's first finds every sketch waiting.
+            assert!(
+                passes >= looks && looks >= 1,
+                "{k} boxes: {looks} looks, {passes} passes"
+            );
         }
     }
 
@@ -8327,6 +8350,19 @@ mod tests {
         // a later round, which starts afresh.
         assert_eq!(lock(&engine.engine.looks.state).refused, None);
         assert_eq!(engine.threads_by_round().first(), Some(&MOST_AT_ONCE));
+    }
+
+    #[test]
+    fn a_round_whose_look_ahead_thread_cant_start_places_its_sketches_at_its_end() {
+        // #623's mutants: the round's own look ahead, counted as running before its thread
+        // starts, is counted so no longer if the thread can't start, so the round still
+        // ends, and places its sketches' faces there, as a round without a look ahead does:
+        // every pad built, with no look taken. Kept as running, the round never ended.
+        let engine = planar_engine(2);
+        engine.refuse_ahead_thread();
+        published_wide(&engine, &wide(4), 4);
+        assert!(!lock(&engine.engine.looks.state).refused_ahead);
+        assert_eq!(engine.looks_ended(), 0);
     }
 
     #[test]
