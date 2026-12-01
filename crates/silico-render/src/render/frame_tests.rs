@@ -9051,7 +9051,7 @@ fn a_body_no_stroke_or_face_of_can_reach_the_image_takes_none_of_a_frames_budget
             // out, 0.81791 depth.
             //
             // Body 1, a strip 1 mm under the eye, x from −8.9 to 20 and y from −1.2 to −1.1:
-            // at each corner of its box, depth × 0.81791 − x across is −0.2682 at (−8.9, −1.1),
+            // at each corner of its box, depth × 0.81791 − x across is −0.2681 at (−8.9, −1.1),
             // −0.3966 at (−8.9, −1.2), −3.989 at (20, −1.1), and −4.118 at (20, −1.2), so
             // every corner is right of where any stroke reaches the image from: nothing of
             // it can have a pixel. Its box isn't wholly outside the image's own frustum,
