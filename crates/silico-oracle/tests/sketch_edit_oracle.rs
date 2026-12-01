@@ -3644,18 +3644,19 @@ fn a_drag_a_reference_reaches_is_compared_in_full_freecads_reference_left_out() 
 
 #[test]
 fn a_reference_an_edit_carries_is_measured_from_freecads_geometry_not_its_stored_value() {
-    // A line (0, 0)-(10, 0) whose reference length is stored as 7, split at x 4: FreeCAD's
-    // split carries the reference to the distance between the line's far ends, (0, 0) and
-    // (10, 0), 10 mm by hand. The harness reports it measured, 10, not the 7 stored, as
-    // FreeCAD main and Silico evaluate a reference (#se-references-left-out).
+    // A line (1, 2)-(7, 10) whose reference length is stored as 7, split at (4, 6): FreeCAD's
+    // split carries the reference to the distance between the line's far ends, sqrt(6² + 8²)
+    // = 10 mm by hand (where its x part is 6 and the far end's distance from the origin
+    // 12.21). The harness reports it measured, 10, not the 7 stored, as FreeCAD main and
+    // Silico evaluate a reference (#se-references-left-out).
     let split = case_of(
         "split_a_line_with_a_reference_length",
-        r#""points": [{"id": "p0000001", "x": 0, "y": 0, "construction": false}, {"id": "p0000002", "x": 10, "y": 0, "construction": false}],
+        r#""points": [{"id": "p0000001", "x": 1, "y": 2, "construction": false}, {"id": "p0000002", "x": 7, "y": 10, "construction": false}],
         "lines": [{"id": "n0000003", "from": "p0000001", "to": "p0000002", "construction": false}], "circles": [], "arcs": [],
         "constraints": [{"id": "k0000004", "type": "length", "line": "n0000003", "value": 7, "driving": false}]"#,
         Edit::Split {
             curve: "n0000003".to_owned(),
-            at: vec![[4.0, 0.0]],
+            at: vec![[4.0, 6.0]],
         },
     );
     let mut worker = SketchWorker::start().unwrap();
