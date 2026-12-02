@@ -2886,16 +2886,18 @@ struct Window {
 
 /// Whether a solution puts a symmetry's two points, `a` and `b`, at one place: within OCCT's
 /// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE) (1e-7 mm, `Precision::Confusion()`,
-/// defined in silico-protocol's `primitive.rs`), inclusive, not only at one place to the bit:
-/// the gate's floor for a size, a line of that length or less being none
-/// (`document::sketch_gate`'s `size_problem`), and the profile's one place (`profile`'s
-/// `touching`). A solve
-/// that brings the two together (a point held on the line it's mirrored about is its own
-/// mirror) leaves them as far apart as its rounding does, and PlaneGCS scales the symmetry's
-/// perpendicular row by one over the line between them: 3.6e-15 mm apart, the next solve's
-/// diagnosis read every other constraint of the sketch redundant (`edit_230_466`), and
-/// slightly further apart, some of them, or none, by where the rounding left them. FreeCAD
-/// 1.1.3's next solve of its own result there finds 16 of its 17 constraints redundant.
+/// defined in silico-protocol's `primitive.rs`), inclusive, not only at one place to the bit.
+/// That's one place throughout Silico: the gate's floor for a size, a line of that length or
+/// less being none (`document::sketch_gate`'s `size_problem`), and the profile's one place
+/// (`profile`'s `touching`); FreeCAD's sketch takes a point within it of a symmetry's line as
+/// on it (`365af33fc6`, `Precision::Confusion()`). A solve that brings the two together (a
+/// point held on the line it's mirrored about is its own mirror) leaves them as far apart as
+/// its rounding does, and a pair that close is no line to measure the symmetry by: PlaneGCS
+/// scales the symmetry's perpendicular row by one over the line between them, so a pair a few
+/// ulps apart (3.6e-15 mm, `edit_230_466`) swamps the next solve's diagnosis, which read every
+/// other constraint of the sketch redundant, some of them, or none, by where the rounding left
+/// the pair. Further apart within the tolerance the diagnosis can hold (a pair 2e-9 mm apart
+/// scales the row by about 3e7); the bound is OCCT's one place, not the diagnosis's limit.
 fn symmetry_collapsed(a: [f64; 2], b: [f64; 2]) -> bool {
     silico_protocol::distance(a, b) <= silico_protocol::LENGTH_TOLERANCE
 }
@@ -2977,6 +2979,8 @@ mod tests {
             ([0.0, 0.0], [0.0, past], false),
             (at, [at[0], -10.109999999999996], true),
             ([0.0, 0.0], [3e-8, 4e-8], true),
+            // 8.5e-8 apart on the diagonal: |dx| + |dy| would be 1.2e-7.
+            ([0.0, 0.0], [6e-8, 6e-8], true),
             ([0.0, 0.0], [6e-8, 8.1e-8], false),
             ([0.0, 0.0], [f64::NAN, 0.0], false),
         ];

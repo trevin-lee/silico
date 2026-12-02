@@ -5346,6 +5346,29 @@ fn a_merge_that_collapses_a_symmetry_agrees_with_freecads_rollback_of_the_collap
             .unwrap()
             + 1;
         let others: Vec<usize> = (1..=n).filter(|&i| i != at).collect();
+        // FreeCAD's live outcome: the collapse's -3 (3 of 3 runs alone each), or, as one
+        // FreeCAD gave it in 1 of 4 runs, -2 with every constraint redundant or partly so (a
+        // rollback measured already). Either agrees.
+        let flagged = |i: &usize| {
+            edited.after.redundant.contains(i) || edited.after.partially_redundant.contains(i)
+        };
+        let collapse = match edited.after.code {
+            -3 => {
+                edited.after.conflicting == [at]
+                    && others.iter().all(|i| edited.after.redundant.contains(i))
+            }
+            -2 => edited.after.conflicting.is_empty() && (1..=n).all(|i| flagged(&i)),
+            _ => false,
+        };
+        assert!(
+            collapse && edited.after.malformed.is_empty(),
+            "{}: {:?}",
+            p.name,
+            edited.after
+        );
+        let live = verdict(p, fc.as_ref());
+        agrees(&live);
+        assert!(live.refused, "{}: {live:?}", p.name);
         // FreeCAD's form as measured, whatever this run gave.
         let measured = {
             let others = others.clone();
@@ -5480,6 +5503,35 @@ fn a_merge_that_collapses_a_symmetry_agrees_with_freecads_rollback_of_the_collap
             assert!(!v.refused && !v.how.is_empty(), "{refusal}: {v:?}");
         }
     }
+}
+
+#[test]
+fn the_known_merges_a_symmetry_collapses_are_refused_by_their_rules() {
+    // KNOWN's edit_52_215 and edit_185_202, whose FreeCAD answers vary, are shown known only
+    // while Silico's side is their rule's refusal: edit_52_215 the collapsed k0000022
+    // (MergeSolveUnbuildable; its solve's pair a few ulps apart read 7 constraints redundant
+    // before), and edit_185_202 the gate's refusal of the symmetric k0000023 mirroring an end
+    // of n0000005 about n0000005 itself (MergeHoldsOwn).
+    let mut worker = SketchWorker::start().unwrap();
+    let mut prepared = [(52u64, 215usize), (185, 202)]
+        .into_iter()
+        .map(|(seed, n)| {
+            let mut sweep = silico_oracle::generate::sketch_edit_cases(seed, 500).unwrap();
+            prepare(&sweep.swap_remove(n), &mut worker).unwrap()
+        });
+    let p = prepared.next().unwrap();
+    assert_eq!(
+        (p.name.as_str(), rule(&p)),
+        ("edit_52_215", Some(Rule::MergeSolveUnbuildable))
+    );
+    assert_eq!(sketch_edit::collapsed_symmetries(&p), ["k0000022"]);
+    let p = prepared.next().unwrap();
+    assert_eq!(p.name, "edit_185_202");
+    assert!(
+        matches!(rule(&p), Some(Rule::MergeHoldsOwn(id)) if id == "k0000023"),
+        "{:?}",
+        p.silico
+    );
 }
 
 /// A constraint of `p`'s sketch that isn't a `symmetric`.
