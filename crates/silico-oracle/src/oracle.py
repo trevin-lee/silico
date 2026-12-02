@@ -581,6 +581,7 @@ def put_back(s, cap, refs=None):
         s.renameConstraint(i, cap["name"])
     if not cap["driving"]:
         s.setDriving(i, False)
+        s.setActive(i, False)
     return i
 
 
@@ -1151,7 +1152,50 @@ def built(doc, name, geometry, job):
             s.renameConstraint(i, c["name"])
         if not c["driving"]:
             s.setDriving(i, False)
+    references_off(s)
     return s
+
+
+def references_off(s):
+    """Each reference (non-driving) constraint of `s` made inactive, so FreeCAD 1.1.3's solves
+    and drags leave it out, as FreeCAD main (92894ea3a8) and Silico do, which evaluate a
+    reference from the solved geometry; 1.1.3 solves for its value, which pulls free geometry
+    toward it (sketcher.md, "Reference constraints"; sketch-edit.md#se-references-left-out).
+    Its value is measured after the solve (reference_value)."""
+    for i, c in enumerate(s.Constraints):
+        if not c.Driving and c.IsActive:
+            s.setActive(i, False)
+
+
+def reference_value(s, c):
+    """Reference `c`'s value measured from `s`'s geometry, as FreeCAD main and Silico evaluate
+    one after the solve: a distance, a line's length, between two points, or from a point to a
+    line, or its x or y part. The only references the sketch-edit cases make are lengths,
+    which an edit can carry to such a distance; another kind is the harness's failure, never a
+    value."""
+    refs = refs_of(c)
+    point = lambda g, pos: s.getPoint(g, pos)
+    line = lambda g: g >= 0 and curve_kind(s.Geometry[g]) == "line"
+    if c.Type == "Distance":
+        if len(refs) == 1 and refs[0][1] == 0 and line(refs[0][0]):
+            a, b = point(refs[0][0], 1), point(refs[0][0], 2)
+            return math.hypot(b.x - a.x, b.y - a.y)
+        if len(refs) == 2 and refs[0][1] != 0 and refs[1][1] != 0:
+            a, b = point(*refs[0]), point(*refs[1])
+            return math.hypot(b.x - a.x, b.y - a.y)
+        if len(refs) == 2 and refs[0][1] != 0 and refs[1][1] == 0 and line(refs[1][0]):
+            q = point(*refs[0])
+            a, b = point(refs[1][0], 1), point(refs[1][0], 2)
+            return abs((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / math.hypot(b.x - a.x, b.y - a.y)
+    if c.Type in ("DistanceX", "DistanceY"):
+        axis = (lambda v: v.x) if c.Type == "DistanceX" else (lambda v: v.y)
+        if len(refs) == 1 and refs[0][1] == 0 and line(refs[0][0]):
+            return axis(point(refs[0][0], 2)) - axis(point(refs[0][0], 1))
+        if len(refs) == 1 and refs[0][1] != 0:
+            return axis(point(*refs[0]))
+        if len(refs) == 2 and refs[0][1] != 0 and refs[1][1] != 0:
+            return axis(point(*refs[1])) - axis(point(*refs[0]))
+    raise RuntimeError("reference %r (%s, %s) isn't one the harness measures" % (c.Name, c.Type, refs))
 
 
 def placed_solve(doc, job):
@@ -1166,12 +1210,54 @@ def placed_solve(doc, job):
     return {"solve": solve_state(p), "geometry": geometry_now(p)}
 
 
+def also_redundant(doc, s, after):
+    """Where the last solve of `s` names one constraint redundant, F: each other constraint j
+    (index from 1) that's a redundancy beside it, which a copy of `s` without j shows: its solve
+    names F again, alone, at the same degrees of freedom, and without both j and F it solves
+    clean at those degrees of freedom. Which of the two a solve names follows PlaneGCS's
+    pivots, which Silico's shared points order otherwise (sketch-edit.md#se-which-of-a-redundant-set).
+    Empty otherwise."""
+    if len(after["redundant"]) != 1 or after["conflicting"] or after["malformed"]:
+        return []
+    named = after["redundant"][0]
+    geometry = [g.copy() for g in s.Geometry]
+    construction = [s.getConstruction(i) for i in range(len(geometry))]
+    constraints = list(s.Constraints)
+
+    def without(left_out):
+        t = doc.addObject("Sketcher::SketchObject", "Without")
+        for g, c in zip(geometry, construction):
+            t.addGeometry(g.copy(), c)
+        kept = [c for i, c in enumerate(constraints) if i + 1 not in left_out]
+        if kept:
+            t.addConstraint(kept)
+        references_off(t)
+        d = solve_state(t)
+        doc.removeObject(t.Name)
+        return d
+
+    out = []
+    for j in range(1, len(constraints) + 1):
+        if j == named:
+            continue
+        alone = without({j})
+        again = named - 1 if j < named else named
+        if alone["redundant"] != [again] or alone["conflicting"] or alone["malformed"] or alone["dof"] != after["dof"]:
+            continue
+        both = without({j, named})
+        clean = both["code"] == 0 and not (both["redundant"] or both["partially_redundant"] or both["conflicting"] or both["malformed"])
+        if clean and both["dof"] == after["dof"]:
+            out.append(j)
+    return out
+
+
 def sketch_edit(doc, job):
     s = built(doc, "S", job["geometry"], job)
     before = solve_state(s)
     ids_before = [s.getGeometryId(i) for i in range(len(s.Geometry))]
     applied = []
     SKETCH_EDITS[job["edit"]["kind"]](s, job["edit"], applied)
+    references_off(s)
     edited = geometry_now(s)
     after = solve_state(s)
     return {
@@ -1180,10 +1266,17 @@ def sketch_edit(doc, job):
         "edited": edited,
         "geometry": geometry_now(s),
         "constraints": [
-            {"kind": c.Type, "refs": refs_of(c), "value": c.Value, "driving": c.Driving, "name": c.Name}
+            {
+                "kind": c.Type,
+                "refs": refs_of(c),
+                "value": c.Value if c.Driving else reference_value(s, c),
+                "driving": c.Driving,
+                "name": c.Name,
+            }
             for c in s.Constraints
         ],
         "after": after,
+        "also_redundant": also_redundant(doc, s, after),
         "applied": sorted(set(applied)),
         "placed": placed_solve(doc, job) if job["edit"].get("placed") else None,
     }
