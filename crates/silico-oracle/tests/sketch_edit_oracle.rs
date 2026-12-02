@@ -4944,8 +4944,13 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
     // sweeps of PR #631). Silico makes each, its end written at the target and the sketch
     // solved from there (#se-extend-built), and the two agree under SETTLES_OTHERWISE's
     // harness limit. With FreeCAD's drag end unread, the limit isn't taken.
-    for (seed, index, end, short) in [(185, 300, "p0000002", 2.919), (225, 186, "p0000014", 0.387)]
-    {
+    // `needs`: whether FreeCAD, without the limit, differs in every run, so the case shows the
+    // limit is still needed: extend_225_186 does; extend_185_300 isn't asserted so, since
+    // FreeCAD agrees with Silico in some runs of it once references are left out (#629).
+    for (seed, index, end, short, needs) in [
+        (185, 300, "p0000002", 2.919, false),
+        (225, 186, "p0000014", 0.387, true),
+    ] {
         let name = format!("extend_{seed}_{index}");
         let mut sweep = silico_oracle::generate::sketch_extend_cases(seed, 500).unwrap();
         let case = sweep.swap_remove(index);
@@ -4990,6 +4995,9 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
                 .any(|e| e.starts_with("harness limit: FreeCAD 1.1.3's solve after its extend")),
             "{name}: {v:?}"
         );
+        if needs {
+            assert!(!v.how.is_empty(), "{name}: {v:?}");
+        }
         // The limit is narrow: before the solve, a FreeCAD place on a line Silico's drag left
         // where the case drew it, 1e-3 mm off, and FreeCAD's moving end 1e-3 mm off the
         // target, are each still a difference.
