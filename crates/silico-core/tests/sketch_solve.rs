@@ -2513,6 +2513,27 @@ fn a_symmetry_the_solution_collapses_is_an_invalid_result_naming_it() {
 }
 
 #[test]
+fn a_symmetry_about_a_point_the_solution_brings_within_occts_tolerance_is_collapsed() {
+    // As above, but p6 left 6e-8 mm from p1 and p7 between them, 3e-8 from each: within OCCT's
+    // 1e-7 mm, one place, so the symmetry is collapsed as at one place to the bit (the tests
+    // review's evil version kept the bitwise test for a symmetry about a point). At 1.2e-7
+    // from p1, p7 between them, it isn't.
+    let t = translate(&shapes2(
+        r#"{"id": "k0000001", "type": "symmetric", "a": "p0000001", "b": "p0000006", "about": "p0000007"}"#,
+    ));
+    let mut values = t.system.values.clone();
+    (values[16], values[17], values[18], values[19]) = (6e-8, 0.0, 3e-8, 0.0);
+    let e = read_back(&t, &answer(&t, values, SolveStatus::Success)).unwrap_err();
+    assert_eq!(
+        (e.code(), e.elements()),
+        (ErrorCode::InvalidResult, &["k0000001".to_owned()][..])
+    );
+    let mut values = t.system.values.clone();
+    (values[16], values[17], values[18], values[19]) = (1.2e-7, 0.0, 6e-8, 0.0);
+    read_back(&t, &answer(&t, values, SolveStatus::Success)).unwrap();
+}
+
+#[test]
 fn a_circle_or_arc_that_cant_be_built_is_named_and_a_free_circle_listed() {
     let t = translate(&shapes2(
         r#"{"id": "k0000001", "type": "horizontal", "line": "n0000001"}"#,

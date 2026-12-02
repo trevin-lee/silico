@@ -461,6 +461,58 @@ fn a_merge_of_two_locked_ends_makes_a_lock_redundant_and_is_refused_as_main_roll
     );
 }
 
+/// The sketch-edit sweep's `edit_230_466` (seed 230, case 466): a rectangle's base n0000005
+/// on y = -10.11, a line n0000014 on from its corner p0000002 held parallel to it, and two
+/// points, p0000030 and p0000031, symmetric about n0000005, drawn 2.818 mm either side.
+fn mirrored_pair_and_a_line_along_the_axis() -> String {
+    let sketch = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "edit_230_466", "plane": "xy", "points": [{"id": "p0000001", "x": -27.649, "y": -10.11, "construction": false}, {"id": "p0000002", "x": -12.894, "y": -10.11, "construction": false}, {"id": "p0000003", "x": -12.894, "y": 5.460000000000001, "construction": false}, {"id": "p0000004", "x": -27.649, "y": 5.460000000000001, "construction": false}, {"id": "p0000013", "x": 1.6029999999999998, "y": -10.11, "construction": false}, {"id": "p0000016", "x": 1.6029999999999998, "y": -4.770999999999999, "construction": false}, {"id": "p0000017", "x": 6.942, "y": -4.770999999999999, "construction": false}, {"id": "p0000020", "x": -32.784, "y": -2.605, "construction": false}, {"id": "p0000021", "x": -9.433, "y": -2.605, "construction": false}, {"id": "p0000024", "x": -21.349, "y": -9.197999999999999, "construction": false}, {"id": "p0000027", "x": -12.894, "y": -1.033, "construction": false}, {"id": "p0000030", "x": -17.306, "y": -7.292, "construction": false}, {"id": "p0000031", "x": -17.306, "y": -12.927999999999999, "construction": false}], "lines": [{"id": "n0000005", "from": "p0000001", "to": "p0000002", "construction": false}, {"id": "n0000006", "from": "p0000002", "to": "p0000003", "construction": false}, {"id": "n0000007", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000008", "from": "p0000004", "to": "p0000001", "construction": false}, {"id": "n0000014", "from": "p0000002", "to": "p0000013", "construction": false}, {"id": "n0000022", "from": "p0000020", "to": "p0000021", "construction": false}], "circles": [{"id": "c0000025", "center": "p0000024", "radius": 3.33, "construction": false}, {"id": "c0000028", "center": "p0000027", "radius": 3.33, "construction": false}], "arcs": [{"id": "a0000018", "center": "p0000016", "start": "p0000013", "end": "p0000017", "construction": false}], "constraints": [{"id": "k0000009", "type": "horizontal", "line": "n0000005"}, {"id": "k0000010", "type": "horizontal", "line": "n0000007"}, {"id": "k0000011", "type": "distance_x", "a": "origin", "b": "p0000001", "value": -27.649, "driving": true}, {"id": "k0000012", "type": "distance_y", "a": "origin", "b": "p0000001", "value": -10.11, "driving": true}, {"id": "k0000015", "type": "parallel", "a": "n0000005", "b": "n0000014"}, {"id": "k0000019", "type": "radius", "curve": "a0000018", "value": 5.339, "driving": true}, {"id": "k0000023", "type": "horizontal", "line": "n0000022"}, {"id": "k0000026", "type": "radius", "curve": "c0000025", "value": 3.33, "driving": true}, {"id": "k0000029", "type": "equal", "a": "c0000025", "b": "c0000028"}, {"id": "k0000032", "type": "symmetric", "a": "p0000030", "b": "p0000031", "about": "n0000005"}]}"#;
+    document(&[sketch])
+}
+
+#[test]
+fn a_merge_that_brings_a_symmetrys_points_together_is_refused_for_the_symmetry() {
+    // `edit_230_466`: p0000031 kept, n0000014's end p0000013 merged onto it. By hand, the
+    // merged point ends n0000014, which starts at n0000005's end p0000002 and is parallel to
+    // it, so it lies on n0000005's line; a point on the line it's mirrored about is its own
+    // mirror, so the solve must bring p0000030 onto p0000031: the symmetry collapses, as
+    // M3.3 refuses one (`invalid_result`, naming it). Silico's solve puts the two 3.6e-15 mm
+    // apart, not at one place to the bit, and its load, diagnosed there, read all ten
+    // constraints redundant, a refusal blaming the ten: PlaneGCS's perpendicular row is
+    // scaled by 1 / (the axis's length × the pair's distance), about 2e13 there, which swamps
+    // the rank of every other row. FreeCAD 1.1.3 shows the same: its first solve of the
+    // merge, diagnosed with the points apart, succeeds (0, 14 degrees of freedom) where the
+    // harness runs it, and its next solve of that result (a recompute, or the file opened
+    // again) finds 16 of its 17 constraints redundant, the symmetric partly, at 42 degrees
+    // of freedom (the CI VM, 2026-12-01).
+    let f = opened(&mirrored_pair_and_a_line_along_the_axis());
+    assert_eq!(f.problems(), []);
+    let (revision, text) = (f.revision(), f.text());
+    let refused = f.refused(
+        "sketch_merge",
+        &json!({"session": "s1", "revision": revision, "sketch": "s0000001", "points": ["p0000031", "p0000013"]}).to_string(),
+    );
+    let [error] = refused.as_array().unwrap().as_slice() else {
+        panic!("{refused}")
+    };
+    assert_eq!(
+        error,
+        &json!({
+            "code": "invalid_result",
+            "message": "after the merge, the solution puts a symmetry's two points at one place, where the next solve can't measure it",
+            "feature": "s0000001",
+            "elements": ["k0000032"],
+            "elements_total": 1,
+            "parameter": null,
+            "cause": null,
+            "suggestion": "share one point instead, or change the constraints that bring the two together",
+            "candidates": [],
+            "ranking": [],
+            "advice": null
+        })
+    );
+    assert_eq!((f.revision(), f.text()), (revision, text));
+}
+
 #[test]
 fn a_merge_of_touching_ends_solves_and_its_points_are_one() {
     // The ends ends_not_joined names, 4e-8 mm apart, merged with the least ID kept: the

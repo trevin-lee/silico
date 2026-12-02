@@ -2164,7 +2164,8 @@ impl Translation {
         }
         // A symmetry whose two points the solution puts at one place: the solver measures a
         // symmetry by the line between them, so no later solve could start from it
-        // (robustness review: a point held on the line it's mirrored about).
+        // (robustness review: a point held on the line it's mirrored about). See
+        // [`symmetry_collapsed`] for what one place is.
         let collapsed: Vec<Tag> = self
             .system
             .constraints
@@ -2172,7 +2173,8 @@ impl Translation {
             .filter_map(|c| match *c {
                 SolverConstraint::SymmetricLine { tag, a, b, .. }
                 | SolverConstraint::SymmetricPoint { tag, a, b, .. } => {
-                    no_distance(self.point_of(values, a), self.point_of(values, b)).then_some(tag)
+                    symmetry_collapsed(self.point_of(values, a), self.point_of(values, b))
+                        .then_some(tag)
                 }
                 _ => None,
             })
@@ -2882,6 +2884,24 @@ struct Window {
     tolerance: f64,
 }
 
+/// Whether a solution puts a symmetry's two points, `a` and `b`, at one place: within OCCT's
+/// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE) (1e-7 mm, `Precision::Confusion()`,
+/// defined in silico-protocol's `primitive.rs`), inclusive, not only at one place to the bit.
+/// That's one place throughout Silico: the gate's floor for a size, a line of that length or
+/// less being none (`document::sketch_gate`'s `size_problem`), and the profile's one place
+/// (`profile`'s `touching`); FreeCAD's sketch takes a point within it of a symmetry's line as
+/// on it (`365af33fc6`, `Precision::Confusion()`). A solve that brings the two together (a
+/// point held on the line it's mirrored about is its own mirror) leaves them as far apart as
+/// its rounding does, and a pair that close is no line to measure the symmetry by: PlaneGCS
+/// scales the symmetry's perpendicular row by one over the line between them, so a pair a few
+/// ulps apart (3.6e-15 mm, `edit_230_466`) swamps the next solve's diagnosis, which read every
+/// other constraint of the sketch redundant, some of them, or none, by where the rounding left
+/// the pair. Further apart within the tolerance the diagnosis can hold (a pair 2e-9 mm apart
+/// scales the row by about 3e7); the bound is OCCT's one place, not the diagnosis's limit.
+fn symmetry_collapsed(a: [f64; 2], b: [f64; 2]) -> bool {
+    silico_protocol::distance(a, b) <= silico_protocol::LENGTH_TOLERANCE
+}
+
 /// Whether a gap is within `tolerance` (decision 5); a gap that isn't a number isn't.
 fn met(gap: f64, tolerance: f64) -> bool {
     gap <= tolerance
@@ -2942,6 +2962,32 @@ fn mirror(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_symmetrys_points_are_one_place_within_occts_tolerance_inclusive() {
+        // OCCT's 1e-7 mm, the gate's floor for a line: two points 1e-7 apart are one place,
+        // the next double past it isn't, in x or in y, and the solve's 3.6e-15 mm of
+        // `edit_230_466` is one place. A point is one place with itself; a pair a value of
+        // which isn't a number is no place.
+        let past = f64::from_bits(1e-7_f64.to_bits() + 1);
+        let at = [-4.684998105151869, -10.11];
+        let cases = [
+            ([0.0, 0.0], [0.0, 0.0], true),
+            ([0.0, 0.0], [1e-7, 0.0], true),
+            ([0.0, 0.0], [0.0, -1e-7], true),
+            ([0.0, 0.0], [past, 0.0], false),
+            ([0.0, 0.0], [0.0, past], false),
+            (at, [at[0], -10.109999999999996], true),
+            ([0.0, 0.0], [3e-8, 4e-8], true),
+            // 8.5e-8 apart on the diagonal: |dx| + |dy| would be 1.2e-7.
+            ([0.0, 0.0], [6e-8, 6e-8], true),
+            ([0.0, 0.0], [6e-8, 8.1e-8], false),
+            ([0.0, 0.0], [f64::NAN, 0.0], false),
+        ];
+        for (a, b, one) in cases {
+            assert_eq!(symmetry_collapsed(a, b), one, "{a:?} and {b:?}");
+        }
+    }
 
     #[test]
     fn a_solver_that_cant_drag_refuses_a_drags_move_and_end_as_silicos_bug() {

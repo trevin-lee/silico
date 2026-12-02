@@ -933,9 +933,10 @@ fn the_known_merge_freecad_varies_on_is_the_one_its_entry_says_and_a_crash_there
 }
 
 #[test]
-fn the_known_merge_silico_refuses_as_holding_its_own_curve_is_the_one_its_entry_says() {
-    // KNOWN's edit_58_356, as seed 58 makes it: the symmetric k0000019 would mirror an end of
-    // n0000005 about n0000005 itself, which Silico refuses by MergeHoldsOwn.
+fn the_sweeps_self_mirroring_merge_is_refused_as_holding_its_own_curve() {
+    // The sweep's edit_58_356, as seed 58 makes it (KNOWN's until FreeCAD's merge made was
+    // excused by its rule): the symmetric k0000019 would mirror an end of n0000005 about
+    // n0000005 itself, which Silico refuses by MergeHoldsOwn.
     let mut sweep = silico_oracle::generate::sketch_edit_cases(58, 500).unwrap();
     let case = sweep.swap_remove(356);
     assert_eq!(case.name, "edit_58_356");
@@ -5148,8 +5149,8 @@ fn a_merge_its_command_judges_worse_is_refused_and_agrees_with_freecads_rollback
     // constraints redundant that the sketch's solve before it didn't, so its command refuses
     // it (silico_core::sketch_judge, #se-no-automatic-fix-up, #se-merge-built); FreeCAD's merge
     // finds them redundant too (-2, 8 of 8 runs each), which its Coincident command rolls back
-    // (#se-any-result-whose-solve-is-worse). (Seed 52's case 215 is the same, but FreeCAD reports
-    // it as -2 or -3 run to run: KNOWN.)
+    // (#se-any-result-whose-solve-is-worse). (Seed 52's case 215 was the same, until Silico
+    // refused it as a collapsed symmetry: KNOWN.)
     let mut worker = SketchWorker::start().unwrap();
     let prepared: Vec<Prepared> = [(84u64, 479usize), (90, 254)]
         .into_iter()
@@ -5243,12 +5244,13 @@ fn a_merge_its_command_judges_worse_is_refused_and_agrees_with_freecads_rollback
     }
 }
 
-/// The nightly sweeps' edit_169_486, edit_175_299, and edit_158_347, prepared, with FreeCAD's
-/// outcome of each: merges of points apart whose solve Silico's command judges worse
-/// ([`Rule::MergeSolveWorse`]).
+/// The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254, prepared, with FreeCAD's
+/// outcome of each: merges whose solve Silico's command judges worse
+/// ([`Rule::MergeSolveWorse`]). (edit_175_299 and edit_158_347 were among them until Silico
+/// refused them as collapsed symmetries: [`merges_collapsing_a_symmetry`].)
 fn merges_judged_worse() -> (Vec<Prepared>, Vec<Option<Theirs>>) {
     let mut worker = SketchWorker::start().unwrap();
-    let prepared: Vec<Prepared> = [(169u64, 486usize), (175, 299), (158, 347)]
+    let prepared: Vec<Prepared> = [(169u64, 486usize), (84, 479), (90, 254)]
         .into_iter()
         .map(|(seed, n)| {
             let mut sweep = silico_oracle::generate::sketch_edit_cases(seed, 500).unwrap();
@@ -5299,14 +5301,13 @@ fn named_by_refusal(p: &Prepared, edited: &FreecadEdited) -> Vec<usize> {
 
 #[test]
 fn a_merge_its_command_judges_worse_agrees_with_freecads_rollback_as_a_conflict_too() {
-    // The nightly sweeps' edit_169_486, edit_175_299, and edit_158_347: Silico's merge solve,
-    // from the kept point's place, finds constraints redundant that the sketch's before didn't,
-    // so its command refuses it (MergeSolveWorse); FreeCAD's, from the points apart, calls the
-    // dependent constraints conflicting (-3: 169_486 and 175_299 in 3 of 3 runs alone and their
-    // nights' sweeps, 158_347 in its sweep) or redundant (-2: 158_347 in a run alone), which its
-    // Coincident command rolls back. Both refuse the merge as worse: agreement either way,
-    // where each constraint Silico names is among those FreeCAD newly finds redundant or
-    // conflicting.
+    // The nightly sweeps' edit_169_486, edit_84_479, and edit_90_254: Silico's merge solve
+    // finds constraints redundant that the sketch's before didn't, so its command refuses it
+    // (MergeSolveWorse); FreeCAD's calls the dependent constraints conflicting (-3: 169_486 in
+    // 3 of 3 runs alone and its nights' sweeps) or redundant (-2: 84_479 and 90_254, 8 of 8
+    // runs each), which its Coincident command rolls back. Both refuse the merge as worse:
+    // agreement either way, where each constraint Silico names is among those FreeCAD newly
+    // finds redundant or conflicting.
     let (prepared, theirs) = merges_judged_worse();
     for (p, fc) in prepared.iter().zip(&theirs) {
         let edited = judged_worse(p, fc);
@@ -5359,7 +5360,7 @@ fn a_merge_its_command_judges_worse_agrees_with_freecads_rollback_as_a_conflict_
 
 #[test]
 fn a_merge_freecad_solves_clean_from_silicos_start_differs_however_its_own_start_rolls_back() {
-    // The three of the conflict test above, FreeCAD's merge from the points apart rolled back
+    // The three of the conflict test above, FreeCAD's merge rolled back
     // as a conflict (-3) or for redundancy (-2) of the constraints Silico names, but its solve
     // of the same merge from Silico's start, the kept point's place, clean: what FreeCAD would
     // make from where Silico's merge starts, so Silico's refusal is a difference, not FreeCAD's
@@ -5421,6 +5422,208 @@ fn a_merge_freecad_solves_clean_from_silicos_start_differs_however_its_own_start
             assert!(v.refused, "{}: {code}: {v:?}", p.name);
         }
     }
+}
+
+/// The nightly sweeps' edit_175_299 and edit_158_347, prepared, with FreeCAD's outcome of
+/// each: merges of points apart whose solve brings a symmetric's two points together, which
+/// Silico refuses as the collapsed symmetry (#se-a-line-the-solve-shortens-to), naming it.
+fn merges_collapsing_a_symmetry() -> (Vec<Prepared>, Vec<Option<Theirs>>) {
+    let mut worker = SketchWorker::start().unwrap();
+    let prepared: Vec<Prepared> = [(175u64, 299usize), (158, 347)]
+        .into_iter()
+        .map(|(seed, n)| {
+            let mut sweep = silico_oracle::generate::sketch_edit_cases(seed, 500).unwrap();
+            prepare(&sweep.swap_remove(n), &mut worker).unwrap()
+        })
+        .collect();
+    let theirs = freecad_outcomes(&prepared).unwrap();
+    (prepared, theirs)
+}
+
+/// M3.3's refusal of a solution that puts a symmetry's two points at one place.
+const COLLAPSED: &str =
+    "the solution puts a symmetry's two points at one place, where the next solve can't measure it";
+
+/// Whether Silico's side of `p` is M3.3's collapsed symmetry, naming just `symmetric`.
+fn refused_as_collapsed(p: &Prepared, symmetric: &str) -> bool {
+    matches!(&p.silico, SilicoSide::Edited(s) if matches!(&s.ours.outcome, Err(e)
+        if e.code() == silico_core::ErrorCode::InvalidResult
+            && e.message() == COLLAPSED
+            && e.elements() == [symmetric.to_owned()]))
+}
+
+#[test]
+fn a_merge_that_collapses_a_symmetry_agrees_with_freecads_rollback_of_the_collapse() {
+    // edit_175_299 and edit_158_347: the merged point lands on the symmetric's axis, so its
+    // mirror must meet it. Silico's solve leaves the pair a few ulps apart, and refuses it as
+    // the collapsed symmetry, naming k0000027 and k0000030 (MergeSolveUnbuildable). FreeCAD's
+    // coincidence is solved as it's added, so the harness's solve after it is diagnosed where
+    // the pair meets, and PlaneGCS reads every row dependent: the symmetric conflicting and
+    // every other constraint redundant (-3, conflicting [12] beside [1, ..., 11, 13, 14] in
+    // 175_299, [14] beside [1, ..., 13, 15] in 158_347, 3 of 3 runs alone each, the CI VM,
+    // 2026-12-01), which its Coincident command rolls back: a conflict with constraints
+    // redundant beside it, a rollback the note measures. Agreement. So is the same collapse
+    // read as redundancy alone (-2, every constraint redundant and the symmetric partly,
+    // edit_230_466's form in a probe of 1.1.3).
+    let (prepared, theirs) = merges_collapsing_a_symmetry();
+    for ((p, fc), symmetric) in prepared.iter().zip(&theirs).zip(["k0000027", "k0000030"]) {
+        assert_eq!(
+            rule(p),
+            Some(Rule::MergeSolveUnbuildable),
+            "{}: {:?}",
+            p.name,
+            p.silico
+        );
+        assert!(
+            refused_as_collapsed(p, symmetric),
+            "{}: {:?}",
+            p.name,
+            p.silico
+        );
+        let Some(Theirs::Edited(edited)) = fc else {
+            panic!("{}: {fc:?}", p.name);
+        };
+        let n = edited.constraints.len();
+        let at = edited
+            .constraints
+            .iter()
+            .position(|c| c.name == format!("s_{symmetric}"))
+            .unwrap()
+            + 1;
+        let others: Vec<usize> = (1..=n).filter(|&i| i != at).collect();
+        // FreeCAD's live outcome: the collapse's -3 (3 of 3 runs alone each), or, as one
+        // FreeCAD gave it in 1 of 4 runs, -2 with every constraint redundant or partly so.
+        // Either agrees.
+        let flagged = |i: &usize| {
+            edited.after.redundant.contains(i) || edited.after.partially_redundant.contains(i)
+        };
+        let collapse = match edited.after.code {
+            -3 => {
+                edited.after.conflicting == [at]
+                    && others.iter().all(|i| edited.after.redundant.contains(i))
+            }
+            -2 => edited.after.conflicting.is_empty() && (1..=n).all(|i| flagged(&i)),
+            _ => false,
+        };
+        assert!(
+            collapse && edited.after.malformed.is_empty(),
+            "{}: {:?}",
+            p.name,
+            edited.after
+        );
+        let live = verdict(p, fc.as_ref());
+        agrees(&live);
+        assert!(live.refused, "{}: {live:?}", p.name);
+        // FreeCAD's form as measured, whatever this run gave, and as redundancy alone.
+        let measured = {
+            let others = others.clone();
+            Some(doctored(fc, move |fc| {
+                fc.after.code = -3;
+                fc.after.conflicting = vec![at];
+                fc.after.redundant = others;
+                fc.after.partially_redundant.clear();
+                fc.after.malformed.clear();
+            }))
+        };
+        let v = verdict(p, measured.as_ref());
+        agrees(&v);
+        assert!(
+            v.refused
+                && v.modulo
+                    .iter()
+                    .any(|c| c == "se-a-line-the-solve-shortens-to"),
+            "{}: {v:?}",
+            p.name
+        );
+        let as_redundancy = doctored(&measured, move |fc| {
+            fc.after.code = -2;
+            fc.after.conflicting.clear();
+            fc.after.partially_redundant = vec![at];
+        });
+        let v = verdict(p, Some(&as_redundancy));
+        agrees(&v);
+        assert!(v.refused, "{}: {v:?}", p.name);
+        // Not a rollback the note measures: a -3 with nothing conflicting, a constraint
+        // malformed, a -2 with the conflict, a failure (-1) with FreeCAD's geometry moved, or
+        // the coincidence missing after the rollback. A difference each.
+        let changes: Vec<(&str, Doctoring)> = vec![
+            (
+                "nothing conflicting",
+                Box::new(|fc| fc.after.conflicting.clear()),
+            ),
+            (
+                "a constraint malformed",
+                Box::new(move |fc| fc.after.malformed.push(at)),
+            ),
+            ("a -2 with the conflict", Box::new(|fc| fc.after.code = -2)),
+            ("a -1", Box::new(|fc| fc.after.code = -1)),
+            (
+                "the coincidence missing",
+                Box::new(|fc| {
+                    fc.constraints.pop();
+                }),
+            ),
+        ];
+        for (what, change) in changes {
+            let v = verdict(p, Some(&doctored(&measured, |fc| change(fc))));
+            assert!(!v.refused && !v.how.is_empty(), "{}: {what}: {v:?}", p.name);
+        }
+    }
+}
+
+#[test]
+fn freecads_collapse_rollback_beside_a_merge_silico_makes_is_a_difference() {
+    // FreeCAD's form for a collapse (-3, one constraint conflicting and every other
+    // redundant) is a rollback, taken beside Silico's refusal of the merge; beside a merge
+    // Silico makes (merge_touching_ends, its ends 4e-8 mm apart, so no start of FreeCAD's
+    // differs from Silico's), it's a difference.
+    let (_, prepared, theirs) = both(&["merge_touching_ends"]);
+    let p = &prepared[0];
+    assert!(
+        matches!(&p.silico, SilicoSide::Edited(s) if s.ours.outcome.is_ok()),
+        "{:?}",
+        p.silico
+    );
+    agrees(&verdict(p, theirs[0].as_ref()));
+    let collapse = doctored(&theirs[0], |fc| {
+        let n = fc.constraints.len();
+        fc.after.code = -3;
+        fc.after.conflicting = vec![n];
+        fc.after.redundant = (1..n).collect();
+        fc.after.malformed.clear();
+    });
+    let v = verdict(p, Some(&collapse));
+    assert!(v.excused.is_empty() && !v.how.is_empty(), "{v:?}");
+}
+
+#[test]
+fn the_merges_a_symmetry_collapses_are_refused_by_their_rules() {
+    // edit_52_215 is refused as the collapsed k0000022 (MergeSolveUnbuildable; its solve's
+    // pair a few ulps apart read 7 constraints redundant before), and FreeCAD's merge is
+    // rolled back as the collapse reads, -2 or -3, either taken beside it (KNOWN as FreeCAD
+    // varying until the -3 with redundancy beside it was measured). edit_185_202 is the gate's
+    // refusal of the symmetric k0000023 mirroring an end of n0000005 about n0000005 itself
+    // (MergeHoldsOwn), whose merge FreeCAD makes or rolls back, either taken beside it.
+    let mut worker = SketchWorker::start().unwrap();
+    let mut prepared = [(52u64, 215usize), (185, 202)]
+        .into_iter()
+        .map(|(seed, n)| {
+            let mut sweep = silico_oracle::generate::sketch_edit_cases(seed, 500).unwrap();
+            prepare(&sweep.swap_remove(n), &mut worker).unwrap()
+        });
+    let p = prepared.next().unwrap();
+    assert_eq!(
+        (p.name.as_str(), rule(&p)),
+        ("edit_52_215", Some(Rule::MergeSolveUnbuildable))
+    );
+    assert!(refused_as_collapsed(&p, "k0000022"), "{:?}", p.silico);
+    let p = prepared.next().unwrap();
+    assert_eq!(p.name, "edit_185_202");
+    assert!(
+        matches!(rule(&p), Some(Rule::MergeHoldsOwn(id)) if id == "k0000023"),
+        "{:?}",
+        p.silico
+    );
 }
 
 #[test]
@@ -7122,22 +7325,38 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
     assert_eq!(v.excused.len(), 1, "{v:?}");
 }
 
-/// The nightly sweep's edit_230_466 (seed 230, 2026-11-29): Silico's merge solve finds ten
-/// constraints redundant that the sketch's solve before it didn't, so its command refuses it
-/// (MergeSolveWorse). FreeCAD 1.1.3's merge, from the points apart, gave three answers that
-/// night: rolled back as redundant (-2) in the sweep's run, as conflicting (-3, its constraints
-/// 7 and 16) in one run alone, and made clean (0) in the other. Its -3 is taken here, set by
-/// hand on FreeCAD's own sketch of it, as the run the others are judged beside: since the
-/// harness leaves FreeCAD's references out of its solves (#se-references-left-out), FreeCAD
-/// makes the merge clean alone on the CI VM. No rollback of these is the measured one of
-/// Silico's named constraints.
+/// A merge Silico's command refuses as worse (MergeSolveWorse), and FreeCAD's merge of it rolled
+/// back as conflicting, by constraints other than those Silico names: no rollback of these is the
+/// measured one of Silico's named constraints, so a difference, the run the others are judged
+/// beside. The sweep's edit_84_479 (its live FreeCAD answer -2, 8 of 8 runs), FreeCAD's -3 set by
+/// hand on its own sketch of it. Until Silico refused a symmetry a solve brings within 1e-7 mm as
+/// collapsed, this was edit_230_466 (seed 230, 2026-11-29), whose refusal named ten constraints
+/// redundant: a collapse now, MergeSolveUnbuildable, beside which FreeCAD's -3 is the note's.
 fn worse_merge() -> (Prepared, Option<Theirs>) {
-    let (p, live) = swept(230, 466);
+    let (p, live) = swept(84, 479);
     assert_eq!(rule(&p), Some(Rule::MergeSolveWorse), "{:?}", p.silico);
-    let fc = Some(doctored(&live, |fc| {
+    let SilicoSide::Refused(r) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    let Some(Theirs::Edited(edited)) = &live else {
+        panic!("{live:?}");
+    };
+    // FreeCAD's first two constraints Silico doesn't name and the solve before didn't flag.
+    let unnamed: Vec<usize> = (1..=edited.constraints.len())
+        .filter(|i| {
+            !r.elements
+                .iter()
+                .any(|id| edited.constraints[i - 1].name == format!("s_{id}"))
+                && !edited.before.conflicting.contains(i)
+                && !edited.before.redundant.contains(i)
+        })
+        .take(2)
+        .collect();
+    assert_eq!(unnamed.len(), 2, "{edited:?}");
+    let fc = Some(doctored(&live, move |fc| {
         fc.after = fc.before.clone();
         fc.after.code = -3;
-        fc.after.conflicting = vec![7, 16];
+        fc.after.conflicting = unnamed;
     }));
     let v = verdict(&p, fc.as_ref());
     assert!(!v.refused && v.how.len() == 1, "{v:?}");
@@ -7225,7 +7444,7 @@ fn a_refusal_by_a_rule_where_freecads_runs_give_other_outcomes_is_varying_not_a_
 
 #[test]
 fn freecads_runs_of_one_kind_of_outcome_or_none_keep_the_difference_they_all_give() {
-    // edit_230_466 again. Its runs varying, but each rolled back (by another code), each
+    // worse_merge's case again. Its runs varying, but each rolled back (by another code), each
     // raising (in other words), each refusing it one way or the other, each made, or one
     // crashing or hanging: FreeCAD answered whether it makes the edit alike in every run that
     // answered, so the difference is kept.
@@ -7287,7 +7506,7 @@ fn an_edit_freecad_makes_against_the_note_every_run_is_kept_whatever_its_solves_
 
 #[test]
 fn a_kind_of_outcome_every_run_gives_is_compared_however_freecads_places_scatter() {
-    // edit_230_466's -3 rollback in every run, but its places before and after the solve a
+    // worse_merge's -3 rollback in every run, but its places before and after the solve a
     // millimetre apart in one: FreeCAD varies, but every run refuses the merge in a form the
     // note doesn't give beside Silico's refusal, so the difference is kept.
     let (p, fc) = worse_merge();
