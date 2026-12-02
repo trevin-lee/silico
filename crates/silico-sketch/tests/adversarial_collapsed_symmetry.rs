@@ -73,9 +73,9 @@ fn merged(offset: [f64; 2]) -> Checked {
 fn a_symmetry_the_solve_brings_together_is_refused_alike_from_any_distance_apart() {
     // From a few ulps to a millimetre apart, across the axis and along it: the solve brings
     // the pair together whatever the start, so each is the collapsed symmetry, named. Before,
-    // on main, the pair 1e-15 apart across the axis solved with every constraint redundant,
-    // 1e-13 apart with some, 1e-11 apart clean, and 1e-7 apart was refused, as the solve
-    // happened to land the pair on one place to the bit or not.
+    // on main, a stored pair 1e-15 apart across the axis solved with every constraint
+    // redundant, 1e-13 apart with some, 1e-11 apart clean, and 1e-7 apart was refused, as
+    // the solve happened to land the pair on one place to the bit or not.
     let mut w = worker();
     let feature = FeatureId::new(FEATURE).unwrap();
     for d in [
@@ -86,6 +86,23 @@ fn a_symmetry_the_solve_brings_together_is_refused_alike_from_any_distance_apart
                 Ok(s) => panic!("{offset:?}: solved, redundant {:?}", s.redundant),
                 Err(e) => e,
             };
+            // A pair drawn a few ulps apart along the axis is the drawing's to refuse: its
+            // diagnosis, before any solve, already reads the symmetry conflicting, as a pair
+            // drawn at one place to the bit is `invalid_input` (the solve can't start from
+            // either); from 1e-13 apart on, and across the axis from any distance, the solve
+            // runs and its result is the collapse.
+            if offset[1] == 0.0 && d < 1e-14 {
+                assert_eq!(
+                    (e.code(), e.message()),
+                    (
+                        ErrorCode::OverConstrained,
+                        "the sketch's constraints conflict: the ones named can't all hold"
+                    ),
+                    "{offset:?}"
+                );
+                assert_eq!(e.elements(), ["k0000032"], "{offset:?}: {e}");
+                continue;
+            }
             assert_eq!(e.code(), ErrorCode::InvalidResult, "{offset:?}: {e}");
             assert_eq!(e.elements(), ["k0000032"], "{offset:?}: {e}");
             assert_eq!(
@@ -97,9 +114,24 @@ fn a_symmetry_the_solve_brings_together_is_refused_alike_from_any_distance_apart
     }
 }
 
-/// A fixed axis along x from the origin to (10, 0), p0000003 held at (5, `held`), drawn at
-/// `a`, and p0000004, drawn at `b`, its mirror about the axis.
-fn mirrored_off_a_fixed_axis(held: f64, a: [f64; 2], b: [f64; 2]) -> Checked {
+/// A fixed axis along x from the origin to (10, 0), p0000003 drawn at `a`, held at (5,
+/// `held`) where that's some (a dimension: whole nanometres) and free otherwise, and
+/// p0000004, drawn at `b`, its mirror about the axis.
+fn mirrored_off_a_fixed_axis(held: Option<f64>, a: [f64; 2], b: [f64; 2]) -> Checked {
+    let mut constraints = vec![
+        r#"{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "p0000001", "value": 0, "driving": true}"#.to_owned(),
+        r#"{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "p0000001", "value": 0, "driving": true}"#.to_owned(),
+        r#"{"id": "k0000003", "type": "horizontal", "line": "n0000001"}"#.to_owned(),
+        r#"{"id": "k0000004", "type": "length", "line": "n0000001", "value": 10, "driving": true}"#.to_owned(),
+        r#"{"id": "k0000005", "type": "symmetric", "a": "p0000003", "b": "p0000004", "about": "n0000001"}"#.to_owned(),
+    ];
+    if let Some(y) = held {
+        constraints.push(r#"{"id": "k0000006", "type": "distance_x", "a": "origin", "b": "p0000003", "value": 5, "driving": true}"#.to_owned());
+        constraints.push(format!(
+            r#"{{"id": "k0000007", "type": "distance_y", "a": "origin", "b": "p0000003", "value": {y:?}, "driving": true}}"#
+        ));
+    }
+    let constraints: Vec<&str> = constraints.iter().map(String::as_str).collect();
     document(
         &[
             point_debug("p0000001", 0.0, 0.0),
@@ -109,17 +141,7 @@ fn mirrored_off_a_fixed_axis(held: f64, a: [f64; 2], b: [f64; 2]) -> Checked {
         ],
         &[r#"{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}"#],
         &[],
-        &[
-            r#"{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "p0000001", "value": 0, "driving": true}"#,
-            r#"{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "p0000001", "value": 0, "driving": true}"#,
-            r#"{"id": "k0000003", "type": "horizontal", "line": "n0000001"}"#,
-            r#"{"id": "k0000004", "type": "length", "line": "n0000001", "value": 10, "driving": true}"#,
-            r#"{"id": "k0000005", "type": "symmetric", "a": "p0000003", "b": "p0000004", "about": "n0000001"}"#,
-            r#"{"id": "k0000006", "type": "distance_x", "a": "origin", "b": "p0000003", "value": 5, "driving": true}"#,
-            &format!(
-                r#"{{"id": "k0000007", "type": "distance_y", "a": "origin", "b": "p0000003", "value": {held:?}, "driving": true}}"#
-            ),
-        ],
+        &constraints,
     )
 }
 
@@ -128,30 +150,28 @@ fn id(s: &str) -> ElementId {
 }
 
 #[test]
-fn a_pair_held_just_past_the_tolerance_apart_solves_and_one_within_it_is_refused() {
-    // By hand: p0000003 held at (5, y) and its mirror about y = 0 at (5, -y), 2y apart. At
-    // y = 6e-8 they're 1.2e-7 apart, past OCCT's 1e-7: the sketch solves, fully defined (8
-    // unknowns: the axis's 4 by its lock, horizontal, and length; p0000003's 2 by its
-    // distances; p0000004's 2 by the symmetry), the mirror where it must be. At y = 4e-8
-    // they're 8e-8 apart, one place: refused, naming the symmetry. The mirror drawn where it
-    // solves, and drawn apart, at (5, -3).
+fn a_pair_left_just_past_the_tolerance_apart_solves_and_one_within_it_is_refused() {
+    // A dimension is whole nanometres, so only a drawing can put a pair within 1e-7 mm and
+    // apart. By hand: p0000003 free, drawn at (5, y), its mirror about y = 0 drawn at (5, -y),
+    // so every constraint already holds and the solve leaves them there, 2y apart. At y =
+    // 6e-8 they're 1.2e-7 apart, past OCCT's 1e-7: the sketch solves, p0000003's 2 values
+    // free (8 unknowns: the axis's 4 by its lock, horizontal, and length; p0000004's 2 by the
+    // symmetry), the mirror where it's drawn. At y = 4e-8 they're 8e-8 apart, one place:
+    // refused, naming the symmetry. And at 5e-8 exactly, 2 × 5e-8 apart, which is the double
+    // nearest 1e-7 (doubling is exact): one place, refused.
     let mut w = worker();
     let feature = FeatureId::new(FEATURE).unwrap();
-    for far in [false, true] {
-        let drawn = |y: f64| if far { [5.0, -3.0] } else { [5.0, -y] };
-        let apart = mirrored_off_a_fixed_axis(6e-8, [5.0, 6e-8], drawn(6e-8));
-        let solution = solve(&apart, &feature, &mut w).unwrap_or_else(|e| panic!("{far}: {e}"));
-        assert_eq!(solution.dofs, 0, "{far}");
-        assert!(solution.redundant.is_empty(), "{far}: {solution:?}");
-        let mirror = solution.point(&id("p0000004")).unwrap();
-        assert!(
-            (mirror[0] - 5.0).abs() <= 1e-10 && (mirror[1] + 6e-8).abs() <= 1e-10,
-            "{far}: {mirror:?}"
-        );
-        let together = mirrored_off_a_fixed_axis(4e-8, [5.0, 4e-8], drawn(4e-8));
+    let apart = mirrored_off_a_fixed_axis(None, [5.0, 6e-8], [5.0, -6e-8]);
+    let solution = solve(&apart, &feature, &mut w).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(solution.dofs, 2);
+    assert!(solution.redundant.is_empty(), "{solution:?}");
+    assert_eq!(solution.point(&id("p0000004")).unwrap(), [5.0, -6e-8]);
+    assert_eq!(5e-8 + 5e-8, 1e-7);
+    for y in [4e-8, 5e-8] {
+        let together = mirrored_off_a_fixed_axis(None, [5.0, y], [5.0, -y]);
         let e = solve(&together, &feature, &mut w).unwrap_err();
-        assert_eq!(e.code(), ErrorCode::InvalidResult, "{far}: {e}");
-        assert_eq!(e.elements(), ["k0000005"], "{far}: {e}");
+        assert_eq!(e.code(), ErrorCode::InvalidResult, "{y}: {e}");
+        assert_eq!(e.elements(), ["k0000005"], "{y}: {e}");
     }
 }
 
@@ -164,7 +184,7 @@ fn a_pair_drawn_within_the_tolerance_that_the_solve_parts_is_kept() {
     // was.
     let mut w = worker();
     let feature = FeatureId::new(FEATURE).unwrap();
-    let near = mirrored_off_a_fixed_axis(3.0, [5.0, 5e-8], [5.0, -5e-8]);
+    let near = mirrored_off_a_fixed_axis(Some(3.0), [5.0, 5e-8], [5.0, -5e-8]);
     let solution = solve(&near, &feature, &mut w).unwrap_or_else(|e| panic!("{e}"));
     let (a, b) = (
         solution.point(&id("p0000003")).unwrap(),
@@ -174,7 +194,7 @@ fn a_pair_drawn_within_the_tolerance_that_the_solve_parts_is_kept() {
         (a[1] - 3.0).abs() <= 1e-10 && (b[1] + 3.0).abs() <= 1e-10,
         "{a:?} {b:?}"
     );
-    let same = mirrored_off_a_fixed_axis(3.0, [5.0, 3.0], [5.0, 3.0]);
+    let same = mirrored_off_a_fixed_axis(Some(3.0), [5.0, 3.0], [5.0, 3.0]);
     let e = solve(&same, &feature, &mut w).unwrap_err();
     assert_eq!(e.code(), ErrorCode::InvalidInput, "{e}");
 }

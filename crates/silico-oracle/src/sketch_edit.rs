@@ -1226,14 +1226,14 @@ pub const KNOWN: &[Known] = &[
     // `sketch-edit-sweep --seed 52 --count 500`'s case 215.
     Known {
         case: "edit_52_215",
-        shows: Shows::Varies(Rule::MergeSolveWorse),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: a merge whose solve Silico finds 7 constraints redundant in that its solve before didn't, so its command refuses it (#se-no-automatic-fix-up, #se-merge-built). FreeCAD's merge finds the same 7 redundant, and the merge's coincidences besides, in every run, but reports its solve as redundant (-2) in 3 of 6 runs alone and as conflicting (-3) in the other 3; either way its Coincident command rolls it back (#se-any-result-whose-solve-is-worse), but an answer that varies is no oracle",
+        shows: Shows::Varies(Rule::MergeSolveUnbuildable),
+        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000022's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to; until its rule took a pair a few ulps apart as one place, Silico's load read 7 constraints redundant there and its command refused the merge as worse). FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), its solve diagnosed where the pair meets: redundant (-2, every constraint but the symmetric, which is partly so) in 3 of 6 runs alone and 3 of 4 in one FreeCAD, or the symmetric conflicting beside every other redundant (-3) in the rest, each the collapse's form, but an answer that varies is no oracle",
     },
     // `sketch-edit-sweep --seed 52 --count 500`'s case 493.
     Known {
         case: "edit_52_493",
         shows: Shows::Varies(Rule::MergeSolveUnbuildable),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000023's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 7 whole sweeps and 1 of 3 runs alone as a conflict with constraints redundant as well (-3, a rollback not measured elsewhere), in the rest in a form the note gives, but an answer that varies is no oracle",
+        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000023's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 7 whole sweeps and 1 of 3 runs alone as the symmetric conflicting beside every other constraint redundant (-3, the collapse's form, which the harness takes as a rollback, #se-a-line-the-solve-shortens-to), in the rest, and in 4 of 4 runs in one FreeCAD (the CI VM, 2026-12-01), as redundancy (-2, every constraint but the symmetric, which is partly so), but an answer that varies is no oracle",
     },
     // `sketch-edit-sweep --seed 58 --count 500`'s case 389.
     Known {
@@ -1251,7 +1251,7 @@ pub const KNOWN: &[Known] = &[
     Known {
         case: "edit_78_227",
         shows: Shows::Varies(Rule::MergeSolveUnbuildable),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000029's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 4 whole sweeps as a conflict with constraints redundant as well (-3, a rollback not measured elsewhere), in the rest (and alone) in a form the note gives, but an answer that varies is no oracle",
+        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000029's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 4 whole sweeps as the symmetric conflicting beside every other constraint redundant (-3, the collapse's form, which the harness takes as a rollback, #se-a-line-the-solve-shortens-to), in the rest (and alone) in a form the note gives; in 4 runs in one FreeCAD (the CI VM, 2026-12-01) it failed (-1) twice, gave the collapse's -3 once, and solved (0) once, the pair at one place, but an answer that varies is no oracle",
     },
     // `sketch-edit-sweep --seed 78 --count 500`'s case 52.
     Known {
@@ -1263,13 +1263,19 @@ pub const KNOWN: &[Known] = &[
     Known {
         case: "edit_84_352",
         shows: Shows::Varies(Rule::MergeSolveUnbuildable),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000023's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 3 whole sweeps as a conflict with constraints redundant as well (-3, a rollback not measured elsewhere), in the rest (and alone) in a form the note gives, but an answer that varies is no oracle",
+        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000023's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in 2 of 3 whole sweeps, and 4 of 4 runs in one FreeCAD (the CI VM, 2026-12-01), as the symmetric conflicting beside every other constraint redundant (-3, the collapse's form, which the harness takes as a rollback, #se-a-line-the-solve-shortens-to), in the rest (and alone) in a form the note gives, but an answer that varies is no oracle",
     },
     // `sketch-edit-sweep --seed 164 --count 500`'s case 179.
     Known {
         case: "edit_164_179",
         shows: Shows::Varies(Rule::MergeHoldsOwn(String::new())),
         why: "FreeCAD 1.1.3 isn't the same run to run here: a merge after which the symmetric k0000020 would mirror an end of n0000005 about n0000005 itself, which Silico refuses (#se-a-curve-s-own-point-constrained, #se-the-merged-sketch-is-gated); FreeCAD makes the merge, its solve succeeding (0, 12 degrees of freedom), in 10 of 10 runs alone and 1 of 3 whole sweeps, and rolls it back (#se-any-result-whose-solve-is-worse) in the other two, but an answer that varies is no oracle",
+    },
+    // `sketch-edit-sweep --seed 185 --count 500`'s case 202.
+    Known {
+        case: "edit_185_202",
+        shows: Shows::Varies(Rule::MergeHoldsOwn(String::new())),
+        why: "FreeCAD 1.1.3 isn't the same run to run here: a merge after which the symmetric k0000023 would mirror an end of n0000005 about n0000005 itself, which Silico refuses (#se-a-curve-s-own-point-constrained, #se-the-merged-sketch-is-gated): the end is on its own axis, so its mirror must meet it. FreeCAD makes the merge, its solve succeeding (0, 12 degrees of freedom), in 3 of 3 runs alone and 1 of 500 cases in a whole sweep; in 5 runs in one FreeCAD (the CI VM, 2026-12-01) its solve, diagnosed where the pair meets (0 to 1.3e-13 mm apart), was redundant (-2) twice ([7, 11], 18 degrees of freedom), the symmetric conflicting beside the 12 others redundant (-3, 32) twice, and every constraint redundant or partly so (-2, 31) once, each rolled back (#se-any-result-whose-solve-is-worse), but an answer that varies is no oracle",
     },
     // `sketch-edit-sweep --seed 105 --count 500`'s case 102.
     Known {
@@ -1281,7 +1287,7 @@ pub const KNOWN: &[Known] = &[
     Known {
         case: "edit_121_137",
         shows: Shows::Varies(Rule::MergeSolveUnbuildable),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000022's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in a form the note gives in 13 of 13 runs alone, and in 3 of 3 whole sweeps as a conflict with constraints redundant as well (-3, a rollback not measured elsewhere), but an answer that varies is no oracle",
+        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000022's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to); FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), in a form the note gives in 13 of 13 runs alone (redundancy, -2: every constraint but the symmetric, which is partly so, 4 of 4 runs in one FreeCAD, the CI VM, 2026-12-01), and in 3 of 3 whole sweeps as the symmetric conflicting beside every other constraint redundant (-3, the collapse's form, which the harness takes as a rollback, #se-a-line-the-solve-shortens-to), but an answer that varies is no oracle",
     },
     // `sketch-extend-sweep --seed 140 --count 500`'s case 255.
     Known {
@@ -1724,7 +1730,7 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                     // nothing else new, or conflicting (-3) and nothing else new.
                     Some(Pinned::SolvesOrRollsBack) => {
                         rolled_back(p, theirs)
-                            || (matches!(theirs, Some(Theirs::Edited(fc)) if measured_rollback(fc))
+                            || (matches!(theirs, Some(Theirs::Edited(fc)) if measured_rollback(fc) || collapsed_rollback(p, fc))
                                 && rolled_back_worse(p, theirs))
                     }
                     Some(Pinned::RollsBack) if r == Rule::MergeSolveWorse => {
@@ -2924,18 +2930,15 @@ fn implied_on(p: &Prepared, theirs: Option<&Theirs>) -> Option<String> {
 /// merge from Silico's start, the kept point's place ([`FreecadEdited::placed`]), worse in one
 /// of the same two ways by the same constraints: a solve that's clean from where Silico's
 /// starts says Silico's refusal is wrong, whatever FreeCAD's own start gives (the merge's
-/// solve is a function of where it starts, #se-the-first-point-the-request-names). Even from
-/// that one start, FreeCAD can call conflicting what Silico calls redundant, likely as Silico
-/// merges the points into one where FreeCAD keeps them two and adds a Coincident, a constraint
-/// more for PlaneGCS to rank the dependent ones against: `edit_158_347`'s placed solve gave -3,
-/// Symmetric s_k0000030 conflicting and 14 redundant, in a run whose solve from the points
-/// apart gave -2 (2026-11-16, the CI VM). So the start isn't why the codes differ, and either
-/// code by the named constraints agrees. Both refuse the merge as worse than the sketch before
-/// it (the sweeps' edit_169_486 and edit_175_299, FreeCAD's -3 in 3 of 3 runs alone and their
-/// nights' sweeps, conflicting [3, 6, 10, 14, 15] in 169_486, conflicting [12] and 13 redundant
-/// in 175_299, whose placed solve gave -2 with the 13 redundant; and edit_158_347, -3 in its
-/// sweep and -2 in a run alone). edit_169_486 has no placed solve, so only FreeCAD's own start
-/// is compared there.
+/// solve is a function of where it starts, #se-the-first-point-the-request-names). Either code
+/// by the named constraints agrees: both refuse the merge as worse than the sketch before it
+/// (the sweeps' edit_169_486, FreeCAD's -3 in 3 of 3 runs alone and its nights' sweeps,
+/// conflicting [3, 6, 10, 14, 15]; it has no placed solve, so only FreeCAD's own start is
+/// compared there). edit_175_299 and edit_158_347, once measured here as -3 (a symmetric
+/// conflicting and every other constraint redundant), are collapsed symmetries: Silico's solve
+/// left the pair a few ulps apart and its load diagnosed there, as FreeCAD's solve after its
+/// coincidence does, each reading every row dependent. Silico refuses them as collapsed now, and
+/// FreeCAD's form is [`collapsed_rollback`]'s.
 fn redundant_as_named(p: &Prepared, theirs: Option<&Theirs>) -> bool {
     let (SilicoSide::Refused(r), Some(Theirs::Edited(fc))) = (&p.silico, theirs) else {
         return false;
@@ -3051,6 +3054,79 @@ fn measured_rollback(fc: &FreecadEdited) -> bool {
             -3 => conflicting && !redundant,
             _ => false,
         }
+}
+
+/// The `symmetric` constraints Silico's refusal of `p` names as collapsed, the solve of its
+/// edit putting each one's two points at one place (M3.3's collapsed symmetry, within 1e-7 mm,
+/// #se-a-line-the-solve-shortens-to): every element a `symmetric` of the sketch, and none but
+/// those. Empty for any other refusal, and for an edit Silico made.
+pub fn collapsed_symmetries(p: &Prepared) -> Vec<String> {
+    let SilicoSide::Edited(s) = &p.silico else {
+        return Vec::new();
+    };
+    let Err(e) = &s.ours.outcome else {
+        return Vec::new();
+    };
+    let symmetric = |id: &String| {
+        p.sketch
+            .constraints
+            .iter()
+            .any(|k| k.id.as_str() == id && matches!(k.form, Form::Symmetric { .. }))
+    };
+    let collapsed = e.code() == silico_core::ErrorCode::InvalidResult
+        && e.message() == COLLAPSED_SYMMETRY
+        && !e.elements().is_empty()
+        && e.elements().iter().all(symmetric);
+    if collapsed {
+        e.elements().to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// M3.3's refusal of a solution that puts a symmetry's two points at one place.
+const COLLAPSED_SYMMETRY: &str =
+    "the solution puts a symmetry's two points at one place, where the next solve can't measure it";
+
+/// Whether FreeCAD's merge of `p` is worse than the sketch before it as a symmetry it collapses
+/// reads to PlaneGCS, where Silico's refusal names that symmetry collapsed
+/// ([`collapsed_symmetries`]). FreeCAD's `addConstraint` of the coincidence solves once, so the
+/// harness's solve after it is diagnosed where the pair already meets, and PlaneGCS scales the
+/// symmetry's perpendicular row by one over the line between them: every other row reads
+/// dependent. So the named symmetries alone newly conflict, every other constraint is redundant,
+/// the merge's coincidence among them, and nothing is newly malformed (-3: `edit_175_299`,
+/// conflicting [12] beside [1, ..., 11, 13, 14] redundant, and `edit_158_347`, [14] beside
+/// [1, ..., 13, 15], 3 of 3 runs alone each, the CI VM, 2026-12-01). The same collapse read as
+/// redundancy alone (-2, every constraint redundant or partly so: `edit_230_466` in a probe of
+/// 1.1.3) is [`measured_rollback`]'s already.
+fn collapsed_rollback(p: &Prepared, fc: &FreecadEdited) -> bool {
+    let named = collapsed_symmetries(p);
+    if named.is_empty() {
+        return false;
+    }
+    let index = |id: &String| {
+        fc.constraints
+            .iter()
+            .position(|c| c.name == format!("s_{id}"))
+            .map(|i| i + 1)
+    };
+    let Some(symmetries) = named.iter().map(index).collect::<Option<BTreeSet<usize>>>() else {
+        return false;
+    };
+    let new = |after: &[usize], before: &[usize]| -> BTreeSet<usize> {
+        after
+            .iter()
+            .filter(|i| !before.contains(i))
+            .copied()
+            .collect()
+    };
+    let (b, a) = (&fc.before, &fc.after);
+    a.code == -3
+        && new(&a.malformed, &b.malformed).is_empty()
+        && new(&a.conflicting, &b.conflicting) == symmetries
+        && (1..=fc.constraints.len())
+            .filter(|i| !symmetries.contains(i))
+            .all(|i| a.redundant.contains(&i))
 }
 
 /// Whether FreeCAD's merge of `p` made a solve worse than the one before it (a code other

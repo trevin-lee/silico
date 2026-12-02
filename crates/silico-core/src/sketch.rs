@@ -2885,8 +2885,11 @@ struct Window {
 }
 
 /// Whether a solution puts a symmetry's two points, `a` and `b`, at one place: within OCCT's
-/// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE), inclusive, the gate's floor for a
-/// line's length and the profile's one place, not only at one place to the bit. A solve
+/// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE) (1e-7 mm, `Precision::Confusion()`,
+/// defined in silico-protocol's `primitive.rs`), inclusive, not only at one place to the bit:
+/// the gate's floor for a size, a line of that length or less being none
+/// (`document::sketch_gate`'s `size_problem`), and the profile's one place (`profile`'s
+/// `touching`). A solve
 /// that brings the two together (a point held on the line it's mirrored about is its own
 /// mirror) leaves them as far apart as its rounding does, and PlaneGCS scales the symmetry's
 /// perpendicular row by one over the line between them: 3.6e-15 mm apart, the next solve's
