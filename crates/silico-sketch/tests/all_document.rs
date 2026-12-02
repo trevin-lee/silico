@@ -21,6 +21,8 @@ mod systems;
 #[path = "common/wait.rs"]
 mod wait;
 
+#[path = "adversarial_collapsed_symmetry.rs"]
+mod adversarial_collapsed_symmetry;
 #[path = "adversarial_document_drag.rs"]
 mod adversarial_document_drag;
 #[path = "adversarial_drag.rs"]
