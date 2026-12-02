@@ -639,6 +639,7 @@ mod tests {
             applied: Vec::new(),
             placed: None,
             dragged_end: None,
+            also_redundant: Vec::new(),
         }))
     }
 
