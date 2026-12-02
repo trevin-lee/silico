@@ -674,6 +674,7 @@ mod tests {
             after: solve(),
             applied: Vec::new(),
             placed: None,
+            dragged_end: None,
             also_redundant: Vec::new(),
         }))
     }

@@ -1407,7 +1407,7 @@
   },
   {
     "name": "extend_line_joined_to_a_reference",
-    "note": "The horizontal line's end by 4, a reference length on a second line that shares its start: the reference reaches it through the shared point, so FreeCAD's drag is a harness limit, compared but for the places it settles.",
+    "note": "The horizontal line's end by 4, a reference length on a second line that shares its start: the reference reaches it through the shared point. FreeCAD 1.1.3 keeps a reference dimension in its drag's solve, where FreeCAD main (92894ea3a8) and Silico measure it from the solved geometry, so the harness leaves FreeCAD's references out of its solves (#se-references-left-out, #629), and the case is compared in full, nothing excused.",
     "sketch": "extend_line_joined_to_a_reference",
     "edit": {
       "extend": {
