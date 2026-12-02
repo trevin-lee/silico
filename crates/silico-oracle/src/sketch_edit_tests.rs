@@ -1438,6 +1438,24 @@ fn the_far_seed_limit_takes_a_listed_case_only_where_freecads_drag_stops_short_o
     for name in SETTLES_OTHERWISE {
         assert!(freecad(&listed(name), Some([1.75, 0.0])), "{name}");
     }
+    // A line off the x axis, (0, 1) to (1, 1), its end by 1: the target (2, 1), by hand. Its
+    // drag at the target is no cause, and 0.25 mm short of it, (1.75, 1), is.
+    let raised = Prepared {
+        name: "extend_44_305".to_owned(),
+        ..prepared_with(
+            sketch_of(
+                &[("p0000001", 0.0, 1.0), ("p0000002", 1.0, 1.0)],
+                &[("n0000003", "p0000001", "p0000002")],
+                &[],
+                &[],
+                &[],
+            ),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(1.0)),
+            refusal("x", &["n0000003"], "by"),
+        )
+    };
+    assert!(!freecad(&raised, Some([2.0, 1.0])));
+    assert!(freecad(&raised, Some([1.75, 1.0])));
 }
 
 #[test]
