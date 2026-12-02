@@ -24,8 +24,10 @@
 //!
 //!   In either sketch sweep, a case that differs is run through FreeCAD twice more, each
 //!   alone in a FreeCAD of its own ([`sketch_edit::rerun`]): where FreeCAD's runs disagree,
-//!   only the differences every run of it gives are reported, the rest listed (`varies:`)
-//!   with what of FreeCAD's answer varied, and the cases it varied on counted.
+//!   only the differences every run of it gives are reported (and, beside a refusal of
+//!   Silico's by a rule of the note's, not the kind of outcome where that varies), the rest
+//!   listed (`varies:`) with what of FreeCAD's answer varied, and the cases it varied on
+//!   counted.
 //! - `silico-oracle corpus DIR`: the STEP files in DIR, as FreeCAD reads them, each as it is
 //!   and moved; Silico also meshes each (`pixi run corpus` fetches them first).
 //!
@@ -182,7 +184,7 @@ fn varying(reruns: &[sketch_edit::rerun::Rerun], differ: &[sketch_edit::Verdict]
 fn varying_said(varying: &[String]) -> Option<String> {
     (!varying.is_empty()).then(|| {
         format!(
-            "FreeCAD's answer varied run to run on {}, which differ only where every run of it reproduces the difference: {}",
+            "FreeCAD's answer varied run to run on {}, which differ only where every run of it reproduces the difference, and never in the kind of outcome beside a refusal by the note's rule: {}",
             varying.len(),
             varying.join(", ")
         )
@@ -419,7 +421,7 @@ mod tests {
         assert_eq!(
             varying_said(&named).as_deref(),
             Some(
-                "FreeCAD's answer varied run to run on 2, which differ only where every run of it reproduces the difference: edit_1_2, edit_1_4 (still differs)"
+                "FreeCAD's answer varied run to run on 2, which differ only where every run of it reproduces the difference, and never in the kind of outcome beside a refusal by the note's rule: edit_1_2, edit_1_4 (still differs)"
             )
         );
         assert_eq!(varying_said(&[]), None);

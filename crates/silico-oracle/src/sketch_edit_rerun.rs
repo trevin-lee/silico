@@ -8,17 +8,21 @@
 //! wherever every run gives it, read with Silico's side and the line's kind alone (FreeCAD's
 //! content, its places, kinds, names, values, counts, and the kind of outcome it gave, left
 //! out, [`Details::Keyed`]): a difference is left uncompared only where
-//! some run of FreeCAD agrees with Silico there, within the comparison's own tolerance, and
-//! it's listed with what of FreeCAD's answer varied. A difference of Silico's in what FreeCAD
-//! reproduced is never left out, nor one from where every run of FreeCAD is.
+//! some run of FreeCAD agrees with Silico there, within the comparison's own tolerance, or
+//! where Silico refused by a rule of the note's and FreeCAD's runs gave different kinds of
+//! outcome (its edit made in one, refused, rolled back or raising, in another), which leaves FreeCAD no
+//! oracle for whether the edit is made, as the hand-listed `Shows::Varies` cases are; and it's
+//! listed with what of FreeCAD's answer varied. Otherwise a difference of Silico's in what
+//! FreeCAD reproduced is never left out, nor one from where every run of FreeCAD is.
 //!
 //! The hand cases and the gate's tests don't rerun: [`run_rerunning`] is the sweeps' alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, Plan, Prepared, SilicoSide, Theirs, Verdict,
-    both_sides, freecad_outcomes, judged, merge_refusal, rule, silico_refused, verdict,
+    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, Plan, Prepared, SilicoSide,
+    Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, rule, silico_refused,
+    verdict,
 };
 use crate::sketch::Details;
 
@@ -161,7 +165,10 @@ pub fn rerun_differing(
 /// in another run (a raise, a crash, a rollback) is left uncompared; and where Silico's solve
 /// succeeded and some of those runs' solves failed, where the solves put things is compared
 /// against the runs whose solve succeeded, one or more ([`Verdict::solved`]). The verdict is
-/// the first compared run's, with those differences. A refusal of Silico's by no rule of the
+/// the first compared run's, with those differences. Where Silico refused by a rule of the
+/// note's and FreeCAD's runs that answered differ in whether they made the edit
+/// ([`outcome_varies`]), FreeCAD is no oracle for the outcome, so the difference in outcome is
+/// left uncompared too. A refusal of Silico's by no rule of the
 /// note's is a difference whatever FreeCAD answers, so it's kept whole; and a run the harness
 /// failed on, or FreeCAD wasn't run for, leaves the first run's verdict as it is
 /// ([`Reran::Unjudged`]).
@@ -191,7 +198,7 @@ pub fn rejudge(p: &Prepared, runs: &[Option<Theirs>]) -> (Verdict, Reran) {
             "the harness's FreeCAD side failed in run 1, not FreeCAD's edit, so its runs aren't compared: {why}"
         ));
     }
-    let varied = varied(&snapped);
+    let varied = varied(&snapped, |fc| merge_refusal(p, fc).is_some());
     if varied.is_empty() {
         return (verdict(p, Some(first)), Reran::Alike);
     }
@@ -226,7 +233,16 @@ pub fn rejudge(p: &Prepared, runs: &[Option<Theirs>]) -> (Verdict, Reran) {
         .copied()
         .filter(|&i| matches!(&snapped[i], Theirs::Edited(fc) if fc.after.code == 0))
         .collect();
-    let kept = common(&compared, |i| keyed.get(i).map(|k| &k.how[..]));
+    let mut kept = common(&compared, |i| keyed.get(i).map(|k| &k.how[..]));
+    // Silico's refusal by a rule of the note's, where FreeCAD's runs differ in whether they
+    // made the edit (made in one, rolled back or raising in another): FreeCAD is no oracle for
+    // whether the edit is made, as `KNOWN`'s `Shows::Varies` entries have it, so the difference
+    // in outcome is left uncompared, whatever each run gave, and listed. Runs that answered
+    // alike are still compared (their places, their solves' codes, how they refused may vary),
+    // and so is anything else of the verdict's (a problem of the case's).
+    if silico_refused(p).is_some() && outcome_varies(p, &snapped) {
+        kept.remove(OUTCOME_APART);
+    }
     let kept_solved = common(&solved, |i| keyed.get(i).map(solved_lines));
     // Each run's differences, each kept (a difference every compared run gives, or a place
     // every run whose solve succeeded gives) or not, and whether it compares where the solves
@@ -330,6 +346,24 @@ pub fn rejudge(p: &Prepared, runs: &[Option<Theirs>]) -> (Verdict, Reran) {
         })
         .collect();
     (v, Reran::Varied { varied, uncompared })
+}
+
+/// Whether FreeCAD's `runs` of `p` that answered differ in whether they made the edit: made in
+/// one, refused in another (its merge rolled back by its Coincident command, or its edit
+/// raising). Only that: two runs that both made the edit, or both refused it, however (one
+/// rolled back, one raising), give one answer, whatever their solves' codes or a raise's words
+/// (each contradicting the note, if it does, is reported as every run gives it). A run that
+/// crashed or hung gave no answer (a deadline's kill, or the machine's, says nothing of
+/// FreeCAD's edit), so it's neither.
+fn outcome_varies(p: &Prepared, runs: &[Theirs]) -> bool {
+    let kind = |t: &Theirs| match t {
+        Theirs::Edited(fc) if merge_refusal(p, fc).is_none() => Some("made"),
+        Theirs::Edited(_) | Theirs::Failed(_) => Some("refused"),
+        Theirs::Lost(_) | Theirs::Harness(_) => None,
+    };
+    let mut kinds = runs.iter().filter_map(kind);
+    let first = kinds.next();
+    kinds.any(|k| Some(k) != first)
 }
 
 /// A keyed verdict's last differences, those comparing where the solves put things.
@@ -438,8 +472,9 @@ fn snap(want: f64, got: &mut f64) {
 }
 
 /// What of FreeCAD's answer differs between `runs` (each after the first [`snapped`] to it),
-/// for a reader: empty where they're the same.
-pub fn varied(runs: &[Theirs]) -> Vec<String> {
+/// for a reader, a run that edited said to have rolled its merge back where `rolled_back`
+/// says so: empty where they're the same.
+pub fn varied(runs: &[Theirs], rolled_back: impl Fn(&FreecadEdited) -> bool) -> Vec<String> {
     let Some((first, rest)) = runs.split_first() else {
         return Vec::new();
     };
@@ -447,6 +482,7 @@ pub fn varied(runs: &[Theirs]) -> Vec<String> {
         return Vec::new();
     }
     let outcome = |t: &Theirs| match t {
+        Theirs::Edited(fc) if rolled_back(fc) => "rolled its merge back".to_owned(),
         Theirs::Edited(_) => "made the edit".to_owned(),
         Theirs::Failed(why) => format!("raised \"{why}\""),
         Theirs::Lost(why) => format!(
@@ -645,7 +681,10 @@ mod tests {
 
     /// What varied between a run of `first` and two of `other`, after the solve.
     fn after_solve(first: Vec<FcGeometry>, other: Vec<FcGeometry>) -> Vec<String> {
-        varied(&[edited(first), edited(other.clone()), edited(other)])
+        varied(
+            &[edited(first), edited(other.clone()), edited(other)],
+            |_| false,
+        )
     }
 
     fn said(how: &str) -> Vec<String> {
