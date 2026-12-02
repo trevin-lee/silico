@@ -805,6 +805,7 @@ fn rolled_back_by_hand(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        dragged_end: None,
         also_redundant: Vec::new(),
     }
 }
@@ -1144,6 +1145,7 @@ fn as_modelled(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        dragged_end: None,
         also_redundant: Vec::new(),
     }
 }
@@ -1386,6 +1388,76 @@ fn a_held_lines_refusal_is_the_rule_by_its_code_and_the_line_and_end_it_names() 
             "{curve} {code} {elements:?}"
         );
     }
+}
+
+#[test]
+fn the_far_seed_limit_takes_a_listed_case_only_where_freecads_drag_stops_short_of_the_target() {
+    // The line n0000003 from p0000001 (0, 0) to p0000002 (1, 0), its end extended by 1: the
+    // target (2, 0), by hand. Named as a SETTLES_OTHERWISE case.
+    let sketch = sketch_of(
+        &[("p0000001", 0.0, 0.0), ("p0000002", 1.0, 0.0)],
+        &[("n0000003", "p0000001", "p0000002")],
+        &[],
+        &[],
+        &[],
+    );
+    let listed = |name: &str| Prepared {
+        name: name.to_owned(),
+        ..prepared_with(
+            sketch.clone(),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(1.0)),
+            refusal("x", &["n0000003"], "by"),
+        )
+    };
+    let p = listed("extend_44_305");
+    let freecad = |p: &Prepared, end: Option<[f64; 2]>| {
+        let mut fc = as_modelled(p);
+        fc.dragged_end = end;
+        settles_otherwise(p, &fc)
+    };
+    // FreeCAD's drag 0.25 mm short, 0.5 mm past, or the next float past a nanometre off: the
+    // limit's cause, so it's taken.
+    for end in [
+        [1.75, 0.0],
+        [2.0, 0.5],
+        [2.0, f64::from_bits(1e-6_f64.to_bits() + 1)],
+    ] {
+        assert!(freecad(&p, Some(end)), "{end:?}");
+    }
+    // FreeCAD's drag at the target, within its slop (1.6e-7 mm), exactly a nanometre off, or
+    // not read: the case is compared in full.
+    for end in [
+        Some([2.0, 0.0]),
+        Some([2.0, 1.6e-7]),
+        Some([2.0, 1e-6]),
+        None,
+    ] {
+        assert!(!freecad(&p, end), "{end:?}");
+    }
+    // Short, but not on the list: compared in full.
+    assert!(!freecad(&listed("extend_44_306"), Some([1.75, 0.0])));
+    // Every case on the list is taken by name.
+    for name in SETTLES_OTHERWISE {
+        assert!(freecad(&listed(name), Some([1.75, 0.0])), "{name}");
+    }
+    // A line off the x axis, (0, 1) to (1, 1), its end by 1: the target (2, 1), by hand. Its
+    // drag at the target is no cause, and 0.25 mm short of it, (1.75, 1), is.
+    let raised = Prepared {
+        name: "extend_44_305".to_owned(),
+        ..prepared_with(
+            sketch_of(
+                &[("p0000001", 0.0, 1.0), ("p0000002", 1.0, 1.0)],
+                &[("n0000003", "p0000001", "p0000002")],
+                &[],
+                &[],
+                &[],
+            ),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(1.0)),
+            refusal("x", &["n0000003"], "by"),
+        )
+    };
+    assert!(!freecad(&raised, Some([2.0, 1.0])));
+    assert!(freecad(&raised, Some([1.75, 1.0])));
 }
 
 #[test]

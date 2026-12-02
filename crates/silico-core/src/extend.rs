@@ -63,8 +63,10 @@ pub enum End {
 /// How far the end moves: a line's along it, an arc's around its circle. Positive
 /// lengthens, negative shortens. Or where it goes: `To` a point within 1e-7 mm of the
 /// curve's carrier (a line's line, an arc's circle, as [`next_crossing`] measures it), as it
-/// gives one: a line's one move goes there exactly (its constraints winning, as for a
-/// length), an arc's end is put there.
+/// gives one: a line's one move goes toward it (its constraints winning, as for a length)
+/// and its end is then written there exactly, an arc's end put there. The edit's solve,
+/// from there, keeps an end its constraints leave free exactly there, and lands one they
+/// hold off it where that solve puts it (docs/ports/sketch-edit.md#se-extend-built).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
     Length(Length),
