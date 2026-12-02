@@ -1023,6 +1023,12 @@ pub struct FreecadEdited {
     /// one's place, as Silico places them, then merged: FreeCAD's solve from Silico's start.
     #[serde(default)]
     pub placed: Option<PlacedSolve>,
+    /// Where the last solve named one constraint redundant, each other constraint that's a
+    /// redundancy beside it, by index from 1: without it, FreeCAD's sketch names that one
+    /// again, alone, at the same degrees of freedom, and without both it solves clean there
+    /// (#se-which-of-a-redundant-set).
+    #[serde(default)]
+    pub also_redundant: Vec<usize>,
 }
 
 /// FreeCAD's merge of the sketch placed as Silico places it, solved: its solve, and the
@@ -1758,7 +1764,7 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                     v.modulo.push("se-where-trim-finds-intersections".to_owned());
                 }
                 let dragged = match freecad_unreproducible(p) {
-                    Some(Unreproducible::Drag(why) | Unreproducible::Frame(why)) => {
+                    Some(Unreproducible::Frame(why)) => {
                         v.excused.push(why);
                         true
                     }
@@ -3628,12 +3634,6 @@ fn shown(at: [f64; 2]) -> [f64; 2] {
 /// in several FreeCAD runs (a harness limit, not the note's): its solver's path through an
 /// under-determined system changes with the run.
 enum Unreproducible {
-    /// A line's drag that a reference dimension reaches: the reference's value takes part in
-    /// FreeCAD's drag, which settles the line's ends otherwise each run, so no place or
-    /// radius before the solve is compared, and after it only points neither solve moved. A
-    /// reference dimension isn't a constraint, so Silico's drag rightly ignores it (Worker 1,
-    /// #259): the difference is FreeCAD's.
-    Drag(String),
     /// A line's drag FreeCAD takes to one of two frames by its process's state
     /// ([`FRAME_VARIES`]), where Silico's whole frame is the one recorded ([`frame_pinned`]:
     /// every point at both coordinates): no place or radius before the solve is compared, and after it only points neither solve moved;
@@ -3791,57 +3791,128 @@ fn freecad_unreproducible(p: &Prepared) -> Option<Unreproducible> {
     };
     let shape = Shape::of(&p.sketch);
     let member = shape.members.get(curve)?;
-    if let (Some(f), SilicoSide::Edited(s), "line") = (
+    let (Some(f), SilicoSide::Edited(s), "line") = (
         FRAME_VARIES.iter().find(|f| f.case == p.name),
         &p.silico,
         member.kind,
-    ) {
-        return frame_pinned(p, s, f).then(|| {
+    ) else {
+        return None;
+    };
+    frame_pinned(p, s, f).then(|| {
             Unreproducible::Frame(format!(
                 "harness limit: FreeCAD 1.1.3's drag of line {curve} lands on one of two frames by its process's state, not by the case, and Silico's is the other, each of the {} points it moved where FRAME_VARIES records it, so the places it settles aren't compared: none before the solve, and after it only points neither solve moved; the constraints, the degrees of freedom, the diagnostics, and the outcome in full",
                 f.moved.len()
             ))
-        });
-    }
-    match member.kind {
-        "line" => reference_reaches(p, curve).then(|| {
-            Unreproducible::Drag(format!(
-                "harness limit: FreeCAD 1.1.3's drag of line {curve}, which a reference dimension reaches through the sketch's constraints, isn't reproducible run to run (the reference's value takes part in its solve), so the places it settles aren't compared: none before the solve (even the dragged end's, which its drag leaves short of the target or past it), and after it only points neither solve moved; a reference dimension isn't a constraint, so Silico's drag rightly ignores it (Worker 1, #259)"
-            ))
-        }),
-        _ => None,
-    }
+    })
 }
 
-/// Whether a reference dimension (FreeCAD's non-driving constraint) reaches `curve` through
-/// the sketch's constraints and shared points, in FreeCAD's model of it: the geometries one
-/// constraint names are joined, and a coincidence joins two.
-fn reference_reaches(p: &Prepared, curve: &str) -> bool {
-    let Some(start) = p.model.elements.iter().position(|e| e == curve) else {
-        return false;
+/// Why the one constraint Silico's solve names redundant, where FreeCAD's names another, is a
+/// difference of naming alone, if it is: each side names exactly one, at the same degrees of
+/// freedom, and Silico's, as FreeCAD's sketch has it (`to_model`, FreeCAD's index to the
+/// model's), is a redundancy beside FreeCAD's there ([`FreecadEdited::also_redundant`]): without
+/// it FreeCAD names its own again, and without both it solves clean at those degrees of freedom
+/// (#se-which-of-a-redundant-set). None otherwise, the two naming one constraint included.
+fn redundant_beside(
+    ours: &Ours,
+    theirs: &FreecadSolved,
+    fc: &FreecadEdited,
+    to_model: &BTreeMap<usize, usize>,
+    model: &FreecadSketch,
+) -> Option<String> {
+    let ([named], [their], true) = (
+        &ours.redundant[..],
+        &theirs.redundant[..],
+        ours.dofs == theirs.dof,
+    ) else {
+        return None;
     };
-    let named = |c: &crate::sketch::FreecadConstraint| -> Vec<usize> {
-        pairs(c.kind, &c.ints)
-            .iter()
-            .filter_map(|[g, _]| usize::try_from(*g).ok())
-            .collect()
+    let theirs_named = model
+        .constraints
+        .get(their.checked_sub(1)?)?
+        .id
+        .as_deref()?;
+    let oi = model
+        .constraints
+        .iter()
+        .position(|c| c.id.as_deref() == Some(named.as_str()))?;
+    let ti = to_model.iter().find(|&(_, &o)| o == oi).map(|(&t, _)| t)?;
+    fc.also_redundant.contains(&(ti + 1)).then(|| format!(
+        "which redundancy is named: Silico's solve names {named} and FreeCAD's {theirs_named}; without {named}, FreeCAD's sketch names {theirs_named} again, and without both it solves clean, at the same degrees of freedom ({NOTE}#se-which-of-a-redundant-set): Silico's shared points order the solver's pivots otherwise"
+    ))
+}
+
+/// What Silico's solve says where it refuses a solution for a side: its refusal's message.
+const SIDE_REFUSAL: &str = "the solution puts a point or a circle on the other side of its line from the side its constraint gives";
+
+/// Why Silico's solve of its edit refusing the side of each line–circle (or arc) tangency it
+/// names is FreeCAD 1.1.3's tangency having no side, if it is: FreeCAD's solve succeeded
+/// (`theirs`), and puts each named tangency's circle centre on the other side of its line from
+/// the side Silico's constraint stores, by more than the comparison's tolerance
+/// (#se-a-tangency-s-side). None for any other refusal, a constraint named that isn't such a
+/// tangency, or a centre FreeCAD puts on the stored side or on the line.
+fn unsigned_tangency(s: &SilicoEdited, theirs: &FreecadSolved) -> Option<String> {
+    let Err(e) = &s.ours.outcome else {
+        return None;
     };
-    let mut reached = BTreeSet::from([start]);
-    loop {
-        let before = reached.len();
-        for c in &p.model.constraints {
-            let geometries = named(c);
-            if geometries.iter().any(|g| reached.contains(g)) {
-                if !c.driving {
-                    return true;
-                }
-                reached.extend(geometries);
-            }
+    if e.code() != silico_core::ErrorCode::InvalidResult
+        || !e.message().starts_with(SIDE_REFUSAL)
+        || e.elements().is_empty()
+        || theirs.code != 0
+    {
+        return None;
+    }
+    let sketch = &s.edited.sketch;
+    let shape = Shape::of(sketch);
+    let place = |member: &str, pos: i32| {
+        let id = shape.members.get(member)?.at.get(&pos)?;
+        theirs.points.get(id.as_str()).copied()
+    };
+    for id in e.elements() {
+        let k = sketch.constraints.iter().find(|k| k.id.as_str() == id)?;
+        let Form::Tangent {
+            a: Reference::Element(a),
+            b: Reference::Element(b),
+            side,
+        } = &k.form
+        else {
+            return None;
+        };
+        let left = match side {
+            silico_core::document::TangentSide::Left => true,
+            silico_core::document::TangentSide::Right => false,
+            _ => return None,
+        };
+        let kind = |m: &ElementId| shape.members.get(m.as_str()).map(|m| m.kind);
+        let (line, round) = match (kind(a)?, kind(b)?) {
+            ("line", "circle" | "arc") => (a, b),
+            ("circle" | "arc", "line") => (b, a),
+            _ => return None,
+        };
+        let (from, to, centre) = (
+            place(line.as_str(), 1)?,
+            place(line.as_str(), 2)?,
+            place(round.as_str(), 3)?,
+        );
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let length = libm::hypot(dx, dy);
+        if length <= LENGTH_TOLERANCE {
+            return None;
         }
-        if reached.len() == before {
-            return false;
+        // The centre's distance from the line, left of it (facing from its start) positive.
+        let d = (dx * (centre[1] - from[1]) - dy * (centre[0] - from[0])) / length;
+        let other_side = if left {
+            d < -sketch::TOLERANCE
+        } else {
+            d > sketch::TOLERANCE
+        };
+        if !other_side {
+            return None;
         }
     }
+    Some(format!(
+        "a tangency's side: Silico's solve refuses a solution with the circle on the other side of the line from the side its constraint stores ({NOTE}#se-a-tangency-s-side), where FreeCAD 1.1.3's line–circle tangency has no side and its solve puts the circle there ({})",
+        e.elements().join(", ")
+    ))
 }
 
 /// The extended curve in FreeCAD's result, after its edit (before the last solve).
@@ -4757,8 +4828,7 @@ fn compare_edited(
             }
         }
     } else if !dragged {
-        // (A drag a reference dimension reaches settles even its dragged end otherwise each
-        // run in FreeCAD, short of the target or past it: no place before the solve compares.)
+        // (A drag FreeCAD lands on another frame of: no place before the solve compares.)
         for (i, g) in fc.edited.iter().enumerate() {
             let gi = i32::try_from(i).unwrap_or(i32::MAX);
             if touched.ids.contains(&g.id) {
@@ -5027,12 +5097,36 @@ fn compare_edited(
             end.arc, end.point
         ));
     }
+    // Silico's solve refusing a line–circle tangency's side, where FreeCAD 1.1.3's tangency has
+    // none and its solve puts the circle on the other side (#se-a-tangency-s-side): only that
+    // refusal is excused, as a failure of FreeCAD's would be; the degrees of freedom and the
+    // diagnostics are still compared.
+    let unsigned = unsigned_tangency(s, &theirs);
+    if let Some(why) = &unsigned {
+        excused.push(why.clone());
+        modulo.push("se-a-tangency-s-side".to_owned());
+    }
     let theirs = FreecadSolved {
-        code: if flaky.is_some() { 0 } else { theirs.code },
+        code: if flaky.is_some() {
+            0
+        } else if unsigned.is_some() {
+            -1
+        } else {
+            theirs.code
+        },
         ..theirs
     };
-    let (outcome, mut solved) =
+    let (mut outcome, mut solved) =
         sketch::compare_outcomes_apart(model, &ours, &theirs, !unsettled.any(), details);
+    // One constraint redundant on each side, at the same degrees of freedom, Silico's a
+    // redundancy beside FreeCAD's in FreeCAD's sketch: without it FreeCAD names its own again,
+    // and without both it solves clean (#se-which-of-a-redundant-set). Which of the two is
+    // named isn't compared.
+    if let Some(why) = redundant_beside(&ours, &theirs, fc, &to_model, model) {
+        outcome.retain(|line| !line.starts_with("redundant ["));
+        excused.push(why);
+        modulo.push("se-which-of-a-redundant-set".to_owned());
+    }
     how.extend(outcome);
     // The points the drag moved, and the radii of the curves they're on, after the solve,
     // within its band; none where FreeCAD's solve settles them otherwise run to run.
