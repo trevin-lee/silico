@@ -6764,6 +6764,105 @@ fn a_tangencys_side_silicos_solve_refuses_is_excused_only_where_freecads_circle_
             "{what}: {v:?}"
         );
     }
+    // The side Silico stores, and the order the tangency names its curves, read as they are:
+    // Silico's constraint (left of the line, as drawn) set to the right, or naming the circle
+    // first, against FreeCAD's circle where it solved it (the line's right) and mirrored to
+    // its left.
+    let with_tangency = |side: silico_core::document::TangentSide, circle_first: bool| {
+        let mut s = s.clone();
+        let k = s
+            .edited
+            .sketch
+            .constraints
+            .iter_mut()
+            .find(|k| k.id == id("k0000020"))
+            .unwrap();
+        let Form::Tangent { a, b, .. } = k.form.clone() else {
+            panic!("{:?}", k.form);
+        };
+        let (a, b) = if circle_first { (b, a) } else { (a, b) };
+        k.form = Form::Tangent { a, b, side };
+        Prepared {
+            silico: SilicoSide::Edited(s),
+            ..p.clone()
+        }
+    };
+    let mirrored = doctored(&theirs[0], |fc| {
+        *fc.geometry[circle].points.get_mut("3").unwrap() =
+            [2.0 * foot[0] - centre[0], 2.0 * foot[1] - centre[1]];
+    });
+    let excused_by = |p: &Prepared, fc: &Theirs| {
+        let v = verdict(p, Some(fc));
+        v.excused.iter().any(|e| e.starts_with("a tangency's side")) && v.how.is_empty()
+    };
+    use silico_core::document::TangentSide::{Left, Right};
+    let real = theirs[0].clone().unwrap();
+    for (what, side, circle_first, fc, excused) in [
+        (
+            "left, the circle first, FreeCAD's on the right",
+            Left,
+            true,
+            &real,
+            true,
+        ),
+        ("right, FreeCAD's on the right", Right, false, &real, false),
+        (
+            "right, FreeCAD's on the left",
+            Right,
+            false,
+            &mirrored,
+            true,
+        ),
+        (
+            "right, the circle first, FreeCAD's on the left",
+            Right,
+            true,
+            &mirrored,
+            true,
+        ),
+    ] {
+        assert_eq!(
+            excused_by(&with_tangency(side, circle_first), fc),
+            excused,
+            "{what}"
+        );
+    }
+    // FreeCAD's line laid along the x axis, 1 mm long, and its circle's centre exactly the
+    // comparison's tolerance across it, then a hair past it: across by the tolerance itself is
+    // on the line, not across it, and the distance is the cross product over the line's
+    // length, not times it.
+    let line_at = |y: f64| {
+        let (l, c) = (of("n0000005"), circle);
+        doctored(&theirs[0], move |fc| {
+            *fc.geometry[l].points.get_mut("1").unwrap() = [0.0, 0.0];
+            *fc.geometry[l].points.get_mut("2").unwrap() = [1.0, 0.0];
+            *fc.geometry[c].points.get_mut("3").unwrap() = [0.5, y];
+        })
+    };
+    let tol = silico_oracle::sketch::TOLERANCE;
+    for (what, side, y, excused) in [
+        ("left, at the tolerance's right", Left, -tol, false),
+        ("left, past it", Left, -2.0 * tol, true),
+        ("right, at the tolerance's left", Right, tol, false),
+        ("right, past it", Right, 2.0 * tol, true),
+    ] {
+        assert_eq!(
+            excused_by(&with_tangency(side, false), &line_at(y)),
+            excused,
+            "{what}"
+        );
+    }
+    // A long line, 10 mm, the centre 5e-9 mm across: within the tolerance, however its cross
+    // product scales.
+    let long = {
+        let (l, c) = (of("n0000005"), circle);
+        doctored(&theirs[0], move |fc| {
+            *fc.geometry[l].points.get_mut("1").unwrap() = [0.0, 0.0];
+            *fc.geometry[l].points.get_mut("2").unwrap() = [10.0, 0.0];
+            *fc.geometry[c].points.get_mut("3").unwrap() = [5.0, -5e-9];
+        })
+    };
+    assert!(!excused_by(&with_tangency(Left, false), &long));
     // FreeCAD's solve failing (conflicting, -3), its circle where it was: no excuse, the
     // two outcomes compared.
     let failed = doctored(&theirs[0], |fc| fc.after.code = -3);
@@ -6855,6 +6954,10 @@ fn one_redundancy_each_side_names_otherwise_is_excused_only_where_freecads_names
             Box::new(move |fc| fc.also_redundant = vec![other]),
         ),
         ("none beside it", Box::new(|fc| fc.also_redundant.clear())),
+        (
+            "all but Silico's beside it",
+            Box::new(|fc| fc.also_redundant = vec![9, 10, 11]),
+        ),
         ("another freedom", Box::new(|fc| fc.after.dof += 1)),
     ];
     for (what, change) in changes {
@@ -6867,6 +6970,16 @@ fn one_redundancy_each_side_names_otherwise_is_excused_only_where_freecads_names
             "{what}: {v:?}"
         );
     }
+    // Silico's own, FreeCAD's 12, alone beside it: excused.
+    let alone = doctored(&theirs[0], |fc| fc.also_redundant = vec![12]);
+    let v = verdict(p, Some(&alone));
+    agrees(&v);
+    assert!(
+        v.excused
+            .iter()
+            .any(|e| e.starts_with("which redundancy is named")),
+        "{v:?}"
+    );
     // Silico's solve naming a second constraint redundant beside it: a difference.
     let mut two = s.clone();
     two.ours.redundant.push("k0000009".to_owned());
