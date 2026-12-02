@@ -1209,12 +1209,6 @@ pub const KNOWN: &[Known] = &[
         shows: Shows::Varies(Rule::MergeSolveUnbuildable),
         why: "FreeCAD 1.1.3 isn't the same run to run here (#se-so-does-any-refusal-of-the): points merged from apart, whose solve shortens a line to nothing, which Silico refuses (#se-a-line-the-solve-shortens-to); FreeCAD's solve mostly succeeds, its line 5e-13 mm long, and now and then (about 4 of 36 runs) fails (-1), which its Coincident command rolls back; alone in a script, it failed 3 of 20 runs and its 17 solves landed in three different places. Either outcome is the note's, but an answer that varies is no oracle",
     },
-    // `sketch-edit-sweep --seed 52 --count 500`'s case 215.
-    Known {
-        case: "edit_52_215",
-        shows: Shows::Varies(Rule::MergeSolveUnbuildable),
-        why: "FreeCAD 1.1.3 isn't the same run to run here: points merged from apart, whose solve puts the symmetric k0000022's two points at one place, which Silico refuses (#se-so-does-any-refusal-of-the to #se-a-line-the-solve-shortens-to; until its rule took a pair a few ulps apart as one place, Silico's load read 7 constraints redundant there and its command refused the merge as worse). FreeCAD's merge is rolled back (#se-any-result-whose-solve-is-worse), its solve diagnosed where the pair meets: redundant (-2, every constraint but the symmetric, which is partly so) in 3 of 6 runs alone and 3 of 4 in one FreeCAD, or the symmetric conflicting beside every other redundant (-3) in the rest, each the collapse's form, but an answer that varies is no oracle",
-    },
     // `sketch-edit-sweep --seed 78 --count 500`'s case 52.
     Known {
         case: "edit_78_52",

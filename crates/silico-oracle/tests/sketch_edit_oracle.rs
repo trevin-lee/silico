@@ -5598,10 +5598,11 @@ fn freecads_collapse_rollback_beside_a_merge_silico_makes_is_a_difference() {
 
 #[test]
 fn the_merges_a_symmetry_collapses_are_refused_by_their_rules() {
-    // edit_52_215, KNOWN as FreeCAD varying, is shown known only while Silico's side is its
-    // rule's refusal: the collapsed k0000022 (MergeSolveUnbuildable; its solve's pair a few
-    // ulps apart read 7 constraints redundant before). edit_185_202 is the gate's refusal of
-    // the symmetric k0000023 mirroring an end of n0000005 about n0000005 itself
+    // edit_52_215 is refused as the collapsed k0000022 (MergeSolveUnbuildable; its solve's
+    // pair a few ulps apart read 7 constraints redundant before), and FreeCAD's merge is
+    // rolled back as the collapse reads, -2 or -3, either taken beside it (KNOWN as FreeCAD
+    // varying until the -3 with redundancy beside it was measured). edit_185_202 is the gate's
+    // refusal of the symmetric k0000023 mirroring an end of n0000005 about n0000005 itself
     // (MergeHoldsOwn), whose merge FreeCAD makes or rolls back, either taken beside it.
     let mut worker = SketchWorker::start().unwrap();
     let mut prepared = [(52u64, 215usize), (185, 202)]
