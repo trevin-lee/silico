@@ -247,6 +247,27 @@ Read from the 2026 help for docs/ports/patterns.md §6 (the 2027 PropertyManager
 - **Mirror** takes "a plane or planar face", and features, faces, or bodies. A second plane may be given, and it offers Geometry Pattern, and *Merge solids* for bodies ([Mirror Feature PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/hidd_dve_feat_mirror.htm)).
 - **Splits:** "When pattern or mirror features split single bodies into multiple bodies, you can select which bodies to keep" ([Patterns and Mirroring](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Patterns_and_Mirroring_top.htm)). The help doesn't say what a boss instance off the body does. Silico refuses it (patterns.md, decision 6).
 
+### Shell
+
+Read from the 2026 help on 2026-12-03 for docs/ports/shell.md (docs/roadmap/m6-features.md, *Study*). The pages render their text in JavaScript, so they were read as a browser loads them.
+
+- **What it does:** "The shell tool hollows out a part, leaves open the faces you select, and creates thin-walled features on the remaining faces" ([Shell](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Shells_Folder.htm)).
+- **No face selected:** "If you do not select any face on the model, you can shell a solid part, creating a closed, hollow model" ([Shell](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Shells_Folder.htm)); and "To create a hollow part, do not remove any faces" ([Shell with Multi-thickness Faces](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Shell_with_MultiThickness_Faces.htm)).
+- **Fillets first:** "You should apply any fillets before you shell a part" ([Shell](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Shells_Folder.htm)).
+- **The PropertyManager** is opened by "Shell (Features toolbar) or Insert > Features > Shell". Its *Parameters*, in order ([Shell with Uniform Thickness](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_SHELL.htm)):
+  - *Thickness*, "the thickness of the faces you keep";
+  - *Faces to remove*, "one or more faces in the graphics area";
+  - *Shell outward*, "to increase the outside dimensions of the part";
+  - *Show preview*.
+
+  Inward is the default only as *Shell outward* is a box to tick; the help doesn't say more.
+- **Multi-thickness:** "You can remove faces, set a default thickness for the remaining faces, then set different thicknesses for faces you select from the remaining faces", each listed under *Multi-thickness Faces* with its own *Multi-thickness(es)* ([Shell with Multi-thickness Faces](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Shell_with_MultiThickness_Faces.htm)). The help doesn't say how it combines with *Shell outward*. Silico's first shell has one thickness (docs/ports/shell.md, decision 3).
+- **When it fails:** "If the Shell tool has problems shelling a model, the Error Diagnostics section appears in the PropertyManager" ([Shell](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Shells_Folder.htm)). The error reads "The shell operation failed to complete. One of the faces may offset into an adjacent face, a small face may need to be eliminated, or one of the faces may have a radius of curvature which is smaller than the shell thickness" ([Shell Error Messages](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDE_SHELL_MODEL_FAIL.htm)). Its fixes include "Decrease shell thickness" and "If you can offset the surfaces, you can probably shell them" (the same page).
+- **A warning, where it builds:** "The Thickness value is greater than the Minimum radius of Curvature. The shell may succeed, but could cause undesirable results, such as bad geometry" ([Shell Error Messages](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDE_SHELL_MODEL_FAIL.htm)).
+- **Diagnostics:** *Entire body* reports "the minimum radius of curvature from the entire body", *Failing faces* "for only the faces that failed to shell", and *Check body/faces* shows the results "using a callout to pinpoint the specific area on the model that needs correction"; "A message that displays the minimum radius of curvature indicates that the shelling thickness is too large at that point" ([Shell Feature Diagnostics](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Shell_Feature_Diagnostics.htm)). Silico's refusal names the faces it can, as data (docs/ports/shell.md, §7).
+- **Exceptions it solves itself:** "SOLIDWORKS Design identifies these special cases and solves the topology required to avoid self-intersecting faces"; a fillet whose radius is under the thickness: "Filleted faces are eliminated in the shell" ([Shell Exceptions](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Shell_Exceptions.htm)). OCCT doesn't, and Silico refuses what OCCT can't build rather than mending it (docs/ports/shell.md, §2).
+- **The help doesn't say** which faces may be removed (planar or curved, tangent chains), or what a reference to a removed face finds after the shell.
+
 ## 6. Undo, saving, and changes on disk
 
 - Ctrl+Z undoes the last action "when possible"; the Undo List undoes a chosen action and every one after it; Ctrl+Y redoes, when the undo can be reversed ([Basic Commands](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_basic_commands.htm)).

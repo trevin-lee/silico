@@ -47,12 +47,12 @@ Then come the features printed and machined parts need next, in the order below:
   - two probes it asks the step to run. A copy flush with a face of the base may escape the warning, and an edge's sense may flip through booleans after an upstream edit.
 - **SolidWorks' and Fusion's patterns and mirror go into docs/ux/** in M6.0's PR, as the lines at the end of this plan (*Notes for docs/ux*), each with its source. Behavior comes from SolidWorks' Linear Pattern, Circular Pattern, and Mirror PropertyManagers, whose pages the port note's §6 read in full. The dialogs' layout comes from Fusion's Pattern and Mirror references. Neither file says anything about patterns today.
 - **The dialogs are drawn in the prototype first.** The approved prototype (docs/design/m5-ui/) has no pattern or mirror dialog. Rectangular Pattern, Circular Pattern, and Mirror are drawn in it, with the instance checkboxes in the canvas and a refusal's instances marked there. The maintainer approves them before M6.6 ports them: his rule of 2026-11-01 is that the UI is designed in the prototype, then ported.
-- **docs/ports/shell.md, before M6.8.** It covers:
+- **docs/ports/shell.md is written, before M6.8,** its `shell` type a draft for the maintainer. It covers:
   - FreeCAD 1.1.3's `Thickness` (`FeatureThickness.cpp`, `TestThickness.py`). Main's recto-verso mode (`f4a9a68df2`, 2026-08) isn't in 1.1.3.
   - Its history, and OCCT's `BRepOffsetAPI_MakeThickSolid`.
   - SolidWorks' Shell and Fusion's Shell, written into docs/ux/.
 
-  It starts with Silico's own debt there. OCCT patch 0001 (PR #1600) makes shelling away a blind hole's floor invalid in every run (reproduced 100 times in 100, 2026-10-14), and a ten-line fix to `BRepOffset_MakeOffset::MakeShells` was posted on the PR (open decision 8).
+  It starts with Silico's own debt there. OCCT patch 0001 (PR #1600) makes shelling away a blind hole's floor invalid in every run (reproduced 100 times in 100, 2026-10-14), and a ten-line fix to `BRepOffset_MakeOffset::MakeShells` was posted on the PR (open decision 8). Since then upstream split #1600, and a second fix, in `BRepOffset_MakeLoops`, is PR #1718; the note probes both (its §0 and decision 1).
 - **docs/ports/hole.md, before M6.12.** It covers:
   - FreeCAD 1.1.3's `Hole`: `FeatureHole.cpp`, 2,774 lines with 169 commits on main, its size and thread tables, and holes centred on sketch points as well as circles since `774ec2cc93`.
   - Which parts are geometry (a profile, revolved, and cut) and which are data (each standard's table, cited).

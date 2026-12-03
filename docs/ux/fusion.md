@@ -97,6 +97,21 @@ Read on 2026-11-09 from [rectpat], [patref], [mirref], [mirror], and [patterns],
 - **Mirror:** *Object Type*, *Objects*, *Mirror Plane* ("Select a plane or planar face to mirror objects across"), *Compute Option* (Features only), and *Operation* ("Select whether to create a new body or join the mirrored body with the original body") [mirref]. It's opened from *Create > Mirror* on the Solid tab [mirror] [patterns].
 - **What Silico takes:** the labels and layout are Fusion's. The behavior is SolidWorks': the count includes the original, a skip goes by instance, and every pattern is a geometry pattern (docs/ux/solidworks.md, §5, *Patterns and mirror*). There's no *Compute Type* and no *Operation* (docs/roadmap/m6-features.md, open decision 7), and no Faces, Components, or Pattern on Path. The quantity manipulators wait until Silico's dialogs have manipulators.
 
+## Shell
+
+Read on 2026-12-03 from [shell] and [modify], for docs/ports/shell.md (docs/roadmap/m6-features.md, *Study*).
+
+- **Opening the command:** "Click Design > Solid > Modify > Shell" [shell]. "When you shell a body, a Shell feature appears in the Timeline" [modify].
+- **What it does:** "You can offset the walls of a solid body to the inside, outside, or in both directions. You can create a hollow solid body, or remove faces to form an opening" [modify].
+- **The inputs,** in the order the help's steps give them (it gives no picture of the dialog's rows) [shell]:
+  - *Type*: "Sharp Offset: Creates sharp offset corners", or "Rounded Offset: Creates rounded offset corners";
+  - what to shell: "Faces: In the Canvas select faces to remove to create an opening and shell the body", or "Body: In the Browser, select a solid body to create a hollow body without removing faces";
+  - *Direction*: "Inside: Offsets the faces toward the inside of the solid", "Outside", or "Both";
+  - *Inside Thickness* and *Outside Thickness*, through "the manipulator handles in the canvas, or enter exact values".
+- **Tips:** "Use Rounded Offset type to create a full or partial result that you can modify with surface tools", and "In the Extrude tool, you can use the Thin Extrude type to achieve a similar result" [shell]. The page's tip on *Tangent Chain* speaks of edges and the chamfer tool, and reads as copied from Chamfer's page, so it isn't taken for the shell's behavior.
+- **The help doesn't say** which thickness rows show for which *Direction*, the defaults, or what happens when a shell fails.
+- **What Silico takes:** the layout and labels are Fusion's: *Type* as `join` (Sharp Offset is OCCT's intersection join, Rounded Offset its arc), the faces picked in the canvas, *Direction*, and one *Thickness*. The behavior is SolidWorks' (docs/ux/solidworks.md, §5, *Shell*). *Both* and a hollow *Body* wait (docs/ports/shell.md, decisions 2 and 4), as does a manipulator, until Silico's dialogs have them.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -227,6 +242,7 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [mirref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-MIRROR-DIALOG.htm
 [mirror]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-77CE43FF-47C6-429A-B872-BA80B348CCC3.htm
 [patterns]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-PATTERNS.htm
+[shell]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83A14252-0009-42AA-AE7E-435F595DE41B.htm
 [sel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION.htm
 [selobj]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECT-OBJECTS.htm
 [selmodes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION-MODES.htm
