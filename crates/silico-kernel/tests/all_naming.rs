@@ -35,6 +35,8 @@ mod adversarial_naming;
 mod adversarial_patterns;
 #[path = "adversarial_references.rs"]
 mod adversarial_references;
+#[path = "adversarial_shell_documents.rs"]
+mod adversarial_shell_documents;
 #[path = "adversarial_sweep_faces.rs"]
 mod adversarial_sweep_faces;
 #[path = "adversarial_type_words.rs"]

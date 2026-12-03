@@ -165,6 +165,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A gap a check leaves to OCCT by design (a curvature passed by less than the offset tolerance): probe inside it; a cylinder shelled 4e-7 past its axis is built valid, a pinhole turned through the axis, where 1e-7 and 9e-7 are refused
 - Compounds of one solid and loose faces given to an operation that counts faces over the compound and hands OCCT the solid: a loose face "removed" removes none of the solid's, and the "at least one face" rule is passed (a thick solid made a closed hollow); booleans refuse faces, so read one from a text B-rep
 - Offsets exactly at a fillet's radius with the intersection join (a 20 cube's bottom edges filleted r 3, shelled 3 in): OCCT's offset never returns (FreeCAD 1.1.3 hangs too), where 3 − 1e-7 and the arc join are refused at once; run it through a worker with a short limit
+- Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
 
 ## Feature tree and naming
 

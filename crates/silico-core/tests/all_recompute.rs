@@ -52,6 +52,8 @@ mod adversarial_rebuild_features;
 mod adversarial_recompute;
 #[path = "adversarial_selection.rs"]
 mod adversarial_selection;
+#[path = "adversarial_shell.rs"]
+mod adversarial_shell;
 #[path = "adversarial_validate.rs"]
 mod adversarial_validate;
 #[path = "described.rs"]
