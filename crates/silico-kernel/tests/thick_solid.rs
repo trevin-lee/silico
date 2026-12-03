@@ -532,6 +532,27 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
             "{short}"
         );
     }
+    // Just past it the pocket is real, (12 + 2s) square and s deep, and built: on this plate,
+    // and on one 1,000 mm across, where a narrowness judged at the wrong scale of the face
+    // would refuse it.
+    for (side, short) in [(20.0, 2e-7), (20.0, 1e-6), (1000.0, 1e-6)] {
+        let built = shelled(
+            &block(side, side, 4.0),
+            &[TOP],
+            -(4.0 - short),
+            ThickJoin::Intersection,
+        );
+        let s = summarize(&built.shape).unwrap();
+        let pocket = side - 8.0 + 2.0 * short;
+        assert!(s.valid, "{side}, {short}");
+        assert_eq!(s.faces, 11, "{side}, {short}");
+        assert_close(
+            &format!("{side}, {short}"),
+            s.volume,
+            side * side * 4.0 - pocket * pocket * short,
+            1e-12,
+        );
+    }
 }
 
 #[test]

@@ -147,7 +147,7 @@ mod ffi {
         /// The offset face's area.
         area: f64,
         /// The diagonal of the offset face's bounding box.
-        extent: f64,
+        diagonal: f64,
     }
 
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.

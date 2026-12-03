@@ -24,8 +24,8 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
-/// centre of curvature, which OCCT builds and calls valid); an offset face of no area (the
-/// wall as thick as the solid); and a result that's empty, inside out, or invalid, as every
+/// centre of curvature, which OCCT builds and calls valid); an offset face narrower than
+/// OCCT's tolerance (the wall as thick as the solid, or within the tolerance of it); and a result that's empty, inside out, or invalid, as every
 /// operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
@@ -100,10 +100,12 @@ pub fn thick_solid(
 }
 
 /// Whether an offset face is narrower than OCCT's tolerance: its area at most the tolerance
-/// times its extent (the diagonal of its box), so its mean width is at most the tolerance; or
-/// its area isn't a number.
+/// times the diagonal of its box, so its mean width is at most the tolerance; or its area
+/// isn't a number. (The diagonal, not M1's perimeter of `silico_protocol::sliver`, as the
+/// bridge measures it from the face's box at no further cost: the two differ by at most a
+/// factor of two on a thin face, both well past any wall Silico builds.)
 fn too_narrow(offset: &ffi::FaceDistance) -> bool {
-    offset.area.is_nan() || offset.area <= LENGTH_TOLERANCE * offset.extent
+    offset.area.is_nan() || offset.area <= LENGTH_TOLERANCE * offset.diagonal
 }
 
 /// The refusal of the offset faces that don't lie `thickness` from their faces, if any does:
@@ -135,7 +137,7 @@ mod tests {
             face,
             distance,
             area: 1.0,
-            extent: 1.0,
+            diagonal: 1.0,
         }
     }
 
@@ -179,11 +181,11 @@ mod tests {
 
     #[test]
     fn an_offset_face_narrower_than_the_tolerance_or_unmeasured_is_too_narrow() {
-        let face = |area: f64, extent: f64| ffi::FaceDistance {
+        let face = |area: f64, diagonal: f64| ffi::FaceDistance {
             face: 1,
             distance: 2.0,
             area,
-            extent,
+            diagonal,
         };
         // 12 long: a face 2e-8 wide (area 2.4e-7) is, one 0.1 wide isn't.
         assert!(too_narrow(&face(2.4e-7, 12.0)));

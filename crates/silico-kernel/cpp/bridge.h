@@ -410,9 +410,9 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 // generated in the result, appends the face's number; of the offset face's points sampled
 // (its surface at the middle of its UV bounds, and at each edge's ends and middle on it),
 // the distance to the face's surface furthest from the thickness, NaN where OCCT's
-// projection finds no point; and the offset face's area and the diagonal of its box. OCCT is given a copy of the
-// topology of `shape`, which it would otherwise change. Throws if a face number isn't the
-// shape's.
+// projection finds no point; and the offset face's area and the diagonal of its box. OCCT
+// is given a copy of the topology of `shape`, which it would otherwise change. Throws if a
+// face number isn't the shape's.
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
                                    rust::Vec<FaceDistance> &offsets, uint32_t &status);
