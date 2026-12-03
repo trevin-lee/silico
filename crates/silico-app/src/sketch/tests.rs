@@ -8606,7 +8606,7 @@ fn switch(construction: bool, fields: &[&str]) -> Option<(bool, Vec<String>)> {
 }
 
 #[test]
-fn construction_sets_every_selected_curve_one_way_and_leaves_out_what_isnt_a_curve() {
+fn construction_sets_every_selected_curve_and_point_one_way_and_leaves_out_the_rest() {
     let sketch = switching();
     // Two profile lines: both made construction, in pick order.
     assert_eq!(
@@ -8638,10 +8638,33 @@ fn construction_sets_every_selected_curve_one_way_and_leaves_out_what_isnt_a_cur
             ]
         )
     );
-    // Points, constraints, the origin, and the axes are left out; with nothing else, no
-    // switch (the palette's setting turns instead).
+    // A point picked is switched too, by the points' list, since a hole goes at every
+    // point that isn't construction (docs/ports/hole.md, decision 2): with a construction
+    // line, all made construction, so only the point changes; alone again once it's
+    // construction, made profile.
+    assert_eq!(
+        switched(&sketch, &[element("pa000001")]),
+        switch(true, &["points.pa000001.construction"])
+    );
+    assert_eq!(
+        switched(&sketch, &[element("na000003"), element("pa000001")]),
+        switch(true, &["points.pa000001.construction"])
+    );
+    let mut built = sketch.clone();
+    built.points[0].construction = true;
+    assert_eq!(built.points[0].id, id("pa000001"));
+    assert_eq!(
+        switched(&built, &[element("pa000001")]),
+        switch(false, &["points.pa000001.construction"])
+    );
+    // A curve's points aren't switched with it: only what's picked.
+    assert_eq!(
+        switched(&sketch, &[element("na000001")]),
+        switch(true, &["lines.na000001.construction"])
+    );
+    // Constraints, the origin, and the axes are left out; with nothing else, no switch (the
+    // palette's setting turns instead).
     let not_curves = [
-        element("pa000001"),
         element("ka000001"),
         Reference::Origin,
         Reference::XAxis,
@@ -8656,8 +8679,9 @@ fn construction_sets_every_selected_curve_one_way_and_leaves_out_what_isnt_a_cur
         switched(&sketch, &picks),
         switch(true, &["lines.na000004.construction"])
     );
-    // A curve the read doesn't hold is left out.
+    // A curve or point the read doesn't hold is left out.
     assert_eq!(switched(&sketch, &[element("nz000001")]), None);
+    assert_eq!(switched(&sketch, &[element("pz000001")]), None);
 }
 
 #[test]

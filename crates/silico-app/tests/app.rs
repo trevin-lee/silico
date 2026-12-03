@@ -34473,14 +34473,10 @@ fn construction_switches_a_circle_and_an_arc_selected_with_a_line() {
     assert_eq!(never_waits::waits(), 0);
 }
 
-#[test]
-fn construction_with_only_a_point_and_a_constraint_selected_turns_the_palettes_setting() {
+/// The constraint kd000001 added to the selection with Ctrl, as a click on its glyph
+/// selects it.
+fn ctrl_pick_the_horizontal(h: &mut AppHarness) {
     use silico_core::document::ElementKind;
-    let f = fixture();
-    let mut h = constructing_sketch(&f);
-    // The lone point (70, 40), and the horizontal kd000001 with Ctrl, as a click on its glyph
-    // selects it.
-    sketch_events(&f, &mut h, &clicked(70.0, 40.0));
     let hit = silico_app::sketch::hit::Hit {
         id: silico_core::document::ElementId::new("kd000001").unwrap(),
         kind: ElementKind::Constraint,
@@ -34491,7 +34487,56 @@ fn construction_with_only_a_point_and_a_constraint_selected_turns_the_palettes_s
         .unwrap()
         .selection
         .click(Some(hit.into()), true);
+}
+
+/// Whether [`CONSTRUCTING`]'s lone point pd000001 is construction, in the file's text.
+fn lone_point_construction(f: &Fixture, h: &AppHarness) -> bool {
+    sketch_of_text(f, h, "s0000001")
+        .points
+        .iter()
+        .find(|p| p.id.as_str() == "pd000001")
+        .unwrap()
+        .construction
+}
+
+#[test]
+fn construction_on_a_point_and_a_constraint_selected_switches_the_point_alone() {
+    // A hole goes at every point that isn't construction (docs/ports/hole.md, decision 2),
+    // so Construction switches a point selected, as it does a curve; a constraint among
+    // the selection is left out. The lone point (70, 40), then the horizontal with Ctrl.
+    let f = fixture();
+    let mut h = constructing_sketch(&f);
+    sketch_events(&f, &mut h, &clicked(70.0, 40.0));
+    ctrl_pick_the_horizontal(&mut h);
     let picked = [element_ref("pd000001"), element_ref("kd000001")];
+    assert_eq!(sketch_picks(&h), picked);
+    press_x(&mut h);
+    settled_and_read(&mut h);
+    assert!(lone_point_construction(&f, &h));
+    assert_eq!(fields_sent(&h), ["points.pd000001.construction"]);
+    // The curves untouched, the palette's setting left as it was, the selection kept.
+    assert_eq!(construction_now(&f, &mut h), constructed(&["na000003"]));
+    assert!(!palette_construction(&h));
+    assert_eq!(sketch_picks(&h), picked);
+    // Again, all construction: back to a point that isn't, a second step.
+    press_x(&mut h);
+    settled_and_read(&mut h);
+    assert!(!lone_point_construction(&f, &h));
+    assert_eq!(text_of(&f.sessions, &h), CONSTRUCTING);
+    // One step each, named by the button: Undo takes the second back.
+    assert_eq!(tooltip_title(&mut h, "Undo"), "Undo: Construction");
+    undo_by_key(&mut h);
+    settled_and_read(&mut h);
+    assert!(lone_point_construction(&f, &h));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn construction_with_only_a_constraint_selected_turns_the_palettes_setting() {
+    let f = fixture();
+    let mut h = constructing_sketch(&f);
+    ctrl_pick_the_horizontal(&mut h);
+    let picked = [element_ref("kd000001")];
     assert_eq!(sketch_picks(&h), picked);
     press_x(&mut h);
     settled(&mut h);
@@ -34532,6 +34577,25 @@ fn construction_with_nothing_selected_turns_the_palettes_setting_and_the_next_li
         .map(|l| l.construction)
         .collect();
     assert_eq!(new, [true]);
+    // Its two ends, new points, construction too, so no hole goes there
+    // (docs/ports/hole.md, decision 2); the points there before untouched.
+    let points: Vec<(&str, bool)> = sketch
+        .points
+        .iter()
+        .map(|p| (p.id.as_str(), p.construction))
+        .collect();
+    let new_points: Vec<bool> = points
+        .iter()
+        .filter(|(id, _)| !CONSTRUCTING.contains(&format!("\"{id}\"")))
+        .map(|&(_, construction)| construction)
+        .collect();
+    assert_eq!(new_points, [true, true]);
+    assert!(
+        points
+            .iter()
+            .filter(|(id, _)| CONSTRUCTING.contains(&format!("\"{id}\"")))
+            .all(|&(_, construction)| !construction)
+    );
     // The curves there before untouched.
     let before: Vec<(String, bool)> = construction_of(&sketch)
         .into_iter()

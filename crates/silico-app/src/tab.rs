@@ -8465,9 +8465,10 @@ impl Tab {
     }
 
     /// Construction's button or X in sketch mode (the approved prototype's "Toggles the
-    /// selected curves between profile and construction"): with curves selected (lines,
-    /// circles, arcs, as the read drawn holds them), a click, as a constraint tool's is,
-    /// that sets them all to one value, construction unless all of them are already
+    /// selected curves between profile and construction"): with curves or points selected
+    /// (lines, circles, arcs, points, as the read drawn holds them), a click, as a
+    /// constraint tool's is, that sets them all to one value, construction unless all of
+    /// them are already
     /// ([`construction_switch`](sketch::selection::construction_switch)), one step for undo
     /// named "Construction", the palette's setting and the selection left as they are. With
     /// none, the palette's Construction turned on or off, for the curves drawn next.
