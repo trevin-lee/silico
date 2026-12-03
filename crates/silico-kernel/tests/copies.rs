@@ -226,6 +226,65 @@ fn with_its_tool_the_tool_is_cut_too_alone_or_beside_its_copies() {
 }
 
 #[test]
+fn with_its_tool_a_turned_and_a_mirrored_copy_are_fused_beside_the_tool() {
+    // The tool combined beside copies the bridge rebuilds (a mirror) and moves (a turn): a
+    // 40 × 40 × 10 plate and a pin of radius 3, 5 tall, standing on it at (10, 10). Turned
+    // a quarter about the plate's upright centre line (20, 20), the pin stands at (30, 10);
+    // mirrored in y = 20, at (10, 30). By hand: 16000 + 3 · π · 3² · 5 = 16000 + 135π, one
+    // solid, the plate's 6 faces less its top, which the pins' feet cut into one with three
+    // holes (1), and each pin's wall and top (2 each): 6 + 6 = 12; each pin its own input,
+    // the tool first, its top round its own place.
+    let mut k = kernel();
+    let plate = at(
+        &mut k,
+        Primitive::Box {
+            dx: 40.0,
+            dy: 40.0,
+            dz: 10.0,
+        },
+        [0.0; 3],
+    );
+    let pin = at(
+        &mut k,
+        Primitive::Cylinder {
+            radius: 3.0,
+            height: 5.0,
+        },
+        [10.0, 10.0, 10.0],
+    );
+    let placements = [
+        Placement::Rotation {
+            axis: Axis {
+                origin: [20.0, 20.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: radians(90.0),
+        },
+        Placement::Mirror {
+            origin: [0.0, 20.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+        },
+    ];
+    let made = k
+        .copies(CopiesOp::Fuse, &plate, &pin, &placements, true)
+        .unwrap();
+    assert_eq!(made.history.inputs.len(), 4);
+    assert_eq!(made.shape.valid(), Some(true));
+    assert_eq!(made.history.result.solids, 1);
+    let s = k.summarize(&made.shape).unwrap();
+    assert_close("volume", s.volume, 16000.0 + 135.0 * PI, PRECISE);
+    assert_eq!(s.faces, 12);
+    let described = k.describe(&made.shape).unwrap();
+    for (input, centre) in [(1, [10.0, 10.0]), (2, [30.0, 10.0]), (3, [10.0, 30.0])] {
+        assert_near(
+            &format!("input {input}'s top"),
+            top_of(&described, &made.history, input, 15.0),
+            [centre[0], centre[1], 15.0],
+        );
+    }
+}
+
+#[test]
 fn four_cubes_turned_a_quarter_about_z_meet_at_the_axis_in_one_solid_of_4000() {
     // FreeCAD's TestPolarPattern: a 10 mm cube turned 4 times over 360° about Z, so by 90,
     // 180, and 270. Four cubes meeting along the axis, filling the 20 × 20 × 10 block about

@@ -478,7 +478,11 @@ mod ffi {
             warnings: &mut Vec<String>,
             skipped: &mut Vec<SkippedElement>,
         ) -> Result<UniquePtr<Shape>>;
-        fn make_copies(tool: &Shape, placements: &[CopyPlacement]) -> Result<UniquePtr<Shape>>;
+        fn make_copies(
+            tool: &Shape,
+            placements: &[CopyPlacement],
+            with_tool: bool,
+        ) -> Result<UniquePtr<Shape>>;
         fn copies_boolean(
             op: BooleanOp,
             base: &Shape,
@@ -1917,17 +1921,10 @@ pub fn copies(
             }));
         }
     }
-    // The tool itself is a copy that doesn't move: the bridge places it as it is (`placed`
-    // returns the shape for a move of nothing), its elements the tool's, checked as every
-    // copy's.
-    let stay = Placement::Translation { offset: [0.0; 3] };
-    let placements: Vec<ffi::CopyPlacement> = with_tool
-        .then_some(&stay)
-        .into_iter()
-        .chain(placements)
-        .map(copy_placement)
-        .collect();
-    let copies = ffi::make_copies(tool_inner, &placements)
+    // With the tool, the bridge puts the tool itself first, where it is, before its copies;
+    // a copy that can't be made is named by its place in `placements`, from 0.
+    let placements: Vec<ffi::CopyPlacement> = placements.iter().map(copy_placement).collect();
+    let copies = ffi::make_copies(tool_inner, &placements, with_tool)
         .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     let copies = copies.as_ref().ok_or_else(|| {
         KernelError::new(Refusal::NothingReturned {
@@ -2013,7 +2010,10 @@ pub fn copies(
     // Every copy has the tool's elements, in its order (the bridge checked), so each is
     // counted as the tool; the tool itself, with `with_tool`, among them.
     let inputs: Vec<&ffi::Shape> = std::iter::once(base_inner)
-        .chain(std::iter::repeat_n(tool_inner, placements.len()))
+        .chain(std::iter::repeat_n(
+            tool_inner,
+            usize::from(with_tool) + placements.len(),
+        ))
         .collect();
     let history = history_of(&inputs, result, &entries)?;
     Ok(Built {

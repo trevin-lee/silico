@@ -2080,6 +2080,14 @@ fn the_fake_cuts_the_tool_too_when_asked_with_or_without_copies() {
         KernelRequest::copies(CopiesOp::Cut, &base, &prism, &along, true).unwrap(),
     );
     assert_eq!(three.history.inputs.len(), 4);
+    // Its shape says the tool is cut, first, and that a pattern's copies don't.
+    assert_eq!(
+        FakeKernel::describe(&three.shape).as_deref(),
+        Some(
+            "copies_cut(box(40, 20, 10), prism(faces(xy, [rectangle 4 3]), 0, 0, 10), \
+             [tool, t:10,0,0, t:20,0,0])"
+        )
+    );
     assert_eq!(
         run(&kernel, KernelRequest::summarize(&three.shape)).volume,
         7640.0
@@ -2101,6 +2109,16 @@ fn the_fake_cuts_the_tool_too_when_asked_with_or_without_copies() {
         .map(|fate| fate.kept)
         .collect();
     assert_eq!(tool_faces, (7..=12).map(Some).collect::<Vec<_>>());
+    // A shape made with the tool, used as another boolean's tool, keeps it: fused with the
+    // block, as the fake's boolean of a tool not swept adds it, 8000 + 7640.
+    let fused = run(
+        &kernel,
+        KernelRequest::boolean(BooleanOp::Fuse, &base, &three.shape),
+    );
+    assert_eq!(
+        run(&kernel, KernelRequest::summarize(&fused.shape)).volume,
+        15640.0
+    );
     // Without the tool, no copies is still refused.
     assert!(KernelRequest::copies(CopiesOp::Cut, &base, &prism, &[], false).is_err());
 }

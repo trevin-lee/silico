@@ -385,8 +385,10 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
 // location, the move composed with the tool's own, as translate places a shape; a
 // reflection the tool rebuilt by BRepBuilderAPI_Transform with copy, as FreeCAD's
 // makeElementTransform rebuilds one. Each copy's faces, edges, and vertices are the tool's,
-// in TopExp::MapShapes order, checked: it throws otherwise.
-std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlacement> placements);
+// in TopExp::MapShapes order, checked: it throws otherwise, naming the placement from 0.
+// With `with_tool`, the tool itself first, where it is, before its copies.
+std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlacement> placements,
+                                   bool with_tool);
 
 // Fuses `base` with each of `copies`' children (make_copies's copies), or cuts each from it,
 // in one boolean, as `boolean` does: `base` the argument, each copy a tool of its own (a

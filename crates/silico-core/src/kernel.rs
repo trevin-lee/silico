@@ -545,7 +545,7 @@ impl KernelRequest<BuiltData> {
         let read = read_built(1 + usize::from(with_tool) + placements.len());
         Ok(Self::new(op, move |name, reply| {
             let built = read(name, reply)?;
-            match copies_fault(&built.history) {
+            match copies_fault(&built.history, with_tool) {
                 None => Ok(built),
                 Some(problem) => Err(Error::new(
                     ErrorCode::ProtocolError,
@@ -562,10 +562,17 @@ impl KernelRequest<BuiltData> {
 
 /// What's wrong with a copies request's history (already checked by `History::validate`),
 /// if anything: each copy (input 1 on, the tool among them when it's combined too) has the
-/// tool's elements, so as many faces, edges, and vertices as the first.
-fn copies_fault(history: &History) -> Option<String> {
+/// tool's elements, so as many faces, edges, and vertices as the first. Each input is
+/// worded as the kernel words it: with the tool, input 1 is the tool and input k copy
+/// k − 1; without, input k is copy k.
+fn copies_fault(history: &History, with_tool: bool) -> Option<String> {
     let counts =
         |input: &InputHistory| (input.faces.len(), input.edges.len(), input.vertices.len());
+    let named = |k: usize| match (with_tool, k) {
+        (true, 1) => "the tool".to_owned(),
+        (true, k) => format!("copy {}", k - 1),
+        (false, k) => format!("copy {k}"),
+    };
     let mut copies = history.inputs.iter().enumerate().skip(1);
     let (_, first) = copies.next()?;
     let want = counts(first);
@@ -573,8 +580,10 @@ fn copies_fault(history: &History) -> Option<String> {
         .find(|(_, input)| counts(input) != want)
         .map(|(k, input)| {
             format!(
-                "copy {k} has {:?} faces, edges, and vertices, but copy 1 has {want:?}",
-                counts(input)
+                "{} has {:?} faces, edges, and vertices, but {} has {want:?}",
+                named(k),
+                counts(input),
+                named(1)
             )
         })
 }
@@ -2414,13 +2423,20 @@ mod tests {
             Some("the history is for 3 input shapes, but the operation had 4")
         );
         // The tool's input is a copy as any other: one with an element fewer is the worker's
-        // fault.
+        // fault, each input worded as the kernel words it, the tool, then copy 1 on.
         let mut short = copies_built(3);
         short.history.inputs[1].edges.clear();
         let error = (request(2).read)("CutCopies", Reply::Built(short)).unwrap_err();
         assert_eq!(
             error.cause(),
-            Some("copy 2 has (2, 1, 0) faces, edges, and vertices, but copy 1 has (2, 0, 0)")
+            Some("copy 1 has (2, 1, 0) faces, edges, and vertices, but the tool has (2, 0, 0)")
+        );
+        let mut short = copies_built(3);
+        short.history.inputs[3].edges.clear();
+        let error = (request(2).read)("CutCopies", Reply::Built(short)).unwrap_err();
+        assert_eq!(
+            error.cause(),
+            Some("copy 2 has (2, 0, 0) faces, edges, and vertices, but the tool has (2, 1, 0)")
         );
     }
 
