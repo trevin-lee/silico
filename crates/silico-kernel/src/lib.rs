@@ -123,6 +123,22 @@ mod ffi {
         index: u32,
     }
 
+    /// How a thick solid is offset: by `thickness` (negative into the material), joined by
+    /// the arc (`arc`) or the intersection, at `tolerance`.
+    struct ThickHow {
+        thickness: f64,
+        arc: bool,
+        tolerance: f64,
+    }
+
+    /// An offset face of a thick solid, and how far its middle lies from the surface of the
+    /// face it was offset from (`face`, numbered from 1 in the input), NaN where OCCT's
+    /// projection found no point.
+    struct FaceDistance {
+        face: u32,
+        distance: f64,
+    }
+
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
     #[repr(u8)]
     enum BrepDefect {
@@ -460,6 +476,14 @@ mod ffi {
             warnings: &mut Vec<String>,
             skipped: &mut Vec<SkippedElement>,
         ) -> Result<UniquePtr<Shape>>;
+        fn thick_solid(
+            shape: &Shape,
+            faces: &[u32],
+            how: ThickHow,
+            history: &mut Vec<HistoryEntry>,
+            offsets: &mut Vec<FaceDistance>,
+            status: &mut u32,
+        ) -> Result<UniquePtr<Shape>>;
         fn count_elements(shape: &Shape) -> Result<Counts>;
         fn topology(shape: &Shape) -> Result<TopologyFacts>;
         fn rough_amounts(shape: &Shape) -> Result<Amounts>;
@@ -578,9 +602,11 @@ use silico_protocol::{
 };
 
 mod dressing;
+mod thick;
 pub mod worker;
 
 pub use dressing::{chamfer, fillet};
+pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own
 /// words where OCCT threw (for example `Standard_DomainError: ...`). It stays inside the

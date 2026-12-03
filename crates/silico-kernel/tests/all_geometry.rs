@@ -145,5 +145,7 @@ mod revolution_measures;
 mod step_export;
 #[path = "sweep.rs"]
 mod sweep;
+#[path = "thick_solid.rs"]
+mod thick_solid;
 #[path = "thin_wall.rs"]
 mod thin_wall;

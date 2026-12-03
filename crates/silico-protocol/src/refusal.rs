@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BooleanOp, ElementKind, ElementRef, FailureKind, LENGTH_TOLERANCE, OFFSET_FIELD, format_number,
+    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, OFFSET_FIELD,
+    OffsetStatus, format_number,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -176,6 +177,25 @@ pub enum Refusal {
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
     ReplyTooLarge { bytes: u64, limit: u64 },
+    /// A thick solid's shape that isn't one solid: it has `solids` (docs/ports/shell.md, §7;
+    /// FreeCAD's Part Thickness takes exactly one, `a1bf6277f1`).
+    NotOneSolid { solids: u32 },
+    /// A thick solid that removes every one of the solid's `faces`: none is left to offset,
+    /// and OCCT gives the solid back unchanged.
+    EveryFaceRemoved { faces: u32 },
+    /// OCCT's offset for a thick solid isn't done: `status`, `BRepOffset_MakeOffset::Error()`
+    /// as it said it. OCCT names no face with it.
+    OffsetNotDone { status: OffsetStatus },
+    /// OCCT's thick solid offset no face: it gave the solid back as it was (a wall thicker
+    /// than half the solid).
+    NothingOffset,
+    /// Offset faces that don't lie `thickness` (the request's, unsigned) from their faces,
+    /// each by its input face, in increasing order, every one: OCCT offset each through its
+    /// centre of curvature (docs/ports/shell.md, §2).
+    OffsetsOff {
+        offsets: Vec<FaceOffset>,
+        thickness: f64,
+    },
 }
 
 /// What OCCT gave back nothing of.
@@ -208,6 +228,8 @@ pub enum Operation {
     Other,
     /// Faces made from a profile's regions.
     MakeFaces,
+    /// A solid hollowed into a wall (a shell's).
+    ThickSolid,
 }
 
 /// A boolean's input.
@@ -308,6 +330,10 @@ const FACES_FAILED: &str = "OCCT couldn't build the profile's curves as edges: m
 const FACES_INVALID: &str = "OCCT finds the profile's curves crossing or touching within its tolerance (1e-7 mm): move them further apart";
 /// What to try when an offset is refused.
 const OFFSET: &str = "move the shape by a finite offset, no more than a kilometre each way";
+/// What to try when OCCT couldn't build a thick solid.
+const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
+/// What to try when a thick solid was refused as invalid.
+const THICK_SOLID_INVALID: &str = "try another thickness: a wall as thick as half the solid's width, or as thin as OCCT's tolerance, isn't a solid";
 
 impl Refusal {
     /// What kind of failure it is.
@@ -330,7 +356,9 @@ impl Refusal {
             | Refusal::RoundingPastTolerance { .. }
             | Refusal::TooManyTriangles { .. }
             | Refusal::ElementMissing { .. }
-            | Refusal::ReplyTooLarge { .. } => FailureKind::InvalidInput,
+            | Refusal::ReplyTooLarge { .. }
+            | Refusal::NotOneSolid { .. }
+            | Refusal::EveryFaceRemoved { .. } => FailureKind::InvalidInput,
             Refusal::ResultInvalid { .. } | Refusal::DescriptionImpossible { .. } => {
                 FailureKind::InvalidResult
             }
@@ -344,7 +372,10 @@ impl Refusal {
             | Refusal::FacesUnmeshed { .. }
             | Refusal::NotFinite { .. }
             | Refusal::SolutionOutOfReach { .. }
-            | Refusal::DistanceNotDone => FailureKind::KernelFailed,
+            | Refusal::DistanceNotDone
+            | Refusal::OffsetNotDone { .. }
+            | Refusal::NothingOffset
+            | Refusal::OffsetsOff { .. } => FailureKind::KernelFailed,
             Refusal::NoAdapter { .. } => FailureKind::Unavailable,
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
                 FailureKind::UnknownOp
@@ -386,6 +417,10 @@ impl Refusal {
                 kind: *kind,
                 index: *number,
             }],
+            Refusal::OffsetsOff { offsets, .. } => offsets
+                .iter()
+                .map(|off| ElementRef::face(off.face))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -418,6 +453,9 @@ impl Refusal {
                 Some("tolerance")
             }
             Refusal::BooleanInputEmpty { role, .. } => Some(role.name()),
+            Refusal::NotOneSolid { .. } => Some("shape"),
+            Refusal::EveryFaceRemoved { .. } => Some("faces"),
+            Refusal::NothingOffset | Refusal::OffsetsOff { .. } => Some("thickness"),
             _ => None,
         }
     }
@@ -742,6 +780,49 @@ impl Refusal {
                 ),
                 Some("export with a coarser tolerance, which makes fewer".to_owned()),
             ),
+            Refusal::NotOneSolid { solids } => (
+                format!("a thick solid is made of one solid, and the shape has {solids}"),
+                Some("hollow each solid on its own".to_owned()),
+            ),
+            Refusal::EveryFaceRemoved { faces } => (
+                format!(
+                    "the thick solid removes every face of the solid ({faces}), leaving none to make a wall of"
+                ),
+                Some("keep at least one face".to_owned()),
+            ),
+            Refusal::OffsetNotDone { status } => (
+                format!(
+                    "OCCT couldn't build the thick solid: its offset stopped ({})",
+                    status.name()
+                ),
+                Some(offset_advice(*status).to_owned()),
+            ),
+            Refusal::NothingOffset => (
+                "the thick solid offset no face: OCCT gave the solid back unchanged".to_owned(),
+                Some("make the wall thinner than half the solid's least width".to_owned()),
+            ),
+            Refusal::OffsetsOff { offsets, thickness } => {
+                let off: Vec<String> = offsets
+                    .iter()
+                    .map(|o| {
+                        format!(
+                            "{}'s lies {} mm from it",
+                            name(ElementRef::face(o.face)),
+                            // To the nanometre, Silico's resolution: OCCT's round-off isn't
+                            // worth saying.
+                            format_number((o.distance * 1e6).round() / 1e6)
+                        )
+                    })
+                    .collect();
+                (
+                    format!(
+                        "the thick solid's wall isn't {} mm from every face it offsets: {}, so the thickness passes the face's curvature",
+                        format_number(*thickness),
+                        listed(&off)
+                    ),
+                    Some("make the wall thinner than the face's least radius of curvature on the side it's thickened to, or thicken it the other way".to_owned()),
+                )
+            }
             Refusal::ReplyTooLarge { bytes, limit } => (
                 format!(
                     "the worker's reply would be {bytes} bytes, more than the {limit} a reply may \
@@ -785,6 +866,7 @@ impl Operation {
             Operation::Tessellate => "mesh the shape".to_owned(),
             Operation::Other => "do it".to_owned(),
             Operation::MakeFaces => "make the profile's faces".to_owned(),
+            Operation::ThickSolid => "build the thick solid".to_owned(),
         }
     }
 
@@ -800,6 +882,7 @@ impl Operation {
             Operation::Tessellate => "mesh".to_owned(),
             Operation::Other => "operation".to_owned(),
             Operation::MakeFaces => "profile's faces".to_owned(),
+            Operation::ThickSolid => "thick solid".to_owned(),
         }
     }
 }
@@ -863,6 +946,7 @@ fn occt_advice(
         }
         Operation::Tessellate => Some(UNUSABLE_GEOMETRY.to_owned()),
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
+        Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
         Operation::Primitive { .. } | Operation::Translate | Operation::Other => None,
     }
 }
@@ -881,6 +965,7 @@ fn invalid_result_advice(
         Operation::Boolean { .. } => Some(NEARLY_MEET.to_owned()),
         Operation::Dressing { dressing } => Some(blame(*dressing, edges, false, edge)),
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
+        Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
         Operation::Translate | Operation::Tessellate | Operation::Other => None,
     }
 }
@@ -896,6 +981,25 @@ fn sweep_advice(operation: &Operation) -> Option<String> {
                 .to_owned(),
         ),
         _ => None,
+    }
+}
+
+/// What to try when OCCT's offset for a thick solid stopped with `status`.
+fn offset_advice(status: OffsetStatus) -> &'static str {
+    match status {
+        OffsetStatus::NotConnectedShell => {
+            "the faces left aren't connected to each other: remove fewer faces"
+        }
+        OffsetStatus::C0Geometry => {
+            "a face to offset isn't smooth (its surface has a crease): remove that face, or rebuild it smooth"
+        }
+        OffsetStatus::BadNormalsOnGeometry => {
+            "a face to offset has no normal somewhere (a point, or a seam it folds at): remove that face"
+        }
+        OffsetStatus::MixedConnectivity => {
+            "two faces meet partly smoothly and partly at an angle along one edge: remove one of them, or rebuild them"
+        }
+        _ => THICK_SOLID,
     }
 }
 

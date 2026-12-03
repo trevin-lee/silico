@@ -78,7 +78,7 @@ use crate::kernel::{
     Axis, Blob, BooleanOp, BuiltData, ClientId, Clients, CopiesOp, Curve, ElementCounts,
     ElementFate, ElementKind, ElementRef, Ends, FaceRegions, Generation, History, InputHistory,
     Kernel, KernelRequest, Op, Placement, Primitive, Region, Reported, ShapeData, SketchPlane,
-    SweepKind, Topology, cone_caps, primitive_counts,
+    SweepKind, ThickJoin, Topology, cone_caps, primitive_counts,
 };
 use crate::pool::{ClientQueues, ClientTask, MAX_WORKERS, Outcome, Pending, deliver};
 use crate::sketch::{DragStarted, SketchSolver, SolveStopper};
@@ -904,6 +904,12 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             edges,
             radius,
         } => dressed(shape, edges, *radius, false),
+        Op::ThickSolid {
+            shape,
+            faces,
+            thickness,
+            join,
+        } => thick(shape, faces, *thickness, *join),
         Op::Chamfer {
             shape, edges, size, ..
         } => match size {
@@ -1693,6 +1699,100 @@ fn dressed(shape: &ShapeData, edges: &[u32], size: f64, chamfer: bool) -> Result
     }))
 }
 
+/// The fake's thick solid of `shape`, `faces` removed, every other face offset by
+/// `thickness` (docs/ports/shell.md, §7): each removed face modified into the rim the
+/// result numbers as it, each other face kept and generating its offset, numbered after
+/// the input's faces in the order of the faces offset; every edge and vertex kept, and an
+/// offset face has none of its own. Its measures are its input's. Values the protocol's
+/// rules refuse, a shape that isn't one solid, a face it hasn't, and every face of it are
+/// refused, as the kernel refuses them.
+fn thick(
+    shape: &ShapeData,
+    faces: &[u32],
+    thickness: f64,
+    join: ThickJoin,
+) -> Result<Reply, Error> {
+    if let Err(invalid) = silico_protocol::check_thick_solid(faces, thickness) {
+        return Err(Error::new(ErrorCode::InvalidInput, invalid.message)
+            .with_parameter(invalid.parameter)
+            .with_suggestion("change the value the message names"));
+    }
+    let made = Symbolic::read(shape)?;
+    let counts = made.counts();
+    if let Some(problem) = thick_problem(counts, faces) {
+        return Err(Error::new(ErrorCode::InvalidInput, problem).with_parameter("faces"));
+    }
+    let Symbolic(mut steps) = made;
+    let input = steps.len() - 1;
+    steps.push(Step::Thick {
+        input,
+        faces: faces.to_vec(),
+        thickness,
+        join,
+    });
+    let made = Symbolic(steps);
+    let history = History {
+        inputs: vec![thickened(counts, faces)],
+        result: made.counts(),
+        ends: Ends::default(),
+        topology: made.topology(),
+    };
+    Ok(Reply::Built(BuiltData {
+        shape: made.shape(),
+        history,
+    }))
+}
+
+/// Why the fake can't make a thick solid of a shape of `counts` removing `faces` (the
+/// protocol's values already checked), if it can't: as the kernel, one solid, and some but
+/// not all of its faces, each its own.
+fn thick_problem(counts: ElementCounts, faces: &[u32]) -> Option<String> {
+    if counts.solids != 1 {
+        Some(format!(
+            "a thick solid is made of one solid, and the shape has {}",
+            counts.solids
+        ))
+    } else if let Some(face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
+        Some(format!(
+            "face {face} doesn't exist: the shape has faces 1 to {}",
+            counts.faces
+        ))
+    } else if faces.len() >= counts.faces as usize {
+        Some(format!(
+            "the thick solid removes every face of the solid ({})",
+            counts.faces
+        ))
+    } else {
+        None
+    }
+}
+
+/// A thick solid's input history (the fake's, [`thick`]): each removed face modified into
+/// the result's face of its own number, each other face kept as itself and generating its
+/// offset, numbered after the input's faces in turn; every edge and vertex kept.
+fn thickened(counts: ElementCounts, removed: &[u32]) -> InputHistory {
+    let mut history = kept(counts, ElementCounts::default());
+    let mut next = counts.faces;
+    for (number, fate) in (1u32..).zip(history.faces.iter_mut()) {
+        if removed.contains(&number) {
+            *fate = ElementFate {
+                modified: vec![Reported {
+                    element: ElementRef::face(number),
+                    position: 1,
+                }],
+                ..ElementFate::default()
+            };
+        } else {
+            next += 1;
+            fate.generated = vec![Reported {
+                element: ElementRef::face(next),
+                position: 1,
+            }];
+        }
+    }
+    history
+}
+
 /// Whether a move by `offset` is a move by nothing: every component zero, of either sign.
 fn nothing(offset: &[f64; 3]) -> bool {
     offset.iter().all(|&d| d == 0.0)
@@ -1908,6 +2008,14 @@ enum Step {
         size: f64,
         edges: Vec<u32>,
     },
+    /// The fake's thick solid of the step before it ([`thick`]): `faces` removed, every
+    /// other face offset by `thickness`, joined by `join`. Its measures are its input's.
+    Thick {
+        input: usize,
+        faces: Vec<u32>,
+        thickness: f64,
+        join: ThickJoin,
+    },
 }
 
 /// A fake shape: the steps that made it, the shape the last, in canonical order. Each
@@ -2013,6 +2121,17 @@ impl Symbolic {
                 size,
                 edges,
             },
+            Step::Thick {
+                input,
+                faces,
+                thickness,
+                join,
+            } => Step::Thick {
+                input: input + shift,
+                faces,
+                thickness,
+                join,
+            },
         }));
         let tool = steps.len() - 1;
         steps.push(made(shift - 1, tool));
@@ -2068,6 +2187,19 @@ impl Symbolic {
                         edges.join(",")
                     ));
                 }
+                Step::Thick {
+                    input,
+                    faces,
+                    thickness,
+                    join,
+                } => {
+                    let faces: Vec<String> = faces.iter().map(u32::to_string).collect();
+                    text.push_str(&format!(
+                        "thick {input} {thickness} {} {}",
+                        join.word(),
+                        faces.join(",")
+                    ));
+                }
             }
             text.push('\n');
         }
@@ -2115,7 +2247,8 @@ impl Symbolic {
                             .then_some(base_size + tool_size + 1)
                     })
                     .flatten(),
-                Step::Dress { input, .. } => (index > 0 && *input == index - 1)
+                Step::Dress { input, .. } | Step::Thick { input, .. } => (index > 0
+                    && *input == index - 1)
                     .then(|| sizes.get(*input).map(|s| s + 1))
                     .flatten(),
                 // Faces, and only faces, are swept: the step just before.
@@ -2157,6 +2290,19 @@ impl Symbolic {
                     return Err(refused());
                 }
             }
+            // A thick solid only as a request could have asked, of a shape the fake would
+            // make one of.
+            if let Step::Thick {
+                input,
+                faces,
+                thickness,
+                ..
+            } = step
+                && (silico_protocol::check_thick_solid(faces, *thickness).is_err()
+                    || thick_problem(of(*input), faces).is_some())
+            {
+                return Err(refused());
+            }
             counts.push(step_counts(&made.0, step, of));
         }
         // One shape, every step part of it, and every number as `text` writes it.
@@ -2194,6 +2340,21 @@ impl Symbolic {
                     (layout.topology, layout.counts)
                 }
                 Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
+                // Each offset face, numbered after the input's, has no edges of its own, and
+                // every face is the one solid's.
+                Step::Thick { input, faces, .. } => {
+                    let (mut topology, before) = of(*input);
+                    let counts = thick_counts(before, faces);
+                    let offsets = (counts.faces - before.faces) as usize;
+                    topology
+                        .face_edges
+                        .extend(std::iter::repeat_n(Vec::new(), offsets));
+                    topology
+                        .outer_edges
+                        .extend(std::iter::repeat_n(Vec::new(), offsets));
+                    topology.solid_faces = vec![(1..=counts.faces).collect()];
+                    (topology, counts)
+                }
                 Step::Sweep { input, sweep } => match self.0.get(*input) {
                     Some(Step::Faces(regions)) => {
                         let layout = FacesLayout::of(regions);
@@ -2284,7 +2445,7 @@ impl Symbolic {
                         }
                     })
                 }
-                Step::Dress { input, .. } => of(*input),
+                Step::Dress { input, .. } | Step::Thick { input, .. } => of(*input),
                 Step::Sweep { input, sweep } => match self.0.get(*input) {
                     Some(Step::Faces(regions)) => Measured::swept(regions, sweep),
                     _ => Measured::default(),
@@ -2373,11 +2534,36 @@ impl Symbolic {
                         parts.push(Part::Text(format!(", {size}, [{}])", edges.join(", "))));
                         parts.push(Part::Step(*input));
                     }
+                    Some(Step::Thick {
+                        input,
+                        faces,
+                        thickness,
+                        join,
+                    }) => {
+                        out.push_str("thick(");
+                        let faces: Vec<String> = faces.iter().map(u32::to_string).collect();
+                        parts.push(Part::Text(format!(
+                            ", {thickness}, {}, [{}])",
+                            join.word(),
+                            faces.join(", ")
+                        )));
+                        parts.push(Part::Step(*input));
+                    }
                     None => {}
                 },
             }
         }
         out
+    }
+}
+
+/// The counts of the fake's thick solid of a shape of `before` removing `faces`: an offset
+/// face for each face kept, its edges and vertices as they were.
+fn thick_counts(before: ElementCounts, faces: &[u32]) -> ElementCounts {
+    let offsets = before.faces.saturating_sub(faces.len() as u32);
+    ElementCounts {
+        faces: before.faces.saturating_add(offsets),
+        ..before
     }
 }
 
@@ -2387,6 +2573,7 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
         Step::Primitive(primitive) => primitive_counts(primitive),
         Step::Faces(regions) => FacesLayout::of(regions).counts,
         Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
+        Step::Thick { input, faces, .. } => thick_counts(of(*input), faces),
         Step::Boolean { op, base, tool } => boolean_counts(*op, of(*base), of(*tool)),
         Step::Copies {
             op,
@@ -2867,6 +3054,20 @@ fn parse_step(line: &str) -> Option<Step> {
                     .map(|w| number(w))
                     .collect::<Option<Vec<_>>>()?,
             )?,
+        },
+        ("thick", [input, thickness, join, faces]) => Step::Thick {
+            input: index(input)?,
+            thickness: number(thickness)?,
+            join: match *join {
+                "arc" => ThickJoin::Arc,
+                "intersection" => ThickJoin::Intersection,
+                _ => return None,
+            },
+            // Which are the input's, [`Symbolic::read`] checks.
+            faces: faces
+                .split(',')
+                .map(|f| f.parse::<u32>().ok())
+                .collect::<Option<_>>()?,
         },
         ("fillet" | "chamfer", [input, size, edges]) => Step::Dress {
             chamfer: name == "chamfer",
