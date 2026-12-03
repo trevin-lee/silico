@@ -28,14 +28,14 @@ The hole feature: holes drilled into a solid at the points of a sketch, each a s
    - **Counterbore,** Rc = `HoleCutDiameter`/2, dc = `HoleCutDepth`: to (Rc, 0), down to (Rc, −dc), and in to the wall. It's built by the countersink's code with a half-angle of 90° (FH:1818, `c7f64b12bd`).
    - **Countersink:** to (Rc, 0), then down a cone of half-angle `HoleCutCountersinkAngle`/2 to where it meets the wall, (R, −(Rc − R)/tan(α/2)) (`computeIntersection`, FH:1861–1868). `HoleCutDepth` is ignored (FH:1822): it's set to 0, and the dialog's value is a display.
    - **Counterdrill:** a counterbore, then the cone.
-   - Refused: Rc < R, "Hole error: Hole cut diameter too small" (FH:1830); dc > the length (FH:1837) or dc < 0 (FH:1844); a cone meeting the wall below the length, "Hole error: Invalid countersink" (FH:1872). A counterbore of depth 0 and Rc = R are taken.
+   - Refused: Rc < R, "Hole error: Hole cut diameter too small" (FH:1830); dc > the length (FH:1837) or dc < 0 (FH:1844); a cone meeting the wall below the length, "Hole error: Invalid countersink" (FH:1872). A counterbore of depth 0 is taken *(1.1.3: a plain hole's volume, 9 faces where the plain hole has 8)*; Rc = R fails in OCCT on its edge of no length, "BRep_API: command not done" *(1.1.3)*.
    - **The wall** runs down to the shoulder at (rb, −L), where rb = R − L/tan(taper) (FH:1795; R when not tapered, `e9aeef17ab`).
    - **Flat:** in to (0, −L). **Angled:** the cone of the drill point from the shoulder to the apex at (0, −L − R·tan((180° − a)/2)) (FH:1946), so `Depth` is the depth to the shoulder, the drilling convention (`7306ed28b0`). With `DrillForDepth` the apex is at −L, and the shoulder is where the drill's cone meets the wall (FH:1914–1931). The angle is in (0°, 180°) (FH:1906–1910 and the property's constraint, FH:536–540). The drill point is drawn for a hole through all too, past the base.
    - Back up the axis to (0, 0).
 4. **The prototype.** The wire's face revolved a whole turn about z through the origin (`BRepPrimAPI_MakeRevol`, FH:1959), refused if it fails or is empty (FH:1962, 1969). A modelled thread is fused onto it (FH:1972–1986).
 5. **The holes** (`findHoles`, FH:2182–2248). For each circle edge (and each arc, when `BaseProfileType` has them) of the profile, a hole at its centre; then for each vertex no edge holds (the sketch's lone points, `getSubTopoShapes(TopAbs_VERTEX, TopAbs_EDGE)`), a hole there. Each is the prototype, its faces mapped as `Modified` from the profile's edge or vertex (`ShapeMapper`, FH:2190–2197), moved to the centre (FH:2200). No duplicate is dropped (section 2). None found is "Hole error: Finding axis failed" (FH:1993).
 6. **One cut.** The holes go in one compound (FH:2247), which is also the `AddSubShape` a pattern copies (FH:2000),, cut from the base in one boolean with `FuzzyTolerance` (FH:2023), which is −1, automatic, in 1.1.3. If that throws, each hole is cut in turn, the first failure "Boolean operation failed on profile Edge" and its number (FH:2040–2072).
-7. Refined if `Refine` is on (FH:2074), then refused if it isn't one solid while the body forbids compounds (FH:2076–2081). With no base, the feature's shape is the holes themselves (FH:2002–2005): a positive solid.
+7. `getSolid` (FH:2025) keeps the result's first solid while the body forbids compounds, and all of them while it allows them, the default; refined if `Refine` is on (FH:2074); the single-solid check after it (FH:2076–2081) then never sees two. So 1.1.3 never refuses a hole that cuts its base in two *(1.1.3, the port review's probe: a bar cut in two keeps one piece silently with `AllowCompound` false, both with it true)*. With no base, the feature's shape is the holes themselves (FH:2002–2005): a positive solid.
 
 **Observed** *(1.1.3)*, on a probe of 2026-12-03, unrefined, threads off:
 
@@ -57,14 +57,14 @@ The hole feature: holes drilled into a solid at the points of a sketch, each a s
 - **The profile normal and x.** x wasn't unit length before `c2ada8eacd`, so a slanted sketch drew a wrong diameter. A sketch's frame is orthonormal in Silico by construction (`FaceFrame::check`).
 - **Depth to the shoulder.** Since `7306ed28b0`, `Depth` is to the shoulder and the drill point is below it; files from before it reopen deeper, with no migration (as the history agent read the diff). `DrillForDepth` keeps the old rule.
 - **A drill point through all** is drawn past the base, where it cuts nothing; a drill point's cone with `DrillForDepth` that lies above the head cut is refused, "Invalid drill point" (FH:1925).
-- **The head cut's depth.** A countersink's depth is worked out from its diameter and angle and never read (FH:1822); its display value was wrong twice (`ff17eb611a`, then `3aabb826aa`). A counterbore of depth 0 doubles back along its own top, and Rc = R gives an edge of no length, both taken (read from FH:1827–1846, not run).
+- **The head cut's depth.** A countersink's depth is worked out from its diameter and angle and never read (FH:1822); its display value was wrong twice (`ff17eb611a`, then `3aabb826aa`). A counterbore of depth 0 doubles back along its own top, and is taken, a face more than the plain hole *(1.1.3)*; Rc = R draws an edge of no length, which OCCT refuses *(1.1.3)*.
 - **A taper deeper than its radius** reaches the axis (rb ≤ 0) and makes a cone that crosses itself, invalid on OCCT 7.4; nothing refuses it, and `8be2c08141` moved the test to 60° to avoid it.
 - **The hole starts at the sketch's plane,** wherever that is: a sketch above the base loses depth in the air *(1.1.3: half the hole)*. Main's start controls (`f394f1b669`) offset it or start it at a reference.
 - **Which sketch elements make holes.** Circles' and arcs' centres and lone points; a line's ends never *(1.1.3)*; construction geometry never, since the profile's shape leaves it out. A circle's radius is ignored: the hole's diameter is the feature's.
 - **A sub-element profile** (one circle of a sketch picked) makes holes at the picked elements only (`e56979e76e`, #21030, after `774ec2cc93` broke it).
 - **No base:** the holes themselves are the shape, a positive solid (FH:2002–2005), as FreeCAD's pocket with no base.
 - **Patterned holes** copy `AddSubShape`, the compound of every hole (FH:2000; `830caf34c0` stopped it being moved twice, #3547).
-- **Several solids** are refused only while the body's `AllowCompound` is false (`883a726d52`, then `935bdf9a0f`); it's true by default since `406c3ba42c`.
+- **Several solids** were refused from `883a726d52` (2018); since `b2d6787571` put `getSolid` before the check, a split base is kept whole as a compound (`AllowCompound`, true by default since `406c3ba42c`) or cut to its first solid silently, and never refused *(1.1.3)*. Silico refuses it (S5), a deliberate departure.
 - **The boolean's retry.** A compound cut that throws is retried hole by hole (`b2d6787571`), so a failure costs a second pass and reports the hole's number.
 - **The fuzzy value.** 1.1.3's cut is automatic (`a0f1434c43`); main's default is 0, none (`73f848a3d5`), after `603fc4b341` found the automatic value could swallow the revolve under a modelled thread.
 - **The tables' two-way state** is where most of the history's fixes are: a stored size and the diameter it wrote drifting apart, custom values overwritten on reopen (main's `32c8c3bf0e`, #32750, which 1.1.3 still has at FH:793–806 and 840–850), clamps on restore (`d232f17e23`), enum indices read past their tables (`770c9ce095`, `02bd57ac82`, `72c37f9b75`, `8f2e330a53`).
@@ -191,7 +191,7 @@ FreeCAD's head-cut tables are JSON beside it, keyed by thread: `iso4762.json` (c
 
 | Commit | Date, issue | What it fixed or changed | 1.1.3? | In 1.1.3's code |
 |---|---|---|---|---|
-| `883a726d52` | 2018-04, #3401 | Several solids refused, not the first kept silently | yes | FH:2076–2081, as `935bdf9a0f`'s rule |
+| `883a726d52` | 2018-04, #3401 | Several solids refused, not the first kept silently | yes | No: the check is FH:2076–2081, but `getSolid` (FH:2025) has kept one solid or all before it since `b2d6787571` |
 | `80af82a4fe` | 2021-02 | Every hole in one compound, cut once: about 20% faster | yes | FH:2023, 2247 |
 | `b2d6787571` | 2024-09 | The element map: each hole's faces `Modified` from its profile element, moved to its centre; a failed compound cut retried hole by hole; dropped the duplicate check, the null-curve guard, and the single-solid check | yes | FH:1988–2083, 2186–2206 |
 | `c5ad54d5a8` | 2024-09 | The single-solid check back | yes | FH:2076 |
@@ -238,7 +238,7 @@ What it says: the geometry has been stable since 2022, and its bugs were a profi
 | `testRefineHole` | The same refined: 7 faces | No: no refine (S8) |
 | `testThreadEnums` | The thread tables' order, for saved files' indices | No: Silico's file stores no index. M6.13's table tests pin each row against section 3 instead |
 
-Main's `testStartOffset` and `testStartReferenceOffsetForPointProfile` wait with start offsets. The four ported cases sketch on `xy` and pad the box from it, its hole sketched on `xy` too and `reversed`, so the oracle's harness needs no face attachment (docs/roadmap/m6-features.md, *What earlier milestones leave*).
+`TestTopologicalNamingProblem.py`'s `testPartDesignElementMapHole` (1.1.3, line 859) ports too: a sketch on the 10 mm box's top face (`Face6`, M5.9's face sketch), FreeCAD's default hole (⌀6, 25 deep, 118°), through the box: 1000 − 90π removed, and (7, 15, 10) faces, edges, and vertices. Its element-map sizes (32) are FreeCAD's names, not ported. Main's `testStartOffset` and `testStartReferenceOffsetForPointProfile` wait with start offsets. The four ported cases sketch on `xy` and pad the box from it, its hole sketched on `xy` too and `reversed`, so the oracle's harness needs no face attachment (docs/roadmap/m6-features.md, *What earlier milestones leave*).
 
 ## 6. SolidWorks and Fusion
 
@@ -305,16 +305,16 @@ A blind ⌀6 hole 10 deep with a 118° point:
 
 ### 7.2 Hole points
 
-**A hole point** is a point of the sketch that's not construction, and either (i) the `center` of a circle or arc that's not construction, or (ii) no circle's or arc's `center`, and the `from`, `to`, `start`, or `end` of no line or arc that's not construction (decision 2). So:
+**A hole point** is a point of the sketch that's either (i) the `center` of a circle or arc that's not construction, whatever the point's own `construction`, or (ii) not construction, no circle's or arc's `center`, and the `from`, `to`, `start`, or `end` of no line or arc that's not construction (decision 2). So:
 
-- a circle's centre, and an arc's, are hole points, FreeCAD's circles and arcs;
+- a circle's centre, and an arc's, are hole points, FreeCAD's circles and arcs (a FreeCAD circle has no centre point to mark construction, so the curve alone decides);
 - a point on its own is one, FreeCAD's lone point, and so is a point held on a line by an `on` constraint;
 - a line's ends, and an arc's, aren't: a profile drawn in a hole's sketch makes no holes at its corners *(1.1.3: a line's ends make none)*;
 - a construction circle's centre isn't, though sketch mode's circle tool makes every centre a point that's not construction (`sketch_tools/circle.rs`): a bolt circle drawn as construction gets no hole at its middle;
 - a construction line's end is one, if the point isn't construction: a layout line's end is where a hole goes, as a point placed there in FreeCAD (whose construction lines have no vertices to share) would be;
 - the sketch's other curves are ignored.
 
-This is FreeCAD's set (`findHoles`, FH:2208–2246, every flag of `BaseProfileType`), restated on Silico's shared points, and it's decided from the document's structure alone, so the gate decides it.
+This is FreeCAD's set (`findHoles`, FH:2208–2246, every flag of `BaseProfileType`), restated on Silico's shared points, and it's decided from the document's structure alone, so the gate decides it. **One case differs, on purpose:** in FreeCAD a point geometry made coincident with a profile's corner is a vertex of its own beside the wire (`SketchObject::buildShape`), so it drills a hole there *(1.1.3, the port review's probe: a line and a point coincident with its start cut one hole)*; in Silico a coincidence merges the two into one point (M3.2's D2), which is then a line's end and no hole. A hole at a corner of a profile that's not construction can't be written; drawing the profile as construction, or the hole in a sketch of its own, does it. Decision 2 weighs the rule that could.
 
 - **One point, one hole.** A point shared as two circles' centre is one hole, exactly, by its ID: FreeCAD's duplicate check (`8cadc2294d`, lost by `b2d6787571`) for free.
 - **Two points at one place** (within 1e-7 mm once solved: two circles drawn about two separate centres that a constraint brings together) are refused at the rebuild, naming both: they'd cut one hole twice, each copy's elements named for a different point (section 7.5).
@@ -323,28 +323,34 @@ This is FreeCAD's set (`findHoles`, FH:2208–2246, every flag of `BaseProfileTy
 
 ### 7.3 The profile the core draws
 
-The core draws each hole's half-section from the document's numbers (invariant 2: the kernel builds what it's told), as FreeCAD draws it (FH:1797–1953), in (r, s): r out from the axis, s along the hole's direction from the sketch's plane. R is `diameter`/2, L the blind depth or, through all, the through-all length (`through_all_length`: 2.02 times the diagonal of the box round the base, as its measure gives it, and the hole points, FreeCAD's rule, as a pocket's). Each point and curve has a **role**, which names it (section 7.6):
-
-| Point | (r, s) | When |
-|---|---|---|
-| `centre` | (0, 0) | always |
-| `rim` | (R, 0); (Dc/2, 0) with a head | always |
-| `bore_bottom` | (Dc/2, dc) | counterbore |
-| `step` | (R, dc) for a counterbore; (R, (Dc/2 − R)/tan(A/2)) for a countersink | a head |
-| `shoulder` | (R, L) | always |
-| `bottom` | (0, L) | flat, or through all |
-| `apex` | (0, L + R/tan(A/2)) | a drill point of angle A |
+The core draws each hole's half-section from the document's numbers (invariant 2: the kernel builds what it's told), as FreeCAD draws it (FH:1797–1953), in (r, s): r out from the axis, s along the hole's direction from the sketch's plane. R is `diameter`/2, L the blind depth or, through all, the through-all length (`through_all_length`: 2.02 times the diagonal of the box round the base, as its measure gives it, and the hole points, as a pocket's rule takes the base and the profile; FreeCAD's takes the profile's face, which a sketch of points has none of, so a hole sketched far from the base can stop short of it and cut nothing *(1.1.3)*; Silico's reaches it, a deliberate departure the oracle's cases stay clear of). Each point and curve has a **role**, which names it (section 7.6):
 
 | Curve | From, to | When |
 |---|---|---|
-| `top` | `centre` → `rim` | always |
-| `bore_wall` | `rim` → `bore_bottom` | counterbore |
-| `bore_floor` | `bore_bottom` → `step` | counterbore |
-| `sink` | `rim` → `step` | countersink |
-| `wall` | `rim` (no head) or `step` → `shoulder` | always |
+| `top` | `centre` → `rim`, `bore_rim`, or `sink_rim` | always |
+| `bore_wall` | `bore_rim` → `bore_corner` | counterbore |
+| `bore_floor` | `bore_corner` → `bore_step` | counterbore |
+| `sink` | `sink_rim` → `sink_step` | countersink |
+| `wall` | `rim`, `bore_step`, or `sink_step` → `shoulder` or `tip_shoulder` | always |
 | `floor` | `shoulder` → `bottom` | flat, or through all |
-| `tip` | `shoulder` → `apex` | a drill point |
+| `tip` | `tip_shoulder` → `apex` | a drill point |
 | `axis` | `bottom` or `apex` → `centre` | always |
+
+| Point | (r, s) | Where two curves meet | When |
+|---|---|---|---|
+| `centre` | (0, 0) | `axis`, `top` | always |
+| `rim` | (R, 0) | `top`, `wall` | no head |
+| `bore_rim` | (Dc/2, 0) | `top`, `bore_wall` | counterbore |
+| `bore_corner` | (Dc/2, dc) | `bore_wall`, `bore_floor` | counterbore |
+| `bore_step` | (R, dc) | `bore_floor`, `wall` | counterbore |
+| `sink_rim` | (Dc/2, 0) | `top`, `sink` | countersink |
+| `sink_step` | (R, (Dc/2 − R)/tan(A/2)) | `sink`, `wall` | countersink |
+| `shoulder` | (R, L) | `wall`, `floor` | flat, or through all |
+| `tip_shoulder` | (R, L) | `wall`, `tip` | a drill point |
+| `bottom` | (0, L) | `floor`, `axis` | flat, or through all |
+| `apex` | (0, L + R/tan(A/2)) | `tip`, `axis` | a drill point of angle A |
+
+- **A point's role says both curves that meet there,** one role for each pair, so the circle a point makes (the edge between two faces) changes its name whenever either face beside it does: a simple hole's `rim` is no counterbore's `bore_rim`, and a flat hole's `shoulder` no drill point's `tip_shoulder`. A curve's role names its face, which keeps its name while that face is there, whatever its neighbours: the wall is `wall` under any head and over any end.
 
 - **The drill point's height** is R/tan(A/2) = R·tan((180° − A)/2), FH:1946's, from the depth to the shoulder (`7306ed28b0`): at 118°, R/tan 59°.
 - **Every length is checked as the kernel will check it.** The gate draws a blind hole's profile from the text and refuses what `Profile::check` would (a curve of 1e-7 mm or less: the countersink reaching within 1e-7 of the shoulder, a counterbore within 1e-7 of the depth), so every refusal of a blind hole's values is the gate's; a through-all hole's L is the rebuild's, and its head is checked again there.
@@ -377,8 +383,8 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 | `sketch` not a sketch before this feature | `sketch` | S1 |
 | A sketch with no hole point | `sketch` | FreeCAD's "Finding axis failed" (FH:1993) |
 | More than 1,000 hole points | `sketch` | the kernel's cap |
-| A diameter of 0 or less, or past a kilometre | `diameter` | FH:1735, `c8efc26982` |
-| A head's diameter not above `diameter` | `head.diameter` | FH:1830, stricter: FreeCAD takes equal |
+| A diameter of 0 or less, or past a kilometre | `diameter` | FH:1735, `c8efc26982`: FreeCAD refuses under 10 × `Precision::Confusion`, 1e-6 mm, which at the file's nanometre resolution is exactly "above 0" |
+| A head's diameter not above `diameter` | `head.diameter` | FH:1830 refuses one below; one equal fails in OCCT, "BRep_API: command not done" *(1.1.3)*, on its edge of no length |
 | A counterbore's depth of 0 or less | `head.depth` | FH:1844, stricter: FreeCAD takes 0, which doubles the top back on itself |
 | A countersink's or a drill point's angle not above 0° and below 180° | `head.angle`, `extent.drill_point.angle` | FH:536–540, 1906–1910 |
 | A blind depth of 0 or less, or past a kilometre | `extent.depth` | FH:1780 |
@@ -401,7 +407,7 @@ A countersink too wide for its hole's depth, the probe's case (section 1):
 A sketch with no hole point, a rectangle only:
 
 ```json
-{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at the centre of each circle or arc that isn't construction, and at each point on its own, none of them construction", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch, or draw a circle about where the hole goes", "candidates": [], "ranking": [], "advice": null}
+{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at the centre of each circle or arc that isn't construction, and at each point on its own that isn't construction", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch, or draw a circle about where the hole goes", "candidates": [], "ranking": [], "advice": null}
 ```
 
 **The rebuild,** naming the feature; what uses a refused hole is blocked (M2.4):
@@ -409,7 +415,7 @@ A sketch with no hole point, a rectangle only:
 | Refusal | Code | Parameter | Elements |
 |---|---|---|---|
 | The sketch fails to solve | blocked on the sketch | | |
-| Two hole points at one place, once solved (within 1e-7 mm) | `invalid_input` | `sketch` | both points' names |
+| Two hole points at one place, once solved (within 1e-7 mm) | `invalid_input` | `sketch` | both points' IDs |
 | Through all of a base past half a kilometre (the through-all length past a kilometre) | `invalid_input` | `extent` | |
 | A through-all hole's head as deep as the through-all length | `invalid_input` | `head.depth` | |
 | More than one solid | `kernel_failed` | | |
@@ -419,7 +425,7 @@ A sketch with no hole point, a rectangle only:
 Two hole points at one place:
 
 ```json
-{"code": "invalid_input", "message": "hole h0000001's sketch s0000003 puts points c0000001 and c0000002 at one place, (40, 20), so two holes would be cut there", "feature": "h0000001", "elements": ["s0000003.sketch.Vertex.c0000001", "s0000003.sketch.Vertex.c0000002"], "elements_total": 2, "parameter": "sketch", "cause": "the two points are 0 mm apart once the sketch is solved, within OCCT's 1e-7 mm", "suggestion": "merge the points into one (silico fmt --merge-touching, or Coincident in the sketch), or move one of them", "candidates": [], "ranking": [], "advice": null}
+{"code": "invalid_input", "message": "hole h0000001's sketch s0000003 puts points c0000001 and c0000002 at one place, (40, 20), so two holes would be cut there", "feature": "h0000001", "elements": ["c0000001", "c0000002"], "elements_total": 2, "parameter": "sketch", "cause": "the two points are 0 mm apart once the sketch is solved, within OCCT's 1e-7 mm", "suggestion": "merge the points into one (silico fmt --merge-touching, or Coincident in the sketch), or move one of them", "candidates": [], "ranking": [], "advice": null}
 ```
 
 A hole that cuts its base in two (S5's words):
@@ -428,10 +434,10 @@ A hole that cuts its base in two (S5's words):
 {"code": "kernel_failed", "message": "hole h0000001 cuts its base p0000001 in two: the result is 2 solids", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "move the sketch's points or make the holes smaller, so the base stays in one piece", "candidates": [], "ranking": [], "advice": null}
 ```
 
-**The warning, `holes_changed_nothing`** (decision 8): a hole is named when none of its faces is in the result, by the history's fates, as a pattern's instance is (M6.0, section 4.3). Its elements are the hole points, by name, the first 100 and their total; its parameter `sketch`. Five holes on a 100 mm plate, the fifth at x 110:
+**The warning, `holes_changed_nothing`** (decision 8): a hole is named when none of its faces is in the result, by the history's fates, as a pattern's instance is (M6.0, section 4.3). Its elements are the hole points' IDs, bare, as a sketch feature's errors list a sketch's members (`sweep.rs`; M4.1's `ends_not_joined`), so they paste into a sketch command; the first 100 and their total; its parameter `sketch`. Five holes on a 100 mm plate, the fifth at x 110:
 
 ```json
-{"code": "holes_changed_nothing", "message": "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result)", "feature": "h0000001", "elements": ["s0000003.sketch.Vertex.e0000005"], "elements_total": 1, "parameter": "sketch", "cause": null, "suggestion": "move the point onto the base, or make it construction if no hole is meant there", "candidates": [], "ranking": [], "advice": null}
+{"code": "holes_changed_nothing", "message": "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result)", "feature": "h0000001", "elements": ["e0000005"], "elements_total": 1, "parameter": "sketch", "cause": null, "suggestion": "move the point onto the base, or make it construction if no hole is meant there", "candidates": [], "ranking": [], "advice": null}
 ```
 
 ### 7.6 Names
@@ -442,8 +448,9 @@ A hole's elements are named as a revolve's are (S4), from the profile the core d
 
 ```text
 source = ( "M" | "G" | "I" ) [ place ] " " [ role " " ] name
-role   = "centre" | "rim" | "bore_bottom" | "step" | "shoulder" | "bottom" | "apex"      a profile point's
-       | "top" | "bore_wall" | "bore_floor" | "sink" | "wall" | "floor" | "tip" | "axis"   a profile curve's
+role   = "top" | "bore_wall" | "bore_floor" | "sink" | "wall" | "floor" | "tip" | "axis"   a profile curve's
+       | "centre" | "rim" | "bore_rim" | "bore_corner" | "bore_step" | "sink_rim"
+       | "sink_step" | "shoulder" | "tip_shoulder" | "bottom" | "apex"                    a profile point's
 type   = … | "hole"
 ```
 
@@ -453,13 +460,13 @@ type   = … | "hole"
 | a drill point's cone | `h0000001.hole.Face(G tip s0000003.sketch.Vertex.0a1b2c3d)` | `tip`'s |
 | a flat floor | `h0000001.hole.Face(G floor s0000003.sketch.Vertex.0a1b2c3d)` | `floor`'s |
 | a counterbore's wall and floor; a countersink's cone | `….Face(G bore_wall …)`, `….Face(G bore_floor …)`, `….Face(G sink …)` | theirs |
-| the circle at the shoulder | `h0000001.hole.Edge(G shoulder s0000003.sketch.Vertex.0a1b2c3d)` | the edge the point `shoulder` generates |
-| the rim, where the sketch lies in the base's face | `h0000001.hole.Edge(G rim s0000003.sketch.Vertex.0a1b2c3d)` | `rim`'s circle, modified one from one by the cut, which bites it (below), as a pocket's start edge is (S4) |
+| the circle where a flat floor meets the wall; where a drill point does | `h0000001.hole.Edge(G shoulder s0000003.sketch.Vertex.0a1b2c3d)`; `….Edge(G tip_shoulder …)` | the edge the point generates |
+| the rim, where the sketch lies in the base's face | `h0000001.hole.Edge(G rim s0000003.sketch.Vertex.0a1b2c3d)`; a counterbore's `….Edge(G bore_rim …)`, a countersink's `….Edge(G sink_rim …)` | the point's circle, modified one from one by the cut, which bites it (below), as a pocket's start edge is (S4) |
 | the rim, where the hole passes through a face | `h0000001.hole.Edge(G p0000001.pad.Face(G s0000001.sketch.Face1), G h0000001.hole.Face(G wall s0000003.sketch.Vertex.0a1b2c3d))` | a section, as a pocket's |
 | the wall's seam | `h0000001.hole.Edge(M wall s0000003.sketch.Vertex.0a1b2c3d)` | a whole turn's seam, its curve's start (S4) |
 | the apex, a degenerate edge | `h0000001.hole.Edge(G apex s0000003.sketch.Vertex.0a1b2c3d)` | a point on the axis closing a face (S4) |
 
-- **A role in place of a rank.** Every element of a hole comes from one point, so without roles they'd be told apart by N7's ranks (`G1/3`), which are OCCT's list order and change when a counterbore is added. With them, the wall is the wall whatever the head, the floor or tip, or the depth: a chamfer on a wall's rim keeps its name when the diameter changes (M6.12's done test), and breaks loudly when a counterbore replaces the rim it named (the rim is then the bore's, `….Edge(G rim …)` meeting `bore_wall`, not `wall`: a different edge, a different name).
+- **A role in place of a rank.** Every element of a hole comes from one point, so without roles they'd be told apart by N7's ranks (`G1/3`), which are OCCT's list order and change when a counterbore is added. With them, the wall is the wall whatever the head, the floor or tip, or the depth: a chamfer on a wall's rim keeps its name when the diameter changes (M6.12's done test), and breaks loudly when a counterbore replaces the rim it named, since the top edge is then `….Edge(G bore_rim …)`, between `top` and `bore_wall`, and the wall's top edge `….Edge(G bore_step …)`: neither is `rim`. The format review's round 1 found a first draft, which gave the rim one role with or without a head, re-pointing that chamfer silently; a role for each pair of curves is the fix.
 - **The sketch's point by its full name,** `s0000003.sketch.Vertex.0a1b2c3d`, since point IDs are unique within a sketch only (M3.2's D5): a hole switched to another sketch breaks every name, as a pocket's do, even where the other sketch's IDs repeat.
 - **The cut bites every input,** the base and every hole, as a pocket's cut bites its own sweep (S4, *The boolean*): a hole's element kept whole or modified one from one keeps its name, one split is ranked (`M1/2`), and no `I` appears.
 - **The copies are named by point,** never by `C`: each hole's elements are the tool's, numbered as the tool's (`Copies`' history), named with that hole's point in place of the first's. M6.12 builds it beside `ElementMap::copy`.
@@ -491,12 +498,13 @@ All in mm and mm³. Each FreeCAD value in section 1 was observed; each below is 
 - **Flat:** the same flat, 90π = 282.743339.
 - **Counterbore,** ⌀6.6 through a 10 mm plate, ⌀11 × 6.4 (an M6 socket head's, `iso4762.json`): π(3.3² · 3.6 + 5.5² · 6.4) = 232.804π = 731.375336 (FreeCAD: 731.375336126; 9 faces on a box).
 - **Countersink,** ⌀6.6 through 10, ⌀13.4 × 90° (`iso10642.json`'s M6): the cone is 3.4 deep, a frustum of π · 3.4/3 · (6.7² + 6.7 · 3.3 + 3.3²) = 88.275333π, and the wall below it π · 3.3² · 6.6 = 71.874π: 160.149333π = 503.123969 (FreeCAD: 503.123969077).
+- **The element-map test's,** a hole from a sketch on a 10 mm cube's top face, ⌀6, 25 deep, 118°: 90π removed, 7 faces, 15 edges, 10 vertices.
 - **TestHole's,** a 10 mm cube with the hole at its centre from below: plain 1000 − 90π = 717.256661; counterbore 1000 − 125π = 607.300918; countersink 1000 − 97.875π = 692.516619; adapted drill point, 5 deep, 1000 − 9π(5 + 1/tan 59°) = 841.639397 with 8 faces; the unrefined overlap with FreeCAD's 15 faces, through the oracle.
 - **One cut:** four points at (±10, ±10) on a 40 × 40 × 10 plate, ⌀6 through: 360π = 1130.973355 removed, 10 faces, in one cut step (FreeCAD: 1130.973355292, 10 faces); the step count read from the rebuild.
 - **One point, one hole:** two circles about one shared centre make one hole, 90π (FreeCAD needs its dropped check for this, section 2); two circles about two points brought together by a coincidence are refused, naming both.
 - **Positions:** a sketch of a line and a lone point makes one hole, at the point (FreeCAD: 10π for ⌀2 through 10); a construction line's ends, points that aren't construction, make holes; a line's that isn't construction don't, and nor does a construction circle's centre.
-- **Names:** on the real kernel, a hole at a point of a sketch on the plate's top face has its rim `h.hole.Edge(G rim …)`, and from a sketch below the plate, the section form (M3.6's two cases, measured as S4 measured them); the wall's name is the same for a simple hole, a counterbore, and a countersink; the copies' names carry each point, none `C`.
-- **References:** the plate's top rim of a ⌀6 hole through 10, chamfered 0.5 by name, removes π · 0.5² · (3 + 0.5/3) = 2.487094; with the diameter changed to 8 the chamfer is found again, π · 0.5² · (4 + 0.5/3) = 3.272492 (Pappus, as the plate's chamfer); with a counterbore added, it's `reference_broken`, with the bore's rim among its candidates.
+- **Names:** on the real kernel, a hole at a point of a sketch on the plate's top face has its rim `h.hole.Edge(G rim …)`, and from a sketch below the plate, the section form (M3.6's two cases, measured as S4 measured them); the wall's name is the same for a simple hole, a counterbore, and a countersink, and no edge's is; the copies' names carry each point, none `C`.
+- **References:** the plate's top rim of a ⌀6 hole through 10, chamfered 0.5 by name, removes π · 0.5² · (3 + 0.5/3) = 2.487094; with the diameter changed to 8 the chamfer is found again, π · 0.5² · (4 + 0.5/3) = 3.272492 (Pappus, as the plate's chamfer); with a counterbore added, it's `reference_broken`, with candidates, none taken; a fillet on a flat hole's `shoulder` is `reference_broken` once the hole has a drill point.
 - **Patterns:** a ⌀2 hole through 10 at (20, 0) on a disc, patterned 4 about `z` over 360°: 4 × 10π removed, the copies' walls `C1`, `C2`, `C3` at 90°, 180°, 270°; a two-point hole patterned linearly by 3 is 6 holes in one step; a hole of 500 points patterned by 3 is refused at the gate, 1,500 against 1,000.
 - **The warning:** five holes, one past the plate's edge: 4 holes' volume, the warning naming that point only.
 - **Refusals:** each of section 7.5's, with its message, from the gate and the rebuild.
@@ -508,10 +516,10 @@ All in mm and mm³. Each FreeCAD value in section 1 was observed; each below is 
 Each for the maintainer, or Fable under his standing brief; the recommendation first.
 
 1. **The document's shape** (section 7.1). **Recommended:** `base`, `sketch`, `diameter`, `head` (none, counterbore, countersink), and `extent` (blind with a drill point, or through all, each with `reversed`), every field written, numbers only. *Alternatives:* FreeCAD's flat properties (a drill point and a head-cut depth that mean nothing in some modes, the source of its "Invalid countersink" and depth-display bugs); a hole type that's its own field beside `head` (two fields for one choice).
-2. **Which points are holes** (section 7.2). **Recommended:** FreeCAD's set on shared points: the centres of circles and arcs that aren't construction, and points no such centre is and no line or arc that isn't construction ends at, none of them construction. *Alternatives:* (b) SolidWorks' *Existing 2D Sketch*, every non-construction point, a line's ends included (a profile drawn in the sketch drills its corners); (c) a `points` list in the hole (a point added to the sketch makes no hole until listed, as Fusion picks points; more to write, and a list to keep in step).
+2. **Which points are holes** (section 7.2). **Recommended:** FreeCAD's set on shared points: the centres of circles and arcs that aren't construction, and points that aren't construction, no such centre, and no line's or arc's end that isn't construction. It can't drill a corner of a profile that's not construction, which FreeCAD can with a point coincident there; (b) or (c) could. *Alternatives:* (b) SolidWorks' *Existing 2D Sketch*, every non-construction point, a line's ends included (a profile drawn in the sketch drills its corners); (c) a `points` list in the hole (a point added to the sketch makes no hole until listed, as Fusion picks points; more to write, and a list to keep in step).
 3. **The depth** (section 7.1). **Recommended:** to the shoulder only, FreeCAD's default and the plan's hand value; SolidWorks' Depth to Tip later, as a form of `drill_point`. *Alternative:* both now.
 4. **Standards in the file** (sections 3, 7.8). **Recommended:** numbers only; the tables in the core for the dialog and a `hole_sizes` read; a label later if wanted, which adds a field and breaks nothing. FreeCAD's history (section 4) is mostly the bugs of a stored size and its diameter in two-way step. *Alternatives:* (b) numbers plus a `standard` label the gate checks against its table (a table corrected in a later Silico would refuse old documents); (c) the size alone, the numbers derived (every table correction moves geometry, a feature version each).
-5. **Names** (section 7.6). **Recommended:** roles in the source, `h.hole.Face(G wall s.sketch.Vertex.v)`, scheme 7. *Alternatives:* N7's ranks, with no grammar change (a counterbore added renames the wall); the role as a kind (`h.hole.Wall(…)`), which breaks the rule that every name writes its kind.
+5. **Names** (section 7.6). **Recommended:** roles in the source, `h.hole.Face(G wall s.sketch.Vertex.v)`, a curve's role naming its face and a point's role naming the two curves that meet there, so an edge's name changes with either face beside it; scheme 7. *Alternatives:* N7's ranks, with no grammar change (a counterbore added renames the wall); the role as a kind (`h.hole.Wall(…)`), which breaks the rule that every name writes its kind.
 6. **The kernel's cut** (section 7.4). **Recommended:** `Copies` gains `with_tool`, the tool cut beside its copies. *Alternatives:* a revolve for each hole and a request that makes their compound (a new request, n revolves); the prototype built at the frame's origin and a placement of none allowed when the tool isn't in the base (loosens a check every pattern relies on).
 7. **Patterns of a hole** (section 7.7). **Recommended:** one copies step per original, each copy moved to its point first (`before` on a placement), the cap counting points. *Alternative:* a copies step for each hole point, the tool moved by a `translate` step (n booleans, no protocol change).
 8. **A hole that cuts nothing** (section 7.5). **Recommended:** the warning `holes_changed_nothing`, as a pattern's instances (a new code in `warning-codes.txt`). *Alternatives:* refused (one stray point blocks the part); `instances_changed_nothing` reused, its elements points (one code, two meanings); nothing, as FreeCAD.
