@@ -2388,7 +2388,8 @@ fn for_construction_each_tools_curves_and_new_points_are_construction() {
 fn for_construction_the_preview_of_a_rectangle_under_way_is_construction() {
     // A corner rectangle pressed at (10, 10) and dragged to (40, 30), *For construction* on:
     // its four sides drawn, construction; and the add they make, four construction lines
-    // with the rectangle's own horizontals and verticals, its corners points.
+    // with the rectangle's own horizontals and verticals, its corners construction points,
+    // so no hole goes there (docs/ports/hole.md, decision 2).
     let mut d = Drive::new(ToolKind::CornerRectangle, empty());
     d.construction = true;
     d.to(10.0, 10.0).press(10.0, 10.0).to(40.0, 30.0);
@@ -2407,7 +2408,8 @@ fn for_construction_the_preview_of_a_rectangle_under_way_is_construction() {
     assert_eq!(d.adds(), [rectangle_10_10_40_30()]);
     assert_eq!(d.made[0].lines.len(), 4);
     assert!(d.made[0].lines.iter().all(|l| l.construction));
-    assert!(d.made[0].points.iter().all(|p| !p.construction));
+    assert_eq!(d.made[0].points.len(), 4);
+    assert!(d.made[0].points.iter().all(|p| p.construction));
 }
 
 // --- What the pointer shows ---------------------------------------------------------------

@@ -34522,7 +34522,13 @@ fn construction_on_a_point_and_a_constraint_selected_switches_the_point_alone() 
     press_x(&mut h);
     settled_and_read(&mut h);
     assert!(!lone_point_construction(&f, &h));
-    assert_eq!(text_of(&f.sessions, &h), CONSTRUCTING);
+    assert_eq!(
+        fields_sent(&h),
+        [
+            "points.pd000001.construction",
+            "points.pd000001.construction"
+        ]
+    );
     // One step each, named by the button: Undo takes the second back.
     assert_eq!(tooltip_title(&mut h, "Undo"), "Undo: Construction");
     undo_by_key(&mut h);
