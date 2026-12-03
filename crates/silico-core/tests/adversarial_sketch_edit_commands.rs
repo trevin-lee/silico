@@ -679,7 +679,7 @@ fn a_batch_added_then_removed_inside_a_transaction_is_the_document_it_was() {
     let after = f.text();
     // Written as every save is, under scheme 7 (N11); the rest is the document as opened.
     let mut written = document.clone();
-    written["naming"] = json!(6);
+    written["naming"] = json!(7);
     assert_eq!(serde_json::from_str::<Value>(&after).unwrap(), written);
     assert_eq!(f.revision(), 3);
     // And byte for byte: an empty add (no change) leaves the same canonical text.

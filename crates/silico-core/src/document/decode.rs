@@ -1733,7 +1733,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 18] = [
+    const FEATURES: [&str; 19] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -1752,6 +1752,7 @@ mod tests {
         r#"{"id": "b000000g", "type": "linear_pattern", "v": 1, "name": "L", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "extent", "length": 80}, "count": 3}], "skip": [[2]], "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000h", "type": "polar_pattern", "v": 1, "name": "P", "suppressed": true, "base": "b000000c", "copies": {"type": "solid"}, "axis": "z", "reversed": false, "distribution": {"type": "spacing", "angle": 30}, "count": 4, "skip": [], "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000j", "type": "mirror", "v": 1, "name": "M", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "plane": "yz", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
     ];
 
     #[test]

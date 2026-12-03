@@ -714,6 +714,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             plane: OriginOrName::Origin(silico_core::document::OriginPlane::Yz),
         },
+        Operation::Shell {
+            base: id("00000000"),
+            faces: vec![ElementName::new("00000000.box.Face6").unwrap()],
+            thickness: one,
+            direction: silico_core::document::ShellDirection::Outside,
+            join: silico_core::document::ShellJoin::Intersection,
+        },
     ];
     let names: Vec<&str> = samples.iter().map(Operation::type_name).collect();
     assert_eq!(names, FEATURE_TYPES);
@@ -1177,6 +1184,31 @@ fn any_operation() -> impl Strategy<Value = Operation> {
                 extent
             }
         ),
+        (
+            any_id(),
+            prop::collection::vec((any_id(), 1u32..100), 1..4),
+            any_length(),
+            any::<bool>(),
+            any::<bool>()
+        )
+            .prop_map(|(base, faces, thickness, inside, arc)| Operation::Shell {
+                base,
+                faces: faces
+                    .into_iter()
+                    .map(|(id, n)| ElementName::new(&format!("{id}.box.Face{n}")).unwrap())
+                    .collect(),
+                thickness,
+                direction: if inside {
+                    silico_core::document::ShellDirection::Inside
+                } else {
+                    silico_core::document::ShellDirection::Outside
+                },
+                join: if arc {
+                    silico_core::document::ShellJoin::Arc
+                } else {
+                    silico_core::document::ShellJoin::Intersection
+                },
+            }),
     ]
 }
 

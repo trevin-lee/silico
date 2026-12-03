@@ -868,7 +868,7 @@ fn the_designs_unjoin_then_merge_on_the_bracket_are_their_results_and_refusals()
     // scheme 7 as every save is (N11).
     let text: Value = serde_json::from_str(&f.text()).unwrap();
     let mut began = serde_json::from_str::<Value>(&opened).unwrap();
-    began["naming"] = json!(6);
+    began["naming"] = json!(7);
     assert_eq!(text, began);
 }
 

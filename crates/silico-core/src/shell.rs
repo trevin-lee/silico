@@ -133,10 +133,10 @@ impl Shell<'_> {
                         match off.distance.is_finite() {
                             // To the nanometre, the document's resolution.
                             true => format!(
-                                "{face}, whose offset lies {} mm from it",
+                                "{face} (its offset lies {} mm from it)",
                                 format_number((off.distance * 1e6).round() / 1e6)
                             ),
-                            false => format!("{face}, whose offset couldn't be measured against it"),
+                            false => format!("{face} (its offset couldn't be measured against it)"),
                         }
                     })
                     .collect();
@@ -178,5 +178,255 @@ impl Shell<'_> {
             _ => return error,
         };
         worded.with_feature(feature.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use silico_protocol::{FaceOffset, LooseElements, Operation as OcctOperation, Primitive};
+
+    fn id(text: &str) -> FeatureId {
+        FeatureId::new(text).unwrap()
+    }
+
+    /// The base's map: a box's, so its faces are named `bbbbbbbb.box.FaceN`.
+    fn map() -> ElementMap {
+        ElementMap::primitive(
+            id("bbbbbbbb"),
+            &Primitive::Box {
+                dx: 20.0,
+                dy: 20.0,
+                dz: 20.0,
+            },
+        )
+    }
+
+    /// `refusal`, said by the kernel for its thick solid (with OCCT's `cause`, if any),
+    /// worded for shell `hhhhhhhh` of `bbbbbbbb`, 6 mm `direction`.
+    fn worded(refusal: Refusal, cause: Option<&str>, direction: ShellDirection) -> Error {
+        let map = map();
+        let (feature, base) = (id("hhhhhhhh"), id("bbbbbbbb"));
+        let shell = Shell {
+            feature: &feature,
+            base: &base,
+            thickness: 6.0,
+            direction,
+            map: &map,
+        };
+        let failure = Failure {
+            refusal,
+            cause: cause.map(str::to_owned),
+        };
+        shell.refused(crate::worker::failure_error("ThickSolid", failure))
+    }
+
+    #[track_caller]
+    fn said(
+        error: &Error,
+        code: ErrorCode,
+        message: &str,
+        parameter: Option<&str>,
+        elements: &[&str],
+        suggestion: &str,
+    ) {
+        assert_eq!(error.code(), code, "{error:?}");
+        assert_eq!(error.feature(), Some("hhhhhhhh"), "{error:?}");
+        assert_eq!(error.message(), message);
+        assert_eq!(error.parameter(), parameter, "{error:?}");
+        assert_eq!(error.elements(), elements, "{error:?}");
+        assert_eq!(error.elements_total(), elements.len() as u64);
+        assert_eq!(error.suggestion(), Some(suggestion));
+    }
+
+    #[test]
+    fn an_offset_off_its_face_is_the_shells_naming_the_face_and_the_other_side() {
+        // docs/ports/shell.md, §7: the cylinder at 6 inward, its side's offset 4 from it.
+        let off = Refusal::OffsetsOff {
+            offsets: vec![FaceOffset {
+                face: 3,
+                distance: 4.000_000_000_3,
+            }],
+            thickness: 6.0,
+        };
+        said(
+            &worded(off.clone(), None, ShellDirection::Inside),
+            ErrorCode::KernelFailed,
+            "shell hhhhhhhh can't make a wall 6 mm thick inside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
+            Some("thickness"),
+            &["bbbbbbbb.box.Face3"],
+            "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside",
+        );
+        said(
+            &worded(off, None, ShellDirection::Outside),
+            ErrorCode::KernelFailed,
+            "shell hhhhhhhh can't make a wall 6 mm thick outside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
+            Some("thickness"),
+            &["bbbbbbbb.box.Face3"],
+            "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to inside",
+        );
+        // Every face off, each named, one not measured said so; a face the map hasn't
+        // (none here: a box has six) by its number.
+        let two = Refusal::OffsetsOff {
+            offsets: vec![
+                FaceOffset {
+                    face: 1,
+                    distance: 1.5,
+                },
+                FaceOffset {
+                    face: 9,
+                    distance: f64::NAN,
+                },
+            ],
+            thickness: 6.0,
+        };
+        said(
+            &worded(two, None, ShellDirection::Inside),
+            ErrorCode::KernelFailed,
+            "shell hhhhhhhh can't make a wall 6 mm thick inside bbbbbbbb.box.Face1 (its offset lies 1.5 mm from it) and Face9 (its offset couldn't be measured against it): the thickness passes the face's curvature",
+            Some("thickness"),
+            &["bbbbbbbb.box.Face1", "Face9"],
+            "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside",
+        );
+    }
+
+    #[test]
+    fn each_refusal_of_the_kernels_is_the_shells_with_its_code_parameter_and_elements() {
+        let inside = ShellDirection::Inside;
+        said(
+            &worded(Refusal::NothingOffset, None, inside),
+            ErrorCode::KernelFailed,
+            "shell hhhhhhhh offsets no face of bbbbbbbb's solid: OCCT gave it back unchanged",
+            None,
+            &[],
+            "make the wall thinner than half the solid's least width; if a removed face is a blind hole's floor, try the arc join",
+        );
+        said(
+            &worded(Refusal::EveryFaceRemoved { faces: 6 }, None, inside),
+            ErrorCode::InvalidInput,
+            "shell hhhhhhhh removes every face of bbbbbbbb's solid (6), leaving none to make a wall of",
+            Some("faces"),
+            &[],
+            "keep at least one face of the solid",
+        );
+        for (loose, what) in [
+            (LooseElements::default(), "2 solids"),
+            (
+                LooseElements {
+                    faces: 1,
+                    edges: 0,
+                    vertices: 0,
+                },
+                "2 solids and elements in none",
+            ),
+        ] {
+            said(
+                &worded(Refusal::NotOneSolid { solids: 2, loose }, None, inside),
+                ErrorCode::InvalidInput,
+                &format!("shell hhhhhhhh hollows one solid, and bbbbbbbb's result is {what}"),
+                Some("base"),
+                &[],
+                "shell a feature whose result is one solid: join the solids first, or shell each before they meet",
+            );
+        }
+        // OCCT stopped: its status said, and what to try, which names a fillet's radius
+        // where the status says nothing of its own.
+        for status in [
+            OffsetStatus::UnknownError,
+            OffsetStatus::NoError,
+            OffsetStatus::CannotTrimEdges,
+        ] {
+            said(
+                &worded(Refusal::OffsetNotDone { status }, None, inside),
+                ErrorCode::KernelFailed,
+                &format!(
+                    "the kernel couldn't shell bbbbbbbb's solid: OCCT's offset stopped ({})",
+                    status.name()
+                ),
+                None,
+                &[],
+                STOPPED,
+            );
+        }
+        said(
+            &worded(
+                Refusal::OffsetNotDone {
+                    status: OffsetStatus::NotConnectedShell,
+                },
+                None,
+                inside,
+            ),
+            ErrorCode::KernelFailed,
+            "the kernel couldn't shell bbbbbbbb's solid: OCCT's offset stopped (NotConnectedShell)",
+            None,
+            &[],
+            "the faces left aren't connected to each other: remove fewer faces",
+        );
+        // OCCT threw: its words the cause.
+        let threw = worded(
+            Refusal::Occt {
+                operation: OcctOperation::ThickSolid,
+                edges: Vec::new(),
+            },
+            Some("Standard_ConstructionError"),
+            inside,
+        );
+        said(
+            &threw,
+            ErrorCode::KernelFailed,
+            "the kernel couldn't shell bbbbbbbb's solid: OCCT failed",
+            None,
+            &[],
+            STOPPED,
+        );
+        assert_eq!(threw.cause(), Some("Standard_ConstructionError"));
+        let invalid = worded(
+            Refusal::ResultInvalid {
+                operation: OcctOperation::ThickSolid,
+                edges: Vec::new(),
+            },
+            None,
+            inside,
+        );
+        said(
+            &invalid,
+            ErrorCode::InvalidResult,
+            "the kernel's shell of bbbbbbbb's solid isn't a valid solid",
+            None,
+            &[],
+            "try another thickness or join: a wall as thick as half the solid's width, or thinner than the kernel's precision, isn't a solid",
+        );
+        assert!(
+            invalid.cause().is_some_and(|c| !c.is_empty()),
+            "{invalid:?}"
+        );
+    }
+
+    #[test]
+    fn an_error_that_isnt_the_kernels_thick_solid_refusal_is_as_it_came() {
+        let map = map();
+        let (feature, base) = (id("hhhhhhhh"), id("bbbbbbbb"));
+        let shell = Shell {
+            feature: &feature,
+            base: &base,
+            thickness: 2.0,
+            direction: ShellDirection::Inside,
+            map: &map,
+        };
+        let timeout = Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out");
+        assert_eq!(shell.refused(timeout.clone()), timeout);
+        // Another operation's refusal, though it's an offset's words.
+        let other = crate::worker::failure_error("Fillet", Failure::new(Refusal::NothingOffset));
+        assert_eq!(shell.refused(other.clone()), other);
+        // A face missing: the step found every face in the map, so the kernel's words stand.
+        let missing = crate::worker::failure_error(
+            "ThickSolid",
+            Failure::new(Refusal::ElementMissing {
+                parameter: "faces".to_owned(),
+                element: ElementRef::face(9),
+                count: 6,
+            }),
+        );
+        assert_eq!(shell.refused(missing.clone()), missing);
     }
 }

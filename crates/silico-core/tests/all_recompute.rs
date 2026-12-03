@@ -29,6 +29,8 @@ mod recompute;
 mod refusals;
 #[path = "common/share.rs"]
 mod share;
+#[path = "common/shells.rs"]
+mod shells;
 #[path = "common/sweeps.rs"]
 mod sweeps;
 #[path = "common/within.rs"]
@@ -82,5 +84,9 @@ mod recompute_tracing_warn;
 mod save_tracing;
 #[path = "shared_step_verdicts.rs"]
 mod shared_step_verdicts;
+#[path = "shell_names.rs"]
+mod shell_names;
+#[path = "shell_rebuild.rs"]
+mod shell_rebuild;
 #[path = "validate.rs"]
 mod validate;
