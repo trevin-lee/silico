@@ -29,6 +29,7 @@ cat > "$tmp/floor.cpp" <<'CPP'
 #include <GProp_GProps.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -51,13 +52,20 @@ int main()
     std::vector<gp_Pnt> removed;
     double              volume;
   };
-  // By hand (docs/ports/shell.md, section 0): the block, less the cavity (the block shrunk by
-  // 1.95 on each side kept), less the wall around each hole: an annulus from r 0.75 to 2.7,
-  // 38.05 long, where its floor is removed, and the hole's last 1.95 through the wall.
+  // By hand (docs/ports/shell.md, section 0): the shell is the block (63,250) less its
+  // cavity, the block shrunk by 1.95 on each side kept (53.6 x 36.1 x 23.6, or 25.55 tall with
+  // the top removed), less each hole, but for what lies within 1.95 of a hole inside the
+  // cavity, 38.05 long: where the floor is removed, an annulus from r 0.75 to 2.7, ending flat
+  // at the floor; where it's kept, a cylinder r 2.7, its end rounded by Pappus (a quarter disc
+  // r 1.95 swept round r 0.75), less the hole. For hole 2's floor that's
+  // 63,250 - 45,665.056 + 277.3845 pi + 6.040125 pi + 1.4259375 pi^2 + 255.981375 pi
+  //   - 22.5 pi - 1.096875 pi.
   const Case cases[] = {
     {"the floor of hole 2",
      {floor2},
      17584.944 + 515.809125 * kPi + 1.4259375 * kPi * kPi},
+    // Every removed face a cap the offset faces extend: no cap trimmed inside its boundary.
+    {"both floors", {floor1, floor2}, 17584.944 + 509.769 * kPi},
     // Inside out with 0001's order alone, and OCCT's check passed it.
     {"both floors and the top",
      {floor1, floor2, top},
@@ -102,10 +110,17 @@ int main()
       GProp_GProps g;
       BRepGProp::VolumeProperties(maker.Shape(), g);
       const bool valid = BRepCheck_Analyzer(maker.Shape()).IsValid();
-      if (!valid || g.Mass() < c.volume - 1e-6 || g.Mass() > c.volume + 1e-6)
+      int        solids = 0;
+      for (TopExp_Explorer e(maker.Shape(), TopAbs_SOLID); e.More(); e.Next())
       {
-        std::fprintf(stderr, "%s, copy %d: %s, volume %.9f, by hand %.9f\n", c.what, copy,
-                     valid ? "valid" : "invalid", g.Mass(), c.volume);
+        ++solids;
+      }
+      // Written so a volume that isn't a number fails too.
+      const bool by_hand = std::fabs(g.Mass() - c.volume) <= 1e-6;
+      if (!valid || solids != 1 || !by_hand)
+      {
+        std::fprintf(stderr, "%s, copy %d: %s, %d solids, volume %.9f, by hand %.9f\n", c.what,
+                     copy, valid ? "valid" : "invalid", solids, g.Mass(), c.volume);
         ++failed;
         break;
       }

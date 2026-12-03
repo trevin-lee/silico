@@ -17,6 +17,8 @@ Why: BuildOnContext builds the pieces of a removed face (a cap) on the reversed 
      (or, with both floors and the top removed, a valid one inside out). The cap's pieces are
      now reversed where most of their shared edges run with the offset faces'
      (third_party/occt/scripts/check-shell-floor.sh; docs/ports/shell.md, section 0).
+Moves: nothing (no stress, oracle, or fingerprint digest); fixes the inward shell only (outward,
+     the same floors are still invalid; the intersection join gives the solid back unchanged).
 Drop when: Silico upgrades to an OCCT release that includes PR #1718 (or upstream's equivalent).
 
 --- a/src/BRepOffset/BRepOffset_MakeLoops.cxx

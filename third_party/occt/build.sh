@@ -127,7 +127,7 @@ run_checks() {
   # shellcheck disable=SC2046
   bash "$scripts/check-shim-hidden.sh" "$install/lib/silico_libm_shim.o" $(ls "$install"/lib/libTK*.dylib "$install"/lib/libTK*.so 2>/dev/null)
   bash "$scripts/check-exceptions.sh"
-  # A blind hole's floor shelled away: valid, by hand, the same on every copy (patch 0001).
+  # A blind hole's floor shelled away: valid, by hand, the same on every copy (patch 0006).
   bash "$scripts/check-shell-floor.sh"
   # Shared builds must not depend on the checkout or machine that built them.
   bash "$scripts/check-relocatable.sh" "$install" "$cache" "$root" "$HOME"
