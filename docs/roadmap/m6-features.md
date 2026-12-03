@@ -53,7 +53,7 @@ Then come the features printed and machined parts need next, in the order below:
   - SolidWorks' Shell and Fusion's Shell, written into docs/ux/.
 
   It starts with Silico's own debt there. OCCT patch 0001 (PR #1600) makes shelling away a blind hole's floor invalid in every run (reproduced 100 times in 100, 2026-10-14), and a ten-line fix to `BRepOffset_MakeOffset::MakeShells` was posted on the PR (open decision 8).
-- **docs/ports/hole.md, before M6.12.** It covers:
+- **docs/ports/hole.md, before M6.12: written (2026-12-03), its section 7 (the `hole` type, its names, and the kernel's two widenings) a draft for the maintainer, with eight decisions.** It covers:
   - FreeCAD 1.1.3's `Hole`: `FeatureHole.cpp`, 2,774 lines with 169 commits on main, its size and thread tables, and holes centred on sketch points as well as circles since `774ec2cc93`.
   - Which parts are geometry (a profile, revolved, and cut) and which are data (each standard's table, cited).
   - `TestHole.py`.
