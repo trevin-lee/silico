@@ -51,6 +51,12 @@ BinTools::Write(box, out, false, false, BinTools_FormatVersion_CURRENT);
   V(1, 0, 0)).exportBrep(...)`): the mirror is in its geometry, not a location, so each plane's
   axes are left-handed (its normal, Du × Dv, opposite to its axis). For `describe`'s tests.
 
+- `box_and_loose_face.brep`: a text B-rep (read with `from_text_brep`) of a compound of a 20 mm
+  cube and a loose 10 × 10 face at (100, 0, 0), made by FreeCAD 1.1.3
+  (`Part.Compound([Part.makeBox(20, 20, 20), Part.makePlane(10, 10, V(100, 0, 0))])
+  .exportBrepToString()`): one solid by count and seven faces, the loose one Face7. Silico's
+  booleans refuse a face, so no operation makes it. For the thick solid's break-it tests.
+
 - `curves_and_surfaces.brep`: a text B-rep (read with `from_text_brep`) of a compound FreeCAD
   1.1.3 made of what no primitive is: Bézier edges of two and three poles, B-spline edges of
   degree 1 with two poles and of degree 3 with five, a ruled surface between two cubic

@@ -95,6 +95,8 @@ mod adversarial_sketch_feature_build;
 mod adversarial_step_export;
 #[path = "adversarial_sweep.rs"]
 mod adversarial_sweep;
+#[path = "adversarial_thick_solid.rs"]
+mod adversarial_thick_solid;
 #[path = "boolean.rs"]
 mod boolean;
 #[path = "boolean_degenerate_section.rs"]
@@ -145,5 +147,7 @@ mod revolution_measures;
 mod step_export;
 #[path = "sweep.rs"]
 mod sweep;
+#[path = "thick_solid.rs"]
+mod thick_solid;
 #[path = "thin_wall.rs"]
 mod thin_wall;

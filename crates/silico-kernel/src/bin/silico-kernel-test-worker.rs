@@ -50,6 +50,7 @@ fn main() -> std::process::ExitCode {
         | Op::Translate { .. }
         | Op::Boolean { .. }
         | Op::Copies { .. }
+        | Op::ThickSolid { .. }
         | Op::Extrude { .. }
         | Op::Revolve { .. }
         | Op::MakeFaces(_)

@@ -511,7 +511,7 @@ pub fn dashes(polyline: &[[f64; 2]], on: f64, off: f64) -> Vec<Vec<[f64; 2]>> {
     while n < most + 1.0 {
         let start = n * period;
         n += 1.0;
-        if start.is_nan() || total.is_nan() || start >= total {
+        if start >= total {
             break;
         }
         let end = (start + on).min(total);

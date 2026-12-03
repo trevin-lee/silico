@@ -21,6 +21,7 @@ use silico_protocol::{
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
+use silico_protocol::{FaceOffset, LooseElements, OffsetStatus, ThickJoin};
 
 /// One request per operation. The match gives each variant its own index and every
 /// index must appear, so adding an `Op` without a case here fails: a missing arm doesn't
@@ -395,6 +396,19 @@ fn every_op() -> Vec<Op> {
             op: CopiesOp::Cut,
             placements: vec![],
         },
+        // A thick solid by each join, with values at the edges of what's allowed and past them.
+        Op::ThickSolid {
+            shape: ShapeData::checked(Blob::inline(vec![9, 6]), true),
+            faces: vec![u32::MAX, 0, 6],
+            thickness: -1e6,
+            join: ThickJoin::Arc,
+        },
+        Op::ThickSolid {
+            shape: ShapeData::unchecked(Blob::inline(vec![])),
+            faces: vec![],
+            thickness: 1.000_000_000_000_000_2e-7,
+            join: ThickJoin::Intersection,
+        },
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -472,9 +486,17 @@ fn every_op() -> Vec<Op> {
             Op::Copies {
                 op: CopiesOp::Cut, ..
             } => 51,
+            Op::ThickSolid {
+                join: ThickJoin::Arc,
+                ..
+            } => 52,
+            Op::ThickSolid {
+                join: ThickJoin::Intersection,
+                ..
+            } => 53,
         })
         .collect();
-    assert_eq!(indices, (0..52).collect(), "an operation has no case");
+    assert_eq!(indices, (0..54).collect(), "an operation has no case");
     ops
 }
 
@@ -788,6 +810,36 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             refusal: Refusal::OutOfMemory,
             cause: Some("Standard_OutOfMemory".to_owned()),
         }),
+        // A thick solid's refusals, each status kind among them.
+        Err(Failure::new(Refusal::NotOneSolid {
+            solids: 0,
+            loose: LooseElements {
+                faces: u32::MAX,
+                edges: 1,
+                vertices: 0,
+            },
+        })),
+        Err(Failure::new(Refusal::EveryFaceRemoved { faces: u32::MAX })),
+        Err(Failure::new(Refusal::OffsetNotDone {
+            status: OffsetStatus::NoError,
+        })),
+        Err(Failure::new(Refusal::OffsetNotDone {
+            status: OffsetStatus::Other { code: u32::MAX },
+        })),
+        Err(Failure::new(Refusal::NothingOffset)),
+        Err(Failure::new(Refusal::OffsetsOff {
+            offsets: vec![
+                FaceOffset {
+                    face: 1,
+                    distance: 4.0,
+                },
+                FaceOffset {
+                    face: u32::MAX,
+                    distance: f64::MIN_POSITIVE,
+                },
+            ],
+            thickness: 6.0,
+        })),
         Ok(Reply::StepFile(Box::new(StepFile {
             step: Blob::inline(b"ISO-10303-21;\n".to_vec()),
             left_out: vec![vec![], vec![5, u32::MAX]],
@@ -1298,6 +1350,8 @@ fn every_op_has_its_own_name() {
             "ExportStep",
             "FuseCopies",
             "CutCopies",
+            "ThickSolid",
+            "ThickSolid",
         ]
     );
 }

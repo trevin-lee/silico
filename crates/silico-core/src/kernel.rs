@@ -16,7 +16,7 @@ pub use silico_protocol::{
     Distance, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind, ElementRef,
     Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, History,
     InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region, Reported,
-    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, Topology,
+    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
 
@@ -486,6 +486,29 @@ impl KernelRequest<BuiltData> {
 }
 
 impl KernelRequest<BuiltData> {
+    /// `shape`, one solid, hollowed: `faces` removed (numbered from 1, as FreeCAD's `Face1`,
+    /// ...) and every other face offset by `thickness` (negative into the material), joined
+    /// by `join` (docs/ports/shell.md, §7). The history is the solid's. Values a thick solid
+    /// can't take (a thickness that isn't a length either way, no face, a face twice) are
+    /// refused, naming the parameter, before anything is sent.
+    pub fn thick_solid(
+        shape: &ShapeData,
+        faces: &[u32],
+        thickness: f64,
+        join: ThickJoin,
+    ) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_thick_solid(faces, thickness) {
+            return Err(refused("thick solid", None, invalid));
+        }
+        let op = Op::ThickSolid {
+            shape: shape.clone(),
+            faces: faces.to_vec(),
+            thickness,
+            join,
+        };
+        Ok(Self::new(op, read_built(1)))
+    }
+
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
     /// boolean, each copy a tool of its own (docs/ports/patterns.md, §7): the core works out
     /// each placement from the document, and the worker places and combines exactly them.
@@ -1428,6 +1451,17 @@ impl KernelWorker {
         flip: bool,
     ) -> Result<BuiltData, Error> {
         self.run(KernelRequest::chamfer(shape, edges, size, flip)?)
+    }
+
+    /// A thick solid ([`KernelRequest::thick_solid`]).
+    pub fn thick_solid(
+        &mut self,
+        shape: &ShapeData,
+        faces: &[u32],
+        thickness: f64,
+        join: ThickJoin,
+    ) -> Result<BuiltData, Error> {
+        self.run(KernelRequest::thick_solid(shape, faces, thickness, join)?)
     }
 
     /// A move ([`KernelRequest::translate`]).

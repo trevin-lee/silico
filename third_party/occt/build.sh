@@ -127,6 +127,8 @@ run_checks() {
   # shellcheck disable=SC2046
   bash "$scripts/check-shim-hidden.sh" "$install/lib/silico_libm_shim.o" $(ls "$install"/lib/libTK*.dylib "$install"/lib/libTK*.so 2>/dev/null)
   bash "$scripts/check-exceptions.sh"
+  # A blind hole's floor shelled away: valid, by hand, the same on every copy (patch 0006).
+  bash "$scripts/check-shell-floor.sh"
   # Shared builds must not depend on the checkout or machine that built them.
   bash "$scripts/check-relocatable.sh" "$install" "$cache" "$root" "$HOME"
 }
@@ -270,8 +272,8 @@ if ! use_entry; then
   exit 1
 fi
 
-# 9. No platform math may remain, the shim must stay private, OCCT must throw, and the
-# build must be relocatable.
+# 9. No platform math may remain, the shim must stay private, OCCT must throw, a blind
+# hole's floor must shell away as a valid solid, and the build must be relocatable.
 check_and_publish
 # Keep the most recently used entries (each about 360 MB), and any a checkout links to.
 bash "$scripts/cache.sh" prune "$cache" "$keep_entries"

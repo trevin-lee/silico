@@ -2009,12 +2009,14 @@ pub(crate) fn preview(ui: &mut Ui, preview: Preview, rebuild: &str) {
                 ui.painter()
                     .layout_job(small("Esc stops it", theme::TEXT_SUBDUED))
             });
+            // Running, the words are followed by `<span style="flex:1">` and then Esc's: a gap
+            // each side of the spacer, which is none wide once the words fill the line.
             let room = width
                 - side
                 - theme::DIALOG_STATUS_GAP
                 - esc
                     .as_ref()
-                    .map_or(0.0, |esc| esc.size().x + theme::DIALOG_STATUS_GAP);
+                    .map_or(0.0, |esc| esc.size().x + 2.0 * theme::DIALOG_STATUS_GAP);
             let mut job = small(&words, ink);
             job.wrap.max_width = room.max(0.0);
             let galley = ui.painter().layout_job(job);
@@ -3779,6 +3781,407 @@ mod tests {
             edit.min,
             Pos2::new(place.left() + PAD, fillet.bottom() + BUTTONS_GAP),
             "Edit Block, wrapped",
+        );
+    }
+
+    /// `--blue`, `.selbox.active`'s left border.
+    const BLUE: Color32 = Color32::from_rgb(0x18, 0x6a, 0xdd);
+    /// A name too long for any box here: cut short wherever it's drawn.
+    const LONG: &str = "m3tq8v0z.cut.Edge(G k7f2qx3m.box.Face5, G a91cw0de.cylinder.Face1)";
+
+    /// What `add` draws in a `width` by `height` place at (40, 30), two frames on.
+    fn drawn_in(
+        width: f32,
+        height: f32,
+        add: impl Fn(&mut Ui) + 'static,
+    ) -> (Rect, Harness<'static>) {
+        let place = Rect::from_min_size(Pos2::new(40.0, 30.0), Vec2::new(width, height));
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(width + 80.0, height + 60.0))
+            .build_ui(move |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(place), |ui| add(ui));
+            });
+        theme::apply(&h.ctx);
+        h.run_steps(2);
+        (place, h)
+    }
+
+    /// The width `shown` was laid out to wrap or cut at.
+    fn laid_out_in(shown: &egui::epaint::TextShape) -> f32 {
+        shown.galley.job.wrap.max_width
+    }
+
+    #[test]
+    fn an_active_selection_boxs_chip_sits_inside_its_border_and_padding_its_name_cut_short() {
+        // styles.css: `.selbox { min-height: 22px; display: flex; align-items: center;
+        // padding: 0 4px 0 6px; border-left: 2px solid }`, `.selbox.active { border-left-color:
+        // var(--blue) }`, inside its `--r-sm` corners; `.selbox .chip { max-width: 100%;
+        // padding: 0 5px; gap: 4px; height: 16px; border-radius: 3px; background: var(--g300);
+        // color: var(--g800); text-overflow: ellipsis }`, its icon `--icon`, 14. A box 200
+        // wide at (40, 30): the chip from 40 + 2 + 6 = 48, 3 down (16 centred on 22), its
+        // icon at 48 + 5 = 53, 34 (14 centred on the chip's middle, 41), its name at
+        // 53 + 14 + 4 = 71, centred on 41; the name cut at the content's 200 − 2 − 6 − 4 =
+        // 188, less the chip's padding, icon, and gap, 188 − 10 − 14 − 4 = 160.
+        let (place, h) = drawn_in(200.0, 22.0, |ui| {
+            selection_box(ui, true, Icon::Body, Some(LONG), "Select an edge");
+        });
+        assert_eq!(
+            fills_at(&h, Rect::from_min_size(place.min, Vec2::new(2.0, 22.0))),
+            [(
+                BLUE,
+                egui::CornerRadius {
+                    nw: 4,
+                    sw: 4,
+                    ne: 0,
+                    se: 0
+                }
+            )],
+            "the active box's left border"
+        );
+        let name = text_shape(&h, LONG);
+        assert!(name.galley.elided, "the name isn't cut");
+        assert!(
+            near(laid_out_in(&name), 160.0),
+            "the name cut at {}",
+            laid_out_in(&name)
+        );
+        let chip = Rect::from_min_size(
+            Pos2::new(48.0, 33.0),
+            Vec2::new(5.0 + 14.0 + 4.0 + name.galley.size().x + 5.0, 16.0),
+        );
+        assert_eq!(
+            fills_at(&h, chip),
+            [(G300, egui::CornerRadius::same(3))],
+            "the chip"
+        );
+        assert_eq!(
+            icon_at(
+                &h,
+                Rect::from_min_size(Pos2::new(53.0, 34.0), Vec2::splat(14.0))
+            ),
+            Some(G800),
+            "the chip's icon"
+        );
+        at(
+            name.pos,
+            Pos2::new(71.0, 41.0 - name.galley.size().y / 2.0),
+            "the chip's name",
+        );
+    }
+
+    #[test]
+    fn a_selects_words_are_cut_4_short_of_its_arrow_and_its_menu_marks_the_chosen_one() {
+        // styles.css: `.field { height: 22px; border: 1px solid transparent }`, `.field.select
+        // { padding: 0 6px; justify-content: space-between; gap: 4px }`, its arrow `width:
+        // 10px; height: 10px`. A select 160 wide at (40, 30), its row 22 high: its content
+        // from 47 to 193, the arrow 10 square at its right, 183, centred on 41; its words
+        // from 47, cut 4 short of the arrow, at 183 − 4 − 47 = 132.
+        let options = ["Blind".to_owned(), LONG.to_owned()];
+        let chosen = options.clone();
+        let (_, mut h) = drawn_in(160.0, 22.0, move |ui| {
+            select(ui, "Extent", &chosen, 1, true);
+        });
+        assert_eq!(
+            icon_at(
+                &h,
+                Rect::from_min_size(Pos2::new(183.0, 36.0), Vec2::splat(10.0))
+            ),
+            Some(theme::SELECT_ARROW),
+            "the arrow"
+        );
+        let words = text_shape(&h, LONG);
+        assert!(words.galley.elided, "the words aren't cut");
+        assert!(
+            near(laid_out_in(&words), 132.0),
+            "the words cut at {}",
+            laid_out_in(&words)
+        );
+        at(
+            words.pos,
+            Pos2::new(47.0, 41.0 - words.galley.size().y / 2.0),
+            "the words",
+        );
+        // Opened, its menu lists both, the chosen one, the second, marked as chosen alone.
+        h.get_by_role_and_label(Role::ComboBox, "Extent").click();
+        h.run_steps(2);
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::NodeT;
+        for (option, want) in [(&options[0], Toggled::False), (&options[1], Toggled::True)] {
+            let toggled = h
+                .get_by_role_and_label(Role::Button, option)
+                .accesskit_node()
+                .toggled();
+            assert_eq!(toggled, Some(want), "{option}");
+        }
+    }
+
+    #[test]
+    fn a_heads_words_are_cut_at_the_pad_short_of_its_right() {
+        // styles.css: `.prop-head { display: flex; align-items: center; gap: 8px; padding:
+        // 6px var(--pad) 8px }`, its icon box 28 wide. A head 240 wide at (40, 30): its words
+        // from 40 + 12 + 28 + 8 = 88 to 280 − 12 = 268, so a title is cut at 180.
+        let (_, h) = drawn_in(240.0, 60.0, |ui| {
+            head(
+                ui,
+                Icon::Fillet,
+                LONG,
+                body("Fillet · 2 edges", theme::PROPERTY_HEAD_SUB),
+            );
+        });
+        let title = text_shape(&h, LONG);
+        assert!(title.galley.elided, "the title isn't cut");
+        assert!(
+            near(laid_out_in(&title), 180.0),
+            "the title cut at {}",
+            laid_out_in(&title)
+        );
+        assert!(near(title.pos.x, 88.0), "the title at {:?}", title.pos);
+    }
+
+    #[test]
+    fn a_panel_titles_words_are_cut_6_short_of_its_button_6_from_its_right() {
+        // styles.css: `.panel-title { height: var(--title-h); display: flex; gap: 6px;
+        // padding: 0 6px 0 var(--pad) }`, `.panel-title .ab-btn { height: 20px; min-width:
+        // 20px }`. A title 200 wide at (40, 30), with no icon: its button from 240 − 6 − 20
+        // = 214 to 234, centred on its 24; its words from 52, cut 6 short of the button, at
+        // 214 − 6 − 52 = 156.
+        let (_, h) = drawn_in(200.0, 24.0, |ui| {
+            title_with(
+                ui,
+                None,
+                LONG,
+                Some(PanelButton {
+                    icon: Icon::Close,
+                    label: "Collapse",
+                    tip: "Collapse the browser".to_owned(),
+                }),
+            );
+        });
+        sized(
+            widget(&h, Role::Button, "Collapse"),
+            Rect::from_min_size(Pos2::new(214.0, 32.0), Vec2::splat(20.0)),
+            "the title's button",
+        );
+        let shown = LONG.to_uppercase();
+        let words = text_shape(&h, &shown);
+        assert!(words.galley.elided, "the title isn't cut");
+        assert!(
+            near(laid_out_in(&words), 156.0),
+            "the title cut at {}",
+            laid_out_in(&words)
+        );
+        assert!(near(words.pos.x, 52.0), "the title at {:?}", words.pos);
+    }
+
+    #[test]
+    fn a_sections_rule_runs_6_after_its_words_to_the_pad_and_isnt_drawn_with_no_room() {
+        // styles.css: `.section { padding: 6px var(--pad) 2px; display: flex; align-items:
+        // center; gap: 6px }`, `.section::after { content: ""; flex: 1; height: 1px }`. A
+        // section 300 wide at (40, 30): its words from 52, centred on its 16 line, 36 to 52;
+        // its rule from 6 after them to 340 − 12 = 328, on the line's middle, 44. Then a
+        // section as wide as its words, the gap, and the pad at each side: the rule has no
+        // room, and nothing of it is drawn.
+        let rules = |h: &Harness<'_>| -> Vec<[Pos2; 2]> {
+            painted(h)
+                .into_iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::LineSegment { points, .. } => Some(points),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (_, h) = drawn_in(300.0, 24.0, |ui| section(ui, "Health"));
+        let words = widget(&h, Role::Label, "HEALTH");
+        assert!(near(words.left(), 52.0), "the words at {words:?}");
+        assert!(near(words.center().y, 44.0), "the words at {words:?}");
+        let rule = rules(&h);
+        assert_eq!(rule.len(), 1, "{rule:?}");
+        at(
+            rule[0][0],
+            Pos2::new(words.right() + 6.0, 44.0),
+            "the rule's start",
+        );
+        at(rule[0][1], Pos2::new(328.0, 44.0), "the rule's end");
+        let width = words.right() - 40.0 + 6.0 + 12.0;
+        let (_, h) = drawn_in(width, 24.0, |ui| section(ui, "Health"));
+        assert_eq!(widget(&h, Role::Label, "HEALTH"), words);
+        assert_eq!(rules(&h), Vec::<[Pos2; 2]>::new());
+    }
+
+    /// A card with two candidates for a broken edge, unranked, each row's Use offered, the
+    /// second marked (the canvas's pointer over its edge), drawn while `shown` is.
+    fn candidates_card(
+        shown: std::rc::Rc<std::cell::Cell<bool>>,
+        hovered: CardSeen,
+    ) -> Harness<'static> {
+        let error = silico_core::Error::new(
+            silico_core::ErrorCode::ReferenceBroken,
+            "An edge the fillet names is gone",
+        )
+        .with_feature("f0000001")
+        .with_candidates(CANDIDATES);
+        let said = Said::of(&error);
+        let repair = Repair {
+            broken: Broken {
+                feature: FeatureId::new("f0000001").unwrap(),
+                place: 0,
+                name: "k7f2qx3m.box.Edge3".to_owned(),
+                candidates: CANDIDATES.map(str::to_owned).to_vec(),
+                read: silico_core::command::Revision::OPENED,
+            },
+            remove: Ok(()),
+            marked: Some(CANDIDATES[1].to_owned()),
+        };
+        let place = panel_place(500.0);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(place.right() + 40.0, place.bottom() + 40.0))
+            .build_ui(move |ui| {
+                if shown.get() {
+                    ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+                        let out = repair_card(
+                            ui,
+                            &said,
+                            Some("Fillet1"),
+                            Offer::default(),
+                            Some(&repair),
+                        );
+                        hovered.set(out.hovered);
+                    });
+                }
+            });
+        theme::apply(&h.ctx);
+        h.run_steps(2);
+        h
+    }
+
+    /// What a card's drawing last gave as the candidate the pointer is over.
+    type CardSeen = std::rc::Rc<std::cell::Cell<Option<String>>>;
+
+    const CANDIDATES: [&str; 2] = ["k7f2qx3m.box.Edge2", "k7f2qx3m.box.Edge4"];
+
+    #[test]
+    fn a_candidates_row_centres_its_name_and_use_in_its_padding_lit_while_its_edge_is_marked() {
+        // styles.css: `.cand { display: flex; align-items: center; gap: 8px; padding: 5px
+        // 6px; border-radius: var(--r-sm); background: rgba(0,0,0,.25) }` (255 × .25 =
+        // 63.75, 64), `.cand:hover { background: rgba(255,255,255,.08) }` (20.4, 20), as the
+        // marked one is lit; `.btn { height: 22px }`. Each row 22 + 2 × 5 = 32 high: its name,
+        // 16 high, from 6 in and 5 + (22 − 16) / 2 = 8 down; its Use 22 high, 5 down, 6 from
+        // its right.
+        let h = candidates_card(
+            std::rc::Rc::new(std::cell::Cell::new(true)),
+            CardSeen::default(),
+        );
+        let unlit = Color32::from_rgba_unmultiplied(0, 0, 0, 64);
+        let lit = Color32::from_rgba_unmultiplied(255, 255, 255, 20);
+        let mut rows: Vec<egui::epaint::RectShape> = rects(&h)
+            .into_iter()
+            .filter(|shape| shape.fill == unlit || shape.fill == lit)
+            .collect();
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        assert_eq!(
+            rows.iter().map(|row| row.fill).collect::<Vec<_>>(),
+            [unlit, lit],
+            "the rows, the second marked"
+        );
+        for (row, candidate) in rows.iter().zip(CANDIDATES) {
+            let row = row.rect;
+            assert!(near(row.height(), 32.0), "{candidate}'s row {row:?}");
+            let name = text_shape(&h, candidate);
+            assert!(near(name.galley.size().y, 16.0), "{candidate}'s line");
+            at(
+                name.pos,
+                Pos2::new(row.left() + 6.0, row.top() + 8.0),
+                candidate,
+            );
+            let used = widget(&h, Role::Button, &format!("Use {candidate}"));
+            assert!(
+                near(used.right(), row.right() - 6.0),
+                "{candidate}'s Use {used:?}"
+            );
+            assert!(
+                near(used.top(), row.top() + 5.0),
+                "{candidate}'s Use {used:?}"
+            );
+            assert!(near(used.height(), 22.0), "{candidate}'s Use {used:?}");
+        }
+    }
+
+    #[test]
+    fn a_candidate_drawn_under_the_pointer_is_said_hovered_the_frame_its_row_appears() {
+        // The pointer over where the second candidate's row is drawn, while no card is: the
+        // first frame the card is drawn again, that candidate is the one the pointer is over
+        // (the row's place is this frame's; egui's own hover is of the frame before, which
+        // had no row).
+        let shown = std::rc::Rc::new(std::cell::Cell::new(true));
+        let hovered = CardSeen::default();
+        let mut h = candidates_card(shown.clone(), hovered.clone());
+        let row = widget(&h, Role::Label, CANDIDATES[1]);
+        assert_eq!(hovered.take(), None, "with the pointer away");
+        shown.set(false);
+        h.step();
+        h.hover_at(row.center());
+        h.step();
+        shown.set(true);
+        h.step();
+        assert_eq!(hovered.take().as_deref(), Some(CANDIDATES[1]));
+    }
+
+    #[test]
+    fn a_running_previews_words_wrap_short_of_esc_by_the_gaps_round_the_spacer_between() {
+        // app.js's running `.dlg-status`: `<span class="spinner">` (11 px), the words, `<span
+        // style="flex:1">`, and `Esc stops it`; styles.css: `.dlg-status { margin: 8px
+        // var(--pad) 0; padding: 6px 8px; display: flex; gap: 6px }`. In a place 300 wide,
+        // the content is 300 − 2 × 12 − 2 × 8 = 260 wide, and the words wrap at it less the
+        // spinner, Esc's words, and the gaps between the four items, the spacer none wide:
+        // 260 − 11 − 3 × 6 − Esc's width. Stopped, with its 14 px icon and nothing after its
+        // words: 260 − 14 − 6.
+        let (_, h) = drawn_in(300.0, 100.0, |ui| {
+            preview(ui, Preview::Running(Some((12, 40))), "Ctrl+B");
+        });
+        let esc = text_shape(&h, "Esc stops it");
+        let words = painted(&h)
+            .into_iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Text(shown)
+                    if shown.galley.text().starts_with("Rebuilding the preview") =>
+                {
+                    Some(shown)
+                }
+                _ => None,
+            })
+            .expect("the words");
+        // epaint lays words out to a whole point's width (`Fonts::layout_job`).
+        let room = (260.0 - 11.0 - 3.0 * 6.0 - esc.galley.size().x).round();
+        assert!(
+            near(laid_out_in(&words), room),
+            "the words wrap at {}, not {room}",
+            laid_out_in(&words)
+        );
+        let (_, h) = drawn_in(300.0, 100.0, |ui| preview(ui, Preview::Stopped, "Ctrl+B"));
+        let words = text_shape(&h, "Preview stopped. Rebuild Ctrl+B resumes it.");
+        assert!(
+            near(laid_out_in(&words), 260.0 - 14.0 - 6.0),
+            "stopped, the words wrap at {}",
+            laid_out_in(&words)
+        );
+    }
+
+    #[test]
+    fn a_checkbox_in_a_rows_value_is_as_tall_as_the_row_so_all_its_height_clicks_it() {
+        // `.prop`: `--row-h`, 24, its value centred on it. A checkbox (a dialog's Reversed)
+        // is sized by egui to its row's height (`interact_size.y`), which `within` makes the
+        // value's own: its box answers to clicks across the row's whole 24, from 30 to 54
+        // in a row at (40, 30), not the theme's 20 of it (24 − 4).
+        let (_, h) = drawn_in(296.0, 24.0, |ui| {
+            row(ui, "Reversed", |ui, _| {
+                let mut on = false;
+                ui.add(egui::Checkbox::without_text(&mut on));
+            });
+        });
+        let boxed = h.get_by_role(Role::CheckBox).rect();
+        assert!(
+            near(boxed.top(), 30.0) && near(boxed.bottom(), 54.0),
+            "the box's place {boxed:?}"
         );
     }
 }

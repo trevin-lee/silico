@@ -97,6 +97,40 @@ Read on 2026-11-09 from [rectpat], [patref], [mirref], [mirror], and [patterns],
 - **Mirror:** *Object Type*, *Objects*, *Mirror Plane* ("Select a plane or planar face to mirror objects across"), *Compute Option* (Features only), and *Operation* ("Select whether to create a new body or join the mirrored body with the original body") [mirref]. It's opened from *Create > Mirror* on the Solid tab [mirror] [patterns].
 - **What Silico takes:** the labels and layout are Fusion's. The behavior is SolidWorks': the count includes the original, a skip goes by instance, and every pattern is a geometry pattern (docs/ux/solidworks.md, §5, *Patterns and mirror*). There's no *Compute Type* and no *Operation* (docs/roadmap/m6-features.md, open decision 7), and no Faces, Components, or Pattern on Path. The quantity manipulators wait until Silico's dialogs have manipulators.
 
+## Shell
+
+Read on 2026-12-03 from [shell] and [modify], for docs/ports/shell.md (docs/roadmap/m6-features.md, *Study*).
+
+- **Opening the command:** "Click Design > Solid > Modify > Shell" [shell]. "When you shell a body, a Shell feature appears in the Timeline" [modify].
+- **What it does:** "You can offset the walls of a solid body to the inside, outside, or in both directions. You can create a hollow solid body, or remove faces to form an opening" [modify].
+- **The inputs,** in the order the help's steps give them (it gives no picture of the dialog's rows) [shell]:
+  - *Type*: "Sharp Offset: Creates sharp offset corners", or "Rounded Offset: Creates rounded offset corners";
+  - what to shell: "Faces: In the Canvas select faces to remove to create an opening and shell the body", or "Body: In the Browser, select a solid body to create a hollow body without removing faces";
+  - *Direction*: "Inside: Offsets the faces toward the inside of the solid", "Outside", or "Both";
+  - *Inside Thickness* and *Outside Thickness*, through "the manipulator handles in the canvas, or enter exact values".
+- **Tips:** "Use Rounded Offset type to create a full or partial result that you can modify with surface tools", and "In the Extrude tool, you can use the Thin Extrude type to achieve a similar result" [shell]. The page's tip on *Tangent Chain* speaks of edges and the chamfer tool, and reads as copied from Chamfer's page, so it isn't taken for the shell's behavior.
+- **The help doesn't say** which thickness rows show for which *Direction*, the defaults, or what happens when a shell fails.
+- **What Silico takes:** the layout and labels are Fusion's: *Type* as `join` (Sharp Offset is OCCT's intersection join, Rounded Offset its arc), the faces picked in the canvas, *Direction*, and one *Thickness*. The behavior is SolidWorks' (docs/ux/solidworks.md, §5, *Shell*). *Both* and a hollow *Body* wait (docs/ports/shell.md, decisions 2 and 4), as does a manipulator, until Silico's dialogs have them.
+
+## Hole
+
+Read on 2026-12-03 from [holeref], [holecreate], and [holes], with two support articles, [holepts] and [cbcustom], for docs/ports/hole.md (M6.13).
+
+- **What it makes:** "Hole defines a simple, counterbore, or countersink drilled hole", from "Design > Solid > Create > Hole" [holeref].
+- **The dialog's inputs,** in order [holeref]: *Placement*, *Face/Point*, *References*, *Extents*, *Hole Type*, *Hole Tap Type*, *Threads Library*, *Drill Point*, *Depth*, *Diameter*, *Tip Angle*, *Counterbore Depth*, *Counterbore Diameter*, *Countersink Diameter*, *Countersink Angle*, *Flip Direction*, and *Objects to cut*.
+  - *Placement*: "Select At Point (Single Hole) or From Sketch (Multiple Holes)". *References*, "Available when At Point is active. Select edges to position the hole."
+  - *Face/Point*: "Enables the selection of a face or points to place holes", with "Hold Ctrl (Windows) or Command (MacOS) to select multiple points when From Sketch is active."
+  - *Extents*: "Select Distance, To, or All." *Flip Direction*: "Reverses the direction of the hole."
+  - *Hole Type*: "Select Simple, Counterbore, or Countersink." *Hole Tap Type*: "Select Simple, Clearance, Tapped or Taper Tapped."
+  - *Drill Point*: "Select Flat, or Angle", with *Tip Angle*, "the angle of the drill point for the hole". *Depth*: "Specifies the depth of the hole."
+- **Points first:** "Preselect one or more points, or a selection set, before you start the Hole command. Your selections carry into the dialog so you do not need to select them again" [holecreate]. Autodesk's article on placing holes: "Create a sketch on a face of the body. Place Points and dimension them. Finish the Sketch. Start the Hole command. Under Placement, select From Sketch. Place the holes on the desired points" [holepts].
+- **In the canvas:** "Drag the center point, edge, and depth manipulator handles to move and resize the hole after you place it, or enter exact values", and "Use the dimension and settings preview in the Hole dialog to fine tune your settings" [holecreate]. "To edit a hole … right-click the hole in the browser and click Edit Hole" (the same page).
+- **Sizes:** the help names no standard, size, or fit. A support article does: "The "Hole Tap Type" is set to "Clearance" which has a value based on the Standard, Fastener Type, Size, and Fit", and the counterbore's values "are greyed out" until the type is Simple [cbcustom]. Tapped holes take a thread type, size, and design, and "Check the Modeled checkbox to preview the thread" [holecreate].
+
+**What Silico takes:** the dialog's words and order, and its diagram of the dimensions. *Placement* is From Sketch only: a hole's positions are its sketch's points, drawn in sketch mode, as the Hole Wizard's Positions tab draws them (docs/ux/solidworks.md, §5, *Hole Wizard*). *Extents* is Distance or All (Silico's `blind` and `through_all`), *Hole Type* Simple, Counterbore, or Countersink, and *Hole Tap Type* Simple, Clearance, or Tapped, the last two filling the diameters from a cited table (docs/ports/hole.md); Taper Tapped, modelled threads, and *To* wait (hole.md, *Not in M6.12*). *Objects to cut* waits for bodies.
+
+The help doesn't give the drill point's default angle, whether the depth runs to the shoulder or the tip, whether a whole sketch can be picked or which of its points count, or what happens to a point off the body.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -227,6 +261,12 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [mirref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-MIRROR-DIALOG.htm
 [mirror]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-77CE43FF-47C6-429A-B872-BA80B348CCC3.htm
 [patterns]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-PATTERNS.htm
+[shell]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83A14252-0009-42AA-AE7E-435F595DE41B.htm
+[holeref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-3A76B269-8C8D-437B-8F4A-85D0B2BBA492.htm
+[holecreate]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-0DFCBD4F-5130-4CC9-B1A7-23C88147752A.htm
+[holes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-HOLE-THREAD.htm
+[holepts]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-place-holes-on-a-specific-point-in-Fusion-360.html
+[cbcustom]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-set-custom-counterbore-diameter-and-depth-in-Fusion.html
 [sel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION.htm
 [selobj]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECT-OBJECTS.htm
 [selmodes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION-MODES.htm
