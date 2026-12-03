@@ -1,29 +1,16 @@
-Subject: Modeling Algorithms - BRepOffset_MakeOffset visits arc-join offset faces in the order they were bound, and quilts a thick solid's caps after its offset faces
-Upstream: https://github.com/Open-Cascade-SAS/OCCT/pull/1600 (author: gsdali; open as of 2026-12-03), the
-     first three hunks; and the fix eliasaronson posted on it,
-     https://github.com/Open-Cascade-SAS/OCCT/pull/1600#issuecomment-6161368612 (2026-10-14), the
-     MakeShells hunk. The PR has since been split: #1600 keeps the order alone, and
-     https://github.com/Open-Cascade-SAS/OCCT/pull/1718 (fixing issue #1717) fixes the regression
-     in BRepOffset_MakeLoops instead (docs/ports/shell.md, section 0).
+Subject: Modeling Algorithms - BRepOffset_MakeOffset visits arc-join offset faces in the order they were bound
+Upstream: https://github.com/Open-Cascade-SAS/OCCT/pull/1600 (author: gsdali; open as of 2026-10-07)
 Applies to: OCCT V7_9_3, backported from the PR (written for 8.0): 7.9.3's iterator over the
-     offset map is BRepOffset_DataMapIteratorOfDataMapOfShapeOffset, and its lists are
-     TopTools_ListOfShape, otherwise the changes are the same. Source changes only; the PR's
-     GTest file targets IR and is left out.
+     offset map is BRepOffset_DataMapIteratorOfDataMapOfShapeOffset, otherwise the change is
+     the same. Source change only; the PR's GTest file targets IR and is left out.
 Why: BuildOffsetByArc iterated a map hashed by TShape address, so the face order of every
-     arc-join offset (and the last bits of its volume) changed from run to run. With the
-     first change the experiment's 605-case stress test is bit-identical across runs and
-     platforms. That fixed order made MakeThickSolidByJoin invalid every time it removed a
-     blind hole's floor (about one run in ten before it): a cap's pieces are built on the
-     reversed face, against the offset faces where they extend the cap past its boundary, and
-     BRepTools_Quilt keeps the orientation of the face that starts a shell, which the fixed
-     order made the cap. MakeShells now quilts the caps' images after the offset faces, so the
-     offset faces decide it (third_party/occt/scripts/check-shell-floor.sh).
-Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix for issue #1717
-     (or upstream's equivalent).
+     arc-join offset (and the last bits of its volume) changed from run to run. With this patch
+     the experiment's 605-case stress test is bit-identical across runs and platforms.
+Drop when: Silico upgrades to an OCCT release that includes PR #1600 (or upstream's equivalent).
 
 --- a/src/BRepOffset/BRepOffset_MakeOffset.cxx
 +++ b/src/BRepOffset/BRepOffset_MakeOffset.cxx
-@@ -1925,6 +1925,23 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -1925,6 +1925,23 @@
    {
      return;
    }
@@ -47,7 +34,7 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
    //--------------------------------------------------------
    // Construction of tubes on edge.
    //--------------------------------------------------------
-@@ -1994,6 +2011,7 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -1994,6 +2011,7 @@
            }
            BRepOffset_Offset OF(E, EOn1, EOn2, CurOffset, E1f, E1l);
            MapSF.Bind(E, OF);
@@ -55,7 +42,7 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
          }
        }
        else
-@@ -2054,6 +2072,7 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -2054,6 +2072,7 @@
  
          BRepOffset_Offset OF(V, LOE, CurOffset);
          MapSF.Bind(V, OF);
@@ -63,7 +50,7 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
        }
        //--------------------------------------------------------------
        // Particular processing if V is at least a free border.
-@@ -2093,17 +2112,22 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -2093,17 +2112,22 @@
    ChFiDS_TypeOfConcavity RT = ChFiDS_Concave;
    if (myOffset < 0.)
      RT = ChFiDS_Convex;
@@ -91,7 +78,7 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
      if (SF.Status() == BRepOffset_Reversed || SF.Status() == BRepOffset_Degenerated)
      {
        //------------------------------------------------
-@@ -2112,7 +2136,7 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -2112,7 +2136,7 @@
        continue;
      }
  
@@ -100,7 +87,7 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
      myInitOffsetFace.Bind(SI, OF);
      myInitOffsetFace.SetRoot(SI); // Initial<-> Offset
      myImageOffset.SetRoot(OF);    // FaceOffset root of images
-@@ -2131,7 +2155,7 @@ void BRepOffset_MakeOffset::BuildOffsetByArc(const Message_ProgressRange& theRan
+@@ -2131,7 +2155,7 @@
          if (!L.IsEmpty() && L.First().Type() != RT)
          {
            TopAbs_Orientation OO          = E.Orientation();
@@ -109,38 +96,3 @@ Drop when: Silico upgrades to an OCCT release that includes PR #1600 and a fix f
            TopoDS_Edge        OE          = TopoDS::Edge(aLocalShape);
            //          TopoDS_Edge        OE  = TopoDS::Edge(It.Value().Generated(E));
            myAsDes->Add(OF, OE.Oriented(OO));
-@@ -3613,6 +3637,14 @@ void BRepOffset_MakeOffset::MakeShells(const Message_ProgressRange& theRange)
-   TopTools_ListOfShape               aLSF;
-   const TopTools_ListOfShape&        R = myImageOffset.Roots();
-   TopTools_ListIteratorOfListOfShape it(R);
-+  // The splits of the caps (the removed faces) are built on the reversed
-+  // face (BRepOffset_MakeLoops::BuildOnContext), which matches the offset
-+  // faces only where the cap is trimmed inside the face (convex edges). Where
-+  // the offset faces extend the cap beyond its boundary (e.g. the floor of a
-+  // blind hole) the split is oriented against them. BRepTools_Quilt keeps the
-+  // orientation of whichever face starts a shell, so add the caps last and
-+  // let the offset faces decide the orientation.
-+  TopTools_ListOfShape aLCaps;
-   //
-   for (; it.More(); it.Next())
-   {
-@@ -3625,15 +3657,17 @@ void BRepOffset_MakeOffset::MakeShells(const Message_ProgressRange& theRange)
-     if (myThickening) // offsetted faces must change their orientations
-       aF.Reverse();
-     //
--    TopTools_ListOfShape Image;
-+    TopTools_ListOfShape& aLDst = myFaces.Contains(aF) ? aLCaps : aLSF;
-+    TopTools_ListOfShape  Image;
-     myImageOffset.LastImage(aF, Image);
-     TopTools_ListIteratorOfListOfShape it2(Image);
-     for (; it2.More(); it2.Next())
-     {
-       const TopoDS_Shape& aFIm = it2.Value();
--      aLSF.Append(aFIm);
-+      aLDst.Append(aFIm);
-     }
-   }
-+  aLSF.Append(aLCaps);
-   //
-   if (myThickening)
-   {

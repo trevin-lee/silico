@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fails unless OCCT shells away a blind hole's floor as a valid solid of the right volume, the
 # same bytes on every fresh copy of the input (docs/ports/shell.md, section 0). Patch 0001's
-# fixed order of the arc join's faces made this invalid every time, until 0001 quilted the caps
-# after the offset faces; stock OCCT fails it about one copy in ten, by memory address.
+# fixed order of the arc join's faces made this invalid every time, until patch 0006 (OCCT PR
+# #1718) oriented a cap's pieces against the offset faces; stock OCCT fails it about one copy
+# in ten, by memory address.
 # Usage: check-shell-floor.sh [OCCT lib dir searched first]
 # Reads the recipe from $SILICO_RECIPE (default: the installed recipe.env).
 set -euo pipefail
@@ -134,7 +135,7 @@ libs=(-L"$first" -Wl,-rpath,"$first")
   -lTKMath -lTKernel \
   -Wl,-rpath,"$(dirname "$(dirname "$SILICO_CXX")")/lib"
 if ! "$tmp/floor"; then
-  echo "FAIL: OCCT shells away a blind hole's floor wrongly (patch 0001's MakeShells change missing?)" >&2
+  echo "FAIL: OCCT shells away a blind hole's floor wrongly (patch 0006 missing?)" >&2
   exit 1
 fi
 echo "OK: OCCT shells away a blind hole's floor as a valid solid, by hand, on 100 copies each"
