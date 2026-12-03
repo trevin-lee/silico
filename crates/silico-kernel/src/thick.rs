@@ -101,8 +101,8 @@ pub fn thick_solid(
 
 /// Whether an offset face is too narrow for OCCT to hold apart: its area at most twice OCCT's
 /// tolerance times the diagonal of its box, so its mean width is at most twice the tolerance,
-/// where the tolerance spheres of the vertices on its two sides touch and OCCT merges them (a
-/// pocket 2e-7 deep comes back with its four short edges gone); or its area isn't a number.
+/// a tolerance on each of its sides, which OCCT can't tell from no width; or its area isn't a
+/// number.
 /// (The diagonal, not M1's perimeter of `silico_protocol::sliver`, as the bridge measures it
 /// from the face's box at no further cost: the two differ by at most a factor of two on a
 /// thin face, both well past any wall Silico builds.)

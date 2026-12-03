@@ -521,8 +521,7 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
         );
     }
     // Within twice OCCT's tolerance of the plate's thickness the intersection join leaves a
-    // pocket too shallow for it to hold apart (at 2e-7 its four short edges are merged away):
-    // refused as at 4.
+    // pocket too shallow for OCCT to tell from none, a tolerance on each side: refused as at 4.
     for (side, short) in [(20.0, 2e-8), (20.0, 1e-7), (20.0, 2e-7), (1000.0, 2e-7)] {
         assert_eq!(
             refusal(
@@ -541,10 +540,10 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
     // Just past it the pocket is real, side − 8 + 2s square and s deep, and built: on this
     // plate, and on one 1,000 mm across, where a narrowness judged at the wrong scale of the
     // face would refuse it. Its area: the bottom and the rim with the pocket's floor (side²
-    // each), the four outer sides (side · 4 each), and the pocket's four sides; its 11 faces.
-    // (Its edges and vertices aren't counted: so shallow, OCCT merges the pocket's short
-    // edges' two vertices within their tolerances, 20 edges and 12 vertices, valid, where
-    // 0.1 deep it keeps all 24 and 16, as above.)
+    // each), the four outer sides (side · 4 each), and the pocket's four sides; its 11 faces,
+    // and 20 edges and 12 vertices, for OCCT's intersection join merges each pair of the
+    // pocket's short vertical edges' ends at every such depth (0.1 deep, as above, it keeps
+    // all 24 and 16). Volume and area to 1e-12, so the pocket's width is pinned to microns.
     for (side, short) in [(20.0, 5e-7), (20.0, 1e-6), (1000.0, 1e-6)] {
         let what = format!("{side}, {short}");
         let pocket = side - 8.0 + 2.0 * short;
@@ -556,18 +555,18 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
         );
         let s = summarize(&built.shape).unwrap();
         assert!(s.valid, "{what}");
-        assert_eq!(s.faces, 11, "{what}");
+        assert_eq!([s.faces, s.edges, s.vertices], [11, 20, 12], "{what}");
         assert_close(
             &format!("{what}: volume"),
             s.volume,
             side * side * 4.0 - pocket * pocket * short,
-            PRECISE,
+            1e-12,
         );
         assert_close(
             &format!("{what}: area"),
             s.area,
             2.0 * side * side + 4.0 * side * 4.0 + 4.0 * pocket * short,
-            PRECISE,
+            1e-12,
         );
     }
 }
