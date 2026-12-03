@@ -9387,6 +9387,13 @@ fn from_kilometres_away_a_selected_axis_still_runs_to_its_vanishing_point_and_to
         let shown = |t: f64| project([t, 0.0]).is_some();
         let near = super::draw::last_drawn(&shown, 100.0 * way, -1e9 * way);
         assert!(shown(near), "{yaw}: {near}");
+        // The next float toward the eye isn't drawn: the end is the eye's cut.
+        let past = if way > 0.0 {
+            near.next_down()
+        } else {
+            near.next_up()
+        };
+        assert!(!shown(past), "{yaw}: {past}");
         assert_eq!(near_end, project([near, 0.0]).unwrap(), "{yaw}");
     }
 }

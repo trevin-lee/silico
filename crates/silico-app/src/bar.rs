@@ -642,8 +642,10 @@ mod tests {
     #[test]
     fn a_tab_is_in_the_strips_view_only_whole_or_filling_it() {
         // The strip's view from x = 100 to 300 (its clip), within half a point: a tab inside
-        // it is in view; one cut by either end isn't, and is scrolled to; one wider than the
-        // view, filling it, is as much of it as fits.
+        // it, or a quarter point past its end, is in view; one cut by either end, or past it
+        // by three quarters of a point, isn't, and is scrolled to; one wider than the view,
+        // filling it, is as much of it as fits, and so is one 201 wide, as wide as the view
+        // with its half points, cut at one end.
         let seen = Rc::new(Cell::new(Vec::new()));
         let kept = Rc::clone(&seen);
         let mut h = Harness::builder()
@@ -659,9 +661,11 @@ mod tests {
                     (100.0, 300.0),
                     (150.0, 250.0),
                     (99.75, 140.0),
+                    (99.25, 140.0),
                     (60.0, 140.0),
                     (260.0, 340.0),
                     (60.0, 340.0),
+                    (99.0, 300.0),
                 ] {
                     let drawn = DocTabResponse {
                         tab: tab.clone(),
@@ -673,7 +677,10 @@ mod tests {
                 kept.set(found);
             });
         h.run_steps(2);
-        assert_eq!(seen.take(), [true, true, true, false, false, true]);
+        assert_eq!(
+            seen.take(),
+            [true, true, true, false, false, false, true, true]
+        );
     }
 
     #[test]

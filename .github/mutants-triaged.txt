@@ -832,10 +832,6 @@ crates/silico-app/src/sketch/tools.rs | extend_event | replace > with >= | #639
 # length has `d` = 0, so every `t` is 0/0, NaN, past neither end; an infinite or NaN `dd`
 # makes `t` 0 (a finite dot over infinity, within the line) or NaN: None either way.
 crates/silico-app/src/sketch/tools.rs | past_end | replace || with && | #639
-# `dashes`' `start.is_nan() || total.is_nan()` as `&&`: the guards above leave `total` a
-# finite length above 0 and the period a finite length above 0, so `start`, a whole number
-# of periods (at most `MAX_CURVE_DASHES` + 1), is never NaN, and neither check is ever true.
-crates/silico-app/src/sketch/lines.rs | dashes | replace || with && | #639
 # A canvas hint's chip (as #518's `empty_part`): `theme::BORDER_WIDTH` is 1, so
 # `2.0 / 1.0` is `2.0 * 1.0`, in its width and its height.
 crates/silico-app/src/canvas_hint.rs | chip | replace * with / | #639
