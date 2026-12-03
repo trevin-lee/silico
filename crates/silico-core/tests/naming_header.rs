@@ -42,6 +42,19 @@ fn fixture_6() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// The document saved under scheme 7 (M6.10, protected, with the maintainer), by `silico
+/// fmt` on the real kernel, fingerprints and all: a shell inward and a shell outward with
+/// the arc join, a fillet on the inside's edge named from the two offset faces it joins, and
+/// a mirror about the rim by the rim's name. That every name finds its element, and every
+/// feature rebuilds to its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
+fn fixture_7() -> String {
+    let path = format!(
+        "{}/tests/contract/naming-scheme-7.silico",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
 /// One line: the header with `naming` written as `value`, and no features.
 fn with_naming(value: &str) -> String {
     format!(
@@ -384,6 +397,40 @@ fn the_scheme_6_fixture_reads_and_writes_back_differing_in_its_naming_line_alone
     }
     assert!(text.contains("\"skip\": [\n        [1]\n      ],"));
     assert!(text.contains("\"copies\": {\"type\": \"solid\"},"));
+    Checked::new(document).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&schema().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&serde_json::from_str(&text).unwrap()));
+}
+
+#[test]
+fn the_scheme_7_fixture_reads_and_writes_back_byte_for_byte_and_passes_the_gate_and_the_schema() {
+    // Saved under 7 and read under 7: written back, no byte moves. Its names of scheme 7's
+    // word, as N11 writes them (written here by hand): the inside's edge from the two offset
+    // faces it joins, and the rim, which keeps the top's name, as the mirror's plane.
+    let text = fixture_7();
+    assert_eq!(text.matches("\n  \"naming\": 7,\n").count(), 1);
+    let document = read(text.as_bytes()).unwrap();
+    assert_eq!(write(&document).unwrap(), text);
+    let corner = "h0000001.shell.Edge(U h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001)), h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000002)))";
+    assert_eq!(
+        text.matches(&format!("\n        \"{corner}\"\n")).count(),
+        1
+    );
+    assert!(text.contains("\"plane\": \"p0000001.pad.Face(G s0000001.sketch.Face1)\","));
+    for (kind, count) in [("shell", 2), ("fillet", 1), ("mirror", 1)] {
+        assert_eq!(
+            document
+                .features
+                .iter()
+                .filter(|f| f.operation.type_name() == kind)
+                .count(),
+            count,
+            "{kind}"
+        );
+    }
+    assert!(text.contains("\"direction\": \"inside\","));
+    assert!(text.contains("\"direction\": \"outside\","));
     Checked::new(document).unwrap();
     let schema: serde_json::Value = serde_json::from_str(&schema().unwrap()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();

@@ -328,6 +328,98 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
 }
 
 #[test]
+fn the_document_saved_under_naming_scheme_7_rebuilds_with_every_name_finding_its_element() {
+    // silico-core's tests/contract/naming-scheme-7.silico (M6.10, protected): saved by
+    // `silico fmt` under scheme 7. On the real kernel every name finds its element and every
+    // feature rebuilds to its fingerprint, whose volumes and centres are worked by hand (the
+    // notes and below):
+    // - a 20 mm cube, its top removed, 2 inward: 8000 - 16 x 16 x 18 = 3392, centred at z =
+    //   (80000 - 4608 x 11) / 3392 = 8.641509, area 2000 + 1408 + 144 = 3552;
+    // - the inside's corner edge at (18, 2), named from its two offset faces, rounded r 1:
+    //   + (1 - pi/4) 18 = 3395.862833, the section's centroid d = (5/6 - pi/4)/(1 - pi/4) in
+    //   from each wall, so centred ((3392 x 10 + 3.862833 (18 - d)) / 3395.862833, ...) =
+    //   (10.008846, 9.991154, 8.644192), area 3552 - 36 + 9 pi = 3544.274334;
+    // - the whole solid mirrored about the rim, by the rim's name (the top's, N7): twice it,
+    //   6791.725666, centred at z = 20;
+    // - a second cube, its top removed, 2 outward with the arc join: 4000 + 496 pi/3 =
+    //   4519.409985.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../silico-core/tests/contract/naming-scheme-7.silico");
+    let committed = std::fs::read_to_string(&fixture).unwrap();
+    assert_eq!(committed.matches("\n  \"naming\": 7,\n").count(), 1);
+    for at in [
+        r#""volume": 3392, "area": 3552, "center": [10, 10, 8.641509]"#,
+        r#""volume": 3395.862833, "area": 3544.274334, "center": [10.008846, 9.991154, 8.644192]"#,
+        r#""volume": 6791.725666, "#,
+        r#""center": [10.008846, 9.991154, 20]"#,
+        r#""volume": 4519.409985, "#,
+    ] {
+        assert!(committed.contains(at), "no {at}");
+    }
+    let scratch = Scratch::new("naming-scheme-7");
+    let file = scratch.0.join("naming-scheme-7.silico");
+    std::fs::write(&file, &committed).unwrap();
+    let checked = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&checked.stdout);
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{out}{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
+        "{out}"
+    );
+    // Saved under 7, it's in canonical form, and a save changes nothing: every feature
+    // rebuilt to the fingerprint stored.
+    let canonical = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(
+        canonical.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&canonical.stderr)
+    );
+    let saved = silico(&scratch, &["fmt"], &file);
+    assert_eq!(saved.status.code(), Some(0));
+    assert!(
+        saved.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), committed);
+
+    // And the check can fail: the inside's edge between two walls that never meet, and a
+    // region the second box's profile hasn't, name nothing, each a `reference_broken` of
+    // its feature.
+    for (from, to, feature) in [
+        (
+            "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000002)))",
+            "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000003)))",
+            "f0000001",
+        ),
+        (
+            "\"faces\": [\"p0000002.pad.Face(G s0000002.sketch.Face1)\"]",
+            "\"faces\": [\"p0000002.pad.Face(G s0000002.sketch.Edge.na000009)\"]",
+            "h0000002",
+        ),
+    ] {
+        let wrong = committed.replacen(from, to, 1);
+        assert_ne!(wrong, committed);
+        std::fs::write(&file, &wrong).unwrap();
+        let broken = silico(&scratch, &["check", "--json"], &file);
+        let out = String::from_utf8_lossy(&broken.stdout);
+        assert_eq!(broken.status.code(), Some(1), "{out}");
+        assert!(
+            out.contains(r#""code":"reference_broken""#)
+                && out.contains(&format!(r#""feature":"{feature}""#))
+                && out.contains(r#""total":1"#),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatted_to_its_bytes() {
     // M4.0: a document saved before the header recorded its naming scheme reads as scheme
     // 5. `check` finds nothing wrong with it (as with any layout that isn't canonical);

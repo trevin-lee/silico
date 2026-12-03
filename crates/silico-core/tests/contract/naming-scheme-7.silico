@@ -1,0 +1,121 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 7,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "Box outline",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 20, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 20, "y": 20, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "Box",
+      "sketch": "s0000001",
+      "extent": {"type": "one_side", "length": 20, "reversed": false},
+      "note": "20 x 20 x 20 = 8000",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, 10], "bbox": [0, 0, 0, 20, 20, 20], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000001",
+      "type": "shell",
+      "v": 1,
+      "name": "Shell inward",
+      "base": "p0000001",
+      "faces": ["p0000001.pad.Face(G s0000001.sketch.Face1)"],
+      "thickness": 2,
+      "direction": "inside",
+      "join": "arc",
+      "note": "The top removed, 2 inward: 8000 - 16 x 16 x 18 = 3392, centred at z = (80000 - 4608 x 11) / 3392 = 8.641509; the rim keeps the top's name (N7), each inside face is the shell's, generated from the face it offsets",
+      "fingerprint": {"volume": 3392, "area": 3552, "center": [10, 10, 8.641509], "bbox": [0, 0, 0, 20, 20, 20], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "f0000001",
+      "type": "fillet",
+      "v": 1,
+      "name": "Inside corner",
+      "base": "h0000001",
+      "edges": [
+        "h0000001.shell.Edge(U h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001)), h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000002)))"
+      ],
+      "radius": 1,
+      "note": "The inside's corner edge at (18, 2), named from the two offset faces it joins, r 1: it adds (1 - pi/4) 18 = 3.862833, its section's centroid d = (5/6 - pi/4)/(1 - pi/4) = 0.223367 in from each wall: 3395.862833, centred (10.008846, 9.991154, 8.644192)",
+      "fingerprint": {"volume": 3395.862833, "area": 3544.274334, "center": [10.008846, 9.991154, 8.644192], "bbox": [0, 0, 0, 20, 20, 20], "faces": 12, "edges": 27, "vertices": 18}
+    },
+    {
+      "id": "m0000001",
+      "type": "mirror",
+      "v": 1,
+      "name": "Mirror about the rim",
+      "base": "f0000001",
+      "copies": {"type": "solid"},
+      "plane": "p0000001.pad.Face(G s0000001.sketch.Face1)",
+      "note": "The whole solid mirrored about the rim, by the rim's name, the top's: two open boxes rim to rim, a closed hollow, 2 x 3395.862833 = 6791.725666, centred (10.008846, 9.991154, 20)",
+      "fingerprint": {"volume": 6791.725666, "area": 6800.119464, "center": [10.008846, 9.991154, 20], "bbox": [0, 0, 0, 20, 20, 40], "faces": 22, "edges": 45, "vertices": 27}
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "Second box outline",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 40, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 60, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 60, "y": 20, "construction": false},
+        {"id": "pa000004", "x": 40, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "Second box",
+      "sketch": "s0000002",
+      "extent": {"type": "one_side", "length": 20, "reversed": false},
+      "note": "20 x 20 x 20 = 8000",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [50, 10, 10], "bbox": [40, 0, 0, 60, 20, 20], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000002",
+      "type": "shell",
+      "v": 1,
+      "name": "Shell outward",
+      "base": "p0000002",
+      "faces": ["p0000002.pad.Face(G s0000002.sketch.Face1)"],
+      "thickness": 2,
+      "direction": "outside",
+      "join": "arc",
+      "note": "The top removed, 2 outward, the arc join: five slabs 2 thick (4000), eight quarter tubes r 2, 20 long (160 pi), and four eighth balls (16 pi/3): 4000 + 496 pi/3 = 4519.409985, each tube generated from its edge, each ball from its corner",
+      "fingerprint": {"volume": 4519.409985, "area": 4700.353936, "center": [50, 10, 7.409678], "bbox": [38, -2, -2, 62, 22, 20], "faces": 23, "edges": 48, "vertices": 28}
+    }
+  ]
+}
