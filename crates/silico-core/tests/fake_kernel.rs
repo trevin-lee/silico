@@ -2080,7 +2080,7 @@ fn the_fake_cuts_the_tool_too_when_asked_with_or_without_copies() {
         KernelRequest::copies(CopiesOp::Cut, &base, &prism, &along, true).unwrap(),
     );
     assert_eq!(three.history.inputs.len(), 4);
-    // Its shape says the tool is cut, first, and that a pattern's copies don't.
+    // Its shape says the tool is cut, first, before its copies.
     assert_eq!(
         FakeKernel::describe(&three.shape).as_deref(),
         Some(

@@ -393,7 +393,8 @@ std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlac
 // Fuses `base` with each of `copies`' children (make_copies's copies), or cuts each from it,
 // in one boolean, as `boolean` does: `base` the argument, each copy a tool of its own (a
 // copy that's a compound, its every shape), never one compound of them. Appends the history
-// of `base` as input 0 and of copy k as input k, and the warnings and skipped pairs as
+// of `base` as input 0 and of child k of `copies` as input k (the tool first, where
+// make_copies was given with_tool, then each copy), and the warnings and skipped pairs as
 // `boolean` does, each skipped element by its input. Throws for a common.
 std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Shape &copies,
                                       rust::Vec<HistoryEntry> &history,
