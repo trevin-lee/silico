@@ -29,6 +29,7 @@
 //!          | "cut" | "fuse" | "common" | "fillet" | "chamfer"   an operation's: any form, its
 //!          | "pad" | "pocket" | "revolve" | "groove"            number the last resort, unstable
 //!          | "linear_pattern" | "polar_pattern" | "mirror"      the only ones that copy
+//!          | "shell"                                            scheme 7's (a shell's wall)
 //!          | "sketch"                    `Face1` (its only region), its IDs, `U` and `L` only
 //! kind     = "Vertex" | "Edge" | "Face" | "Solid"
 //! id       = 8 characters of the ID alphabet
@@ -145,6 +146,7 @@ impl Maker {
             Made::Sketch => Maker::By(OpCode::Sketch),
             Made::Sweep(kind) => Maker::By(kind.into()),
             Made::Pattern(kind) => Maker::By(kind.into()),
+            Made::Shell { .. } => Maker::By(OpCode::Shell),
         }
     }
 }

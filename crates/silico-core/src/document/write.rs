@@ -359,6 +359,19 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
                 Out::Object(vec![("distance", number(size.distance))]),
             ),
         ],
+        Operation::Shell {
+            base,
+            faces,
+            thickness,
+            direction,
+            join,
+        } => vec![
+            ("base", reference(base)),
+            names("faces", faces),
+            ("thickness", number(*thickness)),
+            ("direction", Out::Str(direction.as_str())),
+            ("join", Out::Str(join.as_str())),
+        ],
         Operation::Pad {
             base,
             sketch,

@@ -323,6 +323,43 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 )
             });
         }
+        // A shell's thickness, a length above 0 and at most a kilometre, exactly, in the
+        // file's integers; and its faces removed: at least one (docs/ports/shell.md,
+        // decision 4: OCCT's thick solid of none is its solid offset, not hollowed).
+        if let Operation::Shell {
+            base,
+            faces,
+            thickness,
+            ..
+        } = &feature.operation
+        {
+            if !(1..=MAX_SWEEP_NM).contains(&thickness.nm()) {
+                problems.add(|| {
+                    refuse(
+                        "thickness",
+                        format!(
+                            "shell thickness must be a length above 0 mm and at most {} mm (a kilometre), got {thickness}",
+                            format_number(MAX_LENGTH)
+                        ),
+                        "give the shell a valid thickness; to thicken outward, set direction to outside".to_owned(),
+                    )
+                });
+            }
+            if faces.is_empty() {
+                problems.add(|| {
+                    refuse(
+                        "faces",
+                        format!(
+                            "shell {} removes no face: a shell opens its solid where it removes faces",
+                            feature.id
+                        ),
+                        format!(
+                            "name at least one face of {base}'s solid to remove, as query or elements gives it"
+                        ),
+                    )
+                });
+            }
+        }
         let makers = |id: &FeatureId| {
             holder(id)
                 .filter(|&h| h < index)
@@ -342,6 +379,9 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 Some(pattern) => pattern.kind_advice,
                 None if matches!(field, NameField::Face) => {
                     "write the face's name as Silico names it (feature.type.Face...), of a feature before this sketch"
+                }
+                None if matches!(field, NameField::Removed(_)) => {
+                    "write the face's name as Silico names it (feature.type.Face(...)), of the face of the base's solid to remove"
                 }
                 None => {
                     "write the edge's name as Silico names it (feature.type.Edge(...)), of a feature before this one"
@@ -445,15 +485,17 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 }),
                 Ok(_) => {}
             }
-            let NameField::Edge(i) = field else {
-                continue;
+            let (i, list, kind) = match field {
+                NameField::Edge(i) => (i, "edges", "edge"),
+                NameField::Removed(i) => (i, "faces", "face"),
+                _ => continue,
             };
             if let Some(&j) = first_place.get(stored.as_str()) {
                 problems.add(|| {
                     refuse(
                         &parameter,
-                        format!("{parameter} names the edge edges.{j} names"),
-                        "name each edge once".to_owned(),
+                        format!("{parameter} names the {kind} {list}.{j} names"),
+                        format!("name each {kind} once"),
                     )
                 });
             } else {
@@ -732,7 +774,7 @@ impl PatternField {
                 "give xy, xz, or yz (the origin's planes), or name a planar face",
                 "name a planar face, as elements or query gives it, or give xy, xz, or yz",
             ),
-            NameField::Edge(_) | NameField::Face => return None,
+            NameField::Edge(_) | NameField::Face | NameField::Removed(_) => return None,
         };
         Some(PatternField {
             field,
@@ -783,7 +825,7 @@ impl PatternField {
                     ),
                 ))
             }
-            NameField::Edge(_) | NameField::Face => None,
+            NameField::Edge(_) | NameField::Face | NameField::Removed(_) => None,
         }
     }
 }

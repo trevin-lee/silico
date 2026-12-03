@@ -980,7 +980,8 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Groove { base, .. }
         | Operation::LinearPattern { base, .. }
         | Operation::PolarPattern { base, .. }
-        | Operation::Mirror { base, .. } => vec![("base", Some(base))],
+        | Operation::Mirror { base, .. }
+        | Operation::Shell { base, .. } => vec![("base", Some(base))],
         Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
             vec![("base", base.as_ref())]
         }
@@ -1007,7 +1008,8 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::Groove { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
-            | Operation::Mirror { base, .. },
+            | Operation::Mirror { base, .. }
+            | Operation::Shell { base, .. },
             "base",
         ) => {
             if let Some(to) = to {

@@ -163,8 +163,8 @@ fn the_document_saved_under_naming_scheme_5_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Read under scheme 6, a strict superset of 5 (N10), it isn't in canonical form until
-    // one `fmt` writes its `naming` line as 6, the only line that changes (M6.1).
+    // Read under scheme 7, a strict superset of 5 (N10, N11), it isn't in canonical form
+    // until one `fmt` writes its `naming` line as 7, the only line that changes (M6.10).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
         canonical.status.code(),
@@ -195,8 +195,8 @@ fn the_document_saved_under_naming_scheme_5_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    let six = committed.replacen(line, "\n  \"naming\": 6,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), six);
+    let seven = committed.replacen(line, "\n  \"naming\": 7,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), seven);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     let rechecked = silico(&scratch, &["check", "--json"], &file);
@@ -273,12 +273,13 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 6, it's in canonical form, and a save changes nothing: every feature
-    // rebuilt to the fingerprint stored.
+    // Saved under 6 and read under 7, a strict superset of 6 (N11), it isn't in canonical
+    // form until one `fmt` writes its `naming` line as 7, the only line that changes: every
+    // feature rebuilt to the fingerprint stored (M6.10).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
         canonical.status.code(),
-        Some(0),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&canonical.stderr)
     );
@@ -289,7 +290,13 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), committed);
+    let line = "\n  \"naming\": 6,\n";
+    assert_eq!(committed.matches(line).count(), 1);
+    let seven = committed.replacen(line, "\n  \"naming\": 7,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), seven);
+    let again = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(again.status.code(), Some(0));
+    std::fs::write(&file, &committed).unwrap();
 
     // And the check can fail: the skipped instance's edge, C1, and the second rib's copy
     // in a pattern of two, C2, name nothing, each a `reference_broken` of its fillet.
@@ -325,7 +332,7 @@ fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatte
     // M4.0: a document saved before the header recorded its naming scheme reads as scheme
     // 5. `check` finds nothing wrong with it (as with any layout that isn't canonical);
     // `fmt --check` says `fmt` would rewrite it; `fmt` writes exactly the committed model,
-    // its one new line `"naming": 6` (the scheme every save writes, M6.1), and nothing else;
+    // its one new line `"naming": 7` (the scheme every save writes, M6.10), and nothing else;
     // and then leaves it as it is.
     for model in ["chamfered-box.silico", "plate-with-boss.silico"] {
         let scratch = Scratch::new(&format!(
@@ -333,7 +340,7 @@ fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatte
             model.trim_end_matches(".silico")
         ));
         let committed = std::fs::read_to_string(golden().join(model)).unwrap();
-        let line = "  \"naming\": 6,\n";
+        let line = "  \"naming\": 7,\n";
         assert_eq!(committed.matches(line).count(), 1, "{model}");
         let before = committed.replacen(line, "", 1);
         let file = scratch.0.join(model);

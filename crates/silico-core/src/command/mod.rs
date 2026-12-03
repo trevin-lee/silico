@@ -560,7 +560,7 @@ pub fn outline(document: &Document) -> String {
         if let Some(note) = note {
             let _ = writeln!(out, "  note {}", quoted(note));
         }
-        // The names it stores, a fillet's or chamfer's edges, a sketch's face, a pattern's
+        // The names it stores, a fillet's or chamfer's edges, a sketch's or shell's faces, a pattern's
         // directions, axis, or plane, a line each, quoted (a name can be long, and in a
         // document the gate hasn't passed, anything), so an edit to one changes its line:
         // after its kind's word, or a pattern's after its field's path, since a pattern's
@@ -568,7 +568,7 @@ pub fn outline(document: &Document) -> String {
         for (field, stored) in operation.stored_names() {
             let label = match field {
                 document::NameField::Edge(_) => "edge".to_owned(),
-                document::NameField::Face => "face".to_owned(),
+                document::NameField::Face | document::NameField::Removed(_) => "face".to_owned(),
                 document::NameField::Along(_)
                 | document::NameField::Axis
                 | document::NameField::Plane => field.to_string(),
@@ -672,6 +672,18 @@ fn values(operation: &Operation) -> String {
         Operation::Chamfer { base, size, .. } => {
             format!("base {base}, size.distance {}", size.distance)
         }
+        // Its faces follow, a line each.
+        Operation::Shell {
+            base,
+            thickness,
+            direction,
+            join,
+            ..
+        } => format!(
+            "base {base}, thickness {thickness}, direction {}, join {}",
+            direction.as_str(),
+            join.as_str()
+        ),
         Operation::Pad { .. }
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }

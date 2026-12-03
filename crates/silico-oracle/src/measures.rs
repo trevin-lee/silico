@@ -598,7 +598,8 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Groove { .. }
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
-        | Operation::Mirror { .. } => {
+        | Operation::Mirror { .. }
+        | Operation::Shell { .. } => {
             let mut body = features::part_design_model(features, id)?;
             features::describe_model(&mut body, model)?;
             json!({"part_design": {"features": body}})

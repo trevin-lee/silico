@@ -324,7 +324,7 @@ fn drift_is_exit_1_naming_the_feature() {
 const FILLETED: &str = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 6,
+  "naming": 7,
   "features": [
     {"id": "aaaaaaaa", "type": "box", "v": 1, "name": "Block", "position": [-10, -10, 0], "length": 20, "width": 20, "height": 10},
     {"id": "ffffffff", "type": "fillet", "v": 1, "name": "Round", "base": "aaaaaaaa", "edges": ["aaaaaaaa.box.Edge7"], "radius": 2}

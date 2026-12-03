@@ -10,7 +10,7 @@ use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
     FeatureVersion, FormatVersion, ID_LENGTH, Name, NamingScheme, Operation, PadExtent,
-    PocketExtent, Position, SweepFeature, TurnExtent, Units,
+    PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
 };
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
@@ -360,12 +360,13 @@ fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
     ))
 }
 
-/// The schemes this Silico reads, as a message lists them: `5 and 6`.
+/// The schemes this Silico reads, as a message lists them: `5, 6, and 7`.
 fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
     match words.split_last() {
         Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        Some((last, [one])) => format!("{one} and {last}"),
+        Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
         None => String::new(),
     }
 }
@@ -674,6 +675,17 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             base: reference(fields, "base")?,
             copies: copies(fields)?,
             plane: origin_or_name(fields, "plane", origin_plane)?,
+        },
+        "shell" => Operation::Shell {
+            base: reference(fields, "base")?,
+            faces: element_names(fields, "faces")?,
+            thickness: length(fields, "thickness")?,
+            direction: word(
+                fields,
+                "direction",
+                &ShellDirection::ALL.map(|d| (d.as_str(), d)),
+            )?,
+            join: word(fields, "join", &ShellJoin::ALL.map(|j| (j.as_str(), j)))?,
         },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
