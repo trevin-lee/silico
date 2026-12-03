@@ -142,6 +142,8 @@ Each row is OCCT's answer: done or not, and its error status; then BRepCheck's v
 | cylinder r 5, its side removed, −1 | not done, `NotConnectedShell` | | Refuse, with the status |
 | 20 cube with its bottom edges filleted r 3, top removed, −2 | valid, 3,261.19, 19/40/24 | the fillets take (1 − π/4)r²L an edge less r³(5/3 − π/2) at each mitred corner: 540 − 126π outside (r 3), 172/3 − 14π from the 16 × 16 × 18 cavity (r 1): 2,909⅓ + 112π = 3,261.191711 | Build it |
 | the same, **−4** (past the fillets' radius) | not done, `UnknownError`, both joins | | Refuse, with the status. SolidWorks drops the fillets' faces ("Filleted faces are eliminated in the shell"); OCCT can't |
+| the same, **−3, intersection join** (exactly the fillets' radius) | **never returns**, nor does FreeCAD 1.1.3's | | No rule refuses it before OCCT (the maintainer, 2026-12-03): the request's time limit ends it (`worker_timeout`, the worker replaced), and the session keeps the hang, as a pattern's copies step keeps one, until `check` with `fresh`, suggesting the arc join or another thickness |
+| the same, −2, intersection join | not done, `UnknownError`; FreeCAD 1.1.3's "command not done" | | Refuse, with the status: the intersection join can't extend faces a fillet meets tangentially (M6.10's probe) |
 | sphere r 5, no face removed, −6 | not done, status `NoError` | | Refuse: not done, whatever the status |
 | §0's block, a blind hole's floor removed, −1.95, **intersection join** | valid, **63,108.628331**: the block unchanged, no face offset | 19,231.089856: the arc's 19,219.479597, but the kept hole's end sharp, π(r + t)²t, where the arc rounds it, 2π(r t²(1 − π/4) + t³/6) = 11.610259 more | Refuse: no face offset (§0) |
 | §0's block, the top alone removed, −1.95, each join | valid: arc 15,479.356648, intersection 15,502.577166 | as §0's arc row, and with both holes' ends sharp, 2 × 11.610259 more (13,811.772 + 538.2π) | Build it: the one probed inward case the join changes |
@@ -238,9 +240,9 @@ docs/ux/solidworks.md (§5, *Shell*) and docs/ux/fusion.md (*Shell*) have them, 
 
 The fake kernel gets a symbolic thick solid: bytes that say what made it, a history of faces (each kept face kept and generating one offset face, each removed face modified into one, every edge and vertex kept), its measures its input's, and its refusals before OCCT, so the core's tests of a shell's steps, keys, and refusals run without OCCT. The names of every element, the rim's inner edges and corners and the outward arc's tubes and balls included, are tested in M6.10 on the real kernel's histories recorded as fixtures (`crates/silico-core/tests/fixtures/histories/`, as the fillet's and the boolean's are), so they too are reached without OCCT.
 
-### The `shell` type (M6.10): **a draft, for the maintainer's approval**
+### The `shell` type (M6.10): **approved, and built**
 
-It changes the format (`document-schema.json`, a protected file), so it is the maintainer's to approve, as every type has been. Each choice below is a recommendation; the decisions after give the options.
+It changes the format (`document-schema.json`, a protected file), so it was the maintainer's to approve, as every type has been: he approved it on 2026-12-03, after Fable's review, with decisions 2 to 6 below taken as recommended, the hang at a fillet's radius left to the worker's time limit (*Open questions*), and naming scheme 7 (decision 6). M6.10 built it as written here.
 
 ```json
 {
@@ -280,26 +282,29 @@ It changes the format (`document-schema.json`, a protected file), so it is the m
 
 **The rebuild's refusals:**
 
-| Refusal | Code | Elements |
-|---|---|---|
-| A face not found in `base`'s solid | `reference_broken`, with candidates | the name |
-| Every face of the solid removed | `invalid_input` | none |
-| A base of more than one solid | `invalid_input` | none |
-| OCCT threw, or isn't done | `kernel_failed`, OCCT's words as the cause, or its status in the message | none (OCCT names none) |
-| No face offset | `kernel_failed` | none |
-| An offset off its face | `kernel_failed` | each face, by its name |
-| The result invalid, or inside out | `invalid_result` | none |
+| Refusal | Code | Parameter | Elements |
+|---|---|---|---|
+| A face not found in `base`'s solid | `reference_broken`, with candidates | `faces.N` | the name |
+| Every face of the solid removed | `invalid_input` | `faces` | none |
+| A base of more than one solid | `invalid_input` | `base` | none |
+| OCCT threw, or isn't done | `kernel_failed`, OCCT's words as the cause, or its status in the message | none | none (OCCT names none) |
+| No face offset | `kernel_failed` | none | none |
+| An offset off its face | `kernel_failed` | `thickness` | each face, by its name in the base's solid |
+| The result invalid, or inside out | `invalid_result` | none | none |
+| The thick solid hung (`worker_timeout`) | `worker_timeout`, kept for the session as a pattern's copies step's hang is (`Hang` in recompute.rs, one rule for both), never on disk, `check` with `fresh` asking again | none | none |
+
+The shell's step words the kernel's refusal (`shell::Shell::refused`), which carries it as data, naming each face at fault by its name in the base feature's element map, the map it found the removed faces in.
 
 ```json
 {"code": "reference_broken", "message": "faces.0, \"p0000001.pad.Face(G s0000001.sketch.Face\"…, names no element of p0000001's solid: it isn't one of the elements that solid is made from, or an edit before this feature removed or remade it", "feature": "h0000001", "elements": ["p0000001.pad.Face(G s0000001.sketch.Face1)"], "elements_total": 1, "parameter": "faces.0", "cause": null, "suggestion": "name the face as its feature now names it: the candidates are the likeliest, none taken for it", "candidates": ["p0000001.pad.Face(G s0000001.sketch.Edge.6t7v8w9x)"], "ranking": [{"shared": [], "unshared": ["s0000001.sketch.Face1"], "same_feature": true, "nearest": null}], "advice": null}
 ```
 
 ```json
-{"code": "kernel_failed", "message": "shell h0000001 can't make a wall 6 mm thick inside p0000002.pad.Face(G s0000002.sketch.Edge.c0000001): its offset lies 4 mm from it, so the thickness passes the face's curvature", "feature": "h0000001", "elements": ["p0000002.pad.Face(G s0000002.sketch.Edge.c0000001)"], "elements_total": 1, "parameter": "thickness", "cause": null, "suggestion": "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside", "candidates": [], "ranking": [], "advice": null}
+{"code": "kernel_failed", "message": "shell h0000001 can't make a wall 6 mm thick inside p0000002.pad.Face(G s0000002.sketch.Edge.c0000001) (its offset lies 4 mm from it): the thickness passes the face's curvature", "feature": "h0000001", "elements": ["p0000002.pad.Face(G s0000002.sketch.Edge.c0000001)"], "elements_total": 1, "parameter": "thickness", "cause": null, "suggestion": "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside", "candidates": [], "ranking": [], "advice": null}
 ```
 
 ```json
-{"code": "kernel_failed", "message": "the kernel couldn't shell p0000001's solid: OCCT's offset stopped (UnknownError)", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "try a thinner wall, or remove fewer faces: a wall thicker than a fillet's radius, or than a face is wide, can't be offset", "candidates": [], "ranking": [], "advice": null}
+{"code": "kernel_failed", "message": "the kernel couldn't shell p0000001's solid: OCCT's offset stopped (UnknownError)", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "try a thinner wall, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset", "candidates": [], "ranking": [], "advice": null}
 ```
 
 ```json
@@ -310,7 +315,11 @@ It changes the format (`document-schema.json`, a protected file), so it is the m
 {"code": "invalid_result", "message": "the kernel's shell of p0000001's solid isn't a valid solid", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": "BRepCheck_Analyzer: the result is invalid", "suggestion": "try another thickness or join: a wall as thick as half the solid's width, or thinner than the kernel's precision, isn't a solid", "candidates": [], "ranking": [], "advice": null}
 ```
 
-Each message is a draft of the words M6.10 writes; the parameters, codes, and elements are the design.
+```json
+{"code": "worker_timeout", "message": "the kernel worker timed out", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius", "candidates": [], "ranking": [], "advice": {"try_again": {"once_more": false, "why": "shelling this solid hung, which a busy machine can cause as well as the shapes; the session keeps that rather than wait on it at every rebuild"}}}
+```
+
+Each message is the words M6.10 writes (`silico-core`'s `shell.rs`, and its tests); the parameters, codes, and elements are the design.
 
 **Names:** §3. The step's key holds its base's naming key and each face as written, as a fillet's (`Step::Dress`).
 
@@ -326,11 +335,18 @@ Each message is a draft of the words M6.10 writes; the parameters, codes, and el
 ### Protected files the steps touch
 
 - **M6.8:** none, as neither fix moves a stress entry (§0); had one, `tests/determinism/stress-reference.json`, each entry listed, the maintainer's OK first.
-- **M6.10:** `document-schema.json` (the `shell` type); `naming-scheme-7.silico`, if decision 6 takes scheme 7; the oracle's new cases and `oracle-reference.json`, by addition; `tools.json`, as `add_feature`'s schema grows.
+- **M6.10** (the maintainer approved exactly these for its pull request, 2026-12-03):
+  - `crates/silico-core/tests/contract/document-schema.json`: the `shell` type, its enums `ShellDirection` and `ShellJoin`, and `NamingScheme`'s `[5, 6, 7]` and description;
+  - `commands/add_feature.json` and `commands/remove_feature.json`, which hold the document's types;
+  - `crates/silico-mcp/tests/contract/tools.json`, as `add_feature`'s and `remove_feature`'s schemas grow;
+  - a new `crates/silico-core/tests/contract/naming-scheme-7.silico` (a shell inward, one outward with the arc join, a fillet on an inside edge, and a mirror about the rim by the rim's name); `naming-scheme-5.silico` and `naming-scheme-6.silico` stay as they are;
+  - `commands/examples/version/result.json` and `commands/examples/replace_text/refused-no-naming.json`, their scheme 6 to 7;
+  - the six `tests/golden/*.silico` documents' `naming` line, 6 to 7, as #527 did 5 to 6;
+  - a new `tests/oracle/shells.silico` (TestThickness's case and the Part tests as sketched pads, and the cube's 3,392), and `tests/determinism/oracle-reference.json`'s entries for them, by addition.
 
 ## Decisions
 
-Each has a recommendation, for the maintainer, or for Fable under his standing brief.
+Each had a recommendation, for the maintainer, or for Fable under his standing brief. Decision 1 was taken for M6.8; the maintainer took decisions 2 to 6 as recommended on 2026-12-03, after Fable's review, and M6.10 built them.
 
 1. **Which fix for the blind hole's floor** (§0; open decision 8 is to fold the fix into 0001).
    - Options:
@@ -342,33 +358,33 @@ Each has a recommendation, for the maintainer, or for Fable under his standing b
      - (a) `direction`: `inside` or `outside`, Fusion's words, with room for `both` (recto-verso, FreeCAD main's `f4a9a68df2`) once it's built.
      - (b) `reversed`, as the plan wrote it, true for outward.
      - (c) `outward`, a boolean, SolidWorks' *Shell outward*.
-   - **Recommended: (a).** It reads the same in the file as in the dialog, and a third side is a new word, not a new field. (b)'s `reversed` means *inward* in FreeCAD (`Reversed`, "Apply the thickness towards the solids interior"), so the same word would mean the opposite in the two; and a pad's `reversed` flips a sweep, not a side.
+   - **Recommended: (a),** and **taken** (the maintainer, 2026-12-03): `direction`, `inside` or `outside`, its own `$defs` enum, `ShellDirection` (`Direction` is the tangent constraint's). It reads the same in the file as in the dialog, and a third side is a new word, not a new field. (b)'s `reversed` means *inward* in FreeCAD (`Reversed`, "Apply the thickness towards the solids interior"), so the same word would mean the opposite in the two; and a pad's `reversed` flips a sweep, not a side.
 3. **What of OCCT's and FreeCAD's options to carry.**
    - Options:
      - (a) `join` alone: Skin mode, `Intersection` false, one thickness.
      - (b) FreeCAD's set: `mode` (Skin, Pipe, RectoVerso) and `intersection` besides.
-   - **Recommended: (a).** Pipe takes a shell's faces, not a solid's (FreeCAD's main hides it, `903ab41a37`); RectoVerso isn't built by OCCT and is main's, not 1.1.3's; `Intersection` is off by default in FreeCAD and in neither SolidWorks nor Fusion. SolidWorks' multi-thickness is a later field, added without renaming anything.
+   - **Recommended: (a),** and **taken** (the maintainer, 2026-12-03): `join`, `arc` or `intersection`, the kernel request's own words (`ThickJoin::word`), its `$defs` enum `ShellJoin`; Skin mode, no `intersection`, one thickness. Pipe takes a shell's faces, not a solid's (FreeCAD's main hides it, `903ab41a37`); RectoVerso isn't built by OCCT and is main's, not 1.1.3's; `Intersection` is off by default in FreeCAD and in neither SolidWorks nor Fusion. SolidWorks' multi-thickness is a later field, added without renaming anything.
 4. **No face removed.**
    - Options:
      - (a) Refuse it: a shell removes at least one face.
      - (b) FreeCAD's: no face is a copy of the base.
      - (c) SolidWorks' and Fusion's closed hollow, built otherwise than `MakeThickSolid` (which gives the solid offset inward, §2): the offset solid cut from the base.
-   - **Recommended: (a) now,** (c) later as its own step with its own oracle. (b) makes a feature that does nothing, which every other Silico feature refuses (S7, #386). A hollow solid with no opening is rare in printed parts (its powder or support can't escape), and it needs a cavity's naming of its own.
+   - **Recommended: (a) now,** and **taken** (the maintainer, 2026-12-03): `faces` names at least one face, each by its stable name as a fillet's edges are (M2.8), and none is refused at the gate. (c) later as its own step with its own oracle. (b) makes a feature that does nothing, which every other Silico feature refuses (S7, #386). A hollow solid with no opening is rare in printed parts (its powder or support can't escape), and it needs a cavity's naming of its own.
 5. **Where an offset that passes a face's curvature is caught.**
    - Options:
      - (a) The kernel checks each offset face's distance from its face after OCCT builds it (§7).
      - (b) The core estimates each face's least radius of curvature before sending.
      - (c) Neither: build what OCCT builds, as FreeCAD does.
-   - **Recommended: (a).** It is exact about what OCCT built, needs no estimate of curvature for B-splines, and names the face. (c) passes the cylinder at −6, a valid solid of the wrong shape.
+   - **Recommended: (a),** and **taken** (the maintainer, 2026-12-03): the kernel's offset check stays, the B-spline question closed by a real case first (*Open questions*). It is exact about what OCCT built, needs no estimate of curvature for B-splines, and names the face. (c) passes the cylinder at −6, a valid solid of the wrong shape.
 6. **The naming scheme.** `shell` is a new type word, which a scheme-6 reader refuses.
    - Options:
      - (a) Scheme 7, a superset of 6 as 6 is of 5, adding the word; 5 and 6 read as they are.
      - (b) Scheme 6 takes the word, since no document of 6 has left Silico's hands.
-   - **Recommended: (a),** as N10 added its three words with 6: a scheme names the words it reads, and a scheme-6 Silico given a shell's name refuses it by number, not as a name it can't read.
+   - **Recommended: (a),** and **taken** (the maintainer, 2026-12-03): scheme 7, a strict superset of 6, which reads 5, 6, and 7, every save writing 7 (docs/design/m2.7-naming.md, N11). The hole feature takes 8 after it. As N10 added its three words with 6: a scheme names the words it reads, and a scheme-6 Silico given a shell's name refuses it by number, not as a name it can't read.
 
-## Open questions, after M6.9
+## Open questions, after M6.9, closed by M6.10
 
-M6.9 settled the two it was left: every offset face is now checked along its edges as well as at its middle (the frustum past its apex showed the middle alone misses a face offset through its centre of curvature only near one end), and at OCCT's tolerance, 1e-7, not 1e-6 (a cylinder shelled 4e-7 past its axis was built with a pinhole under 1e-6). Left:
+M6.9 settled the two it was left: every offset face is now checked along its edges as well as at its middle (the frustum past its apex showed the middle alone misses a face offset through its centre of curvature only near one end), and at OCCT's tolerance, 1e-7, not 1e-6 (a cylinder shelled 4e-7 past its axis was built with a pinhole under 1e-6). M6.10 closed the last two:
 
-- **A B-spline face** (none of Silico's sketches makes one; a fillet between curved faces can): the offset's points are projected onto its surface as built, which ends at its own domain, so an offset the intersection join extends past it could be measured as off. M6.10 takes such a case before the shell reaches it.
-- **The intersection join at exactly a fillet's radius** (a 20 cube, its bottom edges filleted r 3, its top removed, 3 inward) never returns in OCCT, nor in FreeCAD 1.1.3: the request's time limit ends it (`WorkerTimeout`, the worker replaced). Whether to refuse it before OCCT is the maintainer's.
+- **A B-spline face** (none of Silico's sketches makes one; a fillet between curved faces can): the offset's points are projected onto its surface as built, which ends at its own domain, so an offset the intersection join extends past it could have been measured as off. **Closed: the check refuses no valid shell.** The real case, on the real kernel through the document (silico-kernel's `shell_documents.rs`): a cylinder r 10, 20 tall, a hole r 4 through its side, the hole's rim (a convex edge between two cylinders) rounded r 1 (a B-spline surface), its top removed, shelled with the intersection join inward and outward, 0.5 and 1 thick: every one built, its volume FreeCAD 1.1.3's (`Part.makeThickness`, join 2, tolerance 1e-7, each valid) to 1e-5, as the fillet's own volume is (872.590470, 1,701.508775, 919.388971, 1,888.735487; the fillet's 5,779.476436). Where the intersection join meets a fillet tangent to its neighbours (a boss's rounded root, a B-spline; or the filleted cube's r 3), OCCT's offset stops (`UnknownError`), and FreeCAD's `makeThickness` of the same says "BRep_API: command not done": OCCT's limit, refused as data, before the check is reached. The probe found one refusal FreeCAD doesn't make, with the arc join: the boss's concave r 1 fillet shelled outward exactly 1, its radius, where the fillet's offset degenerates to its spine; OCCT builds a sliver face 0.999999 from the fillet (FreeCAD's result valid, 1,829.163875), and Silico refuses it as off its face, naming the fillet's faces, with the advice to make the wall thinner than its radius. That is the degenerate case at exactly a fillet's radius, as the hang below is, recorded here for the maintainer; 0.5 outward, or a fillet of r 2 at 1, is built.
+- **The intersection join at exactly a fillet's radius** (a 20 cube, its bottom edges filleted r 3, its top removed, 3 inward) never returns in OCCT, nor in FreeCAD 1.1.3: the request's time limit ends it (`WorkerTimeout`, the worker replaced). **Settled (the maintainer, 2026-12-03): no refusal rule before OCCT; the time limit ends it,** and the shell's step keeps the hang for the session as a pattern's copies step keeps one (one rule for both, `Hang` in recompute.rs), off disk, `check` with `fresh` asking again, its suggestion what to try: "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius". Nothing is drafted for OCCT.
