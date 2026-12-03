@@ -131,9 +131,9 @@ mod ffi {
         tolerance: f64,
     }
 
-    /// An offset face of a thick solid, and how far its middle lies from the surface of the
-    /// face it was offset from (`face`, numbered from 1 in the input), NaN where OCCT's
-    /// projection found no point.
+    /// An offset face of a thick solid, and, of its points sampled, the distance to the
+    /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
+    /// from the thickness, NaN where OCCT's projection found no point.
     struct FaceDistance {
         face: u32,
         distance: f64,

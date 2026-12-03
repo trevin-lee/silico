@@ -810,7 +810,10 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             cause: Some("Standard_OutOfMemory".to_owned()),
         }),
         // A thick solid's refusals, each status kind among them.
-        Err(Failure::new(Refusal::NotOneSolid { solids: 0 })),
+        Err(Failure::new(Refusal::NotOneSolid {
+            solids: 0,
+            loose_faces: u32::MAX,
+        })),
         Err(Failure::new(Refusal::EveryFaceRemoved { faces: u32::MAX })),
         Err(Failure::new(Refusal::OffsetNotDone {
             status: OffsetStatus::NoError,

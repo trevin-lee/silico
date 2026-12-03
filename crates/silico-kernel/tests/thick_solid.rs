@@ -449,7 +449,9 @@ fn what_occt_builds_wrongly_or_not_at_all_is_refused_as_data() {
             status: OffsetStatus::NotConnectedShell
         }
     );
-    // Silico's resolution, 1 nm, inward: a wall OCCT can't make valid; outward, it throws.
+    // Silico's resolution, 1 nm, inward: a wall OCCT can't make valid; outward, OCCT isn't
+    // done (given the cube itself it throws instead, "gce_MakePln::Value() - no result": the
+    // kernel gives it a copy of the topology, docs/ports/shell.md §2).
     assert_eq!(
         refusal(&c, &[TOP], -1e-6, ThickJoin::Arc),
         Refusal::ResultInvalid {
@@ -457,10 +459,12 @@ fn what_occt_builds_wrongly_or_not_at_all_is_refused_as_data() {
             edges: Vec::new()
         }
     );
-    match refusal(&c, &[TOP], 1e-6, ThickJoin::Arc) {
-        Refusal::Occt { operation, .. } => assert_eq!(operation, Operation::ThickSolid),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        refusal(&c, &[TOP], 1e-6, ThickJoin::Arc),
+        Refusal::OffsetNotDone {
+            status: OffsetStatus::UnknownError
+        }
+    );
 }
 
 #[test]
@@ -502,7 +506,10 @@ fn values_and_faces_a_thick_solid_cant_take_are_refused_before_occt() {
     let two = silico_kernel::boolean(BooleanOp::Fuse, &c, &apart.shape).unwrap();
     assert_eq!(
         refusal(&two.shape, &[TOP], -2.0, ThickJoin::Arc),
-        Refusal::NotOneSolid { solids: 2 }
+        Refusal::NotOneSolid {
+            solids: 2,
+            loose_faces: 0
+        }
     );
 }
 

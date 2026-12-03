@@ -1703,36 +1703,45 @@ fn dressed(shape: &ShapeData, edges: &[u32], size: f64, chamfer: bool) -> Result
 /// `thickness` (docs/ports/shell.md, §7): each removed face modified into the rim the
 /// result numbers as it, each other face kept and generating its offset, numbered after
 /// the input's faces in the order of the faces offset; every edge and vertex kept, and an
-/// offset face has none of its own. Its measures are its input's. Values the protocol's
-/// rules refuse, a shape that isn't one solid, a face it hasn't, and every face of it are
-/// refused, as the kernel refuses them.
+/// offset face has none of its own. Its measures are its input's. The faces are a set, as
+/// the kernel takes them: written in increasing order. What the kernel refuses before OCCT
+/// (the values, a shape that isn't one solid and nothing else, a face it hasn't, every face)
+/// is refused with the kernel's refusal, worded as the core words a worker's.
 fn thick(
     shape: &ShapeData,
     faces: &[u32],
     thickness: f64,
     join: ThickJoin,
 ) -> Result<Reply, Error> {
+    let refused = |refusal: silico_protocol::Refusal| {
+        crate::worker::failure_error("ThickSolid", silico_protocol::Failure::new(refusal))
+    };
     if let Err(invalid) = silico_protocol::check_thick_solid(faces, thickness) {
-        return Err(Error::new(ErrorCode::InvalidInput, invalid.message)
-            .with_parameter(invalid.parameter)
-            .with_suggestion("change the value the message names"));
+        return Err(refused(silico_protocol::Refusal::InvalidParameter {
+            parameter: invalid.name(None),
+            message: invalid.message,
+        }));
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    if let Some(problem) = thick_problem(counts, faces) {
-        return Err(Error::new(ErrorCode::InvalidInput, problem).with_parameter("faces"));
+    let in_solids: BTreeSet<u32> = made.topology().solid_faces.into_iter().flatten().collect();
+    let loose_faces = counts.faces.saturating_sub(in_solids.len() as u32);
+    if let Some(refusal) = thick_refusal(counts, loose_faces, faces) {
+        return Err(refused(refusal));
     }
+    let mut faces = faces.to_vec();
+    faces.sort_unstable();
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
     steps.push(Step::Thick {
         input,
-        faces: faces.to_vec(),
+        faces: faces.clone(),
         thickness,
         join,
     });
     let made = Symbolic(steps);
     let history = History {
-        inputs: vec![thickened(counts, faces)],
+        inputs: vec![thickened(counts, &faces)],
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
@@ -1743,25 +1752,31 @@ fn thick(
     }))
 }
 
-/// Why the fake can't make a thick solid of a shape of `counts` removing `faces` (the
-/// protocol's values already checked), if it can't: as the kernel, one solid, and some but
-/// not all of its faces, each its own.
-fn thick_problem(counts: ElementCounts, faces: &[u32]) -> Option<String> {
-    if counts.solids != 1 {
-        Some(format!(
-            "a thick solid is made of one solid, and the shape has {}",
-            counts.solids
-        ))
-    } else if let Some(face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
-        Some(format!(
-            "face {face} doesn't exist: the shape has faces 1 to {}",
-            counts.faces
-        ))
+/// The kernel's refusal of a thick solid of a shape of `counts`, `loose_faces` of its faces
+/// in no solid, removing `faces` (the protocol's values already checked), if it refuses it:
+/// one solid and nothing else, then each face its own, then not every face, in the kernel's
+/// order (`silico_kernel::thick_solid`).
+fn thick_refusal(
+    counts: ElementCounts,
+    loose_faces: u32,
+    faces: &[u32],
+) -> Option<silico_protocol::Refusal> {
+    use silico_protocol::Refusal;
+    if counts.solids != 1 || loose_faces > 0 {
+        Some(Refusal::NotOneSolid {
+            solids: counts.solids,
+            loose_faces,
+        })
+    } else if let Some(&face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
+        Some(Refusal::ElementMissing {
+            parameter: "faces".to_owned(),
+            element: ElementRef::face(face),
+            count: counts.faces,
+        })
     } else if faces.len() >= counts.faces as usize {
-        Some(format!(
-            "the thick solid removes every face of the solid ({})",
-            counts.faces
-        ))
+        Some(Refusal::EveryFaceRemoved {
+            faces: counts.faces,
+        })
     } else {
         None
     }
@@ -2292,6 +2307,8 @@ impl Symbolic {
             }
             // A thick solid only as a request could have asked, of a shape the fake would
             // make one of.
+            // A fake shape of one solid has every face in it (a boolean's, a sweep's), so a
+            // step on one counts no loose face; the faces as the fake writes them, in order.
             if let Step::Thick {
                 input,
                 faces,
@@ -2299,7 +2316,8 @@ impl Symbolic {
                 ..
             } = step
                 && (silico_protocol::check_thick_solid(faces, *thickness).is_err()
-                    || thick_problem(of(*input), faces).is_some())
+                    || !faces.windows(2).all(|w| w[0] < w[1])
+                    || thick_refusal(of(*input), 0, faces).is_some())
             {
                 return Err(refused());
             }

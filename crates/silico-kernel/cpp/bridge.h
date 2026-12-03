@@ -405,9 +405,11 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 // self-intersection, and internal edges kept: FreeCAD 1.1.3's PartDesign Thickness. Appends
 // the history of `shape` as input 0. When OCCT isn't done, returns null and writes its
 // BRepOffset_MakeOffset::Error() to `status`. For each face of `shape` and each offset face
-// it generated in the result, appends the face's number and the distance from the offset
-// face's middle (the middle of its UV bounds) to the face's surface, NaN where OCCT's
-// projection finds no point. Throws if a face number isn't the shape's.
+// it generated in the result, appends the face's number and, of the offset face's points
+// sampled (its surface at the middle of its UV bounds, and at each edge's ends and middle
+// on it), the distance to the face's surface furthest from the thickness, NaN where OCCT's
+// projection finds no point. OCCT is given a copy of `shape`, which it would otherwise change. Throws if a face
+// number isn't the shape's.
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
                                    rust::Vec<FaceDistance> &offsets, uint32_t &status);

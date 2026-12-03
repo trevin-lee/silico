@@ -6,6 +6,9 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <algorithm>
 #include <limits>
+#include <Geom_Curve.hxx>
+#include <Geom2d_Curve.hxx>
+#include <gp_Pnt2d.hxx>
 #include <Geom_Surface.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -1891,12 +1894,62 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
   return std::make_unique<Shape>(Shape{result});
 }
 
+namespace {
+// How far `point` lies from `surface`, NaN where OCCT's projection finds no point.
+double distance_to(const gp_Pnt &point, const Handle(Geom_Surface) &surface) {
+  GeomAPI_ProjectPointOnSurf onto(point, surface);
+  return onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
+}
+
+// Of the points of `offset` sampled, the distance to `surface` furthest from `thickness`, or
+// NaN if any has none. The points are the offset face's own surface at the middle of its UV
+// bounds and at the ends and middle of each edge's curve on it: on its surface exactly, as a
+// vertex's or an edge's 3D point, within their tolerances, needn't be. Every point of a true
+// offset lies `thickness` from its face's surface; a face offset through its centre of
+// curvature doesn't, in part or whole (a frustum's past its apex only near the end it closes
+// at, which its edges reach).
+double worst_distance(const TopoDS_Face &offset, const Handle(Geom_Surface) &surface,
+                      double thickness) {
+  double worst = thickness;
+  const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
+  auto take = [&](double u, double v) {
+    const double d = distance_to(own->Value(u, v), surface);
+    if (std::isnan(d) || std::isnan(worst)) {
+      worst = std::numeric_limits<double>::quiet_NaN();
+    } else if (std::fabs(d - thickness) > std::fabs(worst - thickness)) {
+      worst = d;
+    }
+  };
+  double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
+  BRepTools::UVBounds(offset, u_min, u_max, v_min, v_max);
+  take((u_min + u_max) / 2, (v_min + v_max) / 2);
+  for (TopExp_Explorer edges(offset, TopAbs_EDGE); edges.More(); edges.Next()) {
+    double first = 0, last = 0;
+    const Handle(Geom2d_Curve) on_face =
+        BRep_Tool::CurveOnSurface(TopoDS::Edge(edges.Current()), offset, first, last);
+    if (on_face.IsNull()) {
+      continue;
+    }
+    for (double t : {first, (first + last) / 2, last}) {
+      const gp_Pnt2d uv = on_face->Value(t);
+      take(uv.X(), uv.Y());
+    }
+  }
+  return worst;
+}
+} // namespace
+
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
                                    rust::Vec<FaceDistance> &offsets, uint32_t &status) {
+  // OCCT's offset changes the topology it's given (its edges' curves on faces, and
+  // tolerances), so it's given a copy of the topology, numbered as the shape, sharing its
+  // geometry: the shape is left as it came.
+  const TopoDS_Shape input =
+      BRepBuilderAPI_Copy(shape.shape, Standard_False, Standard_False).Shape();
   // A compound of one solid gives OCCT's offset a shell, not a solid (FreeCAD's c3a8348861):
   // the solid itself is offset. Its faces are the compound's, in the same order.
-  TopoDS_Shape solid = shape.shape;
+  TopoDS_Shape solid = input;
   if (solid.ShapeType() == TopAbs_COMPOUND) {
     TopExp_Explorer inside(solid, TopAbs_SOLID);
     if (inside.More()) {
@@ -1904,7 +1957,7 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
     }
   }
   ShapeMap all;
-  TopExp::MapShapes(shape.shape, TopAbs_FACE, all);
+  TopExp::MapShapes(input, TopAbs_FACE, all);
   NCollection_List<TopoDS_Shape> removed;
   for (uint32_t face : faces) {
     if (face == 0 || face > static_cast<uint32_t>(all.Extent())) {
@@ -1922,8 +1975,9 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   }
   const TopoDS_Shape result = maker.Shape();
   const ResultMaps maps(result);
-  capture_history(maker, 0, shape.shape, maps, history);
+  capture_history(maker, 0, input, maps, history);
   const ShapeMap &result_faces = maps.kinds[static_cast<uint8_t>(Kind::Face)];
+  const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
     // Generated's list is the maker's own, rewritten by its next call: copied first.
@@ -1932,14 +1986,7 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
       if (made.ShapeType() != TopAbs_FACE || !result_faces.Contains(made)) {
         continue;
       }
-      const TopoDS_Face offset = TopoDS::Face(made);
-      double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
-      BRepTools::UVBounds(offset, u_min, u_max, v_min, v_max);
-      const gp_Pnt middle =
-          BRep_Tool::Surface(offset)->Value((u_min + u_max) / 2, (v_min + v_max) / 2);
-      GeomAPI_ProjectPointOnSurf onto(middle, surface);
-      const double distance = onto.NbPoints() > 0 ? onto.LowerDistance()
-                                                  : std::numeric_limits<double>::quiet_NaN();
+      const double distance = worst_distance(TopoDS::Face(made), surface, thickness);
       offsets.push_back(FaceDistance{static_cast<uint32_t>(i), distance});
     }
   }

@@ -177,9 +177,11 @@ pub enum Refusal {
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
     ReplyTooLarge { bytes: u64, limit: u64 },
-    /// A thick solid's shape that isn't one solid: it has `solids` (docs/ports/shell.md, §7;
-    /// FreeCAD's Part Thickness takes exactly one, `a1bf6277f1`).
-    NotOneSolid { solids: u32 },
+    /// A thick solid's shape that isn't one solid and nothing else: it has `solids`, and
+    /// `loose_faces` faces in no solid (docs/ports/shell.md, §7; FreeCAD's Part Thickness
+    /// takes exactly one solid, `a1bf6277f1`). OCCT would offset the solid alone, dropping
+    /// the rest, and a loose face removed would leave the solid closed.
+    NotOneSolid { solids: u32, loose_faces: u32 },
     /// A thick solid that removes every one of the solid's `faces`: none is left to offset,
     /// and OCCT gives the solid back unchanged.
     EveryFaceRemoved { faces: u32 },
@@ -780,9 +782,18 @@ impl Refusal {
                 ),
                 Some("export with a coarser tolerance, which makes fewer".to_owned()),
             ),
-            Refusal::NotOneSolid { solids } => (
-                format!("a thick solid is made of one solid, and the shape has {solids}"),
-                Some("hollow each solid on its own".to_owned()),
+            Refusal::NotOneSolid {
+                solids,
+                loose_faces,
+            } => (
+                match loose_faces {
+                    0 => format!("a thick solid is made of one solid, and the shape has {solids}"),
+                    loose => format!(
+                        "a thick solid is made of one solid and nothing else, and the shape has {solids} and {loose} {} in no solid",
+                        if *loose == 1 { "face" } else { "faces" }
+                    ),
+                },
+                Some("hollow each solid on its own, with no loose face beside it".to_owned()),
             ),
             Refusal::EveryFaceRemoved { faces } => (
                 format!(

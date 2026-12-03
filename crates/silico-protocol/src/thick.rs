@@ -14,12 +14,12 @@ use crate::primitive::{InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, format_nu
 /// `PartDesign::Thickness` passes OCCT).
 pub const THICK_SOLID_TOLERANCE: f64 = 1e-7;
 
-/// How far an offset face may lie from the thickness away from its face, in mm, before it's
-/// refused as off its face ([`crate::Refusal::OffsetsOff`]): far above the round-off of an
-/// analytic offset (the probes' every offset face lay at the thickness to the micrometre's
-/// millionth), far below a face offset through its centre of curvature, which lands twice the
-/// overshoot away from where it should (docs/ports/shell.md, §2).
-pub const OFFSET_DISTANCE_TOLERANCE: f64 = 1e-6;
+/// How far an offset face's sampled points may lie from the thickness away from its face, in
+/// mm, before it's refused as off its face ([`crate::Refusal::OffsetsOff`]): OCCT's own
+/// tolerance. The probes' every true offset lay at the thickness to round-off, and a face
+/// offset through its centre of curvature lands twice the overshoot away from where it
+/// should (docs/ports/shell.md, §2), so one passed by more than half of this is caught.
+pub const OFFSET_DISTANCE_TOLERANCE: f64 = LENGTH_TOLERANCE;
 
 /// How the offset faces are joined where they part (outside at a convex edge, inside at a
 /// concave one): FreeCAD's two. OCCT's third, tangent, returns the solid unchanged, and

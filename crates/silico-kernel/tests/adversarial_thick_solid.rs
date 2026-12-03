@@ -144,7 +144,7 @@ fn the_plane(shape: &Shape) -> u32 {
 // top's offset at z = 8, so the top's offset isn't in it at all. The frustum is
 // 10π (25 + 5 + 1) / 3, so the shell 264.285985.
 //
-// BREAKS: OCCT offsets the side through its apex and on up the cone's other nappe to the
+// Broke, as break-it found it (fixed since): OCCT offsets the side through its apex and on up the cone's other nappe to the
 // top's offset at z = 8, a second cavity π 0.354² 0.885 / 3 = 0.1162 mm³, and calls the
 // solid valid: 264.169781 either join, as FreeCAD 1.1.3's makeThickness gives it. The
 // middle of the side's offset lies 2 from the side, so the check passes it.
@@ -228,7 +228,7 @@ fn a_pointed_cone_thickened_outward_is_right_or_refused() {
 // hand every point of the cylinder is within the thickness of its side, so nothing is
 // hollowed: as the cube past its middle, it must be refused, never built with a pinhole.
 //
-// BREAKS: at 4e-7 past the axis OCCT builds it, valid, 5 faces, 250π to 1e-12 (FreeCAD
+// Broke, as break-it found it (fixed since): at 4e-7 past the axis OCCT builds it, valid, 5 faces, 250π to 1e-12 (FreeCAD
 // 1.1.3's makeThickness too, at 4e-7 and 9e-7): a pinhole r 4e-7 turned through the axis,
 // 8e-7 short of the thickness, under the check's 1e-6. At 1e-7 it's refused (invalid, or
 // nothing offset), and at 9e-7 the check catches it.
@@ -512,7 +512,7 @@ fn box_and_loose_face() -> Shape {
 // of the solid's, and OCCT's thick solid of no face is the cube offset, not hollowed
 // (4,096, docs/ports/shell.md, §2), which Silico refuses when it's asked for.
 //
-// BREAKS: built, valid, 12 faces, volume 3,904 (8,000 − 16³), either join: the cube made a
+// Broke, as break-it found it (fixed since): built, valid, 12 faces, volume 3,904 (8,000 − 16³), either join: the cube made a
 // closed hollow, SolidWorks' shell of no face, which decision 4 refuses ("a shell removes
 // at least one face"); and the loose face is dropped from the result.
 #[test]
@@ -539,23 +539,25 @@ fn a_loose_face_beside_the_solid_removed_is_refused() {
     );
 }
 
-// Every face of the cube (six of seven, so not "every face" by count): nothing of the solid
-// is left to offset. And five of the cube's with the loose face: one of the cube's left.
+// A shape with a face in no solid isn't one solid and nothing else, whatever faces are
+// removed: every face of the cube (six of seven), or five of the cube's and the loose face,
+// is refused as such, never offset with the loose face dropped (the kernel's rule since
+// break-it found a loose face removed made the cube a closed hollow).
 #[test]
-fn a_loose_face_doesnt_count_toward_every_face() {
+fn a_loose_face_beside_the_solid_is_refused_whatever_is_removed() {
     let shape = box_and_loose_face();
-    let mut problems = vec![not_refused(
-        "every face of the cube",
-        thick_solid(&shape, &[1, 2, 3, 4, 5, 6], -2.0, ThickJoin::Arc),
-    )];
-    // Five of the cube's and the loose face, the bottom (Face5) kept: a slab 2 thick by
-    // hand, 20 × 20 × 2.
-    problems.push(wrong(
-        "five of the cube's and the loose face",
-        thick_solid(&shape, &[1, 2, 3, 4, 6, 7], -2.0, ThickJoin::Arc),
-        800.0,
-    ));
-    assert_none(problems);
+    for faces in [vec![1, 2, 3, 4, 5, 6], vec![1, 2, 3, 4, 6, 7], vec![6]] {
+        assert_eq!(
+            thick_solid(&shape, &faces, -2.0, ThickJoin::Arc)
+                .err()
+                .map(|e| e.refusal().clone()),
+            Some(Refusal::NotOneSolid {
+                solids: 1,
+                loose_faces: 1
+            }),
+            "{faces:?}"
+        );
+    }
 }
 
 // ---- Thicknesses at the check's edges ----
@@ -619,7 +621,7 @@ fn a_kilometre_wall_is_right_or_refused() {
 // input's bytes must be the same after, and the same request on the same shape in one
 // process the same bytes, an arc join's tubes and balls included.
 //
-// BREAKS: the input's bytes change (OCCT's offset adds to the input's shared topology), on
+// Broke, as break-it found it (fixed since): the input's bytes change (OCCT's offset adds to the input's shared topology), on
 // each of the three.
 #[test]
 fn the_input_is_untouched_and_a_second_build_is_the_same_bytes() {
@@ -710,7 +712,7 @@ fn refusal_of<K: Kernel>(kernel: &K, shape: &ShapeData, faces: &[u32]) -> Error 
 // refuses them": the same error, field for field, for a face the shape hasn't, face 0,
 // every face, a shape of two solids, and one of none.
 //
-// BREAKS: the fake words each refusal itself ("face 7 doesn't exist: the shape has faces 1
+// Broke, as break-it found it (fixed since): the fake words each refusal itself ("face 7 doesn't exist: the shape has faces 1
 // to 6" against "faces, face 7, doesn't exist: its shape has faces 1 to 6"), gives none a
 // suggestion, and names `faces` for a shape of two solids or none, where the kernel names
 // `shape`.
@@ -768,7 +770,7 @@ fn the_fake_refuses_a_thick_solid_as_the_real_kernel_does() {
 // faces_are_a_set); the fake must too, or a core test on it sees two shapes where the
 // kernel has one.
 //
-// BREAKS: the fake writes the faces as given ("thick 0 -2 arc 5,6" and "... 6,5").
+// Broke, as break-it found it (fixed since): the fake writes the faces as given ("thick 0 -2 arc 5,6" and "... 6,5").
 #[test]
 fn the_fake_takes_the_faces_as_a_set_as_the_real_kernel_does() {
     let mut real = kernel();
