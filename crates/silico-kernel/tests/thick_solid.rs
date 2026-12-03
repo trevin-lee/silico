@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::close::assert_close;
 use super::cube_elements::cube;
+use super::face_where::face_where;
 use super::kernel::kernel;
 use silico_core::ErrorCode;
 use silico_core::kernel::{
@@ -19,8 +20,8 @@ use silico_core::kernel::{
 use silico_core::pool::{KernelPool, Outcome};
 use silico_kernel::{Built, KernelErrorKind, Shape, describe_whole, make, summarize, thick_solid};
 use silico_protocol::{
-    BooleanOp, Description, EdgeCurve, ElementKind, ElementRef, FaceOffset, OffsetStatus,
-    Operation, Refusal,
+    BooleanOp, Description, EdgeCurve, ElementCounts, ElementKind, ElementRef, FaceOffset,
+    OffsetStatus, Operation, Refusal,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
@@ -191,6 +192,20 @@ fn freecads_thickness_tests_are_by_hand() {
     );
     let area = summarize(&open.shape).unwrap().area;
     assert!((area - 9.4911509).abs() <= 1e-6, "FreeCAD's value: {area}");
+
+    // Part's TopoShapeTest.testTopoShapeMakeThickness: Box1, 1 × 2 × 2, its x = 0 and x = 1
+    // faces removed, 0.1 outward with the arc (FreeCAD pins 74 names: 14 + 36 + 24). By
+    // hand: the four faces inside (8) and their offsets (8), four quarter tubes r 0.1, 1
+    // long (0.2π), and two caps, a 2.2 square with corners rounded r 0.1 less the 2 square
+    // (0.8 + 0.01π each): 17.6 + 0.22π; its volume the caps' section times 1.
+    let box1 = shelled(&block(1.0, 2.0, 2.0), &[1, 2], 0.1, ThickJoin::Arc);
+    assert_shell(
+        "TopoShapeTest",
+        &box1,
+        0.8 + 0.01 * PI,
+        17.6 + 0.22 * PI,
+        [14, 36, 24],
+    );
 }
 
 #[test]
@@ -384,15 +399,127 @@ fn the_cubes_history_outward_is_every_entry_by_hand() {
 
 #[test]
 fn faces_are_a_set() {
-    // The tube's two faces in either order: the same bytes and history.
+    // In either order, the same bytes and history: the top and bottom (where OCCT's result
+    // happens not to follow the order) and the x = 0 face and the top (where, given them as
+    // they come, it does: the review's probe).
     let input = cube(20.0);
-    let one = shelled(&input, &[5, TOP], -2.0, ThickJoin::Arc);
-    let other = shelled(&input, &[TOP, 5], -2.0, ThickJoin::Arc);
-    assert_eq!(
-        silico_kernel::to_brep(&one.shape).unwrap(),
-        silico_kernel::to_brep(&other.shape).unwrap()
+    for (faces, thickness) in [([5, TOP], -2.0), ([1, TOP], -1.0), ([1, TOP], 1.0)] {
+        for join in [ThickJoin::Arc, ThickJoin::Intersection] {
+            let one = shelled(&input, &faces, thickness, join);
+            let other = shelled(&input, &[faces[1], faces[0]], thickness, join);
+            let what = format!("{faces:?} at {thickness}, {join:?}");
+            assert_eq!(
+                silico_kernel::to_brep(&one.shape).unwrap(),
+                silico_kernel::to_brep(&other.shape).unwrap(),
+                "{what}"
+            );
+            assert_eq!(one.history, other.history, "{what}");
+        }
+    }
+}
+
+/// The drilled block of docs/ports/shell.md §0: 57.5 × 40 × 27.5, two blind holes r 0.75, 40
+/// deep along x, their floors at x = 11.25 (their axes at (y, z) = (5, 16.25), (10, 21.25)).
+fn drilled_block() -> Shape {
+    let mut block = silico_kernel::translate(&block(57.5, 40.0, 27.5), [-28.75, -20.0, 0.0])
+        .unwrap()
+        .shape;
+    for [y, z] in [[5.0, 16.25], [10.0, 21.25]] {
+        let hole = make(&Primitive::Cylinder {
+            radius: 0.75,
+            height: 40.0,
+        })
+        .unwrap();
+        // The cylinder stands up z from the origin: turned to run along x, then placed.
+        let placed = silico_kernel::copies(
+            silico_protocol::CopiesOp::Cut,
+            &block,
+            &hole,
+            &[silico_protocol::Placement::TurnedAndMoved {
+                axis: silico_protocol::Axis {
+                    origin: [0.0; 3],
+                    direction: [0.0, 1.0, 0.0],
+                },
+                angle: std::f64::consts::FRAC_PI_2,
+                offset: [-28.75, y, z],
+            }],
+        )
+        .unwrap();
+        block = placed.shape;
+    }
+    block
+}
+
+#[test]
+fn a_solid_inside_out_is_never_built() {
+    // Both floors and the top removed, 1.95 inward: with patch 0001's order alone OCCT gives
+    // a valid solid of volume −15,413.26, which is refused as invalid; with patch 0006 it's
+    // right, 63,250 − 53.6 · 36.1 · 25.55 + 2π (2.7² − 0.75²) 38.05 − 2π 0.5625 · 1.95 by
+    // hand. Never a solid inside out.
+    let block = drilled_block();
+    let s = summarize(&block).unwrap();
+    assert_close(
+        "the block",
+        s.volume,
+        63_250.0 - 2.0 * PI * 0.5625 * 40.0,
+        PRECISE,
     );
-    assert_eq!(one.history, other.history);
+    let floor = |[y, z]: [f64; 2]| {
+        face_where(&block, |p| {
+            (p[0] - 11.25).abs() <= 1e-9
+                && ((p[1] - y) * (p[1] - y) + (p[2] - z) * (p[2] - z)).sqrt() <= 0.75 + 1e-9
+        })
+    };
+    let top = face_where(&block, |p| (p[2] - 27.5).abs() <= 1e-9);
+    let faces = [floor([5.0, 16.25]), floor([10.0, 21.25]), top];
+    match thick_solid(&block, &faces, -1.95, ThickJoin::Arc) {
+        Ok(built) => {
+            let s = summarize(&built.shape).unwrap();
+            assert!(s.valid);
+            let by_hand = 63_250.0 - 53.6 * 36.1 * 25.55
+                + 2.0 * PI * (2.7 * 2.7 - 0.75 * 0.75) * 38.05
+                - 2.0 * PI * 0.5625 * 1.95;
+            assert_close("the shell", s.volume, by_hand, PRECISE);
+        }
+        Err(e) => assert_eq!(
+            e.refusal(),
+            &Refusal::ResultInvalid {
+                operation: Operation::ThickSolid,
+                edges: Vec::new()
+            }
+        ),
+    }
+}
+
+#[test]
+fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
+    // A 20 × 20 × 4 plate, its top removed. At 4 inward nothing is hollowed: with the
+    // intersection join OCCT calls valid a solid of the plate's volume with four offset faces
+    // of no area, refused as invalid; with the arc it gives the plate back. At 3.9 it's a
+    // cavity 12.2 square and 0.1 deep: 1,600 − 12.2² · 0.1.
+    let plate = block(20.0, 20.0, 4.0);
+    assert_eq!(
+        refusal(&plate, &[TOP], -4.0, ThickJoin::Intersection),
+        Refusal::ResultInvalid {
+            operation: Operation::ThickSolid,
+            edges: Vec::new()
+        }
+    );
+    assert_eq!(
+        refusal(&plate, &[TOP], -4.0, ThickJoin::Arc),
+        Refusal::NothingOffset
+    );
+    for join in [ThickJoin::Arc, ThickJoin::Intersection] {
+        let built = shelled(&plate, &[TOP], -3.9, join);
+        let s = summarize(&built.shape).unwrap();
+        assert!(s.valid, "{join:?}");
+        assert_close(
+            &format!("{join:?}"),
+            s.volume,
+            1600.0 - 12.2 * 12.2 * 0.1,
+            PRECISE,
+        );
+    }
 }
 
 #[test]
@@ -508,7 +635,7 @@ fn values_and_faces_a_thick_solid_cant_take_are_refused_before_occt() {
         refusal(&two.shape, &[TOP], -2.0, ThickJoin::Arc),
         Refusal::NotOneSolid {
             solids: 2,
-            loose_faces: 0
+            loose: ElementCounts::default()
         }
     );
 }

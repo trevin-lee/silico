@@ -395,7 +395,8 @@ fn every_op() -> Vec<Op> {
             tool: ShapeData::checked(Blob::inline(vec![1]), false),
             op: CopiesOp::Cut,
             placements: vec![],
-        }, // A thick solid by each join, with values at the edges of what's allowed and past them.
+        },
+        // A thick solid by each join, with values at the edges of what's allowed and past them.
         Op::ThickSolid {
             shape: ShapeData::checked(Blob::inline(vec![9, 6]), true),
             faces: vec![u32::MAX, 0, 6],
@@ -812,7 +813,12 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         // A thick solid's refusals, each status kind among them.
         Err(Failure::new(Refusal::NotOneSolid {
             solids: 0,
-            loose_faces: u32::MAX,
+            loose: ElementCounts {
+                faces: u32::MAX,
+                edges: 1,
+                vertices: 0,
+                solids: 0,
+            },
         })),
         Err(Failure::new(Refusal::EveryFaceRemoved { faces: u32::MAX })),
         Err(Failure::new(Refusal::OffsetNotDone {

@@ -1895,25 +1895,21 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 }
 
 namespace {
-// How far `point` lies from `surface`, NaN where OCCT's projection finds no point.
-double distance_to(const gp_Pnt &point, const Handle(Geom_Surface) &surface) {
-  GeomAPI_ProjectPointOnSurf onto(point, surface);
-  return onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
-}
-
-// Of the points of `offset` sampled, the distance to `surface` furthest from `thickness`, or
-// NaN if any has none. The points are the offset face's own surface at the middle of its UV
-// bounds and at the ends and middle of each edge's curve on it: on its surface exactly, as a
-// vertex's or an edge's 3D point, within their tolerances, needn't be. Every point of a true
-// offset lies `thickness` from its face's surface; a face offset through its centre of
-// curvature doesn't, in part or whole (a frustum's past its apex only near the end it closes
-// at, which its edges reach).
-double worst_distance(const TopoDS_Face &offset, const Handle(Geom_Surface) &surface,
+// Of the points of `offset` sampled, the distance to `surface` (projected by `onto`, made for
+// it once) furthest from `thickness`, or NaN if any has none. The points are the offset face's
+// own surface at the middle of its UV bounds and at the ends and middle of each edge's curve
+// on it: on its surface exactly, as a vertex's or an edge's 3D point, within their tolerances,
+// needn't be. Every point of a true offset lies `thickness` from its face's surface; a face
+// offset through its centre of curvature doesn't, in part or whole (a frustum's past its apex
+// only near the end it closes at, which its edges reach).
+double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
                       double thickness) {
   double worst = thickness;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
   auto take = [&](double u, double v) {
-    const double d = distance_to(own->Value(u, v), surface);
+    onto.Perform(own->Value(u, v));
+    const double d =
+        onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
     if (std::isnan(d) || std::isnan(worst)) {
       worst = std::numeric_limits<double>::quiet_NaN();
     } else if (std::fabs(d - thickness) > std::fabs(worst - thickness)) {
@@ -1936,6 +1932,36 @@ double worst_distance(const TopoDS_Face &offset, const Handle(Geom_Surface) &sur
     }
   }
   return worst;
+}
+
+// OCCT's BRepOffset_Error by name, as OffsetStatus numbers them, so a reordering of OCCT's
+// enumeration can't change what Silico reads; 1000 and on for one this doesn't know.
+uint32_t offset_status(BRepOffset_Error error) {
+  switch (error) {
+  case BRepOffset_NoError:
+    return 0;
+  case BRepOffset_UnknownError:
+    return 1;
+  case BRepOffset_BadNormalsOnGeometry:
+    return 2;
+  case BRepOffset_C0Geometry:
+    return 3;
+  case BRepOffset_NullOffset:
+    return 4;
+  case BRepOffset_NotConnectedShell:
+    return 5;
+  case BRepOffset_CannotTrimEdges:
+    return 6;
+  case BRepOffset_CannotFuseVertices:
+    return 7;
+  case BRepOffset_CannotExtentEdge:
+    return 8;
+  case BRepOffset_UserBreak:
+    return 9;
+  case BRepOffset_MixedConnectivity:
+    return 10;
+  }
+  return 1000 + static_cast<uint32_t>(error);
 }
 } // namespace
 
@@ -1966,11 +1992,21 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
     removed.Append(all(static_cast<int>(face)));
   }
   BRepOffsetAPI_MakeThickSolid maker;
+  GeomAbs_JoinType join = GeomAbs_Arc;
+  switch (how.join) {
+  case ThickJoinKind::Arc:
+    join = GeomAbs_Arc;
+    break;
+  case ThickJoinKind::Intersection:
+    join = GeomAbs_Intersection;
+    break;
+  default:
+    throw Standard_Failure("a join the bridge doesn't know");
+  }
   maker.MakeThickSolidByJoin(solid, removed, how.thickness, how.tolerance, BRepOffset_Skin,
-                             Standard_False, Standard_False,
-                             how.arc ? GeomAbs_Arc : GeomAbs_Intersection);
+                             Standard_False, Standard_False, join);
   if (!maker.IsDone()) {
-    status = static_cast<uint32_t>(maker.MakeOffset().Error());
+    status = offset_status(maker.MakeOffset().Error());
     return nullptr;
   }
   const TopoDS_Shape result = maker.Shape();
@@ -1980,14 +2016,22 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
+    // One projector for the face's surface, over all of it, its grid built once.
+    double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
+    surface->Bounds(u_first, u_last, v_first, v_last);
+    GeomAPI_ProjectPointOnSurf onto;
+    onto.Init(surface, u_first, u_last, v_first, v_last);
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
       if (made.ShapeType() != TopAbs_FACE || !result_faces.Contains(made)) {
         continue;
       }
-      const double distance = worst_distance(TopoDS::Face(made), surface, thickness);
-      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), distance});
+      const TopoDS_Face &offset = TopoDS::Face(made);
+      const double distance = worst_distance(offset, onto, thickness);
+      GProp_GProps measured;
+      BRepGProp::SurfaceProperties(offset, measured);
+      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), distance, measured.Mass()});
     }
   }
   return std::make_unique<Shape>(Shape{result});

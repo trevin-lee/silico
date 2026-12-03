@@ -1,6 +1,6 @@
 //! break-it: the kernel's thick solid (`Op::ThickSolid`, docs/ports/shell.md, §7), end to
 //! end on the real kernel: curved faces whose offset passes a centre of curvature where the
-//! check's one point doesn't look (a frustum toward its top, a pointed cone at its apex), a
+//! check once took one point (a frustum toward its top, a pointed cone at its apex), a
 //! wall a hair past a cylinder's axis, a sphere's pole, a hole's concave floor edge either
 //! join, a fillet offset to radius 0, a solid with a void, a compound of a solid and a loose
 //! face, thicknesses at the check's edges, the input's bytes and the result's across calls,
@@ -25,7 +25,7 @@ use silico_kernel::{
     Built, Curve, FaceRegions, KernelError, MAX_LENGTH, Region, Shape, SketchPlane, boolean,
     describe_whole, from_text_brep, make, summarize, thick_solid, to_brep, translate,
 };
-use silico_protocol::{Operation, Refusal};
+use silico_protocol::{ElementCounts, Operation, Refusal};
 
 /// The relative precision a volume by hand is held to: the summary integrates to 1e-9, and
 /// every break this file looks for is thousands of times that.
@@ -133,9 +133,10 @@ fn the_plane(shape: &Shape) -> u32 {
     planes[0]
 }
 
-// ---- Curvature passed where the check's one point doesn't look ----
+// ---- Curvature passed where a check of one point wouldn't look ----
 
-// The check of an offset face measures one point, the middle of its UV bounds. A frustum's
+// The check of an offset face once measured one point, the middle of its UV bounds; it now
+// measures its edges too (on the face's own surface), which reach where it's off. A frustum's
 // side curves more toward its small end: r 5 at the base, r 1 at the top, 10 tall, its
 // base removed and 2 inward. At the side's middle (r 3) the curvature radius is
 // 3 √1.16 = 3.23, so the offset there lies 2 from the side; at the top (1.08) it passes
@@ -144,7 +145,8 @@ fn the_plane(shape: &Shape) -> u32 {
 // top's offset at z = 8, so the top's offset isn't in it at all. The frustum is
 // 10π (25 + 5 + 1) / 3, so the shell 264.285985.
 //
-// Broke, as break-it found it (fixed since): OCCT offsets the side through its apex and on up the cone's other nappe to the
+// Broke, as break-it found it (fixed since): OCCT offsets the side through its apex and on up the
+// cone's other nappe to the
 // top's offset at z = 8, a second cavity π 0.354² 0.885 / 3 = 0.1162 mm³, and calls the
 // solid valid: 264.169781 either join, as FreeCAD 1.1.3's makeThickness gives it. The
 // middle of the side's offset lies 2 from the side, so the check passes it.
@@ -222,16 +224,16 @@ fn a_pointed_cone_thickened_outward_is_right_or_refused() {
     ]);
 }
 
-// A curvature passed by less than the check's 1e-6 isn't seen by it (the port note's open
-// question, which leaves it to OCCT): a cylinder r 5 shelled 5 + 4e-7 inward has its side
+// A curvature passed by less than the check's tolerance isn't seen by it (once 1e-6, now
+// OCCT's 1e-7): a cylinder r 5 shelled 5 + 4e-7 inward has its side
 // offset to r 4e-7 on the far side of the axis, 5 − 4e-7 from the side, 8e-7 short. By
 // hand every point of the cylinder is within the thickness of its side, so nothing is
 // hollowed: as the cube past its middle, it must be refused, never built with a pinhole.
 //
-// Broke, as break-it found it (fixed since): at 4e-7 past the axis OCCT builds it, valid, 5 faces, 250π to 1e-12 (FreeCAD
-// 1.1.3's makeThickness too, at 4e-7 and 9e-7): a pinhole r 4e-7 turned through the axis,
-// 8e-7 short of the thickness, under the check's 1e-6. At 1e-7 it's refused (invalid, or
-// nothing offset), and at 9e-7 the check catches it.
+// Broke, as break-it found it (fixed since): at 4e-7 past the axis OCCT builds it, valid,
+// 5 faces, 250π to 1e-12 (FreeCAD 1.1.3's makeThickness too, at 4e-7 and 9e-7): a pinhole
+// r 4e-7 turned through the axis, 8e-7 short of the thickness, under the check's then 1e-6.
+// At 1e-7 it's refused (invalid, or nothing offset), and at 9e-7 the check catches it.
 #[test]
 fn a_cylinder_shelled_a_hair_past_its_axis_is_refused() {
     let c = cylinder(5.0, 10.0);
@@ -329,7 +331,7 @@ fn a_hemisphere_shelled_to_or_past_its_centre_is_refused() {
 }
 
 // A hemisphere a hundred metres across, 1 inward: the check measures at coordinates of
-// 1e5 against a tolerance of 1e-6.
+// 1e5 against a tolerance of 1e-7.
 #[test]
 fn a_large_hemisphere_is_by_hand() {
     let r = 1e5;
@@ -512,7 +514,8 @@ fn box_and_loose_face() -> Shape {
 // of the solid's, and OCCT's thick solid of no face is the cube offset, not hollowed
 // (4,096, docs/ports/shell.md, §2), which Silico refuses when it's asked for.
 //
-// Broke, as break-it found it (fixed since): built, valid, 12 faces, volume 3,904 (8,000 − 16³), either join: the cube made a
+// Broke, as break-it found it (fixed since): built, valid, 12 faces, volume 3,904 (8,000 − 16³),
+// either join: the cube made a
 // closed hollow, SolidWorks' shell of no face, which decision 4 refuses ("a shell removes
 // at least one face"); and the loose face is dropped from the result.
 #[test]
@@ -553,7 +556,12 @@ fn a_loose_face_beside_the_solid_is_refused_whatever_is_removed() {
                 .map(|e| e.refusal().clone()),
             Some(Refusal::NotOneSolid {
                 solids: 1,
-                loose_faces: 1
+                loose: ElementCounts {
+                    faces: 1,
+                    edges: 4,
+                    vertices: 4,
+                    solids: 0
+                }
             }),
             "{faces:?}"
         );
@@ -621,7 +629,8 @@ fn a_kilometre_wall_is_right_or_refused() {
 // input's bytes must be the same after, and the same request on the same shape in one
 // process the same bytes, an arc join's tubes and balls included.
 //
-// Broke, as break-it found it (fixed since): the input's bytes change (OCCT's offset adds to the input's shared topology), on
+// Broke, as break-it found it (fixed since): the input's bytes change (OCCT's offset adds to the
+// input's shared topology), on
 // each of the three.
 #[test]
 fn the_input_is_untouched_and_a_second_build_is_the_same_bytes() {
@@ -712,7 +721,8 @@ fn refusal_of<K: Kernel>(kernel: &K, shape: &ShapeData, faces: &[u32]) -> Error 
 // refuses them": the same error, field for field, for a face the shape hasn't, face 0,
 // every face, a shape of two solids, and one of none.
 //
-// Broke, as break-it found it (fixed since): the fake words each refusal itself ("face 7 doesn't exist: the shape has faces 1
+// Broke, as break-it found it (fixed since): the fake words each refusal itself ("face 7 doesn't
+// exist: the shape has faces 1
 // to 6" against "faces, face 7, doesn't exist: its shape has faces 1 to 6"), gives none a
 // suggestion, and names `faces` for a shape of two solids or none, where the kernel names
 // `shape`.
@@ -770,7 +780,8 @@ fn the_fake_refuses_a_thick_solid_as_the_real_kernel_does() {
 // faces_are_a_set); the fake must too, or a core test on it sees two shapes where the
 // kernel has one.
 //
-// Broke, as break-it found it (fixed since): the fake writes the faces as given ("thick 0 -2 arc 5,6" and "... 6,5").
+// Broke, as break-it found it (fixed since): the fake writes the faces as given ("thick 0 -2 arc
+// 5,6" and "... 6,5").
 #[test]
 fn the_fake_takes_the_faces_as_a_set_as_the_real_kernel_does() {
     let mut real = kernel();

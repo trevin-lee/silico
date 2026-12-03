@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::primitive::{InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, format_number};
+use crate::{ElementCounts, ElementRef, Refusal, Topology};
 
 /// The tolerance a thick solid is built to, in mm: FreeCAD's (`Precision::Confusion()`, which
 /// `PartDesign::Thickness` passes OCCT).
@@ -149,6 +150,63 @@ pub fn check_thick_solid(faces: &[u32], thickness: f64) -> Result<(), InvalidPar
     Ok(())
 }
 
+/// The faces, edges, and vertices of a shape of `counts` in none of its solids, by its
+/// `topology` (each solid's faces, their edges, and those edges' vertices).
+pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> ElementCounts {
+    let faces: BTreeSet<u32> = topology.solid_faces.iter().flatten().copied().collect();
+    let edges: BTreeSet<u32> = faces
+        .iter()
+        .filter_map(|&f| topology.face_edges.get((f as usize).checked_sub(1)?))
+        .flatten()
+        .copied()
+        .collect();
+    let vertices: BTreeSet<u32> = edges
+        .iter()
+        .filter_map(|&e| topology.edge_vertices.get((e as usize).checked_sub(1)?))
+        .flatten()
+        .copied()
+        .collect();
+    let outside = |all: u32, inside: &BTreeSet<u32>| all.saturating_sub(inside.len() as u32);
+    ElementCounts {
+        faces: outside(counts.faces, &faces),
+        edges: outside(counts.edges, &edges),
+        vertices: outside(counts.vertices, &vertices),
+        solids: 0,
+    }
+}
+
+/// The refusal of a thick solid removing `faces` (their values already checked by
+/// [`check_thick_solid`]) of a shape of `counts` with `loose` elements in no solid
+/// ([`loose_elements`]), if it's refused before it's built: a shape that isn't one solid and
+/// nothing else, then a face it hasn't, then every face of it. The kernel and the fake kernel
+/// both refuse by it.
+pub fn thick_solid_refusal(
+    counts: ElementCounts,
+    loose: ElementCounts,
+    faces: &[u32],
+) -> Option<Refusal> {
+    let loose_any = loose.faces > 0 || loose.edges > 0 || loose.vertices > 0;
+    if counts.solids != 1 || loose_any {
+        Some(Refusal::NotOneSolid {
+            solids: counts.solids,
+            loose,
+        })
+    } else if let Some(&face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
+        Some(Refusal::ElementMissing {
+            parameter: "faces".to_owned(),
+            element: ElementRef::face(face),
+            count: counts.faces,
+        })
+    } else if faces.len() >= counts.faces as usize {
+        // The faces are distinct (checked first), so as many as the solid has are all of it.
+        Some(Refusal::EveryFaceRemoved {
+            faces: counts.faces,
+        })
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +264,79 @@ mod tests {
             OffsetStatus::Other { code: 11 }
         );
         assert_eq!(OffsetStatus::from_code(11).name(), "error 11");
+    }
+
+    fn counts(faces: u32, edges: u32, vertices: u32, solids: u32) -> ElementCounts {
+        ElementCounts {
+            faces,
+            edges,
+            vertices,
+            solids,
+        }
+    }
+
+    #[test]
+    fn loose_elements_are_those_no_solids_faces_reach() {
+        // Two faces, the first a solid's, with edges 1 and 2 (vertices 1, 2, 3); the second
+        // loose, with edge 3 (vertices 3, 4); edge 4 and vertex 5 on nothing.
+        let topology = Topology {
+            face_edges: vec![vec![1, 2], vec![3]],
+            outer_edges: vec![vec![1, 2], vec![3]],
+            edge_vertices: vec![vec![1, 2], vec![2, 3], vec![3, 4], vec![]],
+            solid_faces: vec![vec![1]],
+        };
+        assert_eq!(
+            loose_elements(counts(2, 4, 5, 1), &topology),
+            counts(1, 2, 2, 0)
+        );
+        let closed = Topology {
+            face_edges: vec![vec![1]],
+            outer_edges: vec![vec![1]],
+            edge_vertices: vec![vec![1]],
+            solid_faces: vec![vec![1]],
+        };
+        assert_eq!(
+            loose_elements(counts(1, 1, 1, 1), &closed),
+            counts(0, 0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_thick_solid_is_refused_in_the_kernels_order() {
+        let none = ElementCounts::default();
+        let cube = counts(6, 12, 8, 1);
+        assert_eq!(thick_solid_refusal(cube, none, &[6]), None);
+        assert_eq!(thick_solid_refusal(cube, none, &[1, 2, 3, 4, 5]), None);
+        assert_eq!(
+            thick_solid_refusal(counts(12, 24, 16, 2), none, &[99]),
+            Some(Refusal::NotOneSolid {
+                solids: 2,
+                loose: none
+            }),
+            "two solids, before the face"
+        );
+        let edge = counts(0, 1, 0, 0);
+        assert_eq!(
+            thick_solid_refusal(counts(6, 13, 8, 1), edge, &[6]),
+            Some(Refusal::NotOneSolid {
+                solids: 1,
+                loose: edge
+            }),
+            "a loose edge"
+        );
+        for face in [0, 7] {
+            assert_eq!(
+                thick_solid_refusal(cube, none, &[3, face]),
+                Some(Refusal::ElementMissing {
+                    parameter: "faces".to_owned(),
+                    element: ElementRef::face(face),
+                    count: 6
+                })
+            );
+        }
+        assert_eq!(
+            thick_solid_refusal(cube, none, &[1, 2, 3, 4, 5, 6]),
+            Some(Refusal::EveryFaceRemoved { faces: 6 })
+        );
     }
 }

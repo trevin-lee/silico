@@ -2,11 +2,11 @@
 //! (docs/ports/shell.md, §7, *The kernel*). OCCT builds it; what's refused is decided here,
 //! from the values, the shape's counts, and what the bridge measured of OCCT's result.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use silico_protocol::{
-    ElementCounts, ElementRef, FaceOffset, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, Operation,
-    Refusal, Returned, THICK_SOLID_TOLERANCE, ThickJoin,
+    ElementCounts, FaceOffset, LENGTH_TOLERANCE, OFFSET_DISTANCE_TOLERANCE, OffsetStatus,
+    Operation, Refusal, THICK_SOLID_TOLERANCE, ThickJoin,
 };
 
 use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, history_of};
@@ -18,12 +18,15 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// each removed face modified into its rim.
 ///
 /// Refused before OCCT: values [`silico_protocol::check_thick_solid`] refuses; a shape that
-/// isn't one solid and nothing else (a face in no solid beside it); a face it hasn't; and every face of it, which leaves nothing to offset.
+/// isn't one solid and nothing else (a face, an edge, or a vertex in no solid beside it); a
+/// face it hasn't; and every face of it, which leaves nothing to offset
+/// ([`silico_protocol::thick_solid_refusal`]).
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
-/// centre of curvature, which OCCT builds and calls valid); and a result that's empty,
-/// inside out, or invalid, as every operation's is checked.
+/// centre of curvature, which OCCT builds and calls valid); an offset face of no area (the
+/// wall as thick as the solid); and a result that's empty, inside out, or invalid, as every
+/// operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
     faces: &[u32],
@@ -33,28 +36,11 @@ pub fn thick_solid(
     silico_protocol::check_thick_solid(faces, thickness)?;
     let _span = tracing::debug_span!("thick_solid", faces = faces.len(), thickness).entered();
     let inner = shape.get()?;
-    let counts = ffi::count_elements(inner)?;
-    let loose_faces = loose_faces(inner, &counts)?;
-    if counts.solids != 1 || loose_faces > 0 {
-        return Err(KernelError::new(Refusal::NotOneSolid {
-            solids: counts.solids,
-            loose_faces,
-        }));
-    }
-    for &face in faces {
-        if face == 0 || face > counts.faces {
-            return Err(KernelError::new(Refusal::ElementMissing {
-                parameter: "faces".to_owned(),
-                element: ElementRef::face(face),
-                count: counts.faces,
-            }));
-        }
-    }
-    // The faces are distinct (checked above), so as many as the solid has are all of them.
-    if faces.len() >= counts.faces as usize {
-        return Err(KernelError::new(Refusal::EveryFaceRemoved {
-            faces: counts.faces,
-        }));
+    let counts = element_counts(&ffi::count_elements(inner)?);
+    let loose =
+        silico_protocol::loose_elements(counts, &crate::topology(&ffi::topology(inner)?, counts)?);
+    if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
+        return Err(KernelError::new(refusal));
     }
     // OCCT keeps the faces in the order it's given them, and its result can follow that
     // order (docs/ports/shell.md, §0): the same set always goes in the same order.
@@ -63,7 +49,10 @@ pub fn thick_solid(
     let operation = Operation::ThickSolid;
     let how = ffi::ThickHow {
         thickness,
-        arc: join == ThickJoin::Arc,
+        join: match join {
+            ThickJoin::Arc => ffi::ThickJoinKind::Arc,
+            ThickJoin::Intersection => ffi::ThickJoinKind::Intersection,
+        },
         tolerance: THICK_SOLID_TOLERANCE,
     };
     let mut entries = Vec::new();
@@ -71,22 +60,29 @@ pub fn thick_solid(
     let mut status = 0;
     let built = ffi::thick_solid(inner, &sorted, how, &mut entries, &mut offsets, &mut status)
         .map_err(|e| KernelError::from(e).during(operation.clone()))?;
-    if built.is_null() {
+    let Some(result) = built.as_ref() else {
         return Err(KernelError::new(Refusal::OffsetNotDone {
             status: OffsetStatus::from_code(status),
         }));
-    }
+    };
     if offsets.is_empty() {
         return Err(KernelError::new(Refusal::NothingOffset));
     }
     if let Some(off) = offsets_off(&offsets, thickness.abs()) {
         return Err(KernelError::new(off));
     }
-    let result = built.as_ref().ok_or_else(|| {
-        KernelError::new(Refusal::NothingReturned {
-            what: Returned::Shape,
-        })
-    })?;
+    // An offset face of no area: the wall as thick as the solid, its offset landing on a
+    // removed face's plane (a 4 mm plate shelled 4 inward with the intersection join), which
+    // OCCT calls valid, hollowing nothing.
+    if offsets
+        .iter()
+        .any(|o| o.area.is_nan() || o.area <= LENGTH_TOLERANCE * LENGTH_TOLERANCE)
+    {
+        return Err(KernelError::new(Refusal::ResultInvalid {
+            operation,
+            edges: Vec::new(),
+        }));
+    }
     match amount_of(result, &[inner])? {
         // An empty result or one turned inside out isn't a solid, whatever OCCT's check says
         // (both floors of a blind hole and the top, on patch 0001's order alone, §0).
@@ -106,17 +102,14 @@ pub fn thick_solid(
     })
 }
 
-/// How many of the shape's faces lie in none of its solids.
-fn loose_faces(shape: &ffi::Shape, counts: &ffi::Counts) -> Result<u32, KernelError> {
-    let element_counts = ElementCounts {
+/// The bridge's counts as the protocol's.
+fn element_counts(counts: &ffi::Counts) -> ElementCounts {
+    ElementCounts {
         faces: counts.faces,
         edges: counts.edges,
         vertices: counts.vertices,
         solids: counts.solids,
-    };
-    let topology = crate::topology(&ffi::topology(shape)?, element_counts)?;
-    let in_solids: BTreeSet<u32> = topology.solid_faces.into_iter().flatten().collect();
-    Ok(counts.faces.saturating_sub(in_solids.len() as u32))
+    }
 }
 
 /// The refusal of the offset faces that don't lie `thickness` from their faces, if any does:
@@ -144,7 +137,11 @@ mod tests {
     use super::*;
 
     fn at(face: u32, distance: f64) -> ffi::FaceDistance {
-        ffi::FaceDistance { face, distance }
+        ffi::FaceDistance {
+            face,
+            distance,
+            area: 1.0,
+        }
     }
 
     #[test]

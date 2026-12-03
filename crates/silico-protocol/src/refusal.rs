@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, OFFSET_FIELD,
-    OffsetStatus, format_number,
+    BooleanOp, ElementCounts, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE,
+    OFFSET_FIELD, OffsetStatus, format_number,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -178,10 +178,10 @@ pub enum Refusal {
     /// on, rather than ending as if it had crashed.
     ReplyTooLarge { bytes: u64, limit: u64 },
     /// A thick solid's shape that isn't one solid and nothing else: it has `solids`, and
-    /// `loose_faces` faces in no solid (docs/ports/shell.md, §7; FreeCAD's Part Thickness
-    /// takes exactly one solid, `a1bf6277f1`). OCCT would offset the solid alone, dropping
-    /// the rest, and a loose face removed would leave the solid closed.
-    NotOneSolid { solids: u32, loose_faces: u32 },
+    /// `loose` faces, edges, and vertices in no solid (docs/ports/shell.md, §7; FreeCAD's
+    /// Part Thickness takes exactly one solid, `a1bf6277f1`). OCCT would offset the solid
+    /// alone, dropping the rest, and a loose face removed would leave the solid closed.
+    NotOneSolid { solids: u32, loose: ElementCounts },
     /// A thick solid that removes every one of the solid's `faces`: none is left to offset,
     /// and OCCT gives the solid back unchanged.
     EveryFaceRemoved { faces: u32 },
@@ -782,19 +782,33 @@ impl Refusal {
                 ),
                 Some("export with a coarser tolerance, which makes fewer".to_owned()),
             ),
-            Refusal::NotOneSolid {
-                solids,
-                loose_faces,
-            } => (
-                match loose_faces {
-                    0 => format!("a thick solid is made of one solid, and the shape has {solids}"),
-                    loose => format!(
-                        "a thick solid is made of one solid and nothing else, and the shape has {solids} and {loose} {} in no solid",
-                        if *loose == 1 { "face" } else { "faces" }
-                    ),
-                },
-                Some("hollow each solid on its own, with no loose face beside it".to_owned()),
-            ),
+            Refusal::NotOneSolid { solids, loose } => {
+                let counted = |n: u32, one: &str, many: &str| match n {
+                    0 => None,
+                    1 => Some(format!("1 {one}")),
+                    n => Some(format!("{n} {many}")),
+                };
+                let outside: Vec<String> = [
+                    counted(loose.faces, "face", "faces"),
+                    counted(loose.edges, "edge", "edges"),
+                    counted(loose.vertices, "vertex", "vertices"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                (
+                    match outside.is_empty() {
+                        true => format!(
+                            "a thick solid is made of one solid, and the shape has {solids}"
+                        ),
+                        false => format!(
+                            "a thick solid is made of one solid and nothing else, and the shape has {solids} and {} in no solid",
+                            listed(&outside)
+                        ),
+                    },
+                    Some("hollow each solid on its own, with nothing loose beside it".to_owned()),
+                )
+            }
             Refusal::EveryFaceRemoved { faces } => (
                 format!(
                     "the thick solid removes every face of the solid ({faces}), leaving none to make a wall of"
@@ -816,13 +830,16 @@ impl Refusal {
                 let off: Vec<String> = offsets
                     .iter()
                     .map(|o| {
-                        format!(
-                            "{}'s lies {} mm from it",
-                            name(ElementRef::face(o.face)),
+                        let face = name(ElementRef::face(o.face));
+                        match o.distance.is_finite() {
                             // To the nanometre, Silico's resolution: OCCT's round-off isn't
                             // worth saying.
-                            format_number((o.distance * 1e6).round() / 1e6)
-                        )
+                            true => format!(
+                                "{face}'s lies {} mm from it",
+                                format_number((o.distance * 1e6).round() / 1e6)
+                            ),
+                            false => format!("{face}'s couldn't be measured against it"),
+                        }
                     })
                     .collect();
                 (
@@ -1270,6 +1287,22 @@ mod tests {
                 bytes: 536_870_913,
                 limit: 536_870_912,
             },
+            Refusal::NotOneSolid {
+                solids: 2,
+                loose: ElementCounts::default(),
+            },
+            Refusal::EveryFaceRemoved { faces: 6 },
+            Refusal::OffsetNotDone {
+                status: OffsetStatus::NotConnectedShell,
+            },
+            Refusal::NothingOffset,
+            Refusal::OffsetsOff {
+                offsets: vec![FaceOffset {
+                    face: 1,
+                    distance: 4.0,
+                }],
+                thickness: 6.0,
+            },
         ]
     }
 
@@ -1282,6 +1315,113 @@ mod tests {
             let said = refusal.describe(None, &|e| e.to_string());
             assert!(!said.message.is_empty(), "{refusal:?}");
         }
+    }
+
+    #[test]
+    fn a_thick_solids_refusals_say_what_was_wrong_and_what_to_try() {
+        let said = |refusal: Refusal| {
+            let d = refusal.describe(None, &|e| e.to_string());
+            (d.message, d.suggestion.unwrap_or_default())
+        };
+        let alone = "hollow each solid on its own, with nothing loose beside it";
+        assert_eq!(
+            said(Refusal::NotOneSolid {
+                solids: 2,
+                loose: ElementCounts::default()
+            }),
+            (
+                "a thick solid is made of one solid, and the shape has 2".to_owned(),
+                alone.to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::NotOneSolid {
+                solids: 1,
+                loose: ElementCounts {
+                    faces: 1,
+                    edges: 3,
+                    vertices: 0,
+                    solids: 0
+                }
+            })
+            .0,
+            "a thick solid is made of one solid and nothing else, and the shape has 1 and 1 face and 3 edges in no solid"
+        );
+        assert_eq!(
+            said(Refusal::NotOneSolid {
+                solids: 0,
+                loose: ElementCounts {
+                    faces: 0,
+                    edges: 0,
+                    vertices: 1,
+                    solids: 0
+                }
+            })
+            .0,
+            "a thick solid is made of one solid and nothing else, and the shape has 0 and 1 vertex in no solid"
+        );
+        assert_eq!(
+            said(Refusal::EveryFaceRemoved { faces: 6 }),
+            (
+                "the thick solid removes every face of the solid (6), leaving none to make a wall of"
+                    .to_owned(),
+                "keep at least one face".to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::NothingOffset),
+            (
+                "the thick solid offset no face: OCCT gave the solid back unchanged".to_owned(),
+                "make the wall thinner than half the solid's least width".to_owned()
+            )
+        );
+        // Each status's advice: those OCCT says why for, and the rest.
+        for (status, advice) in [
+            (OffsetStatus::NotConnectedShell, "remove fewer faces"),
+            (OffsetStatus::C0Geometry, "isn't smooth"),
+            (
+                OffsetStatus::BadNormalsOnGeometry,
+                "has no normal somewhere",
+            ),
+            (
+                OffsetStatus::MixedConnectivity,
+                "partly smoothly and partly at an angle",
+            ),
+            (OffsetStatus::UnknownError, "try a thinner wall"),
+            (OffsetStatus::NoError, "try a thinner wall"),
+            (OffsetStatus::Other { code: 99 }, "try a thinner wall"),
+        ] {
+            let (message, suggestion) = said(Refusal::OffsetNotDone { status });
+            assert_eq!(
+                message,
+                format!(
+                    "OCCT couldn't build the thick solid: its offset stopped ({})",
+                    status.name()
+                )
+            );
+            assert!(suggestion.contains(advice), "{status:?}: {suggestion}");
+        }
+        let off = |distance: f64| {
+            said(Refusal::OffsetsOff {
+                offsets: vec![
+                    FaceOffset { face: 1, distance },
+                    FaceOffset {
+                        face: 3,
+                        distance: 5.000_000_000_4,
+                    },
+                ],
+                thickness: 6.0,
+            })
+            .0
+        };
+        assert_eq!(
+            off(3.999_999_999_999_999_6),
+            "the thick solid's wall isn't 6 mm from every face it offsets: Face1's lies 4 mm from it and Face3's lies 5 mm from it, so the thickness passes the face's curvature"
+        );
+        assert_eq!(
+            off(f64::NAN),
+            "the thick solid's wall isn't 6 mm from every face it offsets: Face1's couldn't be measured against it and Face3's lies 5 mm from it, so the thickness passes the face's curvature"
+        );
     }
 
     #[test]
@@ -1499,6 +1639,11 @@ mod tests {
             InvalidInput,      // ElementMissing (new with M4.5)
             Unavailable,       // NoAdapter
             InvalidInput,      // ReplyTooLarge (new with the M4 review: was a crash)
+            InvalidInput,      // NotOneSolid
+            InvalidInput,      // EveryFaceRemoved
+            KernelFailed,      // OffsetNotDone
+            KernelFailed,      // NothingOffset
+            KernelFailed,      // OffsetsOff
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -1554,6 +1699,11 @@ mod tests {
             Some("second"),     // ElementMissing
             None,               // NoAdapter
             None,               // ReplyTooLarge
+            Some("shape"),      // NotOneSolid
+            Some("faces"),      // EveryFaceRemoved
+            None,               // OffsetNotDone
+            Some("thickness"),  // NothingOffset
+            Some("thickness"),  // OffsetsOff
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

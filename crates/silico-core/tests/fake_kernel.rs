@@ -2235,6 +2235,7 @@ fn a_thick_solid_reads_back_only_as_a_request_could_have_made_it() {
         "thick 0 -2 arc 0",
         "thick 0 -2 arc 1,2,3,4,5,6",
         "thick 0 -2 arc 6,6",
+        "thick 0 -2 arc 6,5",
         "thick 0 -2 tangent 6",
         "thick 0 -2 arc",
         "thick 1 -2 arc 6",

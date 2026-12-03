@@ -123,11 +123,18 @@ mod ffi {
         index: u32,
     }
 
+    /// How a thick solid's offset faces are joined where they part.
+    #[repr(u8)]
+    enum ThickJoinKind {
+        Arc,
+        Intersection,
+    }
+
     /// How a thick solid is offset: by `thickness` (negative into the material), joined by
-    /// the arc (`arc`) or the intersection, at `tolerance`.
+    /// `join`, at `tolerance`.
     struct ThickHow {
         thickness: f64,
-        arc: bool,
+        join: ThickJoinKind,
         tolerance: f64,
     }
 
@@ -137,6 +144,8 @@ mod ffi {
     struct FaceDistance {
         face: u32,
         distance: f64,
+        /// The offset face's area.
+        area: f64,
     }
 
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
@@ -2036,7 +2045,7 @@ fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
     }
 }
 
-/// How much a boolean's result holds.
+/// How much an operation's result holds (a boolean's, a thick solid's).
 enum Amount {
     /// A volume to speak of (or its inputs aren't solids, so it isn't judged).
     Some,

@@ -1724,9 +1724,8 @@ fn thick(
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    let in_solids: BTreeSet<u32> = made.topology().solid_faces.into_iter().flatten().collect();
-    let loose_faces = counts.faces.saturating_sub(in_solids.len() as u32);
-    if let Some(refusal) = thick_refusal(counts, loose_faces, faces) {
+    let loose = silico_protocol::loose_elements(counts, &made.topology());
+    if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
         return Err(refused(refusal));
     }
     let mut faces = faces.to_vec();
@@ -1750,36 +1749,6 @@ fn thick(
         shape: made.shape(),
         history,
     }))
-}
-
-/// The kernel's refusal of a thick solid of a shape of `counts`, `loose_faces` of its faces
-/// in no solid, removing `faces` (the protocol's values already checked), if it refuses it:
-/// one solid and nothing else, then each face its own, then not every face, in the kernel's
-/// order (`silico_kernel::thick_solid`).
-fn thick_refusal(
-    counts: ElementCounts,
-    loose_faces: u32,
-    faces: &[u32],
-) -> Option<silico_protocol::Refusal> {
-    use silico_protocol::Refusal;
-    if counts.solids != 1 || loose_faces > 0 {
-        Some(Refusal::NotOneSolid {
-            solids: counts.solids,
-            loose_faces,
-        })
-    } else if let Some(&face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
-        Some(Refusal::ElementMissing {
-            parameter: "faces".to_owned(),
-            element: ElementRef::face(face),
-            count: counts.faces,
-        })
-    } else if faces.len() >= counts.faces as usize {
-        Some(Refusal::EveryFaceRemoved {
-            faces: counts.faces,
-        })
-    } else {
-        None
-    }
 }
 
 /// A thick solid's input history (the fake's, [`thick`]): each removed face modified into
@@ -2317,7 +2286,12 @@ impl Symbolic {
             } = step
                 && (silico_protocol::check_thick_solid(faces, *thickness).is_err()
                     || !faces.windows(2).all(|w| w[0] < w[1])
-                    || thick_refusal(of(*input), 0, faces).is_some())
+                    || silico_protocol::thick_solid_refusal(
+                        of(*input),
+                        ElementCounts::default(),
+                        faces,
+                    )
+                    .is_some())
             {
                 return Err(refused());
             }
