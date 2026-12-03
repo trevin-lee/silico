@@ -1877,6 +1877,70 @@ fn a_line_a_hair_past_a_triangles_edge_meets_it_through_its_box_grown_for_roundi
 }
 
 #[test]
+fn a_face_met_twice_at_one_depth_is_found_where_it_was_met_first() {
+    // One face of two triangles, square to x at x = 1 and at x = 3, each (y, z) (0, 4),
+    // (2, 4), (0, 6), which holds (0.5, 5). Seen from above (down z from (10, 10, 100)), a
+    // line along x from (0, 0.5, 5) meets the first at (1, 0.5, 5) and the second at (3, 0.5,
+    // 5), both at depth 100 − 5 = 95. The face is found once, where it was met first: a
+    // meeting at the same depth replaces none.
+    let mesh = Mesh {
+        positions: vec![
+            [1.0, 0.0, 4.0],
+            [1.0, 2.0, 4.0],
+            [1.0, 0.0, 6.0],
+            [3.0, 0.0, 4.0],
+            [3.0, 2.0, 4.0],
+            [3.0, 0.0, 6.0],
+        ],
+        normals: vec![[1.0, 0.0, 0.0]; 6],
+        triangles: vec![[0, 1, 2], [3, 4, 5]],
+        face_triangles: vec![2],
+        valid: None,
+        edge_points: vec![],
+        edge_point_counts: vec![],
+        vertex_points: vec![],
+    };
+    let body = Pickable::new(Arc::new(mesh));
+    let caster = super::Caster::new(&from_above(), SIZE, 1.0, &[(1, &body)], &[]).unwrap();
+    let line = super::Line {
+        origin: [0.0, 0.5, 5.0],
+        direction: [1.0, 0.0, 0.0],
+        whole: false,
+    };
+    let mut met = Vec::new();
+    body.triangles.walk(
+        &caster,
+        body.mesh(),
+        &line,
+        |_| true,
+        |face, point, depth| {
+            met.push((face, point, depth));
+            false
+        },
+    );
+    assert_eq!(
+        met,
+        [(1, [1.0, 0.5, 5.0], 95.0), (1, [3.0, 0.5, 5.0], 95.0)]
+    );
+    let mut found = Vec::new();
+    caster.faces_met(1, &body, &line, &mut found);
+    let found: Vec<_> = found.iter().map(|f| (f.hit, f.key)).collect();
+    assert_eq!(
+        found,
+        [(
+            Hit {
+                body: 1,
+                element: Element::Face(1),
+                point: [1.0, 0.5, 5.0],
+                depth: 95.0,
+                hidden: false,
+            },
+            95.0
+        )]
+    );
+}
+
+#[test]
 fn the_near_cut_keeps_what_is_a_nanometre_or_more_in_front_and_nothing_of_a_depth_not_finite() {
     use glam::DVec4;
     // A point about the eye at `depth` along the view (z toward the eye).
