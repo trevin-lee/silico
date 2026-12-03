@@ -520,22 +520,34 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
             [11, 24, 16],
         );
     }
-    // Within OCCT's tolerance of the plate's thickness the intersection join leaves a pocket
-    // shallower than the tolerance, its sides narrower than it: refused as at 4.
-    for short in [2e-8, 5e-8, 1e-7] {
+    // Within twice OCCT's tolerance of the plate's thickness the intersection join leaves a
+    // pocket too shallow for it to hold apart (at 2e-7 its four short edges are merged away):
+    // refused as at 4.
+    for (side, short) in [(20.0, 2e-8), (20.0, 1e-7), (20.0, 2e-7), (1000.0, 2e-7)] {
         assert_eq!(
-            refusal(&plate, &[TOP], -(4.0 - short), ThickJoin::Intersection),
+            refusal(
+                &block(side, side, 4.0),
+                &[TOP],
+                -(4.0 - short),
+                ThickJoin::Intersection
+            ),
             Refusal::ResultInvalid {
                 operation: Operation::ThickSolid,
                 edges: Vec::new()
             },
-            "{short}"
+            "{side}, {short}"
         );
     }
-    // Just past it the pocket is real, (12 + 2s) square and s deep, and built: on this plate,
-    // and on one 1,000 mm across, where a narrowness judged at the wrong scale of the face
-    // would refuse it.
-    for (side, short) in [(20.0, 2e-7), (20.0, 1e-6), (1000.0, 1e-6)] {
+    // Just past it the pocket is real, side − 8 + 2s square and s deep, and built: on this
+    // plate, and on one 1,000 mm across, where a narrowness judged at the wrong scale of the
+    // face would refuse it. Its area: the bottom and the rim with the pocket's floor (side²
+    // each), the four outer sides (side · 4 each), and the pocket's four sides; its 11 faces.
+    // (Its edges and vertices aren't counted: so shallow, OCCT merges the pocket's short
+    // edges' two vertices within their tolerances, 20 edges and 12 vertices, valid, where
+    // 0.1 deep it keeps all 24 and 16, as above.)
+    for (side, short) in [(20.0, 5e-7), (20.0, 1e-6), (1000.0, 1e-6)] {
+        let what = format!("{side}, {short}");
+        let pocket = side - 8.0 + 2.0 * short;
         let built = shelled(
             &block(side, side, 4.0),
             &[TOP],
@@ -543,14 +555,19 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
             ThickJoin::Intersection,
         );
         let s = summarize(&built.shape).unwrap();
-        let pocket = side - 8.0 + 2.0 * short;
-        assert!(s.valid, "{side}, {short}");
-        assert_eq!(s.faces, 11, "{side}, {short}");
+        assert!(s.valid, "{what}");
+        assert_eq!(s.faces, 11, "{what}");
         assert_close(
-            &format!("{side}, {short}"),
+            &format!("{what}: volume"),
             s.volume,
             side * side * 4.0 - pocket * pocket * short,
-            1e-12,
+            PRECISE,
+        );
+        assert_close(
+            &format!("{what}: area"),
+            s.area,
+            2.0 * side * side + 4.0 * side * 4.0 + 4.0 * pocket * short,
+            PRECISE,
         );
     }
 }

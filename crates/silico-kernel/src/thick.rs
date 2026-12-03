@@ -24,8 +24,8 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
-/// centre of curvature, which OCCT builds and calls valid); an offset face narrower than
-/// OCCT's tolerance (the wall as thick as the solid, or within the tolerance of it); and a result that's empty, inside out, or invalid, as every
+/// centre of curvature, which OCCT builds and calls valid); an offset face too narrow for
+/// OCCT to hold apart (the wall as thick as the solid, or within twice its tolerance of it); and a result that's empty, inside out, or invalid, as every
 /// operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
@@ -71,8 +71,8 @@ pub fn thick_solid(
     if let Some(off) = offsets_off(&offsets, thickness.abs()) {
         return Err(KernelError::new(off));
     }
-    // An offset face narrower than OCCT's tolerance: the wall as thick as the solid, its
-    // offset landing on (or within the tolerance of) a removed face's plane (a 4 mm plate
+    // An offset face too narrow for OCCT to hold apart: the wall as thick as the solid, its
+    // offset landing on (or within twice the tolerance of) a removed face's plane (a 4 mm plate
     // shelled 4 inward with the intersection join), which OCCT calls valid, hollowing nothing.
     if offsets.iter().any(too_narrow) {
         return Err(KernelError::new(Refusal::ResultInvalid {
@@ -99,13 +99,15 @@ pub fn thick_solid(
     })
 }
 
-/// Whether an offset face is narrower than OCCT's tolerance: its area at most the tolerance
-/// times the diagonal of its box, so its mean width is at most the tolerance; or its area
-/// isn't a number. (The diagonal, not M1's perimeter of `silico_protocol::sliver`, as the
-/// bridge measures it from the face's box at no further cost: the two differ by at most a
-/// factor of two on a thin face, both well past any wall Silico builds.)
+/// Whether an offset face is too narrow for OCCT to hold apart: its area at most twice OCCT's
+/// tolerance times the diagonal of its box, so its mean width is at most twice the tolerance,
+/// where the tolerance spheres of the vertices on its two sides touch and OCCT merges them (a
+/// pocket 2e-7 deep comes back with its four short edges gone); or its area isn't a number.
+/// (The diagonal, not M1's perimeter of `silico_protocol::sliver`, as the bridge measures it
+/// from the face's box at no further cost: the two differ by at most a factor of two on a
+/// thin face, both well past any wall Silico builds.)
 fn too_narrow(offset: &ffi::FaceDistance) -> bool {
-    offset.area.is_nan() || offset.area <= LENGTH_TOLERANCE * offset.diagonal
+    offset.area.is_nan() || offset.area <= 2.0 * LENGTH_TOLERANCE * offset.diagonal
 }
 
 /// The refusal of the offset faces that don't lie `thickness` from their faces, if any does:
@@ -187,10 +189,10 @@ mod tests {
             area,
             diagonal,
         };
-        // 12 long: a face 2e-8 wide (area 2.4e-7) is, one 0.1 wide isn't.
+        // 12 long: a face 2e-8 or 2e-7 wide (area 2.4e-7, 2.4e-6) is, one 0.1 wide isn't.
         assert!(too_narrow(&face(2.4e-7, 12.0)));
-        assert!(too_narrow(&face(1.2e-6, 12.0)));
-        assert!(!too_narrow(&face(1.2e-6 * 1.001, 12.0)));
+        assert!(too_narrow(&face(2.4e-6, 12.0)));
+        assert!(!too_narrow(&face(2.4e-6 * 1.001, 12.0)));
         assert!(!too_narrow(&face(1.2, 12.0)));
         assert!(too_narrow(&face(0.0, 12.0)));
         assert!(too_narrow(&face(f64::NAN, 12.0)));
