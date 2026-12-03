@@ -8657,6 +8657,17 @@ fn construction_sets_every_selected_curve_and_point_one_way_and_leaves_out_the_r
         switched(&built, &[element("pa000001")]),
         switch(false, &["points.pa000001.construction"])
     );
+    // A point and a curve, both profile: both made construction, in pick order.
+    assert_eq!(
+        switched(&sketch, &[element("pa000001"), element("na000001")]),
+        switch(
+            true,
+            &[
+                "points.pa000001.construction",
+                "lines.na000001.construction"
+            ]
+        )
+    );
     // A curve's points aren't switched with it: only what's picked.
     assert_eq!(
         switched(&sketch, &[element("na000001")]),

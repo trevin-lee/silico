@@ -34734,7 +34734,9 @@ fn construction_whose_curves_an_undo_asked_before_it_removes_is_let_go_and_says_
     assert_eq!(text_of(&f.sessions, &h), CONSTRUCTING);
     assert_eq!(
         h.state().tabs()[0].message.as_deref(),
-        Some("Construction wasn't applied: the curves selected are no longer in the sketch")
+        Some(
+            "Construction wasn't applied: the curves and points selected are no longer in the sketch"
+        )
     );
     // At most the stale attempt, of the line, was sent.
     let sent = fields_sent(&h);

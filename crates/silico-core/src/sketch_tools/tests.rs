@@ -2405,7 +2405,23 @@ fn for_construction_the_preview_of_a_rectangle_under_way_is_construction() {
         ]
     );
     d.release(40.0, 30.0);
-    assert_eq!(d.adds(), [rectangle_10_10_40_30()]);
+    assert_eq!(
+        d.adds(),
+        [sorted(&[
+            "construction point (10, 10)",
+            "construction point (40, 10)",
+            "construction point (40, 30)",
+            "construction point (10, 30)",
+            "line (10, 10)-(40, 10)",
+            "line (40, 10)-(40, 30)",
+            "line (40, 30)-(10, 30)",
+            "line (10, 30)-(10, 10)",
+            "horizontal line (10, 10)-(40, 10)",
+            "vertical line (40, 10)-(40, 30)",
+            "horizontal line (40, 30)-(10, 30)",
+            "vertical line (10, 30)-(10, 10)",
+        ])]
+    );
     assert_eq!(d.made[0].lines.len(), 4);
     assert!(d.made[0].lines.iter().all(|l| l.construction));
     assert_eq!(d.made[0].points.len(), 4);

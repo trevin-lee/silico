@@ -454,8 +454,10 @@ pub struct Preview {
     /// or behind, where no arc passes.
     pub guides: Vec<[Xy; 2]>,
     /// Whether the entity's `lines`, `circles`, and `arcs` are construction, as the add
-    /// will make them ([`Context::construction`]): the canvas dashes them. The guides are
-    /// guides whatever it says.
+    /// will make them ([`Context::construction`]): the canvas dashes them. Its new `points`
+    /// are construction with them, as the add makes them; `construction_points` are those
+    /// construction whatever it says (a centre rectangle's centre). The guides are guides
+    /// whatever it says.
     pub construction: bool,
     /// What the entity under way measures, for the canvas to label, and nothing else: a
     /// line's length from its start to the pointer's end; a rectangle's width, then its

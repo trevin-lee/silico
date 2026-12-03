@@ -130,7 +130,7 @@ pub struct ConstructionSwitch {
 /// out, and so is what `members` doesn't hold. None when no curve or point is picked: then
 /// the palette's setting is what Construction turns.
 pub fn construction_switch(members: &Sketch, picks: &[Reference]) -> Option<ConstructionSwitch> {
-    let curve = |id: &ElementId| -> Option<(ElementKind, bool)> {
+    let switchable = |id: &ElementId| -> Option<(ElementKind, bool)> {
         let line = members.lines.iter().find(|line| &line.id == id);
         let circle = members.circles.iter().find(|circle| &circle.id == id);
         let arc = members.arcs.iter().find(|arc| &arc.id == id);
@@ -141,20 +141,20 @@ pub fn construction_switch(members: &Sketch, picks: &[Reference]) -> Option<Cons
             .or_else(|| point.map(|point| (ElementKind::Point, point.construction)))
     };
     let mut seen = BTreeSet::new();
-    let curves: Vec<(&ElementId, ElementKind, bool)> = picks
+    let switched: Vec<(&ElementId, ElementKind, bool)> = picks
         .iter()
         .filter_map(|pick| match pick {
             Reference::Element(id) => Some(id),
             Reference::Origin | Reference::XAxis | Reference::YAxis => None,
         })
         .filter(|id| seen.insert(*id))
-        .filter_map(|id| curve(id).map(|(kind, construction)| (id, kind, construction)))
+        .filter_map(|id| switchable(id).map(|(kind, construction)| (id, kind, construction)))
         .collect();
-    if curves.is_empty() {
+    if switched.is_empty() {
         return None;
     }
-    let construction = !curves.iter().all(|&(_, _, construction)| construction);
-    let mut fields = curves
+    let construction = !switched.iter().all(|&(_, _, construction)| construction);
+    let mut fields = switched
         .iter()
         .filter(|&&(_, _, held)| held != construction)
         .map(|(id, kind, _)| format!("{}.{id}.construction", kind.list()));
