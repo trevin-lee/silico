@@ -3352,6 +3352,43 @@ fn a_dim_of_0_draws_the_bodies_black_and_dims_changing_each_frame_each_draw_thei
 }
 
 #[test]
+fn an_untinted_face_drawn_at_a_new_dim_is_darkened_by_that_dim_not_the_one_before() {
+    // The front face untinted, so drawn with the dim's own material: at 0.18, then at 0.5,
+    // which makes its material again. BODY (170, 175, 182) in linear light, (0.4020, 0.4287,
+    // 0.4678), by hand, times 0.5: (0.2010, 0.2143, 0.2339), in sRGB (123.8, 127.6, 132.8),
+    // not 0.18's (76.0, 78.5, 81.9).
+    on_lavapipe(
+        "render::frame_tests::an_untinted_face_drawn_at_a_new_dim_is_darkened_by_that_dim_not_the_one_before",
+        |r| {
+            r.upload(1, &the_box()).unwrap();
+            let camera = front();
+            let plain_frame = frame(&camera, &[1], &[], None);
+            let image = |r: &mut Renderer, dim: f32| {
+                let commands = r.prepare(&Frame { dim, ..plain_frame }).unwrap();
+                composited(r, Some(commands))
+            };
+            image(r, SKETCH_DIM);
+            assert_eq!(r.dimmed.makes, 1);
+            let half = image(r, 0.5);
+            assert_eq!(r.dimmed.makes, 2);
+            let face: [f64; 3] = std::array::from_fn(|k| srgb_of(0.5 * linear(BODY[k])));
+            for (k, hand) in [123.8, 127.6, 132.8].into_iter().enumerate() {
+                assert!((face[k] - hand).abs() < 0.1, "{face:?}");
+            }
+            let mut inside = 0;
+            for (i, &pixel) in half.iter().enumerate() {
+                if into_the_front(i) >= 2.0 {
+                    let (x, y) = pixel_centre(i);
+                    assert_colour(pixel, face, 1.0, &format!("({x}, {y}) on the face"));
+                    inside += 1;
+                }
+            }
+            assert!(inside > 100, "{inside}");
+        },
+    );
+}
+
+#[test]
 fn a_failed_frame_lets_the_dims_material_go_and_the_next_dimmed_frame_makes_it_again() {
     // Nothing made on the GPU before a failed frame is trusted after it (`Renderer::failed`):
     // the dim's material, as the faces' meshes and the planes', is made again.

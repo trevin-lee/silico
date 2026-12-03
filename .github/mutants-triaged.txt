@@ -811,6 +811,20 @@ crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #
 # A frame's vertices' discs: a point cloud of none is drawn as nothing by re_renderer
 # (`PointCloudDrawData::new`'s empty vertices).
 crates/silico-render/src/render.rs | Renderer::build | replace > with >= | #625
+# The M5 milestone mutants from c09 to c24, silico-render's (#634). A hidden check's ray to
+# the eye: `&&` as `||` or `> 0` as `>= 0` lets through only a length of 0 or one that isn't
+# finite, whose direction (NaN, or 0) meets no triangle (`Line::meets`' det NaN or 0), so
+# `false` as the guard. A box whose least depth is exactly `below`, walked too: nothing in it
+# is met nearer than its least depth (`nearest_depth`), so no meeting is `< below`.
+crates/silico-render/src/render.rs | Caster::hidden | replace && with || | #634
+crates/silico-render/src/render.rs | Caster::hidden | replace > with >= | #634
+crates/silico-render/src/render.rs | Caster::hidden | replace < with <= | #634
+# Bits never set beforehand: an edge's number is under `EDGE_BIT` (bit 31, as
+# `check_render_mesh` has it), a vertex's a u32 under `VERTEX_BIT` (bit 32), and re_renderer
+# 0.38.1's `FLAG_PREMULTIPLIED_ALPHA` and `FLAG_DRAW_AS_CIRCLES` are 0b0100 and 0b0010.
+crates/silico-render/src/render.rs | edge_instance | replace | with ^ | #634
+crates/silico-render/src/render.rs | vertices | replace | with ^ | #634
+crates/silico-render/src/render.rs | vertices | replace | with ^ | #634
 # The M5 milestone mutants from c09 to c24 (#639), the app's.
 # A select's accessibility node: its `enabled` is the ui's, the same ui its response was
 # made in, so egui marks the node disabled from the response either way
