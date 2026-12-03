@@ -5037,6 +5037,94 @@ mod property_panel_drawn {
     }
 
     #[test]
+    fn a_dialogs_preview_is_a_done_rebuild_only_of_the_revision_its_tab_is_at() {
+        // The dialog of an added block on the part (Hole failed: one error), its tab at
+        // revision 2: a rebuild done of revision 2 says its errors; one done of the revision
+        // before, or one of revision 2 not done (faulted, or idle), says nothing yet.
+        use silico_core::command::{Rebuild, RebuildState, Status};
+        let preview = |state: RebuildState, revision: u64| {
+            let mut tab = part();
+            tab.revision = Revision::from_number(2).unwrap();
+            let mut dialog = Dialog::new(Kind::Box, None, 1);
+            dialog.added(fid("b0000001"));
+            tab.dialog = Some(dialog);
+            tab.status = Some(Status {
+                features: Some(2),
+                gated: true,
+                transaction: None,
+                running: None,
+                reads: Vec::new(),
+                rebuild: Rebuild {
+                    revision: Revision::from_number(revision).unwrap(),
+                    state,
+                    progress: None,
+                },
+                disk: None,
+                drag: None,
+            });
+            preview_of(&tab)
+        };
+        assert_eq!(
+            preview(RebuildState::Done, 2),
+            Some(properties::Preview::Errors(1))
+        );
+        assert_eq!(preview(RebuildState::Done, 1), None);
+        assert_eq!(preview(RebuildState::Faulted, 2), None);
+        assert_eq!(preview(RebuildState::Idle, 2), None);
+    }
+
+    #[test]
+    fn a_fields_long_value_is_clipped_short_of_its_unit_as_the_prototypes_input() {
+        // `.field input { padding: 0 6px }`, then `.field .unit { padding: 0 6px 0 0 }` at
+        // its right: a value longer than the field is cut off 6 before the unit, which ends 6
+        // before the field's border.
+        const LONG: &str =
+            "10.000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+        let mut dialog = Dialog::new(Kind::Box, None, 1);
+        let length = dialog
+            .inputs
+            .iter_mut()
+            .find(|input| input.label == "Length")
+            .unwrap();
+        length.value = crate::dialog::Value::Length(LONG.to_owned());
+        let h = dialog_drawn(dialog, None);
+        let field = h.get_by_role_and_label(Role::TextInput, "Length").rect();
+        let unit = painted(&h)
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Text(shown) if shown.galley.text() == "mm" && field.contains(shown.pos) => {
+                    Some(shown)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(near(
+            unit.pos.x,
+            field.right() - css::BORDER - css::UNIT_PADDING - unit.galley.size().x
+        ));
+        let text_right = unit.pos.x - css::INPUT_PADDING;
+        // Where the value is clipped: egui's text area, 1 wider for its cursor, its margins
+        // whole points (the unit's room rounded up).
+        let clipped: Vec<f32> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(shown) if shown.galley.text() == LONG => {
+                    Some(clipped.clip_rect.right() - 1.0)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clipped.len(), 1, "the length's text");
+        assert!(
+            clipped[0] <= text_right && clipped[0] > text_right - 1.0,
+            "the value's room ends at {}, not {text_right}",
+            clipped[0]
+        );
+    }
+
+    #[test]
     fn the_preview_is_drawn_as_dlg_status_in_each_state() {
         let dialog = || Dialog::new(Kind::Box, None, 1);
         let line = |h: &Harness<'_, (Dialog, Action)>, words: &str, ink: Color32| {

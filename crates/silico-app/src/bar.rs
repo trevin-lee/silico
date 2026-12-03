@@ -640,6 +640,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_tab_is_in_the_strips_view_only_whole_or_filling_it() {
+        // The strip's view from x = 100 to 300 (its clip), within half a point: a tab inside
+        // it is in view; one cut by either end isn't, and is scrolled to; one wider than the
+        // view, filling it, is as much of it as fits.
+        let seen = Rc::new(Cell::new(Vec::new()));
+        let kept = Rc::clone(&seen);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(600.0, 100.0))
+            .build_ui(move |ui| {
+                ui.set_clip_rect(Rect::from_min_max(
+                    Pos2::new(100.0, 0.0),
+                    Pos2::new(300.0, 100.0),
+                ));
+                let tab = ui.allocate_response(Vec2::new(10.0, 10.0), Sense::click());
+                let mut found = Vec::new();
+                for (left, right) in [
+                    (100.0, 300.0),
+                    (150.0, 250.0),
+                    (99.75, 140.0),
+                    (60.0, 140.0),
+                    (260.0, 340.0),
+                    (60.0, 340.0),
+                ] {
+                    let drawn = DocTabResponse {
+                        tab: tab.clone(),
+                        close: tab.clone(),
+                        rect: Rect::from_min_max(Pos2::new(left, 20.0), Pos2::new(right, 40.0)),
+                    };
+                    found.push(drawn.in_view(ui));
+                }
+                kept.set(found);
+            });
+        h.run_steps(2);
+        assert_eq!(seen.take(), [true, true, true, false, false, true]);
+    }
+
+    #[test]
     fn a_bar_button_behind_a_modal_keeps_its_own_look_on_or_off_and_shown_on() {
         crate::modal::tests::drawn_alike_behind(|ui, on| {
             button(ui, Icon::Save, None, "Save", on, None);

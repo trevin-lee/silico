@@ -43267,6 +43267,39 @@ fn an_intersection_opened_on_a_selected_face_takes_no_body_and_esc_puts_the_face
 }
 
 #[test]
+fn a_subtractions_add_is_sent_at_once_reading_no_body_as_only_a_sweep_reads_one() {
+    // Tab::advance: a sweep's base is the body its sketch is on, read from the document
+    // before its add (`Under::Base`); a subtraction's base and tool are its own boxes, so its
+    // add, its boxes filled, is sent at once, with no frame between, nothing read first.
+    let f = fixture();
+    let (mut h, _) = f.opened("blocks.silico", TWO_BLOCKS);
+    step_until(&mut h, "the browser's bodies", |h| {
+        shows(h, "Browser", "Other")
+    });
+    modify(&mut h, "Subtract");
+    settled(&mut h);
+    {
+        let sessions = Arc::clone(&f.sessions);
+        let tab = &mut h.state_mut().tabs_mut()[0];
+        let bodies =
+            ["k7f2qx3m", "a91cw0de"].map(|id| silico_core::document::FeatureId::new(id).unwrap());
+        tab.dialog.as_mut().unwrap().take_bodies(&bodies, None);
+        assert!(tab.dialog_changed(&sessions));
+        assert!(!tab.reading_body());
+        assert!(tab.dialog.as_ref().unwrap().adding);
+    }
+    added(&mut h);
+    settled(&mut h);
+    assert_eq!(
+        fields_of(&text_of(&f.sessions, &h), "Subtract"),
+        Some(expected(
+            r#"{"type": "cut", "name": "Subtract", "base": "k7f2qx3m", "tool": "a91cw0de"}"#
+        ))
+    );
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn a_subtraction_whose_tool_misses_its_target_shows_the_cores_refusal_and_cancel_undoes_it() {
     // The two blocks don't meet, so the cut removes nothing, which the core refuses (S7's
     // rule, #386): its words in the dialog, as a fillet's refusal is shown.
@@ -46646,6 +46679,52 @@ fn use_in_the_fillets_dialog_then_cancel_puts_the_text_back_byte_for_byte() {
     step_until(&mut h, "broken again", |h| {
         h.state().tabs()[0].errors() == 1
     });
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn use_in_the_fillets_dialog_reads_the_candidate_on_the_base_its_box_of_edges_holds() {
+    // The candidate is read on the body the dialog's box of edges is on, the dialog's own,
+    // whatever the tab's timeline holds: here none (its read let go), as before a read of it
+    // answers. Used, it's written in the broken name's place, as with the timeline read, and
+    // nothing is refused.
+    let f = fixture();
+    let (mut h, _record) = corner_broken(&f, CORNER);
+    edit_from_the_timeline(&mut h, "Inside corner");
+    boxed_until(&mut h, &["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"]);
+    step_until(&mut h, "the candidates in the dialog", |h| {
+        dialog(h)
+            .query_by_role_and_label(Role::Button, &format!("Use {EDGE6}"))
+            .is_some()
+    });
+    settled(&mut h);
+    let used = dialog(&h)
+        .get_by_role_and_label(Role::Button, &format!("Use {EDGE6}"))
+        .rect()
+        .center();
+    h.state_mut().tabs_mut()[0].timeline = None;
+    h.input_mut()
+        .events
+        .push(eframe::egui::Event::PointerMoved(used));
+    for pressed in [true, false] {
+        h.input_mut()
+            .events
+            .push(eframe::egui::Event::PointerButton {
+                pos: used,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+    }
+    step(&mut h);
+    assert_eq!(h.state().tabs()[0].message, None);
+    boxed_until(&mut h, &["k7f2qx3m.box.Edge1", EDGE6]);
+    settled(&mut h);
+    assert_eq!(
+        written(&f.sessions, &h, "Inside corner", "edges"),
+        Some(plain(&format!(r#"["k7f2qx3m.box.Edge1", "{EDGE6}"]"#)))
+    );
+    assert_eq!(h.state().tabs()[0].message, None);
     assert_eq!(never_waits::waits(), 0);
 }
 
