@@ -392,6 +392,35 @@ mod tests {
     }
 
     #[test]
+    fn enter_exports_only_what_the_dialog_would_take_with_nothing_running_and_nothing_asked() {
+        // Enter is the dialog's Export (its default button): a valid request with nothing
+        // running and no Replace question asked exports it; while an export runs, or while
+        // the dialog asks whether to replace a file, Enter does nothing, as Export is off.
+        let form = form();
+        let shown = |running: bool, replacing: Option<&'static Path>| Shown {
+            running,
+            replacing,
+            said: None,
+            browse: None,
+        };
+        let request = form.request(&[]).unwrap();
+        assert_eq!(
+            form.enter(&[], &shown(false, None)),
+            Action::Export(request)
+        );
+        assert_eq!(form.enter(&[], &shown(true, None)), Action::None);
+        let there = Path::new("/work/bracket.3mf");
+        assert_eq!(form.enter(&[], &shown(false, Some(there))), Action::None);
+        assert_eq!(form.enter(&[], &shown(true, Some(there))), Action::None);
+        // An invalid request (a tolerance that isn't a length): nothing, whatever's shown.
+        let unreadable = ExportForm {
+            tolerance: "x".to_owned(),
+            ..form
+        };
+        assert_eq!(unreadable.enter(&[], &shown(false, None)), Action::None);
+    }
+
+    #[test]
     fn a_tolerance_that_doesnt_read_as_a_length_shows_red() {
         for typed in ["0.1", " 0.25 ", "1e-5", "0"] {
             assert!(!unreadable(typed), "{typed:?}");

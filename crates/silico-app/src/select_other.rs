@@ -2324,6 +2324,43 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_over_the_list_steps_it_with_the_pointer_resting_there() {
+        // The pointer moved onto the list lights the row under it; then, resting there (no
+        // move, so nothing lights by the pointer), the wheel down a line, with no pointer in
+        // the canvas's frame: the next row on, as the wheel over the list steps it.
+        use egui::MouseWheelUnit::Line;
+        let ctx = themed();
+        let mut so = SelectOther {
+            menu: Some(opened(4, Phase::Context)),
+            ..Default::default()
+        };
+        so.menu.as_mut().unwrap().list();
+        for time in 1..=3 {
+            pass(&ctx, time, Vec::new(), |ui| {
+                so.show(ui.ctx());
+            });
+        }
+        let list = ctx
+            .memory(|memory| memory.area_rect(so.menu.as_ref().unwrap().layer().id))
+            .unwrap();
+        pass(
+            &ctx,
+            4,
+            vec![egui::Event::PointerMoved(list.center())],
+            |ui| {
+                so.wheel(ui.ctx(), &canvas(Vec::new(), Vec::new(), None));
+                so.show(ui.ctx());
+            },
+        );
+        let lit = so.menu.as_ref().unwrap().lit.unwrap();
+        pass(&ctx, 5, vec![wheeled(Line, -1.0)], |ui| {
+            so.wheel(ui.ctx(), &canvas(Vec::new(), Vec::new(), None));
+            so.show(ui.ctx());
+        });
+        assert_eq!(so.menu.as_ref().unwrap().lit, Some((lit + 1) % 4));
+    }
+
+    #[test]
     fn a_face_read_under_a_resting_pointer_leaves_the_keys_light_on_edit() {
         // #444's review. Over the top: its head, then Select Other…, Edit Block, a separator,
         // and Hide Block. The pointer moved onto Hide lights it; the keys step back to Edit,

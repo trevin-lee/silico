@@ -1141,6 +1141,31 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_one_row_starts_6_under_the_words_and_the_banner_ends_under_it() {
+        // One row and nothing after it: the row 6 under the second line, no row gap above it
+        // (`.diff`'s `gap: 2px` is between rows), and the banner ending under it, padded.
+        let h = listing(&[("Block", "height", "10 → 11")], &[]);
+        let banner = banner_rect(&h, css::INFO.0);
+        let (_, text_left, _) = insides(banner);
+        let sub = text_shape(&h, &SUB.map(|(part, _)| part).concat());
+        let top = sub.pos.y + sub.galley.size().y + DIFF_TOP;
+        let cells = ["Block", "height", "10 → 11"].map(|text| text_shape(&h, text));
+        at(cells[0].pos, Pos2::new(text_left, top), "the row");
+        let bottom = cells
+            .iter()
+            .map(|cell| cell.pos.y + cell.galley.size().y)
+            .fold(0.0, f32::max);
+        assert!(
+            near(
+                banner.bottom(),
+                bottom + css::BANNER_PAD_BOTTOM + css::BORDER
+            ),
+            "the banner ends at {}, not under its row at {bottom}",
+            banner.bottom()
+        );
+    }
+
+    #[test]
     fn a_list_of_only_a_line_after_starts_6_under_the_words() {
         // No rows (the reload's diff refused, say): the line alone, 6 under the second
         // line, no row gap above it, and the banner ending under it.

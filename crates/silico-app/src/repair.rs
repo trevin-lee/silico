@@ -498,6 +498,45 @@ mod tests {
     }
 
     #[test]
+    fn a_fillet_and_a_chamfer_are_read_from_the_document_as_dressings_and_nothing_else_is() {
+        // The block, a fillet of two of its edges, and a chamfer of one: each dressing's
+        // base and edges as its line holds them, the chamfer's marked so (its last edge's
+        // words say "chamfer"); the block is none.
+        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 6, "features": [
+            {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10},
+            {"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "k7f2qx3m", "edges": ["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"], "radius": 1},
+            {"id": "c0000001", "type": "chamfer", "v": 1, "name": "Bevel", "base": "f0000001", "edges": ["f0000001.fillet.Edge3"], "size": {"distance": 0.5}}
+        ]}"#;
+        let document = silico_core::document::read(text.as_bytes()).unwrap();
+        assert_eq!(
+            Dressing::of(&document, &id("f0000001")),
+            Some(Dressing {
+                base: id("k7f2qx3m"),
+                edges: vec![
+                    "k7f2qx3m.box.Edge1".to_owned(),
+                    "k7f2qx3m.box.Edge5".to_owned()
+                ],
+                chamfer: false,
+            })
+        );
+        let chamfer = Dressing::of(&document, &id("c0000001"));
+        assert_eq!(
+            chamfer,
+            Some(Dressing {
+                base: id("f0000001"),
+                edges: vec!["f0000001.fillet.Edge3".to_owned()],
+                chamfer: true,
+            })
+        );
+        assert_eq!(
+            chamfer.unwrap().removable("Bevel").unwrap_err(),
+            last_edge_words("Bevel", true)
+        );
+        assert_eq!(Dressing::of(&document, &id("k7f2qx3m")), None);
+        assert_eq!(Dressing::of(&document, &id("z0000001")), None);
+    }
+
+    #[test]
     fn remove_drops_the_broken_name_alone_but_never_the_last_edge() {
         let dressing = fillet(&[
             "k7f2qx3m.box.Edge1",

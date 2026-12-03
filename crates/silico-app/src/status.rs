@@ -1536,6 +1536,96 @@ mod tests {
     }
 
     #[test]
+    fn the_spinners_head_is_its_top_quarter_turned_clockwise_a_turn_each_seven_tenths() {
+        // `.spinner`: 11 across, its 1.5 border's middle 11 / 2 - 1.5 / 2 = 4.75 from its
+        // centre; `border-top-color` Gray.1000 over a round box is its top quarter, from the
+        // upper left (225 degrees round, y down) a quarter turn clockwise to the upper right;
+        // `animation: spin .7s linear infinite` turns it `t / .7s` of a turn on.
+        let h = drawn(bar_of(
+            Said::Rebuilding {
+                preview: false,
+                progress: None,
+            },
+            (true, false),
+            Saved::Saved,
+            None,
+        ));
+        let time = h.ctx.input(|input| input.time);
+        assert!(time > 0.0, "the harness's clock: {time}");
+        let turned = (time / 0.7).fract() as f32 * std::f32::consts::TAU;
+        let radius = 11.0 / 2.0 - 1.5 / 2.0;
+        let centre = Pos2::new(
+            BAR.left() + css::PADDING_LEFT + css::ITEM_PADDING + 11.0 / 2.0,
+            middle(),
+        );
+        let heads: Vec<egui::epaint::PathShape> = painted(&h)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Path(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heads.len(), 1, "the spinner's head");
+        let head = &heads[0];
+        assert!(!head.closed);
+        assert_eq!(head.stroke.width, 1.5);
+        assert_eq!(
+            head.stroke.color,
+            egui::epaint::ColorMode::Solid(css::G1000)
+        );
+        let start = (-135.0f32).to_radians() + turned;
+        let point = |angle: f32| centre + Vec2::new(libm::cosf(angle), libm::sinf(angle)) * radius;
+        let (first, last) = (head.points[0], head.points[head.points.len() - 1]);
+        assert!(
+            (first - point(start)).length() < 1e-3,
+            "the head starts at {first:?}, not {:?}",
+            point(start)
+        );
+        let end = start + std::f32::consts::FRAC_PI_2;
+        assert!(
+            (last - point(end)).length() < 1e-3,
+            "the head ends at {last:?}, not {:?}",
+            point(end)
+        );
+        for p in &head.points {
+            assert!(
+                ((*p - centre).length() - radius).abs() < 1e-3,
+                "{p:?} is off the ring"
+            );
+        }
+        // A quarter turn, evenly, clockwise: each point a 64th of a turn on from the last.
+        for pair in head.points.windows(2) {
+            let step = ((pair[1] - centre).angle() - (pair[0] - centre).angle())
+                .rem_euclid(std::f32::consts::TAU);
+            assert!(
+                (step - std::f32::consts::TAU / 64.0).abs() < 1e-3,
+                "a step of {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rebuild_none_of_whose_steps_is_done_fills_none_of_its_progress() {
+        // `.progress > i { width: 0% }`: the track alone, Gray.300, nothing of Gray.800.
+        let h = drawn(bar_of(
+            Said::Rebuilding {
+                preview: false,
+                progress: Some((0, 7)),
+            },
+            (true, false),
+            Saved::Saved,
+            None,
+        ));
+        let fills: Vec<Color32> = rects(&h)
+            .into_iter()
+            .filter(|shape| shape.brush.is_none() && shape.fill != Color32::TRANSPARENT)
+            .map(|shape| shape.fill)
+            .collect();
+        assert!(fills.contains(&css::G300), "{fills:?}");
+        assert!(!fills.contains(&css::G800), "{fills:?}");
+    }
+
+    #[test]
     fn a_rebuild_running_stopped_or_failed_is_drawn_in_its_states_colours() {
         // Running: its words strong (`.st-item.strong`), the spinner's ring, the progress
         // bar 2 after the item, 3 of 7 of its 70 filled Gray.800 on Gray.300; Stop on in

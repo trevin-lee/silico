@@ -2641,3 +2641,159 @@ fn an_extend_press_released_past_the_pick_sends_nothing_and_escape_clears_its_pr
     assert_eq!(desk.mode.tools.choice(), None);
     assert_eq!(desk.mode.tools.preview(), &Preview::default());
 }
+
+// ---- The M5 milestone mutants, c09 to c24 ----
+
+#[test]
+fn a_steps_crossing_with_a_line_is_never_found_off_the_line_when_its_cross_product_overflows() {
+    // From the origin to (1e300, 0), and the line x = 5 from (5, 0) to (5, 1e10): they
+    // meet at (5, 0), 5e-301 of the way along, but the step's and the line's directions'
+    // cross product, 1e300 · 1e10, is past f64's range. Whatever is found is where they
+    // meet: a crossing at x = 5, never one at the step's start, 5 mm off the line.
+    let line = Curve::Line {
+        from: [5.0, 0.0],
+        to: [5.0, 1e10],
+    };
+    for (t, at) in crossings([0.0, 0.0], [1e300, 0.0], line) {
+        assert!(
+            (at[0] - 5.0).abs() < 1e-9 && at[1].abs() < 1e-9,
+            "found at {at:?}, {t} along: not on x = 5"
+        );
+    }
+}
+
+#[test]
+fn a_step_touching_a_circle_crosses_it_once_where_it_touches() {
+    // y = 1 from x = −1 to 1 touches the unit circle about the origin at (0, 1), halfway
+    // along: |(−1 + 2t, 1)|² = 1 has the one root t = 1/2 (its discriminant exactly 0).
+    let circle = Curve::Round {
+        centre: [0.0, 0.0],
+        radius: 1.0,
+        start: 0.0,
+        sweep: TAU,
+    };
+    assert_eq!(
+        crossings([-1.0, 1.0], [1.0, 1.0], circle),
+        [(0.5, [0.0, 1.0])]
+    );
+}
+
+#[test]
+fn a_trims_pick_of_no_positive_number_is_taken_as_none() {
+    // na000001 alone, from (0, 0) to (40, 0). The tolerance, as the core takes one: a pick
+    // that isn't a positive number is none (`Input::tolerance`). So a pick of −1 or of
+    // infinity takes a click exactly on the line, at (5, 0), and nothing half a millimetre
+    // off it, at (5, 0.5); a pick of 1 takes both.
+    let mut sketch = empty();
+    sketch.points = vec![point("pa000001", 0.0, 0.0), point("pa000002", 40.0, 0.0)];
+    sketch.lines = vec![line("na000001", "pa000001", "pa000002")];
+    let read = under(sketch);
+    let feature = sketch_id();
+    let trims = |tolerance: f64, at: [f64; 2]| {
+        let input = input(&read, &feature, tolerance);
+        let mut tools = Tools::default();
+        tools.choose(Some(Choice::Trim));
+        tools.handle(&input, Event::Press(at), Default::default());
+        tools.handle(&input, Event::Release(at), Default::default());
+        tools.take_requests()
+    };
+    let trimmed = |pick: [f64; 2]| {
+        vec![Request::Trim {
+            curve: id("na000001"),
+            pick,
+        }]
+    };
+    for none in [-1.0, f64::INFINITY] {
+        assert_eq!(trims(none, [5.0, 0.0]), trimmed([5.0, 0.0]), "{none}");
+        assert_eq!(trims(none, [5.0, 0.5]), [], "{none}");
+    }
+    assert_eq!(trims(1.0, [5.0, 0.5]), trimmed([5.0, 0.5]));
+}
+
+#[test]
+fn what_trim_said_is_kept_till_it_says_something_else_or_asks_an_edit() {
+    // na000001 alone, from (0, 0) to (40, 0); a pick of 0.7. A click on nothing says so; a
+    // move after it says nothing, and what was said is kept; a click on the line asks its
+    // trim, and what was said before is let go.
+    let mut sketch = empty();
+    sketch.points = vec![point("pa000001", 0.0, 0.0), point("pa000002", 40.0, 0.0)];
+    sketch.lines = vec![line("na000001", "pa000001", "pa000002")];
+    let read = under(sketch);
+    let feature = sketch_id();
+    let input = input(&read, &feature, 0.7);
+    let mut tools = Tools::default();
+    tools.choose(Some(Choice::Trim));
+    tools.handle(&input, Event::Press([5.0, 9.0]), Default::default());
+    tools.handle(&input, Event::Release([5.0, 9.0]), Default::default());
+    assert_eq!(tools.said(), Some(NOTHING_TO_TRIM));
+    tools.handle(&input, Event::Move([6.0, 9.0]), Default::default());
+    assert_eq!(tools.said(), Some(NOTHING_TO_TRIM));
+    tools.handle(&input, Event::Press([5.0, 0.0]), Default::default());
+    tools.handle(&input, Event::Release([5.0, 0.0]), Default::default());
+    assert_eq!(tools.take_requests().len(), 1);
+    assert_eq!(tools.said(), None);
+}
+
+#[test]
+fn extend_notes_a_newer_reads_revision_its_events_come_with() {
+    // `walled`'s line, from (0, 0) to (10, 0), clicked at (8, 0.2) on r0's read: its extend
+    // asked. Its next event comes with r1's read (no `settle` between), which Extend notes
+    // as seen; so the answer that the extend made r1 lets it go at once, and the next click,
+    // on r1's read, asks again.
+    let read = under(walled());
+    let feature = sketch_id();
+    let r1 = Revision::OPENED.next().unwrap();
+    let mut tools = Tools::default();
+    tools.choose(Some(Choice::Extend));
+    let first = input(&read, &feature, 0.7);
+    tools.handle(&first, Event::Press([8.0, 0.2]), Default::default());
+    tools.handle(&first, Event::Release([8.0, 0.2]), Default::default());
+    assert_eq!(tools.take_requests().len(), 1);
+    let newer = Input {
+        revision: r1,
+        ..input(&read, &feature, 0.7)
+    };
+    tools.handle(&newer, Event::Move([8.0, 0.2]), Default::default());
+    tools.extend_made(r1);
+    tools.handle(&newer, Event::Press([8.0, 0.2]), Default::default());
+    tools.handle(&newer, Event::Release([8.0, 0.2]), Default::default());
+    assert_eq!(tools.take_requests().len(), 1);
+}
+
+#[test]
+fn the_canvas_menu_closes_its_menu_once_an_item_is_asked_and_not_before() {
+    // Hosted in a closable `Ui`, as a menu is: drawn and nothing clicked, it stays open;
+    // Cancel sketch clicked, it closes.
+    use crate::sketch::bar::{MenuAction, canvas_menu};
+    use egui_kittest::kittest::Queryable;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let closing = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&closing);
+    let mut h = egui_kittest::Harness::new_ui(move |ui| {
+        ui.scope_builder(eframe::egui::UiBuilder::new().closable(), |ui| {
+            let action = canvas_menu(ui, true);
+            seen.set(Some((action, ui.should_close())));
+        });
+    });
+    h.run();
+    assert_eq!(closing.get(), Some((MenuAction::None, false)));
+    h.get_by_label("Cancel sketch").click();
+    h.step();
+    assert_eq!(closing.get(), Some((MenuAction::Cancel, true)));
+}
+
+#[test]
+fn smart_dimensions_box_placing_an_angle_is_in_degrees() {
+    // `boxed`'s bottom side, na000001 (0, 0) to (40, 0), picked at (20, 0), and its right
+    // side, na000002 (40, 0) to (40, 20), at (40, 10): two lines that meet, so an angle (as
+    // SolidWorks dimensions two lines that aren't parallel), placed inside the corner at
+    // (35, 5): its 90° in the Modify box, its unit degrees.
+    let mut desk = Desk::new(Choice::Dimension, boxed());
+    desk.frame(&click(20.0, 0.0));
+    desk.frame(&click(40.0, 10.0));
+    desk.frame(&click(35.0, 5.0));
+    assert_eq!(modify_text(&desk).as_deref(), Some("90"));
+    let view = desk.mode.modify_view().unwrap();
+    assert_eq!((view.unit, view.placing), ("°", true));
+}
