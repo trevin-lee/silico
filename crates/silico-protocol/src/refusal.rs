@@ -1375,7 +1375,10 @@ mod tests {
         );
         // Each status's advice: those OCCT says why for, and the rest.
         for (status, advice) in [
-            (OffsetStatus::NotConnectedShell, "remove fewer faces"),
+            (
+                OffsetStatus::NotConnectedShell,
+                "the faces left aren't connected to each other: remove fewer faces",
+            ),
             (OffsetStatus::C0Geometry, "isn't smooth"),
             (
                 OffsetStatus::BadNormalsOnGeometry,
@@ -1385,9 +1388,9 @@ mod tests {
                 OffsetStatus::MixedConnectivity,
                 "partly smoothly and partly at an angle",
             ),
-            (OffsetStatus::UnknownError, "try a thinner wall"),
-            (OffsetStatus::NoError, "try a thinner wall"),
-            (OffsetStatus::Other { code: 99 }, "try a thinner wall"),
+            (OffsetStatus::UnknownError, THICK_SOLID),
+            (OffsetStatus::NoError, THICK_SOLID),
+            (OffsetStatus::Other { code: 99 }, THICK_SOLID),
         ] {
             let (message, suggestion) = said(Refusal::OffsetNotDone { status });
             assert_eq!(
@@ -1397,7 +1400,13 @@ mod tests {
                     status.name()
                 )
             );
-            assert!(suggestion.contains(advice), "{status:?}: {suggestion}");
+            // Each says its own, and only the rest fall back to the general advice.
+            if advice == THICK_SOLID || advice.contains(':') {
+                assert_eq!(suggestion, advice, "{status:?}");
+            } else {
+                assert!(suggestion.contains(advice), "{status:?}: {suggestion}");
+                assert_ne!(suggestion, THICK_SOLID, "{status:?}");
+            }
         }
         let off = |distance: f64| {
             said(Refusal::OffsetsOff {

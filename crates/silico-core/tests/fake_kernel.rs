@@ -2248,3 +2248,37 @@ fn a_thick_solid_reads_back_only_as_a_request_could_have_made_it() {
         assert_eq!(error.code(), ErrorCode::InvalidInput, "{line}");
     }
 }
+
+#[test]
+fn a_thick_solid_as_a_booleans_tool_reads_back_as_built() {
+    // A thick solid made after another shape's steps, as a boolean's tool: its step's input
+    // shifted past the base's, so the whole reads back and says what made it.
+    let kernel = FakeKernel::new(1).unwrap();
+    let base = run(
+        &kernel,
+        KernelRequest::make(block(40.0, 40.0, 10.0)).unwrap(),
+    );
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let shell = run(
+        &kernel,
+        KernelRequest::thick_solid(&cube, &[6], -2.0, ThickJoin::Arc).unwrap(),
+    );
+    let fused = run(
+        &kernel,
+        KernelRequest::boolean(BooleanOp::Fuse, &base, &shell.shape),
+    );
+    assert_eq!(
+        std::str::from_utf8(fused.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 40 40 10\nbox 20 20 20\nthick 1 -2 arc 6\nfuse 0 2\n"
+    );
+    assert_eq!(
+        FakeKernel::describe(&fused.shape).as_deref(),
+        Some("fuse(box(40, 40, 10), thick(box(20, 20, 20), -2, arc, [6]))")
+    );
+    // It reads back: the fake summarizes it, and the shell's 11 faces follow the base's 6.
+    let summary = run(&kernel, KernelRequest::summarize(&fused.shape));
+    assert_eq!(summary.faces, 17);
+}
