@@ -14,7 +14,7 @@ use silico_core::fake::FakeKernel;
 use silico_core::kernel::{
     Axis, Blob, BooleanOp, BuiltData, ClientId, Clients, CopiesOp, Curve, ElementCounts,
     ElementKind, FaceRegions, Generation, Kernel, KernelRequest, Op, Placement, Primitive, Region,
-    ShapeData, SketchPlane,
+    ShapeData, SketchPlane, ThickJoin,
 };
 use silico_core::pool::Outcome;
 use silico_protocol::PointPlace;
@@ -2109,4 +2109,176 @@ fn each_solid_the_fake_makes_lists_its_faces() {
         cut.history.topology.solid_faces,
         vec![vec![1, 2, 3, 4, 6, 8], vec![5, 7, 9]]
     );
+}
+
+#[test]
+fn a_thick_solid_is_built_symbolically_each_kept_face_generating_its_offset() {
+    // A 20 cube, its top (Face6) removed, 2 inward (docs/ports/shell.md, §7): faces 1 to 5
+    // kept as themselves and generating their offsets, 7 to 11 in turn; the top modified
+    // into Face6, the rim; every edge and vertex kept; 11 faces, 12 edges, 8 vertices, one
+    // solid of every face; an offset face has no edges of its own; the measures the cube's.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let made = run(
+        &kernel,
+        KernelRequest::thick_solid(&cube, &[6], -2.0, ThickJoin::Arc).unwrap(),
+    );
+    assert_eq!(
+        FakeKernel::describe(&made.shape).as_deref(),
+        Some("thick(box(20, 20, 20), -2, arc, [6])")
+    );
+    assert_eq!(
+        std::str::from_utf8(made.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 20 20 20\nthick 0 -2 arc 6\n"
+    );
+    let history = &made.history;
+    assert_eq!(history.result, counts(11, 12, 8, 1));
+    let faces = &history.inputs[0].faces;
+    for n in 1..=5u32 {
+        let fate = &faces[n as usize - 1];
+        assert_eq!(fate.kept, Some(n));
+        assert!(fate.modified.is_empty());
+        let generated: Vec<u32> = fate.generated.iter().map(|r| r.element.index).collect();
+        assert_eq!(generated, [6 + n]);
+        assert!(
+            fate.generated
+                .iter()
+                .all(|r| r.element.kind == ElementKind::Face)
+        );
+    }
+    let top = &faces[5];
+    assert_eq!(top.kept, None);
+    assert!(top.generated.is_empty());
+    assert_eq!(top.modified.len(), 1);
+    assert_eq!(
+        (top.modified[0].element.kind, top.modified[0].element.index),
+        (ElementKind::Face, 6)
+    );
+    for (n, fate) in (1u32..).zip(&history.inputs[0].edges) {
+        assert_eq!(fate.kept, Some(n));
+    }
+    for (n, fate) in (1u32..).zip(&history.inputs[0].vertices) {
+        assert_eq!(fate.kept, Some(n));
+    }
+    let topology = &history.topology;
+    assert_eq!(topology.solid_faces, [(1..=11).collect::<Vec<u32>>()]);
+    assert!(topology.face_edges[6..].iter().all(Vec::is_empty));
+    assert_eq!(topology.face_edges.len(), 11);
+    history.validate(1).unwrap();
+    let summary = run(&kernel, KernelRequest::summarize(&made.shape));
+    assert_eq!(summary.volume, 8000.0);
+    assert_eq!(summary.faces, 11);
+    // Removing two faces: the others' offsets numbered after the six, in face order.
+    let tube = run(
+        &kernel,
+        KernelRequest::thick_solid(&cube, &[6, 5], -2.0, ThickJoin::Intersection).unwrap(),
+    );
+    assert_eq!(tube.history.result.faces, 10);
+    let generated: Vec<u32> = tube.history.inputs[0].faces[..4]
+        .iter()
+        .map(|f| f.generated[0].element.index)
+        .collect();
+    assert_eq!(generated, [7, 8, 9, 10]);
+}
+
+#[test]
+fn a_thick_solid_the_kernel_refuses_the_fake_refuses() {
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    // Values the request refuses never reach the kernel.
+    let calls = kernel.calls().len();
+    for (faces, thickness) in [(vec![6], 0.0), (vec![], -2.0), (vec![6, 6], -2.0)] {
+        let error = KernelRequest::thick_solid(&cube, &faces, thickness, ThickJoin::Arc)
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), ErrorCode::InvalidInput);
+    }
+    assert_eq!(kernel.calls().len(), calls);
+    // What the kernel refuses against the shape, the fake refuses too.
+    for faces in [vec![7], vec![0], vec![1, 2, 3, 4, 5, 6]] {
+        let outcome = kernel
+            .submit(
+                Generation(0),
+                KernelRequest::thick_solid(&cube, &faces, -2.0, ThickJoin::Arc).unwrap(),
+            )
+            .wait();
+        let Outcome::Done(Err(error)) = outcome else {
+            panic!("{faces:?}: {outcome:?}")
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{faces:?}");
+        assert_eq!(error.parameter(), Some("faces"), "{faces:?}");
+    }
+}
+
+#[test]
+fn a_thick_solid_reads_back_only_as_a_request_could_have_made_it() {
+    let kernel = FakeKernel::new(1).unwrap();
+    let read = |text: &str| {
+        let shape = ShapeData::checked(Blob::inline(text.as_bytes().to_vec()), true);
+        kernel
+            .submit(Generation(0), KernelRequest::summarize(&shape))
+            .wait()
+    };
+    assert!(matches!(
+        read("silico fake shape 1\nbox 20 20 20\nthick 0 2 intersection 5,6\n"),
+        Outcome::Done(Ok(_))
+    ));
+    for line in [
+        "thick 0 0 arc 6",
+        "thick 0 -2 arc 7",
+        "thick 0 -2 arc 0",
+        "thick 0 -2 arc 1,2,3,4,5,6",
+        "thick 0 -2 arc 6,6",
+        "thick 0 -2 arc 6,5",
+        "thick 0 -2 tangent 6",
+        "thick 0 -2 arc",
+        "thick 1 -2 arc 6",
+    ] {
+        let text = format!("silico fake shape 1\nbox 20 20 20\n{line}\n");
+        let outcome = read(&text);
+        let Outcome::Done(Err(error)) = outcome else {
+            panic!("{line}: {outcome:?}")
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{line}");
+    }
+}
+
+#[test]
+fn a_thick_solid_as_a_booleans_tool_reads_back_as_built() {
+    // A thick solid made after another shape's steps, as a boolean's tool: its step's input
+    // shifted past the base's, so the whole reads back and says what made it.
+    let kernel = FakeKernel::new(1).unwrap();
+    let base = run(
+        &kernel,
+        KernelRequest::make(block(40.0, 40.0, 10.0)).unwrap(),
+    );
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let shell = run(
+        &kernel,
+        KernelRequest::thick_solid(&cube, &[6], -2.0, ThickJoin::Arc).unwrap(),
+    );
+    let fused = run(
+        &kernel,
+        KernelRequest::boolean(BooleanOp::Fuse, &base, &shell.shape),
+    );
+    assert_eq!(
+        std::str::from_utf8(fused.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 40 40 10\nbox 20 20 20\nthick 1 -2 arc 6\nfuse 0 2\n"
+    );
+    assert_eq!(
+        FakeKernel::describe(&fused.shape).as_deref(),
+        Some("fuse(box(40, 40, 10), thick(box(20, 20, 20), -2, arc, [6]))")
+    );
+    // It reads back: the fake summarizes it, and the shell's 11 faces follow the base's 6.
+    let summary = run(&kernel, KernelRequest::summarize(&fused.shape));
+    assert_eq!(summary.faces, 17);
 }

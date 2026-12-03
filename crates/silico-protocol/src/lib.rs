@@ -23,6 +23,7 @@ mod render;
 mod sketch;
 mod step;
 mod sweep;
+mod thick;
 pub mod vec3;
 
 use std::sync::Arc;
@@ -93,6 +94,10 @@ pub use sweep::{
     ANGULAR_TOLERANCE, EndAtStart, MEASURE_PRECISION, SlitAt, SweepKind, THROUGH_ALL_FACTOR,
     check_axis_in_plane, check_leaves_plane, check_prism, check_revolution, check_through_all,
     end_at_start, is_whole_turn, slit_radius, through_all_length,
+};
+pub use thick::{
+    FaceOffset, LooseElements, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, THICK_SOLID_TOLERANCE,
+    ThickJoin, check_thick_solid, loose_elements, thick_solid_refusal,
 };
 
 /// The file descriptor a worker inherits its end of the socket pair as.
@@ -332,6 +337,20 @@ pub enum Op {
         op: CopiesOp,
         placements: Vec<Placement>,
     },
+    /// `shape`, one solid, hollowed: `faces` removed (numbered from 1 in `TopExp::MapShapes`
+    /// order, as a fillet's edges) and every other face offset by `thickness` (negative into
+    /// the material, as OCCT takes it), the offset faces joined by `join`
+    /// (docs/ports/shell.md, §7). OCCT's `BRepOffsetAPI_MakeThickSolid` by join, on one
+    /// thread, at [`THICK_SOLID_TOLERANCE`], in skin mode, with no global intersection. The
+    /// values are checked by [`check_thick_solid`]. Replies with [`Reply::Built`], whose
+    /// history is the solid's: each face kept and its offset generated, each removed face
+    /// modified into its rim.
+    ThickSolid {
+        shape: ShapeData,
+        faces: Vec<u32>,
+        thickness: f64,
+        join: ThickJoin,
+    },
 }
 
 impl Op {
@@ -369,6 +388,7 @@ impl Op {
                 CopiesOp::Cut => "CutCopies",
             },
             Op::Revolution { .. } => "Revolution",
+            Op::ThickSolid { .. } => "ThickSolid",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }

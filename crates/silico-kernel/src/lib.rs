@@ -123,6 +123,33 @@ mod ffi {
         index: u32,
     }
 
+    /// How a thick solid's offset faces are joined where they part.
+    #[repr(u8)]
+    enum ThickJoinKind {
+        Arc,
+        Intersection,
+    }
+
+    /// How a thick solid is offset: by `thickness` (negative into the material), joined by
+    /// `join`, at `tolerance`.
+    struct ThickHow {
+        thickness: f64,
+        join: ThickJoinKind,
+        tolerance: f64,
+    }
+
+    /// An offset face of a thick solid, and, of its points sampled, the distance to the
+    /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
+    /// from the thickness, NaN where OCCT's projection found no point.
+    struct FaceDistance {
+        face: u32,
+        distance: f64,
+        /// The offset face's area.
+        area: f64,
+        /// The diagonal of the offset face's bounding box.
+        diagonal: f64,
+    }
+
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
     #[repr(u8)]
     enum BrepDefect {
@@ -460,6 +487,14 @@ mod ffi {
             warnings: &mut Vec<String>,
             skipped: &mut Vec<SkippedElement>,
         ) -> Result<UniquePtr<Shape>>;
+        fn thick_solid(
+            shape: &Shape,
+            faces: &[u32],
+            how: ThickHow,
+            history: &mut Vec<HistoryEntry>,
+            offsets: &mut Vec<FaceDistance>,
+            status: &mut u32,
+        ) -> Result<UniquePtr<Shape>>;
         fn count_elements(shape: &Shape) -> Result<Counts>;
         fn topology(shape: &Shape) -> Result<TopologyFacts>;
         fn rough_amounts(shape: &Shape) -> Result<Amounts>;
@@ -578,9 +613,11 @@ use silico_protocol::{
 };
 
 mod dressing;
+mod thick;
 pub mod worker;
 
 pub use dressing::{chamfer, fillet};
+pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own
 /// words where OCCT threw (for example `Standard_DomainError: ...`). It stays inside the
@@ -2010,7 +2047,7 @@ fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
     }
 }
 
-/// How much a boolean's result holds.
+/// How much an operation's result holds (a boolean's, a thick solid's).
 enum Amount {
     /// A volume to speak of (or its inputs aren't solids, so it isn't judged).
     Some,
@@ -2086,13 +2123,7 @@ fn history_of(
     entries: &[ffi::HistoryEntry],
 ) -> Result<History, KernelError> {
     let counts = |shape: &ffi::Shape| -> Result<ElementCounts, KernelError> {
-        let c = ffi::count_elements(shape)?;
-        Ok(ElementCounts {
-            faces: c.faces,
-            edges: c.edges,
-            vertices: c.vertices,
-            solids: c.solids,
-        })
+        Ok(element_counts(&ffi::count_elements(shape)?))
     };
     // A copies operation's inputs after its base are its tool again and again: counted once.
     let mut input_counts: Vec<ElementCounts> = Vec::with_capacity(inputs.len());
@@ -2109,6 +2140,16 @@ fn history_of(
     let mut history = assemble_history(&input_counts, result_counts, entries)?;
     history.topology = topology(&ffi::topology(result)?, result_counts)?;
     Ok(history)
+}
+
+/// The bridge's counts as the protocol's.
+fn element_counts(counts: &ffi::Counts) -> ElementCounts {
+    ElementCounts {
+        faces: counts.faces,
+        edges: counts.edges,
+        vertices: counts.vertices,
+        solids: counts.solids,
+    }
 }
 
 /// The result's topology, from the bridge's flattened facts, checked against its counts.

@@ -27,6 +27,7 @@ const STEP_WORKER: &str = "silico-step-worker";
 /// The OCCT libraries the bridge calls into directly. Their own dependencies are found
 /// through the libraries themselves.
 const OCCT_LIBS: &[&str] = &[
+    "TKOffset",
     "TKFillet",
     "TKBO",
     "TKBool",
@@ -34,6 +35,7 @@ const OCCT_LIBS: &[&str] = &[
     "TKPrim",
     "TKTopAlgo",
     "TKBRep",
+    "TKGeomAlgo",
     "TKGeomBase",
     "TKG3d",
     "TKG2d",

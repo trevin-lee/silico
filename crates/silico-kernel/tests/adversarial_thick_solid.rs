@@ -1,0 +1,821 @@
+//! break-it: the kernel's thick solid (`Op::ThickSolid`, docs/ports/shell.md, §7), end to
+//! end on the real kernel: curved faces whose offset passes a centre of curvature where the
+//! check once took one point (a frustum toward its top, a pointed cone at its apex), a
+//! wall a hair past a cylinder's axis, a sphere's pole, a hole's concave floor edge either
+//! join, a fillet offset to radius 0, a solid with a void, a compound of a solid and a loose
+//! face, thicknesses at the check's edges, the input's bytes and the result's across calls,
+//! and the fake kernel's refusals beside the real one's. Every expected volume is by hand
+//! (worked in each test); a refusal is a pass only as structured data.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::f64::consts::PI;
+use std::time::{Duration, Instant};
+
+use super::close::assert_close;
+use super::cube_elements::cube;
+use super::face_where::face_where;
+use super::kernel::kernel;
+use super::numbers::relative_error;
+use silico_core::fake::FakeKernel;
+use silico_core::kernel::{
+    Blob, BooleanOp, Kernel, KernelRequest, Primitive, ShapeData, Surface, ThickJoin,
+};
+use silico_core::{Error, ErrorCode};
+use silico_kernel::{
+    Built, Curve, FaceRegions, KernelError, MAX_LENGTH, Region, Shape, SketchPlane, boolean,
+    describe_whole, from_text_brep, make, summarize, thick_solid, to_brep, translate,
+};
+use silico_protocol::{LooseElements, Operation, Refusal};
+
+/// The relative precision a volume by hand is held to: the summary integrates to 1e-9, and
+/// every break this file looks for is thousands of times that.
+const PRECISE: f64 = 1e-8;
+
+const JOINS: [ThickJoin; 2] = [ThickJoin::Arc, ThickJoin::Intersection];
+
+fn squared(x: f64) -> f64 {
+    x * x
+}
+
+fn cubed(x: f64) -> f64 {
+    x * x * x
+}
+
+fn cone(radius1: f64, radius2: f64, height: f64) -> Shape {
+    make(&Primitive::Cone {
+        radius1,
+        radius2,
+        height,
+    })
+    .unwrap()
+}
+
+fn cylinder(radius: f64, height: f64) -> Shape {
+    make(&Primitive::Cylinder { radius, height }).unwrap()
+}
+
+/// What's wrong with a thick solid that should be `volume` by hand (valid, one solid, its
+/// history consistent) or refused as data: `None` when it's either.
+fn wrong(what: &str, made: Result<Built, KernelError>, volume: f64) -> Option<String> {
+    match made {
+        Ok(built) => {
+            let s = summarize(&built.shape).unwrap();
+            if !s.valid {
+                return Some(format!("{what}: built, and invalid"));
+            }
+            if relative_error(s.volume, volume) > PRECISE {
+                return Some(format!(
+                    "{what}: built, valid, volume {} where by hand it's {volume} ({} off)",
+                    s.volume,
+                    s.volume - volume
+                ));
+            }
+            if built.history.result.solids != 1 {
+                return Some(format!("{what}: {} solids", built.history.result.solids));
+            }
+            built
+                .history
+                .validate(1)
+                .err()
+                .map(|e| format!("{what}: history: {e}"))
+        }
+        Err(e) => unstructured(what, e.refusal()),
+    }
+}
+
+/// What's wrong with a refusal: OCCT's words for another operation.
+fn unstructured(what: &str, refusal: &Refusal) -> Option<String> {
+    match refusal {
+        Refusal::Occt { operation, .. } if *operation != Operation::ThickSolid => Some(format!(
+            "{what}: refused for another operation: {refusal:?}"
+        )),
+        _ => None,
+    }
+}
+
+/// What's wrong with a thick solid that must be refused, as data.
+fn not_refused(what: &str, made: Result<Built, KernelError>) -> Option<String> {
+    match made {
+        Ok(built) => {
+            let s = summarize(&built.shape).unwrap();
+            Some(format!(
+                "{what}: built, valid {}, volume {}, {} faces, {} solids",
+                s.valid, s.volume, s.faces, built.history.result.solids
+            ))
+        }
+        Err(e) => unstructured(what, e.refusal()),
+    }
+}
+
+/// Fails listing every problem found, so one run says every case.
+fn assert_none(problems: Vec<Option<String>>) {
+    let problems: Vec<String> = problems.into_iter().flatten().collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The cavity a cone's side leaves offset `t` into the material: the side's line is
+/// r = `radius` − `slope` z from its base at z = 0, so the offset side is the same cone
+/// shifted in by t √(1 + slope²) across, a cone of base radius R′ and height R′ / slope.
+fn cone_cavity(radius: f64, slope: f64, t: f64) -> f64 {
+    let base = radius - t * (1.0 + slope * slope).sqrt();
+    PI * base * base * (base / slope) / 3.0
+}
+
+/// The number of `shape`'s one planar face.
+fn the_plane(shape: &Shape) -> u32 {
+    let d = describe_whole(shape).unwrap();
+    let planes: Vec<u32> = (1u32..)
+        .zip(&d.faces)
+        .filter(|(_, f)| matches!(f.surface, Surface::Plane { .. }))
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(planes.len(), 1, "{planes:?}");
+    planes[0]
+}
+
+// ---- Curvature passed where a check of one point wouldn't look ----
+
+// The check of an offset face once measured one point, the middle of its UV bounds; it now
+// measures its edges too (on the face's own surface), which reach where it's off. A frustum's
+// side curves more toward its small end: r 5 at the base, r 1 at the top, 10 tall, its
+// base removed and 2 inward. At the side's middle (r 3) the curvature radius is
+// 3 √1.16 = 3.23, so the offset there lies 2 from the side; at the top (1.08) it passes
+// the cone's apex. By hand the wall is everything within 2 of the side or the top: the
+// cavity is the cone shifted in by 2 √1.16 = 2.154 across, apex at z = 7.115, below the
+// top's offset at z = 8, so the top's offset isn't in it at all. The frustum is
+// 10π (25 + 5 + 1) / 3, so the shell 264.285985.
+//
+// Broke, as break-it found it (fixed since): OCCT offsets the side through its apex and on up the
+// cone's other nappe to the top's offset at z = 8, a second cavity π 0.354² 0.885 / 3 = 0.1162 mm³,
+// and calls the solid valid: 264.169781 either join, as FreeCAD 1.1.3's makeThickness gives it. The
+// middle of the side's offset lies 2 from the side, so the check passes it.
+#[test]
+fn a_frustum_offset_past_its_apex_toward_its_small_end_is_right_or_refused() {
+    let frustum = cone(5.0, 1.0, 10.0);
+    let base = face_where(&frustum, |p| p[2].abs() <= 1e-9);
+    let volume = 10.0 * PI * 31.0 / 3.0 - cone_cavity(5.0, 0.4, 2.0);
+    assert_none(
+        JOINS
+            .iter()
+            .map(|&join| {
+                wrong(
+                    &format!("frustum, {join:?}"),
+                    thick_solid(&frustum, &[base], -2.0, join),
+                    volume,
+                )
+            })
+            .collect(),
+    );
+}
+
+// A pointed cone, r 5 and 10 tall, its base removed and 1 inward: the side's curvature
+// radius goes to 0 at the apex, so every inward offset passes it there. By hand the cavity
+// is the cone shifted in by √1.25 across, apex at z = 7.76.
+#[test]
+fn a_pointed_cone_hollowed_inward_is_right_or_refused() {
+    let pointed = cone(5.0, 0.0, 10.0);
+    let base = face_where(&pointed, |p| p[2].abs() <= 1e-9);
+    let volume = 250.0 * PI / 3.0 - cone_cavity(5.0, 0.5, 1.0);
+    assert_none(
+        JOINS
+            .iter()
+            .map(|&join| {
+                wrong(
+                    &format!("pointed cone inward, {join:?}"),
+                    thick_solid(&pointed, &[base], -1.0, join),
+                    volume,
+                )
+            })
+            .collect(),
+    );
+}
+
+// The same cone 1 outward. Half-angle α, tan α = 0.5. The offset side is a cone of the same
+// angle, its apex t / sin α above the apex, its base r 5 + t / cos α at z = 0.
+// Intersection: that whole cone, less the solid. Arc: a ball r t on the apex, tangent to
+// the offset side along a circle t cos α across at z = h + t sin α: the offset cone less
+// its tip above that circle, plus the ball's cap above it, t (1 − sin α) high.
+#[test]
+fn a_pointed_cone_thickened_outward_is_right_or_refused() {
+    let (r, h, t) = (5.0f64, 10.0f64, 1.0f64);
+    let alpha = libm::atan(r / h);
+    let apex = h + t / libm::sin(alpha);
+    let wide = r + t / libm::cos(alpha);
+    let offset_cone = PI * wide * wide * apex / 3.0;
+    let solid = PI * r * r * h / 3.0;
+    let tip_height = t * libm::cos(alpha) * libm::cos(alpha) / libm::sin(alpha);
+    let tip = PI * squared(t * libm::cos(alpha)) * tip_height / 3.0;
+    let k = t * (1.0 - libm::sin(alpha));
+    let cap = PI * k * k * (3.0 * t - k) / 3.0;
+    let pointed = cone(r, 0.0, h);
+    let base = face_where(&pointed, |p| p[2].abs() <= 1e-9);
+    assert_none(vec![
+        wrong(
+            "pointed cone outward, intersection",
+            thick_solid(&pointed, &[base], t, ThickJoin::Intersection),
+            offset_cone - solid,
+        ),
+        wrong(
+            "pointed cone outward, arc",
+            thick_solid(&pointed, &[base], t, ThickJoin::Arc),
+            offset_cone - tip + cap - solid,
+        ),
+    ]);
+}
+
+// A curvature passed by less than the check's tolerance isn't seen by it (once 1e-6, now
+// OCCT's 1e-7): a cylinder r 5 shelled 5 + 4e-7 inward has its side
+// offset to r 4e-7 on the far side of the axis, 5 − 4e-7 from the side, 8e-7 short. By
+// hand every point of the cylinder is within the thickness of its side, so nothing is
+// hollowed: as the cube past its middle, it must be refused, never built with a pinhole.
+//
+// Broke, as break-it found it (fixed since): at 4e-7 past the axis OCCT builds it, valid, 5 faces,
+// 250π to 1e-12 (FreeCAD 1.1.3's makeThickness too, at 4e-7 and 9e-7): a pinhole r 4e-7 turned
+// through the axis, 8e-7 short of the thickness, under the check's then 1e-6. At 1e-7 it's refused
+// (invalid, or nothing offset), and at 9e-7 the check catches it.
+#[test]
+fn a_cylinder_shelled_a_hair_past_its_axis_is_refused() {
+    let c = cylinder(5.0, 10.0);
+    let mut problems = Vec::new();
+    for past in [1e-7, 4e-7, 9e-7] {
+        for join in JOINS {
+            problems.push(not_refused(
+                &format!("cylinder at -(5 + {past}), {join:?}"),
+                thick_solid(&c, &[2], -(5.0 + past), join),
+            ));
+        }
+    }
+    assert_none(problems);
+}
+
+// Short of the axis by as little: a cavity r 4e-7, 6 deep... less than OCCT's tolerance
+// across is no hole, but one it can build must be the hand value: 250π − π r² (10 − t).
+#[test]
+fn a_cylinder_shelled_a_hair_short_of_its_axis_is_right_or_refused() {
+    let c = cylinder(5.0, 10.0);
+    let mut problems = Vec::new();
+    for short in [4e-7, 1e-6, 1e-5] {
+        let t = 5.0 - short;
+        for join in JOINS {
+            problems.push(wrong(
+                &format!("cylinder at -{t}, {join:?}"),
+                thick_solid(&c, &[2], -t, join),
+                250.0 * PI - PI * short * short * (10.0 - t),
+            ));
+        }
+    }
+    assert_none(problems);
+}
+
+// ---- A sphere's pole ----
+
+/// A ball r `radius` cut at z = 0, its upper half kept: the sphere's face, its pole at the
+/// top, and the disc.
+fn hemisphere(radius: f64) -> Shape {
+    let ball = make(&Primitive::Sphere { radius }).unwrap();
+    let side = 4.0 * radius;
+    let below = make(&Primitive::Box {
+        dx: side,
+        dy: side,
+        dz: side,
+    })
+    .unwrap();
+    let below = translate(&below, [-2.0 * radius, -2.0 * radius, -side])
+        .unwrap()
+        .shape;
+    boolean(BooleanOp::Cut, &ball, &below).unwrap().shape
+}
+
+// A hemisphere r 5, its disc removed: inward by t a cavity r 5 − t, outward a dome r 5 + t
+// on the disc's plane (the side's one face meets no other kept face, so either join is the
+// same): 2π/3 (R³ − r³) either way.
+#[test]
+fn a_hemisphere_through_its_pole_is_by_hand() {
+    let dome = hemisphere(5.0);
+    let disc = the_plane(&dome);
+    let mut problems = Vec::new();
+    for join in JOINS {
+        for (t, outer, inner) in [(-1.0, 5.0, 4.0), (-4.9, 5.0, 0.1), (1.0, 6.0, 5.0)] {
+            let what = format!("hemisphere at {t}, {join:?}");
+            let made = thick_solid(&dome, &[disc], t, join);
+            if made.is_err() {
+                problems.push(Some(format!("{what}: refused")));
+            }
+            problems.push(wrong(
+                &what,
+                made,
+                2.0 * PI / 3.0 * (cubed(outer) - cubed(inner)),
+            ));
+        }
+    }
+    assert_none(problems);
+}
+
+// Through the centre: at 5 the wall closes it, past it (6) the sphere's offset is r 1, 4
+// from the side, not 6. Neither is a hollow.
+#[test]
+fn a_hemisphere_shelled_to_or_past_its_centre_is_refused() {
+    let dome = hemisphere(5.0);
+    let disc = the_plane(&dome);
+    let mut problems = Vec::new();
+    for join in JOINS {
+        for t in [-5.0, -6.0] {
+            problems.push(not_refused(
+                &format!("hemisphere at {t}, {join:?}"),
+                thick_solid(&dome, &[disc], t, join),
+            ));
+        }
+    }
+    assert_none(problems);
+}
+
+// A hemisphere a hundred metres across, 1 inward: the check measures at coordinates of
+// 1e5 against a tolerance of 1e-7.
+#[test]
+fn a_large_hemisphere_is_by_hand() {
+    let r = 1e5;
+    let dome = hemisphere(r);
+    let disc = the_plane(&dome);
+    let made = thick_solid(&dome, &[disc], -1.0, ThickJoin::Arc);
+    assert!(
+        made.is_ok(),
+        "refused: {:?}",
+        made.err().map(|e| e.refusal().clone())
+    );
+    assert_none(vec![wrong(
+        "hemisphere r 1e5",
+        made,
+        2.0 * PI / 3.0 * (cubed(r) - cubed(r - 1.0)),
+    )]);
+}
+
+// ---- A concave edge either join ----
+
+// A 20 cube with a blind hole r 2 up from its bottom to z = 10 at (10, 10), its x = 0 face
+// removed and 2 inward. The hole's side and floor are kept, and their edge is concave, so
+// offset into the material their offsets part: the arc joins them with a quarter torus,
+// the intersection extends them to meet. By hand the cavity is the cube shrunk by 2 on
+// five sides (18 × 16 × 16) less everything within 2 of the hole: a cylinder r 4 from z = 2
+// to 10 (128π), and above it a disc r 2, 2 thick (8π), and the quarter torus, by Pappus
+// 2π (2 + 8 / 3π) π = 4π² + 16π/3; with the intersection, a cylinder r 4 from z = 2 to 12
+// (160π). The solid is 8,000 − 40π.
+#[test]
+fn a_blind_holes_floor_edge_is_by_hand_for_either_join() {
+    let pin = translate(&cylinder(2.0, 11.0), [10.0, 10.0, -1.0])
+        .unwrap()
+        .shape;
+    let drilled = boolean(BooleanOp::Cut, &cube(20.0), &pin).unwrap().shape;
+    let side = face_where(&drilled, |p| p[0].abs() <= 1e-9);
+    let solid = 8000.0 - 40.0 * PI;
+    let arc = 4608.0 - (136.0 * PI + 4.0 * PI * PI + 16.0 * PI / 3.0);
+    let sharp = 4608.0 - 160.0 * PI;
+    let arced = thick_solid(&drilled, &[side], -2.0, ThickJoin::Arc);
+    let sharped = thick_solid(&drilled, &[side], -2.0, ThickJoin::Intersection);
+    assert!(arced.is_ok() && sharped.is_ok(), "refused");
+    assert_none(vec![
+        wrong("blind hole, arc", arced, solid - arc),
+        wrong("blind hole, intersection", sharped, solid - sharp),
+    ]);
+}
+
+// ---- A fillet offset to radius 0 ----
+
+/// A 20 cube with its four bottom edges (box edges 4, 8, 9, and 11: common/box_edges.rs)
+/// filleted r 3.
+fn filleted_cube() -> Shape {
+    silico_kernel::fillet(&cube(20.0), &[4, 8, 9, 11], 3.0)
+        .unwrap()
+        .shape
+}
+
+/// The filleted cube, its top removed and `t` inward (t ≤ 3): by hand the solid is 8,000
+/// less (1 − π/4) r² L a fillet and back r³ (5/3 − π/2) at each of the four mitred corners
+/// (r 3, L 20: 540 − 126π; FreeCAD 1.1.3's makeFillet measures 7,855.8406739909), and the
+/// cavity the cube shrunk by t, its bottom edges rounded r 3 − t, L 20 − 2t.
+fn filleted_shell(t: f64) -> f64 {
+    let rounded = |r: f64, l: f64| {
+        4.0 * (1.0 - PI / 4.0) * r * r * l - 4.0 * cubed(r) * (5.0 / 3.0 - PI / 2.0)
+    };
+    let solid = 8000.0 - rounded(3.0, 20.0);
+    let side = 20.0 - 2.0 * t;
+    let cavity = side * side * (20.0 - t) - rounded(3.0 - t, side);
+    solid - cavity
+}
+
+#[test]
+fn a_filleted_cube_shelled_up_to_its_fillets_radius_is_by_hand() {
+    let c = filleted_cube();
+    assert_close(
+        "the filleted cube",
+        summarize(&c).unwrap().volume,
+        7855.8406739909,
+        1e-9,
+    );
+    let top = face_where(&c, |p| (p[2] - 20.0).abs() <= 1e-9);
+    let mut problems = Vec::new();
+    // The port note's 3,261.19 at 2, and 2.5.
+    for t in [2.0, 2.5] {
+        let made = thick_solid(&c, &[top], -t, ThickJoin::Arc);
+        assert!(made.is_ok(), "at -{t}: refused");
+        problems.push(wrong(
+            &format!("filleted cube at -{t}"),
+            made,
+            filleted_shell(t),
+        ));
+    }
+    // At 3 the fillets' offsets are r 0: the cavity's bottom edges are sharp. (The
+    // intersection join's is the next test's: OCCT doesn't return.)
+    problems.push(wrong(
+        "filleted cube at -3, arc",
+        thick_solid(&c, &[top], -3.0, ThickJoin::Arc),
+        filleted_shell(3.0),
+    ));
+    assert_none(problems);
+}
+
+// The intersection join at the fillets' radius: OCCT's offset never returns in process
+// (past two minutes, printing "Cote PT2PT3 nul1" without end; FreeCAD 1.1.3's makeThickness
+// hangs the same), where the arc join is refused at once (`UnknownError`). Through the
+// worker it must end by the request's own limit, as a refusal or the worker stopped, and
+// the next request must be answered.
+#[test]
+fn a_filleted_cube_shelled_to_its_fillets_radius_by_intersection_ends_in_time() {
+    let c = filleted_cube();
+    let top = face_where(&c, |p| (p[2] - 20.0).abs() <= 1e-9);
+    let data = ShapeData::unchecked(Blob::inline(to_brep(&c).unwrap()));
+    let limit = Duration::from_secs(10);
+    let pool = silico_core::pool::KernelPool::start_on_demand(
+        std::path::Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker")),
+        1,
+    )
+    .unwrap();
+    let g = pool.generation();
+    for t in [3.0, 3.0 - 1e-7] {
+        let request = KernelRequest::thick_solid(&data, &[top], -t, ThickJoin::Intersection)
+            .unwrap()
+            .with_timeout(limit);
+        let started = Instant::now();
+        match result(pool.submit(g, request)) {
+            Ok(built) => {
+                let volume = result(pool.submit(g, KernelRequest::summarize(&built.shape)))
+                    .unwrap()
+                    .volume;
+                assert_close(&format!("at -{t}"), volume, filleted_shell(t), PRECISE);
+            }
+            Err(e) => {
+                let elapsed = started.elapsed();
+                assert!(elapsed < 3 * limit, "at -{t}: {elapsed:?}");
+                if e.code() == ErrorCode::WorkerTimeout {
+                    assert!(e.suggestion().is_some(), "{e}");
+                }
+            }
+        }
+        // The pool's next request is answered, by a worker that replaced the stopped one.
+        let (cube20, _, _) = cubes(&pool);
+        let after = KernelRequest::thick_solid(&cube20, &[6], -2.0, ThickJoin::Arc).unwrap();
+        assert!(result(pool.submit(g, after)).is_ok(), "after -{t}");
+    }
+}
+
+// ---- Shapes that aren't a plain solid ----
+
+// A 20 cube with a 4 cube void at its middle (8 to 12): one solid, two shells, 12 faces.
+// Its top removed and 2 inward, the wall is everything within 2 of a kept face: the outer
+// wall (3,392), and around the void a shell of its own, floating in the cavity. Two solids
+// by hand, which a thick solid of one solid can't be: only a refusal is right.
+#[test]
+fn a_solid_with_a_void_is_refused() {
+    let void = translate(&cube(4.0), [8.0, 8.0, 8.0]).unwrap().shape;
+    let hollow = boolean(BooleanOp::Cut, &cube(20.0), &void).unwrap().shape;
+    let top = face_where(&hollow, |p| (p[2] - 20.0).abs() <= 1e-9);
+    assert_none(
+        JOINS
+            .iter()
+            .map(|&join| {
+                not_refused(
+                    &format!("cube with a void, {join:?}"),
+                    thick_solid(&hollow, &[top], -2.0, join),
+                )
+            })
+            .collect(),
+    );
+}
+
+/// A compound of a 20 cube and a loose 10 × 10 face at (100, 0, 0), Face7
+/// (tests/fixtures/brep/box_and_loose_face.brep): one solid by count, seven faces.
+fn box_and_loose_face() -> Shape {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/brep/box_and_loose_face.brep");
+    from_text_brep(&std::fs::read(path).unwrap()).unwrap()
+}
+
+// The bridge hands OCCT the compound's solid alone, so a loose face "removed" removes none
+// of the solid's, and OCCT's thick solid of no face is the cube offset, not hollowed
+// (4,096, docs/ports/shell.md, §2), which Silico refuses when it's asked for.
+//
+// Broke, as break-it found it (fixed since): built, valid, 12 faces, volume 3,904 (8,000 − 16³),
+// either join: the cube made a closed hollow, SolidWorks' shell of no face, which decision 4
+// refuses ("a shell removes at least one face"); and the loose face is dropped from the result.
+#[test]
+fn a_loose_face_beside_the_solid_removed_is_refused() {
+    let shape = box_and_loose_face();
+    let d = describe_whole(&shape).unwrap();
+    assert_eq!(d.faces.len(), 7);
+    assert_eq!(
+        d.faces[6].centroid,
+        [105.0, 5.0, 0.0],
+        "Face7 is the loose one"
+    );
+    let loose = 7;
+    assert_none(
+        JOINS
+            .iter()
+            .map(|&join| {
+                not_refused(
+                    &format!("the loose face, {join:?}"),
+                    thick_solid(&shape, &[loose], -2.0, join),
+                )
+            })
+            .collect(),
+    );
+}
+
+// A shape with a face in no solid isn't one solid and nothing else, whatever faces are
+// removed: every face of the cube (six of seven), or five of the cube's and the loose face,
+// is refused as such, never offset with the loose face dropped (the kernel's rule since
+// break-it found a loose face removed made the cube a closed hollow).
+#[test]
+fn a_loose_face_beside_the_solid_is_refused_whatever_is_removed() {
+    let shape = box_and_loose_face();
+    for faces in [vec![1, 2, 3, 4, 5, 6], vec![1, 2, 3, 4, 6, 7], vec![6]] {
+        assert_eq!(
+            thick_solid(&shape, &faces, -2.0, ThickJoin::Arc)
+                .err()
+                .map(|e| e.refusal().clone()),
+            Some(Refusal::NotOneSolid {
+                solids: 1,
+                loose: LooseElements {
+                    faces: 1,
+                    edges: 4,
+                    vertices: 4
+                }
+            }),
+            "{faces:?}"
+        );
+    }
+}
+
+// ---- Thicknesses at the check's edges ----
+
+// One ulp past the check's 1e-7 either way: OCCT's own tolerance is 1e-7 too, so it may
+// refuse, but a wall it builds is 8,000 − (20 − 2t)²(20 − t) inward, or the arc's wall
+// outward, abt + 2tc(a + b) + πt²((a + b)/2 + c) + 2πt³/3.
+#[test]
+fn a_thickness_an_ulp_past_the_tolerance_is_right_or_refused() {
+    let c = cube(20.0);
+    let t = 1e-7f64.next_up();
+    let inward = 8000.0 - squared(20.0 - 2.0 * t) * (20.0 - t);
+    let outward = 400.0 * t + 1600.0 * t + PI * t * t * 40.0 + 2.0 * PI * cubed(t) / 3.0;
+    for join in JOINS {
+        for (thickness, volume) in [(-t, inward), (t, outward)] {
+            match thick_solid(&c, &[6], thickness, join) {
+                Ok(built) => {
+                    let s = summarize(&built.shape).unwrap();
+                    assert!(s.valid, "{thickness} {join:?}: invalid");
+                    assert!((s.volume - volume).abs() <= 1e-9, "{}", s.volume);
+                }
+                Err(e) => assert_none(vec![unstructured(
+                    &format!("{thickness} {join:?}"),
+                    e.refusal(),
+                )]),
+            }
+        }
+    }
+}
+
+// A kilometre each way, the most a thickness may be. Outward the intersection's wall is
+// (a + 2t)² (c + t) − abc, the arc's as above; inward, past the middle, no wall.
+#[test]
+fn a_kilometre_wall_is_right_or_refused() {
+    let c = cube(20.0);
+    let t = MAX_LENGTH;
+    let mut problems = vec![
+        wrong(
+            "a kilometre out, intersection",
+            thick_solid(&c, &[6], t, ThickJoin::Intersection),
+            squared(20.0 + 2.0 * t) * (20.0 + t) - 8000.0,
+        ),
+        wrong(
+            "a kilometre out, arc",
+            thick_solid(&c, &[6], t, ThickJoin::Arc),
+            400.0 * t + 1600.0 * t + PI * t * t * 40.0 + 2.0 * PI * cubed(t) / 3.0,
+        ),
+    ];
+    for join in JOINS {
+        problems.push(not_refused(
+            &format!("a kilometre in, {join:?}"),
+            thick_solid(&c, &[6], -t, join),
+        ));
+    }
+    assert_none(problems);
+}
+
+// ---- Bytes ----
+
+// OCCT's makers can add curves to their input's edges (catalog: MakePrism, MakeRevol): the
+// input's bytes must be the same after, and the same request on the same shape in one
+// process the same bytes, an arc join's tubes and balls included.
+//
+// Broke, as break-it found it (fixed since): the input's bytes change (OCCT's offset adds to the
+// input's shared topology), on each of the three.
+#[test]
+fn the_input_is_untouched_and_a_second_build_is_the_same_bytes() {
+    let filleted = filleted_cube();
+    let filleted_top = face_where(&filleted, |p| (p[2] - 20.0).abs() <= 1e-9);
+    let mut problems = Vec::new();
+    for (what, shape, face, t) in [
+        ("the cube, 2 out", cube(20.0), 6, 2.0),
+        ("the cylinder, 3 out", cylinder(5.0, 10.0), 2, 3.0),
+        ("the filleted cube, 2 in", filleted, filleted_top, -2.0),
+    ] {
+        let before = to_brep(&shape).unwrap();
+        let one = thick_solid(&shape, &[face], t, ThickJoin::Arc).unwrap();
+        let after = to_brep(&shape).unwrap();
+        if after != before {
+            problems.push(Some(format!(
+                "{what}: the input's bytes changed, {} to {}",
+                before.len(),
+                after.len()
+            )));
+        }
+        let two = thick_solid(&shape, &[face], t, ThickJoin::Arc).unwrap();
+        if to_brep(&one.shape).unwrap() != to_brep(&two.shape).unwrap() {
+            problems.push(Some(format!("{what}: the second build's bytes differ")));
+        }
+        if one.history != two.history {
+            problems.push(Some(format!("{what}: the second build's history differs")));
+        }
+    }
+    assert_none(problems);
+}
+
+// ---- The fake beside the real kernel ----
+
+fn result<T>(pending: silico_core::pool::Pending<T>) -> Result<T, Error> {
+    pending
+        .wait_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("no outcome within a minute"))
+        .done()
+        .expect("superseded")
+}
+
+/// A 20 cube, two prisms 2 tall of two squares apart (two solids on either kernel: the
+/// fake's fuse always meets, so a fuse of cubes apart is one solid to it), and the squares'
+/// faces (no solid), on `kernel`.
+fn cubes<K: Kernel>(kernel: &K) -> (ShapeData, ShapeData, ShapeData) {
+    let g = kernel.generation();
+    let box20 = Primitive::Box {
+        dx: 20.0,
+        dy: 20.0,
+        dz: 20.0,
+    };
+    let one = result(kernel.submit(g, KernelRequest::make(box20).unwrap())).unwrap();
+    let square = |x: f64| {
+        let c = [[x, 0.0], [x + 4.0, 0.0], [x + 4.0, 4.0], [x, 4.0]];
+        Region {
+            outer: (0..4)
+                .map(|i| Curve::Line {
+                    start: c[i],
+                    end: c[(i + 1) % 4],
+                })
+                .collect(),
+            holes: vec![],
+        }
+    };
+    let regions = FaceRegions {
+        plane: SketchPlane::Xy,
+        regions: vec![square(0.0), square(10.0)],
+    };
+    let faces = result(kernel.submit(g, KernelRequest::make_faces(&regions).unwrap()))
+        .unwrap()
+        .shape;
+    let two = result(kernel.submit(
+        g,
+        KernelRequest::prism(&faces, [0.0; 3], [0.0, 0.0, 2.0]).unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(two.history.result.solids, 2);
+    (one, two.shape, faces)
+}
+
+fn refusal_of<K: Kernel>(kernel: &K, shape: &ShapeData, faces: &[u32]) -> Error {
+    let request = KernelRequest::thick_solid(shape, faces, -2.0, ThickJoin::Arc).unwrap();
+    result(kernel.submit(kernel.generation(), request)).unwrap_err()
+}
+
+// The fake claims to refuse what the kernel refuses against the shape, "as the kernel
+// refuses them": the same error, field for field, for a face the shape hasn't, face 0,
+// every face, a shape of two solids, and one of none.
+//
+// Broke, as break-it found it (fixed since): the fake words each refusal itself ("face 7 doesn't
+// exist: the shape has faces 1 to 6" against "faces, face 7, doesn't exist: its shape has faces 1
+// to 6"), gives none a suggestion, and names `faces` for a shape of two solids or none, where the
+// kernel names `shape`.
+#[test]
+fn the_fake_refuses_a_thick_solid_as_the_real_kernel_does() {
+    let real = silico_core::pool::KernelPool::start_on_demand(
+        std::path::Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker")),
+        1,
+    )
+    .unwrap();
+    let fake = FakeKernel::new(1).unwrap();
+    let (real_one, real_two, real_faces) = cubes(&real);
+    let (fake_one, fake_two, fake_faces) = cubes(&fake);
+    let mut problems = Vec::new();
+    for (what, real_shape, fake_shape, faces) in [
+        ("face 7", &real_one, &fake_one, vec![7]),
+        ("face 0", &real_one, &fake_one, vec![0]),
+        ("every face", &real_one, &fake_one, vec![1, 2, 3, 4, 5, 6]),
+        ("two solids", &real_two, &fake_two, vec![6]),
+        ("no solid", &real_faces, &fake_faces, vec![1]),
+    ] {
+        let r = refusal_of(&real, real_shape, &faces);
+        let f = refusal_of(&fake, fake_shape, &faces);
+        let fields = [
+            ("code", format!("{:?}", r.code()), format!("{:?}", f.code())),
+            (
+                "parameter",
+                format!("{:?}", r.parameter()),
+                format!("{:?}", f.parameter()),
+            ),
+            (
+                "elements",
+                format!("{:?}", r.elements()),
+                format!("{:?}", f.elements()),
+            ),
+            ("message", r.message().to_owned(), f.message().to_owned()),
+            (
+                "suggestion",
+                format!("{:?}", r.suggestion()),
+                format!("{:?}", f.suggestion()),
+            ),
+        ];
+        for (field, real_says, fake_says) in fields {
+            if real_says != fake_says {
+                problems.push(Some(format!(
+                    "{what}: {field}: the kernel {real_says}, the fake {fake_says}"
+                )));
+            }
+        }
+    }
+    assert_none(problems);
+}
+
+// The real kernel takes the faces as a set (the same bytes either order: thick_solid.rs's
+// faces_are_a_set); the fake must too, or a core test on it sees two shapes where the
+// kernel has one.
+//
+// Broke, as break-it found it (fixed since): the fake writes the faces as given ("thick 0 -2 arc
+// 5,6" and "... 6,5").
+#[test]
+fn the_fake_takes_the_faces_as_a_set_as_the_real_kernel_does() {
+    let mut real = kernel();
+    let c = real
+        .make(Primitive::Box {
+            dx: 20.0,
+            dy: 20.0,
+            dz: 20.0,
+        })
+        .unwrap();
+    let real_one = real.thick_solid(&c, &[5, 6], -2.0, ThickJoin::Arc).unwrap();
+    let real_other = real.thick_solid(&c, &[6, 5], -2.0, ThickJoin::Arc).unwrap();
+    assert_eq!(real_one.shape, real_other.shape, "the real kernel");
+    let fake = FakeKernel::new(1).unwrap();
+    let g = fake.generation();
+    let fc = result(
+        fake.submit(
+            g,
+            KernelRequest::make(Primitive::Box {
+                dx: 20.0,
+                dy: 20.0,
+                dz: 20.0,
+            })
+            .unwrap(),
+        ),
+    )
+    .unwrap();
+    let made = |faces: &[u32]| {
+        result(fake.submit(
+            g,
+            KernelRequest::thick_solid(&fc, faces, -2.0, ThickJoin::Arc).unwrap(),
+        ))
+        .unwrap()
+    };
+    let (one, other) = (made(&[5, 6]), made(&[6, 5]));
+    assert_eq!(one.history, other.history, "the fake's history");
+    assert_eq!(
+        FakeKernel::describe(&one.shape),
+        FakeKernel::describe(&other.shape),
+        "the fake's shapes"
+    );
+}

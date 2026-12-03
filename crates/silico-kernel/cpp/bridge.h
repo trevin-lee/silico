@@ -66,6 +66,9 @@ struct FacePlane;
 struct FaceCurve;
 enum class CurveKind : uint8_t;
 struct CopyPlacement;
+enum class ThickJoinKind : uint8_t;
+struct ThickHow;
+struct FaceDistance;
 enum class PlacementKind : uint8_t;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
@@ -394,6 +397,25 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
                                       rust::Vec<HistoryEntry> &history,
                                       rust::Vec<rust::String> &warnings,
                                       rust::Vec<SkippedElement> &skipped);
+
+// `shape` (a solid, or a compound of one, which is taken out of it, as FreeCAD's
+// c3a8348861 takes it) hollowed by OCCT's BRepOffsetAPI_MakeThickSolid by join: `faces`
+// removed (numbered from 1 in TopExp::MapShapes order, given in that order), every other face
+// offset by `how.thickness` (negative into the material) and joined by `how.join`, at
+// `how.tolerance`, in skin mode, with no global intersection, no
+// self-intersection, and internal edges kept: FreeCAD 1.1.3's PartDesign Thickness. Appends
+// the history of `shape` as input 0. When OCCT isn't done, returns null and writes its
+// BRepOffset_MakeOffset::Error() to `status`, by its name (OffsetStatus's numbers, 1000 and
+// on for one this bridge doesn't know). For each face of `shape` and each offset face it
+// generated in the result, appends the face's number; of the offset face's points sampled
+// (its surface at the middle of its UV bounds, and at each edge's ends and middle on it),
+// the distance to the face's surface furthest from the thickness, NaN where OCCT's
+// projection finds no point; and the offset face's area and the diagonal of its box. OCCT
+// is given a copy of the topology of `shape`, which it would otherwise change. Throws if a
+// face number isn't the shape's.
+std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
+                                   ThickHow how, rust::Vec<HistoryEntry> &history,
+                                   rust::Vec<FaceDistance> &offsets, uint32_t &status);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

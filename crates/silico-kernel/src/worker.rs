@@ -156,6 +156,15 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             let tool = shape_of(&tool)?;
             built_reply(crate::copies(op, &base, &tool, &placements).map_err(failure)?)
         }
+        Op::ThickSolid {
+            shape,
+            faces,
+            thickness,
+            join,
+        } => {
+            let shape = shape_of(&shape)?;
+            built_reply(crate::thick_solid(&shape, &faces, thickness, join).map_err(failure)?)
+        }
         Op::Tessellate {
             shape,
             deflection,
