@@ -3,8 +3,8 @@
 //! - `silico-oracle run [DIR]`: the cases in DIR (default `tests/oracle`), its sketch
 //!   cases (`sketches.silico`), each solved by Silico's sketch worker and by FreeCAD, and
 //!   its sketch-feature cases (`sketch-features.silico`: pads, pockets, revolves, and
-//!   grooves) and pattern cases (`patterns.silico`: linear patterns, polar patterns, and
-//!   mirrors), each document rebuilt by Silico's recompute and each case built by FreeCAD's
+//!   grooves), pattern cases (`patterns.silico`: linear patterns, polar patterns, and
+//!   mirrors), and shell cases (`shells.silico`), each document rebuilt by Silico's recompute and each case built by FreeCAD's
 //!   PartDesign, compared with each other and with the case's expected values; and its
 //!   measure cases (`measures/`), pairs of elements of a document's solids measured by the
 //!   core's `distance` and `angle` and by FreeCAD's Measure, compared by the decision's
@@ -281,6 +281,7 @@ fn cases() -> Result<Asked, String> {
                 silico_oracle::features::load(&dir)?
                     .into_iter()
                     .chain(silico_oracle::features::load_patterns(&dir)?)
+                    .chain(silico_oracle::features::load_shells(&dir)?)
                     .collect(),
                 silico_oracle::measures::load(&dir)?,
                 sketch_edit::load(&dir)?,

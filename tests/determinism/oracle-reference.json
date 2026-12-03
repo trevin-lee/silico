@@ -2124,6 +2124,96 @@
   "ten_degrees_one_and_two": {
     "answer": "c733fbaa295765d2"
   },
+  "thickness_box1": {
+    "brep": "0bb04d0d6410c137",
+    "cameras": "048291fa50770df5",
+    "history": "c6423afe0cb40895",
+    "measures": "8835b71a75c0fe29",
+    "mesh": "57b4edd76ef86f1d",
+    "summary": "944d3a5f5e1f5343",
+    "topology": "3e26196e4732512b"
+  },
+  "thickness_box1_seed": {
+    "brep": "904bff683aaa843a",
+    "cameras": "8c5282888ec7e561",
+    "history": "f8233f40d30f41a9",
+    "measures": "e5dcf97f289fc5e1",
+    "mesh": "d14e477fc781b805",
+    "summary": "5e3354fca623288e",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "thickness_cube_20": {
+    "brep": "1c3f51e9586c9aac",
+    "cameras": "2dee2aad85631700",
+    "history": "5ea0fc2b5173772f",
+    "measures": "5faccc1551cd4380",
+    "mesh": "57c9e485042a483c",
+    "summary": "6f29c0ffe64943c0",
+    "topology": "f139a582b60dd089"
+  },
+  "thickness_cube_20_seed": {
+    "brep": "acf7ba08f39bd5ed",
+    "cameras": "2dee2aad85631700",
+    "history": "f8233f40d30f41a9",
+    "measures": "5bf27feb6c9d7031",
+    "mesh": "95c47210f9003ec5",
+    "summary": "4438c0acbb7923fc",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "thickness_part_box": {
+    "brep": "901c3d079879b724",
+    "cameras": "4fb5dba86a7a7f87",
+    "history": "e7e488766bea0baa",
+    "measures": "ddc4700afd34184a",
+    "mesh": "63768170ec793340",
+    "summary": "4dc6cc2cee75c4a5",
+    "topology": "1125a23496110e67"
+  },
+  "thickness_part_box_seed": {
+    "brep": "5878540dbfc617bc",
+    "cameras": "383c5dc58e1634f2",
+    "history": "f8233f40d30f41a9",
+    "measures": "33afedd72c0a76a7",
+    "mesh": "3ce9faa3beac8655",
+    "summary": "6f06ab41698e3f7b",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "thickness_reversed": {
+    "brep": "234e35d1f641e52c",
+    "cameras": "068c6b0690e603a4",
+    "history": "229c613a15062039",
+    "measures": "adc8fa3e8a070622",
+    "mesh": "9dbd5d0d2f3e8c94",
+    "summary": "7f5f43a4ef3257c8",
+    "topology": "568e6474133a3fff"
+  },
+  "thickness_reversed_seed": {
+    "brep": "dee32daef2b4de86",
+    "cameras": "068c6b0690e603a4",
+    "history": "f8233f40d30f41a9",
+    "measures": "9039cb085fcab921",
+    "mesh": "0492b114bbd97545",
+    "summary": "bdcc4adede74625c",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "thickness_unit_cube": {
+    "brep": "5de3c50f6b9c1c1f",
+    "cameras": "5f8bb3203d82fc32",
+    "history": "c6423afe0cb40895",
+    "measures": "17a1bb0dc8b0d5ed",
+    "mesh": "a08d8d42fbab4d4d",
+    "summary": "23188598c2979ce8",
+    "topology": "3e26196e4732512b"
+  },
+  "thickness_unit_cube_seed": {
+    "brep": "bd888096f4921b23",
+    "cameras": "4dcf6f5a47a0da59",
+    "history": "f8233f40d30f41a9",
+    "measures": "5bb311e270a0e8c4",
+    "mesh": "ddd32d7ccaef8dc5",
+    "summary": "a4ceff9cc5a2354d",
+    "topology": "24e6ef92cb7923ed"
+  },
   "three_cylinders": {
     "brep": "4095554f6c14e3ac",
     "cameras": "94af652ca4f3fa1d",

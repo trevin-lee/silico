@@ -14,6 +14,11 @@
 //! (`Refine = False`). A direction, axis, or plane that's an element's name is found in
 //! FreeCAD's build by its geometry, as Silico's rebuild describes it ([`describe`]), as a
 //! measure case's elements are.
+//!
+//! Shell cases (M6.10, docs/ports/shell.md, §5) are a third document, [`SHELLS`]: each shell
+//! is a case, built by FreeCAD as PartDesign's `Thickness` (Skin, `Intersection` off,
+//! `Refine = False`), its faces found in FreeCAD's build of its base by their geometry, as
+//! Silico's rebuild describes them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,8 +28,8 @@ use silico_core::Error;
 use silico_core::command::rebuild;
 use silico_core::document::{
     Axis, Checked, Copies, Feature, FeatureId, LinearDistribution, Operation, OriginAxis,
-    OriginOrName, OriginPlane, PadExtent, Plane, PocketExtent, PolarDistribution, Position, Sketch,
-    TurnExtent, read, skipped_in_range,
+    OriginOrName, OriginPlane, PadExtent, Plane, PocketExtent, PolarDistribution, Position,
+    ShellDirection, ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -43,8 +48,12 @@ pub const FILE: &str = "sketch-features.silico";
 /// grooves are.
 pub const PATTERNS: &str = "patterns.silico";
 
+/// The file of shell cases in an oracle directory (M6.10): a Silico document, whose shells
+/// are cases as its pads are.
+pub const SHELLS: &str = "shells.silico";
+
 /// What a case's note says its feature's solid measures, after `Expected: `: `volume V`,
-/// and as the source gives them `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0 X1 Y1 Z1`
+/// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0 X1 Y1 Z1`
 /// (the tight box's corners), and `center X Y Z` (of mass), separated by `; `, ending with a
 /// full stop.
 pub const EXPECTED: &str = "Expected: ";
@@ -54,6 +63,7 @@ pub const EXPECTED: &str = "Expected: ";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expected {
     pub volume: f64,
+    pub area: Option<f64>,
     pub faces: Option<u32>,
     pub edges: Option<u32>,
     pub vertices: Option<u32>,
@@ -85,7 +95,7 @@ impl Expected {
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
             let want = match key {
-                "volume" | "faces" | "edges" | "vertices" => 1,
+                "volume" | "area" | "faces" | "edges" | "vertices" => 1,
                 "box" => 6,
                 "center" => 3,
                 _ => return Err(format!("{key:?} isn't something a case expects")),
@@ -117,6 +127,7 @@ impl Expected {
             .ok_or_else(|| "its expected values don't give its volume".to_owned())?;
         Ok(Expected {
             volume,
+            area: found.get("area").map(|a| a[0]),
             faces: count("faces")?,
             edges: count("edges")?,
             vertices: count("vertices")?,
@@ -163,6 +174,12 @@ pub fn load_patterns(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, PATTERNS)
 }
 
+/// The cases in `dir`'s [`SHELLS`], as [`load`] reads [`FILE`]'s, each shell a case too;
+/// none if it has none.
+pub fn load_shells(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, SHELLS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -203,7 +220,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a pattern or mirror, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -236,8 +253,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, or groove, or a linear pattern, polar pattern, or mirror: what
-/// a case is.
+/// A pad, pocket, revolve, or groove, a linear pattern, polar pattern, or mirror, or a
+/// shell: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -245,6 +262,7 @@ fn is_case(operation: &Operation) -> bool {
             Operation::LinearPattern { .. }
                 | Operation::PolarPattern { .. }
                 | Operation::Mirror { .. }
+                | Operation::Shell { .. }
         )
 }
 
@@ -297,7 +315,8 @@ fn chain<'a>(
             | Operation::Groove { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
-            | Operation::Mirror { base, .. } => Some(place(base)?),
+            | Operation::Mirror { base, .. }
+            | Operation::Shell { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -342,6 +361,9 @@ fn tolerance(
             Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. } => false,
+            // The arc join rounds where offset faces part with tubes and balls; the
+            // intersection join extends planes into planes.
+            Operation::Shell { join, .. } => *join == ShellJoin::Arc,
             _ => true,
         };
         let based = !feature.operation.inputs().is_empty();
@@ -388,6 +410,20 @@ pub enum PartDesignFeature {
     LinearPattern(LinearPattern),
     PolarPattern(PolarPattern),
     Mirrored(Mirrored),
+    /// A Thickness (M6.10): Skin mode, `Intersection` off, unrefined.
+    Thickness(Thickness),
+}
+
+/// A Thickness, in FreeCAD's terms: the faces it removes (each an element of its base, the
+/// body's feature before it), `Value`, `Reversed` (true inward, as FreeCAD's default), and
+/// `Join` (`Arc` or `Intersection`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Thickness {
+    pub id: String,
+    pub faces: Vec<Reference>,
+    pub value: f64,
+    pub reversed: bool,
+    pub join: &'static str,
 }
 
 /// A LinearPattern: its originals, and `Direction`'s properties, then `Direction2`'s where
@@ -763,6 +799,25 @@ fn part_design(
                 OriginOrName::Name(name) => element(base, name.as_str()),
             },
         })),
+        Operation::Shell {
+            base,
+            faces,
+            thickness,
+            direction,
+            join,
+        } => Ok(PartDesignFeature::Thickness(Thickness {
+            id,
+            faces: faces
+                .iter()
+                .map(|face| element(base, face.as_str()))
+                .collect(),
+            value: thickness.mm(),
+            reversed: *direction == ShellDirection::Inside,
+            join: match join {
+                ShellJoin::Arc => "Arc",
+                ShellJoin::Intersection => "Intersection",
+            },
+        })),
         other => Err(format!(
             "{} is a {}, which a feature case doesn't build",
             feature.id,
@@ -889,6 +944,7 @@ impl PartDesignFeature {
             }
             PartDesignFeature::PolarPattern(p) => vec![&p.axis],
             PartDesignFeature::Mirrored(m) => vec![&m.plane],
+            PartDesignFeature::Thickness(t) => t.faces.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -900,6 +956,7 @@ impl PartDesignFeature {
             }
             PartDesignFeature::PolarPattern(p) => vec![&mut p.axis],
             PartDesignFeature::Mirrored(m) => vec![&mut m.plane],
+            PartDesignFeature::Thickness(t) => t.faces.iter_mut().collect(),
             _ => Vec::new(),
         }
     }
@@ -1090,6 +1147,14 @@ pub fn against_expected(case: &FeatureCase, outcome: &Outcome) -> Vec<String> {
         found.push(format!(
             "volume {} against the expected {}",
             measured.volume, want.volume
+        ));
+    }
+    if let Some(area) = want.area
+        && !close(measured.area, area, tolerance.relative)
+    {
+        found.push(format!(
+            "area {} against the expected {area}",
+            measured.area
         ));
     }
     for (what, got, expected) in [
