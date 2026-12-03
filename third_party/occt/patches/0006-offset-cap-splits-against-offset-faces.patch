@@ -1,0 +1,142 @@
+Subject: Modeling Algorithms - BRepOffset_MakeLoops orients the splits of a cap against the offset faces
+Upstream: https://github.com/Open-Cascade-SAS/OCCT/pull/1718 (author: gsdali, co-author eliasaronson;
+     head 4b747789cc; open as of 2026-12-03), fixing issue
+     https://github.com/Open-Cascade-SAS/OCCT/issues/1717. The regression was reported, with a
+     first fix in MakeShells, on PR #1600:
+     https://github.com/Open-Cascade-SAS/OCCT/pull/1600#issuecomment-6161368612
+Applies to: OCCT V7_9_3, backported from the PR (written for IR): 7.9.3's lists are
+     TopTools_ListOfShape and its handles Handle(...), and its file is src/BRepOffset/,
+     otherwise the change is the same. Source change only; the PR's GTests target IR and are
+     left out.
+Why: BuildOnContext builds the pieces of a removed face (a cap) on the reversed face, and
+     sets the direction of the edges they share with the offset faces with one flag, right
+     where the cap is trimmed inside its boundary (a box's top) and wrong where the offset
+     faces extend it beyond (a blind hole's floor). BRepTools_Quilt keeps the orientation of
+     the face that starts a shell, so the result followed the order of the roots: about one
+     run in ten on stock OCCT, and with patch 0001's fixed order every time, an invalid solid
+     (or, with both floors and the top removed, a valid one inside out). The cap's pieces are
+     now reversed where most of their shared edges run with the offset faces'
+     (third_party/occt/scripts/check-shell-floor.sh; docs/ports/shell.md, section 0).
+Moves: nothing (no stress, oracle, or fingerprint digest); fixes the inward shell only (outward,
+     the same floors are still invalid; the intersection join gives the solid back unchanged).
+Drop when: Silico upgrades to an OCCT release that includes PR #1718 (or upstream's equivalent).
+
+--- a/src/BRepOffset/BRepOffset_MakeLoops.cxx
++++ b/src/BRepOffset/BRepOffset_MakeLoops.cxx
+@@ -18,6 +18,7 @@
+ #include <BRep_Tool.hxx>
+ #include <BRep_TVertex.hxx>
+ #include <BRepAlgo_AsDes.hxx>
++#include <BRepAlgo_Image.hxx>
+ #include <BRepAlgo_Loop.hxx>
+ #include <BRepOffset_Analyse.hxx>
+ #include <BRepOffset_MakeLoops.hxx>
+@@ -29,6 +30,9 @@
+ #include <TopoDS_Iterator.hxx>
+ #include <TopoDS_Vertex.hxx>
+ #include <TopTools_MapOfShape.hxx>
++#include <TopTools_ShapeMapHasher.hxx>
++#include <NCollection_DataMap.hxx>
++#include <NCollection_Map.hxx>
+ 
+ #include <stdio.h>
+ #ifdef DRAW
+@@ -204,6 +208,88 @@ static Standard_Boolean IsBetweenCorks(const TopoDS_Shape&           E,
+   return 1;
+ }
+ 
++//=================================================================================================
++
++// Reverses a split of a cap whose edges shared with the offset faces run the same way as in them,
++// so that the orientation of the split does not depend on which face BRepTools_Quilt visits first.
++static void orientSplitsAgainstOffsetFaces(TopTools_ListOfShape&       theSplits,
++                                           const TopoDS_Shape&                   theCap,
++                                           const TopTools_ListOfShape& theCaps,
++                                           const Handle(BRepAlgo_AsDes)&         theAsDes,
++                                           const BRepAlgo_Image&                 theImage)
++{
++  // Orientation of every edge in the offset faces bordering the cap.
++  NCollection_DataMap<TopoDS_Shape, TopAbs_Orientation, TopTools_ShapeMapHasher> anOffsetEdges;
++  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>                         aSeen;
++  for (TopTools_ListIteratorOfListOfShape anEdgeIt(theAsDes->Descendant(theCap));
++       anEdgeIt.More();
++       anEdgeIt.Next())
++  {
++    if (!theAsDes->HasAscendant(anEdgeIt.Value()))
++    {
++      continue;
++    }
++    for (TopTools_ListIteratorOfListOfShape aFaceIt(theAsDes->Ascendant(anEdgeIt.Value()));
++         aFaceIt.More();
++         aFaceIt.Next())
++    {
++      const TopoDS_Shape& aFace = aFaceIt.Value();
++      bool                isCap = false;
++      for (TopTools_ListIteratorOfListOfShape aCapIt(theCaps); aCapIt.More(); aCapIt.Next())
++      {
++        isCap = isCap || aCapIt.Value().IsSame(aFace);
++      }
++      if (isCap || !aSeen.Add(aFace))
++      {
++        continue;
++      }
++      TopTools_ListOfShape aSplits;
++      theImage.LastImage(aFace, aSplits);
++      for (TopTools_ListIteratorOfListOfShape aSplitIt(aSplits); aSplitIt.More();
++           aSplitIt.Next())
++      {
++        for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++        {
++          anOffsetEdges.Bind(anExp.Current(), anExp.Current().Orientation());
++        }
++      }
++    }
++  }
++  for (TopTools_ListIteratorOfListOfShape aSplitIt(theSplits); aSplitIt.More();
++       aSplitIt.Next())
++  {
++    NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> aCount;
++    for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++    {
++      int* aN = aCount.ChangeSeek(anExp.Current());
++      if (aN != nullptr)
++      {
++        ++*aN;
++      }
++      else
++      {
++        aCount.Bind(anExp.Current(), 1);
++      }
++    }
++    int aSame     = 0;
++    int aOpposite = 0;
++    for (TopExp_Explorer anExp(aSplitIt.Value(), TopAbs_EDGE); anExp.More(); anExp.Next())
++    {
++      const TopAbs_Orientation* anOri = anOffsetEdges.Seek(anExp.Current());
++      if (anOri == nullptr || aCount.Find(anExp.Current()) != 1)
++      {
++        continue;
++      }
++      (*anOri == anExp.Current().Orientation() ? aSame : aOpposite)++;
++    }
++    if (aSame > aOpposite)
++    {
++      aSplitIt.ChangeValue().Reverse();
++    }
++  }
++}
++
++
+ //=================================================================================================
+ 
+ void BRepOffset_MakeLoops::BuildOnContext(const TopTools_ListOfShape&   LContext,
+@@ -350,7 +436,8 @@ void BRepOffset_MakeLoops::BuildOnContext(const TopTools_ListOfShape&   LContext
+     //------------------------
+     // MAJ SD.
+     //------------------------
+-    const TopTools_ListOfShape& NF = Loops.NewFaces();
++    TopTools_ListOfShape NF = Loops.NewFaces();
++    orientSplitsAgainstOffsetFaces(NF, F, LContext, AsDes, Image);
+     //-----------------------
+     // F => New faces;
+     //-----------------------
