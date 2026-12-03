@@ -46,6 +46,8 @@ mod adversarial_step_export;
 mod adversarial_sweep_recompute;
 #[path = "adversarial_sweep_refusals.rs"]
 mod adversarial_sweep_refusals;
+#[path = "adversarial_thick_solid_request.rs"]
+mod adversarial_thick_solid_request;
 #[path = "candidate_ranking.rs"]
 mod candidate_ranking;
 #[path = "distance_request.rs"]
