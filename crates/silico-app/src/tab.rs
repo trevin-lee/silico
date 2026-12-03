@@ -454,7 +454,7 @@ enum Relating {
 /// What a click (a constraint tool's, or Construction's) come up in the queue does
 /// ([`Tab::plan`]): waits for the read it's planned on; sends its chain's first edit,
 /// against that read's revision; has said why it sends nothing (toasted); or is let go, its
-/// sketch mode gone, its read refused, or its curves gone, saying so.
+/// sketch mode gone, its read refused, or its curves or points gone, saying so.
 #[derive(Debug, Clone, PartialEq)]
 enum Planned {
     Wait,
