@@ -110,7 +110,7 @@ fn built(
     tool: &ShapeData,
     placements: &[Placement],
 ) -> BuiltData {
-    let made = k.copies(op, base, tool, placements).unwrap();
+    let made = k.copies(op, base, tool, placements, false).unwrap();
     assert_eq!(made.history.inputs.len(), 1 + placements.len());
     assert_eq!(made.shape.valid(), Some(true));
     made
@@ -138,6 +138,91 @@ fn ten_cubes_patterned_along_x_fuse_face_to_face_into_one_solid_of_10000() {
         vec![(1..=42).collect::<Vec<u32>>()]
     );
     assert_eq!(s.bounds, Some([[0.0; 3], [100.0, 10.0, 10.0]]));
+}
+
+#[test]
+fn with_its_tool_the_tool_is_cut_too_alone_or_beside_its_copies() {
+    // docs/ports/hole.md, §7.4 and decision 6: a hole's pin, the tool where it is, cut with
+    // its copies. A 40 × 40 × 10 plate and a pin of radius 3 at (10, 10), z −1 to 11, so
+    // through it. By hand, each hole removes π · 3² · 10 = 90π:
+    // - the tool alone, no placements: 16000 − 90π, the plate's 6 faces and the wall, 7;
+    // - the tool and copies at (30, 10), (10, 30), (30, 30): four holes, 16000 − 360π, 10
+    //   faces, 24 edges (the plate's 12, and each hole's two rims and seam), 16 vertices
+    //   (the plate's 8, and a rim's one each), as FreeCAD 1.1.3's four lone points
+    //   (hole.md, section 1: 1130.973355292 removed, 10, 24, 16);
+    // - the same copies without the tool: the seed's place left whole, 16000 − 270π.
+    let mut k = kernel();
+    let plate = at(
+        &mut k,
+        Primitive::Box {
+            dx: 40.0,
+            dy: 40.0,
+            dz: 10.0,
+        },
+        [0.0; 3],
+    );
+    let pin = at(
+        &mut k,
+        Primitive::Cylinder {
+            radius: 3.0,
+            height: 12.0,
+        },
+        [10.0, 10.0, -1.0],
+    );
+    let alone = k.copies(CopiesOp::Cut, &plate, &pin, &[], true).unwrap();
+    assert_eq!(alone.history.inputs.len(), 2);
+    assert_eq!(alone.shape.valid(), Some(true));
+    let s = k.summarize(&alone.shape).unwrap();
+    assert_close("volume", s.volume, 16000.0 - 90.0 * PI, PRECISE);
+    assert_eq!(s.faces, 7);
+    assert_eq!(alone.history.result.solids, 1);
+    // The tool's wall is input 1's one face in the result.
+    assert_eq!(faces_of(&alone.history, 1).len(), 1);
+
+    let others = [
+        moved([20.0, 0.0, 0.0]),
+        moved([0.0, 20.0, 0.0]),
+        moved([20.0, 20.0, 0.0]),
+    ];
+    let four = k
+        .copies(CopiesOp::Cut, &plate, &pin, &others, true)
+        .unwrap();
+    assert_eq!(four.history.inputs.len(), 5);
+    assert_eq!(four.shape.valid(), Some(true));
+    let s = k.summarize(&four.shape).unwrap();
+    assert_close("volume", s.volume, 16000.0 - 360.0 * PI, PRECISE);
+    assert_eq!((s.faces, s.edges, s.vertices), (10, 24, 16));
+    assert_eq!(four.history.result.solids, 1);
+    // The tool, input 1, and each copy after it has its wall in the result, each a face of
+    // its own, each round the place it was put: the tool's at (10, 10), copy k's at its
+    // placement's.
+    let described = k.describe(&four.shape).unwrap();
+    let mut walls = BTreeSet::new();
+    for (input, centre) in [
+        (1, [10.0, 10.0]),
+        (2, [30.0, 10.0]),
+        (3, [10.0, 30.0]),
+        (4, [30.0, 30.0]),
+    ] {
+        let faces = faces_of(&four.history, input);
+        assert_eq!(faces.len(), 1, "input {input}: {faces:?}");
+        let (_, face) = faces[0];
+        assert!(walls.insert(face), "input {input}'s wall is another's");
+        // On the axis halfway up, to the integration's precision.
+        let centroid = described.faces[face as usize - 1].centroid;
+        let off = (0..3)
+            .map(|i| (centroid[i] - [centre[0], centre[1], 5.0][i]).abs())
+            .fold(0.0, f64::max);
+        assert!(
+            off < 1e-6,
+            "input {input}'s wall: {centroid:?} against {centre:?}"
+        );
+    }
+
+    let three = built(&mut k, CopiesOp::Cut, &plate, &pin, &others);
+    let s = k.summarize(&three.shape).unwrap();
+    assert_close("volume", s.volume, 16000.0 - 270.0 * PI, PRECISE);
+    assert_eq!(s.faces, 9);
 }
 
 #[test]
@@ -776,6 +861,7 @@ fn mixed(base: &ShapeData, tool: &ShapeData) -> KernelRequest<BuiltData> {
                 offset: [0.0, -10.0, 0.0],
             },
         ],
+        false,
     )
     .unwrap()
 }
@@ -851,7 +937,7 @@ fn placements_that_leave_a_copy_on_the_tool_are_refused_before_sending() {
             "placements.0.normal",
         ),
     ] {
-        let Err(e) = KernelRequest::copies(CopiesOp::Fuse, &c, &c, &placements) else {
+        let Err(e) = KernelRequest::copies(CopiesOp::Fuse, &c, &c, &placements, false) else {
             panic!("{placements:?} wasn't refused");
         };
         assert_eq!(e.code(), ErrorCode::InvalidInput, "{placements:?}");
@@ -869,7 +955,7 @@ fn an_empty_tool_or_base_is_refused_as_a_booleans_is() {
     let c = make(&cube(10.0)).unwrap();
     let empty = silico_kernel::test_ops::empty_shape().unwrap();
     for (base, tool, role) in [(&c, &empty, Role::Tool), (&empty, &c, Role::Base)] {
-        let e = copies(CopiesOp::Cut, base, tool, &[moved([1.0, 0.0, 0.0])])
+        let e = copies(CopiesOp::Cut, base, tool, &[moved([1.0, 0.0, 0.0])], false)
             .err()
             .unwrap();
         assert_eq!(e.kind(), KernelErrorKind::InvalidInput);

@@ -443,6 +443,7 @@ fn drilled_block() -> Shape {
                 angle: std::f64::consts::FRAC_PI_2,
                 offset: [-28.75, y, z],
             }],
+            false,
         )
         .unwrap();
         block = placed.shape;

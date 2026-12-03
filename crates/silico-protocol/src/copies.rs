@@ -19,7 +19,8 @@ use crate::{BooleanOp, check_offset};
 pub const MAX_INSTANCES: usize = 1000;
 
 /// The most copies one request carries: every instance of a pattern but the original, which
-/// is in the base already.
+/// is in the base already; or, with the tool combined too (a hole's, docs/ports/hole.md,
+/// §7.4), every hole but the tool's.
 pub const MAX_COPIES: usize = MAX_INSTANCES - 1;
 
 /// Whether the copies are fused into the base (a pad's, a revolve's, or a whole solid's) or
@@ -142,15 +143,26 @@ fn check_turn(axis: Axis, angle: f64) -> Result<(), InvalidParameter> {
 }
 
 /// Whether a copies request can be sent: from 1 to [`MAX_COPIES`] placements, each one
-/// [`Placement::check`] accepts. The parameter at fault is named under its placement.
-pub fn check_copies(placements: &[Placement]) -> Result<(), CopiesRefused> {
-    if !(1..=MAX_COPIES).contains(&placements.len()) {
-        return Err(CopiesRefused {
-            parameter: "placements".to_owned(),
-            message: format!(
+/// [`Placement::check`] accepts; or, `with_tool` (the tool combined with the base too, a
+/// hole's, docs/ports/hole.md, decision 6), from none to [`MAX_COPIES`], the tool and its
+/// copies at most [`MAX_INSTANCES`]. The parameter at fault is named under its placement.
+pub fn check_copies(placements: &[Placement], with_tool: bool) -> Result<(), CopiesRefused> {
+    let fewest = usize::from(!with_tool);
+    if !(fewest..=MAX_COPIES).contains(&placements.len()) {
+        let message = if with_tool {
+            format!(
+                "a copies request with its tool places 0 to {MAX_COPIES} copies (the tool and its copies are at most {MAX_INSTANCES}), got {}",
+                placements.len()
+            )
+        } else {
+            format!(
                 "a copies request places 1 to {MAX_COPIES} copies (a pattern has at most {MAX_INSTANCES} instances, the original included), got {}",
                 placements.len()
-            ),
+            )
+        };
+        return Err(CopiesRefused {
+            parameter: "placements".to_owned(),
+            message,
         });
     }
     for (n, placement) in placements.iter().enumerate() {
@@ -175,7 +187,7 @@ mod tests {
     };
 
     fn refused(placements: &[Placement]) -> (String, String) {
-        let r = check_copies(placements).unwrap_err();
+        let r = check_copies(placements, false).unwrap_err();
         (r.parameter, r.message)
     }
 
@@ -230,14 +242,44 @@ mod tests {
                 offset: [0.0, 0.0, 5.0],
             },
         ];
-        assert_eq!(check_copies(&placements), Ok(()));
+        assert_eq!(check_copies(&placements, false), Ok(()));
+        assert_eq!(check_copies(&placements, true), Ok(()));
         let most = vec![
             Placement::Translation {
                 offset: [1.0, 0.0, 0.0]
             };
             MAX_COPIES
         ];
-        assert_eq!(check_copies(&most), Ok(()));
+        assert_eq!(check_copies(&most, false), Ok(()));
+        assert_eq!(check_copies(&most, true), Ok(()));
+    }
+
+    #[test]
+    fn with_its_tool_a_request_may_place_no_copies_but_no_more_than_without() {
+        // A hole of one point: the tool alone, cut (docs/ports/hole.md, decision 6).
+        assert_eq!(check_copies(&[], true), Ok(()));
+        // The tool and 999 copies are the 1,000 a pattern's cap allows; one more is refused.
+        let one = Placement::Translation {
+            offset: [1.0, 0.0, 0.0],
+        };
+        let r = check_copies(&vec![one; MAX_COPIES + 1], true).unwrap_err();
+        assert_eq!(r.parameter, "placements");
+        assert_eq!(
+            r.message,
+            "a copies request with its tool places 0 to 999 copies (the tool and its copies are at most 1000), got 1000"
+        );
+        // Each placement is checked as without the tool: one on the tool is refused.
+        let r = check_copies(
+            &[
+                one,
+                Placement::Translation {
+                    offset: [0.0, 0.0, 0.0],
+                },
+            ],
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(r.parameter, "placements.1.offset");
     }
 
     #[test]
