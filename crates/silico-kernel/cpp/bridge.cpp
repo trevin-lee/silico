@@ -2020,7 +2020,8 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
     double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
     surface->Bounds(u_first, u_last, v_first, v_last);
     GeomAPI_ProjectPointOnSurf onto;
-    onto.Init(surface, u_first, u_last, v_first, v_last);
+    // At OCCT's confusion tolerance, as the projector made for one point takes it.
+    onto.Init(surface, u_first, u_last, v_first, v_last, Precision::Confusion());
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
@@ -2031,7 +2032,11 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
       const double distance = worst_distance(offset, onto, thickness);
       GProp_GProps measured;
       BRepGProp::SurfaceProperties(offset, measured);
-      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), distance, measured.Mass()});
+      Bnd_Box box;
+      BRepBndLib::Add(offset, box);
+      const double extent = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
+      offsets.push_back(
+          FaceDistance{static_cast<uint32_t>(i), distance, measured.Mass(), extent});
     }
   }
   return std::make_unique<Shape>(Shape{result});

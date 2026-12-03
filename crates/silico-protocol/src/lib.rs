@@ -96,8 +96,8 @@ pub use sweep::{
     end_at_start, is_whole_turn, slit_radius, through_all_length,
 };
 pub use thick::{
-    FaceOffset, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, THICK_SOLID_TOLERANCE, ThickJoin,
-    check_thick_solid, loose_elements, thick_solid_refusal,
+    FaceOffset, LooseElements, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, THICK_SOLID_TOLERANCE,
+    ThickJoin, check_thick_solid, loose_elements, thick_solid_refusal,
 };
 
 /// The file descriptor a worker inherits its end of the socket pair as.

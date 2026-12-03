@@ -20,7 +20,7 @@ use silico_core::kernel::{
 use silico_core::pool::{KernelPool, Outcome};
 use silico_kernel::{Built, KernelErrorKind, Shape, describe_whole, make, summarize, thick_solid};
 use silico_protocol::{
-    BooleanOp, Description, EdgeCurve, ElementCounts, ElementKind, ElementRef, FaceOffset,
+    BooleanOp, Description, EdgeCurve, ElementKind, ElementRef, FaceOffset, LooseElements,
     OffsetStatus, Operation, Refusal,
 };
 
@@ -509,15 +509,27 @@ fn a_wall_as_thick_as_the_solid_is_refused_and_one_a_little_thinner_built() {
         refusal(&plate, &[TOP], -4.0, ThickJoin::Arc),
         Refusal::NothingOffset
     );
+    // Its area: the bottom and the four outer sides (400 + 4 · 80), the rim (400 − 12.2²),
+    // the cavity's floor (12.2²) and its sides (4 · 12.2 · 0.1); the cube's topology.
     for join in [ThickJoin::Arc, ThickJoin::Intersection] {
-        let built = shelled(&plate, &[TOP], -3.9, join);
-        let s = summarize(&built.shape).unwrap();
-        assert!(s.valid, "{join:?}");
-        assert_close(
+        assert_shell(
             &format!("{join:?}"),
-            s.volume,
+            &shelled(&plate, &[TOP], -3.9, join),
             1600.0 - 12.2 * 12.2 * 0.1,
-            PRECISE,
+            400.0 + 4.0 * 80.0 + 400.0 + 4.0 * 12.2 * 0.1,
+            [11, 24, 16],
+        );
+    }
+    // Within OCCT's tolerance of the plate's thickness the intersection join leaves a pocket
+    // shallower than the tolerance, its sides narrower than it: refused as at 4.
+    for short in [2e-8, 5e-8, 1e-7] {
+        assert_eq!(
+            refusal(&plate, &[TOP], -(4.0 - short), ThickJoin::Intersection),
+            Refusal::ResultInvalid {
+                operation: Operation::ThickSolid,
+                edges: Vec::new()
+            },
+            "{short}"
         );
     }
 }
@@ -635,7 +647,7 @@ fn values_and_faces_a_thick_solid_cant_take_are_refused_before_occt() {
         refusal(&two.shape, &[TOP], -2.0, ThickJoin::Arc),
         Refusal::NotOneSolid {
             solids: 2,
-            loose: ElementCounts::default()
+            loose: LooseElements::default()
         }
     );
 }

@@ -2288,7 +2288,7 @@ impl Symbolic {
                     || !faces.windows(2).all(|w| w[0] < w[1])
                     || silico_protocol::thick_solid_refusal(
                         of(*input),
-                        ElementCounts::default(),
+                        silico_protocol::LooseElements::default(),
                         faces,
                     )
                     .is_some())

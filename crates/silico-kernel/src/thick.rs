@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use silico_protocol::{
-    ElementCounts, FaceOffset, LENGTH_TOLERANCE, OFFSET_DISTANCE_TOLERANCE, OffsetStatus,
-    Operation, Refusal, THICK_SOLID_TOLERANCE, ThickJoin,
+    FaceOffset, LENGTH_TOLERANCE, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, Operation, Refusal,
+    THICK_SOLID_TOLERANCE, ThickJoin,
 };
 
 use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, history_of};
@@ -36,7 +36,7 @@ pub fn thick_solid(
     silico_protocol::check_thick_solid(faces, thickness)?;
     let _span = tracing::debug_span!("thick_solid", faces = faces.len(), thickness).entered();
     let inner = shape.get()?;
-    let counts = element_counts(&ffi::count_elements(inner)?);
+    let counts = crate::element_counts(&ffi::count_elements(inner)?);
     let loose =
         silico_protocol::loose_elements(counts, &crate::topology(&ffi::topology(inner)?, counts)?);
     if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
@@ -71,13 +71,10 @@ pub fn thick_solid(
     if let Some(off) = offsets_off(&offsets, thickness.abs()) {
         return Err(KernelError::new(off));
     }
-    // An offset face of no area: the wall as thick as the solid, its offset landing on a
-    // removed face's plane (a 4 mm plate shelled 4 inward with the intersection join), which
-    // OCCT calls valid, hollowing nothing.
-    if offsets
-        .iter()
-        .any(|o| o.area.is_nan() || o.area <= LENGTH_TOLERANCE * LENGTH_TOLERANCE)
-    {
+    // An offset face narrower than OCCT's tolerance: the wall as thick as the solid, its
+    // offset landing on (or within the tolerance of) a removed face's plane (a 4 mm plate
+    // shelled 4 inward with the intersection join), which OCCT calls valid, hollowing nothing.
+    if offsets.iter().any(too_narrow) {
         return Err(KernelError::new(Refusal::ResultInvalid {
             operation,
             edges: Vec::new(),
@@ -102,14 +99,11 @@ pub fn thick_solid(
     })
 }
 
-/// The bridge's counts as the protocol's.
-fn element_counts(counts: &ffi::Counts) -> ElementCounts {
-    ElementCounts {
-        faces: counts.faces,
-        edges: counts.edges,
-        vertices: counts.vertices,
-        solids: counts.solids,
-    }
+/// Whether an offset face is narrower than OCCT's tolerance: its area at most the tolerance
+/// times its extent (the diagonal of its box), so its mean width is at most the tolerance; or
+/// its area isn't a number.
+fn too_narrow(offset: &ffi::FaceDistance) -> bool {
+    offset.area.is_nan() || offset.area <= LENGTH_TOLERANCE * offset.extent
 }
 
 /// The refusal of the offset faces that don't lie `thickness` from their faces, if any does:
@@ -141,6 +135,7 @@ mod tests {
             face,
             distance,
             area: 1.0,
+            extent: 1.0,
         }
     }
 
@@ -180,5 +175,24 @@ mod tests {
         );
         assert!(offsets[1].distance.is_nan());
         assert_eq!(offsets[2].distance, 4.0);
+    }
+
+    #[test]
+    fn an_offset_face_narrower_than_the_tolerance_or_unmeasured_is_too_narrow() {
+        let face = |area: f64, extent: f64| ffi::FaceDistance {
+            face: 1,
+            distance: 2.0,
+            area,
+            extent,
+        };
+        // 12 long: a face 2e-8 wide (area 2.4e-7) is, one 0.1 wide isn't.
+        assert!(too_narrow(&face(2.4e-7, 12.0)));
+        assert!(too_narrow(&face(1.2e-6, 12.0)));
+        assert!(!too_narrow(&face(1.2e-6 * 1.001, 12.0)));
+        assert!(!too_narrow(&face(1.2, 12.0)));
+        assert!(too_narrow(&face(0.0, 12.0)));
+        assert!(too_narrow(&face(f64::NAN, 12.0)));
+        // A small face isn't narrow for being small: 1e-3 square.
+        assert!(!too_narrow(&face(1e-6, 1.5e-3)));
     }
 }

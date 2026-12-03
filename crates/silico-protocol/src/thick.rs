@@ -45,8 +45,8 @@ impl ThickJoin {
     }
 }
 
-/// Why OCCT's offset stopped: `BRepOffset_MakeOffset::Error()`, as the worker read it. OCCT
-/// names no face with it (docs/ports/shell.md, §1).
+/// Why OCCT's offset stopped: `BRepOffset_MakeOffset::Error()`, as the worker read it, by its
+/// name. OCCT names no face with it (docs/ports/shell.md, §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OffsetStatus {
     /// Not done, and no error said: OCCT stopped without saying why.
@@ -61,14 +61,16 @@ pub enum OffsetStatus {
     CannotExtentEdge,
     UserBreak,
     MixedConnectivity,
-    /// A status this side doesn't know, by OCCT's number.
+    /// A status Silico's bridge doesn't know (one a later OCCT added): OCCT's own number for it.
     Other {
         code: u32,
     },
 }
 
 impl OffsetStatus {
-    /// The status from OCCT's number for it (`BRepOffset_Error`'s order in 7.9.3).
+    /// The status from the bridge's number for it: 0 to 10 for those it knows, each by its
+    /// name in OCCT's `BRepOffset_Error` (in that enumeration's order in 7.9.3), and 1000 plus
+    /// OCCT's own number for one it doesn't. (11 to 999 are never sent, and read as they are.)
     pub fn from_code(code: u32) -> Self {
         match code {
             0 => OffsetStatus::NoError,
@@ -82,6 +84,7 @@ impl OffsetStatus {
             8 => OffsetStatus::CannotExtentEdge,
             9 => OffsetStatus::UserBreak,
             10 => OffsetStatus::MixedConnectivity,
+            code if code >= 1000 => OffsetStatus::Other { code: code - 1000 },
             code => OffsetStatus::Other { code },
         }
     }
@@ -100,7 +103,7 @@ impl OffsetStatus {
             OffsetStatus::CannotExtentEdge => "CannotExtentEdge".to_owned(),
             OffsetStatus::UserBreak => "UserBreak".to_owned(),
             OffsetStatus::MixedConnectivity => "MixedConnectivity".to_owned(),
-            OffsetStatus::Other { code } => format!("error {code}"),
+            OffsetStatus::Other { code } => format!("error {code}, unknown to Silico"),
         }
     }
 }
@@ -150,9 +153,24 @@ pub fn check_thick_solid(faces: &[u32], thickness: f64) -> Result<(), InvalidPar
     Ok(())
 }
 
+/// How many of a shape's faces, edges, and vertices lie in none of its solids.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LooseElements {
+    pub faces: u32,
+    pub edges: u32,
+    pub vertices: u32,
+}
+
+impl LooseElements {
+    /// Whether there's any.
+    pub fn any(self) -> bool {
+        self.faces > 0 || self.edges > 0 || self.vertices > 0
+    }
+}
+
 /// The faces, edges, and vertices of a shape of `counts` in none of its solids, by its
 /// `topology` (each solid's faces, their edges, and those edges' vertices).
-pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> ElementCounts {
+pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> LooseElements {
     let faces: BTreeSet<u32> = topology.solid_faces.iter().flatten().copied().collect();
     let edges: BTreeSet<u32> = faces
         .iter()
@@ -167,11 +185,10 @@ pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> ElementCoun
         .copied()
         .collect();
     let outside = |all: u32, inside: &BTreeSet<u32>| all.saturating_sub(inside.len() as u32);
-    ElementCounts {
+    LooseElements {
         faces: outside(counts.faces, &faces),
         edges: outside(counts.edges, &edges),
         vertices: outside(counts.vertices, &vertices),
-        solids: 0,
     }
 }
 
@@ -182,11 +199,10 @@ pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> ElementCoun
 /// both refuse by it.
 pub fn thick_solid_refusal(
     counts: ElementCounts,
-    loose: ElementCounts,
+    loose: LooseElements,
     faces: &[u32],
 ) -> Option<Refusal> {
-    let loose_any = loose.faces > 0 || loose.edges > 0 || loose.vertices > 0;
-    if counts.solids != 1 || loose_any {
+    if counts.solids != 1 || loose.any() {
         Some(Refusal::NotOneSolid {
             solids: counts.solids,
             loose,
@@ -263,7 +279,15 @@ mod tests {
             OffsetStatus::from_code(11),
             OffsetStatus::Other { code: 11 }
         );
-        assert_eq!(OffsetStatus::from_code(11).name(), "error 11");
+        // One the bridge doesn't know comes as 1000 plus OCCT's number, and says OCCT's.
+        assert_eq!(
+            OffsetStatus::from_code(1011),
+            OffsetStatus::Other { code: 11 }
+        );
+        assert_eq!(
+            OffsetStatus::from_code(1011).name(),
+            "error 11, unknown to Silico"
+        );
     }
 
     fn counts(faces: u32, edges: u32, vertices: u32, solids: u32) -> ElementCounts {
@@ -287,7 +311,11 @@ mod tests {
         };
         assert_eq!(
             loose_elements(counts(2, 4, 5, 1), &topology),
-            counts(1, 2, 2, 0)
+            LooseElements {
+                faces: 1,
+                edges: 2,
+                vertices: 2
+            }
         );
         let closed = Topology {
             face_edges: vec![vec![1]],
@@ -297,13 +325,13 @@ mod tests {
         };
         assert_eq!(
             loose_elements(counts(1, 1, 1, 1), &closed),
-            counts(0, 0, 0, 0)
+            LooseElements::default()
         );
     }
 
     #[test]
     fn a_thick_solid_is_refused_in_the_kernels_order() {
-        let none = ElementCounts::default();
+        let none = LooseElements::default();
         let cube = counts(6, 12, 8, 1);
         assert_eq!(thick_solid_refusal(cube, none, &[6]), None);
         assert_eq!(thick_solid_refusal(cube, none, &[1, 2, 3, 4, 5]), None);
@@ -315,14 +343,46 @@ mod tests {
             }),
             "two solids, before the face"
         );
-        let edge = counts(0, 1, 0, 0);
+        for (loose, what) in [
+            (
+                LooseElements {
+                    faces: 0,
+                    edges: 1,
+                    vertices: 0,
+                },
+                "a loose edge",
+            ),
+            (
+                LooseElements {
+                    faces: 0,
+                    edges: 0,
+                    vertices: 1,
+                },
+                "a loose vertex",
+            ),
+            (
+                LooseElements {
+                    faces: 1,
+                    edges: 0,
+                    vertices: 0,
+                },
+                "a loose face",
+            ),
+        ] {
+            assert_eq!(
+                thick_solid_refusal(counts(6, 13, 9, 1), loose, &[6]),
+                Some(Refusal::NotOneSolid { solids: 1, loose }),
+                "{what}"
+            );
+        }
+        // A face missing is said before every face (face 6 is kept, and face 7 isn't one).
         assert_eq!(
-            thick_solid_refusal(counts(6, 13, 8, 1), edge, &[6]),
-            Some(Refusal::NotOneSolid {
-                solids: 1,
-                loose: edge
-            }),
-            "a loose edge"
+            thick_solid_refusal(cube, none, &[1, 2, 3, 4, 5, 7]),
+            Some(Refusal::ElementMissing {
+                parameter: "faces".to_owned(),
+                element: ElementRef::face(7),
+                count: 6
+            })
         );
         for face in [0, 7] {
             assert_eq!(

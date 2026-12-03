@@ -146,6 +146,8 @@ mod ffi {
         distance: f64,
         /// The offset face's area.
         area: f64,
+        /// The diagonal of the offset face's bounding box.
+        extent: f64,
     }
 
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
@@ -2121,13 +2123,7 @@ fn history_of(
     entries: &[ffi::HistoryEntry],
 ) -> Result<History, KernelError> {
     let counts = |shape: &ffi::Shape| -> Result<ElementCounts, KernelError> {
-        let c = ffi::count_elements(shape)?;
-        Ok(ElementCounts {
-            faces: c.faces,
-            edges: c.edges,
-            vertices: c.vertices,
-            solids: c.solids,
-        })
+        Ok(element_counts(&ffi::count_elements(shape)?))
     };
     // A copies operation's inputs after its base are its tool again and again: counted once.
     let mut input_counts: Vec<ElementCounts> = Vec::with_capacity(inputs.len());
@@ -2144,6 +2140,16 @@ fn history_of(
     let mut history = assemble_history(&input_counts, result_counts, entries)?;
     history.topology = topology(&ffi::topology(result)?, result_counts)?;
     Ok(history)
+}
+
+/// The bridge's counts as the protocol's.
+fn element_counts(counts: &ffi::Counts) -> ElementCounts {
+    ElementCounts {
+        faces: counts.faces,
+        edges: counts.edges,
+        vertices: counts.vertices,
+        solids: counts.solids,
+    }
 }
 
 /// The result's topology, from the bridge's flattened facts, checked against its counts.

@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BooleanOp, ElementCounts, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE,
+    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, LooseElements,
     OFFSET_FIELD, OffsetStatus, format_number,
 };
 
@@ -181,7 +181,7 @@ pub enum Refusal {
     /// `loose` faces, edges, and vertices in no solid (docs/ports/shell.md, §7; FreeCAD's
     /// Part Thickness takes exactly one solid, `a1bf6277f1`). OCCT would offset the solid
     /// alone, dropping the rest, and a loose face removed would leave the solid closed.
-    NotOneSolid { solids: u32, loose: ElementCounts },
+    NotOneSolid { solids: u32, loose: LooseElements },
     /// A thick solid that removes every one of the solid's `faces`: none is left to offset,
     /// and OCCT gives the solid back unchanged.
     EveryFaceRemoved { faces: u32 },
@@ -1289,7 +1289,7 @@ mod tests {
             },
             Refusal::NotOneSolid {
                 solids: 2,
-                loose: ElementCounts::default(),
+                loose: LooseElements::default(),
             },
             Refusal::EveryFaceRemoved { faces: 6 },
             Refusal::OffsetNotDone {
@@ -1327,7 +1327,7 @@ mod tests {
         assert_eq!(
             said(Refusal::NotOneSolid {
                 solids: 2,
-                loose: ElementCounts::default()
+                loose: LooseElements::default()
             }),
             (
                 "a thick solid is made of one solid, and the shape has 2".to_owned(),
@@ -1337,11 +1337,10 @@ mod tests {
         assert_eq!(
             said(Refusal::NotOneSolid {
                 solids: 1,
-                loose: ElementCounts {
+                loose: LooseElements {
                     faces: 1,
                     edges: 3,
-                    vertices: 0,
-                    solids: 0
+                    vertices: 0
                 }
             })
             .0,
@@ -1350,11 +1349,10 @@ mod tests {
         assert_eq!(
             said(Refusal::NotOneSolid {
                 solids: 0,
-                loose: ElementCounts {
+                loose: LooseElements {
                     faces: 0,
                     edges: 0,
-                    vertices: 1,
-                    solids: 0
+                    vertices: 1
                 }
             })
             .0,

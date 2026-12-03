@@ -21,7 +21,7 @@ use silico_protocol::{
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
-use silico_protocol::{FaceOffset, OffsetStatus, ThickJoin};
+use silico_protocol::{FaceOffset, LooseElements, OffsetStatus, ThickJoin};
 
 /// One request per operation. The match gives each variant its own index and every
 /// index must appear, so adding an `Op` without a case here fails: a missing arm doesn't
@@ -813,11 +813,10 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         // A thick solid's refusals, each status kind among them.
         Err(Failure::new(Refusal::NotOneSolid {
             solids: 0,
-            loose: ElementCounts {
+            loose: LooseElements {
                 faces: u32::MAX,
                 edges: 1,
                 vertices: 0,
-                solids: 0,
             },
         })),
         Err(Failure::new(Refusal::EveryFaceRemoved { faces: u32::MAX })),
