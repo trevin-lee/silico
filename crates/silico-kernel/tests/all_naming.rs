@@ -20,6 +20,8 @@ mod pattern_docs;
 mod planes;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
+#[path = "../../silico-core/tests/common/shells.rs"]
+mod shells;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
 mod sweeps;
 #[path = "common/wait.rs"]
@@ -53,6 +55,8 @@ mod pattern_read;
 mod patterns;
 #[path = "references.rs"]
 mod references;
+#[path = "shell_documents.rs"]
+mod shell_documents;
 #[path = "sketch_edit_references.rs"]
 mod sketch_edit_references;
 #[path = "sketch_feature_names.rs"]
