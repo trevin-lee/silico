@@ -811,3 +811,57 @@ crates/silico-core/src/sketch_tools/relate.rs | repeats | replace && with || | #
 # A frame's vertices' discs: a point cloud of none is drawn as nothing by re_renderer
 # (`PointCloudDrawData::new`'s empty vertices).
 crates/silico-render/src/render.rs | Renderer::build | replace > with >= | #625
+# The M5 milestone mutants from c09 to c24 (#639), the app's.
+# A select's accessibility node: its `enabled` is the ui's, the same ui its response was
+# made in, so egui marks the node disabled from the response either way
+# (`Response::fill_accesskit_node_common`), and a disabled response is never clicked or
+# focused, so no output event carries the info.
+crates/silico-app/src/properties.rs | select | delete field enabled from struct WidgetInfo expression | #639
+# `.seg`'s padding and gap are both `SEGMENTED_PADDING`, 1: `2.0 * 1.0` is `2.0 / 1.0` in
+# its height, and `(shares - 1.0) * 1.0` is `/ 1.0` in each button's width (#605 argued one
+# line of the key; its two mutants need two).
+crates/silico-app/src/properties.rs | segments | replace * with / | #639
+# Sketch mode's tools. `Input::tolerance`'s `> 0.0` as `>=`: only a tolerance of -0.0 is
+# let through, and -0.0 is 0 in every comparison a pick makes (`curve_at`'s `< 0.0`, `<=`
+# against a distance). `settle`'s and `extend_event`'s `revision > seen` as `>=`: at an
+# equal revision the seen one is written again, unchanged.
+crates/silico-app/src/sketch/tools.rs | Input<'_>::tolerance | replace > with >= | #639
+crates/silico-app/src/sketch/tools.rs | Tools::settle | replace > with >= | #639
+crates/silico-app/src/sketch/tools.rs | extend_event | replace > with >= | #639
+# `past_end`'s line guard `dd <= 0 || !finite` as `&&`, which is never true: a line of no
+# length has `d` = 0, so every `t` is 0/0, NaN, past neither end; an infinite or NaN `dd`
+# makes `t` 0 (a finite dot over infinity, within the line) or NaN: None either way.
+crates/silico-app/src/sketch/tools.rs | past_end | replace || with && | #639
+# `dashes`' `start.is_nan() || total.is_nan()` as `&&`: the guards above leave `total` a
+# finite length above 0 and the period a finite length above 0, so `start`, a whole number
+# of periods (at most `MAX_CURVE_DASHES` + 1), is never NaN, and neither check is ever true.
+crates/silico-app/src/sketch/lines.rs | dashes | replace || with && | #639
+# A canvas hint's chip (as #518's `empty_part`): `theme::BORDER_WIDTH` is 1, so
+# `2.0 / 1.0` is `2.0 * 1.0`, in its width and its height.
+crates/silico-app/src/canvas_hint.rs | chip | replace * with / | #639
+crates/silico-app/src/canvas_hint.rs | chip | replace * with / | #639
+# An open's answer taken (#337's one line, now three): each open is numbered once, from
+# `next_open`, which only grows, and its answer taken once. `message_from` is only ever an
+# open's number set by that open's own refusal, which returns; `open_numbers` holds the
+# numbers of the tabs already opened, never this one's until it's inserted after these
+# comparisons. So `number` never equals what it's compared with, and `>=` is `>` in each.
+crates/silico-app/src/app.rs | App<P>::take_open | replace > with >= | #639
+crates/silico-app/src/app.rs | App<P>::take_open | replace > with >= | #639
+# The search's command run (as #397's for What's Wrong's card): `next_frame` only asks
+# egui for the next frame at once, and a command is run from the search only in a frame with
+# input in it (Enter, or a click on its row), which egui already repaints at once
+# (`InputState::wants_repaint_after`: events not empty).
+crates/silico-app/src/app.rs | App<P>::after_drawing | replace |= with &= | #639
+# Select Other's list stepped with none lit: a step of 0 returns before `from` is worked
+# out, so `by >= 0` is `by > 0` there.
+crates/silico-app/src/select_other.rs | Menu::step | replace > with >= | #639
+# A right click's menu waiting for its bodies' boxes: the frame it keeps has its left events
+# and right clicks let go only to hold less; nothing reads them from the waiting frame
+# (its cast reads the frame's rect, camera, size, pixel ratio, and bodies drawn), so keeping
+# them changes nothing.
+crates/silico-app/src/select_other.rs | SelectOther::clicked | delete field left from struct ViewFrame expression | #639
+crates/silico-app/src/select_other.rs | SelectOther::clicked | delete field secondary from struct ViewFrame expression | #639
+# An add whose members don't read as a feature: unreachable. A dialog's members are JSON it
+# wrote itself (`Dialog::add`, each value quoted or a number it read), so `feature_node`
+# always reads them, and the dialog of the add is never looked for there.
+crates/silico-app/src/tab.rs | Tab::advance | replace == with != | #639
