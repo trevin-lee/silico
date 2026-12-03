@@ -1339,30 +1339,33 @@ fn selected_axis(view: &View<'_>, axis: usize, colour: Color32) -> Option<Drawn>
 /// How far along the axis `axis`, the way `sign` says, a selected axis is drawn where the
 /// view doesn't say what part of the plane it shows: out to where its end comes within
 /// [`VANISHING`] of the axis's vanishing point on the screen. From a kilometre (as far as a
-/// sketch's points may be), doubled while a doubling still moves the end drawn by more:
-/// in perspective each doubling about halves that move, the end closing on the point
-/// however far the eye is from the plane. A view whose move doesn't shrink (orthographic,
-/// seen edge on) has no such point, and keeps the kilometre; so does a way the view draws
-/// nothing of.
+/// sketch's points may be), doubled till a doubling moves the end drawn by no more than
+/// that: in perspective, once the reach is past the eye's distance, each doubling about
+/// halves that move (before, it may grow), the end closing on the point however far the eye
+/// is from the plane. A way that runs toward the eye goes on till its end isn't drawn,
+/// behind it, and gives that place, which the drawing then cuts at the eye
+/// ([`last_drawn`]). A view whose move never shrinks (orthographic, seen edge on) has no
+/// such point, and keeps the kilometre; so does a way the view draws nothing of.
 fn axis_reach(view: &View<'_>, axis: usize, sign: f64) -> f64 {
     let end = |t: f64| view.at(on_axis(axis, sign * t));
     let mut reach = silico_protocol::MAX_LENGTH;
-    let mut last = f32::INFINITY;
     for _ in 0..REACH_DOUBLINGS {
-        let (Some(here), Some(there)) = (end(reach), end(2.0 * reach)) else {
-            break;
+        let Some(here) = end(reach) else {
+            return reach;
+        };
+        let Some(there) = end(2.0 * reach) else {
+            return 2.0 * reach;
         };
         let moved = (there - here).length();
-        if moved.is_nan() || moved >= last {
-            return silico_protocol::MAX_LENGTH;
+        if moved.is_nan() {
+            break;
         }
         reach *= 2.0;
         if moved <= VANISHING {
-            break;
+            return reach;
         }
-        last = moved;
     }
-    reach
+    silico_protocol::MAX_LENGTH
 }
 
 /// Of a stretch of a line the view draws from the place `inside`, which it draws, toward

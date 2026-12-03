@@ -9106,3 +9106,313 @@ fn leave_it_driving_keeps_the_dimensions_left_before_it_each_once_the_newest_las
     assert!(mode.answer_offer(OfferChoice::Leave));
     assert_eq!(mode.left_driving, [id("ka000002"), id("ka000001")]);
 }
+
+// ---- The M5 milestone mutants, c09 to c24 ----
+
+#[test]
+fn a_place_with_a_coordinate_that_isnt_a_number_hits_nothing() {
+    // `dimensioned`'s glyph box about (11.2, −1.3) and its value at (20, −2.6): a place
+    // whose x (or y) isn't a number lies at no distance from either box, so it's on neither,
+    // however wide the pick; nor on anything else.
+    let read = dimensioned();
+    for at in [[f64::NAN, -1.3], [11.2, f64::NAN], [f64::NAN, -2.6]] {
+        assert_eq!(hit(&read, at, 100.0, HAND, Axes::BOTH), None, "{at:?}");
+    }
+}
+
+#[test]
+fn a_press_on_a_line_of_no_length_lands_on_its_one_place() {
+    // A line from (3, 4) to (3, 4): every place of it is (3, 4), the nearest to any press.
+    let point = draw::Curve::Line {
+        from: [3.0, 4.0],
+        to: [3.0, 4.0],
+    };
+    assert_eq!(on_curve(point, [5.0, 5.0]), Some([3.0, 4.0]));
+}
+
+#[test]
+fn a_press_on_an_arc_that_starts_off_the_x_axis_lands_at_its_own_angle() {
+    // The arc of radius 10 about the origin from 90° through 90°, to 180°: a press at 120°,
+    // 10.5 out, is 30° into it, so it lands at 120° on the arc, 10 out: (−5, 5√3).
+    let arc = draw::Curve::Round {
+        centre: [0.0, 0.0],
+        radius: 10.0,
+        start: FRAC_PI_2,
+        sweep: FRAC_PI_2,
+    };
+    let on = on_curve(arc, direction(120f64.to_radians()).map(|c| c * 10.5)).unwrap();
+    let want = [-5.0, 5.0 * 3f64.sqrt()];
+    assert!(
+        (on[0] - want[0]).abs() < 1e-12 && (on[1] - want[1]).abs() < 1e-12,
+        "{on:?}"
+    );
+}
+
+#[test]
+fn an_axis_is_near_a_pointer_by_its_distance_across_the_axis_drawn() {
+    // The hand view (ten points a millimetre, y up) and the axis along (0.6, 0.8), through
+    // (30, 40), at (400, 100) on the screen; a point's step, 0.1 mm, on along it is the
+    // screen's (0.6, −0.8). (430, 60), 50 points on along the axis drawn, is on it, however
+    // far from (400, 100); 10 points across from it, past the 7-point pick, is off it.
+    let along = [0.6, 0.8];
+    let on = [30.0, 40.0];
+    assert!(axis_near(&hand, along, on, pos2(430.0, 60.0), HAND));
+    assert!(axis_near(&hand, along, on, pos2(434.0, 63.0), HAND));
+    assert!(!axis_near(&hand, along, on, pos2(438.0, 66.0), HAND));
+    // An axis seen end on, drawn as the one point (100, 100): near a pointer within the pick
+    // of that point, 3 points off, and not one 20 off.
+    let end_on = |_: [f64; 2]| Some(pos2(100.0, 100.0));
+    assert!(axis_near(&end_on, along, on, pos2(103.0, 100.0), HAND));
+    assert!(!axis_near(&end_on, along, on, pos2(120.0, 100.0), HAND));
+}
+
+#[test]
+fn a_selected_axis_out_of_the_part_of_the_plane_in_view_is_not_drawn() {
+    // In view, the plane from (−10, 5) to (60, 40) and from (−10, −40) to (60, −5): y = 0
+    // lies in neither, so the x axis, selected, isn't drawn; from (−10, −5) to (60, 40), it
+    // is, across it.
+    let read = under(rectangle(Vec::new()));
+    let selected = DrawnSelection {
+        axes: [true, false],
+        ..DrawnSelection::default()
+    };
+    let axes = |visible: ([f64; 2], [f64; 2])| -> Vec<Vec<Pos2>> {
+        let seen = View {
+            visible: Some(visible),
+            ..view()
+        };
+        drawing(&read, &seen, Shown::default(), &selected, &[])
+            .into_iter()
+            .filter_map(|d| match d {
+                Drawn::Stroke {
+                    kind: StrokeKind::Axis,
+                    points,
+                    selected: true,
+                    ..
+                } => Some(points),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(axes(([-10.0, 5.0], [60.0, 40.0])).is_empty());
+    assert!(axes(([-10.0, -40.0], [60.0, -5.0])).is_empty());
+    assert_eq!(
+        axes(([-10.0, -5.0], [60.0, 40.0])),
+        [vec![pos2(0.0, 500.0), pos2(700.0, 500.0)]]
+    );
+}
+
+#[test]
+fn the_last_place_drawn_is_found_by_halving_to_the_float_and_stops_there() {
+    // From 1, drawn, toward 2, not, drawn below 1.5: the last place drawn is the float just
+    // under 1.5, 1.5 − 2⁻⁵². Halving the interval of 1 to the floats' step there, 2⁻⁵², takes
+    // 52 halvings; then a middle is one of its ends, and it stops: a few more asks at most,
+    // never the thousand-odd its loop allows.
+    let asked = std::cell::Cell::new(0);
+    let drawn = |t: f64| {
+        asked.set(asked.get() + 1);
+        t < 1.5
+    };
+    let last = super::draw::last_drawn(&drawn, 1.0, 2.0);
+    assert_eq!(last, 1.5f64.next_down());
+    assert!(asked.get() <= 60, "{} asked", asked.get());
+}
+
+#[test]
+fn automatic_relations_says_to_hold_the_platforms_command_key() {
+    // The prototype's KEYNAME: Mod is ⌘ on macOS, Ctrl elsewhere. Hovered, Automatic
+    // relations says which to hold for a click with none.
+    use egui_kittest::kittest::Queryable;
+    for (os, key) in [
+        (egui::os::OperatingSystem::Mac, "⌘"),
+        (egui::os::OperatingSystem::Nix, "Ctrl"),
+    ] {
+        let mode = mode_on(under(rectangle(Vec::new())));
+        let view = mode.palette_view(Revision::OPENED, None);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 600.0))
+            .build_ui(move |ui| {
+                let mut settings = bar::Settings::default();
+                bar::palette(ui, &view, &mut settings, f32::INFINITY);
+            });
+        h.ctx.set_os(os);
+        h.run_steps(2);
+        h.get_by_label("Automatic relations").hover();
+        let want = format!("Hold {key} to add none for one click");
+        let painted = |h: &egui_kittest::Harness<'_>| -> Vec<String> {
+            h.output()
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        for _ in 0..60 {
+            h.run_steps(1);
+            if painted(&h).contains(&want) {
+                break;
+            }
+        }
+        let texts = painted(&h);
+        assert!(texts.contains(&want), "{os:?}: {texts:?}");
+    }
+}
+
+#[test]
+fn the_over_define_prompt_lists_the_constraints_flagged_and_says_nothing_of_none() {
+    let flagged = dimension::OfferView {
+        sketch: "Sketch1".to_owned(),
+        value: Some("20 mm".to_owned()),
+        flagged: vec!["ka000001".to_owned(), "ka000002".to_owned()],
+    };
+    let texts = |view: &dimension::OfferView| -> Vec<String> {
+        offer_prompt_shapes(view)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let said = texts(&flagged);
+    assert!(
+        said.iter().any(|t| t == "Flagged: ka000001, ka000002"),
+        "{said:?}"
+    );
+    let none = dimension::OfferView {
+        flagged: Vec::new(),
+        ..flagged
+    };
+    let said = texts(&none);
+    assert!(!said.iter().any(|t| t.starts_with("Flagged")), "{said:?}");
+}
+
+#[test]
+fn an_edits_offer_is_let_go_on_a_read_past_its_revision_and_kept_on_an_older_one() {
+    // The right side's edit made revision 2, its read offering to make it driven. A late
+    // read of revision 1 keeps the offer open; a read of revision 3, the moment past, lets
+    // it go.
+    let read = two_lengths_over();
+    let one = Revision::OPENED.next().unwrap();
+    let two = one.next().unwrap();
+    let three = two.next().unwrap();
+    let offered = edited_right().judged(&read, two).unwrap().unwrap();
+    let mut mode = mode_at(read.clone());
+    mode.edit_offer = Some((offered, two));
+    mode.took(Read {
+        model: Some(one),
+        result: Ok(read.clone()),
+    });
+    assert!(mode.edit_offer.is_some());
+    mode.took(Read {
+        model: Some(two),
+        result: Ok(read.clone()),
+    });
+    assert!(mode.edit_offer.is_some());
+    mode.took(Read {
+        model: Some(three),
+        result: Ok(read),
+    });
+    assert!(mode.edit_offer.is_none());
+}
+
+#[test]
+fn from_kilometres_away_a_selected_axis_still_runs_to_its_vanishing_point_and_to_the_eye() {
+    // Raised 8° from 5 km (the eye past the kilometre a sketch's points reach), the horizon
+    // in view: the frame knows no part of the plane it shows. Looking along +x (yawed 10°,
+    // as `panned`) and along −x (yawed 190°, about (−100, 0)), the selected x axis runs
+    // from under the eye out to the horizon: its far end within a pixel of where the view
+    // puts a place 1e15 mm along it, its vanishing point, however far the eye is from the
+    // plane (`axis_reach`); its near end where halving stops at the eye, a place the view
+    // draws, the next float toward the eye one it doesn't, as from 100 m.
+    let selected = DrawnSelection {
+        axes: [true, false],
+        ..DrawnSelection::default()
+    };
+    let read = under(box_off_the_origin());
+    let distance = 5.0e6;
+    for (yaw, way) in [(10f64, 1.0), (190.0, -1.0)] {
+        let (p, y) = (8f64.to_radians(), yaw.to_radians());
+        let target = [100.0 * way, 0.0, 0.0];
+        let back = [
+            -libm::cos(p) * libm::cos(y),
+            -libm::cos(p) * libm::sin(y),
+            libm::sin(p),
+        ];
+        let camera = silico_protocol::Camera {
+            projection: silico_protocol::Projection::Perspective {
+                field_of_view: 30.0,
+            },
+            eye: std::array::from_fn(|k| target[k] + distance * back[k]),
+            target,
+            up: [0.0, 0.0, 1.0],
+        };
+        let (placed, visible) = through(camera);
+        assert!(visible.is_none(), "{yaw}");
+        let project = |at: [f64; 2]| placed.project(at);
+        let view = View {
+            project: &project,
+            scale: HAND,
+            visible,
+            chord_tolerance: SKETCH_CHORD_TOLERANCE,
+        };
+        let drawn = drawing(&read, &view, Shown::default(), &selected, &[]);
+        let axes: Vec<Vec<Pos2>> = drawn
+            .into_iter()
+            .filter_map(|d| match d {
+                Drawn::Stroke {
+                    kind: StrokeKind::Axis,
+                    points,
+                    selected: true,
+                    ..
+                } => Some(points),
+                _ => None,
+            })
+            .collect();
+        let [ends] = axes.as_slice() else {
+            panic!("{yaw}: {axes:?}");
+        };
+        // The stroke runs from the axis's lower end to its higher, so looking along −x its
+        // far end is its first.
+        let (near_end, far_end) = if way > 0.0 {
+            (ends[0], ends[ends.len() - 1])
+        } else {
+            (ends[ends.len() - 1], ends[0])
+        };
+        let vanishing = project([1e15 * way, 0.0]).unwrap();
+        let short = (far_end - vanishing).length();
+        assert!(short < 1.0, "{yaw}: {short} pixels short, {ends:?}");
+        let shown = |t: f64| project([t, 0.0]).is_some();
+        let near = super::draw::last_drawn(&shown, 100.0 * way, -1e9 * way);
+        assert!(shown(near), "{yaw}: {near}");
+        assert_eq!(near_end, project([near, 0.0]).unwrap(), "{yaw}");
+    }
+}
+
+#[test]
+fn an_edit_the_core_says_changed_nothing_is_judged_on_no_read_and_offers_nothing() {
+    // The right side's value sent from revision 1's read; the core takes it at revision 2
+    // but says it changed nothing (the value it had). Nothing changed, so nothing is newly
+    // over-defined: the read of revision 2, though it flags the side, offers nothing, as
+    // SolidWorks prompts only for a dimension that over-defines. Had it changed the
+    // document, that read would offer to make it driven.
+    let read = two_lengths_over();
+    let two = Revision::OPENED.next().unwrap().next().unwrap();
+    let answered = |changed: bool| {
+        let mut mode = mode_at(read.clone());
+        mode.edited = Some(dimension::Edited {
+            made: None,
+            ..edited_right()
+        });
+        mode.value_answered(two, Ok(changed));
+        mode.took(Read {
+            model: Some(two),
+            result: Ok(read.clone()),
+        });
+        mode.edit_offer.map(|(offer, _)| offer.constraint)
+    };
+    assert_eq!(answered(false), None);
+    assert_eq!(answered(true), Some(id("ka000002")));
+}
