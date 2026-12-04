@@ -655,9 +655,16 @@ pub struct StepVerdict {
     /// The instances any of whose copy's faces lies in a solid other than the one holding
     /// the base's faces, in `skip`'s order: none where the base's faces lie in more than one.
     pub off_base: Vec<Instance>,
-    /// The instances none of whose copy's faces is in the result, by the history's fates:
-    /// none kept, modified, or generating (decision 6), in `skip`'s order.
+    /// The instances a copy of which changed nothing, by the history's fates (section 4.3's
+    /// rule, [`nothing_changed`]): none of its faces in the result, or each of them also an
+    /// earlier input's; an instance of a hole of several points where any one of its holes'
+    /// copies did (docs/ports/hole.md, decision 7), in `skip`'s order.
     pub changed_nothing: Vec<Instance>,
+    /// Those of `changed_nothing` whose copies that changed nothing each landed on what was
+    /// already there (none missed), in `skip`'s order: their words differ (section 4.3).
+    pub landed: Vec<Instance>,
+    /// How many copies each instance has: a hole's points, else 1.
+    pub holes: usize,
 }
 
 /// The faces of the result each of input `input`'s faces is, kept or modified into.
@@ -681,20 +688,59 @@ fn result_faces(history: &History, input: usize) -> BTreeSet<u32> {
         })
 }
 
-/// Whether input `input` of `history` changed nothing: none of its faces is in the result,
-/// kept or modified, and none generates anything (decision 6): a pattern's copy, or a hole
-/// (docs/ports/hole.md, decision 8).
-pub(crate) fn changed_nothing(history: &History, input: usize) -> bool {
-    changed_nothing_of(history, input, &result_faces(history, input))
+/// How an input of a copies step changed nothing (docs/design/m6.0-patterns.md, section 4.3,
+/// Fable, 2026-12-03): the two cases the rule meets, which the warnings word apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Nothing {
+    /// None of its faces is in the result: it misses the base or lies inside it.
+    Missed,
+    /// Each of its faces in the result is also an earlier input's: it lands exactly on what
+    /// is already there (OCCT gives two inputs' faces one face of the result only where it
+    /// found them the same face).
+    Landed,
 }
 
-/// [`changed_nothing`], `faces` its faces in the result.
-fn changed_nothing_of(history: &History, input: usize, faces: &BTreeSet<u32>) -> bool {
-    let generating = history
-        .inputs
-        .get(input)
-        .is_some_and(|input| input.faces.iter().any(|fate| !fate.generated.is_empty()));
-    faces.is_empty() && !generating
+/// What each input of `history` changed (section 4.3's rule): an input, a pattern's copy or
+/// a hole's hole, changes nothing when none of its faces generates anything an earlier
+/// input's faces don't generate too, and every face of the result one of its faces is kept
+/// as or modified into is also one a face of an earlier input is: the base, and the inputs
+/// before it in the request. So of copies that land on each other the first changes
+/// something and the later ones nothing; a copy that lands on what's there meets what the
+/// earlier one met, so the section edges it's reported generating are the earlier one's
+/// too. Indexed by input, the base's `None`.
+pub(crate) fn nothing_changed(history: &History) -> Vec<Option<Nothing>> {
+    let made = |input: usize| -> BTreeSet<(ElementKind, u32)> {
+        history
+            .inputs
+            .get(input)
+            .map_or_else(BTreeSet::new, |input| {
+                input
+                    .faces
+                    .iter()
+                    .flat_map(|fate| fate.generated.iter())
+                    .map(|r| (r.element.kind, r.element.index))
+                    .collect()
+            })
+    };
+    let mut earlier = result_faces(history, 0);
+    let mut generated = made(0);
+    let mut out = vec![None];
+    for input in 1..history.inputs.len() {
+        let faces = result_faces(history, input);
+        let its = made(input);
+        out.push(if !its.is_subset(&generated) {
+            None
+        } else if faces.is_empty() {
+            Some(Nothing::Missed)
+        } else if faces.is_subset(&earlier) {
+            Some(Nothing::Landed)
+        } else {
+            None
+        });
+        earlier.extend(faces);
+        generated.extend(its);
+    }
+    out
 }
 
 /// What step `history` says of its copies, each instance `holes` copies in a row from input
@@ -721,8 +767,10 @@ pub(crate) fn verdict(
             .collect()
     };
     let base = solids_of(&result_faces(history, 0));
+    let nothing = nothing_changed(history);
     let mut off_base = Vec::new();
     let mut changed_nothing = Vec::new();
+    let mut landed = Vec::new();
     let holes = holes.max(1);
     for (k, instance) in instances.iter().enumerate() {
         let inputs = (1 + k * holes)..(1 + (k + 1) * holes);
@@ -730,11 +778,17 @@ pub(crate) fn verdict(
             .clone()
             .map(|input| result_faces(history, input))
             .collect();
-        if inputs
-            .zip(&copies)
-            .any(|(input, faces)| changed_nothing_of(history, input, faces))
-        {
+        let said: Vec<Nothing> = inputs
+            .filter_map(|input| nothing.get(input).copied().flatten())
+            .collect();
+        // A base in pieces names no instance (open decision 4(a)): the step is refused,
+        // and a copy that lands on another, which the fuzzy value that parted the base can
+        // make of copies a hair apart, says nothing of it.
+        if !said.is_empty() && base.len() <= 1 {
             changed_nothing.push(instance.clone());
+            if !said.contains(&Nothing::Missed) {
+                landed.push(instance.clone());
+            }
         }
         if let [held] = base.iter().copied().collect::<Vec<_>>().as_slice()
             && copies
@@ -751,6 +805,8 @@ pub(crate) fn verdict(
         base_solids: u32::try_from(base.len()).unwrap_or(u32::MAX),
         off_base,
         changed_nothing,
+        landed,
+        holes,
     }
 }
 
@@ -866,35 +922,95 @@ pub(crate) fn solids_refused(
     Some(error)
 }
 
+/// What one step's warning says (section 4.3): its original where a pattern copies several,
+/// whether it fuses, whether each instance copies a hole of several points (decision 7's
+/// words), and the instances whose copies changed nothing, those that missed and those
+/// that landed on what was already there.
+pub(crate) struct Said<'a> {
+    pub original: Option<&'a FeatureId>,
+    pub fuses: bool,
+    pub holes: bool,
+    pub missed: &'a [Instance],
+    pub landed: &'a [Instance],
+}
+
+/// One clause: `instances` of a step, which changed nothing as `how` says.
+fn clause(
+    step: &Said<'_>,
+    original: Option<&FeatureId>,
+    instances: &[Instance],
+    how: Nothing,
+) -> String {
+    if step.holes {
+        let texts: Vec<String> = instances.iter().map(Instance::to_string).collect();
+        let whose = original.map_or_else(String::new, |o| format!("{o}'s "));
+        let (subject, why) = match (texts.as_slice(), how) {
+            ([one], how) => (
+                format!("{whose}instance {one} has a hole that removes nothing"),
+                match how {
+                    Nothing::Missed => "none of that hole's faces is in the result",
+                    Nothing::Landed => {
+                        "each of that hole's faces in the result is also the base's or an earlier hole's"
+                    }
+                },
+            ),
+            (_, how) => (
+                format!(
+                    "{whose}instances {} have holes that remove nothing",
+                    listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
+                ),
+                match how {
+                    Nothing::Missed => "no face of those holes is in the result",
+                    Nothing::Landed => {
+                        "each face of those holes in the result is also the base's or an earlier hole's"
+                    }
+                },
+            ),
+        };
+        return format!("{subject} ({why})");
+    }
+    let (copies, plural) = copies_of(instances, original);
+    let verb = match (step.fuses, plural) {
+        (true, true) => "add nothing",
+        (true, false) => "adds nothing",
+        (false, true) => "remove nothing",
+        (false, false) => "removes nothing",
+    };
+    let why = match (how, plural) {
+        (Nothing::Missed, true) => "no face of theirs is in the result",
+        (Nothing::Missed, false) => "none of its faces is in the result",
+        (Nothing::Landed, true) => {
+            "each face of theirs in the result is also the base's or an earlier copy's"
+        }
+        (Nothing::Landed, false) => {
+            "each of its faces in the result is also the base's or an earlier copy's"
+        }
+    };
+    format!("{copies} {verb} ({why})")
+}
+
 /// The warning's words (section 4.3) for a pattern `id` of `kind` whose steps changed
-/// nothing of these instances' copies, each step's (its original, whether it fuses, and its
-/// instances): one clause a step that has any, naming the original where there are several.
-/// None if no step has any.
+/// nothing of these instances' copies: for each step that has any, a clause for those that
+/// missed, then one for those that landed on what was already there, naming the original
+/// where there are several. None if no step has any.
 pub(crate) fn changed_nothing_message(
     id: &FeatureId,
     kind: &str,
-    steps: &[(Option<&FeatureId>, bool, &[Instance])],
+    steps: &[Said<'_>],
 ) -> Option<String> {
     let several = steps.len() > 1;
-    let clauses: Vec<String> = steps
-        .iter()
-        .filter(|(_, _, instances)| !instances.is_empty())
-        .map(|(original, fuses, instances)| {
-            let (copies, plural) = copies_of(instances, if several { *original } else { None });
-            let verb = match (fuses, plural) {
-                (true, true) => "add nothing",
-                (true, false) => "adds nothing",
-                (false, true) => "remove nothing",
-                (false, false) => "removes nothing",
-            };
-            let why = if plural {
-                "no face of theirs is in the result"
-            } else {
-                "none of its faces is in the result"
-            };
-            format!("{copies} {verb} ({why})")
-        })
-        .collect();
+    let mut clauses = Vec::new();
+    for step in steps {
+        let original = if several { step.original } else { None };
+        for (instances, how) in [
+            (step.missed, Nothing::Missed),
+            (step.landed, Nothing::Landed),
+        ] {
+            if !instances.is_empty() {
+                clauses.push(clause(step, original, instances, how));
+            }
+        }
+    }
     if clauses.is_empty() {
         return None;
     }

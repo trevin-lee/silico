@@ -628,14 +628,15 @@ fn more_than_a_thousand_hole_points_are_refused() {
 fn the_warnings_words_name_one_hole_or_several_points() {
     let points = ["e0000005", "e0000006", "e0000007"].map(|p| ElementId::new(p).unwrap());
     assert_eq!(
-        changed_nothing_message(&id("h0000001"), &id("s0000003"), &[&points[0]]),
+        changed_nothing_message(&id("h0000001"), &id("s0000003"), &[&points[0]], &[]),
         "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result)"
     );
     assert_eq!(
         changed_nothing_message(
             &id("h0000001"),
             &id("s0000003"),
-            &points.iter().collect::<Vec<_>>()
+            &points.iter().collect::<Vec<_>>(),
+            &[]
         ),
         "hole h0000001: the holes at points e0000005, e0000006, and e0000007 of sketch s0000003 remove nothing (no face of theirs is in the result)"
     );
@@ -753,7 +754,7 @@ fn the_warning_names_ten_points_and_counts_the_rest() {
         .collect();
     let listed: Vec<&ElementId> = points.iter().collect();
     assert_eq!(
-        changed_nothing_message(&id("h0000001"), &id("s0000003"), &listed),
+        changed_nothing_message(&id("h0000001"), &id("s0000003"), &listed, &[]),
         "hole h0000001: the holes at points e0000001, e0000002, e0000003, e0000004, e0000005, e0000006, e0000007, e0000008, e0000009, e0000010, and 2 more of sketch s0000003 remove nothing (no face of theirs is in the result)"
     );
 }
@@ -805,5 +806,26 @@ fn a_first_point_past_a_kilometre_of_the_origin_or_a_far_point_along_z_is_refuse
             ],
         ),
         None
+    );
+}
+
+#[test]
+fn the_warnings_words_say_a_hole_that_landed_on_an_earlier_one_after_any_that_missed() {
+    // M6.0 section 4.3's rule (Fable, 2026-12-03): a hole each of whose faces in the result
+    // is also the base's or an earlier hole's removes nothing too, in words of its own,
+    // after a clause for those that missed.
+    let points = ["e0000005", "e0000006", "e0000007"].map(|p| ElementId::new(p).unwrap());
+    assert_eq!(
+        changed_nothing_message(&id("h0000001"), &id("s0000003"), &[], &[&points[1]]),
+        "hole h0000001: the hole at point e0000006 of sketch s0000003 removes nothing (each of its faces in the result is also the base's or an earlier hole's)"
+    );
+    assert_eq!(
+        changed_nothing_message(
+            &id("h0000001"),
+            &id("s0000003"),
+            &[&points[0]],
+            &[&points[1], &points[2]]
+        ),
+        "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result); the holes at points e0000006 and e0000007 of sketch s0000003 remove nothing (each face of theirs in the result is also the base's or an earlier hole's)"
     );
 }

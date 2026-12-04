@@ -94,7 +94,7 @@ use crate::document::{
     ElementId, Feature, FeatureId, Fingerprint, Made, Operation, PROBLEMS_LISTED, PatternFeature,
     Sketch,
 };
-use crate::pattern::StepVerdict;
+use crate::pattern::{Nothing, Said, StepVerdict};
 use crate::profile::{
     Collapsing, CurveKind, collapsing_advice, one_place_groups, sweeps_past_half_turn,
 };
@@ -229,23 +229,33 @@ fn holes_changed_nothing(model: &Model, feature: &Feature, built: &Built, warnin
         return;
     };
     let points = crate::hole::hole_points(drawn);
-    let missed: Vec<&ElementId> = points
+    let nothing = crate::pattern::nothing_changed(history);
+    let said = |how: Nothing| -> Vec<&ElementId> {
+        points
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| nothing.get(k + 1).copied().flatten() == Some(how))
+            .map(|(_, point)| *point)
+            .collect()
+    };
+    let (missed, landed) = (said(Nothing::Missed), said(Nothing::Landed));
+    // Every point named, in ID order.
+    let named: Vec<&ElementId> = points
         .iter()
-        .enumerate()
-        .filter(|(k, _)| crate::pattern::changed_nothing(history, k + 1))
-        .map(|(_, point)| *point)
+        .filter(|point| missed.contains(point) || landed.contains(point))
+        .copied()
         .collect();
-    if missed.is_empty() {
+    if named.is_empty() {
         return;
     }
-    let plural = missed.len() > 1;
+    let plural = named.len() > 1;
     let warning = Warning::new(
         WarningCode::HolesChangedNothing,
-        crate::hole::changed_nothing_message(&feature.id, sketch, &missed),
+        crate::hole::changed_nothing_message(&feature.id, sketch, &missed, &landed),
     )
     .with_feature(feature.id.as_str())
-    .with_elements(missed.iter().take(PROBLEMS_LISTED).map(ToString::to_string))
-    .with_elements_total(missed.len() as u64)
+    .with_elements(named.iter().take(PROBLEMS_LISTED).map(ToString::to_string))
+    .with_elements_total(named.len() as u64)
     .with_parameter("sketch")
     .with_suggestion(if plural {
         "move the points onto the base, or make them construction if no holes are meant there"
@@ -271,8 +281,8 @@ fn instances_changed_nothing(model: &Model, feature: &Feature, warnings: &mut Wa
 }
 
 /// Pattern `id`'s warning, of type `kind`, from its steps' `verdicts`: naming each instance a
-/// step of one of its originals changed nothing of (no face of its copy in the result, by
-/// the history's fates, decision 6), each once, sorted as `skip` is, the first
+/// step of one of its originals changed nothing of (none of its copy's faces in the result,
+/// or each also an earlier input's, by the history's fates, section 4.3's rule), each once, sorted as `skip` is, the first
 /// [`PROBLEMS_LISTED`] and their total, the message naming each original's where there are
 /// several. Its parameter is `skip`, where its elements paste; a mirror's, which has no
 /// `skip`, is `copies` (section 4.3). None if no step changed nothing of any.
@@ -281,14 +291,25 @@ pub(crate) fn changed_nothing_warning(
     kind: PatternFeature,
     verdicts: &[StepVerdict],
 ) -> Option<Warning> {
-    let steps: Vec<(Option<&FeatureId>, bool, &[crate::naming::Instance])> = verdicts
+    let missed: Vec<Vec<crate::naming::Instance>> = verdicts
         .iter()
         .map(|v| {
-            (
-                v.original.as_ref(),
-                v.op == silico_protocol::CopiesOp::Fuse,
-                v.changed_nothing.as_slice(),
-            )
+            v.changed_nothing
+                .iter()
+                .filter(|i| !v.landed.contains(i))
+                .cloned()
+                .collect()
+        })
+        .collect();
+    let steps: Vec<Said<'_>> = verdicts
+        .iter()
+        .zip(&missed)
+        .map(|(v, missed)| Said {
+            original: v.original.as_ref(),
+            fuses: v.op == silico_protocol::CopiesOp::Fuse,
+            holes: v.holes > 1,
+            missed,
+            landed: &v.landed,
         })
         .collect();
     let message = crate::pattern::changed_nothing_message(id, kind.word(), &steps)?;
@@ -634,6 +655,8 @@ mod tests {
             base_solids: 1,
             off_base: Vec::new(),
             changed_nothing: nothing.iter().map(|o| Instance::new(o).unwrap()).collect(),
+            landed: Vec::new(),
+            holes: 1,
         }
     }
 

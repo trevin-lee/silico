@@ -683,6 +683,17 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     );
 }
 
+/// A step's words of copies that missed the base: no hole of several points.
+fn said<'a>(original: Option<&'a FeatureId>, fuses: bool, missed: &'a [Instance]) -> Said<'a> {
+    Said {
+        original,
+        fuses,
+        holes: false,
+        missed,
+        landed: &[],
+    }
+}
+
 #[test]
 fn the_warnings_words_name_each_instance_and_each_original_where_there_are_several() {
     let i = |k: u32| Instance::new(&[k]).unwrap();
@@ -691,14 +702,14 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
         changed_nothing_message(
             &id("t0000009"),
             "linear_pattern",
-            &[(Some(&id("q0000009")), false, &three)]
+            &[said(Some(&id("q0000009")), false, &three)]
         )
         .unwrap(),
         "linear_pattern t0000009: the copies of instances 17, 18, and 19 remove nothing (no face of theirs is in the result)"
     );
     let one = [i(2)];
     assert_eq!(
-        changed_nothing_message(&id("t0000009"), "mirror", &[(None, true, &one)]).unwrap(),
+        changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &one)]).unwrap(),
         "mirror t0000009: the copy of instance 2 adds nothing (none of its faces is in the result)"
     );
     let none: [Instance; 0] = [];
@@ -707,21 +718,27 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
             &id("t0000009"),
             "linear_pattern",
             &[
-                (Some(&id("p0000001")), true, &one),
-                (Some(&id("q0000002")), false, &none),
-                (Some(&id("q0000003")), false, &three)
+                said(Some(&id("p0000001")), true, &one),
+                said(Some(&id("q0000002")), false, &none),
+                said(Some(&id("q0000003")), false, &three)
             ]
         )
         .unwrap(),
         "linear_pattern t0000009: the copy of p0000001's instance 2 adds nothing (none of its faces is in the result); the copies of q0000003's instances 17, 18, and 19 remove nothing (no face of theirs is in the result)"
     );
-    assert!(changed_nothing_message(&id("t0000009"), "mirror", &[(None, true, &none)]).is_none());
+    assert!(
+        changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &none)]).is_none()
+    );
     // Past ten, the rest counted.
     let many: Vec<Instance> = (1..=12).map(i).collect();
     assert!(
-        changed_nothing_message(&id("t0000009"), "linear_pattern", &[(None, false, &many)])
-            .unwrap()
-            .contains("instances 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more remove nothing")
+        changed_nothing_message(
+            &id("t0000009"),
+            "linear_pattern",
+            &[said(None, false, &many)]
+        )
+        .unwrap()
+        .contains("instances 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more remove nothing")
     );
 }
 
@@ -936,6 +953,8 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
         base_solids: 1,
         off_base: Vec::new(),
         changed_nothing: Vec::new(),
+        landed: Vec::new(),
+        holes: 1,
     };
     let error = solids_refused(
         &id("t0000007"),
@@ -951,4 +970,209 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
         "linear_pattern t0000007 leaves its base p0000012 in pieces: the base's faces lie in 1 of the result's 2 solids, so no instance is named"
     );
     assert!(error.elements().is_empty());
+}
+
+/// A history of a base of `base` faces, kept as 1 to `base`, then each copy's faces, each
+/// kept as the result's face it names or gone (`None`), every face in one solid: so a copy
+/// can share a face of the result with the base or another copy, as OCCT reports a copy
+/// that lands on what is already there.
+fn shared(base: u32, copies: &[&[Option<u32>]]) -> History {
+    let fate = |kept: Option<u32>| ElementFate {
+        kept,
+        modified: Vec::new(),
+        generated: Vec::new(),
+    };
+    let mut inputs = vec![InputHistory {
+        faces: (1..=base).map(|n| fate(Some(n))).collect(),
+        edges: Vec::new(),
+        vertices: Vec::new(),
+    }];
+    for copy in copies {
+        inputs.push(InputHistory {
+            faces: copy.iter().map(|&kept| fate(kept)).collect(),
+            edges: Vec::new(),
+            vertices: Vec::new(),
+        });
+    }
+    let faces = copies
+        .iter()
+        .flat_map(|c| c.iter().flatten())
+        .copied()
+        .chain(1..=base)
+        .max()
+        .unwrap_or(0);
+    History {
+        inputs,
+        result: ElementCounts {
+            faces,
+            solids: 1,
+            ..ElementCounts::default()
+        },
+        topology: Topology {
+            solid_faces: vec![(1..=faces).collect()],
+            ..Topology::default()
+        },
+        ..History::default()
+    }
+}
+
+#[test]
+fn a_copy_whose_every_face_in_the_result_is_an_earlier_inputs_changed_nothing() {
+    // Section 4.3's rule (Fable, 2026-12-03): by the history's fates, on hand-made
+    // histories of a base of 6 faces.
+    let instances: Vec<Instance> = (1..=2).map(|k| Instance::new(&[k]).unwrap()).collect();
+    let judge = |h: &History| {
+        let v = verdict(h, &instances[..h.inputs.len() - 1], 1, None, CopiesOp::Cut);
+        (texts(&v.changed_nothing), texts(&v.landed))
+    };
+    // Shared with the base: copy 1's faces are the base's 3 and 4, so it landed.
+    assert_eq!(
+        judge(&shared(6, &[&[Some(3), Some(4)]])),
+        (vec!["1".to_owned()], vec!["1".to_owned()])
+    );
+    // Shared with an earlier copy: copy 1 is first, so it cuts; copy 2 landed on it.
+    assert_eq!(
+        judge(&shared(6, &[&[Some(7), Some(8)], &[Some(7), Some(8)]])),
+        (vec!["2".to_owned()], vec!["2".to_owned()])
+    );
+    // Shared with a later copy only: copy 1 isn't named; and copy 2, sharing 7 with copy 1
+    // but holding 8 of its own, partly shared, isn't either.
+    assert_eq!(
+        judge(&shared(6, &[&[Some(7)], &[Some(7), Some(8)]])),
+        (vec![], vec![])
+    );
+    // A face gone and one shared with the base: still each face in the result the base's.
+    assert_eq!(
+        judge(&shared(6, &[&[None, Some(2)]])),
+        (vec!["1".to_owned()], vec!["1".to_owned()])
+    );
+    // Missed and landed in one step: copy 1 none in the result, copy 2 the base's.
+    let both = shared(6, &[&[None, None], &[Some(5)]]);
+    assert_eq!(
+        judge(&both),
+        (vec!["1".to_owned(), "2".to_owned()], vec!["2".to_owned()])
+    );
+    // Generating: shared with the base, but a face of it generates an edge, so it changed
+    // something.
+    let mut generating = shared(6, &[&[Some(3)]]);
+    generating.inputs[1].faces[0]
+        .generated
+        .push(silico_protocol::Reported {
+            element: crate::kernel::ElementRef {
+                kind: ElementKind::Edge,
+                index: 1,
+            },
+            position: 1,
+        });
+    assert_eq!(judge(&generating), (vec![], vec![]));
+    // Unless an earlier input's faces generate it too: two copies landing on each other
+    // meet what they meet alike (the slot turned four times, on the real kernel).
+    let edge = silico_protocol::Reported {
+        element: crate::kernel::ElementRef {
+            kind: ElementKind::Edge,
+            index: 1,
+        },
+        position: 1,
+    };
+    let mut alike = shared(6, &[&[Some(7)], &[Some(7)]]);
+    alike.inputs[1].faces[0].generated.push(edge);
+    alike.inputs[2].faces[0].generated.push(edge);
+    assert_eq!(judge(&alike), (vec!["2".to_owned()], vec!["2".to_owned()]));
+    // A base in pieces names no instance (open decision 4(a)), a landed copy's neither.
+    let mut pieces = shared(6, &[&[Some(3)]]);
+    pieces.topology.solid_faces = vec![vec![1, 2, 3], vec![4, 5, 6]];
+    assert_eq!(judge(&pieces), (vec![], vec![]));
+    // The inputs' verdicts themselves, the base's none.
+    assert_eq!(
+        nothing_changed(&both),
+        [None, Some(Nothing::Missed), Some(Nothing::Landed)]
+    );
+}
+
+#[test]
+fn an_instance_of_a_hole_of_several_points_is_named_when_any_hole_changed_nothing() {
+    // Decision 7, two holes an instance: instance 1's first hole cuts (face 7) and its
+    // second lands on the base's face 2; instance 2's both cut. Instance 1 is named, landed.
+    let instances: Vec<Instance> = (1..=2).map(|k| Instance::new(&[k]).unwrap()).collect();
+    let h = shared(6, &[&[Some(7)], &[Some(2)], &[Some(8)], &[Some(9)]]);
+    let v = verdict(&h, &instances, 2, Some(id("h0000001")), CopiesOp::Cut);
+    assert_eq!(texts(&v.changed_nothing), ["1"]);
+    assert_eq!(texts(&v.landed), ["1"]);
+    assert_eq!(v.holes, 2);
+}
+
+#[test]
+fn the_warnings_words_say_whether_a_copy_missed_or_landed_and_a_holes_instance_its_hole() {
+    let i = |k: u32| Instance::new(&[k]).unwrap();
+    let (one, two, three) = ([i(1)], [i(2)], [i(3), i(4)]);
+    // Landed, one and several, a cut's and a fuse's.
+    let said = |fuses: bool, holes: bool, missed: &[Instance], landed: &[Instance]| {
+        changed_nothing_message(
+            &id("t0000009"),
+            "linear_pattern",
+            &[Said {
+                original: None,
+                fuses,
+                holes,
+                missed,
+                landed,
+            }],
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        said(false, false, &[], &two),
+        "linear_pattern t0000009: the copy of instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+    );
+    assert_eq!(
+        said(true, false, &[], &three),
+        "linear_pattern t0000009: the copies of instances 3 and 4 add nothing (each face of theirs in the result is also the base's or an earlier copy's)"
+    );
+    // Both kinds: two clauses, the miss first.
+    assert_eq!(
+        said(false, false, &three, &two),
+        "linear_pattern t0000009: the copies of instances 3 and 4 remove nothing (no face of theirs is in the result); the copy of instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+    );
+    // A hole of several points: the instance has a hole that removes nothing.
+    assert_eq!(
+        said(false, true, &one, &[]),
+        "linear_pattern t0000009: instance 1 has a hole that removes nothing (none of that hole's faces is in the result)"
+    );
+    assert_eq!(
+        said(false, true, &[], &one),
+        "linear_pattern t0000009: instance 1 has a hole that removes nothing (each of that hole's faces in the result is also the base's or an earlier hole's)"
+    );
+    assert_eq!(
+        said(false, true, &three, &[]),
+        "linear_pattern t0000009: instances 3 and 4 have holes that remove nothing (no face of those holes is in the result)"
+    );
+    assert_eq!(
+        said(false, true, &[], &three),
+        "linear_pattern t0000009: instances 3 and 4 have holes that remove nothing (each face of those holes in the result is also the base's or an earlier hole's)"
+    );
+    // Several originals: each named, a hole's instance too.
+    assert_eq!(
+        changed_nothing_message(
+            &id("t0000009"),
+            "mirror",
+            &[
+                Said {
+                    original: Some(&id("q0000001")),
+                    fuses: false,
+                    holes: false,
+                    missed: &[],
+                    landed: &one,
+                },
+                Said {
+                    original: Some(&id("h0000002")),
+                    fuses: false,
+                    holes: true,
+                    missed: &one,
+                    landed: &[],
+                },
+            ]
+        )
+        .unwrap(),
+        "mirror t0000009: the copy of q0000001's instance 1 removes nothing (each of its faces in the result is also the base's or an earlier copy's); h0000002's instance 1 has a hole that removes nothing (none of that hole's faces is in the result)"
+    );
 }

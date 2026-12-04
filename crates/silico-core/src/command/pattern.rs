@@ -708,6 +708,8 @@ mod tests {
             base_solids,
             off_base: off_base.iter().map(|o| instance(o)).collect(),
             changed_nothing: changed_nothing.iter().map(|o| instance(o)).collect(),
+            landed: Vec::new(),
+            holes: 1,
         }
     }
 
