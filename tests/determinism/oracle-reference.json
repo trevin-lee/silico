@@ -224,6 +224,33 @@
     "mesh": "9a21bfb1c48121e9",
     "summary": "b958904241f2adeb"
   },
+  "counterbore_to_shoulder": {
+    "brep": "40fd6e0aab3a576b",
+    "cameras": "1292b6ad4f700bd0",
+    "history": "74f8573c721947c0",
+    "measures": "9f00d0df4aee2799",
+    "mesh": "541b67cc3221f0a7",
+    "summary": "66487f670b42d63d",
+    "topology": "e1803127f41f6410"
+  },
+  "counterbore_to_tip": {
+    "brep": "9d672f65b36fcbf1",
+    "cameras": "1292b6ad4f700bd0",
+    "history": "74f8573c721947c0",
+    "measures": "ca286966f00183f4",
+    "mesh": "e1e1d2b968246b28",
+    "summary": "dbc083ca5f940796",
+    "topology": "e1803127f41f6410"
+  },
+  "countersink_drill_point": {
+    "brep": "b368146a4bd33035",
+    "cameras": "1292b6ad4f700bd0",
+    "history": "6d57083443710d4c",
+    "measures": "930c4f7270478e1d",
+    "mesh": "efca1f0273dfc170",
+    "summary": "1a3882bc99285955",
+    "topology": "d87a0d298956de0e"
+  },
   "crossing_edges": {
     "answer": "a73e11800e93f3c8"
   },
@@ -1239,6 +1266,15 @@
   "hexagon_top_edges": {
     "answer": "57d82b5395f9fb2c"
   },
+  "hole_arc_centre": {
+    "brep": "c34dbffe16fa1fab",
+    "cameras": "1292b6ad4f700bd0",
+    "history": "b2786918e83de1bd",
+    "measures": "d6e3649fe15a5cc7",
+    "mesh": "a4fccd1714b64024",
+    "summary": "77721cf5b6548728",
+    "topology": "41c9161b5cbd9530"
+  },
   "hole_circle": {
     "brep": "2bf5b6ee9a399cba",
     "cameras": "d218f47b96c2b0e9",
@@ -1301,6 +1337,24 @@
     "mesh": "3687e73acd1ddad5",
     "summary": "7d5119f2deb8471e",
     "topology": "8984d374121a3420"
+  },
+  "hole_on_xz": {
+    "brep": "98d1267324cefeb7",
+    "cameras": "2dee2aad85631700",
+    "history": "c737ccc59f15b913",
+    "measures": "19ab61c665402ec4",
+    "mesh": "77d36bef6bdf469e",
+    "summary": "1c0c06d7cedac7a8",
+    "topology": "cf7080c0b581a93c"
+  },
+  "hole_reversed_through_all": {
+    "brep": "8cfe7c4acba1ecf9",
+    "cameras": "696640cf38fec7b1",
+    "history": "d3eafbcfdcce92ed",
+    "measures": "3f8b25849ca26b66",
+    "mesh": "bea20b1ea645d4f8",
+    "summary": "9ee15df551c2949f",
+    "topology": "f5bb252ae27b9231"
   },
   "hole_rims": {
     "answer": "6e7e9e86783d39b8"

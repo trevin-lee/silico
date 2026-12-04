@@ -304,18 +304,22 @@ def thickness(body, solids, f):
 def hole(body, sketches, f):
     """A Hole of `f`'s sketch's points and circles (docs/ports/hole.md, section 1):
     `BaseProfileType` 7 (circles', arcs', and lone points' holes), threads off, untapered,
-    unrefined, the head cut's values custom so no table overwrites them; each property it
-    sets read back after the recompute, so FreeCAD can't have changed one unseen."""
+    unrefined, the head cut's values custom so no table overwrites them; every property it
+    sets but the profile read back after the recompute, so FreeCAD can't have changed one
+    unseen."""
     o = body.newObject("PartDesign::Hole", "hole")
     o.Profile = sketches[f["sketch"]][0]
-    # Not refined (design S8): its default comes from the user's preferences.
-    o.Refine = False
-    o.BaseProfileType = 7
-    o.Threaded = False
-    o.ModelThread = False
-    o.ThreadType = "None"
-    o.Tapered = False
-    want = {"Diameter": f["diameter"], "HoleCutType": f["hole_cut_type"]}
+    want = {
+        # Not refined (design S8): its default comes from the user's preferences.
+        "Refine": False,
+        "BaseProfileType": 7,
+        "Threaded": False,
+        "ModelThread": False,
+        "ThreadType": "None",
+        "Tapered": False,
+        "Diameter": f["diameter"],
+        "HoleCutType": f["hole_cut_type"],
+    }
     if f["hole_cut_type"] != "None":
         want["HoleCutCustomValues"] = True
         if f["hole_cut_countersink_angle"] is not None:
@@ -331,8 +335,9 @@ def hole(body, sketches, f):
         want["DrillPointAngle"] = f["drill_point_angle"]
     want["DrillForDepth"] = f["drill_for_depth"]
     want["Reversed"] = f["reversed"]
-    # In this order: the diameter before the head cut, whose values FreeCAD fills in from it
-    # when they're not above it; the depth type before the depth, which it sets through all.
+    # In this order: the thread off before the diameter, which a thread's size sets; the
+    # diameter before the head cut, whose values FreeCAD fills in from it when they're not
+    # above it; the depth type before the depth, which it sets through all.
     for prop, value in want.items():
         setattr(o, prop, value)
     o = recomputed(body.Document, o)

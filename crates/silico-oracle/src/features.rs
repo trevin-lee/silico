@@ -26,7 +26,8 @@
 //! mirror of a hole is a case as a pattern of a pocket is. A hole's sketch must give the
 //! same holes by FreeCAD's set (the centres of circles and arcs that aren't construction,
 //! and lone points) as by Silico's rule (every point that isn't construction), or the case
-//! is refused ([`hole_points`]).
+//! is refused, Silico's set taken from the core's own rule
+//! ([`silico_core::hole::hole_points`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -35,10 +36,10 @@ use serde::Serialize;
 use silico_core::Error;
 use silico_core::command::rebuild;
 use silico_core::document::{
-    Axis, Checked, Copies, DepthTo, DrillPoint, Feature, FeatureId, HoleExtent, HoleHead,
-    LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent, Plane,
-    PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin, Sketch, TurnExtent, read,
-    skipped_in_range,
+    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
+    HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
+    Plane, PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin, Sketch,
+    TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -354,9 +355,18 @@ fn chain<'a>(
     Ok(wanted.into_iter().map(|i| &features[i]).collect())
 }
 
-/// The case's tolerance: a sweep of a sketch with an arc or circle, a revolve, a groove, or
-/// a primitive other than a box is curved, as [`Tolerance::of`] has a shape; a boolean
-/// (a sweep onto a base) with a curved operand makes it a curved boolean.
+/// The case's tolerance: a sweep of a sketch with an arc or circle, a revolve, a groove, a
+/// hole, or a primitive other than a box is curved, as [`Tolerance::of`] has a shape; a
+/// boolean (a sweep onto a base) with a curved operand makes it a curved boolean, but for a
+/// hole's cut, or a pattern's or mirror's of holes alone. A hole's walls are revolutions
+/// about its axis, drilled square into its sketch's plane, so where they meet its base's
+/// planar faces they meet them in exact circles, as the two sides of a curved shape's
+/// surfaces are the same analytic ones: the 29 hole cases' two sides agree to 3e-16, and
+/// their hand values to 5e-11 (measured when it was set, 2026-12-04), and a hole placed half
+/// a millimetre off is caught (`hole_oracle.rs`), where a curved boolean's 1e-5 of the box
+/// would let its centre pass. A hole cut on a base that's a curved boolean already stays
+/// one; a hole whose wall met a curved face would be held too tight, and fail loudly rather
+/// than pass.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -367,8 +377,23 @@ fn tolerance(
             matches!(&features[i].operation, Operation::Sketch(s) if !s.circles.is_empty() || !s.arcs.is_empty())
         })
     };
+    let hole = |id: &FeatureId| {
+        index
+            .get(id)
+            .is_some_and(|&i| matches!(features[i].operation, Operation::Hole { .. }))
+    };
     let (mut curved, mut curved_boolean) = (false, false);
     for feature in chain {
+        let exact_cut = match &feature.operation {
+            Operation::Hole { .. } => true,
+            Operation::LinearPattern { copies, .. }
+            | Operation::PolarPattern { copies, .. }
+            | Operation::Mirror { copies, .. } => match copies {
+                Copies::Features { features } => features.iter().all(hole),
+                Copies::Solid => false,
+            },
+            _ => false,
+        };
         let own = match &feature.operation {
             Operation::Sketch(_) => continue,
             Operation::Box { .. } => false,
@@ -384,11 +409,11 @@ fn tolerance(
             // The arc join rounds where offset faces part with tubes and balls; the
             // intersection join extends planes into planes.
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
-            // A hole's walls are a revolution's (cylinders and cones), as is any other's.
+            // A hole's walls are revolutions: cylinders and cones.
             _ => true,
         };
         let based = !feature.operation.inputs().is_empty();
-        if based && (curved || own) {
+        if based && (curved || own) && !exact_cut {
             curved_boolean = true;
         }
         curved |= own;
@@ -878,7 +903,7 @@ fn part_design(
             extent,
             ..
         } => {
-            hole_points(&feature.id, sketch, sketch_of(sketch)?)?;
+            check_hole_sets_agree(&feature.id, sketch, sketch_of(sketch)?)?;
             let (hole_cut_type, hole_cut_diameter, hole_cut_depth, hole_cut_countersink_angle) =
                 match *head {
                     HoleHead::None => ("None", None, None, None),
@@ -941,59 +966,64 @@ fn part_design(
     }
 }
 
-/// Refuses a hole whose sketch `id` gives other holes by FreeCAD 1.1.3's set than by
-/// Silico's rule (docs/ports/hole.md, section 7.2): FreeCAD drills the centre of each circle
-/// and arc that isn't construction, and each point no curve holds that isn't construction
-/// (`findHoles`, `BaseProfileType` 7); Silico drills every point that isn't construction.
-/// Two of FreeCAD's at one point (a shared centre) are one place, as FreeCAD 1.1.3 builds
-/// them (section 2); the harness compares where the holes are, not how many tools cut them.
-pub(crate) fn hole_points(hole: &FeatureId, id: &FeatureId, sketch: &Sketch) -> Result<(), String> {
-    let silico: BTreeSet<&str> = sketch
-        .points
-        .iter()
-        .filter(|p| !p.construction)
-        .map(|p| p.id.as_str())
-        .collect();
-    let held: BTreeSet<&str> = sketch
+/// The points of `sketch` some curve holds, as an end or a centre: every point but its lone
+/// ones, which FreeCAD's sketch has as points of their own.
+fn held(sketch: &Sketch) -> BTreeSet<&ElementId> {
+    sketch
         .lines
         .iter()
-        .flat_map(|l| [l.from.as_str(), l.to.as_str()])
-        .chain(sketch.circles.iter().map(|c| c.center.as_str()))
+        .flat_map(|l| [&l.from, &l.to])
+        .chain(sketch.circles.iter().map(|c| &c.center))
         .chain(
             sketch
                 .arcs
                 .iter()
-                .flat_map(|a| [a.center.as_str(), a.start.as_str(), a.end.as_str()]),
+                .flat_map(|a| [&a.center, &a.start, &a.end]),
         )
-        .collect();
-    let freecad: BTreeSet<&str> = sketch
+        .collect()
+}
+
+/// Refuses a hole whose sketch `id` gives other holes by FreeCAD 1.1.3's set than by
+/// Silico's rule (docs/ports/hole.md, section 7.2): FreeCAD drills the centre of each circle
+/// and arc that isn't construction, and each point no curve holds that isn't construction
+/// (`findHoles`, `BaseProfileType` 7); Silico drills every point that isn't construction, as
+/// its rebuild takes them ([`silico_core::hole::hole_points`]). Two of FreeCAD's at one
+/// point (a shared centre) are one place, as FreeCAD 1.1.3 builds them (section 2); the
+/// harness compares where the holes are, not how many tools cut them.
+fn check_hole_sets_agree(hole: &FeatureId, id: &FeatureId, sketch: &Sketch) -> Result<(), String> {
+    let silico: BTreeSet<&ElementId> = silico_core::hole::hole_points(sketch).into_iter().collect();
+    let held = held(sketch);
+    let freecad: BTreeSet<&ElementId> = sketch
         .circles
         .iter()
         .filter(|c| !c.construction)
-        .map(|c| c.center.as_str())
+        .map(|c| &c.center)
         .chain(
             sketch
                 .arcs
                 .iter()
                 .filter(|a| !a.construction)
-                .map(|a| a.center.as_str()),
+                .map(|a| &a.center),
         )
         .chain(
             sketch
                 .points
                 .iter()
-                .filter(|p| !p.construction && !held.contains(p.id.as_str()))
-                .map(|p| p.id.as_str()),
+                .filter(|p| !p.construction && !held.contains(&p.id))
+                .map(|p| &p.id),
         )
         .collect();
     if silico == freecad {
         return Ok(());
     }
-    let list = |set: &BTreeSet<&str>| {
+    let list = |set: &BTreeSet<&ElementId>| {
         if set.is_empty() {
             "none".to_owned()
         } else {
-            set.iter().copied().collect::<Vec<_>>().join(", ")
+            set.iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         }
     };
     Err(format!(
@@ -1190,18 +1220,7 @@ fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
             construction: a.construction,
         });
     }
-    let held: BTreeSet<_> = sketch
-        .lines
-        .iter()
-        .flat_map(|l| [&l.from, &l.to])
-        .chain(sketch.circles.iter().map(|c| &c.center))
-        .chain(
-            sketch
-                .arcs
-                .iter()
-                .flat_map(|a| [&a.center, &a.start, &a.end]),
-        )
-        .collect();
+    let held = held(sketch);
     for p in sketch.points.iter().filter(|p| !held.contains(&p.id)) {
         geometry.push(SketchGeometry::Point {
             id: p.id.as_str().to_owned(),

@@ -849,6 +849,270 @@
       "plane": "yz",
       "note": "hole.md section 7.10: the two-point hole mirrored in yz, its copies at (-10, 10) and (-25, 30): 4 x 40 pi = 160 pi removed, centred on x 0 by symmetry; 10 faces, 24 edges, 16 vertices. Expected: volume 31497.345175426; faces 10; edges 24; vertices 16; box -40 0 -10 40 40 0; center 0 20 -5.",
       "fingerprint": {"volume": 31497.345175, "area": 9202.12386, "center": [0, 20, -5], "bbox": [-40, 0, -10, 40, 40, 0], "faces": 10, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "b0000016",
+      "type": "box",
+      "v": 1,
+      "name": "counterbore_shoulder_cube",
+      "position": [0, 0, -20],
+      "length": 20,
+      "width": 20,
+      "height": 20,
+      "note": "A 20 mm cube, its top the xy plane.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, -10], "bbox": [0, 0, -20, 20, 20, 0], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000021",
+      "type": "sketch",
+      "v": 1,
+      "name": "counterbore_shoulder_point",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000018",
+      "type": "hole",
+      "v": 1,
+      "name": "counterbore_to_shoulder",
+      "base": "b0000016",
+      "sketch": "s0000021",
+      "diameter": 6,
+      "head": {"type": "counterbore", "diameter": 11, "depth": 3},
+      "extent": {
+        "type": "blind",
+        "depth": 10,
+        "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"},
+        "reversed": false
+      },
+      "note": "A blind counterbore: 6 across, 10 deep to the shoulder of a 118 degree point, a counterbore 11 across and 3 deep: the bore 5.5^2 pi x 3 = 90.75 pi, the wall 9 pi x 7 = 63 pi, and the cone 3 pi h, h = 3 / tan 59: pi (153.75 + 9 / tan 59) removed; the bore's wall and floor, the wall, and the cone: 10 faces, the four circles, two seams, and the apex 20 edges, 13 vertices. Expected: volume 7499.991195751; faces 10; edges 20; vertices 13; box 0 0 -20 20 20 0; center 10 10 -10.414455317.",
+      "fingerprint": {"volume": 7499.991196, "area": 2640.330897, "center": [10, 10, -10.414455], "bbox": [0, 0, -20, 20, 20, 0], "faces": 10, "edges": 20, "vertices": 13}
+    },
+    {
+      "id": "b0000017",
+      "type": "box",
+      "v": 1,
+      "name": "counterbore_tip_cube",
+      "position": [0, 0, -20],
+      "length": 20,
+      "width": 20,
+      "height": 20,
+      "note": "A 20 mm cube, its top the xy plane.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, -10], "bbox": [0, 0, -20, 20, 20, 0], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000022",
+      "type": "sketch",
+      "v": 1,
+      "name": "counterbore_tip_point",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000019",
+      "type": "hole",
+      "v": 1,
+      "name": "counterbore_to_tip",
+      "base": "b0000017",
+      "sketch": "s0000022",
+      "diameter": 6,
+      "head": {"type": "counterbore", "diameter": 11, "depth": 3},
+      "extent": {
+        "type": "blind",
+        "depth": 10,
+        "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"},
+        "reversed": false
+      },
+      "note": "The same counterbore to the tip: the apex 10 deep, the shoulder h = 3 / tan 59 above it: the bore 90.75 pi, the wall 9 pi (7 - h), and the cone 3 pi h: pi (153.75 - 18 / tan 59) removed; 10 faces, 20 edges, 13 vertices. Expected: volume 7550.957997029; faces 10; edges 20; vertices 13; box 0 0 -20 20 20 0; center 10 10 -10.409630044.",
+      "fingerprint": {"volume": 7550.957997, "area": 2606.35303, "center": [10, 10, -10.40963], "bbox": [0, 0, -20, 20, 20, 0], "faces": 10, "edges": 20, "vertices": 13}
+    },
+    {
+      "id": "b0000018",
+      "type": "box",
+      "v": 1,
+      "name": "countersink_point_cube",
+      "position": [0, 0, -20],
+      "length": 20,
+      "width": 20,
+      "height": 20,
+      "note": "A 20 mm cube, its top the xy plane.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, -10], "bbox": [0, 0, -20, 20, 20, 0], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000023",
+      "type": "sketch",
+      "v": 1,
+      "name": "countersink_drill_point",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000020",
+      "type": "hole",
+      "v": 1,
+      "name": "countersink_drill_point",
+      "base": "b0000018",
+      "sketch": "s0000023",
+      "diameter": 6,
+      "head": {"type": "countersink", "diameter": 12, "angle": 90},
+      "extent": {
+        "type": "blind",
+        "depth": 12,
+        "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"},
+        "reversed": false
+      },
+      "note": "A countersink over a drill point: 6 across, 12 deep to the shoulder of a 118 degree point, a 90 degree countersink 12 across, its cone (6 - 3) / tan 45 = 3 deep: the frustum pi x 3 / 3 x (6^2 + 6 x 3 + 3^2) = 63 pi, the wall 9 pi x 9 = 81 pi, and the point 3 pi h, h = 3 / tan 59: pi (144 + 9 / tan 59) removed; the sink, the wall, and the cone: 9 faces, 19 edges, 12 vertices. Expected: volume 7530.621724124; faces 9; edges 19; vertices 12; box 0 0 -20 20 20 0; center 10 10 -10.310794893.",
+      "fingerprint": {"volume": 7530.621724, "area": 2609.492289, "center": [10, 10, -10.310795], "bbox": [0, 0, -20, 20, 20, 0], "faces": 9, "edges": 19, "vertices": 12}
+    },
+    {
+      "id": "b0000019",
+      "type": "box",
+      "v": 1,
+      "name": "reversed_plate",
+      "position": [0, 0, 0],
+      "length": 20,
+      "width": 20,
+      "height": 10,
+      "note": "A 20 x 20 plate 10 thick, its bottom the xy plane.",
+      "fingerprint": {"volume": 4000, "area": 1600, "center": [10, 10, 5], "bbox": [0, 0, 0, 20, 20, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000024",
+      "type": "sketch",
+      "v": 1,
+      "name": "reversed_point",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000021",
+      "type": "hole",
+      "v": 1,
+      "name": "hole_reversed_through_all",
+      "base": "b0000019",
+      "sketch": "s0000024",
+      "diameter": 6,
+      "head": {"type": "none"},
+      "extent": {"type": "through_all", "reversed": true},
+      "note": "Through all, reversed: 6 across, drilled up through the plate from its bottom, along the sketch's normal: 9 pi x 10 = 90 pi removed; 7 faces, 15 edges, 10 vertices. Expected: volume 3717.256661177; faces 7; edges 15; vertices 10; box 0 0 0 20 20 10; center 10 10 5.",
+      "fingerprint": {"volume": 3717.256661, "area": 1731.946891, "center": [10, 10, 5], "bbox": [0, 0, 0, 20, 20, 10], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "b0000020",
+      "type": "box",
+      "v": 1,
+      "name": "xz_cube",
+      "position": [0, 0, 0],
+      "length": 20,
+      "width": 20,
+      "height": 20,
+      "note": "A 20 mm cube from the origin, its y = 0 face on the xz plane.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, 10], "bbox": [0, 0, 0, 20, 20, 20], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000025",
+      "type": "sketch",
+      "v": 1,
+      "name": "xz_point",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000022",
+      "type": "hole",
+      "v": 1,
+      "name": "hole_on_xz",
+      "base": "b0000020",
+      "sketch": "s0000025",
+      "diameter": 6,
+      "head": {"type": "none"},
+      "extent": {
+        "type": "blind",
+        "depth": 10,
+        "drill_point": {"type": "flat"},
+        "reversed": false
+      },
+      "note": "A hole sketched on xz: the point (10, 10) is (10, 0, 10), and the hole goes against the plane's normal, -y, so along +y into the cube: 6 across, 10 deep, flat, 9 pi x 10 = 90 pi removed, from y 0 to 10; 8 faces, 15 edges, 10 vertices. Expected: volume 7717.256661177; faces 8; edges 15; vertices 10; box 0 0 0 20 20 20; center 10 10.183189021 10.",
+      "fingerprint": {"volume": 7717.256661, "area": 2588.495559, "center": [10, 10.183189, 10], "bbox": [0, 0, 0, 20, 20, 20], "faces": 8, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "b0000021",
+      "type": "box",
+      "v": 1,
+      "name": "arc_centre_cube",
+      "position": [0, 0, -20],
+      "length": 20,
+      "width": 20,
+      "height": 20,
+      "note": "A 20 mm cube, its top the xy plane.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, -10], "bbox": [0, 0, -20, 20, 20, 0], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000026",
+      "type": "sketch",
+      "v": 1,
+      "name": "arc_centre",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000002", "x": 14, "y": 10, "construction": true},
+        {"id": "pa000003", "x": 10, "y": 14, "construction": true},
+        {"id": "pa000004", "x": 3, "y": 3, "construction": true}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "h0000023",
+      "type": "hole",
+      "v": 1,
+      "name": "hole_arc_centre",
+      "base": "b0000021",
+      "sketch": "s0000026",
+      "diameter": 6,
+      "head": {"type": "none"},
+      "extent": {
+        "type": "blind",
+        "depth": 10,
+        "drill_point": {"type": "flat"},
+        "reversed": false
+      },
+      "note": "hole.md section 7.2: an arc that isn't construction, its ends construction, and a lone construction point: one hole, at the arc's centre, by either rule (FreeCAD's arc's centre; Silico's one point that isn't construction): 90 pi removed; 8 faces, 15 edges, 10 vertices. Expected: volume 7717.256661177; faces 8; edges 15; vertices 10; box 0 0 -20 20 20 0; center 10 10 -10.183189021.",
+      "fingerprint": {"volume": 7717.256661, "area": 2588.495559, "center": [10, 10, -10.183189], "bbox": [0, 0, -20, 20, 20, 0], "faces": 8, "edges": 15, "vertices": 10}
     }
   ]
 }
