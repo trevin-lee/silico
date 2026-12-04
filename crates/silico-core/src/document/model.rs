@@ -119,7 +119,7 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, or 7`: the schemes read, as a sentence offers them.
+        // `5, 6, 7, or 8`: the schemes read, as a sentence offers them.
         let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",

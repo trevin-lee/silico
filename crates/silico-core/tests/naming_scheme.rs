@@ -73,10 +73,15 @@ const DOCUMENTS: &[&str] = &[
 
 /// Every element name of every feature of every document, in timeline and element order.
 fn names() -> String {
+    names_of(&DOCUMENTS)
+}
+
+/// Every element name of every feature of `documents`, in timeline and element order.
+fn names_of(documents: &[&str]) -> String {
     let engine = Recompute::new(FakeKernel::new(2).unwrap())
         .with_sketches(silico_core::fake::FakeSketches::new());
     let mut out = String::new();
-    for text in DOCUMENTS {
+    for text in documents {
         let document = Checked::new(read(text.as_bytes()).unwrap()).unwrap();
         let Ok(RunOutcome::Published(model)) = engine.start(document).wait() else {
             panic!("not published");
@@ -402,6 +407,26 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
             "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
+    );
+}
+
+#[test]
+fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's document, the digest is
+    // scheme 7's, as M6.10 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
+    assert!(
+        older
+            .iter()
+            .all(|text| !text.contains("\"type\": \"hole\""))
+    );
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "d652a75f1c0673e891276e644ed91a7e1bc3aa3d40aa5f41d9cf899a21f28dda"
     );
 }
 
