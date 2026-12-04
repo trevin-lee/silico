@@ -682,3 +682,23 @@ fn the_outline_writes_a_shells_values_and_a_line_for_each_face() {
         ]
     );
 }
+
+#[test]
+fn a_face_name_that_doesnt_read_is_refused_saying_how_to_name_a_face_to_remove() {
+    // The gate's advice for a shell's face (`faces.N`) that isn't a name: a face's, of the
+    // base's solid, never an edge's or a sketch's plane face's (the mutants run's miss).
+    let text =
+        super::pattern_docs::document(&cube_shell(&["p0000001.pad.Face("], "2", "inside", "arc"));
+    let invalid =
+        silico_core::document::validate(&silico_core::document::read(text.as_bytes()).unwrap())
+            .unwrap_err();
+    assert_eq!(invalid.total(), 1);
+    let error = &invalid.errors()[0];
+    assert_eq!(error.parameter(), Some("faces.0"));
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "write the face's name as Silico names it (feature.type.Face(...)), of the face of the base's solid to remove"
+        )
+    );
+}

@@ -936,7 +936,8 @@ pub(crate) fn describe_model(
 }
 
 impl PartDesignFeature {
-    /// A pattern's direction, axis, or plane references; none for any other feature.
+    /// A pattern's direction, axis, or plane references, or a thickness's faces removed;
+    /// none for any other feature.
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             PartDesignFeature::LinearPattern(p) => {

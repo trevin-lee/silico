@@ -244,3 +244,62 @@ fn a_case_expects_an_area_only_as_a_finite_number_said_once() {
         assert!(Expected::parse(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_shells_tolerance_is_curved_by_the_arc_join_and_planar_by_the_intersection_join() {
+    // The arc join rounds where offset faces part with tubes and balls, so an arc shell of a
+    // box is a curved boolean's case; the intersection join extends planes into planes, so
+    // the Part box's intersection shell stays planar (the mutants run's miss: every shell
+    // taken for curved, its tolerance loosened unseen).
+    let cases = cases();
+    use silico_oracle::compare::Tolerance;
+    assert_eq!(
+        case(&cases.cases, "thickness_part_box").tolerance,
+        Tolerance::PLANAR
+    );
+    for name in [
+        "thickness_reversed",
+        "thickness_unit_cube",
+        "thickness_box1",
+        "thickness_cube_20",
+    ] {
+        assert_eq!(
+            case(&cases.cases, name).tolerance,
+            Tolerance::CURVED_BOOLEAN,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_thickness_refers_to_each_face_it_removes_so_each_is_described_before_freecad_builds_it() {
+    // The references a case's features hold are the ones described in Silico's rebuild and
+    // checked described before FreeCAD is asked (the mutants run's miss: a thickness's faces
+    // left out of them, never described, and FreeCAD's build never asked to find them).
+    let cases = cases();
+    let unit = case(&cases.cases, "thickness_unit_cube");
+    let names: Vec<&str> = unit
+        .model
+        .last()
+        .unwrap()
+        .references()
+        .into_iter()
+        .map(|r| match r {
+            Reference::Element { name, .. } => name.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "p0000003.pad.Face(G s0000003.sketch.Edge.na000004)",
+            "p0000003.pad.Face(G s0000003.sketch.Edge.na000002)",
+        ]
+    );
+    // Undescribed, FreeCAD isn't asked: the first undescribed face is named.
+    let refused = features::freecad(std::slice::from_ref(&unit)).unwrap_err();
+    assert!(
+        refused.contains("p0000003.pad.Face(G s0000003.sketch.Edge.na000004)"),
+        "{refused}"
+    );
+}
