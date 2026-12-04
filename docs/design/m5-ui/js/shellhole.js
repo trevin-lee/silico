@@ -365,7 +365,9 @@
         } else if (D.type === 'hole') d.features[at].inputs = [d.features[at].inputs[0], D.draft.sketch];
         d.sh[D.featureId] = clone(D.draft);
       } else if (at >= 0 && D.isNew) { d.features.splice(at, 1); delete d.sh[D.featureId]; }
-      else if (at >= 0) d.sh[D.featureId] = clone(D.draft); // an edit's draft, refused by the gate, never the old feature shown
+      // A shell edited down to no face is previewed as the gate refuses it, never as it was; an incomplete
+      // hole (a head's values not typed yet) keeps the last complete preview.
+      else if (at >= 0 && D.type === 'shell') d.sh[D.featureId] = clone(D.draft);
     }, { noUndo: true, preview: true });
     highlight(); app.render();
   }
@@ -399,8 +401,10 @@
   function dropRow(label, k, value, opts = {}) {
     return `<div class="prop"><span class="k">${esc(label)}</span><button class="field select" data-act="shDrop" data-k="${k}" ${opts.disabled ? 'disabled' : ''} aria-haspopup="menu" data-tip="${esc(opts.tip || label)}" data-tipd="${esc(opts.tipd || '')}">${opts.icon ? `<span style="display:flex;align-items:center;gap:6px">${icon(opts.icon)}${esc(value)}</span>` : esc(value)} ${icon('down')}</button></div>`;
   }
+  const emptied = (D) => D.type === 'shell' && !D.isNew && !D.draft.faces.length;
   function status(D, d, what) {
     const app = A(); const probs = (d.next ? d.next.problems : d.problems).filter((p) => p.feature === D.featureId);
+    if (emptied(D)) return `<div class="dlg-status" style="color:var(--red)">${icon('error')} The preview has an error: a shell removes at least one face. OK is off until one is picked.</div>`;
     if (!complete(D)) return `<div class="dlg-status">${icon('info')} ${what} Nothing is previewed until then.</div>`;
     if (S().rebuild.state === 'running') return `<div class="dlg-status running"><span class="spinner"></span>Rebuilding the preview · ${S().rebuild.done} of ${S().rebuild.steps}<span style="flex:1"></span><span class="subdued">Esc stops it</span></div>`;
     if (S().rebuild.state === 'stopped') return `<div class="dlg-status">${icon('stop')} Preview stopped. Rebuild ${app.kbd(['Mod', 'B'])} resumes it.</div>`;
@@ -423,7 +427,7 @@
         <div class="prop"><span class="k">Name</span><div class="field"><input data-key="sh-name" data-input="sh" data-k="name" value="${esc(D.name)}" aria-label="Feature name"></div></div>
         ${rows}
         ${app.sectionHtml('Preview')}${status(D, d, what)}
-        ${running || !complete(D) ? '' : probs.map((x) => app.errCard(x, { noEdit: true, noShow: true })).join('')}
+        ${running || !(complete(D) || emptied(D)) ? '' : probs.map((x) => app.errCard(x, { noEdit: true, noShow: true })).join('')}
         ${D.hints || ''}
       </div>
       <div class="dlg-footer"><button class="btn btn-secondary" data-act="cancelDialog">Cancel <span class="kbd">Esc</span></button><button class="btn btn-primary" data-act="okDialog" ${okDisabled ? 'disabled' : ''}>OK <span class="kbd">↵</span></button></div>`;
@@ -793,7 +797,7 @@
         + prop('Extents', e.type === 'blind' ? `Distance · ${fmt(e.depth)} mm${e.drill_point.type === 'angle' ? ` to the ${e.drill_point.depth_to}, ${fmt(e.drill_point.angle)}° point` : ', flat'}` : 'All') + (e.reversed ? prop('Direction', 'Reversed') : '')
         + prop('Base', esc(A().featName(d, f.inputs[0])));
     }
-    if (f.type === 'sketch') { const K = d.skp[f.id]; return prop('Plane', K ? 'Face · the floor' : f.plane) + prop('Definition', '<span style="color:var(--sk-under)">Under defined</span>') + prop('Points', K ? Object.keys(K.points).length : '4 lines') + prop('Dimensions', 'None'); }
+    if (f.type === 'sketch') { const K = d.skp[f.id]; return prop('Plane', K ? (K.face ? 'Face · ' + (/shell\.Face/.test(K.face) ? "the floor's offset" : 'the box') : K.plane) : f.plane) + prop('Definition', '<span style="color:var(--sk-under)">Under defined</span>') + prop('Points', K ? Object.keys(K.points).length : '4 lines') + prop('Dimensions', 'None'); }
     if (f.type === 'pad') return prop('Profile', `<span class="link" data-act="selectFeature" data-id="s0000001">Box outline</span> · 1 region`) + prop('Extent', 'Distance · 20 mm') + prop('Direction', 'Normal (+Z)');
     return '';
   }
