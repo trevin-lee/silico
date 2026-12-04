@@ -217,7 +217,7 @@ None of them adds a check of the result: FreeCAD 1.1.3 takes OCCT's thick solid 
 | `TopoShapeExpansionTest.makeElementThickSolid` (Part, C++) | A unit cube, its first two faces (x = 0 and x = 1) removed, 0.1 outward, Arc: area 9.4911509 ± 1e-6, 16 wires, 74 names | M6.9, on the kernel. By hand: the four faces inside (4), the four offset (4), four quarter-tubes r 0.1 (0.2π), and two caps, each a 1.2 square with corners of r 0.1 less the unit square (0.4 + 0.01π): 8.8 + 0.22π = 9.491150 |
 | `TopoShapeTest.testTopoShapeMakeThickness` (Part, Python) | `Box1`, 1 × 2 × 2, its first two faces (x = 0 and x = 1) removed, 0.1 outward, Arc, at tolerance 1e-4: 74 names, nothing measured | M6.9, on the kernel, with its area by hand: the four faces inside and their offsets (8 each), four quarter tubes r 0.1, 1 long (0.2π), and two caps, each a 2.2 square with corners of r 0.1 less the 2 square (0.8 + 0.01π): 17.6 + 0.22π |
 | `TestPartApp.testIssue2876` | A cylinder in Pipe mode, its wall read by a spreadsheet | Not ported: Pipe mode and spreadsheets |
-| Main's `testCase5829ThicknessOnRotatedFillet`, and its recto-verso tests | A rotated, filleted wedge; recto-verso | Not 1.1.3's; the located-shape probe stands in for the first |
+| Main's `testCase5829ThicknessOnRotatedFillet`, and its recto-verso tests | A rotated, filleted wedge; recto-verso | Not 1.1.3's; silico-kernel's `a_solid_a_polar_pattern_turned_is_shelled_as_the_same_solid_placed_where_it_lies` stands in for the first (a corner-filleted cube turned by a polar pattern, FreeCAD's volumes, areas, and counts for the copy baked), as a translated shape can't reach issue 5829 |
 
 ## 6. SolidWorks and Fusion
 

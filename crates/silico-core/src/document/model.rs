@@ -1107,8 +1107,8 @@ impl Operation {
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
     /// chamfer's, pocket's, groove's, pattern's, mirror's, or shell's `base`, and a pad's or
-    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
-    /// not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
+    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps
+    /// is used, not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
     /// [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {

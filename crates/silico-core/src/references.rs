@@ -179,9 +179,9 @@ pub(crate) fn resolve(
 /// [`PROBLEMS_LISTED`], each `reference_broken` at its field's path with its candidates, and
 /// how many are broken, listed or not (as the gate lists its problems and counts them). What
 /// a fillet's or chamfer's edges, a shell's faces, and a pattern's direction, axis, or plane
-/// are found by, in
-/// their base feature's one map, so they refuse alike, in one set of words (a face sketch's
-/// face is found among the solids live at its place, `face_plane`, by `look_up` too).
+/// are found by, in their base feature's one map, so they refuse alike, in one set of words
+/// (a face sketch's face is found among the solids live at its place, `face_plane`, by
+/// `look_up` too).
 /// `makers` says how each feature makes its elements, to read the names.
 pub(crate) fn find(
     feature: &FeatureId,

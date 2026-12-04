@@ -3209,7 +3209,8 @@ struct Plan {
     features: Vec<Planned>,
     /// The steps that make features' solids, which are measured once they're made.
     results: BTreeSet<Key>,
-    /// Each fillet's or chamfer's step, by key: the edges it names, and of what.
+    /// Each fillet's, chamfer's, or shell's step, by key: the edges or faces it names, and of
+    /// what.
     dresses: BTreeMap<Key, Dress>,
     /// Each pattern's step, by key: whose it is, its base feature, and what it places.
     patterns: BTreeMap<Key, PatternStep>,
@@ -6668,7 +6669,8 @@ impl<K: Kernel + 'static> Engine<K> {
         })
     }
 
-    /// Runs a shell's step, `step`, of `dress`'s faces (docs/ports/shell.md, §7): each face
+    /// Runs a shell's step of `dress`'s faces, by `job`'s signed thickness and join
+    /// (docs/ports/shell.md, §7): each face
     /// found by name in its base feature's element map, named from `sources` (each broken
     /// one `reference_broken` with candidates, as a fillet's edges are); then the thick solid
     /// of the step's base, for `generation`, its refusals worded as the shell's, its faces

@@ -1988,17 +1988,6 @@ bool turned(const TopoDS_Shape &shape) {
   return false;
 }
 
-// How many faces, edges, and vertices `shape` has, as `TopExp::MapShapes` numbers them.
-std::array<int, 3> element_counts(const TopoDS_Shape &shape) {
-  std::array<int, 3> counts{};
-  const TopAbs_ShapeEnum kinds[3] = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
-  for (size_t i = 0; i < 3; ++i) {
-    ShapeMap map;
-    TopExp::MapShapes(shape, kinds[i], map);
-    counts[i] = map.Extent();
-  }
-  return counts;
-}
 } // namespace
 
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
@@ -2013,17 +2002,34 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   // where they lie (FreeCAD's issue 5829, which its main fixes for a feature's placement,
   // d8d85f05ff): a polar pattern's copies are its tool turned by a location, kept by the
   // fuse as their faces' location, and a solid whose corners three fillets meet at is then
-  // refused (BadNormalsOnGeometry) located, and offset once baked. So a shape some location turns
-  // is given with every location taken into its geometry, its elements numbered as the
-  // shape's, as `ShapeUpgrade_RemoveLocations` rebuilds them in order; one only moved, or
-  // not placed at all, is given as it came, as it always was.
+  // refused (BadNormalsOnGeometry) located, and offset once baked. So a shape some location
+  // turns is given with every location taken into its geometry, a compound's own too, its
+  // elements numbered as the shape's (`ShapeUpgrade_RemoveLocations` rebuilds them in order:
+  // checked, element by element, rather than assumed); one only moved, or not placed at
+  // all, is given as it came, as it always was.
   TopoDS_Shape input = copied;
   if (turned(copied)) {
     ShapeUpgrade_RemoveLocations unlocated;
+    unlocated.SetRemoveLevel(TopAbs_COMPOUND);
     unlocated.Remove(copied);
     input = unlocated.GetResult();
-    if (input.IsNull() || element_counts(input) != element_counts(copied)) {
+    if (input.IsNull() || turned(input)) {
       throw Standard_Failure("the shape's locations couldn't be taken into its geometry");
+    }
+    for (const TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+      ShapeMap before;
+      ShapeMap after;
+      TopExp::MapShapes(copied, kind, before);
+      TopExp::MapShapes(input, kind, after);
+      if (before.Extent() != after.Extent()) {
+        throw Standard_Failure("the shape with its locations taken in has other elements");
+      }
+      for (int i = 1; i <= before.Extent(); ++i) {
+        if (!unlocated.ModifiedShape(before(i)).IsSame(after(i))) {
+          throw Standard_Failure(
+              "the shape with its locations taken in doesn't number its elements as the shape");
+        }
+      }
     }
   }
   // A compound of one solid gives OCCT's offset a shell, not a solid (FreeCAD's c3a8348861):

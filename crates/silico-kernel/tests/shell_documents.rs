@@ -544,7 +544,8 @@ fn a_solid_a_polar_pattern_turned_is_shelled_as_the_same_solid_placed_where_it_l
     // Silico gives OCCT the shape with its turning locations taken into its geometry, so it
     // shells it as FreeCAD shells the same copy baked (transformShape(m, True), fused,
     // makeThickness of the top, arc join, 1e-7, the CI VM 2026-12-03): 1 inward 2,940.908460
-    // and 2 inward 5,506.695948, both valid; the pattern's solid FreeCAD's 13,621.442360.
+    // (area 5,956.666474) and 2 inward 5,506.695948 (5,656.395058), both valid; the
+    // pattern's solid FreeCAD's 13,621.442360.
     let mut edges = Vec::new();
     for k in 1..=4 {
         edges.push(format!(
@@ -570,23 +571,53 @@ fn a_solid_a_polar_pattern_turned_is_shelled_as_the_same_solid_placed_where_it_l
         13621.442360,
         1e-9,
     );
-    for (thickness, freecad) in [("1", 2940.908460), ("2", 5506.695948)] {
+    // FreeCAD's counts and areas for the same, 69 faces, 162 edges, 84 vertices; and the
+    // copy's top (the pad's, turned to x = 20) offset to x = 20 − t, named from it: the turned
+    // copy's elements numbered as they were when OCCT was given them baked.
+    let copy_top = "t0000001.polar_pattern.Face(S1 p0000001.pad.Face(G s0000001.sketch.Face1))";
+    for (t, freecad, area) in [
+        (1.0, 2940.908460, 5956.666474),
+        (2.0, 5506.695948, 5656.395058),
+    ] {
         let model = built(&with(
             turned.clone(),
             &[shell(
                 "h0000001",
                 "t0000001",
                 &[TOP],
-                thickness,
+                &format!("{t}"),
                 "inside",
                 "arc",
             )],
         ));
-        assert_close(
-            &format!("{thickness} inward"),
-            summary(&model, "h0000001").volume,
-            freecad,
-            1e-9,
+        let s = summary(&model, "h0000001");
+        assert_close(&format!("{t} inward"), s.volume, freecad, 1e-9);
+        assert_close(&format!("{t} inward area"), s.area, area, 1e-9);
+        assert_eq!([s.faces, s.edges, s.vertices], [69, 162, 84], "{t}");
+        let h = id("h0000001");
+        let listed = elements(
+            model.element_map(&h).unwrap(),
+            model.description(&h).unwrap().clone(),
+        )
+        .unwrap();
+        let offset = listed
+            .iter()
+            .find(|e| e.name.to_string() == format!("h0000001.shell.Face(G {copy_top})"))
+            .unwrap_or_else(|| panic!("no offset of {copy_top}"));
+        let Geometry::Face(face) = &offset.geometry else {
+            panic!("{offset:?}");
+        };
+        let Surface::Plane { normal, location } = face.surface else {
+            panic!("{face:?}");
+        };
+        // Along x, to the turn's round-off (a quarter turn's cosine isn't 0 in doubles).
+        assert_close("the offset's normal", normal[0].abs(), 1.0, 1e-12);
+        assert!(
+            normal[1].abs() < 1e-12 && normal[2].abs() < 1e-12,
+            "{normal:?}"
         );
+        assert_close("the offset's plane", location[0], 20.0 - t, 1e-12);
+        // And the copy's top itself, kept, its name its own.
+        assert!(listed.iter().any(|e| e.name.to_string() == copy_top));
     }
 }
