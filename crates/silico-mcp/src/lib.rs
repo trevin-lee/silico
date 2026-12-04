@@ -342,9 +342,10 @@ fn instructions(workspace: Option<&str>) -> String {
         None => "Paths are taken as the system resolves them.".to_owned(),
     };
     format!(
-        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures. {paths} {} {} {} {} {} {} {}",
+        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures. {paths} {} {} {} {} {} {} {} {}",
         tools::SKETCH_FIRST,
         tools::PATTERNS,
+        tools::SHELLS,
         tools::HOLES,
         tools::IN_A_TRANSACTION,
         tools::UNTITLED,

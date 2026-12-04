@@ -1312,11 +1312,14 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
     ] {
         assert_eq!((op.bites(0), op.bites(1)), (base, tool), "{op:?}");
     }
-    for op in [OpCode::Fillet, OpCode::Chamfer] {
+    // A shell bites its input as a fillet does (docs/ports/shell.md, §3): what it keeps of
+    // its solid lies outside the cavity, so a kept face keeps its name.
+    for op in [OpCode::Fillet, OpCode::Chamfer, OpCode::Shell] {
         assert!(op.bites(0), "{op:?}");
     }
     // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
-    // mirror (N10), and M6.12 the hole (N12): every type word the document writes.
+    // mirror (N10), scheme 7 the shell (N11), and scheme 8 the hole (N12): every type word
+    // the document writes.
     let words: Vec<&str> = OpCode::ALL.iter().map(|op| op.word()).collect();
     assert_eq!(
         words,
@@ -1334,6 +1337,7 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
             "linear_pattern",
             "polar_pattern",
             "mirror",
+            "shell",
             "hole"
         ]
     );

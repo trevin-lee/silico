@@ -844,15 +844,32 @@ fn children<'a>(
 
 /// The field of `operation` that stores element names, and what to set it to, as a
 /// suggestion gives them: a sketch's `plane.face` to another feature's face; a fillet's or
-/// chamfer's `edges`, a linear pattern's directions' `along`, a polar pattern's `axis`, or a
-/// mirror's `plane`, to names of other features' elements.
+/// chamfer's `edges`, a shell's `faces`, a linear pattern's directions' `along`, a polar
+/// pattern's `axis`, or a mirror's `plane`, to names of other features' elements. Every type
+/// says, so a new one has to; one that stores no name (none's a child by its names) says
+/// what a fillet's would.
 fn names_instead(operation: &Operation) -> &'static str {
     match operation {
         Operation::Sketch(_) => "plane.face to another feature's face",
         Operation::LinearPattern { .. } => "directions' along to names of other features' elements",
         Operation::PolarPattern { .. } => "axis to names of other features' elements",
         Operation::Mirror { .. } => "plane to names of other features' elements",
-        _ => "edges to names of other features' elements",
+        Operation::Shell { .. } => "faces to names of other features' elements",
+        Operation::Fillet { .. }
+        | Operation::Chamfer { .. }
+        | Operation::Box { .. }
+        | Operation::Cylinder { .. }
+        | Operation::Sphere { .. }
+        | Operation::Cone { .. }
+        | Operation::Torus { .. }
+        | Operation::Fuse { .. }
+        | Operation::Cut { .. }
+        | Operation::Common { .. }
+        | Operation::Pad { .. }
+        | Operation::Pocket { .. }
+        | Operation::Revolve { .. }
+        | Operation::Groove { .. }
+        | Operation::Hole { .. } => "edges to names of other features' elements",
     }
 }
 
@@ -981,6 +998,7 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::LinearPattern { base, .. }
         | Operation::PolarPattern { base, .. }
         | Operation::Mirror { base, .. }
+        | Operation::Shell { base, .. }
         | Operation::Hole { base, .. } => vec![("base", Some(base))],
         Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
             vec![("base", base.as_ref())]
@@ -1009,6 +1027,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
+            | Operation::Shell { base, .. }
             | Operation::Hole { base, .. },
             "base",
         ) => {

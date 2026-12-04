@@ -31,6 +31,8 @@ mod recompute;
 mod refusals;
 #[path = "common/share.rs"]
 mod share;
+#[path = "common/shells.rs"]
+mod shells;
 #[path = "common/sweeps.rs"]
 mod sweeps;
 #[path = "common/within.rs"]
@@ -54,6 +56,8 @@ mod adversarial_rebuild_features;
 mod adversarial_recompute;
 #[path = "adversarial_selection.rs"]
 mod adversarial_selection;
+#[path = "adversarial_shell.rs"]
+mod adversarial_shell;
 #[path = "adversarial_validate.rs"]
 mod adversarial_validate;
 #[path = "described.rs"]
@@ -88,5 +92,9 @@ mod recompute_tracing_warn;
 mod save_tracing;
 #[path = "shared_step_verdicts.rs"]
 mod shared_step_verdicts;
+#[path = "shell_names.rs"]
+mod shell_names;
+#[path = "shell_rebuild.rs"]
+mod shell_rebuild;
 #[path = "validate.rs"]
 mod validate;

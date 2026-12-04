@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use silico_core::kernel::{BooleanOp, ChamferSize, History, KernelWorker, Primitive};
+use silico_core::kernel::{BooleanOp, ChamferSize, History, KernelWorker, Primitive, ThickJoin};
 
 /// An input: its feature's ID, its primitive, and where it's moved to.
 struct Input {
@@ -80,6 +80,23 @@ fn the_recorded_histories_are_the_kernels() {
     ));
     let fillet = kernel.fillet(&shapes[0], &[1], 1.0).unwrap();
     cases.push(("fillet-edge1", json("Fillet", &inputs, &fillet.history)));
+    // A shell's thick solid (docs/ports/shell.md, §3): a 20 mm cube, its top (Face6)
+    // removed, 2 inward with the arc join (the inside's edges and corners named from its
+    // faces), and 2 outward with the arc join (each tube from its edge, each ball from its
+    // vertex).
+    let cube20 = Primitive::Box {
+        dx: 20.0,
+        dy: 20.0,
+        dz: 20.0,
+    };
+    let inputs = [at("aaaaaaaa", cube20, [0.0; 3])];
+    let shapes = made(&mut kernel, &inputs);
+    for (case, thickness) in [("shell-cube-inward", -2.0), ("shell-cube-outward-arc", 2.0)] {
+        let shell = kernel
+            .thick_solid(&shapes[0], &[6], thickness, ThickJoin::Arc)
+            .unwrap();
+        cases.push((case, json("ThickSolid", &inputs, &shell.history)));
+    }
     // The booleans.
     for (case, op, inputs) in [
         (

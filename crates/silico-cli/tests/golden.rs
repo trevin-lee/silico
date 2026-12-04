@@ -163,8 +163,8 @@ fn the_document_saved_under_naming_scheme_5_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Read under scheme 6, a strict superset of 5 (N10), it isn't in canonical form until
-    // one `fmt` writes its `naming` line as 6, the only line that changes (M6.1).
+    // Read under scheme 7, a strict superset of 5 (N10, N11), it isn't in canonical form
+    // until one `fmt` writes its `naming` line as 7, the only line that changes (M6.10).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
         canonical.status.code(),
@@ -195,8 +195,8 @@ fn the_document_saved_under_naming_scheme_5_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    let six = committed.replacen(line, "\n  \"naming\": 6,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), six);
+    let eight = committed.replacen(line, "\n  \"naming\": 8,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), eight);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     let rechecked = silico(&scratch, &["check", "--json"], &file);
@@ -273,12 +273,13 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 6, it's in canonical form, and a save changes nothing: every feature
-    // rebuilt to the fingerprint stored.
+    // Saved under 6 and read under 8, a strict superset of 6 (N11, N12), it isn't in
+    // canonical form until one `fmt` writes its `naming` line as 8, the only line that changes: every
+    // feature rebuilt to the fingerprint stored (M6.10).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
         canonical.status.code(),
-        Some(0),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&canonical.stderr)
     );
@@ -289,7 +290,13 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), committed);
+    let line = "\n  \"naming\": 6,\n";
+    assert_eq!(committed.matches(line).count(), 1);
+    let eight = committed.replacen(line, "\n  \"naming\": 8,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), eight);
+    let again = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(again.status.code(), Some(0));
+    std::fs::write(&file, &committed).unwrap();
 
     // And the check can fail: the skipped instance's edge, C1, and the second rib's copy
     // in a pattern of two, C2, name nothing, each a `reference_broken` of its fillet.
@@ -321,11 +328,109 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
 }
 
 #[test]
+fn the_document_saved_under_naming_scheme_7_rebuilds_with_every_name_finding_its_element() {
+    // silico-core's tests/contract/naming-scheme-7.silico (M6.10, protected): saved by
+    // `silico fmt` under scheme 7. On the real kernel every name finds its element and every
+    // feature rebuilds to its fingerprint, whose volumes and centres are worked by hand (the
+    // notes and below):
+    // - a 20 mm cube, its top removed, 2 inward: 8000 - 16 x 16 x 18 = 3392, centred at z =
+    //   (80000 - 4608 x 11) / 3392 = 8.641509, area 2000 + 1408 + 144 = 3552;
+    // - the inside's corner edge at (18, 2), named from its two offset faces, rounded r 1:
+    //   + (1 - pi/4) 18 = 3395.862833, the section's centroid d = (5/6 - pi/4)/(1 - pi/4) in
+    //   from each wall, so centred ((3392 x 10 + 3.862833 (18 - d)) / 3395.862833, ...) =
+    //   (10.008846, 9.991154, 8.644192), area 3552 - 36 + 9 pi = 3544.274334;
+    // - the whole solid mirrored about the rim, by the rim's name (the top's, N7): twice it,
+    //   6791.725666, centred at z = 20;
+    // - a second cube, its top removed, 2 outward with the arc join: 4000 + 496 pi/3 =
+    //   4519.409985.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../silico-core/tests/contract/naming-scheme-7.silico");
+    let committed = std::fs::read_to_string(&fixture).unwrap();
+    assert_eq!(committed.matches("\n  \"naming\": 7,\n").count(), 1);
+    for at in [
+        r#""volume": 3392, "area": 3552, "center": [10, 10, 8.641509]"#,
+        r#""volume": 3395.862833, "area": 3544.274334, "center": [10.008846, 9.991154, 8.644192]"#,
+        r#""volume": 6791.725666, "#,
+        r#""center": [10.008846, 9.991154, 20]"#,
+        r#""volume": 4519.409985, "#,
+    ] {
+        assert!(committed.contains(at), "no {at}");
+    }
+    let scratch = Scratch::new("naming-scheme-7");
+    let file = scratch.0.join("naming-scheme-7.silico");
+    std::fs::write(&file, &committed).unwrap();
+    let checked = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&checked.stdout);
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{out}{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
+        "{out}"
+    );
+    // Saved under 7 and read under 8, a strict superset of 7 (N12), it isn't in canonical
+    // form until one `fmt` writes its `naming` line as 8, the only line that changes: every
+    // feature rebuilt to the fingerprint stored (M6.12).
+    let canonical = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(
+        canonical.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&canonical.stderr)
+    );
+    let saved = silico(&scratch, &["fmt"], &file);
+    assert_eq!(saved.status.code(), Some(0));
+    assert!(
+        saved.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let line = "\n  \"naming\": 7,\n";
+    let eight = committed.replacen(line, "\n  \"naming\": 8,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), eight);
+    let again = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(again.status.code(), Some(0));
+    std::fs::write(&file, &committed).unwrap();
+
+    // And the check can fail: the inside's edge between two walls that never meet, and a
+    // region the second box's profile hasn't, name nothing, each a `reference_broken` of
+    // its feature.
+    for (from, to, feature) in [
+        (
+            "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000002)))",
+            "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000003)))",
+            "f0000001",
+        ),
+        (
+            "\"p0000002.pad.Face(G s0000002.sketch.Face1)\"\n",
+            "\"p0000002.pad.Face(G s0000002.sketch.Edge.na000009)\"\n",
+            "h0000002",
+        ),
+    ] {
+        let wrong = committed.replacen(from, to, 1);
+        assert_ne!(wrong, committed);
+        std::fs::write(&file, &wrong).unwrap();
+        let broken = silico(&scratch, &["check", "--json"], &file);
+        let out = String::from_utf8_lossy(&broken.stdout);
+        assert_eq!(broken.status.code(), Some(1), "{out}");
+        assert!(
+            out.contains(r#""code":"reference_broken""#)
+                && out.contains(&format!(r#""feature":"{feature}""#))
+                && out.contains(r#""total":1"#),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatted_to_its_bytes() {
     // M4.0: a document saved before the header recorded its naming scheme reads as scheme
     // 5. `check` finds nothing wrong with it (as with any layout that isn't canonical);
     // `fmt --check` says `fmt` would rewrite it; `fmt` writes exactly the committed model,
-    // its one new line `"naming": 6` (the scheme every save writes, M6.1), and nothing else;
+    // its one new line `"naming": 8` (the scheme every save writes, M6.12), and nothing else;
     // and then leaves it as it is.
     for model in ["chamfered-box.silico", "plate-with-boss.silico"] {
         let scratch = Scratch::new(&format!(
@@ -333,7 +438,7 @@ fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatte
             model.trim_end_matches(".silico")
         ));
         let committed = std::fs::read_to_string(golden().join(model)).unwrap();
-        let line = "  \"naming\": 6,\n";
+        let line = "  \"naming\": 8,\n";
         assert_eq!(committed.matches(line).count(), 1, "{model}");
         let before = committed.replacen(line, "", 1);
         let file = scratch.0.join(model);
@@ -781,4 +886,94 @@ fn m4s_live_bracket_saved_before_centres_checks_with_no_error_and_a_warning_a_fe
         "{}",
         String::from_utf8_lossy(&again.stderr)
     );
+}
+
+#[test]
+fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its_element() {
+    // silico-core's tests/contract/naming-scheme-8.silico (M6.12, protected): saved by
+    // `silico fmt` under scheme 8. On the real kernel every name finds its element and every
+    // feature rebuilds to its fingerprint, whose volumes and centres are worked by hand (the
+    // notes and below), from a 40 x 40 x 10 plate, its top the xy plane, 16000 centred
+    // (20, 20, -5), each hole's volume and z moment taken from it:
+    // - two ⌀6 holes through at (10, 10) and (20, 10): 2 x 90 pi, 15434.513322;
+    // - a counterbore ⌀6.6 through, its head ⌀11 6.4 deep, at (30, 10): 5.5^2 pi 6.4 +
+    //   3.3^2 pi 3.6 = 232.804 pi, 14703.137986;
+    // - a countersink ⌀12 at 90° to ⌀6, 8 deep to the tip of a 118° point, at (10, 30): its
+    //   cone 3 deep (63 pi, its centroid 297/252 down), the bore to 8 - h, h = 3 / tan 59°
+    //   = 1.802582, and the point's cone h tall: (108 - 6h) pi, 14397.823847;
+    // - a ⌀6 hole 5 deep to a flat floor at (30, 30): 45 pi, 14256.452178;
+    // - its rim chamfered 1, by its role: the triangle (3, 0), (4, 0), (3, -1) turned,
+    //   10 pi/3, its z moment -13 pi/12: 14245.980202.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../silico-core/tests/contract/naming-scheme-8.silico");
+    let committed = std::fs::read_to_string(&fixture).unwrap();
+    assert_eq!(committed.matches("\n  \"naming\": 8,\n").count(), 1);
+    for at in [
+        r#""volume": 16000, "area": 4800, "center": [20, 20, -5]"#,
+        r#""volume": 15434.513322, "area": 5063.893783, "center": [20.183189, 20.366378, -5]"#,
+        r#""volume": 14703.137986, "#,
+        r#""center": [19.694873, 20.882031, -5.047654]"#,
+        r#""volume": 14397.823847, "#,
+        r#""center": [19.900459, 20.688679, -5.101771]"#,
+        r#""volume": 14256.452178, "#,
+        r#""center": [19.800308, 20.596345, -5.127571]"#,
+        r#""volume": 14245.980202, "#,
+        r#""center": [19.792811, 20.589432, -5.131101]"#,
+    ] {
+        assert!(committed.contains(at), "no {at}");
+    }
+    let scratch = Scratch::new("naming-scheme-8");
+    let file = scratch.0.join("naming-scheme-8.silico");
+    std::fs::write(&file, &committed).unwrap();
+    let checked = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&checked.stdout);
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{out}{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
+        "{out}"
+    );
+    // Saved under 8, it's in canonical form, and a save changes nothing: every feature
+    // rebuilt to the fingerprint stored.
+    let canonical = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(
+        canonical.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&canonical.stderr)
+    );
+    let saved = silico(&scratch, &["fmt"], &file);
+    assert_eq!(saved.status.code(), Some(0));
+    assert!(
+        saved.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), committed);
+
+    // And the check can fail: the rim of a point this hole wasn't drilled at, and the rim
+    // of a counterbore this hole hasn't, name nothing, each a `reference_broken` of the
+    // chamfer.
+    let rim = "h0000004.hole.Edge(G rim s0000005.sketch.Vertex.pe000001)";
+    for wrong_rim in [
+        "h0000004.hole.Edge(G rim s0000004.sketch.Vertex.pd000001)",
+        "h0000004.hole.Edge(G bore_rim s0000005.sketch.Vertex.pe000001)",
+    ] {
+        let wrong = committed.replacen(rim, wrong_rim, 1);
+        assert_ne!(wrong, committed);
+        std::fs::write(&file, &wrong).unwrap();
+        let broken = silico(&scratch, &["check", "--json"], &file);
+        let out = String::from_utf8_lossy(&broken.stdout);
+        assert_eq!(broken.status.code(), Some(1), "{out}");
+        assert!(
+            out.contains(r#""code":"reference_broken""#)
+                && out.contains(r#""feature":"c0000001""#)
+                && out.contains(r#""total":1"#),
+            "{out}"
+        );
+    }
 }
