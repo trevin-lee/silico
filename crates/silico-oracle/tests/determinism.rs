@@ -3,7 +3,8 @@
 //! the others) gives byte-identical B-reps, histories (each result's fates, counts, and
 //! ends, and, beside them, its topology), summaries, each named view's camera fitted to its
 //! box (M4.6), FreeCAD-style measures, and meshes;
-//! and so does every sketch-feature case (M3.6), pattern case (M6.4), and shell case (M6.10),
+//! and so does every sketch-feature case (M3.6), pattern case (M6.4), shell case (M6.10), and
+//! hole case (M6.12),
 //! its document
 //! rebuilt twice by recompute,
 //! and every measure case's answer (M4.5), as the command API writes it, its witness's
@@ -201,8 +202,8 @@ fn run(cases: &[Case]) -> Digests {
         .collect()
 }
 
-/// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), and every shell
-/// case's (M6.10): each
+/// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
+/// case's (M6.10), and every hole case's (M6.12): each
 /// document rebuilt by recompute on a fresh pool and sketch worker, each case's solid as its
 /// feature built it (its last step's history), digested on a fresh worker, under the case's
 /// name.
@@ -211,7 +212,8 @@ fn run_features() -> Digests {
     let mut digests = digests_of_cases(&features::load(dir).unwrap().unwrap());
     let patterns = digests_of_cases(&features::load_patterns(dir).unwrap().unwrap());
     let shells = digests_of_cases(&features::load_shells(dir).unwrap().unwrap());
-    for (name, found) in patterns.into_iter().chain(shells) {
+    let holes = digests_of_cases(&features::load_holes(dir).unwrap().unwrap());
+    for (name, found) in patterns.into_iter().chain(shells).chain(holes) {
         assert!(
             digests.insert(name.clone(), found).is_none(),
             "{name} is a case twice"

@@ -19,6 +19,15 @@
 //! is a case, built by FreeCAD as PartDesign's `Thickness` (Skin, `Intersection` off,
 //! `Refine = False`), its faces found in FreeCAD's build of its base by their geometry, as
 //! Silico's rebuild describes them.
+//!
+//! Hole cases (M6.12, docs/ports/hole.md, section 7.10) are a fourth document, [`HOLES`]:
+//! each hole is a case, built by FreeCAD as PartDesign's `Hole` (`Refine = False`,
+//! `BaseProfileType` 7, threads off, the head cut's values custom), and each pattern or
+//! mirror of a hole is a case as a pattern of a pocket is. A hole's sketch must give the
+//! same holes by FreeCAD's set (the centres of circles and arcs that aren't construction,
+//! and lone points) as by Silico's rule (every point that isn't construction), or the case
+//! is refused, Silico's set taken from the core's own rule
+//! ([`silico_core::hole::hole_points`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,9 +36,10 @@ use serde::Serialize;
 use silico_core::Error;
 use silico_core::command::rebuild;
 use silico_core::document::{
-    Axis, Checked, Copies, Feature, FeatureId, LinearDistribution, Operation, OriginAxis,
-    OriginOrName, OriginPlane, PadExtent, Plane, PocketExtent, PolarDistribution, Position,
-    ShellDirection, ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
+    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
+    HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
+    Plane, PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin, Sketch,
+    TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -51,6 +61,10 @@ pub const PATTERNS: &str = "patterns.silico";
 /// The file of shell cases in an oracle directory (M6.10): a Silico document, whose shells
 /// are cases as its pads are.
 pub const SHELLS: &str = "shells.silico";
+
+/// The file of hole cases in an oracle directory (M6.12): a Silico document, whose holes,
+/// and patterns and mirrors of them, are cases as its pads are.
+pub const HOLES: &str = "holes.silico";
 
 /// What a case's note says its feature's solid measures, after `Expected: `: `volume V`,
 /// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0
@@ -180,6 +194,12 @@ pub fn load_shells(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, SHELLS)
 }
 
+/// The cases in `dir`'s [`HOLES`], as [`load`] reads [`FILE`]'s, each hole a case too;
+/// none if it has none.
+pub fn load_holes(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, HOLES)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -220,7 +240,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -253,8 +273,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, or groove, a linear pattern, polar pattern, or mirror, or a
-/// shell: what a case is.
+/// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
+/// polar pattern, or mirror, or a shell: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -316,7 +336,8 @@ fn chain<'a>(
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
-            | Operation::Shell { base, .. } => Some(place(base)?),
+            | Operation::Shell { base, .. }
+            | Operation::Hole { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -334,9 +355,17 @@ fn chain<'a>(
     Ok(wanted.into_iter().map(|i| &features[i]).collect())
 }
 
-/// The case's tolerance: a sweep of a sketch with an arc or circle, a revolve, a groove, or
-/// a primitive other than a box is curved, as [`Tolerance::of`] has a shape; a boolean
-/// (a sweep onto a base) with a curved operand makes it a curved boolean.
+/// The case's tolerance: a sweep of a sketch with an arc or circle, a revolve, a groove, a
+/// hole, or a primitive other than a box is curved, as [`Tolerance::of`] has a shape; a
+/// boolean (a sweep onto a base) with a curved operand makes it a curved boolean, but for a
+/// hole's cut, or a pattern's or mirror's of holes alone. A hole's walls are revolutions
+/// about its axis, drilled square into its sketch's plane, so where they meet its base's
+/// planar faces they meet them in exact circles, as the two sides of a curved shape's
+/// surfaces are the same analytic ones, and a curved boolean's tolerance would let a hole a
+/// fraction of a millimetre off pass on its centre (docs/ports/hole.md, section 7.10, has
+/// the agreement measured). A hole cut on a base that's a curved boolean already stays one;
+/// a hole whose wall met a curved face would be held too tight, and fail loudly rather than
+/// pass.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -347,8 +376,23 @@ fn tolerance(
             matches!(&features[i].operation, Operation::Sketch(s) if !s.circles.is_empty() || !s.arcs.is_empty())
         })
     };
+    let hole = |id: &FeatureId| {
+        index
+            .get(id)
+            .is_some_and(|&i| matches!(features[i].operation, Operation::Hole { .. }))
+    };
     let (mut curved, mut curved_boolean) = (false, false);
     for feature in chain {
+        let exact_cut = match &feature.operation {
+            Operation::Hole { .. } => true,
+            Operation::LinearPattern { copies, .. }
+            | Operation::PolarPattern { copies, .. }
+            | Operation::Mirror { copies, .. } => match copies {
+                Copies::Features { features } => features.iter().all(hole),
+                Copies::Solid => false,
+            },
+            _ => false,
+        };
         let own = match &feature.operation {
             Operation::Sketch(_) => continue,
             Operation::Box { .. } => false,
@@ -364,10 +408,22 @@ fn tolerance(
             // The arc join rounds where offset faces part with tubes and balls; the
             // intersection join extends planes into planes.
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
-            _ => true,
+            // A hole's walls are revolutions: cylinders and cones.
+            Operation::Hole { .. } => true,
+            // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
+            // so a new one has to.
+            Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. } => true,
         };
         let based = !feature.operation.inputs().is_empty();
-        if based && (curved || own) {
+        if based && (curved || own) && !exact_cut {
             curved_boolean = true;
         }
         curved |= own;
@@ -412,6 +468,32 @@ pub enum PartDesignFeature {
     Mirrored(Mirrored),
     /// A Thickness (M6.10): Skin mode, `Intersection` off, unrefined.
     Thickness(Thickness),
+    /// A Hole (M6.12): `BaseProfileType` 7, threads off, untapered, unrefined.
+    Hole(Hole),
+}
+
+/// A Hole, in FreeCAD's terms (docs/ports/hole.md, section 1): its sketch, `Diameter`,
+/// `HoleCutType` (`None`, `Counterbore`, or `Countersink`) with `HoleCutDiameter`, and
+/// `HoleCutDepth` for a counterbore or `HoleCutCountersinkAngle` for a countersink;
+/// `DepthType` (`Dimension` or `ThroughAll`) with `Depth` for a dimension; `DrillPoint`
+/// (`Angled` or `Flat`, flat through all) with `DrillPointAngle` and `DrillForDepth` (the
+/// depth to the tip, not the shoulder) for an angled one; and `Reversed`. What a form
+/// doesn't use is `None`, and stays FreeCAD's default.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Hole {
+    pub id: String,
+    pub sketch: String,
+    pub diameter: f64,
+    pub hole_cut_type: &'static str,
+    pub hole_cut_diameter: Option<f64>,
+    pub hole_cut_depth: Option<f64>,
+    pub hole_cut_countersink_angle: Option<f64>,
+    pub depth_type: &'static str,
+    pub depth: Option<f64>,
+    pub drill_point: &'static str,
+    pub drill_point_angle: Option<f64>,
+    pub drill_for_depth: bool,
+    pub reversed: bool,
 }
 
 /// A Thickness, in FreeCAD's terms: the faces it removes (each an element of its base, the
@@ -507,10 +589,16 @@ pub enum Reference {
     },
 }
 
-/// A sketch's curve in FreeCAD's terms, by its ID in the document.
+/// A sketch's curve in FreeCAD's terms, by its ID in the document, or a point of it no
+/// curve holds (a lone point, FreeCAD's `Part.Point`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "curve", rename_all = "snake_case")]
 pub enum SketchGeometry {
+    Point {
+        id: String,
+        at: [f64; 2],
+        construction: bool,
+    },
     Line {
         id: String,
         start: [f64; 2],
@@ -818,12 +906,141 @@ fn part_design(
                 ShellJoin::Intersection => "Intersection",
             },
         })),
+        Operation::Hole {
+            sketch,
+            diameter,
+            head,
+            extent,
+            ..
+        } => {
+            check_hole_sets_agree(&feature.id, sketch, sketch_of(sketch)?)?;
+            let (hole_cut_type, hole_cut_diameter, hole_cut_depth, hole_cut_countersink_angle) =
+                match *head {
+                    HoleHead::None => ("None", None, None, None),
+                    HoleHead::Counterbore { diameter, depth } => {
+                        ("Counterbore", Some(diameter.mm()), Some(depth.mm()), None)
+                    }
+                    HoleHead::Countersink { diameter, angle } => (
+                        "Countersink",
+                        Some(diameter.mm()),
+                        None,
+                        Some(angle.degrees()),
+                    ),
+                };
+            let (depth_type, depth, drill_point, drill_point_angle, drill_for_depth, reversed) =
+                match *extent {
+                    HoleExtent::Blind {
+                        depth,
+                        drill_point: DrillPoint::Angle { angle, depth_to },
+                        reversed,
+                    } => (
+                        "Dimension",
+                        Some(depth.mm()),
+                        "Angled",
+                        Some(angle.degrees()),
+                        depth_to == DepthTo::Tip,
+                        reversed,
+                    ),
+                    HoleExtent::Blind {
+                        depth,
+                        drill_point: DrillPoint::Flat,
+                        reversed,
+                    } => ("Dimension", Some(depth.mm()), "Flat", None, false, reversed),
+                    // Through all is flat in Silico (SolidWorks'); FreeCAD draws an angled
+                    // point past the base, where it cuts nothing, so it's asked for flat.
+                    HoleExtent::ThroughAll { reversed } => {
+                        ("ThroughAll", None, "Flat", None, false, reversed)
+                    }
+                };
+            Ok(PartDesignFeature::Hole(Hole {
+                id,
+                sketch: sketch.as_str().to_owned(),
+                diameter: diameter.mm(),
+                hole_cut_type,
+                hole_cut_diameter,
+                hole_cut_depth,
+                hole_cut_countersink_angle,
+                depth_type,
+                depth,
+                drill_point,
+                drill_point_angle,
+                drill_for_depth,
+                reversed,
+            }))
+        }
         other => Err(format!(
             "{} is a {}, which a feature case doesn't build",
             feature.id,
             other.type_name()
         )),
     }
+}
+
+/// The points of `sketch` some curve holds, as an end or a centre: every point but its lone
+/// ones, which FreeCAD's sketch has as points of their own.
+fn held(sketch: &Sketch) -> BTreeSet<&ElementId> {
+    sketch
+        .lines
+        .iter()
+        .flat_map(|l| [&l.from, &l.to])
+        .chain(sketch.circles.iter().map(|c| &c.center))
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .flat_map(|a| [&a.center, &a.start, &a.end]),
+        )
+        .collect()
+}
+
+/// Refuses a hole whose sketch `id` gives other holes by FreeCAD 1.1.3's set than by
+/// Silico's rule (docs/ports/hole.md, section 7.2): FreeCAD drills the centre of each circle
+/// and arc that isn't construction, and each point no curve holds that isn't construction
+/// (`findHoles`, `BaseProfileType` 7); Silico drills every point that isn't construction, as
+/// its rebuild takes them ([`silico_core::hole::hole_points`]). Two of FreeCAD's at one
+/// point (a shared centre) are one place, as FreeCAD 1.1.3 builds them (section 2); the
+/// harness compares where the holes are, not how many tools cut them.
+fn check_hole_sets_agree(hole: &FeatureId, id: &FeatureId, sketch: &Sketch) -> Result<(), String> {
+    let silico: BTreeSet<&ElementId> = silico_core::hole::hole_points(sketch).into_iter().collect();
+    let held = held(sketch);
+    let freecad: BTreeSet<&ElementId> = sketch
+        .circles
+        .iter()
+        .filter(|c| !c.construction)
+        .map(|c| &c.center)
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .filter(|a| !a.construction)
+                .map(|a| &a.center),
+        )
+        .chain(
+            sketch
+                .points
+                .iter()
+                .filter(|p| !p.construction && !held.contains(&p.id))
+                .map(|p| &p.id),
+        )
+        .collect();
+    if silico == freecad {
+        return Ok(());
+    }
+    let list = |set: &BTreeSet<&ElementId>| {
+        if set.is_empty() {
+            "none".to_owned()
+        } else {
+            set.iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    Err(format!(
+        "{hole}'s sketch {id} has holes at {} by Silico's rule (every point that isn't construction) and at {} by FreeCAD 1.1.3's (the centres of circles and arcs that aren't construction, and lone points that aren't): a hole case's sketch is written so the two agree (docs/ports/hole.md, section 7.2)",
+        list(&silico),
+        list(&freecad)
+    ))
 }
 
 /// The body's origin feature for `axis`.
@@ -970,7 +1187,8 @@ pub fn described(cases: &Cases) -> Result<Vec<FeatureCase>, String> {
     describe(&cases.cases, &model).into_iter().collect()
 }
 
-/// `sketch`'s curves in FreeCAD's terms, at the coordinates it stores.
+/// `sketch`'s curves in FreeCAD's terms, at the coordinates it stores, then each point no
+/// curve holds, as a point of its own.
 fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
     let at: BTreeMap<_, [f64; 2]> = sketch
         .points
@@ -1010,6 +1228,14 @@ fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
             from,
             to,
             construction: a.construction,
+        });
+    }
+    let held = held(sketch);
+    for p in sketch.points.iter().filter(|p| !held.contains(&p.id)) {
+        geometry.push(SketchGeometry::Point {
+            id: p.id.as_str().to_owned(),
+            at: [p.x.mm(), p.y.mm()],
+            construction: p.construction,
         });
     }
     Ok(geometry)
