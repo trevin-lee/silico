@@ -2622,7 +2622,11 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
         ]
     );
     // The warnings' are `[]`, as a warning has no candidates to rank.
-    for name in ["ends-not-joined", "instances-changed-nothing"] {
+    for name in [
+        "ends-not-joined",
+        "instances-changed-nothing",
+        "holes-changed-nothing",
+    ] {
         let warning: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(root.join(format!("warning/{name}.json"))).unwrap(),
         )
