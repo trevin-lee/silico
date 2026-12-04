@@ -273,7 +273,7 @@ Read into docs/ux/solidworks.md (§5, *Hole Wizard*) and docs/ux/fusion.md (*Hol
 - **`depth_to` lives in the drill point,** the only form where the shoulder and the tip are apart: a flat end's depth is its floor's, and a through-all hole has neither. It's always written (D6), with no default in the file.
 - **Canonical form** (D7): the feature holds objects, so its members are written one to a line, each object on its line.
 
-The M6 plan's plate, with its corner holes made a hole instead of a pocket and the four of them counterbored for M5 socket heads (clearance M5 medium, ISO 273, 5.5; counterbore `iso4762.json` M5, ⌀10 × 5.4), on a sketch of four points:
+A 10 mm plate's four corner holes, made a hole instead of a pocket and counterbored for M5 socket heads (clearance M5 medium, ISO 273, 5.5; counterbore `iso4762.json` M5, ⌀10 × 5.4), on a sketch of four points:
 
 ```json
 {
