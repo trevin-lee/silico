@@ -186,7 +186,7 @@ fn a_linear_instance_moves_by_its_steps_along_each_direction_from_whole_nanometr
     let offsets: Vec<[f64; 3]> = placements
         .iter()
         .map(|p| match p {
-            Placement::Translation { offset } => *offset,
+            Rigid::Translation { offset } => *offset,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -283,7 +283,7 @@ fn a_polar_instance_turns_by_a_whole_turn_over_count_or_an_extent_over_count_les
         })
     );
     let placements = placements(&id("t0000002"), &pattern, &resolved, &placed(&pattern)).unwrap();
-    let Placement::Rotation { angle, .. } = placements[1] else {
+    let Rigid::Rotation { angle, .. } = placements[1] else {
         panic!("{placements:?}");
     };
     assert_eq!(angle, silico_protocol::radians(180.0));
@@ -572,7 +572,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
         &[all.clone(), vec![false; 3], all.clone(), all.clone()],
         vec![(1..=9).collect(), vec![10, 11, 12], vec![13, 14, 15]],
     );
-    let verdict = verdict(&h, &instances, 1, None, CopiesOp::Fuse);
+    let verdict = verdict(&h, &instances, &no_points(), None, CopiesOp::Fuse);
     assert_eq!(texts(&verdict.off_base), ["3", "4"]);
     assert_eq!(texts(&verdict.changed_nothing), ["2"]);
     assert_eq!(verdict.base_solids, 1);
@@ -593,7 +593,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
         std::slice::from_ref(&all),
         vec![vec![1, 2, 3, 7], vec![4, 5, 6, 8, 9]],
     );
-    let verdict = super::verdict(&split, &instances[..1], 1, None, CopiesOp::Fuse);
+    let verdict = super::verdict(&split, &instances[..1], &no_points(), None, CopiesOp::Fuse);
     assert!(verdict.off_base.is_empty());
     assert_eq!(verdict.base_solids, 2);
     // A copy that generates a face is in the result, though none of its faces is kept.
@@ -608,9 +608,15 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
             position: 1,
         });
     assert!(
-        super::verdict(&generating, &instances[..1], 1, None, CopiesOp::Fuse)
-            .changed_nothing
-            .is_empty()
+        super::verdict(
+            &generating,
+            &instances[..1],
+            &no_points(),
+            None,
+            CopiesOp::Fuse
+        )
+        .changed_nothing
+        .is_empty()
     );
 }
 
@@ -623,7 +629,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         &[all.clone(), all.clone()],
         vec![vec![1, 2, 7], vec![3, 4, 8, 9], vec![5, 6, 10, 11, 12]],
     );
-    let cut = verdict(&h, &instances, 1, None, CopiesOp::Cut);
+    let cut = verdict(&h, &instances, &no_points(), None, CopiesOp::Cut);
     let error = solids_refused(
         &id("t0000006"),
         "polar_pattern",
@@ -641,7 +647,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         &[all.clone(), all],
         vec![vec![1, 2, 3, 7], vec![4, 5, 6, 8, 9], vec![10, 11, 12]],
     );
-    let fused = verdict(&h, &instances, 1, None, CopiesOp::Fuse);
+    let fused = verdict(&h, &instances, &no_points(), None, CopiesOp::Fuse);
     let error = solids_refused(
         &id("t0000007"),
         "linear_pattern",
@@ -666,7 +672,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     let one = verdict(
         &history(6, &[vec![true; 3]], vec![(1..=9).collect()]),
         &instances[..1],
-        1,
+        &no_points(),
         None,
         CopiesOp::Fuse,
     );
@@ -683,21 +689,37 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     );
 }
 
-/// A step's words of copies that missed the base: no hole of several points.
-fn said<'a>(original: Option<&'a FeatureId>, fuses: bool, missed: &'a [Instance]) -> Said<'a> {
-    Said {
+/// A step's words of copies of an original that isn't a hole.
+fn said<'a>(original: Option<&'a FeatureId>, fuses: bool, idle: &'a [Idle]) -> StepWords<'a> {
+    StepWords {
         original,
         fuses,
-        holes: false,
-        missed,
-        landed: &[],
+        points: &[],
+        idle,
     }
+}
+
+/// The idle copies of hole `hole` in instances `offsets` (one direction each), landed or
+/// missed.
+fn idle(offsets: &[u32], hole: usize, landed: bool) -> Vec<Idle> {
+    offsets
+        .iter()
+        .map(|&k| Idle {
+            instance: Instance::new(&[k]).unwrap(),
+            hole,
+            landed,
+        })
+        .collect()
+}
+
+/// No hole points: a step of an original that isn't a hole.
+fn no_points() -> Arc<[ElementId]> {
+    Arc::from([])
 }
 
 #[test]
 fn the_warnings_words_name_each_instance_and_each_original_where_there_are_several() {
-    let i = |k: u32| Instance::new(&[k]).unwrap();
-    let three = [i(17), i(18), i(19)];
+    let three = idle(&[17, 18, 19], 0, false);
     assert_eq!(
         changed_nothing_message(
             &id("t0000009"),
@@ -707,12 +729,12 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
         .unwrap(),
         "linear_pattern t0000009: the copies of instances 17, 18, and 19 remove nothing (no face of theirs is in the result)"
     );
-    let one = [i(2)];
+    let one = idle(&[2], 0, false);
     assert_eq!(
         changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &one)]).unwrap(),
         "mirror t0000009: the copy of instance 2 adds nothing (none of its faces is in the result)"
     );
-    let none: [Instance; 0] = [];
+    let none: Vec<Idle> = Vec::new();
     assert_eq!(
         changed_nothing_message(
             &id("t0000009"),
@@ -730,7 +752,7 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
         changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &none)]).is_none()
     );
     // Past ten, the rest counted.
-    let many: Vec<Instance> = (1..=12).map(i).collect();
+    let many = idle(&(1..=12).collect::<Vec<_>>(), 0, false);
     assert!(
         changed_nothing_message(
             &id("t0000009"),
@@ -842,7 +864,13 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
         &[all.clone(), all],
         vec![(1..=9).collect(), vec![10, 11, 12]],
     );
-    let verdict = verdict(&h, &instances, 1, Some(id("z0000001")), CopiesOp::Fuse);
+    let verdict = verdict(
+        &h,
+        &instances,
+        &no_points(),
+        Some(id("z0000001")),
+        CopiesOp::Fuse,
+    );
     let several = solids_refused(
         &id("t0000005"),
         "linear_pattern",
@@ -921,7 +949,7 @@ fn a_placement_past_a_kilometre_names_the_component_past_it_and_its_sense() {
             &id("t0000001"),
             "linear_pattern",
             &instance,
-            &Placement::Translation { offset },
+            &Rigid::Translation { offset },
             "unused",
         )
     };
@@ -953,8 +981,8 @@ fn a_fuse_of_several_solids_its_base_in_one_but_no_copy_off_it_is_a_base_in_piec
         base_solids: 1,
         off_base: Vec::new(),
         changed_nothing: Vec::new(),
-        landed: Vec::new(),
-        holes: 1,
+        points: Arc::from([]),
+        idle: Vec::new(),
     };
     let error = solids_refused(
         &id("t0000007"),
@@ -1022,8 +1050,20 @@ fn a_copy_whose_every_face_in_the_result_is_an_earlier_inputs_changed_nothing() 
     // histories of a base of 6 faces.
     let instances: Vec<Instance> = (1..=2).map(|k| Instance::new(&[k]).unwrap()).collect();
     let judge = |h: &History| {
-        let v = verdict(h, &instances[..h.inputs.len() - 1], 1, None, CopiesOp::Cut);
-        (texts(&v.changed_nothing), texts(&v.landed))
+        let v = verdict(
+            h,
+            &instances[..h.inputs.len() - 1],
+            &no_points(),
+            None,
+            CopiesOp::Cut,
+        );
+        let landed: Vec<String> = v
+            .idle
+            .iter()
+            .filter(|i| i.landed)
+            .map(|i| i.instance.to_string())
+            .collect();
+        (texts(&v.changed_nothing), landed)
     };
     // Shared with the base: copy 1's faces are the base's 3 and 4, so it landed.
     assert_eq!(
@@ -1092,87 +1132,102 @@ fn a_copy_whose_every_face_in_the_result_is_an_earlier_inputs_changed_nothing() 
 #[test]
 fn an_instance_of_a_hole_of_several_points_is_named_when_any_hole_changed_nothing() {
     // Decision 7, two holes an instance: instance 1's first hole cuts (face 7) and its
-    // second lands on the base's face 2; instance 2's both cut. Instance 1 is named, landed.
+    // second lands on the base's face 2; instance 2's both cut. Instance 1 is named, and
+    // its idle copy is its second hole's, landed.
     let instances: Vec<Instance> = (1..=2).map(|k| Instance::new(&[k]).unwrap()).collect();
+    let points: Arc<[ElementId]> = Arc::from(
+        ["pb000001", "pb000002"]
+            .map(|p| ElementId::new(p).unwrap())
+            .as_slice(),
+    );
     let h = shared(6, &[&[Some(7)], &[Some(2)], &[Some(8)], &[Some(9)]]);
-    let v = verdict(&h, &instances, 2, Some(id("h0000001")), CopiesOp::Cut);
+    let v = verdict(&h, &instances, &points, Some(id("h0000001")), CopiesOp::Cut);
     assert_eq!(texts(&v.changed_nothing), ["1"]);
-    assert_eq!(texts(&v.landed), ["1"]);
-    assert_eq!(v.holes, 2);
+    assert_eq!(
+        v.idle,
+        [Idle {
+            instance: instances[0].clone(),
+            hole: 1,
+            landed: true
+        }]
+    );
+    assert_eq!(v.points, points);
+    // One hole missed and the other landed: each its own idle copy.
+    let h = shared(6, &[&[None], &[Some(2)], &[Some(8)], &[Some(9)]]);
+    let v = verdict(&h, &instances, &points, Some(id("h0000001")), CopiesOp::Cut);
+    assert_eq!(texts(&v.changed_nothing), ["1"]);
+    assert_eq!(
+        v.idle,
+        [
+            Idle {
+                instance: instances[0].clone(),
+                hole: 0,
+                landed: false
+            },
+            Idle {
+                instance: instances[0].clone(),
+                hole: 1,
+                landed: true
+            }
+        ]
+    );
 }
 
 #[test]
-fn the_warnings_words_say_whether_a_copy_missed_or_landed_and_a_holes_instance_its_hole() {
-    let i = |k: u32| Instance::new(&[k]).unwrap();
-    let (one, two, three) = ([i(1)], [i(2)], [i(3), i(4)]);
-    // Landed, one and several, a cut's and a fuse's.
-    let said = |fuses: bool, holes: bool, missed: &[Instance], landed: &[Instance]| {
-        changed_nothing_message(
-            &id("t0000009"),
-            "linear_pattern",
-            &[Said {
-                original: None,
-                fuses,
-                holes,
-                missed,
-                landed,
-            }],
-        )
-        .unwrap()
+fn the_warnings_words_name_each_holes_point_its_instances_and_how() {
+    // Fable, 2026-12-04: a hole's copies named by point, in the points' ID order, missed
+    // before landed for each, its instances in skip's order.
+    let points: Vec<ElementId> = (1..=12)
+        .map(|k| ElementId::new(&format!("pb{k:06}")).unwrap())
+        .collect();
+    let words = |steps: &[(Option<&FeatureId>, Vec<Idle>)]| {
+        let said: Vec<StepWords<'_>> = steps
+            .iter()
+            .map(|(original, idle)| StepWords {
+                original: *original,
+                fuses: false,
+                points: &points,
+                idle,
+            })
+            .collect();
+        changed_nothing_message(&id("t0000009"), "linear_pattern", &said).unwrap()
     };
+    // One copy, missed; several, landed.
     assert_eq!(
-        said(false, false, &[], &two),
-        "linear_pattern t0000009: the copy of instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+        words(&[(None, idle(&[2], 0, false))]),
+        "linear_pattern t0000009: the copy of the hole at point pb000001 in instance 2 removes nothing (none of its faces is in the result)"
     );
     assert_eq!(
-        said(true, false, &[], &three),
-        "linear_pattern t0000009: the copies of instances 3 and 4 add nothing (each face of theirs in the result is also the base's or an earlier copy's)"
+        words(&[(None, idle(&[3, 4], 1, true))]),
+        "linear_pattern t0000009: the copies of the hole at point pb000002 in instances 3 and 4 remove nothing (each face of theirs in the result is also the base's or an earlier copy's)"
     );
-    // Both kinds: two clauses, the miss first.
+    // Points in ID order, missed before landed for each, whatever order they came in.
+    let mixed: Vec<Idle> = [
+        idle(&[1], 1, true),
+        idle(&[2], 0, true),
+        idle(&[3], 1, false),
+    ]
+    .concat();
     assert_eq!(
-        said(false, false, &three, &two),
-        "linear_pattern t0000009: the copies of instances 3 and 4 remove nothing (no face of theirs is in the result); the copy of instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+        words(&[(None, mixed)]),
+        "linear_pattern t0000009: the copy of the hole at point pb000001 in instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's); the copy of the hole at point pb000002 in instance 3 removes nothing (none of its faces is in the result); the copy of the hole at point pb000002 in instance 1 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
     );
-    // A hole of several points: the instance has a hole that removes nothing.
+    // Several originals: the hole's named.
+    let h = id("h0000001");
+    let q = id("q0000001");
     assert_eq!(
-        said(false, true, &one, &[]),
-        "linear_pattern t0000009: instance 1 has a hole that removes nothing (none of that hole's faces is in the result)"
+        words(&[(Some(&q), Vec::new()), (Some(&h), idle(&[2], 0, false))]),
+        "linear_pattern t0000009: the copy of h0000001's hole at point pb000001 in instance 2 removes nothing (none of its faces is in the result)"
     );
-    assert_eq!(
-        said(false, true, &[], &one),
-        "linear_pattern t0000009: instance 1 has a hole that removes nothing (each of that hole's faces in the result is also the base's or an earlier hole's)"
+    // Past ten instances, the rest counted; past ten points, the rest counted as holes.
+    let many = idle(&(1..=12).collect::<Vec<_>>(), 0, false);
+    assert!(
+        words(&[(None, many)])
+            .contains("in instances 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more remove nothing")
     );
-    assert_eq!(
-        said(false, true, &three, &[]),
-        "linear_pattern t0000009: instances 3 and 4 have holes that remove nothing (no face of those holes is in the result)"
-    );
-    assert_eq!(
-        said(false, true, &[], &three),
-        "linear_pattern t0000009: instances 3 and 4 have holes that remove nothing (each face of those holes in the result is also the base's or an earlier hole's)"
-    );
-    // Several originals: each named, a hole's instance too.
-    assert_eq!(
-        changed_nothing_message(
-            &id("t0000009"),
-            "mirror",
-            &[
-                Said {
-                    original: Some(&id("q0000001")),
-                    fuses: false,
-                    holes: false,
-                    missed: &[],
-                    landed: &one,
-                },
-                Said {
-                    original: Some(&id("h0000002")),
-                    fuses: false,
-                    holes: true,
-                    missed: &one,
-                    landed: &[],
-                },
-            ]
-        )
-        .unwrap(),
-        "mirror t0000009: the copy of q0000001's instance 1 removes nothing (each of its faces in the result is also the base's or an earlier copy's); h0000002's instance 1 has a hole that removes nothing (none of that hole's faces is in the result)"
-    );
+    let holes: Vec<Idle> = (0..12).flat_map(|hole| idle(&[1], hole, false)).collect();
+    let said = words(&[(None, holes)]);
+    assert!(said.contains("at point pb000010 in instance 1"), "{said}");
+    assert!(!said.contains("pb000011"), "{said}");
+    assert!(said.ends_with("; and copies of 2 more holes"), "{said}");
 }

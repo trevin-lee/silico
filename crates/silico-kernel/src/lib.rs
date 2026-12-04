@@ -2028,17 +2028,15 @@ pub fn copies(
 /// A placement as the bridge takes it, every unused field 0: a moved one as the placement it
 /// then is, with its move before.
 fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
-    if let Placement::Moved { before, then } = *placement {
-        return ffi::CopyPlacement {
-            moved: true,
-            before: point3(before),
-            ..copy_placement(&Placement::from(then))
-        };
-    }
     let none = || point3([0.0; 3]);
     let (kind, origin, direction, angle, offset) = match *placement {
-        // Taken above.
-        Placement::Moved { .. } => (ffi::PlacementKind::Translation, none(), none(), 0.0, none()),
+        Placement::Moved { before, then } => {
+            return ffi::CopyPlacement {
+                moved: true,
+                before: point3(before),
+                ..copy_placement(&Placement::from(then))
+            };
+        }
         Placement::Translation { offset } => (
             ffi::PlacementKind::Translation,
             none(),

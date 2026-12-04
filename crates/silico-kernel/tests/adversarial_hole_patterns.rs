@@ -138,6 +138,14 @@ fn a_two_point_hole_mirrored_with_one_point_on_the_plane_names_its_instance() {
         1e-9,
     );
     assert_eq!(changed_nothing(&model, "m0000001"), ["1"]);
+    // It landed: its hole's every face in the result is the original's, and the warning
+    // says so, naming the hole's point (Fable, 2026-12-04).
+    let said = warnings(&model);
+    assert!(
+        said.iter().any(|w| w.message()
+            == "mirror m0000001: the copy of the hole at point pa000001 in instance 1 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"),
+        "{said:#?}"
+    );
 }
 
 #[test]

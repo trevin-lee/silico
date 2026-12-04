@@ -2944,17 +2944,15 @@ impl Measured {
 /// `tm:` (a rotation's values, then the move's); a moved one `mv:` and its move before, then
 /// `;` and its placement's word.
 fn placement_word(placement: &Placement) -> String {
-    if let Placement::Moved { before, then } = *placement {
-        let before: Vec<String> = before.iter().map(f64::to_string).collect();
-        return format!(
-            "mv:{};{}",
-            before.join(","),
-            placement_word(&Placement::from(then))
-        );
-    }
     let (tag, values): (&str, Vec<f64>) = match *placement {
-        // Written above.
-        Placement::Moved { .. } => ("mv", Vec::new()),
+        Placement::Moved { before, then } => {
+            let before: Vec<String> = before.iter().map(f64::to_string).collect();
+            return format!(
+                "mv:{};{}",
+                before.join(","),
+                placement_word(&Placement::from(then))
+            );
+        }
         Placement::Translation { offset } => ("t", offset.to_vec()),
         Placement::Rotation { axis, angle } => (
             "r",
@@ -3506,6 +3504,33 @@ fn parse_faces(words: &[&str]) -> Option<FaceRegions> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_placement_moves_first_then_places_and_reads_back_from_its_word() {
+        // A hole's copy: moved by (1, 0, 0), then turned a quarter about z through the
+        // origin. The point (2, 0, 0) goes to (3, 0, 0) and turns to (0, 3, 0), by hand; a
+        // turn first would put it at (1, 2, 0).
+        let moved = Placement::Moved {
+            before: [1.0, 0.0, 0.0],
+            then: silico_protocol::Rigid::Rotation {
+                axis: silico_protocol::Axis {
+                    origin: [0.0; 3],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                angle: std::f64::consts::FRAC_PI_2,
+            },
+        };
+        let (a, origin, offset) = affine(&moved);
+        let p = sub([2.0, 0.0, 0.0], origin);
+        let placed = [0, 1, 2].map(|i| dot(a[i], p) + origin[i] + offset[i]);
+        for (got, want) in placed.iter().zip([0.0, 3.0, 0.0]) {
+            assert!((got - want).abs() < 1e-12, "{placed:?}");
+        }
+        // Its word reads back as itself.
+        let word = placement_word(&moved);
+        assert!(word.starts_with("mv:1,0,0;r:"), "{word}");
+        assert_eq!(parse_placement(&word), Some(moved));
+    }
 
     #[test]
     fn a_client_held_is_given_once_its_hold_is_dropped_unreleased() {
