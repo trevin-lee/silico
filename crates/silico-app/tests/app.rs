@@ -34379,10 +34379,19 @@ fn construction_on_two_profile_lines_makes_both_construction_and_one_undo_and_re
         construction_now(&f, &mut h),
         constructed(&["na000001", "na000002", "na000003"])
     );
-    // One `set_field` for each, in pick order; nothing else sent of sketch mode's.
+    // One `set_field` for each, in pick order, then for each line's ends, which no other
+    // curve uses, so they follow it and drill no hole (docs/ports/hole.md, decision 2);
+    // nothing else sent of sketch mode's.
     assert_eq!(
         fields_sent(&h),
-        ["lines.na000001.construction", "lines.na000002.construction"]
+        [
+            "lines.na000001.construction",
+            "lines.na000002.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+            "points.pa000003.construction",
+            "points.pa000004.construction",
+        ]
     );
     assert!(sketch_sends(&h).is_empty());
     // The palette's setting left as it was, the selection kept.
@@ -34419,8 +34428,18 @@ fn construction_on_a_mixed_selection_makes_all_construction_and_on_all_construct
         construction_now(&f, &mut h),
         constructed(&["na000001", "na000003"])
     );
-    // Only the bottom changed.
-    assert_eq!(fields_sent(&h), ["lines.na000001.construction"]);
+    // Of the curves, only the bottom changed; then the ends of both, the construction
+    // line's first, as picked, since each is the one curve's that uses it.
+    assert_eq!(
+        fields_sent(&h),
+        [
+            "lines.na000001.construction",
+            "points.pa000005.construction",
+            "points.pa000006.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+        ]
+    );
     // Both construction now, both selected still: X makes both profile.
     assert_eq!(
         sketch_picks(&h),
@@ -34459,12 +34478,20 @@ fn construction_switches_a_circle_and_an_arc_selected_with_a_line() {
         construction_now(&f, &mut h),
         constructed(&["na000002", "na000003", "cc000001", "ab000001"])
     );
+    // Then their points, curve by curve as picked: the circle's centre, the arc's centre,
+    // start, and end, the line's ends.
     assert_eq!(
         fields_sent(&h),
         [
             "circles.cc000001.construction",
             "arcs.ab000001.construction",
-            "lines.na000002.construction"
+            "lines.na000002.construction",
+            "points.pc000001.construction",
+            "points.pb000001.construction",
+            "points.pb000002.construction",
+            "points.pb000003.construction",
+            "points.pa000003.construction",
+            "points.pa000004.construction",
         ]
     );
     // Three edits, one step.
@@ -34473,14 +34500,10 @@ fn construction_switches_a_circle_and_an_arc_selected_with_a_line() {
     assert_eq!(never_waits::waits(), 0);
 }
 
-#[test]
-fn construction_with_only_a_point_and_a_constraint_selected_turns_the_palettes_setting() {
+/// The constraint kd000001 added to the selection with Ctrl, as a click on its glyph
+/// selects it.
+fn ctrl_pick_the_horizontal(h: &mut AppHarness) {
     use silico_core::document::ElementKind;
-    let f = fixture();
-    let mut h = constructing_sketch(&f);
-    // The lone point (70, 40), and the horizontal kd000001 with Ctrl, as a click on its glyph
-    // selects it.
-    sketch_events(&f, &mut h, &clicked(70.0, 40.0));
     let hit = silico_app::sketch::hit::Hit {
         id: silico_core::document::ElementId::new("kd000001").unwrap(),
         kind: ElementKind::Constraint,
@@ -34491,7 +34514,62 @@ fn construction_with_only_a_point_and_a_constraint_selected_turns_the_palettes_s
         .unwrap()
         .selection
         .click(Some(hit.into()), true);
+}
+
+/// Whether [`CONSTRUCTING`]'s lone point pd000001 is construction, in the file's text.
+fn lone_point_construction(f: &Fixture, h: &AppHarness) -> bool {
+    sketch_of_text(f, h, "s0000001")
+        .points
+        .iter()
+        .find(|p| p.id.as_str() == "pd000001")
+        .unwrap()
+        .construction
+}
+
+#[test]
+fn construction_on_a_point_and_a_constraint_selected_switches_the_point_alone() {
+    // A hole goes at every point that isn't construction (docs/ports/hole.md, decision 2),
+    // so Construction switches a point selected, as it does a curve; a constraint among
+    // the selection is left out. The lone point (70, 40), then the horizontal with Ctrl.
+    let f = fixture();
+    let mut h = constructing_sketch(&f);
+    sketch_events(&f, &mut h, &clicked(70.0, 40.0));
+    ctrl_pick_the_horizontal(&mut h);
     let picked = [element_ref("pd000001"), element_ref("kd000001")];
+    assert_eq!(sketch_picks(&h), picked);
+    press_x(&mut h);
+    settled_and_read(&mut h);
+    assert!(lone_point_construction(&f, &h));
+    assert_eq!(fields_sent(&h), ["points.pd000001.construction"]);
+    // The curves untouched, the palette's setting left as it was, the selection kept.
+    assert_eq!(construction_now(&f, &mut h), constructed(&["na000003"]));
+    assert!(!palette_construction(&h));
+    assert_eq!(sketch_picks(&h), picked);
+    // Again, all construction: back to a point that isn't, a second step.
+    press_x(&mut h);
+    settled_and_read(&mut h);
+    assert!(!lone_point_construction(&f, &h));
+    assert_eq!(
+        fields_sent(&h),
+        [
+            "points.pd000001.construction",
+            "points.pd000001.construction"
+        ]
+    );
+    // One step each, named by the button: Undo takes the second back.
+    assert_eq!(tooltip_title(&mut h, "Undo"), "Undo: Construction");
+    undo_by_key(&mut h);
+    settled_and_read(&mut h);
+    assert!(lone_point_construction(&f, &h));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn construction_with_only_a_constraint_selected_turns_the_palettes_setting() {
+    let f = fixture();
+    let mut h = constructing_sketch(&f);
+    ctrl_pick_the_horizontal(&mut h);
+    let picked = [element_ref("kd000001")];
     assert_eq!(sketch_picks(&h), picked);
     press_x(&mut h);
     settled(&mut h);
@@ -34532,6 +34610,25 @@ fn construction_with_nothing_selected_turns_the_palettes_setting_and_the_next_li
         .map(|l| l.construction)
         .collect();
     assert_eq!(new, [true]);
+    // Its two ends, new points, construction too, so no hole goes there
+    // (docs/ports/hole.md, decision 2); the points there before untouched.
+    let points: Vec<(&str, bool)> = sketch
+        .points
+        .iter()
+        .map(|p| (p.id.as_str(), p.construction))
+        .collect();
+    let new_points: Vec<bool> = points
+        .iter()
+        .filter(|(id, _)| !CONSTRUCTING.contains(&format!("\"{id}\"")))
+        .map(|&(_, construction)| construction)
+        .collect();
+    assert_eq!(new_points, [true, true]);
+    assert!(
+        points
+            .iter()
+            .filter(|(id, _)| CONSTRUCTING.contains(&format!("\"{id}\"")))
+            .all(|&(_, construction)| !construction)
+    );
     // The curves there before untouched.
     let before: Vec<(String, bool)> = construction_of(&sketch)
         .into_iter()
@@ -34570,7 +34667,16 @@ fn constructions_button_and_x_do_the_same_to_a_selection() {
     };
     let (now, sent, palette, text, undone) = by(true);
     assert_eq!(now, constructed(&["na000001", "na000003"]));
-    assert_eq!(sent, ["lines.na000001.construction"]);
+    assert_eq!(
+        sent,
+        [
+            "lines.na000001.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+            "points.pa000005.construction",
+            "points.pa000006.construction",
+        ]
+    );
     assert!(!palette);
     assert_eq!(undone, CONSTRUCTING);
     assert_eq!(by(false), (now, sent, palette, text, undone));
@@ -34600,14 +34706,21 @@ fn a_second_construction_before_the_firsts_read_is_refused_as_stale_and_planned_
     let began = silico_core::document::read(CONSTRUCTING.as_bytes()).unwrap();
     let now = silico_core::document::read(text_of(&f.sessions, &h).as_bytes()).unwrap();
     assert_eq!(now, began);
-    // The first chain's two fields; the second's stale attempt (planned on the first's read:
-    // its first field, of either line as that read holds them); then the second chain's
-    // two, planned again.
-    let both = ["lines.na000001.construction", "lines.na000002.construction"];
+    // The first chain's six fields, the two lines and their four ends; the second's stale
+    // attempt (planned on the first's read: its first field, of either line as that read
+    // holds them); then the second chain's six, planned again.
+    let both = [
+        "lines.na000001.construction",
+        "lines.na000002.construction",
+        "points.pa000001.construction",
+        "points.pa000002.construction",
+        "points.pa000003.construction",
+        "points.pa000004.construction",
+    ];
     let sent = fields_sent(&h);
-    assert!(sent.len() >= 5, "a stale attempt among {sent:?}");
-    assert_eq!(sent[..2], both, "{sent:?}");
-    assert_eq!(sent[sent.len() - 2..], both, "{sent:?}");
+    assert!(sent.len() >= 13, "a stale attempt among {sent:?}");
+    assert_eq!(sent[..6], both, "{sent:?}");
+    assert_eq!(sent[sent.len() - 6..], both, "{sent:?}");
     assert_eq!(h.state().tabs()[0].message, None);
     // Two steps: Undo takes back the second (both construction again), then the first.
     undo_by_key(&mut h);
@@ -34664,7 +34777,9 @@ fn construction_whose_curves_an_undo_asked_before_it_removes_is_let_go_and_says_
     assert_eq!(text_of(&f.sessions, &h), CONSTRUCTING);
     assert_eq!(
         h.state().tabs()[0].message.as_deref(),
-        Some("Construction wasn't applied: the curves selected are no longer in the sketch")
+        Some(
+            "Construction wasn't applied: the curves and points selected are no longer in the sketch"
+        )
     );
     // At most the stale attempt, of the line, was sent.
     let sent = fields_sent(&h);

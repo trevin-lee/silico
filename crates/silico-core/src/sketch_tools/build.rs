@@ -16,8 +16,9 @@ pub(super) struct Builder<'i> {
     ids: &'i mut dyn NewIds,
     /// The IDs the sketch holds, and those given here.
     taken: BTreeSet<ElementId>,
-    /// Whether each line, circle, and arc is construction (*For construction*); points are
-    /// as each is asked for.
+    /// Whether each line, circle, and arc is construction (*For construction*), and each
+    /// new point with them: a construction curve's points make no hole (docs/ports/hole.md,
+    /// decision 2). A point asked for as construction is construction either way.
     construction: bool,
     pub(super) members: Members,
 }
@@ -46,8 +47,9 @@ impl<'i> Builder<'i> {
         Ok(id)
     }
 
-    /// The point `placed` puts: the one it shares, or a new one, with the relations it
-    /// keeps there.
+    /// The point `placed` puts: the one it shares, as it is, or a new one, construction if
+    /// asked for or if the gesture draws for construction, with the relations it keeps
+    /// there.
     pub(super) fn point(
         &mut self,
         placed: &Placed,
@@ -63,8 +65,10 @@ impl<'i> Builder<'i> {
         Ok(id)
     }
 
-    /// A new point at `at`, with no relation.
+    /// A new point at `at`, with no relation: construction if asked for, or if the gesture
+    /// draws for construction.
     pub(super) fn new_point(&mut self, at: Xy, construction: bool) -> Result<ElementId, Error> {
+        let construction = construction || self.construction;
         let (Some(x), Some(y)) = (Coordinate::new(at[0]), Coordinate::new(at[1])) else {
             return Err(not_finite("a point"));
         };
