@@ -223,15 +223,15 @@ fn a_name_reads_its_features_type_as_written_whatever_the_feature_is_now() {
         ),
         "{name:?}"
     );
-    // Every one of the eighteen words, on an element by its number: a sketch's only number
+    // Every one of the nineteen words, on an element by its number: a sketch's only number
     // is its only region's, Face1 (M3.6, S4); a pattern's or mirror's, like any operation's,
-    // the last resort (scheme 6, N10).
+    // the last resort (scheme 6, N10); a hole's too (N12).
     for made in TypeWord::all() {
         let face = if made.word() == "sketch" { 1 } else { 2 };
         let text = format!("cccccccc.{made}.Face{face}");
         assert_eq!(parse(&text).unwrap().to_string(), text);
     }
-    assert_eq!(TypeWord::all().count(), 18);
+    assert_eq!(TypeWord::all().count(), 19);
 }
 
 #[test]

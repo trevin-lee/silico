@@ -2606,8 +2606,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
             }
         }
     }
-    // 78 errors and the two warnings' examples, and M6.5's pattern's two refusals.
-    assert_eq!(errors, 82);
+    // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, and M6.12's
+    // warning, `holes_changed_nothing`.
+    assert_eq!(errors, 83);
     assert_eq!(
         ranked,
         [

@@ -714,6 +714,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             plane: OriginOrName::Origin(silico_core::document::OriginPlane::Yz),
         },
+        Operation::Hole {
+            base: id("00000000"),
+            sketch: id("00000000"),
+            diameter: Length::from_nm(6_000_000),
+            head: silico_core::document::HoleHead::None,
+            extent: silico_core::document::HoleExtent::ThroughAll { reversed: false },
+        },
     ];
     let names: Vec<&str> = samples.iter().map(Operation::type_name).collect();
     assert_eq!(names, FEATURE_TYPES);

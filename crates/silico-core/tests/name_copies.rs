@@ -543,11 +543,12 @@ fn the_three_words_copy_and_bite_every_input_and_no_other_word_copies() {
             _ => None,
         };
         assert_eq!(op.directions(), directions, "{op:?}");
+        // A hole's revolution of its section is a sweep too (M6.12): its tool is copied.
         assert_eq!(
             op.sweeps(),
             matches!(
                 op,
-                OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove
+                OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove | OpCode::Hole
             ),
             "{op:?}"
         );
