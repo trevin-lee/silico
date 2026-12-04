@@ -913,3 +913,98 @@ fn points_too_far_apart_along_y_are_refused_naming_y_and_a_kilometre_apart_are_n
         Some(FeatureOutcome::Built { .. })
     ));
 }
+
+#[test]
+fn a_through_all_hole_away_from_the_origin_goes_through_its_own_box_only() {
+    // Section 7.3: through all is 2.02 times the diagonal of the box round the base and the
+    // hole points, and nothing else: a box 40 × 40 × 10 from (100, 100, −10), drilled at
+    // (120, 120) on its top (xy), is 2.02 · √(40² + 40² + 10²) long, as the same box at the
+    // origin is. The origin, outside that box, isn't in it.
+    let engine = engine();
+    published(
+        &engine,
+        &[
+            box_at("k0000001", [100.0, 100.0, -10.0], 40.0, 40.0, 10.0),
+            points("s0000002", "xy", &[("pa000001", [120.0, 120.0], false)]),
+            hole(
+                "h0000001",
+                "k0000001",
+                "s0000002",
+                "6",
+                NONE,
+                &through(false),
+            ),
+        ],
+    );
+    let [(frame, curves)] = hole_faces(engine.kernel()).try_into().unwrap();
+    assert_eq!(frame.origin, [120.0, 120.0, 0.0]);
+    let length = 2.02 * (40.0_f64 * 40.0 + 40.0 * 40.0 + 10.0 * 10.0).sqrt();
+    assert_eq!(curves[1], line([3.0, 0.0], [3.0, length]));
+}
+
+#[test]
+fn through_all_holes_their_bases_measure_failed_are_drawn_side_by_side() {
+    // M2.4's parallel branches: two through-all holes on one base step (two like boxes share
+    // their step, and its measure) wait for its summary; when the measure fails, both are
+    // released at once, and each asks for the box itself, side by side, not one after the
+    // other. The base's first summary is refused, and those after it held: both are asked
+    // and held at once.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    fn the_base(op: &Op) -> bool {
+        match op {
+            Op::Summarize { shape } => FakeKernel::describe(shape).is_some_and(|m| {
+                m.contains("box(40, 40, 10)") && !m.contains("cut") && !m.contains("copies")
+            }),
+            _ => false,
+        }
+    }
+    let engine = engine();
+    let refused = AtomicUsize::new(0);
+    engine.kernel().refuse(move |op| {
+        (the_base(op) && refused.fetch_add(1, Ordering::SeqCst) == 0).then(|| {
+            silico_core::Error::new(ErrorCode::KernelFailed, "the box couldn't be measured")
+        })
+    });
+    let seen = AtomicUsize::new(0);
+    let hold = engine
+        .kernel()
+        .hold(move |op| the_base(op) && seen.fetch_add(1, Ordering::SeqCst) >= 1);
+    let run = engine.start(super::pattern_docs::checked(&[
+        box_at("k0000001", [-20.0, -20.0, -10.0], 40.0, 40.0, 10.0),
+        box_at("k0000002", [-20.0, -20.0, -10.0], 40.0, 40.0, 10.0),
+        points("s0000002", "xy", &[("pa000001", [0.0, 0.0], false)]),
+        hole(
+            "h0000001",
+            "k0000001",
+            "s0000002",
+            "6",
+            NONE,
+            &through(false),
+        ),
+        hole(
+            "h0000002",
+            "k0000002",
+            "s0000002",
+            "6",
+            NONE,
+            &through(false),
+        ),
+    ]));
+    let side_by_side = engine.kernel().wait_running(2, Duration::from_secs(20));
+    let summaries = engine
+        .kernel()
+        .asked()
+        .into_iter()
+        .filter(|call| the_base(&call.op))
+        .count();
+    hold.release();
+    assert!(
+        run.wait_timeout(Duration::from_secs(60)).is_ok(),
+        "the recompute didn't finish"
+    );
+    assert_eq!(summaries, 3, "the measure's, then each hole's own");
+    assert!(
+        side_by_side,
+        "the two holes' summaries weren't asked side by side"
+    );
+}
