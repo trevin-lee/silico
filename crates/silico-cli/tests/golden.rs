@@ -399,8 +399,8 @@ fn the_document_saved_under_naming_scheme_7_rebuilds_with_every_name_finding_its
             "f0000001",
         ),
         (
-            "\"faces\": [\"p0000002.pad.Face(G s0000002.sketch.Face1)\"]",
-            "\"faces\": [\"p0000002.pad.Face(G s0000002.sketch.Edge.na000009)\"]",
+            "\"p0000002.pad.Face(G s0000002.sketch.Face1)\"\n",
+            "\"p0000002.pad.Face(G s0000002.sketch.Edge.na000009)\"\n",
             "h0000002",
         ),
     ] {

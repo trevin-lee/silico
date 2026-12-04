@@ -41,7 +41,9 @@
       "v": 1,
       "name": "thickness_reversed",
       "base": "p0000001",
-      "faces": ["p0000001.pad.Face(G s0000001.sketch.Edge.na000004)"],
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Edge.na000004)"
+      ],
       "thickness": 1,
       "direction": "inside",
       "join": "arc",
@@ -86,7 +88,9 @@
       "v": 1,
       "name": "thickness_part_box",
       "base": "p0000002",
-      "faces": ["p0000002.pad.Face(G s0000002.sketch.Edge.na000004)"],
+      "faces": [
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000004)"
+      ],
       "thickness": 0.25,
       "direction": "outside",
       "join": "intersection",
@@ -131,7 +135,10 @@
       "v": 1,
       "name": "thickness_unit_cube",
       "base": "p0000003",
-      "faces": ["p0000003.pad.Face(G s0000003.sketch.Edge.na000004)", "p0000003.pad.Face(G s0000003.sketch.Edge.na000002)"],
+      "faces": [
+        "p0000003.pad.Face(G s0000003.sketch.Edge.na000004)",
+        "p0000003.pad.Face(G s0000003.sketch.Edge.na000002)"
+      ],
       "thickness": 0.1,
       "direction": "outside",
       "join": "arc",
@@ -176,7 +183,10 @@
       "v": 1,
       "name": "thickness_box1",
       "base": "p0000004",
-      "faces": ["p0000004.pad.Face(G s0000004.sketch.Edge.na000004)", "p0000004.pad.Face(G s0000004.sketch.Edge.na000002)"],
+      "faces": [
+        "p0000004.pad.Face(G s0000004.sketch.Edge.na000004)",
+        "p0000004.pad.Face(G s0000004.sketch.Edge.na000002)"
+      ],
       "thickness": 0.1,
       "direction": "outside",
       "join": "arc",
@@ -221,7 +231,9 @@
       "v": 1,
       "name": "thickness_cube_20",
       "base": "p0000005",
-      "faces": ["p0000005.pad.Face(G s0000005.sketch.Face1)"],
+      "faces": [
+        "p0000005.pad.Face(G s0000005.sketch.Face1)"
+      ],
       "thickness": 2,
       "direction": "inside",
       "join": "arc",

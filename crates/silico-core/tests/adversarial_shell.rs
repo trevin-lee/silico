@@ -273,16 +273,23 @@ fn a_shell_is_written_canonically_whatever_order_its_members_came_in_its_faces_a
     let text = doc(&cube_and(shuffled.to_owned()));
     let document = read(text.as_bytes()).unwrap();
     let written = write(&document).unwrap();
-    let line = written
-        .lines()
-        .find(|line| line.contains("\"shell\""))
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert_eq!(
-        line,
-        r#"{"id": "h0000001", "type": "shell", "v": 1, "name": "S", "base": "p0000001", "faces": ["p0000001.pad.Face(G s0000001.sketch.Edge.na000002)", "p0000001.pad.Face(G s0000001.sketch.Face1)"], "thickness": 2.5, "direction": "outside", "join": "intersection"}"#
-    );
+    // The faces a name to a line, as a fillet's edges are (the format review), in the order
+    // written.
+    let block = r#"    {
+      "id": "h0000001",
+      "type": "shell",
+      "v": 1,
+      "name": "S",
+      "base": "p0000001",
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Edge.na000002)",
+        "p0000001.pad.Face(G s0000001.sketch.Face1)"
+      ],
+      "thickness": 2.5,
+      "direction": "outside",
+      "join": "intersection"
+    }"#;
+    assert!(written.contains(block), "{written}");
     let again = read(written.as_bytes()).unwrap();
     assert_eq!(again, document);
     assert_eq!(write(&again).unwrap(), written);

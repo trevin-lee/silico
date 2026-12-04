@@ -41,7 +41,9 @@
       "v": 1,
       "name": "Shell inward",
       "base": "p0000001",
-      "faces": ["p0000001.pad.Face(G s0000001.sketch.Face1)"],
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Face1)"
+      ],
       "thickness": 2,
       "direction": "inside",
       "join": "arc",
@@ -110,7 +112,9 @@
       "v": 1,
       "name": "Shell outward",
       "base": "p0000002",
-      "faces": ["p0000002.pad.Face(G s0000002.sketch.Face1)"],
+      "faces": [
+        "p0000002.pad.Face(G s0000002.sketch.Face1)"
+      ],
       "thickness": 2,
       "direction": "outside",
       "join": "arc",
