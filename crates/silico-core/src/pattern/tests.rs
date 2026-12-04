@@ -690,7 +690,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
 }
 
 /// A step's words of copies of an original that isn't a hole.
-fn said<'a>(original: Option<&'a FeatureId>, fuses: bool, idle: &'a [Idle]) -> StepWords<'a> {
+fn step_words<'a>(original: Option<&'a FeatureId>, fuses: bool, idle: &'a [Idle]) -> StepWords<'a> {
     StepWords {
         original,
         fuses,
@@ -702,12 +702,17 @@ fn said<'a>(original: Option<&'a FeatureId>, fuses: bool, idle: &'a [Idle]) -> S
 /// The idle copies of hole `hole` in instances `offsets` (one direction each), landed or
 /// missed.
 fn idle(offsets: &[u32], hole: usize, landed: bool) -> Vec<Idle> {
+    let how = if landed {
+        Nothing::Landed
+    } else {
+        Nothing::Missed
+    };
     offsets
         .iter()
         .map(|&k| Idle {
             instance: Instance::new(&[k]).unwrap(),
             hole,
-            landed,
+            how,
         })
         .collect()
 }
@@ -724,14 +729,15 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
         changed_nothing_message(
             &id("t0000009"),
             "linear_pattern",
-            &[said(Some(&id("q0000009")), false, &three)]
+            &[step_words(Some(&id("q0000009")), false, &three)]
         )
         .unwrap(),
         "linear_pattern t0000009: the copies of instances 17, 18, and 19 remove nothing (no face of theirs is in the result)"
     );
     let one = idle(&[2], 0, false);
     assert_eq!(
-        changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &one)]).unwrap(),
+        changed_nothing_message(&id("t0000009"), "mirror", &[step_words(None, true, &one)])
+            .unwrap(),
         "mirror t0000009: the copy of instance 2 adds nothing (none of its faces is in the result)"
     );
     let none: Vec<Idle> = Vec::new();
@@ -740,16 +746,17 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
             &id("t0000009"),
             "linear_pattern",
             &[
-                said(Some(&id("p0000001")), true, &one),
-                said(Some(&id("q0000002")), false, &none),
-                said(Some(&id("q0000003")), false, &three)
+                step_words(Some(&id("p0000001")), true, &one),
+                step_words(Some(&id("q0000002")), false, &none),
+                step_words(Some(&id("q0000003")), false, &three)
             ]
         )
         .unwrap(),
         "linear_pattern t0000009: the copy of p0000001's instance 2 adds nothing (none of its faces is in the result); the copies of q0000003's instances 17, 18, and 19 remove nothing (no face of theirs is in the result)"
     );
     assert!(
-        changed_nothing_message(&id("t0000009"), "mirror", &[said(None, true, &none)]).is_none()
+        changed_nothing_message(&id("t0000009"), "mirror", &[step_words(None, true, &none)])
+            .is_none()
     );
     // Past ten, the rest counted.
     let many = idle(&(1..=12).collect::<Vec<_>>(), 0, false);
@@ -757,7 +764,7 @@ fn the_warnings_words_name_each_instance_and_each_original_where_there_are_sever
         changed_nothing_message(
             &id("t0000009"),
             "linear_pattern",
-            &[said(None, false, &many)]
+            &[step_words(None, false, &many)]
         )
         .unwrap()
         .contains("instances 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more remove nothing")
@@ -1060,7 +1067,7 @@ fn a_copy_whose_every_face_in_the_result_is_an_earlier_inputs_changed_nothing() 
         let landed: Vec<String> = v
             .idle
             .iter()
-            .filter(|i| i.landed)
+            .filter(|i| i.how == Nothing::Landed)
             .map(|i| i.instance.to_string())
             .collect();
         (texts(&v.changed_nothing), landed)
@@ -1148,7 +1155,7 @@ fn an_instance_of_a_hole_of_several_points_is_named_when_any_hole_changed_nothin
         [Idle {
             instance: instances[0].clone(),
             hole: 1,
-            landed: true
+            how: Nothing::Landed
         }]
     );
     assert_eq!(v.points, points);
@@ -1162,12 +1169,12 @@ fn an_instance_of_a_hole_of_several_points_is_named_when_any_hole_changed_nothin
             Idle {
                 instance: instances[0].clone(),
                 hole: 0,
-                landed: false
+                how: Nothing::Missed
             },
             Idle {
                 instance: instances[0].clone(),
                 hole: 1,
-                landed: true
+                how: Nothing::Landed
             }
         ]
     );
@@ -1230,4 +1237,66 @@ fn the_warnings_words_name_each_holes_point_its_instances_and_how() {
     assert!(said.contains("at point pb000010 in instance 1"), "{said}");
     assert!(!said.contains("pb000011"), "{said}");
     assert!(said.ends_with("; and copies of 2 more holes"), "{said}");
+}
+
+#[test]
+fn a_step_of_an_original_that_isnt_a_hole_says_the_miss_first() {
+    // Section 4.3's words: a step with both kinds gives two clauses, the miss first, and a
+    // fuse's landed copies "add nothing".
+    let both = [idle(&[2], 0, true), idle(&[3, 4], 0, false)].concat();
+    assert_eq!(
+        changed_nothing_message(
+            &id("t0000009"),
+            "linear_pattern",
+            &[step_words(None, false, &both)]
+        )
+        .unwrap(),
+        "linear_pattern t0000009: the copies of instances 3 and 4 remove nothing (no face of theirs is in the result); the copy of instance 2 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+    );
+    let landed = idle(&[5, 6], 0, true);
+    assert_eq!(
+        changed_nothing_message(
+            &id("t0000009"),
+            "mirror",
+            &[step_words(None, true, &landed)]
+        )
+        .unwrap(),
+        "mirror t0000009: the copies of instances 5 and 6 add nothing (each face of theirs in the result is also the base's or an earlier copy's)"
+    );
+}
+
+#[test]
+fn a_hole_of_one_point_is_named_by_its_point_too_and_ten_points_need_no_count() {
+    // Fable, 2026-12-04: any hole's copies are named by their point, one point too.
+    let one = [ElementId::new("pb000001").unwrap()];
+    let missed = idle(&[2], 0, false);
+    let words = |points: &[ElementId], idle: &[Idle]| {
+        changed_nothing_message(
+            &id("t0000009"),
+            "linear_pattern",
+            &[StepWords {
+                original: None,
+                fuses: false,
+                points,
+                idle,
+            }],
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        words(&one, &missed),
+        "linear_pattern t0000009: the copy of the hole at point pb000001 in instance 2 removes nothing (none of its faces is in the result)"
+    );
+    // Ten points: each named, no count; eleven: one more hole, counted in the singular.
+    let points: Vec<ElementId> = (1..=11)
+        .map(|k| ElementId::new(&format!("pb{k:06}")).unwrap())
+        .collect();
+    let ten: Vec<Idle> = (0..10).flat_map(|hole| idle(&[1], hole, false)).collect();
+    let said = words(&points, &ten);
+    assert!(said.contains("at point pb000010 in instance 1"), "{said}");
+    assert!(!said.contains("more hole"), "{said}");
+    let eleven: Vec<Idle> = (0..11).flat_map(|hole| idle(&[1], hole, false)).collect();
+    let said = words(&points, &eleven);
+    assert!(!said.contains("pb000011"), "{said}");
+    assert!(said.ends_with("; and copies of 1 more hole"), "{said}");
 }

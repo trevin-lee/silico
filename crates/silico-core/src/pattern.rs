@@ -667,12 +667,12 @@ pub struct StepVerdict {
 
 /// A copy of a step that changed nothing (section 4.3): its instance, which of the
 /// original's holes it copies (its index in [`StepVerdict::points`]; 0 for any other
-/// original), and whether it landed on what was already there, else missed.
+/// original), and how it changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Idle {
     pub instance: Instance,
     pub hole: usize,
-    pub landed: bool,
+    pub how: Nothing,
 }
 
 /// The faces of the result each of input `input`'s faces is, kept or modified into.
@@ -699,7 +699,7 @@ fn result_faces(history: &History, input: usize) -> BTreeSet<u32> {
 /// How an input of a copies step changed nothing (docs/design/m6.0-patterns.md, section 4.3,
 /// Fable, 2026-12-03): the two cases the rule meets, which the warnings word apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Nothing {
+pub enum Nothing {
     /// None of its faces is in the result: it misses the base or lies inside it.
     Missed,
     /// Each of its faces in the result is also an earlier input's: it lands exactly on what
@@ -751,10 +751,11 @@ pub(crate) fn nothing_changed(history: &History) -> Vec<Option<Nothing>> {
     out
 }
 
-/// What step `history` says of its copies, each instance `holes` copies in a row from input
-/// 1 (`instances[i]`'s at inputs 1 + i·holes onward): one, or a hole's each hole, an
-/// instance off the base where any of its copies is, and changing nothing where any of its
-/// copies does (docs/ports/hole.md, decision 7).
+/// What step `history` says of its copies, each instance `n` copies in a row from input 1,
+/// n the original's hole `points` or else 1 (`instances[i]`'s at inputs 1 + i·n onward):
+/// an instance off the base where any of its copies is, and each copy that changed nothing
+/// (section 4.3's rule), its instance named where any of its copies did (docs/ports/hole.md,
+/// decision 7).
 pub(crate) fn verdict(
     history: &History,
     instances: &[Instance],
@@ -780,15 +781,16 @@ pub(crate) fn verdict(
     let mut changed_nothing = Vec::new();
     let mut idle = Vec::new();
     let holes = points.len().max(1);
+    // A base in pieces names no instance (open decision 4(a)): the step is refused, and a
+    // copy that lands on another, which the fuzzy value that parted the base can make of
+    // copies a hair apart, says nothing of it.
+    let whole_base = base.len() <= 1;
     for (k, instance) in instances.iter().enumerate() {
         let inputs = (1 + k * holes)..(1 + (k + 1) * holes);
         let copies: Vec<BTreeSet<u32>> = inputs
             .clone()
             .map(|input| result_faces(history, input))
             .collect();
-        // A base in pieces names no instance (open decision 4(a)): the step is refused,
-        // and a copy that lands on another, which the fuzzy value that parted the base can
-        // make of copies a hair apart, says nothing of it.
         let its: Vec<Idle> = inputs
             .enumerate()
             .filter_map(|(hole, input)| {
@@ -796,12 +798,11 @@ pub(crate) fn verdict(
                 Some(Idle {
                     instance: instance.clone(),
                     hole,
-                    landed: how == Nothing::Landed,
+                    how,
                 })
             })
-            .filter(|_| base.len() <= 1)
             .collect();
-        if !its.is_empty() {
+        if !its.is_empty() && whole_base {
             changed_nothing.push(instance.clone());
             idle.extend(its);
         }
@@ -951,18 +952,22 @@ pub(crate) struct StepWords<'a> {
 const POINTS_SAID: usize = 10;
 
 /// The verb and why of copies that changed nothing: one or several, missed or landed.
-fn verb_and_why(fuses: bool, plural: bool, landed: bool) -> (&'static str, &'static str) {
+fn verb_and_why(fuses: bool, plural: bool, how: Nothing) -> (&'static str, &'static str) {
     let verb = match (fuses, plural) {
         (true, true) => "add nothing",
         (true, false) => "adds nothing",
         (false, true) => "remove nothing",
         (false, false) => "removes nothing",
     };
-    let why = match (landed, plural) {
-        (false, true) => "no face of theirs is in the result",
-        (false, false) => "none of its faces is in the result",
-        (true, true) => "each face of theirs in the result is also the base's or an earlier copy's",
-        (true, false) => "each of its faces in the result is also the base's or an earlier copy's",
+    let why = match (how, plural) {
+        (Nothing::Missed, true) => "no face of theirs is in the result",
+        (Nothing::Missed, false) => "none of its faces is in the result",
+        (Nothing::Landed, true) => {
+            "each face of theirs in the result is also the base's or an earlier copy's"
+        }
+        (Nothing::Landed, false) => {
+            "each of its faces in the result is also the base's or an earlier copy's"
+        }
     };
     (verb, why)
 }
@@ -973,22 +978,22 @@ fn verb_and_why(fuses: bool, plural: bool, landed: bool) -> (&'static str, &'sta
 fn step_clauses(step: &StepWords<'_>, original: Option<&FeatureId>) -> Vec<String> {
     // `the hole`, or `h0000001's hole` where a pattern copies several originals.
     let whose = original.map_or_else(|| "the ".to_owned(), |o| format!("{o}'s "));
-    let instances = |hole: usize, landed: bool| -> Vec<Instance> {
+    let instances = |hole: usize, how: Nothing| -> Vec<Instance> {
         step.idle
             .iter()
-            .filter(|i| i.hole == hole && i.landed == landed)
+            .filter(|i| i.hole == hole && i.how == how)
             .map(|i| i.instance.clone())
             .collect()
     };
     let mut clauses = Vec::new();
     if step.points.is_empty() {
-        for landed in [false, true] {
-            let these = instances(0, landed);
+        for how in [Nothing::Missed, Nothing::Landed] {
+            let these = instances(0, how);
             if these.is_empty() {
                 continue;
             }
             let (copies, plural) = copies_of(&these, original);
-            let (verb, why) = verb_and_why(step.fuses, plural, landed);
+            let (verb, why) = verb_and_why(step.fuses, plural, how);
             clauses.push(format!("{copies} {verb} ({why})"));
         }
         return clauses;
@@ -999,11 +1004,11 @@ fn step_clauses(step: &StepWords<'_>, original: Option<&FeatureId>) -> Vec<Strin
             .points
             .get(hole)
             .map_or_else(String::new, ToString::to_string);
-        for landed in [false, true] {
-            let these = instances(hole, landed);
+        for how in [Nothing::Missed, Nothing::Landed] {
+            let these = instances(hole, how);
             let texts: Vec<String> = these.iter().map(Instance::to_string).collect();
             let plural = texts.len() > 1;
-            let (verb, why) = verb_and_why(step.fuses, plural, landed);
+            let (verb, why) = verb_and_why(step.fuses, plural, how);
             match texts.as_slice() {
                 [] => {}
                 [one] => clauses.push(format!(
@@ -1016,11 +1021,10 @@ fn step_clauses(step: &StepWords<'_>, original: Option<&FeatureId>) -> Vec<Strin
             }
         }
     }
-    if holes.len() > POINTS_SAID {
-        clauses.push(format!(
-            "and copies of {} more holes",
-            holes.len() - POINTS_SAID
-        ));
+    match holes.len().saturating_sub(POINTS_SAID) {
+        0 => {}
+        1 => clauses.push("and copies of 1 more hole".to_owned()),
+        more => clauses.push(format!("and copies of {more} more holes")),
     }
     clauses
 }
