@@ -961,6 +961,125 @@ fn every_slender_line_is_named_and_an_axis_line_is_said_by_its_id() {
 }
 
 #[test]
+fn many_slender_lines_are_counted_and_listed_to_the_limit() {
+    // Four sides of a stepped ring each taper 0.0009 over 5 along the y axis (8.1e-8 apart,
+    // by hand): all four named, "3 more". Then a wall zig-zagging 0.0009 out and back over
+    // 102 steps of 5, each step a slender line: 102 in all, the first 100 listed by ID, the
+    // total 102, "101 more"; the outer wall at x = 6, parallel, and the ends, normal to the
+    // axis, never named.
+    let stepped = polygon(
+        "ssssssss",
+        "xy",
+        &[
+            [5.0, 0.0],
+            [6.0, 0.0],
+            [6.0009, 5.0],
+            [6.0018, 10.0],
+            [5.0018, 10.0],
+            [5.0009, 5.0],
+        ],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &stepped,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.elements(),
+        ["na000002", "na000003", "na000005", "na000006"]
+    );
+    assert_eq!(error.elements_total(), 4);
+    assert!(
+        error.message().ends_with(", as are 3 more lines of it"),
+        "{}",
+        error.message()
+    );
+    let steps = 102;
+    let mut points: Vec<String> = (0..=steps)
+        .map(|i| {
+            let x = if i % 2 == 0 { 5.0 } else { 5.0009 };
+            fixture::point(&format!("p{i:07}"), x, 5.0 * f64::from(i))
+        })
+        .collect();
+    points.push(fixture::point("q0000001", 6.0, 5.0 * f64::from(steps)));
+    points.push(fixture::point("q0000002", 6.0, 0.0));
+    let mut lines: Vec<String> = (0..steps)
+        .map(|i| {
+            fixture::line(
+                &format!("n{i:07}"),
+                &format!("p{i:07}"),
+                &format!("p{:07}", i + 1),
+            )
+        })
+        .collect();
+    // The closing lines first, so the list is sorted by ID, as a file writes it.
+    let closing = [
+        fixture::line("m0000001", &format!("p{steps:07}"), "q0000001"),
+        fixture::line("m0000002", "q0000001", "q0000002"),
+        fixture::line("m0000003", "q0000002", "p0000000"),
+    ];
+    lines.splice(0..0, closing);
+    let wall = sketch_of("ssssssss", "xy", &points, &lines, &[], &[]);
+    let model = published(
+        &engine(),
+        &[
+            &wall,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    let listed: Vec<String> = (0..100).map(|i| format!("n{i:07}")).collect();
+    assert_eq!(error.elements(), listed);
+    assert_eq!(error.elements_total(), 102);
+    assert!(
+        error.message().ends_with(", as are 101 more lines of it"),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn a_construction_line_nearly_along_the_axis_is_no_part_of_the_profile() {
+    // The frustum to 5.0011 (1.21e-7: built), beside a construction line from (5, 1) to
+    // (5.0009, 6), 5 along the axis and 0.0009 across (8.1e-8 by hand: within the rule), off
+    // the profile: the profile is the frustum alone, so the revolve builds.
+    let points = [
+        fixture::point("pa000001", 0.0, 0.0),
+        fixture::point("pa000002", 5.0, 0.0),
+        fixture::point("pa000003", 5.0011, 5.0),
+        fixture::point("pa000004", 0.0, 5.0),
+        fixture::point("pc000001", 5.0, 1.0),
+        fixture::point("pc000002", 5.0009, 6.0),
+    ];
+    let mut lines: Vec<String> = (1..=4)
+        .map(|i| {
+            fixture::line(
+                &format!("na00000{i}"),
+                &format!("pa00000{i}"),
+                &format!("pa00000{}", i % 4 + 1),
+            )
+        })
+        .collect();
+    lines.push(fixture::line_as("nc000001", "pc000001", "pc000002", true));
+    let sketch = sketch_of("ssssssss", "xy", &points, &lines, &[], &[]);
+    let model = published(
+        &engine(),
+        &[
+            &sketch,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+}
+
+#[test]
 fn a_sweep_feature_that_changes_nothing_is_refused_and_blocks_what_uses_it() {
     // Design S7 through recompute: a pocket that misses its base (the sketch on XY, the
     // cube above it, the pocket going down) removes nothing; refused as `kernel_failed`,

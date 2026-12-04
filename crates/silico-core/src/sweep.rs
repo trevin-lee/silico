@@ -34,6 +34,16 @@ struct SolvedAxis<'a> {
     to: [f64; 2],
 }
 
+impl SolvedAxis<'_> {
+    /// The axis as a message says it: its line by ID, or the sketch's own axis.
+    fn said(&self) -> String {
+        match self.line {
+            Some(line) => format!("line {line}"),
+            None => format!("the sketch's {}", self.axis),
+        }
+    }
+}
+
 /// `feature`'s axis, as its sketch solved it ([`SolvedAxis`]).
 fn solved_axis<'a>(
     document: &'a Checked,
@@ -290,8 +300,11 @@ pub struct Slender {
 /// the line's surface to the tolerance, and is built; past it, the solid is valid and its
 /// volume wrong (a frustum 5 to 5.0009 mm about the axis and 5 tall, 392.769772 mm³ by
 /// hand, built as 392.72265, as FreeCAD 1.1.3 builds it: docs/ports/sketch-features.md,
-/// *A line nearly along the axis*). Which end is first is the edge's, not the sketch's, so
-/// the rule holds whichever it is: a line from the axis is refused as one toward it is.
+/// *A line nearly along the axis*). Which end is first is the kernel's edge's, the line as
+/// the profile's walk sends it, not as the sketch draws it; the rule refuses either way (Fable for
+/// the maintainer, 2026-12-04; the maintainer's veto open), so a line whose first end lies on the axis, which OCCT would build
+/// right, is refused as its mirror image is, and nothing hangs on the walk's direction.
+///
 /// The rule on the numbers OCCT reads, as far as the core has them: the line's ends as
 /// solved, and the axis's direction normalized again as the kernel's `gp_Dir` normalizes the
 /// one it's sent (a unit direction worked out in doubles may be a hair short of one: the
@@ -314,10 +327,71 @@ pub fn slender_line(start: [f64; 2], end: [f64; 2], direction: [f64; 2]) -> Opti
     })
 }
 
-/// A short length for a message, to three figures: what a slender line's measures say.
+/// A slender line's measure for a message, to three figures: a gap is the difference of two
+/// near-equal lengths, so its figures past the third or so are rounding (a gap of 8.1e-8
+/// between lengths near 5 is known to about 1e-15, 1e-8 of it), which [`significant`]'s nine
+/// would show.
 fn figures(value: f64) -> String {
     format!("{value:.2e}")
 }
+
+/// [`check_axis`]'s refusal of every line of `profile` OCCT would build as a cylinder about
+/// `axis`, along the unit `direction` ([`slender_line`]): `invalid_input`, naming `feature`
+/// and its `axis`, every such line by ID, each once (a line between two regions is in both),
+/// the message the first's.
+fn check_slender(
+    feature: &FeatureId,
+    axis: &SolvedAxis<'_>,
+    direction: [f64; 2],
+    profile: &Profile,
+) -> Result<(), Error> {
+    let mut slender: std::collections::BTreeMap<String, Slender> =
+        std::collections::BTreeMap::new();
+    for edge in profile
+        .regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.outer).chain(&region.holes))
+        .flat_map(|l| &l.curves)
+    {
+        if let silico_protocol::Curve::Line { start, end } = edge.sent
+            && let Some(found) = slender_line(start, end, direction)
+        {
+            slender.entry(edge.curve.to_string()).or_insert(found);
+        }
+    }
+    let Some((line, measures)) = slender.iter().next() else {
+        return Ok(());
+    };
+    let more = match slender.len() - 1 {
+        0 => String::new(),
+        1 => ", as is 1 more line of it".to_owned(),
+        n => format!(", as are {n} more lines of it"),
+    };
+    // A length is never less than its projection, but rounding on a long line can make it so.
+    let gap = (measures.length - measures.along).max(0.0);
+    Err(Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "{} {feature} turns line {line} of sketch {} about its axis, {}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {} mm apart across the axis, but its length is only {} mm more than its length along it, within 1e-7 mm{more}",
+            axis.word,
+            axis.sketch,
+            axis.said(),
+            figures(measures.across),
+            figures(gap)
+        ),
+    )
+    .with_feature(feature.as_str())
+    .with_parameter("axis")
+    .with_elements(slender.keys().take(PROBLEMS_LISTED).cloned())
+    .with_elements_total(slender.len() as u64)
+    .with_cause(SLENDER_CAUSE)
+    .with_suggestion(format!(
+        "make line {line} parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+    )))
+}
+
+/// Why OCCT builds a slender line wrong, as a refusal of one says it.
+const SLENDER_CAUSE: &str = "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other";
 
 /// Whether revolve or groove `feature` can turn its sketch's `profile` (solved as
 /// `solution`) about its axis (design S6): every check of the axis, its length first
@@ -390,10 +464,7 @@ pub fn check_axis(
             {
                 elements.push(line.to_string());
             }
-            let said = match axis.line {
-                Some(line) => format!("its axis, line {line},"),
-                None => format!("its axis, the sketch's {},", axis.axis),
-            };
+            let said = format!("its axis, {},", axis.said());
             return Err(Error::new(
                 ErrorCode::InvalidInput,
                 format!(
@@ -412,54 +483,7 @@ pub fn check_axis(
             ));
         }
     }
-    // Every line of the profile OCCT would build as a cylinder, by ID, each once (a line
-    // between two regions is in both).
-    let mut slender: std::collections::BTreeMap<String, Slender> =
-        std::collections::BTreeMap::new();
-    for edge in profile
-        .regions
-        .iter()
-        .flat_map(|region| std::iter::once(&region.outer).chain(&region.holes))
-        .flat_map(|l| &l.curves)
-    {
-        if let silico_protocol::Curve::Line { start, end } = edge.sent
-            && let Some(found) = slender_line(start, end, direction)
-        {
-            slender.entry(edge.curve.to_string()).or_insert(found);
-        }
-    }
-    if let Some((line, measures)) = slender.iter().next() {
-        let said = match axis.line {
-            Some(axis_line) => format!("line {axis_line}"),
-            None => format!("the sketch's {}", axis.axis),
-        };
-        let more = match slender.len() - 1 {
-            0 => String::new(),
-            1 => ", as is 1 more line of it".to_owned(),
-            n => format!(", as are {n} more lines of it"),
-        };
-        return Err(Error::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "{word} {feature} turns line {line} of sketch {} about its axis, {said}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {} mm apart across the axis, but its length is only {} mm more than its length along it, within 1e-7 mm{more}",
-                axis.sketch,
-                figures(measures.across),
-                // A length is never less than its projection, but rounding on a long line
-                // can make it so.
-                figures((measures.length - measures.along).max(0.0))
-            ),
-        )
-        .with_feature(feature.as_str())
-        .with_parameter("axis")
-        .with_elements(slender.keys().take(PROBLEMS_LISTED).cloned())
-        .with_elements_total(slender.len() as u64)
-        .with_cause(
-            "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other",
-        )
-        .with_suggestion(format!(
-            "make line {line} parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
-        )));
-    }
+    check_slender(feature, &axis, direction, profile)?;
     let found = document.feature(feature).ok();
     let degrees = match found.and_then(|f| f.operation.extent()) {
         Some(crate::document::Extent::Turn(
@@ -1777,6 +1801,8 @@ mod tests {
         // by a solve's 3e-11 over 10 (3e-12 rad, past OCCT's 1e-12 parallel).
         let y = [0.0, 1.0];
         assert_eq!(slender_line([5.0, 0.0], [5.0 + 0.99e-7, 5.0], y), None);
+        // Exactly 1e-7 across (and 10 along, its length its length along): within, built.
+        assert_eq!(slender_line([0.0, 0.0], [1e-7, 10.0], y), None);
         assert!(slender_line([5.0, 0.0], [5.0 + 1.01e-7, 5.0], y).is_some());
         assert_eq!(slender_line([5.0, 0.0], [5.0, 5.0], y), None);
         assert_eq!(slender_line([0.0, 0.0], [0.0, 10.0], y), None);
