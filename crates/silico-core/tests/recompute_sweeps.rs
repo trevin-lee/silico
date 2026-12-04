@@ -1042,6 +1042,51 @@ fn many_slender_lines_are_counted_and_listed_to_the_limit() {
 }
 
 #[test]
+fn a_slender_line_within_rounding_of_parallel_is_told_to_be_shorter() {
+    // A side 1000 along the y axis from (5, 0), its top 2e-5 out: its length is 1000 + 2e-13
+    // by hand (d²/2L), which doubles hold as 2 ulps of 1000, 2.27e-13, within four rounding
+    // errors of its length (4 · 2.2e-16 · 1000 = 8.9e-13): parallel as far as doubles tell,
+    // so the advice is to shorten it. 1e-4 out, 5e-12 longer, past that: the advice to make
+    // it parallel or give it more taper. Both refused (each 1e-7 or less longer, more than
+    // 1e-7 across).
+    let side = |top: f64| {
+        polygon(
+            "ssssssss",
+            "xy",
+            &[[0.0, 0.0], [5.0, 0.0], [top, 1000.0], [0.0, 1000.0]],
+        )
+    };
+    let refused = |top: f64| {
+        let model = published(
+            &engine(),
+            &[
+                &side(top),
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        failed(&model, "rrrrrrrr")
+    };
+    let error = refused(5.00002);
+    assert!(
+        error.message().contains("only 2.27e-13 mm more"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "line na000002 is parallel to the axis to the solve's precision, but over its length its ends lie 2.00e-5 mm apart across it: shorten it, so they lie within 1e-7 mm"
+        )
+    );
+    assert_eq!(
+        refused(5.0001).suggestion(),
+        Some(
+            "make line na000002 parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+        )
+    );
+}
+
+#[test]
 fn a_construction_line_nearly_along_the_axis_is_no_part_of_the_profile() {
     // The frustum to 5.0011 (1.21e-7: built), beside a construction line from (5, 1) to
     // (5.0009, 6), 5 along the axis and 0.0009 across (8.1e-8 by hand: within the rule), off
