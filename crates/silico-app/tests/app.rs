@@ -29277,6 +29277,66 @@ fn cancel_of_a_sketch_opened_after_a_revert_lets_go_of_none_of_the_reverted_ones
 }
 
 #[test]
+fn cancel_of_a_sketch_opened_after_a_revert_lets_go_of_none_of_the_reverted_ones_clicks() {
+    // The Delete's case above with a constraint tool's click: a Horizontal queued behind
+    // Box's split, whose solve is held, then a Save and a Revert, which keeps it and closes
+    // sketch mode with no Closed queued, so Box is opened again while the Horizontal still
+    // waits. That second sketch mode's Cancel lets go only what it asked, never the first's
+    // Horizontal, which, once the split answers, is let go as its own: its sketch mode is
+    // gone.
+    use silico_core::document::ElementKind;
+    use silico_core::sketch_tools::RelationTool;
+    let f = fixture();
+    let (mut h, _) = f.opened("rounded.silico", BOXED_ROUNDED);
+    step_until(&mut h, "its sketch", |h| shows(h, "Browser", "Box"));
+    double_click(&mut h, "Browser", "Box");
+    sketch_read(&mut h);
+    sketch_button(&h, "Split").click_accesskit();
+    step(&mut h);
+    step(&mut h);
+    let first = sketch_mode(&h).unwrap().serial;
+    f.sketches.hold();
+    sketch_events(&f, &mut h, &clicked(50.3, 20.0));
+    assert!(h.state().tabs()[0].unsettled(), "the split under way");
+    select_member(&mut h, "na000001", ElementKind::Line);
+    {
+        let sessions = Arc::clone(&f.sessions);
+        let _marked = never_waits::marked();
+        let tab = &mut h.state_mut().tabs_mut()[0];
+        tab.sketch_relate(&sessions, RelationTool::Horizontal);
+        tab.save(&sessions, false);
+        tab.revert(&sessions, false);
+        assert!(tab.sketch.is_none());
+        assert_eq!(tab.message, None, "the Horizontal kept, not dropped");
+        tab.edit_sketch(&sessions, &sketch_id("s0000001"));
+    }
+    assert!(sketch_mode(&h).is_some_and(|mode| mode.serial != first));
+    {
+        let sessions = Arc::clone(&f.sessions);
+        let _marked = never_waits::marked();
+        h.state_mut().tabs_mut()[0].finish_sketch(&sessions, false);
+    }
+    assert!(sketch_mode(&h).is_none());
+    assert_eq!(
+        h.state().tabs()[0].message,
+        None,
+        "the second's Cancel let go of the first's Horizontal"
+    );
+    f.sketches.release();
+    step_until(&mut h, "the first's Horizontal let go as its own", |h| {
+        h.state().tabs()[0].message.as_deref()
+            == Some("Horizontal wasn't added: the sketch closed before it was read")
+    });
+    settled(&mut h);
+    assert!(
+        !h.state().tabs()[0]
+            .sent
+            .contains(&Sent::SketchEdit("sketch_add"))
+    );
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn a_delete_waiting_for_the_read_of_a_stopped_rebuild_is_judged_once_the_stop_is_seen() {
     // Stop ends the split's rebuild, so the read the Delete waits for won't come unasked:
     // it's judged at once on the read drawn, from before the split, as a removal, which the
@@ -31799,6 +31859,59 @@ fn cancel_after_a_released_drag_whose_end_is_held_undoes_it_with_no_conflict() {
     assert_eq!(h.state().tabs()[0].message, None);
     assert_eq!(text_of(&f.sessions, &h), text);
     assert!(h.state().tabs()[0].transaction);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn cancel_waiting_behind_a_drags_held_end_rolls_back_in_the_frame_that_takes_the_end() {
+    // Cancel while a released drag's end is held: sketch mode closes, and its close waits
+    // behind the end. The frame that takes the end's answer goes on to what waited: sketch
+    // mode's own edits began the transaction (none was open where it opened), so Cancel's
+    // rollback is sent in that frame, not left to a later one.
+    use silico_app::sketch::PointerAction::{Move, Press, Release};
+    let f = fixture();
+    counting(&f);
+    let mut h = boxed_sketch(&f);
+    let text = text_of(&f.sessions, &h);
+    sketch_events(
+        &f,
+        &mut h,
+        &[pointer(Press, 50.0, 30.0), pointer(Move, 52.0, 32.0)],
+    );
+    drag_frames(&mut h, 1);
+    f.sketches.hold();
+    sketch_events(&f, &mut h, &[pointer(Release, 52.0, 32.0)]);
+    assert_eq!(drag_sends(&h, "drag_end"), 1);
+    assert!(f.sketches.wait_held(WAIT));
+    {
+        let sessions = Arc::clone(&f.sessions);
+        let _marked = never_waits::marked();
+        h.state_mut().tabs_mut()[0].finish_sketch(&sessions, false);
+    }
+    for _ in 0..5 {
+        step(&mut h);
+    }
+    assert!(sketch_mode(&h).is_none());
+    assert!(the_drag(&h).is_some_and(|d| d.in_flight()));
+    assert!(
+        !h.state().tabs()[0].sent.contains(&Sent::Rollback),
+        "the close waits for the end"
+    );
+    f.sketches.release();
+    // Polled a frame at a time, as the app polls it, till the frame that takes the end.
+    let sessions = Arc::clone(&f.sessions);
+    let start = Instant::now();
+    while the_drag(&h).is_some_and(|d| d.in_flight()) {
+        assert!(start.elapsed() < WAIT, "the drag's end never answered");
+        std::thread::sleep(Duration::from_millis(1));
+        let _marked = never_waits::marked();
+        h.state_mut().tabs_mut()[0].poll(&sessions);
+    }
+    assert_eq!(h.state().tabs()[0].sent.last(), Some(&Sent::Rollback));
+    settled(&mut h);
+    assert_eq!(h.state().tabs()[0].message, None);
+    assert_eq!(text_of(&f.sessions, &h), text);
+    assert!(!h.state().tabs()[0].transaction);
     assert_eq!(never_waits::waits(), 0);
 }
 

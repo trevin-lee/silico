@@ -8949,7 +8949,7 @@ impl Tab {
             // next, as the palette does.
             (Err(_), Some(model)) if model < self.revision => return Planned::Wait,
             (Err(problems), _) => return gone(&said(problems)),
-            (Ok(drawn), Some(model)) if drawn.sketch == click.sketch => (model, drawn),
+            (Ok(drawn), Some(model)) => (model, drawn),
             _ => return Planned::Wait,
         };
         let relation = match click.applies {
@@ -11555,6 +11555,31 @@ mod tests {
         tab.base_read(8, Kind::Pocket, theirs, Ok(timeline(0, None, joined(true))));
         assert_eq!(tab.dialog, before);
         assert!(tab.edits.queue.is_empty());
+    }
+
+    #[test]
+    fn the_fields_marked_refused_are_those_of_the_open_dialogs_own_feature() {
+        // A Pad's dialog, its feature p0000001: its own extent's last edit refused, and
+        // another feature's sketch: only its extent is marked, never its sketch (refused
+        // only of the other) nor its base. With its dialog's feature not added yet, or no
+        // dialog open, none is.
+        let fid = |text: &str| FeatureId::new(text).unwrap();
+        let pad = fid("p0000001");
+        let mut tab = tab();
+        tab.refused.insert((pad.clone(), "extent".to_owned()));
+        tab.refused.insert((fid("p0000002"), "sketch".to_owned()));
+        assert!(!tab.field_refused("extent"), "no dialog open");
+        let mut dialog = Dialog::new(Kind::Pad, Some(fid("s0000001")), 1);
+        tab.dialog = Some(dialog.clone());
+        assert!(!tab.field_refused("extent"), "its feature not added yet");
+        dialog.feature = Some(pad);
+        tab.dialog = Some(dialog);
+        assert!(tab.field_refused("extent"));
+        assert!(
+            !tab.field_refused("sketch"),
+            "refused only of another feature"
+        );
+        assert!(!tab.field_refused("base"), "its own, not refused");
     }
 
     #[test]
