@@ -265,6 +265,53 @@ fn nearest_distances(
     }
 }
 
+/// How a line OCCT would turn into a cylinder lies against the axis it turns about
+/// ([`slender_line`]): its length, its length along the axis, and how far apart its ends
+/// lie across it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slender {
+    pub length: f64,
+    pub along: f64,
+    pub across: f64,
+}
+
+/// The line from `start` to `end`, if OCCT would build its turn about an axis along the
+/// unit `direction` as a cylinder that misses it: its length within OCCT's 1e-7 mm of its
+/// length along the axis, and its ends more than that apart across it.
+///
+/// OCCT's `GeomAdaptor_SurfaceOfRevolution::GetType` (7.9.3, lines 358–394), which a
+/// revolution's face takes its surface from (`BRepSweep_Rotation`), calls a turned line a
+/// cylinder when it's parallel to the axis within 1e-12 rad, or its length is within
+/// `Precision::Confusion()` (1e-7) of its length along the axis, as long as its first
+/// point is more than 1e-7 off the axis; the cylinder's radius is that point's. A line
+/// parallel within 1e-12 rad is within 1e-7 of its length along the axis too, at any
+/// length up to a kilometre, so the second rule holds both. A cylinder through one end
+/// misses the other by how far apart they lie across the axis: within 1e-7, the cylinder is
+/// the line's surface to the tolerance, and is built; past it, the solid is valid and its
+/// volume wrong (a frustum 5 to 5.0009 mm about the axis and 5 tall, 392.769772 mm³ by
+/// hand, built as 392.72265, as FreeCAD 1.1.3 builds it: docs/ports/sketch-features.md,
+/// *A line nearly along the axis*). Which end is first is the edge's, not the sketch's, so
+/// the rule holds whichever it is: a line from the axis is refused as one toward it is.
+/// The rule exactly, on the line's own coordinates, `along` as OCCT measures it, the
+/// projection of the line on the axis.
+pub fn slender_line(start: [f64; 2], end: [f64; 2], direction: [f64; 2]) -> Option<Slender> {
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    let length = (dx * dx + dy * dy).sqrt();
+    let along = (dx * direction[0] + dy * direction[1]).abs();
+    let across = (direction[0] * dy - direction[1] * dx).abs();
+    let tolerance = silico_protocol::LENGTH_TOLERANCE;
+    (length - along <= tolerance && across > tolerance).then_some(Slender {
+        length,
+        along,
+        across,
+    })
+}
+
+/// A short length for a message, to three figures: what a slender line's measures say.
+fn figures(value: f64) -> String {
+    format!("{value:.2e}")
+}
+
 /// Whether revolve or groove `feature` can turn its sketch's `profile` (solved as
 /// `solution`) about its axis (design S6): every check of the axis, its length first
 /// ([`check_axis_length`]), the axis found once; its line, if it passes, for the step.
@@ -276,6 +323,11 @@ fn nearest_distances(
 ///   crossing is refused as `invalid_input`, naming the feature and its `axis`, the
 ///   elements the sketch's, where it's fixed: the crossing region's curves reaching off
 ///   the axis, by ID, and the axis, if it's a line;
+/// - **no line of the profile may run so nearly along the axis that OCCT would build its
+///   surface as a cylinder** ([`slender_line`]): its length within 1e-7 mm of its length
+///   along the axis, its ends more than that apart across it, which OCCT builds as a
+///   valid solid of the wrong volume. Refused as `invalid_input`, naming the feature and
+///   its `axis`, the elements every such line of the profile, by ID;
 /// - **the turn's end mustn't be where it started** ([`silico_protocol::end_at_start`], M1's
 ///   revolve's rule): the profile's farthest point from the axis, over every region, must
 ///   move more than the tolerance, and, short of a whole turn, its slit must be wider than
@@ -352,6 +404,52 @@ pub fn check_axis(
                 "move the profile to one side of the axis, or turn it about another line; a profile may touch its axis",
             ));
         }
+    }
+    // Every line of the profile OCCT would build as a cylinder, by ID, each once (a line
+    // between two regions is in both).
+    let mut slender: std::collections::BTreeMap<String, Slender> =
+        std::collections::BTreeMap::new();
+    for edge in profile
+        .regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.outer).chain(&region.holes))
+        .flat_map(|l| &l.curves)
+    {
+        if let silico_protocol::Curve::Line { start, end } = edge.sent
+            && let Some(found) = slender_line(start, end, direction)
+        {
+            slender.entry(edge.curve.to_string()).or_insert(found);
+        }
+    }
+    if let Some((line, measures)) = slender.iter().next() {
+        let said = match axis.line {
+            Some(axis_line) => format!("line {axis_line}"),
+            None => format!("the sketch's {}", axis.axis),
+        };
+        let more = match slender.len() - 1 {
+            0 => String::new(),
+            1 => ", as is 1 more line of it".to_owned(),
+            n => format!(", as are {n} more lines of it"),
+        };
+        return Err(Error::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{word} {feature} turns line {line} of sketch {} about its axis, {said}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {} mm apart across the axis, but its length is only {} mm more than its length along it, within 1e-7 mm{more}",
+                axis.sketch,
+                figures(measures.across),
+                figures(measures.length - measures.along)
+            ),
+        )
+        .with_feature(feature.as_str())
+        .with_parameter("axis")
+        .with_elements(slender.keys().take(PROBLEMS_LISTED).cloned())
+        .with_elements_total(slender.len() as u64)
+        .with_cause(
+            "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other",
+        )
+        .with_suggestion(format!(
+            "make line {line} parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+        )));
     }
     let found = document.feature(feature).ok();
     let degrees = match found.and_then(|f| f.operation.extent()) {
@@ -1629,5 +1727,75 @@ mod tests {
             &base,
             &measured(1000.0, 1)
         ));
+    }
+
+    #[test]
+    fn a_line_is_slender_where_occt_takes_it_for_a_cylinder_that_misses_it() {
+        // About the y axis, a line from (5, 0) to (5 + d, 5): its length √(25 + d²), its
+        // length along the axis 5, apart by d²/10 to first order, and its ends d apart
+        // across it. By hand: d = 0.0009, 8.1e-8 apart; d = 0.001, 9.99999994e-8 (within
+        // 1e-7 by 6e-16); d = 0.0011, 1.21e-7 (past it).
+        let y = [0.0, 1.0];
+        let frustum = |d: f64| slender_line([5.0, 0.0], [5.0 + d, 5.0], y);
+        let found = frustum(0.0009).unwrap();
+        assert!(
+            (found.length - found.along - 8.1e-8).abs() < 1e-14,
+            "{found:?}"
+        );
+        assert!((found.across - 0.0009).abs() < 1e-15, "{found:?}");
+        assert_eq!(found.along, 5.0);
+        assert!(frustum(0.001).is_some());
+        assert_eq!(frustum(0.0011), None);
+        // Either way along the line, and either end on the axis: a needle 0.001 across and
+        // 10 long, √(100 + 1e-6) − 10 = 5e-8, is slender from its foot or from its point;
+        // 0.0015 across, 1.125e-7, isn't.
+        assert!(slender_line([0.001, 0.0], [0.0, 10.0], y).is_some());
+        assert!(slender_line([0.0, 10.0], [0.001, 0.0], y).is_some());
+        assert!(slender_line([0.0, 0.0], [0.001, 10.0], y).is_some());
+        assert_eq!(slender_line([0.0015, 0.0], [0.0, 10.0], y), None);
+        assert_eq!(slender_line([0.0, 0.0], [0.0015, 10.0], y), None);
+        // Against the axis's direction too: along is the projection's size.
+        assert!(slender_line([5.0, 5.0], [5.0009, 0.0], y).is_some());
+        assert!(slender_line([5.0, 0.0], [5.0009, 5.0], [0.0, -1.0]).is_some());
+    }
+
+    #[test]
+    fn a_line_whose_ends_are_within_the_tolerance_across_the_axis_is_its_cylinder() {
+        // A cylinder through one end misses the other by how far apart they are across the
+        // axis: within 1e-7, the line's surface to the tolerance, so it's built. A side 5 from
+        // the axis tapering by 0.99e-7 over 5, or 1.01e-7 (its length within 1e-15 of its
+        // length along: refused); exactly parallel; along the axis itself; and a hair off it
+        // by a solve's 3e-11 over 10 (3e-12 rad, past OCCT's 1e-12 parallel).
+        let y = [0.0, 1.0];
+        assert_eq!(slender_line([5.0, 0.0], [5.0 + 0.99e-7, 5.0], y), None);
+        assert!(slender_line([5.0, 0.0], [5.0 + 1.01e-7, 5.0], y).is_some());
+        assert_eq!(slender_line([5.0, 0.0], [5.0, 5.0], y), None);
+        assert_eq!(slender_line([0.0, 0.0], [0.0, 10.0], y), None);
+        assert_eq!(slender_line([5.0, 0.0], [5.0 + 3e-11, 10.0], y), None);
+        // Ends 1.01e-7 across but 1 apart along an axis normal to it: no cylinder.
+        assert_eq!(slender_line([0.0, 0.0], [1.0, 1.01e-7], y), None);
+    }
+
+    #[test]
+    fn a_slender_line_about_a_slanted_axis_is_measured_along_that_axis() {
+        // The axis along (3, 4)/5. A line from (0, 0) to 5 along it, (3, 4), and then off it
+        // by e along its normal (−4, 3)/5: length √(25 + e²), along 5, across e. e = 0.0009
+        // (8.1e-8 apart): slender; e = 0.0011 (1.21e-7): not. The same line about the y axis
+        // is about 3 across and 1 shorter along it: not slender.
+        let axis = [0.6, 0.8];
+        let off = |e: f64| [3.0 - 0.8 * e, 4.0 + 0.6 * e];
+        let found = slender_line([0.0, 0.0], off(0.0009), axis).unwrap();
+        assert!((found.across - 0.0009).abs() < 1e-12, "{found:?}");
+        assert!((found.along - 5.0).abs() < 1e-12, "{found:?}");
+        assert_eq!(slender_line([0.0, 0.0], off(0.0011), axis), None);
+        assert_eq!(slender_line([0.0, 0.0], off(0.0009), [0.0, 1.0]), None);
+    }
+
+    #[test]
+    fn a_line_with_a_coordinate_that_isnt_a_number_is_never_slender() {
+        // NaN fails every comparison: no slender line, never a panic.
+        let y = [0.0, 1.0];
+        assert_eq!(slender_line([f64::NAN, 0.0], [5.0, 5.0], y), None);
+        assert_eq!(slender_line([5.0, 0.0], [5.0, f64::NAN], y), None);
     }
 }

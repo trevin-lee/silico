@@ -793,6 +793,173 @@ fn a_revolves_axis_line_whose_ends_solve_to_one_point_is_refused_with_no_kernel_
     assert_eq!(names(&engine), Vec::<&str>::new());
 }
 
+/// The refusal of a profile line OCCT would build as a cylinder, as recompute gives it, by
+/// hand: the feature's type word, its sketch's line, the axis as the message says it, and how
+/// far apart its ends lie across the axis and by how little its length passes its length
+/// along it, to three figures.
+fn slender_message(word: &str, line: &str, axis: &str, across: &str, gap: &str) -> String {
+    format!(
+        "{word} rrrrrrrr turns line {line} of sketch ssssssss about its axis, {axis}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {across} mm apart across the axis, but its length is only {gap} mm more than its length along it, within 1e-7 mm"
+    )
+}
+
+#[test]
+fn a_profile_line_occt_would_turn_into_a_cylinder_is_refused_before_any_kernel_step() {
+    // docs/ports/sketch-features.md, *A line nearly along the axis*: OCCT builds a turned line
+    // whose length is within 1e-7 of its length along the axis as a cylinder through one
+    // end, a valid solid of the wrong volume. The frustum (0, 0), (5, 0), (5 + d, 5), (0, 5)
+    // about the y axis: its side na000002 is √(25 + d²) long and 5 along, by hand 8.1e-8
+    // apart at d = 0.0009, 9.99999994e-8 at 0.001 (refused), and 1.21e-7 at 0.0011
+    // (built). Its side along the axis, na000004, is no cone, and never named.
+    let frustum = |d: f64| {
+        polygon(
+            "ssssssss",
+            "xy",
+            &[[0.0, 0.0], [5.0, 0.0], [5.0 + d, 5.0], [0.0, 5.0]],
+        )
+    };
+    for (word, base) in [("revolve", None), ("groove", Some("k7f2qx3m"))] {
+        for (d, across, gap) in [
+            (0.0009, "9.00e-4", "8.10e-8"),
+            (0.001, "1.00e-3", "1.00e-7"),
+        ] {
+            let engine = engine();
+            let model = published(
+                &engine,
+                &[
+                    &block("k7f2qx3m"),
+                    &frustum(d),
+                    &turned("rrrrrrrr", word, base, "ssssssss", "y_axis", TURN),
+                ],
+            );
+            let error = failed(&model, "rrrrrrrr");
+            assert_eq!(error.code(), ErrorCode::InvalidInput, "{word} {d}");
+            assert_eq!(error.feature(), Some("rrrrrrrr"));
+            assert_eq!(error.parameter(), Some("axis"));
+            assert_eq!(
+                error.message(),
+                slender_message(word, "na000002", "the sketch's y_axis", across, gap)
+            );
+            assert_eq!(error.elements(), ["na000002"]);
+            assert_eq!(error.elements_total(), 1);
+            assert_eq!(
+                error.cause(),
+                Some(
+                    "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other"
+                )
+            );
+            assert_eq!(
+                error.suggestion(),
+                Some(
+                    "make line na000002 parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+                )
+            );
+            assert!(!names(&engine).contains(&"MakeFaces"), "{word} {d}");
+        }
+    }
+    let model = published(
+        &engine(),
+        &[
+            &frustum(0.0011),
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+    // A needle 0.001 across and 10 along the axis, √(100 + 1e-6) − 10 = 5e-8: refused from
+    // its foot, (0.001, 0) to (0, 10), and drawn the other way, from (0.001, 10) back to the
+    // axis at the origin, which OCCT would build right (its first point on the axis) but the
+    // rule refuses alike, so nothing hangs on the profile's walk. 0.0015 across, 1.125e-7
+    // apart, is built.
+    let foot = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.001, 0.0], [0.0, 10.0]]);
+    let head = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.0, 10.0], [0.001, 10.0]]);
+    for (sketch, line) in [(foot, "na000002"), (head, "na000003")] {
+        let model = published(
+            &engine(),
+            &[
+                &sketch,
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        let error = failed(&model, "rrrrrrrr");
+        assert_eq!(
+            error.message(),
+            slender_message("revolve", line, "the sketch's y_axis", "1.00e-3", "5.00e-8")
+        );
+        assert_eq!(error.elements(), [line]);
+    }
+    let wider = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.0015, 0.0], [0.0, 10.0]]);
+    let model = published(
+        &engine(),
+        &[
+            &wider,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+}
+
+#[test]
+fn every_slender_line_is_named_and_an_axis_line_is_said_by_its_id() {
+    // A ring section 5 to 6 from the axis, both sides tapering by 0.0009 over 5 (each 8.1e-8
+    // apart, by hand): both named, in ID order, the message the first's, and how many more.
+    // Turned about the profile's own side na000004 of the frustum, (0, 5) to (0, 0): the
+    // axis is said by its line, and the side along it is no cone.
+    let ring = polygon(
+        "ssssssss",
+        "xy",
+        &[[5.0, 0.0], [6.0, 0.0], [6.0009, 5.0], [5.0009, 5.0]],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &ring,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.message(),
+        format!(
+            "{}, as is 1 more line of it",
+            slender_message(
+                "revolve",
+                "na000002",
+                "the sketch's y_axis",
+                "9.00e-4",
+                "8.10e-8"
+            )
+        )
+    );
+    assert_eq!(error.elements(), ["na000002", "na000004"]);
+    assert_eq!(error.elements_total(), 2);
+    let frustum = polygon(
+        "ssssssss",
+        "xy",
+        &[[0.0, 0.0], [5.0, 0.0], [5.0009, 5.0], [0.0, 5.0]],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &frustum,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "na000004", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.message(),
+        slender_message("revolve", "na000002", "line na000004", "9.00e-4", "8.10e-8")
+    );
+    assert_eq!(error.elements(), ["na000002"]);
+}
+
 #[test]
 fn a_sweep_feature_that_changes_nothing_is_refused_and_blocks_what_uses_it() {
     // Design S7 through recompute: a pocket that misses its base (the sketch on XY, the
