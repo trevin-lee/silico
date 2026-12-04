@@ -846,8 +846,9 @@ pub(crate) fn point(position: &Position) -> Out<'static> {
 
 /// The lists a person adds to and removes from one item at a time, which the canonical form
 /// writes an item to a line, so an edit to one is a line of the diff ([`field_list`]): a
-/// fillet's and a chamfer's `edges`, and a pattern's `skip` (Fable, 2026-11-10).
-pub(crate) const ITEM_LISTS: &[&str] = &["edges", "skip"];
+/// fillet's and a chamfer's `edges`, a pattern's `skip` (Fable, 2026-11-10), and a shell's
+/// `faces`, as a fillet's edges (M6.10's format review).
+pub(crate) const ITEM_LISTS: &[&str] = &["edges", "skip", "faces"];
 
 /// The list `items`, the value of a feature's field `field`, laid out as the canonical form
 /// lays that field out: an item to a line for one of [`ITEM_LISTS`], otherwise on one line

@@ -30,8 +30,9 @@ use crate::{Error, ErrorCode};
 /// How many of a document's problems [`Invalid`] lists; it counts the rest.
 pub const PROBLEMS_LISTED: usize = 100;
 
-/// The farthest a pad or pocket may go, in nanometres: [`MAX_LENGTH`], a kilometre, each
-/// length and a two-sided prism's whole length alike.
+/// The farthest a pad or pocket may go, and the thickest a shell's wall may be, in
+/// nanometres: [`MAX_LENGTH`], a kilometre, each length and a two-sided prism's whole length
+/// alike.
 const MAX_SWEEP_NM: i64 = (MAX_LENGTH * 1e6) as i64;
 
 /// Why a document isn't valid: its problems, in timeline order, as `invalid_input` errors

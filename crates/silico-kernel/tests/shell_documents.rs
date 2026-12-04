@@ -9,7 +9,7 @@
 //! area is worked by hand. Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
-use super::pattern_docs::{self, down, failure, map, names, summary, up, with};
+use super::pattern_docs::{self, SOLID, down, failure, map, names, polar, summary, up, with};
 use super::shells::{TOP, block, shell, side};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
@@ -268,7 +268,7 @@ fn a_cylinder_shelled_past_its_curvature_is_refused_naming_its_side() {
     assert_eq!(
         error.message(),
         format!(
-            "shell h0000001 can't make a wall 6 mm thick inside {wall} (its offset lies 4 mm from it): the thickness passes the face's curvature"
+            "the shell can't make a wall 6 mm thick inside {wall} (its offset lies 4 mm from it): the thickness passes the face's curvature"
         )
     );
     assert_eq!(error.parameter(), Some("thickness"));
@@ -292,7 +292,7 @@ fn the_rebuilds_refusals_say_their_codes_and_none_names_a_face_occt_doesnt() {
     assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
     assert_eq!(
         error.message(),
-        "shell h0000001 offsets no face of p0000001's solid: OCCT gave it back unchanged"
+        "the shell offsets no face of p0000001's solid: OCCT gave it back unchanged"
     );
     assert_eq!(error.parameter(), None);
     assert!(error.elements().is_empty());
@@ -532,4 +532,61 @@ fn the_intersection_join_beside_a_fillet_tangent_to_its_faces_stops_in_occt_as_i
         1557.1030801184,
         1e-5,
     );
+}
+
+#[test]
+fn a_solid_a_polar_pattern_turned_is_shelled_as_the_same_solid_placed_where_it_lies() {
+    // FreeCAD's issue 5829 (the review's port finding, confirmed): a 20 mm cube centred on
+    // z, its bottom and side edges rounded r 3 (corners where three fillets meet), and a
+    // copy of it a polar pattern turns 90° about y, fused: the copy's faces keep the turn as
+    // their location, and OCCT's offset refused the shell of its top (BadNormalsOnGeometry),
+    // as FreeCAD 1.1.3's makeThickness of the rotated copy fused does ("command not done").
+    // Silico gives OCCT the shape with its turning locations taken into its geometry, so it
+    // shells it as FreeCAD shells the same copy baked (transformShape(m, True), fused,
+    // makeThickness of the top, arc join, 1e-7, the CI VM 2026-12-03): 1 inward 2,940.908460
+    // and 2 inward 5,506.695948, both valid; the pattern's solid FreeCAD's 13,621.442360.
+    let mut edges = Vec::new();
+    for k in 1..=4 {
+        edges.push(format!(
+            "\"p0000001.pad.Edge(M s0000001.sketch.Edge.na00000{k})\""
+        ));
+        edges.push(format!(
+            "\"p0000001.pad.Edge(G s0000001.sketch.Vertex.pa00000{k})\""
+        ));
+    }
+    let turned = vec![
+        rectangle("s0000001", "xy", [-10.0, -10.0], 20.0, 20.0),
+        pad("p0000001", None, "s0000001", &up("20")),
+        format!(
+            r#"{{"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "p0000001", "edges": [{}], "radius": 3}}"#,
+            edges.join(", ")
+        ),
+        polar("t0000001", "f0000001", SOLID, "y", "90", 2),
+    ];
+    let model = built(&turned);
+    assert_close(
+        "the pattern's solid",
+        summary(&model, "t0000001").volume,
+        13621.442360,
+        1e-9,
+    );
+    for (thickness, freecad) in [("1", 2940.908460), ("2", 5506.695948)] {
+        let model = built(&with(
+            turned.clone(),
+            &[shell(
+                "h0000001",
+                "t0000001",
+                &[TOP],
+                thickness,
+                "inside",
+                "arc",
+            )],
+        ));
+        assert_close(
+            &format!("{thickness} inward"),
+            summary(&model, "h0000001").volume,
+            freecad,
+            1e-9,
+        );
+    }
 }

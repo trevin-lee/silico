@@ -3,13 +3,17 @@
 //! faces named as the document names them.
 //!
 //! The kernel's thick solid (M6.9) refuses as data, naming its faces by number; the shell's
-//! step words each refusal for the feature that asked, naming the faces by their names in the
-//! base feature's solid, whose element map the step found its removed faces in.
+//! step words each refusal, naming the faces by their names in the base feature's solid,
+//! whose element map the step found its removed faces in. The words are kept with the step's
+//! result, by its key, which holds the base's naming key but not the shell's own ID, so they
+//! say "the shell", never its ID: the error's `feature` names it when it's reported (a shell
+//! removed and added again under another ID takes the kept words, which must still be true).
 
 use silico_protocol::{ElementRef, Failure, OffsetStatus, Refusal, format_number};
 
 use crate::document::{FeatureId, ShellDirection};
 use crate::naming::ElementMap;
+use crate::references::cut_short;
 use crate::{Error, ErrorCode};
 
 /// What a shell's OCCT offset that stopped, or threw, suggests: OCCT names no face, and it
@@ -24,28 +28,32 @@ pub(crate) const STOPPED: &str = "try another thickness, or remove fewer faces: 
 /// (docs/ports/shell.md, §2).
 pub(crate) const HUNG: &str = "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius";
 
-/// The shell being worded for: its feature, its base feature (whose solid it hollows), its
-/// thickness as the file writes it, its side, and its base's element map, which names the
-/// faces the kernel numbers.
+/// The shell being worded for: its base feature (whose solid it hollows), its thickness as
+/// the kernel takes it (negative into the solid: its side is its sign), and its base's element
+/// map, which names the faces the kernel numbers.
 pub(crate) struct Shell<'a> {
-    pub(crate) feature: &'a FeatureId,
     pub(crate) base: &'a FeatureId,
     pub(crate) thickness: f64,
-    pub(crate) direction: ShellDirection,
     pub(crate) map: &'a ElementMap,
 }
 
 impl Shell<'_> {
-    /// Face `n` of the base's solid by its name, or by its number where the map has none.
+    /// Its side: inside the solid where the kernel's thickness is negative.
+    fn direction(&self) -> ShellDirection {
+        if self.thickness < 0.0 {
+            ShellDirection::Inside
+        } else {
+            ShellDirection::Outside
+        }
+    }
+
+    /// Face `n` of the base's solid by its name, or by its number where the map has none,
+    /// cut short as an error shows a name (`references::cut_short`).
     fn face(&self, n: u32) -> String {
         let element = ElementRef::face(n);
         self.map.name(element).map_or_else(
             || element.to_string(),
-            |name| {
-                crate::document::ElementName::from(&*name)
-                    .as_str()
-                    .to_owned()
-            },
+            |name| cut_short(crate::document::ElementName::from(&*name).as_str()),
         )
     }
 
@@ -58,12 +66,12 @@ impl Shell<'_> {
             return error;
         };
         let failure: Failure = failure.clone();
-        let (feature, base) = (self.feature, self.base);
-        let worded = match &failure.refusal {
+        let base = self.base;
+        match &failure.refusal {
             Refusal::EveryFaceRemoved { faces } => Error::new(
                 ErrorCode::InvalidInput,
                 format!(
-                    "shell {feature} removes every face of {base}'s solid ({faces}), leaving none to make a wall of"
+                    "the shell removes every face of {base}'s solid ({faces}), leaving none to make a wall of"
                 ),
             )
             .with_parameter("faces")
@@ -77,7 +85,7 @@ impl Shell<'_> {
                 Error::new(
                     ErrorCode::InvalidInput,
                     format!(
-                        "shell {feature} hollows one solid, and {base}'s result is {what}"
+                        "the shell hollows one solid, and {base}'s result is {what}"
                     ),
                 )
                 .with_parameter("base")
@@ -117,17 +125,14 @@ impl Shell<'_> {
             Refusal::NothingOffset => Error::new(
                 ErrorCode::KernelFailed,
                 format!(
-                    "shell {feature} offsets no face of {base}'s solid: OCCT gave it back unchanged"
+                    "the shell offsets no face of {base}'s solid: OCCT gave it back unchanged"
                 ),
             )
             .with_suggestion(
                 "make the wall thinner than half the solid's least width; if a removed face is a blind hole's floor, try the arc join",
             ),
             Refusal::OffsetsOff { offsets, .. } => {
-                let side = match self.direction {
-                    ShellDirection::Inside => "inside",
-                    ShellDirection::Outside => "outside",
-                };
+                let side = self.direction();
                 let lies: Vec<String> = offsets
                     .iter()
                     .map(|off| {
@@ -142,23 +147,24 @@ impl Shell<'_> {
                         }
                     })
                     .collect();
-                let other = match self.direction {
-                    ShellDirection::Inside => "outside",
-                    ShellDirection::Outside => "inside",
+                let other = match side {
+                    ShellDirection::Inside => ShellDirection::Outside,
+                    ShellDirection::Outside => ShellDirection::Inside,
                 };
                 Error::new(
                     ErrorCode::KernelFailed,
                     format!(
-                        "shell {feature} can't make a wall {} mm thick {side} {}: the thickness passes the face's curvature",
-                        format_number(self.thickness),
+                        "the shell can't make a wall {} mm thick {} {}: the thickness passes the face's curvature",
+                        format_number(self.thickness.abs()),
+                        side.as_str(),
                         crate::error::listed(&lies)
                     ),
                 )
                 .with_parameter("thickness")
                 .with_elements(offsets.iter().map(|off| self.face(off.face)))
-                .with_elements_total(offsets.len() as u64)
                 .with_suggestion(format!(
-                    "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to {other}"
+                    "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to {}",
+                    other.as_str()
                 ))
             }
             Refusal::ResultInvalid { .. } => Error::new(
@@ -177,9 +183,8 @@ impl Shell<'_> {
             // A face missing, or a value the gate takes but the kernel doesn't: the step
             // found the faces in the base's map, and the gate held the values to the
             // kernel's rules, so the kernel's words stand.
-            _ => return error,
-        };
-        worded.with_feature(feature.as_str())
+            _ => error,
+        }
     }
 }
 
@@ -205,15 +210,16 @@ mod tests {
     }
 
     /// `refusal`, said by the kernel for its thick solid (with OCCT's `cause`, if any),
-    /// worded for shell `hhhhhhhh` of `bbbbbbbb`, 6 mm `direction`.
+    /// worded for a shell of `bbbbbbbb`, 6 mm `direction`.
     fn worded(refusal: Refusal, cause: Option<&str>, direction: ShellDirection) -> Error {
         let map = map();
-        let (feature, base) = (id("hhhhhhhh"), id("bbbbbbbb"));
+        let base = id("bbbbbbbb");
         let shell = Shell {
-            feature: &feature,
             base: &base,
-            thickness: 6.0,
-            direction,
+            thickness: match direction {
+                ShellDirection::Inside => -6.0,
+                ShellDirection::Outside => 6.0,
+            },
             map: &map,
         };
         let failure = Failure {
@@ -233,7 +239,8 @@ mod tests {
         suggestion: &str,
     ) {
         assert_eq!(error.code(), code, "{error:?}");
-        assert_eq!(error.feature(), Some("hhhhhhhh"), "{error:?}");
+        // Its feature is said where it's reported, not in the words kept by the step's key.
+        assert_eq!(error.feature(), None, "{error:?}");
         assert_eq!(error.message(), message);
         assert_eq!(error.parameter(), parameter, "{error:?}");
         assert_eq!(error.elements(), elements, "{error:?}");
@@ -254,7 +261,7 @@ mod tests {
         said(
             &worded(off.clone(), None, ShellDirection::Inside),
             ErrorCode::KernelFailed,
-            "shell hhhhhhhh can't make a wall 6 mm thick inside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
+            "the shell can't make a wall 6 mm thick inside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
             Some("thickness"),
             &["bbbbbbbb.box.Face3"],
             "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside",
@@ -262,7 +269,7 @@ mod tests {
         said(
             &worded(off, None, ShellDirection::Outside),
             ErrorCode::KernelFailed,
-            "shell hhhhhhhh can't make a wall 6 mm thick outside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
+            "the shell can't make a wall 6 mm thick outside bbbbbbbb.box.Face3 (its offset lies 4 mm from it): the thickness passes the face's curvature",
             Some("thickness"),
             &["bbbbbbbb.box.Face3"],
             "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to inside",
@@ -285,7 +292,7 @@ mod tests {
         said(
             &worded(two, None, ShellDirection::Inside),
             ErrorCode::KernelFailed,
-            "shell hhhhhhhh can't make a wall 6 mm thick inside bbbbbbbb.box.Face1 (its offset lies 1.5 mm from it) and Face9 (its offset couldn't be measured against it): the thickness passes the face's curvature",
+            "the shell can't make a wall 6 mm thick inside bbbbbbbb.box.Face1 (its offset lies 1.5 mm from it) and Face9 (its offset couldn't be measured against it): the thickness passes the face's curvature",
             Some("thickness"),
             &["bbbbbbbb.box.Face1", "Face9"],
             "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to outside",
@@ -298,7 +305,7 @@ mod tests {
         said(
             &worded(Refusal::NothingOffset, None, inside),
             ErrorCode::KernelFailed,
-            "shell hhhhhhhh offsets no face of bbbbbbbb's solid: OCCT gave it back unchanged",
+            "the shell offsets no face of bbbbbbbb's solid: OCCT gave it back unchanged",
             None,
             &[],
             "make the wall thinner than half the solid's least width; if a removed face is a blind hole's floor, try the arc join",
@@ -306,7 +313,7 @@ mod tests {
         said(
             &worded(Refusal::EveryFaceRemoved { faces: 6 }, None, inside),
             ErrorCode::InvalidInput,
-            "shell hhhhhhhh removes every face of bbbbbbbb's solid (6), leaving none to make a wall of",
+            "the shell removes every face of bbbbbbbb's solid (6), leaving none to make a wall of",
             Some("faces"),
             &[],
             "keep at least one face of the solid",
@@ -325,7 +332,7 @@ mod tests {
             said(
                 &worded(Refusal::NotOneSolid { solids: 2, loose }, None, inside),
                 ErrorCode::InvalidInput,
-                &format!("shell hhhhhhhh hollows one solid, and bbbbbbbb's result is {what}"),
+                &format!("the shell hollows one solid, and bbbbbbbb's result is {what}"),
                 Some("base"),
                 &[],
                 "shell a feature whose result is one solid: join the solids first, or shell each before they meet",
@@ -407,12 +414,10 @@ mod tests {
     #[test]
     fn an_error_that_isnt_the_kernels_thick_solid_refusal_is_as_it_came() {
         let map = map();
-        let (feature, base) = (id("hhhhhhhh"), id("bbbbbbbb"));
+        let base = id("bbbbbbbb");
         let shell = Shell {
-            feature: &feature,
             base: &base,
-            thickness: 2.0,
-            direction: ShellDirection::Inside,
+            thickness: -2.0,
             map: &map,
         };
         let timeout = Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out");

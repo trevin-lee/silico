@@ -258,7 +258,7 @@ fn every_face_removed_is_the_shells_refusal_with_its_words() {
     assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
     assert_eq!(
         error.message(),
-        "shell h0000001 removes every face of p0000001's solid (6), leaving none to make a wall of"
+        "the shell removes every face of p0000001's solid (6), leaving none to make a wall of"
     );
     assert_eq!(error.parameter(), Some("faces"));
     assert_eq!(
@@ -286,7 +286,7 @@ fn the_kernels_refusals_are_worded_as_the_shells_its_faces_named_by_the_bases_ma
             },
             ErrorCode::KernelFailed,
             format!(
-                "shell h0000001 can't make a wall 3 mm thick inside {left} (its offset lies 1.25 mm from it): the thickness passes the face's curvature"
+                "the shell can't make a wall 3 mm thick inside {left} (its offset lies 1.25 mm from it): the thickness passes the face's curvature"
             ),
             Some("thickness"),
             vec![left.clone()],
@@ -304,8 +304,7 @@ fn the_kernels_refusals_are_worded_as_the_shells_its_faces_named_by_the_bases_ma
         (
             Refusal::NothingOffset,
             ErrorCode::KernelFailed,
-            "shell h0000001 offsets no face of p0000001's solid: OCCT gave it back unchanged"
-                .to_owned(),
+            "the shell offsets no face of p0000001's solid: OCCT gave it back unchanged".to_owned(),
             None,
             Vec::new(),
         ),
@@ -413,4 +412,273 @@ fn a_shell_is_a_child_of_its_base_in_suppression_and_removal() {
         .unwrap();
     assert_eq!(pocket.operation.base(), Some(&id("p0000001")));
     assert_eq!(removed.rewired.len(), 1, "{:?}", removed.rewired);
+}
+
+#[test]
+fn a_kept_refusal_is_worded_true_for_the_shell_asking_now() {
+    // The review's robustness finding (proved failing at 36fdd2ee): a shell's refusal is kept
+    // with its step's result, by its key, which holds the base's naming key and not the
+    // shell's own ID; a shell removed and added again under another ID takes the kept
+    // refusal, so its words mustn't name the first one. They say "the shell", and the
+    // error's feature names the one asking now.
+    let faces = [
+        TOP.to_owned(),
+        "p0000001.pad.Face(M s0000001.sketch.Face1)".to_owned(),
+        side("na000001"),
+        side("na000002"),
+        side("na000003"),
+        side("na000004"),
+    ];
+    let faces: Vec<&str> = faces.iter().map(String::as_str).collect();
+    let engine = engine();
+    let first = published(&engine, &cube_shell(&faces, "2", "inside", "arc"));
+    assert_eq!(failed(&first, "h0000001").feature(), Some("h0000001"));
+    let again = with(
+        block(20.0, "20"),
+        &[shell("h0000002", "p0000001", &faces, "2", "inside", "arc")],
+    );
+    let error = failed(&published(&engine, &again), "h0000002");
+    assert_eq!(error.feature(), Some("h0000002"));
+    assert_eq!(
+        error.message(),
+        "the shell removes every face of p0000001's solid (6), leaving none to make a wall of"
+    );
+    // The kept refusal, not asked again: the kernel saw one thick solid.
+    assert_eq!(thick_solids(engine.kernel()).len(), 1);
+}
+
+#[test]
+fn an_outward_shells_offset_off_its_face_says_outside_and_suggests_inside() {
+    // The side is the thickness's sign, read at the rebuild (the review's tests finding):
+    // outward, the words say outside and suggest inside, the thickness unsigned.
+    let left = side("na000004");
+    let number = face_number(
+        &published(&engine(), &cube_shell(&[TOP], "2", "inside", "arc")),
+        "p0000001",
+        &left,
+    );
+    let engine = engine();
+    engine.kernel().refuse_as_worker(move |op| {
+        matches!(op, Op::ThickSolid { .. }).then(|| {
+            Failure::new(Refusal::OffsetsOff {
+                offsets: vec![FaceOffset {
+                    face: number,
+                    distance: 0.5,
+                }],
+                thickness: 3.0,
+            })
+        })
+    });
+    let error = failed(
+        &published(&engine, &cube_shell(&[TOP], "3", "outside", "arc")),
+        "h0000001",
+    );
+    assert_eq!(
+        error.message(),
+        format!(
+            "the shell can't make a wall 3 mm thick outside {left} (its offset lies 0.5 mm from it): the thickness passes the face's curvature"
+        )
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "make the wall thinner than the face's smallest radius of curvature on the side it's thickened to, or set direction to inside"
+        )
+    );
+    assert_eq!(thick_solids(engine.kernel())[0].1, 3.0);
+}
+
+#[test]
+fn two_names_of_one_face_remove_it_once() {
+    // A fuse whose history keeps the tool's Face1 as the base's Face1 (one face, two names,
+    // as `adversarial_selection.rs` forges it): a shell naming both asks the kernel for the
+    // face once, so OCCT isn't refused a face listed twice (the review's tests finding).
+    let kept = |n: u32| silico_protocol::ElementFate {
+        kept: Some(n),
+        ..silico_protocol::ElementFate::default()
+    };
+    let mut tool_faces = vec![silico_protocol::ElementFate::default(); 6];
+    tool_faces[0] = kept(1);
+    let history = silico_protocol::History {
+        inputs: vec![
+            silico_protocol::InputHistory {
+                faces: (1..=6).map(kept).collect(),
+                edges: (1..=12).map(kept).collect(),
+                vertices: (1..=8).map(kept).collect(),
+            },
+            silico_protocol::InputHistory {
+                faces: tool_faces,
+                edges: vec![silico_protocol::ElementFate::default(); 12],
+                vertices: vec![silico_protocol::ElementFate::default(); 8],
+            },
+        ],
+        result: silico_protocol::ElementCounts {
+            faces: 6,
+            edges: 12,
+            vertices: 8,
+            solids: 1,
+        },
+        ends: Default::default(),
+        topology: silico_protocol::Topology {
+            face_edges: vec![vec![]; 6],
+            outer_edges: vec![vec![]; 6],
+            edge_vertices: vec![vec![]; 12],
+            solid_faces: vec![(1..=6).collect()],
+        },
+    };
+    history.validate(2).unwrap();
+    let engine = engine();
+    engine.kernel().answer_instead(move |op| match op {
+        Op::Boolean {
+            op: silico_protocol::BooleanOp::Fuse,
+            base,
+            ..
+        } => {
+            let shape = FakeKernel::resized(base, 1.0)?;
+            Some(silico_protocol::Reply::Built(silico_protocol::BuiltData {
+                shape,
+                history: history.clone(),
+            }))
+        }
+        _ => None,
+    });
+    let features = vec![
+        super::sweeps::box_at("aaaaaaaa", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        super::sweeps::box_at("bbbbbbbb", [5.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        r#"{"id": "f0000001", "type": "fuse", "v": 1, "name": "Fuse", "base": "aaaaaaaa", "tool": "bbbbbbbb"}"#.to_owned(),
+        shell(
+            "h0000001",
+            "f0000001",
+            &["aaaaaaaa.box.Face1", "bbbbbbbb.box.Face1"],
+            "1",
+            "inside",
+            "arc",
+        ),
+    ];
+    let model = published(&engine, &features);
+    assert!(
+        matches!(
+            model.outcome(&id("h0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("h0000001"))
+    );
+    assert_eq!(
+        thick_solids(engine.kernel()),
+        [(vec![1], -1.0, ThickJoin::Arc)]
+    );
+}
+
+#[test]
+fn a_shells_base_is_rewired_when_a_feature_before_it_comes_or_goes() {
+    // A shell's `base` is its chain's link (the review's tests finding): a fillet between
+    // the pad and the shell removed, the shell takes the pad; a pocket inserted before the
+    // shell, the shell takes the pocket. Each rewiring listed.
+    let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "p0000001", "edges": ["p0000001.pad.Edge(M s0000001.sketch.Edge.na000001)"], "radius": 1}"#;
+    let features = with(
+        block(20.0, "20"),
+        &[
+            fillet.to_owned(),
+            shell("h0000001", "f0000001", &[TOP], "2", "inside", "arc"),
+        ],
+    );
+    let checked = checked(&features);
+    let removed = silico_core::document::chain::remove(&checked, &id("f0000001")).unwrap();
+    let shell_of = |document: &silico_core::document::Document| {
+        document
+            .features
+            .iter()
+            .find(|f| f.id == id("h0000001"))
+            .unwrap()
+            .operation
+            .base()
+            .cloned()
+    };
+    assert_eq!(shell_of(&removed.document), Some(id("p0000001")));
+    assert_eq!(removed.rewired.len(), 1);
+    let rewired = &removed.rewired[0];
+    assert_eq!(
+        (rewired.feature.as_str(), rewired.field),
+        ("h0000001", "base")
+    );
+    assert_eq!(
+        (rewired.from.as_ref(), rewired.to.as_ref()),
+        (Some(&id("f0000001")), Some(&id("p0000001")))
+    );
+    // A pocket inserted before the shell, on the fillet: the shell builds on the pocket.
+    let pocket = silico_core::document::read(
+        super::pattern_docs::document(&[
+            super::sweeps::circles("s0000002", "xy", &[([10.0, 10.0], 2.0)]),
+            super::sweeps::pocket(
+                "q0000001",
+                "f0000001",
+                "s0000002",
+                r#"{"type": "one_side", "length": 1, "reversed": true}"#,
+            ),
+        ])
+        .as_bytes(),
+    )
+    .unwrap()
+    .features;
+    let with_sketch =
+        silico_core::document::chain::insert(&checked, pocket[0].clone(), Some(&id("h0000001")))
+            .unwrap();
+    let inserted = silico_core::document::chain::insert(
+        &silico_core::document::Checked::new(with_sketch.document).unwrap(),
+        pocket[1].clone(),
+        Some(&id("h0000001")),
+    )
+    .unwrap();
+    assert_eq!(shell_of(&inserted.document), Some(id("q0000001")));
+    assert_eq!(inserted.rewired.len(), 1);
+    assert_eq!(inserted.rewired[0].feature, id("h0000001"));
+}
+
+#[test]
+fn removing_a_feature_a_shell_names_suggests_its_faces() {
+    // A shell storing a name of a feature before its base is that feature's child by its
+    // names: removing that feature is refused, and what to do names the shell's `faces`,
+    // not a fillet's `edges` (the review's robustness finding).
+    let features = with(
+        block(20.0, "20"),
+        &[
+            super::sweeps::circles("s0000002", "xy", &[([10.0, 10.0], 2.0)]),
+            super::sweeps::pocket(
+                "q0000001",
+                "p0000001",
+                "s0000002",
+                r#"{"type": "one_side", "length": 1, "reversed": true}"#,
+            ),
+            shell("h0000001", "q0000001", &[TOP], "2", "inside", "arc"),
+        ],
+    );
+    let checked = checked(&features);
+    let refused = silico_core::document::chain::remove(&checked, &id("p0000001")).unwrap_err();
+    assert!(
+        refused.suggestion().is_some_and(|s| s.contains("h0000001")
+            && s.contains("set its faces to names of other features' elements")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn the_outline_writes_a_shells_values_and_a_line_for_each_face() {
+    // `silico show` and `git diff`'s textconv (the review's tests finding): the shell's
+    // values in the file's words, then each face it removes, quoted, in order.
+    let features = cube_shell(&[TOP, &side("na000001")], "2.5", "outside", "intersection");
+    let outline = silico_core::command::outline(checked(&features).document());
+    let lines: Vec<&str> = outline
+        .lines()
+        .skip_while(|line| !line.starts_with("h0000001"))
+        .take(3)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            r#"h0000001 "Shell" shell base p0000001, thickness 2.5, direction outside, join intersection"#,
+            r#"  face "p0000001.pad.Face(G s0000001.sketch.Face1)""#,
+            r#"  face "p0000001.pad.Face(G s0000001.sketch.Edge.na000001)""#,
+        ]
+    );
 }

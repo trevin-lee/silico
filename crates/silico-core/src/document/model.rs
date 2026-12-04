@@ -118,13 +118,8 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, or 7`: the schemes read, as a sentence lists them.
-        let listed = match listed.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, [one])) => format!("{one} or {last}"),
-            Some((last, rest)) => format!("{}, or {last}", rest.join(", ")),
-            None => String::new(),
-        };
+        // `5, 6, or 7`: the schemes read, as a sentence offers them.
+        let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
             listed,
@@ -1111,8 +1106,8 @@ impl Operation {
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, mirror's, or shell's `base`, and a pad's or revolve's
-    /// if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
+    /// chamfer's, pocket's, groove's, pattern's, mirror's, or shell's `base`, and a pad's or
+    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
     /// not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
     /// [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {

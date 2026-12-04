@@ -363,12 +363,7 @@ fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
 /// The schemes this Silico reads, as a message lists them: `5, 6, and 7`.
 fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
-    match words.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, [one])) => format!("{one} and {last}"),
-        Some((last, rest)) => format!("{}, and {last}", rest.join(", ")),
-        None => String::new(),
-    }
+    crate::error::listed(&words)
 }
 
 fn id(node: Node, feature: Option<&str>, parameter: &str) -> Result<FeatureId, Error> {

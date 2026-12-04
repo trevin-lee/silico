@@ -2874,14 +2874,25 @@ enum Step {
         start: f64,
         angle: f64,
     },
-    /// A fillet, chamfer, or shell of `base`'s solid: of the edges or faces its feature
-    /// names, which the plan holds (`Plan::dresses`), found by name in the base feature's
-    /// element map when the step runs. `names` is the digest of what decides which elements
-    /// those are: the base feature's naming key and the names as written.
+    /// A fillet or chamfer of `base`'s solid: of the edges its feature names, which the
+    /// plan holds (`Plan::dresses`), found by name in the base feature's element map when
+    /// the step runs. `names` is the digest of what decides which edges those are: the base
+    /// feature's naming key and the names as written.
     Dress {
         dressing: Dressing,
         base: Key,
         names: [u8; 32],
+    },
+    /// A shell of `base`'s solid (docs/ports/shell.md, §7): the faces its feature removes,
+    /// which the plan holds (`Plan::dresses`), found as a fillet's edges are, every other
+    /// face offset by `thickness`, signed as the kernel takes it (negative into the solid),
+    /// joined as `join` says. `names` is the digest of the base feature's naming key and the
+    /// faces as written.
+    Shell {
+        base: Key,
+        names: [u8; 32],
+        thickness: f64,
+        join: ShellJoin,
     },
     /// A linear pattern's, polar pattern's, or mirror's step (docs/design/m6.0-patterns.md,
     /// section 2.4): `copies` copies of `tool`'s solid fused into `base`'s or cut from it as
@@ -2923,30 +2934,43 @@ struct CopiesJob<'a> {
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
-/// What a shell's step runs with ([`Engine::shelled`]): its plan's entry, its step, its
-/// inputs' results (its base's), and what its base feature's element map is named from.
+/// What a fillet's, chamfer's, or shell's names found ([`Engine::resolve`]): the elements
+/// they name, each once, in the order first named; the names by number, for the kernel's
+/// errors; and the base's map they were found in.
+struct Resolved {
+    elements: Vec<u32>,
+    names: EdgeNames,
+    map: Arc<ElementMap>,
+}
+
+/// What a shell's step runs with ([`Engine::shelled`]): its plan's entry, its signed
+/// thickness and its join (its step's), its inputs' results (its base's), and what its base
+/// feature's element map is named from.
 struct ShellJob<'a> {
     dress: &'a Dress,
-    step: &'a Step,
+    thickness: f64,
+    join: ShellJoin,
     inputs: &'a [Arc<Built>],
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
-/// What a fillet or chamfer does to each edge, or a shell to its solid.
+/// Where a fillet, chamfer, or shell stores each name it stores, by the name's place
+/// (`edges.N`, `faces.N`), and the kind of element each names.
+type Stores = (fn(usize) -> crate::document::NameField, ElementKind);
+
+/// What a fillet, chamfer, or shell feature plans ([`Plan::dress`]): a fillet's or chamfer's
+/// step of the edges it names, or a shell's of the faces it removes.
+#[derive(Debug, Clone, Copy)]
+enum Dressed {
+    Edges(Dressing),
+    Shell { thickness: f64, join: ShellJoin },
+}
+
+/// What a fillet or chamfer does to each edge.
 #[derive(Debug, Clone, Copy)]
 enum Dressing {
-    Fillet {
-        radius: f64,
-    },
-    Chamfer {
-        distance: f64,
-    },
-    /// Every face but those named offset by `thickness`, signed as the kernel takes it
-    /// (negative into the solid), joined as `join` says (docs/ports/shell.md, §7).
-    Shell {
-        thickness: f64,
-        join: ShellJoin,
-    },
+    Fillet { radius: f64 },
+    Chamfer { distance: f64 },
 }
 
 /// A fillet's or chamfer's edges, or a shell's faces removed, as its feature names them,
@@ -2957,6 +2981,10 @@ struct Dress {
     feature: usize,
     /// Its base feature, by index.
     base: usize,
+    /// Where it stores each name (`edges.N`, `faces.N`), by its place, and the kind of
+    /// element each names.
+    field: fn(usize) -> crate::document::NameField,
+    kind: ElementKind,
     /// The names it stores: a fillet's or chamfer's edges, a shell's faces.
     names: Vec<ElementName>,
 }
@@ -3022,13 +3050,18 @@ impl Step {
                 Dressing::Chamfer { distance } => {
                     format!("chamfer {base} {}{}", crate::hex(names), bits(&[distance]))
                 }
-                Dressing::Shell { thickness, join } => format!(
-                    "shell {base} {}{} {}",
-                    crate::hex(names),
-                    bits(&[thickness]),
-                    join.as_str()
-                ),
             },
+            Step::Shell {
+                base,
+                names,
+                thickness,
+                join,
+            } => format!(
+                "shell {base} {}{} {}",
+                crate::hex(names),
+                bits(&[*thickness]),
+                join.as_str()
+            ),
             Step::Copies {
                 base,
                 tool,
@@ -3056,7 +3089,7 @@ impl Step {
             Step::Make(_) | Step::Faces(_) => Vec::new(),
             Step::Translate { input, .. } => vec![input],
             Step::Boolean { base, tool, .. } => vec![base, tool],
-            Step::Dress { base, .. } => vec![base],
+            Step::Dress { base, .. } | Step::Shell { base, .. } => vec![base],
             Step::Copies { base, tool, .. } => std::iter::once(base).chain(tool).collect(),
             Step::Prism { faces, .. } | Step::Revolution { faces, .. } => vec![faces],
             // The base only sizes the prism.
@@ -3076,6 +3109,7 @@ impl Step {
             Step::Copies { copies, .. } => 1 + copies,
             Step::Translate { .. }
             | Step::Dress { .. }
+            | Step::Shell { .. }
             | Step::Faces(_)
             | Step::Prism { .. }
             | Step::PrismThroughAll { .. }
@@ -3092,6 +3126,7 @@ impl Step {
             | Step::Translate { .. }
             | Step::Boolean { .. }
             | Step::Dress { .. }
+            | Step::Shell { .. }
             | Step::Copies { .. }
             | Step::Faces(_) => None,
         }
@@ -3669,17 +3704,17 @@ impl Plan {
                 Made::Sketch => None,
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
-                    (own, uses) = plan.dress(feature, base_of(&stands), dressing);
+                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
                     Some(Naming::Operation(OpCode::Fillet))
                 }
                 Made::Chamfer { distance } => {
                     let dressing = Dressing::Chamfer { distance };
-                    (own, uses) = plan.dress(feature, base_of(&stands), dressing);
+                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
                     Some(Naming::Operation(OpCode::Chamfer))
                 }
                 Made::Shell { thickness, join } => {
-                    let dressing = Dressing::Shell { thickness, join };
-                    (own, uses) = plan.dress(feature, base_of(&stands), dressing);
+                    let shell = Dressed::Shell { thickness, join };
+                    (own, uses) = plan.dress(feature, base_of(&stands), shell);
                     Some(Naming::Operation(OpCode::Shell))
                 }
                 Made::Pattern(kind) => {
@@ -4413,7 +4448,7 @@ impl Plan {
         &mut self,
         feature: &crate::document::Feature,
         base: Option<usize>,
-        dressing: Dressing,
+        dressed: Dressed,
     ) -> (Vec<Key>, Vec<usize>) {
         // The gate has checked that the base is an earlier feature, with something
         // unsuppressed up its chain, so it's planned.
@@ -4439,10 +4474,25 @@ impl Plan {
             digest.update((name.as_str().len() as u64).to_be_bytes());
             digest.update(name.as_str().as_bytes());
         }
-        let step = Step::Dress {
-            dressing,
-            base,
-            names: digest.finalize().into(),
+        let digest: [u8; 32] = digest.finalize().into();
+        let (step, (field, kind)): (Step, Stores) = match dressed {
+            Dressed::Edges(dressing) => (
+                Step::Dress {
+                    dressing,
+                    base,
+                    names: digest,
+                },
+                (crate::document::NameField::Edge, ElementKind::Edge),
+            ),
+            Dressed::Shell { thickness, join } => (
+                Step::Shell {
+                    base,
+                    names: digest,
+                    thickness,
+                    join,
+                },
+                (crate::document::NameField::Removed, ElementKind::Face),
+            ),
         };
         let key = self.add(step, &feature.id);
         self.dresses.insert(
@@ -4450,6 +4500,8 @@ impl Plan {
             Dress {
                 feature: self.features.len(),
                 base: b,
+                field,
+                kind,
                 names,
             },
         );
@@ -6105,36 +6157,39 @@ impl<K: Kernel + 'static> Engine<K> {
                     }
                     Job::Make(key) => match (plan.steps.get(&key), plan.dresses.get(&key)) {
                         (
-                            Some(
-                                step @ Step::Dress {
-                                    dressing: Dressing::Shell { .. },
-                                    ..
-                                },
-                            ),
+                            Some(&Step::Shell {
+                                thickness, join, ..
+                            }),
                             Some(dress),
                         ) => {
                             let sources = sources.unwrap_or_default();
                             let job = ShellJob {
                                 dress,
-                                step,
+                                thickness,
+                                join,
                                 inputs: &inputs,
                                 sources: &sources,
                             };
                             self.shelled(&plan, &job, known, generation)
                         }
-                        (Some(step), Some(dress)) => {
+                        (Some(&Step::Dress { dressing, .. }), Some(dress)) => {
                             let sources = sources.unwrap_or_default();
                             match self.resolve(&plan, dress, &sources, known) {
-                                Ok((edges, names)) => Ran::Made(self.dressed(
-                                    step.clone(),
+                                Ok(resolved) => Ran::Made(self.dressed(
+                                    dressing,
                                     &inputs,
-                                    &edges,
-                                    names,
+                                    &resolved.elements,
+                                    resolved.names,
                                     generation,
                                 )),
                                 Err(broken) => Ran::Unresolved(broken),
                             }
                         }
+                        // The plan holds names only for a fillet's, chamfer's, or shell's
+                        // step.
+                        (Some(_), Some(_)) => Ran::Made(Outcome::Done(Err(silico_bug(
+                            "a step the plan holds names for isn't a fillet's, chamfer's, or shell's",
+                        )))),
                         (Some(step), None) => {
                             Ran::Made(self.step(step.clone(), &inputs, generation))
                         }
@@ -6539,15 +6594,12 @@ impl<K: Kernel + 'static> Engine<K> {
     /// naming them as `names` says, so the kernel's errors name them so), for `generation`.
     fn dressed(
         &self,
-        step: Step,
+        dressing: Dressing,
         inputs: &[Arc<Built>],
         edges: &[u32],
         names: EdgeNames,
         generation: Generation,
     ) -> Outcome<Built> {
-        let Step::Dress { dressing, .. } = step else {
-            return self.step(step, inputs, generation);
-        };
         let Some(base) = inputs.first() else {
             return Outcome::Done(Err(silico_bug(
                 "a fillet's step ran before its base was built",
@@ -6561,11 +6613,6 @@ impl<K: Kernel + 'static> Engine<K> {
                 crate::kernel::ChamferSize::Equal { distance },
                 false,
             ),
-            Dressing::Shell { .. } => {
-                return Outcome::Done(Err(silico_bug(
-                    "a shell's step ran as a fillet's: its faces aren't edges",
-                )));
-            }
         };
         match request {
             Ok(request) => map(
@@ -6578,22 +6625,22 @@ impl<K: Kernel + 'static> Engine<K> {
         }
     }
 
-    /// The edge numbers `dress`'s names find in its base feature's solid, its map named
-    /// from `sources` (`Plan::sources`), and the names by number; or, for every name that
-    /// finds none (or an edge whose name is unstable, N3), its `reference_broken` error,
-    /// with candidates (N4, N6).
+    /// The element numbers `dress`'s names find in its base feature's solid (a fillet's
+    /// edges, a shell's faces), its map named from `sources` (`Plan::sources`), the names by
+    /// number, and the map; or, for every name that finds none (or an element whose name is
+    /// unstable, N3), its `reference_broken` error, with candidates (N4, N6).
     fn resolve(
         &self,
         plan: &Plan,
         dress: &Dress,
         sources: &BTreeMap<usize, MapSource>,
         known: &NamedMaps,
-    ) -> Result<(Vec<u32>, EdgeNames), crate::references::Broken> {
+    ) -> Result<Resolved, crate::references::Broken> {
         // How many maps the names are read from, named or to be named: one or two in a
         // chain of fillets, each named as the next is resolved.
         let _span = tracing::debug_span!(
             "resolve",
-            edges = dress.names.len(),
+            names = dress.names.len(),
             sources = sources.len()
         )
         .entered();
@@ -6607,7 +6654,18 @@ impl<K: Kernel + 'static> Engine<K> {
                 "a fillet's feature wasn't planned",
             )));
         };
-        crate::references::resolve(feature, &dress.names, &map, &|f| plan.maker(f))
+        let (elements, names) = crate::references::resolve(
+            feature,
+            &dress.names,
+            (dress.field, dress.kind),
+            &map,
+            &|f| plan.maker(f),
+        )?;
+        Ok(Resolved {
+            elements,
+            names,
+            map,
+        })
     }
 
     /// Runs a shell's step, `step`, of `dress`'s faces (docs/ports/shell.md, §7): each face
@@ -6624,74 +6682,30 @@ impl<K: Kernel + 'static> Engine<K> {
     ) -> Ran {
         let ShellJob {
             dress,
-            step,
+            thickness,
+            join,
             inputs,
             sources,
         } = *job;
         let bug = |message: &str| Ran::Made(Outcome::Done(Err(silico_bug(message))));
-        let Step::Dress {
-            dressing: Dressing::Shell { thickness, join },
-            ..
-        } = *step
-        else {
-            return bug("a shell's step isn't a shell's");
-        };
-        let _span = tracing::debug_span!(
-            "resolve",
-            faces = dress.names.len(),
-            sources = sources.len()
-        )
-        .entered();
-        let (Some(id), Some(base_id)) =
-            (plan.feature_id(dress.feature), plan.feature_id(dress.base))
-        else {
-            return bug("a shell's feature wasn't planned");
-        };
-        let Some(map) = plan.map_of(dress.base, sources, known) else {
-            return bug("a shell's base was built, but its elements couldn't be named");
-        };
-        let wanted: Vec<(crate::document::NameField, &ElementName, ElementKind)> = dress
-            .names
-            .iter()
-            .enumerate()
-            .map(|(i, face)| {
-                (
-                    crate::document::NameField::Removed(i),
-                    face,
-                    ElementKind::Face,
-                )
-            })
-            .collect();
-        let found = match crate::references::find(id, &wanted, &map, &|f| plan.maker(f)) {
-            Ok(found) => found,
+        let resolved = match self.resolve(plan, dress, sources, known) {
+            Ok(resolved) => resolved,
             Err(broken) => return Ran::Unresolved(broken),
         };
-        drop(_span);
-        // Each face once: two names that find one face remove it once (the gate refuses a
-        // name written twice, and a duplicate's `~n`).
-        let mut faces: Vec<u32> = found.iter().map(|element| element.index).collect();
+        let Some(base) = plan.feature_id(dress.base) else {
+            return bug("a shell's base wasn't planned");
+        };
+        // In increasing order, as the kernel hands OCCT them; each face once (two names
+        // finding one face remove it once).
+        let mut faces = resolved.elements;
         faces.sort_unstable();
-        faces.dedup();
         let Some(on) = inputs.first() else {
             return bug("a shell's step ran before its base was built");
         };
-        let Some(direction) = plan
-            .document
-            .feature(id)
-            .ok()
-            .and_then(|f| match f.operation {
-                Operation::Shell { direction, .. } => Some(direction),
-                _ => None,
-            })
-        else {
-            return bug("a shell's step was planned for a feature that isn't a shell");
-        };
         let words = crate::shell::Shell {
-            feature: id,
-            base: base_id,
-            thickness: thickness.abs(),
-            direction,
-            map: &map,
+            base,
+            thickness,
+            map: &resolved.map,
         };
         let request =
             match KernelRequest::thick_solid(&on.shape, &faces, thickness, join.thick_join()) {
@@ -6993,6 +7007,10 @@ impl<K: Kernel + 'static> Engine<K> {
             // Run by `dressed`, once its edges are resolved.
             Step::Dress { .. } => Outcome::Done(Err(silico_bug(
                 "a fillet's step ran without its edges resolved",
+            ))),
+            // Run by `shelled`, once its faces are resolved.
+            Step::Shell { .. } => Outcome::Done(Err(silico_bug(
+                "a shell's step ran without its faces resolved",
             ))),
             // Run by `copied`, once its references are resolved.
             Step::Copies { .. } => Outcome::Done(Err(silico_bug(
@@ -10796,10 +10814,11 @@ mod tests {
     #[test]
     fn a_shells_step_key_holds_its_base_its_names_its_signed_thickness_and_its_join() {
         let shell = |thickness: f64, join: ShellJoin| {
-            Step::Dress {
-                dressing: Dressing::Shell { thickness, join },
+            Step::Shell {
                 base: Key([1; 32]),
                 names: [2; 32],
+                thickness,
+                join,
             }
             .key()
         };

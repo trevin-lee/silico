@@ -560,9 +560,9 @@ pub fn outline(document: &Document) -> String {
         if let Some(note) = note {
             let _ = writeln!(out, "  note {}", quoted(note));
         }
-        // The names it stores, a fillet's or chamfer's edges, a sketch's or shell's faces, a pattern's
-        // directions, axis, or plane, a line each, quoted (a name can be long, and in a
-        // document the gate hasn't passed, anything), so an edit to one changes its line:
+        // The names it stores, a fillet's or chamfer's edges, a sketch's or shell's faces, a
+        // pattern's directions, axis, or plane, a line each, quoted (a name can be long, and
+        // in a document the gate hasn't passed, anything), so an edit to one changes its line:
         // after its kind's word, or a pattern's after its field's path, since a pattern's
         // names differ by field (docs/design/m6.0-patterns.md, section 2.5).
         for (field, stored) in operation.stored_names() {
