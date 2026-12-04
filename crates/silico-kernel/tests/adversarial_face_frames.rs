@@ -484,7 +484,7 @@ fn every_planar_faces_own_location_lies_on_its_plane() {
             },
         ),
     ] {
-        let fused = copies(CopiesOp::Fuse, &block, &block, &[placement])
+        let fused = copies(CopiesOp::Fuse, &block, &block, &[placement], false)
             .unwrap_or_else(|e| panic!("{what}: {e:?}"));
         shapes.push((what, fused.shape));
     }

@@ -512,17 +512,22 @@ impl KernelRequest<BuiltData> {
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
     /// boolean, each copy a tool of its own (docs/ports/patterns.md, §7): the core works out
     /// each placement from the document, and the worker places and combines exactly them.
-    /// The history has `base` as input 0 and copy k (at `placements[k - 1]`) as input k, each
-    /// copy's elements numbered as the tool's, so every copy's input has as many faces,
-    /// edges, and vertices as every other's; a reply that breaks that is the worker's fault.
+    /// With `with_tool`, the tool where it is is combined too, before its copies (a hole's,
+    /// docs/ports/hole.md, §7.4), and there may be no placements; without, it's in the base
+    /// already (a pattern's original).
+    /// The history has `base` as input 0 and copy k (at `placements[k - 1]`) as input k, or,
+    /// with the tool, the tool as input 1 and copy k as input k + 1; each copy's elements
+    /// numbered as the tool's, so every copy's input has as many faces, edges, and vertices
+    /// as every other's; a reply that breaks that is the worker's fault.
     /// Placements that can't be sent are refused, naming the one at fault.
     pub fn copies(
         op: CopiesOp,
         base: &ShapeData,
         tool: &ShapeData,
         placements: &[Placement],
+        with_tool: bool,
     ) -> Result<Self, Error> {
-        if let Err(refused) = silico_protocol::check_copies(placements) {
+        if let Err(refused) = silico_protocol::check_copies(placements, with_tool) {
             return Err(Error::new(ErrorCode::InvalidInput, refused.message)
                 .with_parameter(refused.parameter)
                 .with_suggestion(format!(
@@ -535,11 +540,12 @@ impl KernelRequest<BuiltData> {
             tool: tool.clone(),
             op,
             placements: placements.to_vec(),
+            with_tool,
         };
-        let read = read_built(1 + placements.len());
+        let read = read_built(1 + usize::from(with_tool) + placements.len());
         Ok(Self::new(op, move |name, reply| {
             let built = read(name, reply)?;
-            match copies_fault(&built.history) {
+            match copies_fault(&built.history, with_tool) {
                 None => Ok(built),
                 Some(problem) => Err(Error::new(
                     ErrorCode::ProtocolError,
@@ -555,11 +561,18 @@ impl KernelRequest<BuiltData> {
 }
 
 /// What's wrong with a copies request's history (already checked by `History::validate`),
-/// if anything: each copy (input 1 on) has the tool's elements, so as many faces, edges, and
-/// vertices as the first copy.
-fn copies_fault(history: &History) -> Option<String> {
+/// if anything: each copy (input 1 on, the tool among them when it's combined too) has the
+/// tool's elements, so as many faces, edges, and vertices as the first. Each input is
+/// worded as the kernel words it: with the tool, input 1 is the tool and input k copy
+/// k − 1; without, input k is copy k.
+fn copies_fault(history: &History, with_tool: bool) -> Option<String> {
     let counts =
         |input: &InputHistory| (input.faces.len(), input.edges.len(), input.vertices.len());
+    let named = |k: usize| match (with_tool, k) {
+        (true, 1) => "the tool".to_owned(),
+        (true, k) => format!("copy {}", k - 1),
+        (false, k) => format!("copy {k}"),
+    };
     let mut copies = history.inputs.iter().enumerate().skip(1);
     let (_, first) = copies.next()?;
     let want = counts(first);
@@ -567,8 +580,10 @@ fn copies_fault(history: &History) -> Option<String> {
         .find(|(_, input)| counts(input) != want)
         .map(|(k, input)| {
             format!(
-                "copy {k} has {:?} faces, edges, and vertices, but copy 1 has {want:?}",
-                counts(input)
+                "{} has {:?} faces, edges, and vertices, but {} has {want:?}",
+                named(k),
+                counts(input),
+                named(1)
             )
         })
 }
@@ -1533,8 +1548,11 @@ impl KernelWorker {
         base: &ShapeData,
         tool: &ShapeData,
         placements: &[Placement],
+        with_tool: bool,
     ) -> Result<BuiltData, Error> {
-        self.run(KernelRequest::copies(op, base, tool, placements)?)
+        self.run(KernelRequest::copies(
+            op, base, tool, placements, with_tool,
+        )?)
     }
 
     /// A boolean ([`KernelRequest::boolean`]).
@@ -2332,7 +2350,7 @@ mod tests {
                     offset: [k as f64, 0.0, 0.0],
                 })
                 .collect();
-            KernelRequest::copies(CopiesOp::Fuse, &shape, &shape, &moves).unwrap()
+            KernelRequest::copies(CopiesOp::Fuse, &shape, &shape, &moves, false).unwrap()
         };
         // A history for the base and each copy, each copy the tool's elements: read.
         let three = request(3);
@@ -2367,6 +2385,62 @@ mod tests {
     }
 
     #[test]
+    fn copies_with_their_tool_read_a_history_of_the_base_the_tool_and_each_copy() {
+        let shape = ShapeData::checked(Blob::inline(vec![]), true);
+        let request = |n: usize| {
+            let moves: Vec<Placement> = (1..=n)
+                .map(|k| Placement::Translation {
+                    offset: [k as f64, 0.0, 0.0],
+                })
+                .collect();
+            KernelRequest::copies(CopiesOp::Cut, &shape, &shape, &moves, true).unwrap()
+        };
+        // The tool alone (a hole of one point): the base and the tool, input 1.
+        let one = request(0);
+        let Op::Copies {
+            with_tool,
+            placements,
+            ..
+        } = &one.op
+        else {
+            panic!("not a copies request: {:?}", one.op.name());
+        };
+        assert!(*with_tool);
+        assert!(placements.is_empty());
+        assert_eq!(
+            (one.read)("CutCopies", Reply::Built(copies_built(1))),
+            Ok(copies_built(1))
+        );
+        // Two copies and the tool: four inputs, not three.
+        assert_eq!(
+            (request(2).read)("CutCopies", Reply::Built(copies_built(3))),
+            Ok(copies_built(3))
+        );
+        let error = (request(2).read)("CutCopies", Reply::Built(copies_built(2))).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ProtocolError);
+        assert_eq!(
+            error.cause(),
+            Some("the history is for 3 input shapes, but the operation had 4")
+        );
+        // The tool's input is a copy as any other: one with an element fewer is the worker's
+        // fault, each input worded as the kernel words it, the tool, then copy 1 on.
+        let mut short = copies_built(3);
+        short.history.inputs[1].edges.clear();
+        let error = (request(2).read)("CutCopies", Reply::Built(short)).unwrap_err();
+        assert_eq!(
+            error.cause(),
+            Some("copy 1 has (2, 1, 0) faces, edges, and vertices, but the tool has (2, 0, 0)")
+        );
+        let mut short = copies_built(3);
+        short.history.inputs[3].edges.clear();
+        let error = (request(2).read)("CutCopies", Reply::Built(short)).unwrap_err();
+        assert_eq!(
+            error.cause(),
+            Some("copy 2 has (2, 0, 0) faces, edges, and vertices, but the tool has (2, 1, 0)")
+        );
+    }
+
+    #[test]
     fn copies_that_cant_be_sent_are_refused_naming_the_placement() {
         let shape = ShapeData::checked(Blob::inline(vec![]), true);
         let turn = |angle| Placement::Rotation {
@@ -2376,9 +2450,13 @@ mod tests {
             },
             angle,
         };
-        let Err(error) =
-            KernelRequest::copies(CopiesOp::Cut, &shape, &shape, &[turn(1.0), turn(0.0)])
-        else {
+        let Err(error) = KernelRequest::copies(
+            CopiesOp::Cut,
+            &shape,
+            &shape,
+            &[turn(1.0), turn(0.0)],
+            false,
+        ) else {
             panic!("a turn of nothing was sent");
         };
         assert_eq!(error.code(), ErrorCode::InvalidInput);
@@ -2389,7 +2467,7 @@ mod tests {
                 .starts_with("placements.1: the turn's angle must be"),
             "{error:?}"
         );
-        let Err(error) = KernelRequest::copies(CopiesOp::Cut, &shape, &shape, &[]) else {
+        let Err(error) = KernelRequest::copies(CopiesOp::Cut, &shape, &shape, &[], false) else {
             panic!("no copies were sent");
         };
         assert_eq!(error.parameter(), Some("placements"));

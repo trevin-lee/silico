@@ -1817,7 +1817,7 @@ fn copies_are_built_symbolically_their_inputs_numbered_one_after_another() {
     ];
     let made = run(
         &kernel,
-        KernelRequest::copies(CopiesOp::Cut, &block, &pin, &placements).unwrap(),
+        KernelRequest::copies(CopiesOp::Cut, &block, &pin, &placements, false).unwrap(),
     );
     assert_eq!(
         FakeKernel::describe(&made.shape).as_deref(),
@@ -1850,7 +1850,7 @@ fn copies_are_built_symbolically_their_inputs_numbered_one_after_another() {
     );
     let again = run(
         &other,
-        KernelRequest::copies(CopiesOp::Fuse, &made.shape, &pin, &placements[..1]).unwrap(),
+        KernelRequest::copies(CopiesOp::Fuse, &made.shape, &pin, &placements[..1], false).unwrap(),
     );
     assert_eq!(
         FakeKernel::counts(&again.shape),
@@ -1885,7 +1885,7 @@ fn the_fake_places_each_copys_measures_as_its_placement_says() {
     ];
     let made = run(
         &kernel,
-        KernelRequest::copies(CopiesOp::Fuse, &b, &b, &placements).unwrap(),
+        KernelRequest::copies(CopiesOp::Fuse, &b, &b, &placements, false).unwrap(),
     );
     let s = run(&kernel, KernelRequest::summarize(&made.shape));
     assert_eq!(s.volume, 96.0);
@@ -1912,7 +1912,7 @@ fn the_fake_places_each_copys_measures_as_its_placement_says() {
     // Only one copy turned: its box alone.
     let turned = run(
         &kernel,
-        KernelRequest::copies(CopiesOp::Fuse, &b, &b, &[quarter]).unwrap(),
+        KernelRequest::copies(CopiesOp::Fuse, &b, &b, &[quarter], false).unwrap(),
     );
     let [low, high] = run(&kernel, KernelRequest::summarize(&turned.shape))
         .bounds
@@ -1983,7 +1983,7 @@ fn the_fake_turns_copies_about_any_axis_and_turns_before_it_moves() {
         let (copy_low, copy_high): ([f64; 3], [f64; 3]) = (copy_low, copy_high);
         let made = run(
             &kernel,
-            KernelRequest::copies(CopiesOp::Fuse, &b, &b, &[placement]).unwrap(),
+            KernelRequest::copies(CopiesOp::Fuse, &b, &b, &[placement], false).unwrap(),
         );
         let s = run(&kernel, KernelRequest::summarize(&made.shape));
         assert_eq!(s.volume, 48.0, "{placement:?}");
@@ -2035,7 +2035,7 @@ fn the_fake_cuts_copies_of_a_swept_tool_and_adds_any_other_as_its_booleans_do() 
     });
     let cut = run(
         &kernel,
-        KernelRequest::copies(CopiesOp::Cut, &base, &prism, &along).unwrap(),
+        KernelRequest::copies(CopiesOp::Cut, &base, &prism, &along, false).unwrap(),
     );
     assert_eq!(
         run(&kernel, KernelRequest::summarize(&cut.shape)).volume,
@@ -2044,12 +2044,84 @@ fn the_fake_cuts_copies_of_a_swept_tool_and_adds_any_other_as_its_booleans_do() 
     let b = run(&kernel, KernelRequest::make(block(2.0, 3.0, 4.0)).unwrap());
     let added = run(
         &kernel,
-        KernelRequest::copies(CopiesOp::Cut, &base, &b, &along).unwrap(),
+        KernelRequest::copies(CopiesOp::Cut, &base, &b, &along, false).unwrap(),
     );
     assert_eq!(
         run(&kernel, KernelRequest::summarize(&added.shape)).volume,
         8048.0
     );
+}
+
+#[test]
+fn the_fake_cuts_the_tool_too_when_asked_with_or_without_copies() {
+    // The block and prism above: with the tool, the seed is cut too (a hole's, decision 6 of
+    // docs/ports/hole.md), so 8000 − 3 · 120 = 7640 with two copies, and 8000 − 120 = 7880
+    // with none. The history numbers the base, then the tool, then each copy.
+    let kernel = FakeKernel::new(1).unwrap();
+    let base = run(
+        &kernel,
+        KernelRequest::make(block(40.0, 20.0, 10.0)).unwrap(),
+    );
+    let square = made_faces(
+        &kernel,
+        SketchPlane::Xy,
+        vec![(rectangle(4.0, 3.0), vec![])],
+    );
+    let prism = run(
+        &kernel,
+        KernelRequest::prism(&square.shape, [0.0, 0.0, 0.0], [0.0, 0.0, 10.0]).unwrap(),
+    )
+    .shape;
+    let along = [10.0, 20.0].map(|x| Placement::Translation {
+        offset: [x, 0.0, 0.0],
+    });
+    let three = run(
+        &kernel,
+        KernelRequest::copies(CopiesOp::Cut, &base, &prism, &along, true).unwrap(),
+    );
+    assert_eq!(three.history.inputs.len(), 4);
+    // Its shape says the tool is cut, first, before its copies.
+    assert_eq!(
+        FakeKernel::describe(&three.shape).as_deref(),
+        Some(
+            "copies_cut(box(40, 20, 10), \
+             prism(faces(xy, 1 regions, 4 curves), 0, 0, 0, 0, 0, 10), \
+             [tool, t:10,0,0, t:20,0,0])"
+        )
+    );
+    assert_eq!(
+        run(&kernel, KernelRequest::summarize(&three.shape)).volume,
+        7640.0
+    );
+    let one = run(
+        &kernel,
+        KernelRequest::copies(CopiesOp::Cut, &base, &prism, &[], true).unwrap(),
+    );
+    assert_eq!(one.history.inputs.len(), 2);
+    assert_eq!(
+        run(&kernel, KernelRequest::summarize(&one.shape)).volume,
+        7880.0
+    );
+    // The tool's elements are numbered after the base's, as a copy's: the block's 6 faces,
+    // then the prism's 6.
+    let tool_faces: Vec<Option<u32>> = one.history.inputs[1]
+        .faces
+        .iter()
+        .map(|fate| fate.kept)
+        .collect();
+    assert_eq!(tool_faces, (7..=12).map(Some).collect::<Vec<_>>());
+    // A shape made with the tool, used as another boolean's tool, keeps it: fused with the
+    // block, as the fake's boolean of a tool not swept adds it, 8000 + 7640.
+    let fused = run(
+        &kernel,
+        KernelRequest::boolean(BooleanOp::Fuse, &base, &three.shape),
+    );
+    assert_eq!(
+        run(&kernel, KernelRequest::summarize(&fused.shape)).volume,
+        15640.0
+    );
+    // Without the tool, no copies is still refused.
+    assert!(KernelRequest::copies(CopiesOp::Cut, &base, &prism, &[], false).is_err());
 }
 
 #[test]

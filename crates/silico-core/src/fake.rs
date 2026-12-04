@@ -898,7 +898,8 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             tool,
             op,
             placements,
-        } => copies(*op, base, tool, placements),
+            with_tool,
+        } => copies(*op, base, tool, placements, *with_tool),
         Op::Fillet {
             shape,
             edges,
@@ -1630,15 +1631,17 @@ impl SweepNumbers {
 
 /// The fake's copies of `tool` at `placements`, with `base`: every element of the base and
 /// of each copy kept, the base's numbered first, then each copy's after the copy before it,
-/// as the fake's boolean keeps its inputs'. Placements the protocol's rules refuse are
-/// refused, as the kernel refuses them.
+/// as the fake's boolean keeps its inputs'; with `with_tool`, the tool where it is first, as
+/// a copy that doesn't move. Placements the protocol's rules refuse are refused, as the
+/// kernel refuses them.
 fn copies(
     op: CopiesOp,
     base: &ShapeData,
     tool: &ShapeData,
     placements: &[Placement],
+    with_tool: bool,
 ) -> Result<Reply, Error> {
-    if let Err(refused) = silico_protocol::check_copies(placements) {
+    if let Err(refused) = silico_protocol::check_copies(placements, with_tool) {
         return Err(Error::new(ErrorCode::InvalidInput, refused.message)
             .with_parameter(refused.parameter)
             .with_suggestion("change the value the message names"));
@@ -1647,11 +1650,11 @@ fn copies(
     let (a, b) = (base.counts(), tool.counts());
     let mut inputs = vec![kept(a, ElementCounts::default())];
     let mut before = a;
-    for _ in placements {
+    for _ in 0..usize::from(with_tool) + placements.len() {
         inputs.push(kept(b, before));
         before = sum(before, b);
     }
-    let made = Symbolic::copies(op, base, tool, placements);
+    let made = Symbolic::copies(op, base, tool, placements, with_tool);
     let history = History {
         inputs,
         result: made.counts(),
@@ -1977,11 +1980,13 @@ enum Step {
     },
     /// Copies of `tool` at `placements`, fused into or cut from `base`, as a boolean's
     /// inputs are laid out: the base's steps, then the tool's, which end just before it.
+    /// With `with_tool`, the tool where it is is combined too, before its copies.
     Copies {
         op: CopiesOp,
         base: usize,
         tool: usize,
         placements: Vec<Placement>,
+        with_tool: bool,
     },
     /// The fake's fillet or chamfer of the step before it: of `edges`, by `size` (a
     /// fillet's radius, an equal chamfer's distance). Every element is kept, as numbered;
@@ -2054,12 +2059,19 @@ impl Symbolic {
         Self::joined(base, tool, |base, tool| Step::Boolean { op, base, tool })
     }
 
-    fn copies(op: CopiesOp, base: Symbolic, tool: Symbolic, placements: &[Placement]) -> Self {
+    fn copies(
+        op: CopiesOp,
+        base: Symbolic,
+        tool: Symbolic,
+        placements: &[Placement],
+        with_tool: bool,
+    ) -> Self {
         Self::joined(base, tool, |base, tool| Step::Copies {
             op,
             base,
             tool,
             placements: placements.to_vec(),
+            with_tool,
         })
     }
 
@@ -2084,11 +2096,13 @@ impl Symbolic {
                 base,
                 tool,
                 placements,
+                with_tool,
             } => Step::Copies {
                 op,
                 base: base + shift,
                 tool: tool + shift,
                 placements,
+                with_tool,
             },
             Step::Sweep { input, sweep } => Step::Sweep {
                 input: input + shift,
@@ -2145,8 +2159,12 @@ impl Symbolic {
                     base,
                     tool,
                     placements,
+                    with_tool,
                 } => {
                     text.push_str(&format!("copies {} {base} {tool}", op.boolean().word()));
+                    if *with_tool {
+                        text.push_str(" tool");
+                    }
                     for placement in placements {
                         text.push(' ');
                         text.push_str(&placement_word(placement));
@@ -2373,12 +2391,14 @@ impl Symbolic {
                     base,
                     tool,
                     placements,
+                    with_tool,
                 } => {
                     let ((mut topology, a), (tool, b)) = (of(*base), of(*tool));
-                    let counts = copies_counts(*op, a, b, placements.len());
+                    let n = usize::from(*with_tool) + placements.len();
+                    let counts = copies_counts(*op, a, b, n);
                     let several = std::mem::take(&mut topology.solid_faces);
                     let mut before = a;
-                    for _ in placements {
+                    for _ in 0..n {
                         let copy = shifted(&tool, before);
                         topology.face_edges.extend(copy.face_edges);
                         topology.outer_edges.extend(copy.outer_edges);
@@ -2427,14 +2447,20 @@ impl Symbolic {
                     base,
                     tool,
                     placements,
+                    with_tool,
                 } => {
                     let swept = matches!(self.0.get(*tool), Some(Step::Sweep { .. }));
-                    placements.iter().fold(of(*base), |made, placement| {
-                        let copy = of(*tool).placed(placement);
-                        match op {
-                            CopiesOp::Cut if swept => made.less(copy),
-                            _ => made.with(copy),
-                        }
+                    let combine = |made: Measured, copy: Measured| match op {
+                        CopiesOp::Cut if swept => made.less(copy),
+                        _ => made.with(copy),
+                    };
+                    let made = if *with_tool {
+                        combine(of(*base), of(*tool))
+                    } else {
+                        of(*base)
+                    };
+                    placements.iter().fold(made, |made, placement| {
+                        combine(made, of(*tool).placed(placement))
                     })
                 }
                 Step::Dress { input, .. } | Step::Thick { input, .. } => of(*input),
@@ -2499,9 +2525,14 @@ impl Symbolic {
                         base,
                         tool,
                         placements,
+                        with_tool,
                     }) => {
                         out.push_str(&format!("copies_{}(", op.boolean().word()));
-                        let placed: Vec<String> = placements.iter().map(placement_word).collect();
+                        let placed: Vec<String> = with_tool
+                            .then(|| "tool".to_owned())
+                            .into_iter()
+                            .chain(placements.iter().map(placement_word))
+                            .collect();
                         parts.push(Part::Text(format!(", [{}])", placed.join(", "))));
                         parts.push(Part::Step(*tool));
                         parts.push(Part::Text(", ".to_owned()));
@@ -2572,7 +2603,13 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
             base,
             tool,
             placements,
-        } => copies_counts(*op, of(*base), of(*tool), placements.len()),
+            with_tool,
+        } => copies_counts(
+            *op,
+            of(*base),
+            of(*tool),
+            usize::from(*with_tool) + placements.len(),
+        ),
         Step::Sweep { input, sweep } => match steps.get(*input) {
             Some(Step::Faces(regions)) => {
                 SweepNumbers::of(&FacesLayout::of(regions), sweep.kind()).counts
@@ -3006,23 +3043,28 @@ fn parse_step(line: &str) -> Option<Step> {
     if name == "faces" {
         return parse_faces(&words).map(|regions| Step::Faces(Box::new(regions)));
     }
-    if let ("copies", [op, base, tool, placements @ ..]) = (name, words.as_slice()) {
+    if let ("copies", [op, base, tool, rest @ ..]) = (name, words.as_slice()) {
         let op = match parse_boolean(op)? {
             BooleanOp::Fuse => CopiesOp::Fuse,
             BooleanOp::Cut => CopiesOp::Cut,
             BooleanOp::Common => return None,
+        };
+        let (with_tool, placements) = match rest {
+            ["tool", placements @ ..] => (true, placements),
+            placements => (false, placements),
         };
         let placements: Vec<Placement> = placements
             .iter()
             .map(|w| parse_placement(w))
             .collect::<Option<_>>()?;
         // Only what a request could have asked.
-        silico_protocol::check_copies(&placements).ok()?;
+        silico_protocol::check_copies(&placements, with_tool).ok()?;
         return Some(Step::Copies {
             op,
             base: index(base)?,
             tool: index(tool)?,
             placements,
+            with_tool,
         });
     }
     if let (Some(op), [base, tool]) = (parse_boolean(name), words.as_slice()) {
@@ -3515,6 +3557,7 @@ mod tests {
                     offset: [0.0, 1e-9, 0.0],
                 },
             ],
+            with_tool: false,
         };
         let e = answer(&op).unwrap_err();
         assert_eq!(e.code(), ErrorCode::InvalidInput);
@@ -3554,6 +3597,12 @@ mod tests {
             "tm:0,0,0,1",
             "tm:0,0,0,0,1",
         ] {
+            assert!(!read(refused), "{refused:?} was read");
+        }
+        // With the tool, first and once: no placements, or any it could have sent with them.
+        assert!(read("tool"));
+        assert!(read("tool t:5,0,0 m:1,0,0,1,0,0"));
+        for refused in ["t:5,0,0 tool", "tool tool", "tool t:0,0,0", "tools", "Tool"] {
             assert!(!read(refused), "{refused:?} was read");
         }
         // A common of copies is no copies.

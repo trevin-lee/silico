@@ -328,14 +328,19 @@ pub enum Op {
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
     /// boolean, each copy a tool of its own (docs/ports/patterns.md, §7): a rigid move is a
     /// location, as [`Op::Translate`]'s, and a reflection a rebuilt copy, as FreeCAD's
-    /// `makeElementTransform` makes one. The values are checked by [`check_copies`]. Replies
-    /// with [`Reply::Built`], whose history has `base` as input 0 and copy k (placed at
-    /// `placements[k - 1]`) as input k, each copy's elements numbered as the tool's.
+    /// `makeElementTransform` makes one. With `with_tool`, the tool where it is is a tool of
+    /// the boolean too, before its copies (a hole's, docs/ports/hole.md, §7.4); without, it's
+    /// in the base already (a pattern's original). The values are checked by
+    /// [`check_copies`]. Replies with [`Reply::Built`], whose history has `base` as input 0
+    /// and then each tool of the boolean in turn: copy k (placed at `placements[k - 1]`) as
+    /// input k, or, with the tool, the tool as input 1 and copy k as input k + 1; each copy's
+    /// elements numbered as the tool's.
     Copies {
         base: ShapeData,
         tool: ShapeData,
         op: CopiesOp,
         placements: Vec<Placement>,
+        with_tool: bool,
     },
     /// `shape`, one solid, hollowed: `faces` removed (numbered from 1 in `TopExp::MapShapes`
     /// order, as a fillet's edges) and every other face offset by `thickness` (negative into

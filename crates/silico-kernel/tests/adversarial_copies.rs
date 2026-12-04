@@ -61,7 +61,7 @@ fn copied(
     tool: &ShapeData,
     placements: &[Placement],
 ) -> Result<BuiltData, silico_core::Error> {
-    k.copies(op, base, tool, placements)
+    k.copies(op, base, tool, placements, false)
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn a_thousand_pins_the_most_a_pattern_has_build_in_one_boolean() {
     // One more is refused before it's sent.
     let mut over = placements.clone();
     over.push(moved([0.0, 0.0, 10.0]));
-    let e = KernelRequest::copies(CopiesOp::Fuse, &base, &pin, &over)
+    let e = KernelRequest::copies(CopiesOp::Fuse, &base, &pin, &over, false)
         .err()
         .unwrap();
     assert_eq!(e.parameter(), Some("placements"));
@@ -154,7 +154,7 @@ fn a_copy_a_kilometre_away_is_built_and_a_kilometre_and_an_ulp_is_refused() {
     assert_close("swung x", high[0], 2e6, 1e-12);
     assert!(low[0].abs() < 1e-6, "{low:?}");
     let past = f64::from_bits(1e6f64.to_bits() + 1);
-    let e = KernelRequest::copies(CopiesOp::Fuse, &c, &c, &[moved([past, 0.0, 0.0])])
+    let e = KernelRequest::copies(CopiesOp::Fuse, &c, &c, &[moved([past, 0.0, 0.0])], false)
         .err()
         .unwrap();
     assert_eq!(e.parameter(), Some("placements.0.offset"));
@@ -193,7 +193,7 @@ fn a_turn_a_nanodegree_short_of_whole_lands_the_copy_on_the_original() {
     }
     for angle in [TAU - 1e-12, TAU, -TAU + 5e-13] {
         let turn = Placement::Rotation { axis: Z, angle };
-        let e = KernelRequest::copies(CopiesOp::Fuse, &base, &pin, &[turn])
+        let e = KernelRequest::copies(CopiesOp::Fuse, &base, &pin, &[turn], false)
             .err()
             .unwrap();
         assert_eq!(e.parameter(), Some("placements.0.angle"), "{angle}");
@@ -467,6 +467,7 @@ fn every_value_the_check_refuses_the_worker_refuses_too_naming_it() {
             tool: c.clone(),
             op: CopiesOp::Fuse,
             placements,
+            with_tool: false,
         };
         let e = w.call(Generation(0), op, WAIT).unwrap_err();
         assert_eq!(e.code(), ErrorCode::InvalidInput, "{parameter}: {e:?}");
@@ -478,6 +479,7 @@ fn every_value_the_check_refuses_the_worker_refuses_too_naming_it() {
         tool: c.clone(),
         op: CopiesOp::Fuse,
         placements: vec![moved([1.0, 0.0, 0.0])],
+        with_tool: false,
     };
     assert!(matches!(
         w.call(Generation(0), good, WAIT).unwrap(),
@@ -559,7 +561,7 @@ fn a_worker_whose_copies_history_is_bad_is_refused_and_stopped() {
         let mut k = KernelWorker::from_worker(w);
         let c = k.make(block(1.0, 1.0, 1.0)).unwrap();
         let e = k
-            .copies(CopiesOp::Fuse, &c, &c, &[moved([1.0, 0.0, 0.0])])
+            .copies(CopiesOp::Fuse, &c, &c, &[moved([1.0, 0.0, 0.0])], false)
             .unwrap_err();
         assert_eq!(e.code(), ErrorCode::ProtocolError, "{how:?}: {e:?}");
         let after = k.summarize(&c).unwrap_err();
@@ -847,7 +849,7 @@ fn copies_are_sound(
     } else {
         (CopiesOp::Fuse, cube)
     };
-    match k.copies(op, plate, tool, placements) {
+    match k.copies(op, plate, tool, placements, false) {
         Ok(made) => {
             prop_assert_eq!(made.shape.valid(), Some(true));
             prop_assert_eq!(made.history.inputs.len(), placements.len() + 1);
@@ -895,7 +897,7 @@ fn random_placements_build_a_valid_result_within_the_volumes_they_could_have() {
         placements in proptest::collection::vec(placement(), 1..5),
         cut in any::<bool>(),
     )| {
-        prop_assume!(silico_protocol::check_copies(&placements).is_ok());
+        prop_assume!(silico_protocol::check_copies(&placements, false).is_ok());
         let volume = copies_are_sound(&mut worker.borrow_mut(), &inputs, &placements, cut)?;
         if matches!(volume, Volume::Unheld) {
             unheld.set(unheld.get() + 1);
@@ -1125,7 +1127,7 @@ fn each_counterexample_is_sound() {
     let mut unsound = Vec::new();
     for c in counterexamples() {
         assert_eq!(
-            silico_protocol::check_copies(&c.placements),
+            silico_protocol::check_copies(&c.placements, false),
             Ok(()),
             "{}",
             c.what
@@ -1294,7 +1296,7 @@ fn each_counterexample_moved_across_the_reach_holds_the_property() {
             let d = f64::from(i) * c.step * reach;
             let mut placements = c.placements.clone();
             (c.nudge)(&mut placements, d);
-            if silico_protocol::check_copies(&placements).is_err() {
+            if silico_protocol::check_copies(&placements, false).is_err() {
                 continue;
             }
             moves += 1;
