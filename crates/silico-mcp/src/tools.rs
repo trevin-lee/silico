@@ -218,14 +218,14 @@ pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in 
 /// How to repeat or mirror what's built (docs/design/m6.0-patterns.md, section 8), extending
 /// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
 /// `pattern`'s descriptions.
-pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies.";
+pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket.";
 /// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
 /// said after [`PATTERNS`] in `initialize`'s instructions.
 pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
 
 /// How to drill holes (docs/ports/hole.md, M6.12), extending [`SKETCH_FIRST`]: said after
 /// [`PATTERNS`] in `initialize`'s instructions.
-pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
+pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from, and a pattern or mirror copies a hole as it copies a pocket. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -404,7 +404,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Pattern => (
             "Read a pattern",
-            "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems.",
+            "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is.",
         ),
         Command::Sketch => (
             "Read a sketch",

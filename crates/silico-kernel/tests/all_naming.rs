@@ -33,6 +33,8 @@ mod wait;
 mod adversarial_face_plane_rounds;
 #[path = "adversarial_hole_documents.rs"]
 mod adversarial_hole_documents;
+#[path = "adversarial_hole_patterns.rs"]
+mod adversarial_hole_patterns;
 #[path = "adversarial_naming.rs"]
 mod adversarial_naming;
 #[path = "adversarial_patterns.rs"]
@@ -53,6 +55,8 @@ mod history;
 mod history_fixtures;
 #[path = "hole_documents.rs"]
 mod hole_documents;
+#[path = "hole_patterns.rs"]
+mod hole_patterns;
 #[path = "name_collisions.rs"]
 mod name_collisions;
 #[path = "naming.rs"]

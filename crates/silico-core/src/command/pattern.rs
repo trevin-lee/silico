@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use silico_protocol::{Axis, Placement, SketchPlane, vec3};
+use silico_protocol::{Axis, Rigid, SketchPlane, vec3};
 
 use super::elements::{built, solid, summarized, worded};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
@@ -74,7 +74,9 @@ pub struct PatternRead {
     pub plane: Option<PlaneRead>,
     /// Where the original sits: the centre of area of its originals' profiles, each on its
     /// sketch's plane, weighted by their areas; or, for a whole solid's copies, the base's
-    /// centre of mass. None where it can't be had: `problems` says why.
+    /// centre of mass. None where it can't be had: `problems` says why. A hole original
+    /// counts as a circle of its diameter about each of its hole points (Fable, 2026-12-03:
+    /// alone, at its points' mean).
     pub anchor: Option<Point>,
     /// Every instance but the original, in `skip`'s order: none where the references didn't
     /// resolve.
@@ -437,19 +439,37 @@ fn anchor(
 /// The area of the original `original`'s profile and its centre of area in 3D: the profile
 /// of the sketch it sweeps, from the loops of that sketch's solve the model keeps
 /// ([`Profile::area_centre`](profile::Profile::area_centre)), placed on its sketch's plane as
-/// the rebuild resolved it. None where any of it can't be had.
+/// the rebuild resolved it. A hole's is a circle of its diameter about each of its hole
+/// points, overlapping or not, so its area is n·π(d/2)² and its centre its points' mean, in
+/// 3D (Fable's rule, 2026-12-03; docs/ports/hole.md, 7.7). None where any of it can't be
+/// had.
 fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])> {
-    let sketch_id = model.feature(original)?.operation.sketch()?;
+    let operation = &model.feature(original)?.operation;
+    let sketch_id = operation.sketch()?;
     let Operation::Sketch(sketch) = &model.feature(sketch_id)?.operation else {
         return None;
     };
     let diagnosed = model.diagnosed(sketch_id)?.ok()?;
     let solution = diagnosed.outcome().ok()?;
-    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let plane = match sketch.plane.origin() {
         Some(origin) => SketchPlane::from(origin),
         None => SketchPlane::Face(*model.frame(sketch_id)?),
     };
+    if let Operation::Hole { diameter, .. } = operation {
+        let points = crate::hole::hole_points(sketch);
+        let mut sum = [0.0; 3];
+        for point in &points {
+            sum = add(sum, plane.place(solution.point(point)?));
+        }
+        // One point at least: the gate refuses a hole with none (`hole::points_refused`).
+        let n = points.len() as f64;
+        let radius = diameter.mm() / 2.0;
+        return Some((
+            n * std::f64::consts::PI * radius * radius,
+            sum.map(|c| c / n),
+        ));
+    }
+    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let (area, centre) = profile.area_centre()?;
     Some((area, plane.place(centre)))
 }
@@ -550,7 +570,7 @@ fn instances(
             // A linear instance's move, as placed; a polar instance's turn, in degrees from
             // the document's integers, as its placement's radians were worked out.
             let offset = match &placement {
-                Placement::Translation { offset } => Some(rounded(*offset)?),
+                Rigid::Translation { offset } => Some(rounded(*offset)?),
                 _ => None,
             };
             let angle_of = crate::pattern::polar_turn(operation, &index)
@@ -603,16 +623,16 @@ fn state(
 
 /// `point` where `placement` takes it: moved, turned right-handed about its axis (by
 /// Rodrigues' rotation, through the libm shim), or reflected in its plane.
-fn placed(placement: &Placement, point: [f64; 3]) -> [f64; 3] {
+fn placed(placement: &Rigid, point: [f64; 3]) -> [f64; 3] {
     match placement {
-        Placement::Translation { offset } => add(point, *offset),
-        Placement::Rotation { axis, angle } => turned(axis, *angle, point),
-        Placement::Mirror { origin, normal } => {
+        Rigid::Translation { offset } => add(point, *offset),
+        Rigid::Rotation { axis, angle } => turned(axis, *angle, point),
+        Rigid::Mirror { origin, normal } => {
             let n = vec3::normalize(*normal);
             let along = vec3::dot(vec3::sub(point, *origin), n);
             vec3::sub(point, n.map(|c| 2.0 * along * c))
         }
-        Placement::TurnedAndMoved {
+        Rigid::TurnedAndMoved {
             axis,
             angle,
             offset,
@@ -686,6 +706,8 @@ mod tests {
             base_solids,
             off_base: off_base.iter().map(|o| instance(o)).collect(),
             changed_nothing: changed_nothing.iter().map(|o| instance(o)).collect(),
+            points: std::sync::Arc::from([]),
+            idle: Vec::new(),
         }
     }
 
@@ -717,7 +739,7 @@ mod tests {
         // Moved by (1, 2, 3).
         assert_eq!(
             placed(
-                &Placement::Translation {
+                &Rigid::Translation {
                     offset: [1.0, 2.0, 3.0]
                 },
                 p
@@ -734,7 +756,7 @@ mod tests {
         let rounded = |v: [f64; 3]| v.map(|c| (c * 1e9).round() / 1e9 + 0.0);
         assert_eq!(
             rounded(placed(
-                &Placement::Rotation {
+                &Rigid::Rotation {
                     axis: about([0.0, 0.0, 1.0]),
                     angle: quarter
                 },
@@ -744,7 +766,7 @@ mod tests {
         );
         assert_eq!(
             rounded(placed(
-                &Placement::Rotation {
+                &Rigid::Rotation {
                     axis: about([0.0, 0.0, -1.0]),
                     angle: quarter
                 },
@@ -755,7 +777,7 @@ mod tests {
         // An axis along a direction that isn't a unit vector turns as its unit vector does.
         assert_eq!(
             rounded(placed(
-                &Placement::Rotation {
+                &Rigid::Rotation {
                     axis: about([0.0, 0.0, 3.0]),
                     angle: quarter
                 },
@@ -767,7 +789,7 @@ mod tests {
         // 2 before it, at x = 1.
         assert_eq!(
             placed(
-                &Placement::Mirror {
+                &Rigid::Mirror {
                     origin: [3.0, 7.0, 0.0],
                     normal: [-2.0, 0.0, 0.0]
                 },
@@ -778,7 +800,7 @@ mod tests {
         // Turned, then moved.
         assert_eq!(
             rounded(placed(
-                &Placement::TurnedAndMoved {
+                &Rigid::TurnedAndMoved {
                     axis: about([0.0, 0.0, 1.0]),
                     angle: quarter,
                     offset: [0.0, 0.0, 1.0]

@@ -66,14 +66,16 @@
 //! - `instances_changed_nothing` (docs/design/m6.0-patterns.md, section 4.3; decision 6 of
 //!   docs/ports/patterns.md): a pattern or mirror that built, some of whose instances'
 //!   copies add or remove nothing (none of their faces in the result, by the history's
-//!   fates: none kept, modified, or generating), one warning a pattern, naming each such
-//!   instance as `skip` takes it, sorted as `skip` is, the first hundred and their total,
-//!   the message naming each original's; from the verdicts the model keeps
+//!   fates: none kept, modified, or generating; or each also an earlier input's, section
+//!   4.3's rule), one warning a pattern, naming each such instance as `skip` takes it,
+//!   sorted as `skip` is, the first hundred and their total, the message naming each
+//!   original's, and a hole's copies by their point; from the verdicts the model keeps
 //!   (`Model::pattern_verdicts`), uncapped. Not spared inside a transaction: it's the
 //!   geometry's, not the file's.
 //! - `holes_changed_nothing` (docs/ports/hole.md, section 7.5, decision 8): a hole that
-//!   built, some of whose holes remove nothing (none of their faces in the result, by its
-//!   cut's history's fates, as a pattern's instance is judged), one warning a hole, naming
+//!   built, some of whose holes remove nothing (none of their faces in the result, or each
+//!   also the base's or an earlier hole's, by its cut's history's fates, as a pattern's
+//!   instance is judged), one warning a hole, naming
 //!   each such hole's point by its ID, bare, as a sketch feature's errors name a sketch's
 //!   members, in ID order, the first hundred and their total; its parameter `sketch`. Not
 //!   spared inside a transaction, as `instances_changed_nothing` isn't.
@@ -94,7 +96,7 @@ use crate::document::{
     ElementId, Feature, FeatureId, Fingerprint, Made, Operation, PROBLEMS_LISTED, PatternFeature,
     Sketch,
 };
-use crate::pattern::StepVerdict;
+use crate::pattern::{Nothing, StepVerdict, StepWords};
 use crate::profile::{
     Collapsing, CurveKind, collapsing_advice, one_place_groups, sweeps_past_half_turn,
 };
@@ -229,23 +231,33 @@ fn holes_changed_nothing(model: &Model, feature: &Feature, built: &Built, warnin
         return;
     };
     let points = crate::hole::hole_points(drawn);
-    let missed: Vec<&ElementId> = points
+    let nothing = crate::pattern::nothing_changed(history);
+    let said = |how: Nothing| -> Vec<&ElementId> {
+        points
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| nothing.get(k + 1).copied().flatten() == Some(how))
+            .map(|(_, point)| *point)
+            .collect()
+    };
+    let (missed, landed) = (said(Nothing::Missed), said(Nothing::Landed));
+    // Every point named, in ID order.
+    let named: Vec<&ElementId> = points
         .iter()
-        .enumerate()
-        .filter(|(k, _)| crate::pattern::changed_nothing(history, k + 1))
-        .map(|(_, point)| *point)
+        .filter(|point| missed.contains(point) || landed.contains(point))
+        .copied()
         .collect();
-    if missed.is_empty() {
+    if named.is_empty() {
         return;
     }
-    let plural = missed.len() > 1;
+    let plural = named.len() > 1;
     let warning = Warning::new(
         WarningCode::HolesChangedNothing,
-        crate::hole::changed_nothing_message(&feature.id, sketch, &missed),
+        crate::hole::changed_nothing_message(&feature.id, sketch, &missed, &landed),
     )
     .with_feature(feature.id.as_str())
-    .with_elements(missed.iter().take(PROBLEMS_LISTED).map(ToString::to_string))
-    .with_elements_total(missed.len() as u64)
+    .with_elements(named.iter().take(PROBLEMS_LISTED).map(ToString::to_string))
+    .with_elements_total(named.len() as u64)
     .with_parameter("sketch")
     .with_suggestion(if plural {
         "move the points onto the base, or make them construction if no holes are meant there"
@@ -271,24 +283,25 @@ fn instances_changed_nothing(model: &Model, feature: &Feature, warnings: &mut Wa
 }
 
 /// Pattern `id`'s warning, of type `kind`, from its steps' `verdicts`: naming each instance a
-/// step of one of its originals changed nothing of (no face of its copy in the result, by
-/// the history's fates, decision 6), each once, sorted as `skip` is, the first
-/// [`PROBLEMS_LISTED`] and their total, the message naming each original's where there are
-/// several. Its parameter is `skip`, where its elements paste; a mirror's, which has no
-/// `skip`, is `copies` (section 4.3). None if no step changed nothing of any.
+/// step of one of its originals changed nothing of (none of its copy's faces in the result,
+/// or each also an earlier input's, by the history's fates, section 4.3's rule), each once,
+/// sorted as `skip` is, the first [`PROBLEMS_LISTED`] and their total, the message naming
+/// each original's where there are several. Its parameter is `skip`, where its elements
+/// paste; a mirror's, which has no `skip`, is `copies` (section 4.3). Where a hole is named,
+/// its suggestion adds that skip takes an instance whole, every hole of it (a mirror's, that
+/// taking the hole out of copies does). None if no step changed nothing of any.
 pub(crate) fn changed_nothing_warning(
     id: &FeatureId,
     kind: PatternFeature,
     verdicts: &[StepVerdict],
 ) -> Option<Warning> {
-    let steps: Vec<(Option<&FeatureId>, bool, &[crate::naming::Instance])> = verdicts
+    let steps: Vec<StepWords<'_>> = verdicts
         .iter()
-        .map(|v| {
-            (
-                v.original.as_ref(),
-                v.op == silico_protocol::CopiesOp::Fuse,
-                v.changed_nothing.as_slice(),
-            )
+        .map(|v| StepWords {
+            original: v.original.as_ref(),
+            fuses: v.op == silico_protocol::CopiesOp::Fuse,
+            points: &v.points,
+            idle: &v.idle,
         })
         .collect();
     let message = crate::pattern::changed_nothing_message(id, kind.word(), &steps)?;
@@ -305,15 +318,29 @@ pub(crate) fn changed_nothing_warning(
                 .map(ToString::to_string),
         )
         .with_elements_total(instances.len() as u64);
-    Some(if kind == PatternFeature::Mirror {
-        warning.with_parameter("copies").with_suggestion(
+    // A hole named: skipping an instance, or taking the hole out of a mirror's copies,
+    // takes every hole of it (Fable, 2026-12-04).
+    let hole = verdicts
+        .iter()
+        .any(|v| !v.points.is_empty() && !v.idle.is_empty());
+    let (parameter, suggestion, whole) = if kind == PatternFeature::Mirror {
+        (
+            "copies",
             "take the original out of copies if it isn't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked",
+            "; taking a hole out of copies takes every hole of it",
         )
     } else {
-        warning.with_parameter("skip").with_suggestion(
+        (
+            "skip",
             "lower count or add them to skip if they aren't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked",
+            "; skip takes an instance whole, with every hole of it",
         )
-    })
+    };
+    Some(warning.with_parameter(parameter).with_suggestion(if hole {
+        format!("{suggestion}{whole}")
+    } else {
+        suggestion.to_owned()
+    }))
 }
 
 /// The distance between two points as FreeCAD measures it when it joins a sketch's wires
@@ -634,7 +661,94 @@ mod tests {
             base_solids: 1,
             off_base: Vec::new(),
             changed_nothing: nothing.iter().map(|o| Instance::new(o).unwrap()).collect(),
+            points: std::sync::Arc::from([]),
+            idle: nothing
+                .iter()
+                .map(|o| crate::pattern::Idle {
+                    instance: Instance::new(o).unwrap(),
+                    hole: 0,
+                    how: crate::pattern::Nothing::Missed,
+                })
+                .collect(),
         }
+    }
+
+    #[test]
+    fn a_hole_named_adds_that_skip_or_copies_takes_every_hole_of_it() {
+        // Fable, 2026-12-04: where a hole's copy is named, the suggestion adds what skip, or
+        // a mirror's copies, takes; a hole step that named nothing adds nothing.
+        let points: std::sync::Arc<[ElementId]> = std::sync::Arc::from(
+            ["pb000001", "pb000002"]
+                .map(|p| ElementId::new(p).unwrap())
+                .as_slice(),
+        );
+        let hole = |idle: Vec<crate::pattern::Idle>| StepVerdict {
+            original: Some(id("h0000001")),
+            op: CopiesOp::Cut,
+            solids: 1,
+            base_solids: 1,
+            off_base: Vec::new(),
+            changed_nothing: idle.iter().map(|i| i.instance.clone()).collect(),
+            points: std::sync::Arc::clone(&points),
+            idle,
+        };
+        let landed = vec![crate::pattern::Idle {
+            instance: Instance::new(&[1]).unwrap(),
+            hole: 1,
+            how: crate::pattern::Nothing::Landed,
+        }];
+        let mirror = changed_nothing_warning(
+            &id("m0000001"),
+            PatternFeature::Mirror,
+            &[hole(landed.clone())],
+        )
+        .unwrap();
+        assert_eq!(
+            mirror.message(),
+            "mirror m0000001: the copy of the hole at point pb000002 in instance 1 removes nothing (each of its faces in the result is also the base's or an earlier copy's)"
+        );
+        assert_eq!(
+            mirror.suggestion(),
+            Some(
+                "take the original out of copies if it isn't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked; taking a hole out of copies takes every hole of it"
+            )
+        );
+        // A hole of one point is a hole too: its point named, and skip's words added.
+        let single = StepVerdict {
+            points: std::sync::Arc::from(&points[..1]),
+            ..hole(vec![crate::pattern::Idle {
+                instance: Instance::new(&[3]).unwrap(),
+                hole: 0,
+                how: crate::pattern::Nothing::Missed,
+            }])
+        };
+        let one =
+            changed_nothing_warning(&id("t0000002"), PatternFeature::Linear, &[single]).unwrap();
+        assert_eq!(
+            one.message(),
+            "linear_pattern t0000002: the copy of the hole at point pb000001 in instance 3 removes nothing (none of its faces is in the result)"
+        );
+        assert!(
+            one.suggestion().is_some_and(
+                |s| s.ends_with("; skip takes an instance whole, with every hole of it")
+            ),
+            "{:?}",
+            one.suggestion()
+        );
+        // A pocket's copy named beside a hole step that named nothing: no word of holes.
+        let pocket = verdict(Some("q0000001"), CopiesOp::Cut, &[&[2]]);
+        let linear = changed_nothing_warning(
+            &id("t0000001"),
+            PatternFeature::Linear,
+            &[hole(Vec::new()), pocket],
+        )
+        .unwrap();
+        assert_eq!(
+            linear.suggestion(),
+            Some(
+                "lower count or add them to skip if they aren't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked"
+            )
+        );
     }
 
     #[test]

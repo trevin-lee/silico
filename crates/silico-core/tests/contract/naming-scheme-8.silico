@@ -166,6 +166,38 @@
       "size": {"distance": 1},
       "note": "The flat hole's rim by its role, 1 each way: the triangle (3, 0), (4, 0), (3, -1) turned, 10 pi/3 (Pappus), its z moment -13 pi/12: 14245.980202, centred (19.792811, 20.589432, -5.131101)",
       "fingerprint": {"volume": 14245.980202, "area": 5475.905713, "center": [19.792811, 20.589432, -5.131101], "bbox": [0, 0, -10, 40, 40, 0], "faces": 17, "edges": 36, "vertices": 23}
+    },
+    {
+      "id": "t0000001",
+      "type": "linear_pattern",
+      "v": 1,
+      "name": "Simple holes copied",
+      "base": "c0000001",
+      "copies": {"type": "features", "features": ["h0000001"]},
+      "directions": [
+        {
+          "along": "y",
+          "reversed": false,
+          "distribution": {"type": "spacing", "length": 10},
+          "count": 2
+        }
+      ],
+      "skip": [],
+      "note": "The two simple holes copied 10 along y, to (10, 20) and (20, 20): 2 x 90 pi, 13680.493525, centred (19.990923, 20.613797, -5.13652)",
+      "fingerprint": {"volume": 13680.493525, "area": 5739.799496, "center": [19.990923, 20.613797, -5.13652], "bbox": [0, 0, -10, 40, 40, 0], "faces": 19, "edges": 42, "vertices": 27}
+    },
+    {
+      "id": "c0000002",
+      "type": "chamfer",
+      "v": 1,
+      "name": "Copied rim chamfer",
+      "base": "t0000001",
+      "edges": [
+        "t0000001.linear_pattern.Edge(C1 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))"
+      ],
+      "size": {"distance": 1},
+      "note": "The copy's rim at (20, 20), by its copy's name, 1 each way: 10 pi/3 as the first: 13670.021549, centred (19.990916, 20.614267, -5.140206)",
+      "fingerprint": {"volume": 13670.021549, "area": 5730.058972, "center": [19.990916, 20.614267, -5.140206], "bbox": [0, 0, -10, 40, 40, 0], "faces": 20, "edges": 44, "vertices": 28}
     }
   ]
 }

@@ -57,8 +57,8 @@ fn fixture_7() -> String {
 
 /// The document saved under scheme 8 (M6.12, protected, with the maintainer), by `silico
 /// fmt` on the real kernel, fingerprints and all: two simple holes through, a counterbore
-/// through, a countersink to a drill point's tip, a hole to a flat floor, and a chamfer on
-/// that hole's rim by its role. That every name finds its element, and every feature
+/// through, a countersink to a drill point's tip, a hole to a flat floor, a chamfer on that
+/// hole's rim by its role, the simple holes patterned, and a chamfer on a copy's rim (`C1`). That every name finds its element, and every feature
 /// rebuilds to its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
 fn fixture_8() -> String {
     let path = format!(
@@ -467,7 +467,12 @@ fn the_scheme_8_fixture_reads_and_writes_back_byte_for_byte() {
     assert_eq!(write(&document).unwrap(), text);
     let rim = "h0000004.hole.Edge(G rim s0000005.sketch.Vertex.pe000001)";
     assert_eq!(text.matches(&format!("\n        \"{rim}\"\n")).count(), 1);
-    for (kind, count) in [("hole", 4), ("chamfer", 1)] {
+    let copied = "t0000001.linear_pattern.Edge(C1 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))";
+    assert_eq!(
+        text.matches(&format!("\n        \"{copied}\"\n")).count(),
+        1
+    );
+    for (kind, count) in [("hole", 4), ("chamfer", 2), ("linear_pattern", 1)] {
         assert_eq!(
             document
                 .features

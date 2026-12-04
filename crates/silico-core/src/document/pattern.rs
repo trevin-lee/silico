@@ -191,7 +191,8 @@ impl JsonSchema for MirrorPlaneSchema {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Copies {
     /// The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:
-    /// a set, read in any order and written sorted.
+    /// a set, read in any order and written sorted. A hole in the base's chain may be one
+    /// too, its every hole copied in each instance.
     Features {
         #[schemars(length(min = 1))]
         features: Vec<FeatureId>,

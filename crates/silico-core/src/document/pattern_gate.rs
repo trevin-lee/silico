@@ -139,6 +139,7 @@ pub(super) fn check<'a>(
             }
             let counts: Vec<u32> = directions.iter().map(|d| d.count).collect();
             gate.instances(&counts);
+            gate.holes(around, copies, &counts);
             if (1..=2).contains(&directions.len()) {
                 gate.skipped(skip, counts.len());
             }
@@ -156,11 +157,13 @@ pub(super) fn check<'a>(
                 gate.too_few("count", *count);
             }
             gate.instances(&[*count]);
+            gate.holes(around, copies, &[*count]);
             gate.polar_distribution(*distribution, *count);
             gate.skipped(skip, 1);
         }
         Operation::Mirror { base, copies, .. } => {
             gate.originals(index, around, base, copies);
+            gate.holes(around, copies, &[2]);
         }
         _ => {}
     }
@@ -217,6 +220,56 @@ impl<'a> Gate<'a, '_> {
                 "the cap is fixed in the format, counting the original and every instance skipped, so a document means the same on every machine",
             )
         }));
+    }
+
+    /// Each hole it copies whose holes, in all its instances, are more than
+    /// [`MOST_INSTANCES`]: its instances (the counts' product, the original included) times
+    /// its sketch's hole points, the kernel's cap on one step's copies with its original's
+    /// (docs/ports/hole.md, section 7.7), named at the hole. A count past the cap alone is
+    /// [`instances`](Self::instances)'s.
+    fn holes(&mut self, around: &Around<'a>, copies: &Copies, counts: &[u32]) {
+        let Some(total) = counts
+            .iter()
+            .try_fold(1u64, |total, &count| total.checked_mul(u64::from(count)))
+            .filter(|&total| total <= MOST_INSTANCES)
+        else {
+            return;
+        };
+        for (i, original) in copies.features().iter().enumerate() {
+            let Some(Operation::Hole { sketch, .. }) = (around.holder)(original)
+                .and_then(|at| around.features.get(at))
+                .map(|f| &f.operation)
+            else {
+                continue;
+            };
+            let Some(Operation::Sketch(drawn)) = (around.holder)(sketch)
+                .and_then(|at| around.features.get(at))
+                .map(|f| &f.operation)
+            else {
+                continue;
+            };
+            let points = crate::hole::hole_points(drawn).len() as u64;
+            let holes = total.saturating_mul(points);
+            if holes <= MOST_INSTANCES {
+                continue;
+            }
+            let (what, id) = (self.what(), self.id);
+            let refuse = self.refuse;
+            let parameter = format!("copies.features.{i}");
+            let message = format!(
+                "{what} {id} places {total} instances of hole {original}'s {points} holes, {holes} holes in all, more than the {MOST_INSTANCES} a pattern may have"
+            );
+            (self.found)(Box::new(move || {
+                refuse(
+                    &parameter,
+                    message,
+                    "lower a count, or copy a hole of fewer points".to_owned(),
+                )
+                .with_cause(
+                    "each instance copies every hole of the hole it copies, and the cap counts them all, the original's included",
+                )
+            }));
+        }
     }
 
     /// One of a linear pattern's directions: its count, its length, how far it reaches, and
@@ -396,7 +449,7 @@ impl<'a> Gate<'a, '_> {
             self.add(
                 "copies.features".to_owned(),
                 format!("{what} {id} copies no features"),
-                "name the pads, pockets, revolves, or grooves to copy, or copy the whole base with a copies of type solid".to_owned(),
+                "name the pads, pockets, revolves, grooves, or holes to copy, or copy the whole base with a copies of type solid".to_owned(),
             );
             return;
         }
@@ -444,7 +497,9 @@ impl<'a> Gate<'a, '_> {
                     ),
                     "use the ID of a feature before this one".to_owned(),
                 )),
-                Ordering::Less if !matches!(copied.operation.made(), Made::Sweep(_)) => {
+                Ordering::Less
+                    if !matches!(copied.operation.made(), Made::Sweep(_) | Made::Hole) =>
+                {
                     let suggestion = match &copied.operation {
                         Operation::Fillet { .. } => {
                             "copy the feature it rounds, then fillet the copies' edges by name; or copy the whole base with a copies of type solid"
@@ -453,12 +508,12 @@ impl<'a> Gate<'a, '_> {
                             "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid"
                         }
                         _ => {
-                            "copy the pads, pockets, revolves, or grooves it's built from; or copy the whole base with a copies of type solid"
+                            "copy the pads, pockets, revolves, grooves, or holes it's built from; or copy the whole base with a copies of type solid"
                         }
                     };
                     Some((
                         format!(
-                            "is {}, a {}, not a pad, pocket, revolve, or groove",
+                            "is {}, a {}, not a pad, pocket, revolve, groove, or hole",
                             copied.name.as_str(),
                             copied.operation.type_name()
                         ),

@@ -821,24 +821,46 @@ pub fn points_refused(sketch_id: &str, sketch: &Sketch) -> Option<Refusal> {
     })
 }
 
-/// The words of `holes_changed_nothing` (decision 8) for hole `id`, whose holes at `points`
-/// of sketch `sketch` (in ID order, every one) remove nothing.
+/// The words of `holes_changed_nothing` (decision 8) for hole `id`, whose holes at the
+/// points `missed` of sketch `sketch` (none of their faces in the result) and at `landed`
+/// (each of their faces in the result also the base's or an earlier hole's, M6.0 section
+/// 4.3's rule) remove nothing, each list in ID order: a clause for each that has any, the
+/// missed first.
 pub fn changed_nothing_message(
     id: &FeatureId,
     sketch: &FeatureId,
-    points: &[&ElementId],
+    missed: &[&ElementId],
+    landed: &[&ElementId],
 ) -> String {
     use crate::pattern::SAID;
-    let texts: Vec<String> = points.iter().map(ToString::to_string).collect();
-    match texts.as_slice() {
-        [one] => format!(
-            "hole {id}: the hole at point {one} of sketch {sketch} removes nothing (no face of it is in the result)"
-        ),
-        _ => format!(
-            "hole {id}: the holes at points {} of sketch {sketch} remove nothing (no face of theirs is in the result)",
-            crate::error::listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
-        ),
-    }
+    let clause = |points: &[&ElementId], landed: bool| -> Option<String> {
+        let texts: Vec<String> = points.iter().map(ToString::to_string).collect();
+        let why = match (landed, texts.len() > 1) {
+            (false, false) => "no face of it is in the result",
+            (false, true) => "no face of theirs is in the result",
+            (true, false) => {
+                "each of its faces in the result is also the base's or an earlier hole's"
+            }
+            (true, true) => {
+                "each face of theirs in the result is also the base's or an earlier hole's"
+            }
+        };
+        match texts.as_slice() {
+            [] => None,
+            [one] => Some(format!(
+                "the hole at point {one} of sketch {sketch} removes nothing ({why})"
+            )),
+            _ => Some(format!(
+                "the holes at points {} of sketch {sketch} remove nothing ({why})",
+                crate::error::listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
+            )),
+        }
+    };
+    let clauses: Vec<String> = [clause(missed, false), clause(landed, true)]
+        .into_iter()
+        .flatten()
+        .collect();
+    format!("hole {id}: {}", clauses.join("; "))
 }
 
 #[cfg(test)]

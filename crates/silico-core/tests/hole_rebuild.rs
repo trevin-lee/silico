@@ -13,7 +13,7 @@ use silico_core::ErrorCode;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{Op, Placement};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-use silico_protocol::{CopiesOp, Curve, FaceFrame, SketchPlane};
+use silico_protocol::{CopiesOp, Curve, FaceFrame, Rigid, SketchPlane};
 
 use super::holes::{NONE, at, counterbore, flat, hole, pointed, points, through};
 use super::pattern_docs::{down, failure, map, names, of, polar, with};
@@ -517,29 +517,86 @@ fn a_through_all_hole_past_a_kilometre_or_its_head_through_all_of_it_is_refused(
 }
 
 #[test]
-fn a_pattern_copies_no_hole_yet() {
-    // M6.12's first part keeps a hole out of `copies.features` (D2 takes it, decision 7).
+fn a_pattern_of_a_hole_copies_each_of_its_holes_moved_from_the_first() {
+    // Decision 7: one copies step for the hole, each instance's copy of its first hole, then
+    // of each other, moved from the first (pa000002 − pa000001 = (0, 10, 0)) before the
+    // instance's placement (10 and 20 along x): four copies, not its tool, cut.
+    let engine = engine();
+    published(
+        &engine,
+        &with(
+            plate_holes(&[[-15.0, -5.0], [-15.0, 5.0]], &through(false)),
+            &[super::pattern_docs::linear_as(
+                "t0000001",
+                "h0000001",
+                &of("h0000001"),
+                &[super::pattern_docs::direction("x", "spacing", "10", 3)],
+                "[]",
+            )],
+        ),
+    );
+    let moved = |x: f64| Placement::Moved {
+        before: [0.0, 10.0, 0.0],
+        then: Rigid::Translation {
+            offset: [x, 0.0, 0.0],
+        },
+    };
+    let along = |x: f64| Placement::Translation {
+        offset: [x, 0.0, 0.0],
+    };
+    let sent = cuts(engine.kernel());
+    assert_eq!(
+        sent.last(),
+        Some(&(
+            CopiesOp::Cut,
+            vec![along(10.0), moved(10.0), along(20.0), moved(20.0)],
+            false
+        ))
+    );
+}
+
+#[test]
+fn a_pattern_of_more_holes_than_a_thousand_in_all_is_refused_at_the_gate() {
+    // Section 7.10: a hole of 500 points patterned by 3 is 1,500 holes against 1,000,
+    // refused at the gate, naming the hole's place in copies.features.
+    let points: Vec<[f64; 2]> = (0..500)
+        .map(|i| [f64::from(i) * 0.05 - 12.0, 0.0])
+        .collect();
     let document = super::pattern_docs::document(&with(
-        plate_holes(&[[5.0, 5.0]], &through(false)),
+        plate_holes(&points, &through(false)),
         &[polar(
             "t0000001",
             "h0000001",
             &of("h0000001"),
             "z",
             "360",
-            4,
+            3,
         )],
     ));
     let invalid =
         silico_core::document::validate(&silico_core::document::read(document.as_bytes()).unwrap())
             .unwrap_err();
-    assert!(
-        invalid.errors()[0]
-            .message()
-            .contains("is Hole, a hole, not a pad, pocket, revolve, or groove"),
-        "{:?}",
-        invalid.errors()
+    let error = &invalid.errors()[0];
+    assert_eq!(invalid.total(), 1, "{:?}", invalid.errors());
+    assert_eq!(error.parameter(), Some("copies.features.0"));
+    assert_eq!(
+        error.message(),
+        "polar_pattern t0000001 places 3 instances of hole h0000001's 500 holes, 1500 holes in all, more than the 1000 a pattern may have"
     );
+    // 333 points by 3, 999 holes: taken.
+    let document = super::pattern_docs::document(&with(
+        plate_holes(&points[..333], &through(false)),
+        &[polar(
+            "t0000001",
+            "h0000001",
+            &of("h0000001"),
+            "z",
+            "360",
+            3,
+        )],
+    ));
+    silico_core::document::validate(&silico_core::document::read(document.as_bytes()).unwrap())
+        .unwrap();
 }
 
 #[test]
@@ -950,4 +1007,73 @@ fn through_all_holes_their_bases_measure_failed_are_drawn_side_by_side() {
         side_by_side,
         "the two holes' summaries weren't asked side by side"
     );
+}
+
+/// The plate drilled twice: `h0000001` ⌀2 through at (−15, 5), and on it `h0000002` ⌀4
+/// through under a ⌀6 × 2 counterbore at (−10, −10) and (−10, 10); then `t0000001`, a
+/// linear pattern of `copies` on `h0000002`, 2 instances 15 apart along x.
+fn two_holes_patterned(copies: &str) -> Vec<String> {
+    with(
+        plate(),
+        &[
+            points("s0000002", "xy", &[("pa000001", [-15.0, 5.0], false)]),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "2",
+                NONE,
+                &through(false),
+            ),
+            points(
+                "s0000003",
+                "xy",
+                &[
+                    ("pb000001", [-10.0, -10.0], false),
+                    ("pb000002", [-10.0, 10.0], false),
+                ],
+            ),
+            hole(
+                "h0000002",
+                "h0000001",
+                "s0000003",
+                "4",
+                &counterbore("6", "2"),
+                &through(false),
+            ),
+            super::pattern_docs::linear_as(
+                "t0000001",
+                "h0000002",
+                copies,
+                &[super::pattern_docs::direction("x", "spacing", "15", 2)],
+                "[]",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_pattern_of_two_holes_names_each_ones_copies_from_its_own_tool() {
+    // Section 7.7 (decision 7): one copies step for each original, each instance's copies
+    // named from that original's own tool (N10's `C`). So the counterbored hole's copies are
+    // named alike whether it's copied alone or after the simple hole: each from its own
+    // section (its bore's faces among them), never from the other's.
+    let copies_of_the_second = |copies: &str| -> Vec<(silico_core::kernel::ElementKind, String)> {
+        let model = published(&engine(), &two_holes_patterned(copies));
+        let mut named: Vec<_> = names(&map(&model, "t0000001"))
+            .into_iter()
+            .filter(|(_, name)| name.contains("(C1 h0000002.hole."))
+            .collect();
+        named.sort();
+        named
+    };
+    let alone = copies_of_the_second(&of("h0000002"));
+    assert!(
+        alone.iter().any(|(_, name)| name
+            .contains("(C1 h0000002.hole.Face(G bore_floor s0000003.sketch.Vertex.pb000001))")),
+        "{alone:?}"
+    );
+    let both =
+        copies_of_the_second(r#"{"type": "features", "features": ["h0000001", "h0000002"]}"#);
+    assert_eq!(both, alone);
 }

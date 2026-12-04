@@ -169,7 +169,8 @@ pub struct PatternResultSchema {
     /// Where the original sits (mm): the centre of area of its originals' profiles, each on
     /// its sketch's plane, weighted by their areas; or, for a whole solid's copies
     /// (`copies` of type `solid`), the base's centre of mass. Null where it can't be had
-    /// (`problems` says why).
+    /// (`problems` says why). A `hole` original counts as a circle of its `diameter` about
+    /// each of its hole points.
     pub anchor: Option<[Length; 3]>,
     /// Every instance but the original, skipped or not, in `skip`'s order (direction 1's
     /// offset first): none where the references didn't resolve.
@@ -268,7 +269,7 @@ impl JsonSchema for InstanceStateSchema {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         words(
-            "What the rebuild said of the instance's copy, the first that holds: skipped (`skip` holds it), off_base (its copy misses the base, which refuses the pattern), changed_nothing (its copy adds or removes nothing: none of its faces is in the result), or built. Null where a step that would place it didn't run, or named no instance.",
+            "What the rebuild said of the instance's copy, the first that holds: skipped (`skip` holds it), off_base (its copy misses the base, which refuses the pattern), changed_nothing (its copy adds or removes nothing: none of its faces is in the result), or built. Null where a step that would place it didn't run, or named no instance. A copy whose every face in the result is also the base's or an earlier copy's, one that lands exactly on what is already there, changes nothing too; and an instance of a hole of several points is changed_nothing when any one of its holes' copies is.",
             InstanceState::ALL.map(InstanceState::as_str),
         )
     }

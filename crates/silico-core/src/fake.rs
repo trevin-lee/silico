@@ -2885,6 +2885,12 @@ fn affine(placement: &Placement) -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) {
         })
     };
     match *placement {
+        // `then` after the move: p ↦ a·(p + before − origin) + origin + offset.
+        Placement::Moved { before, then } => {
+            let (a, origin, offset) = affine(&Placement::from(then));
+            let moved = [0, 1, 2].map(|i| offset[i] + dot(a[i], before));
+            (a, origin, moved)
+        }
         Placement::Translation { offset } => (IDENTITY, [0.0; 3], offset),
         Placement::Rotation { axis, angle } => (turn(axis.direction, angle), axis.origin, [0.0; 3]),
         Placement::Mirror { origin, normal: n } => (
@@ -2935,9 +2941,18 @@ impl Measured {
 /// A placement as one word of a shape's bytes, its values as Rust writes them, which read
 /// back as the same numbers: `t:20,0,0` (a translation by its offset), `r:` (a rotation: the
 /// axis's point, its direction, the angle), `m:` (a mirror: the plane's point, its normal),
-/// `tm:` (a rotation's values, then the move's).
+/// `tm:` (a rotation's values, then the move's); a moved one `mv:` and its move before, then
+/// `;` and its placement's word.
 fn placement_word(placement: &Placement) -> String {
     let (tag, values): (&str, Vec<f64>) = match *placement {
+        Placement::Moved { before, then } => {
+            let before: Vec<String> = before.iter().map(f64::to_string).collect();
+            return format!(
+                "mv:{};{}",
+                before.join(","),
+                placement_word(&Placement::from(then))
+            );
+        }
         Placement::Translation { offset } => ("t", offset.to_vec()),
         Placement::Rotation { axis, angle } => (
             "r",
@@ -2968,6 +2983,21 @@ fn placement_word(placement: &Placement) -> String {
 
 /// The placement a word of a shape's bytes says, if it's one ([`placement_word`]).
 fn parse_placement(word: &str) -> Option<Placement> {
+    if let Some(rest) = word.strip_prefix("mv:") {
+        let (before, then) = rest.split_once(';')?;
+        let b: Vec<f64> = before
+            .split(',')
+            .map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite()))
+            .collect::<Option<_>>()?;
+        let then = parse_placement(then)?.rigid()?;
+        return match *b.as_slice() {
+            [x, y, z] => Some(Placement::Moved {
+                before: [x, y, z],
+                then,
+            }),
+            _ => None,
+        };
+    }
     let (tag, values) = word.split_once(':')?;
     let v: Vec<f64> = values
         .split(',')
@@ -3474,6 +3504,33 @@ fn parse_faces(words: &[&str]) -> Option<FaceRegions> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_placement_moves_first_then_places_and_reads_back_from_its_word() {
+        // A hole's copy: moved by (1, 0, 0), then turned a quarter about z through the
+        // origin. The point (2, 0, 0) goes to (3, 0, 0) and turns to (0, 3, 0), by hand; a
+        // turn first would put it at (1, 2, 0).
+        let moved = Placement::Moved {
+            before: [1.0, 0.0, 0.0],
+            then: silico_protocol::Rigid::Rotation {
+                axis: silico_protocol::Axis {
+                    origin: [0.0; 3],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                angle: std::f64::consts::FRAC_PI_2,
+            },
+        };
+        let (a, origin, offset) = affine(&moved);
+        let p = sub([2.0, 0.0, 0.0], origin);
+        let placed = [0, 1, 2].map(|i| dot(a[i], p) + origin[i] + offset[i]);
+        for (got, want) in placed.iter().zip([0.0, 3.0, 0.0]) {
+            assert!((got - want).abs() < 1e-12, "{placed:?}");
+        }
+        // Its word reads back as itself.
+        let word = placement_word(&moved);
+        assert!(word.starts_with("mv:1,0,0;r:"), "{word}");
+        assert_eq!(parse_placement(&word), Some(moved));
+    }
 
     #[test]
     fn a_client_held_is_given_once_its_hold_is_dropped_unreleased() {

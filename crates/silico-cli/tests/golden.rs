@@ -903,7 +903,11 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
     //   = 1.802582, and the point's cone h tall: (108 - 6h) pi, 14397.823847;
     // - a ⌀6 hole 5 deep to a flat floor at (30, 30): 45 pi, 14256.452178;
     // - its rim chamfered 1, by its role: the triangle (3, 0), (4, 0), (3, -1) turned,
-    //   10 pi/3, its z moment -13 pi/12: 14245.980202.
+    //   10 pi/3, its z moment -13 pi/12: 14245.980202;
+    // - the two simple holes patterned 10 along y, to (10, 20) and (20, 20): 2 x 90 pi,
+    //   13680.493525;
+    // - the copy's rim at (20, 20) chamfered 1 by its copy's name (`C1`): 10 pi/3 again,
+    //   13670.021549.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../silico-core/tests/contract/naming-scheme-8.silico");
     let committed = std::fs::read_to_string(&fixture).unwrap();
@@ -919,6 +923,9 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
         r#""center": [19.800308, 20.596345, -5.127571]"#,
         r#""volume": 14245.980202, "#,
         r#""center": [19.792811, 20.589432, -5.131101]"#,
+        r#""volume": 13680.493525, "area": 5739.799496, "center": [19.990923, 20.613797, -5.13652]"#,
+        r#""volume": 13670.021549, "#,
+        r#""center": [19.990916, 20.614267, -5.140206]"#,
     ] {
         assert!(committed.contains(at), "no {at}");
     }
@@ -955,15 +962,29 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), committed);
 
-    // And the check can fail: the rim of a point this hole wasn't drilled at, and the rim
-    // of a counterbore this hole hasn't, name nothing, each a `reference_broken` of the
-    // chamfer.
+    // And the check can fail: the rim of a point this hole wasn't drilled at, the rim of a
+    // counterbore this hole hasn't, and a copy the pattern of two hasn't (`C2`), name
+    // nothing, each a `reference_broken` of its chamfer.
     let rim = "h0000004.hole.Edge(G rim s0000005.sketch.Vertex.pe000001)";
-    for wrong_rim in [
-        "h0000004.hole.Edge(G rim s0000004.sketch.Vertex.pd000001)",
-        "h0000004.hole.Edge(G bore_rim s0000005.sketch.Vertex.pe000001)",
+    let copy = "(C1 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))";
+    for (from, to, feature) in [
+        (
+            rim,
+            "h0000004.hole.Edge(G rim s0000004.sketch.Vertex.pd000001)",
+            "c0000001",
+        ),
+        (
+            rim,
+            "h0000004.hole.Edge(G bore_rim s0000005.sketch.Vertex.pe000001)",
+            "c0000001",
+        ),
+        (
+            copy,
+            "(C2 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))",
+            "c0000002",
+        ),
     ] {
-        let wrong = committed.replacen(rim, wrong_rim, 1);
+        let wrong = committed.replacen(from, to, 1);
         assert_ne!(wrong, committed);
         std::fs::write(&file, &wrong).unwrap();
         let broken = silico(&scratch, &["check", "--json"], &file);
@@ -971,7 +992,7 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
         assert_eq!(broken.status.code(), Some(1), "{out}");
         assert!(
             out.contains(r#""code":"reference_broken""#)
-                && out.contains(r#""feature":"c0000001""#)
+                && out.contains(&format!(r#""feature":"{feature}""#))
                 && out.contains(r#""total":1"#),
             "{out}"
         );
