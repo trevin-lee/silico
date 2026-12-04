@@ -21,8 +21,8 @@
 //! unparsed text. A call's answer is waited for on a thread of its own, which sends
 //! progress if the call asked for it and writes the answer: at most [`MAX_IN_FLIGHT`] such
 //! calls run at once, a call past that answered at once with a refusal. `status`,
-//! `cancel`, `read_logs`, `version`, and `schema`, which never wait on a session, take no
-//! slot: they're answered in turn on one thread of the server's, with its other replies,
+//! `cancel`, `read_logs`, `version`, `schema`, and `hole_sizes`, which never wait on a
+//! session, take no slot: they're answered in turn on one thread of the server's, with its other replies,
 //! so a `cancel` is answered even with every slot held. Every message is written whole
 //! under one lock on the output; whether a call is answered or cancelled is decided under a
 //! lock of its own, never the output's, so the reader never waits on a slow client's output

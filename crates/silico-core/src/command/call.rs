@@ -36,6 +36,7 @@ use super::wire::edits::{
 };
 use super::wire::elements::{ElementsRequest, QueryRequest};
 use super::wire::export::ExportRequest;
+use super::wire::hole_sizes::{HoleSizes, HoleSizesRequest};
 use super::wire::logs::ReadLogsRequest;
 use super::wire::measure::{MassPropertiesRequest, PairRequest};
 use super::wire::meshes::MeshesRequest;
@@ -109,12 +110,14 @@ pub enum Command {
     Redo,
     Diff,
     Pattern,
+    HoleSizes,
 }
 
 impl Command {
     /// Every command, in the design's order: M4.1's (section 7), then M5.0's (its section
-    /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5).
-    pub const ALL: [Command; 46] = [
+    /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5), then
+    /// `hole_sizes` (docs/ports/hole.md, decision 4).
+    pub const ALL: [Command; 47] = [
         Command::Version,
         Command::Open,
         Command::Close,
@@ -161,6 +164,7 @@ impl Command {
         Command::Redo,
         Command::Diff,
         Command::Pattern,
+        Command::HoleSizes,
     ];
 
     /// The command's name, as requests and tools give it.
@@ -212,6 +216,7 @@ impl Command {
             Command::Redo => "redo",
             Command::Diff => "diff",
             Command::Pattern => "pattern",
+            Command::HoleSizes => "hole_sizes",
         }
     }
 
@@ -225,15 +230,17 @@ impl Command {
     /// Whether the command is answered when its [`Calling`] is waited on, on the waiting
     /// thread, from what the sessions hold then: taking no place in a session's queue, it
     /// never waits on one (so a transport needn't give it a thread or a slot of its own).
-    /// `status`, `cancel`, `read_logs`, `version`, and `schema`; every other command runs off the
-    /// caller's thread, and is waited on. Every command matched, so a new one must say.
+    /// `status`, `cancel`, `read_logs`, `version`, `schema`, and `hole_sizes`; every other
+    /// command runs off the caller's thread, and is waited on. Every command matched, so a
+    /// new one must say.
     pub const fn answered_when_waited(self) -> bool {
         match self {
             Command::Version
             | Command::Status
             | Command::Cancel
             | Command::ReadLogs
-            | Command::Schema => true,
+            | Command::Schema
+            | Command::HoleSizes => true,
             Command::Open
             | Command::Close
             | Command::Begin
@@ -308,7 +315,8 @@ enum Pending {
     /// published model on its own thread).
     Waiting(Box<dyn Waiting>),
     /// A command answered when it's waited on, on the waiting thread: `status`, `cancel`,
-    /// `read_logs`, `version`, and `schema`, which take no place in a session's queue, and a
+    /// `read_logs`, `version`, `schema`, and `hole_sizes`, which take no place in a
+    /// session's queue, and a
     /// request refused before it ran, which finds the session it names then.
     Later(Box<dyn FnOnce() -> Answered + Send>),
 }
@@ -604,8 +612,8 @@ impl<P: Clients + 'static> Sessions<P> {
     /// whose answer is its envelope (refused, `ok` false, for a request either reader
     /// refuses). Never waits on a session: the command is queued (or, a published read,
     /// started) before this returns, so a caller's commands to one session run in the
-    /// order it sent them. `status`, `cancel`, `read_logs`, `version`, and `schema` are
-    /// answered when the call is waited on, on the waiting thread
+    /// order it sent them. `status`, `cancel`, `read_logs`, `version`, `schema`, and
+    /// `hole_sizes` are answered when the call is waited on, on the waiting thread
     /// ([`Command::answered_when_waited`]).
     pub fn call_command(&self, command: Command, arguments: &str) -> Calling {
         let _span = tracing::info_span!("call", command = command.as_str()).entered();
@@ -616,10 +624,13 @@ impl<P: Clients + 'static> Sessions<P> {
     }
 
     /// What finds the state of the session `request` names, for its refusal: none for a
-    /// command that takes no session (`version`, `open`, `schema`), whose refusals never
-    /// carry one.
+    /// command that takes no session (`version`, `open`, `schema`, `hole_sizes`), whose
+    /// refusals never carry one.
     fn named(&self, command: Command, request: &Node) -> Named {
-        if matches!(command, Command::Version | Command::Open | Command::Schema) {
+        if matches!(
+            command,
+            Command::Version | Command::Open | Command::Schema | Command::HoleSizes
+        ) {
             return None;
         }
         let session = session_named(request)?;
@@ -706,6 +717,15 @@ impl<P: Clients + 'static> Sessions<P> {
                 model: None,
                 result: super::schema::schema(&r.of),
             }),
+            Command::HoleSizes => {
+                later(named, HoleSizesRequest::read(request), |HoleSizesRequest| {
+                    Response {
+                        session: None,
+                        model: None,
+                        result: Ok(HoleSizes),
+                    }
+                })
+            }
             Command::MassProperties => typed(named, MassPropertiesRequest::read(request), |r| {
                 self.mass_properties(&r.session, r.model, r.feature)
             }),
