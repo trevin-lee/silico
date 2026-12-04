@@ -92,7 +92,7 @@
     hole: '<path d="M2.5 4.5h3.5v4h1.5v7.5h-5zM17.5 4.5H14v4h-1.5v7.5h5z" fill="currentColor" fill-opacity=".3"/><path d="M10 2.5v15" stroke-dasharray="1.5 1.5" opacity=".6"/>',
     hSimple: '<path d="M3 4.5h4.5v11H3zM17 4.5h-4.5v11H17z" fill="currentColor" fill-opacity=".3"/>',
     hCbore: '<path d="M2.5 4.5h3v4h2v7h-5zM17.5 4.5h-3v4h-2v7h5z" fill="currentColor" fill-opacity=".3"/>',
-    hCsink: '<path d="M2.5 4.5h3l2 3.5v7.5h-5zM17.5 4.5h-3l-2 3.5v7.5h5z" fill="currentColor" fill-opacity=".3"/>',
+    hCsink: '<path d="M2.5 4.5H4l4 4.5v6.5H2.5zM17.5 4.5H16l-4 4.5v6.5h5.5z" fill="currentColor" fill-opacity=".3"/>',
     dpFlat: '<path d="M6.5 3v13h7V3"/>',
     dpAngle: '<path d="M6.5 3v10l3.5 4 3.5-4V3"/>',
     toShoulder: '<path d="M5.5 3v9l3 4 3-4V3"/><path d="M16 3v9M14.5 3h3M14.5 12h3"/><path d="M11.5 12h2.5" stroke-dasharray="1 1" opacity=".6"/>',

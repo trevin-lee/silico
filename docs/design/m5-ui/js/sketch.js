@@ -226,7 +226,8 @@
       onMove(e);
       const p = K.cursor; if (!p) return;
       if (K.inf && K.inf.snap) { A().toast('A point is there already: one point, one hole.'); return; }
-      K.points['pt' + K.seq++] = { u: p.u, v: p.v };
+      // With Construction on, the point is construction, and a hole goes at none such (hole.md decision 2).
+      K.points['pt' + K.seq++] = K.opts.construction ? { u: p.u, v: p.v, construction: true } : { u: p.u, v: p.v };
       A().render(); return;
     }
     if (K.tool === 'line') {
@@ -401,10 +402,10 @@
     if (K.holeFor) {
       const pv = K.holeFor.preview; const ring = (u, v, r, dash) => { const pts = []; for (let i = 0; i <= 40; i++) { const t = i / 40 * Math.PI * 2; const q = w2s(u + Math.cos(t) * r, v + Math.sin(t) * r); pts.push(q.x.toFixed(1) + ',' + q.y.toFixed(1)); } return `<polygon points="${pts.join(' ')}" fill="#186add" fill-opacity="${dash ? 0 : 0.16}" stroke="#4676ff" stroke-width="1" ${dash ? 'stroke-dasharray="3 2"' : ''}/>`; };
       const at = (u, v) => (pv.R ? ring(u, v, pv.R, false) + ring(u, v, pv.r, true) : ring(u, v, pv.r, false));
-      for (const p of Object.values(K.points)) if (!p.origin) s += at(p.u, p.v);
-      if (K.tool === 'point' && K.cursor) s += at(K.cursor.u, K.cursor.v);
+      for (const p of Object.values(K.points)) if (!p.origin && !p.construction) s += at(p.u, p.v);
+      if (K.tool === 'point' && K.cursor && !K.opts.construction) s += at(K.cursor.u, K.cursor.v);
     }
-    if (K.opts.points) for (const [id, p] of Object.entries(K.points)) { if (p.origin) continue; const q = w2s(p.u, p.v); s += `<rect x="${q.x - 2.5}" y="${q.y - 2.5}" width="5" height="5" fill="${COL.under}"/>`; }
+    if (K.opts.points) for (const [id, p] of Object.entries(K.points)) { if (p.origin) continue; const q = w2s(p.u, p.v); s += p.construction ? `<rect x="${q.x - 2.5}" y="${q.y - 2.5}" width="5" height="5" fill="none" stroke="${COL.under}" stroke-width="1"/>` : `<rect x="${q.x - 2.5}" y="${q.y - 2.5}" width="5" height="5" fill="${COL.under}"/>`; }
     if (K.tool === 'point' && K.cursor) {
       const c = w2s(K.cursor.u, K.cursor.v);
       if (K.inf && K.inf.align) { const q = K.points[K.inf.align.id]; const Q = w2s(q.u, q.v); s += seg(Q, c, '#4676ff', 1, '2 3'); }
@@ -473,7 +474,7 @@
     const rows = (k, v) => `<div class="prop"><span class="k">${k}</span><span class="v">${v}</span></div>`;
     let body = rows('Plane', K.plane) + rows('Definition', `<span style="color:${col}">${lbl}</span>`);
     if (K.kind === 'bracket') body += rows('Curves', '6 lines') + rows('Points', 6 + (K.unjoined ? 1 : 0)) + rows('Dimensions', (K.placed.tu ? 4 : 3) + K.extra.length + (K.extra.some((x) => x.driven) || K.tuDriven || Object.values(K.drivenFixed).some(Boolean) ? ` <span class="subdued">· ${K.extra.filter((x) => x.driven).length + (K.tuDriven ? 1 : 0) + Object.values(K.drivenFixed).filter(Boolean).length} driven</span>` : '')) + rows('Relations', '6 · H, V');
-    else if (K.holeFor) body += rows('Points', (Object.keys(K.points).length - 1) + ' · each a hole') + rows('Hole', `${A().esc(K.holeFor.dialog.name)} · ⌀${A().fmt(K.holeFor.preview.r * 2, 3)} mm${K.holeFor.preview.R ? ', head ⌀' + A().fmt(K.holeFor.preview.R * 2, 3) + ' mm' : ''}`);
+    else if (K.holeFor) body += rows('Points', (() => { const all = Object.values(K.points).filter((p) => !p.origin); const c = all.filter((p) => p.construction).length; return `${all.length - c} hole${all.length - c === 1 ? '' : 's'}${c ? ` · ${c} construction` : ''}`; })()) + rows('Hole', `${A().esc(K.holeFor.dialog.name)} · ⌀${A().fmt(K.holeFor.preview.r * 2, 3)} mm${K.holeFor.preview.R ? ', head ⌀' + A().fmt(K.holeFor.preview.R * 2, 3) + ' mm' : ''}`);
     else body += rows('Curves', K.lines.length + ' line' + (K.lines.length === 1 ? '' : 's')) + rows('Points', Object.keys(K.points).length - 1) + rows('Relations', K.lines.filter((l) => l.rel).length);
     return `<div class="panel-title">Properties</div><div class="panel-body">
       <div class="prop-head"><div class="ph-icon">${icon('sketch')}</div><div><div class="ph-title">${A().esc(name)}</div><div class="ph-sub">Sketch${K.featureId ? ' · <span class="mono">' + K.featureId + '</span>' : ' · new'}</div></div></div>

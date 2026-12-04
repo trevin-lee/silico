@@ -280,7 +280,7 @@
     shDrop(el) { SH.dropMenu(el, el.dataset.k); },
     shFlip() { SH.flip(); },
     shRestore() { SH.restoreValues(); },
-    shUseMatch() { SH.useMatch(); },
+    shUseMatch(el) { SH.useMatch(el.dataset.i); },
     shRemoveFace(el, e) { e.stopPropagation(); SH.removeFace(el.dataset.k); },
     shClearPositions(el, e) { e.stopPropagation(); SH.clearPositions(); },
     shEditPositions() { SH.editPositions(); },

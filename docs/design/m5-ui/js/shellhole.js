@@ -147,7 +147,7 @@
       if (f.type === 'shell') {
         const P = d.sh[f.id]; const base = f.inputs[0];
         if (!P.faces.length) { fail(f.id, { code: 'invalid_input', title: `${f.name} removes no face`, message: `shell ${f.id} removes no face: a shell opens its solid where it removes faces`, param: 'faces', fix: `name at least one face of ${base}'s solid to remove, as query or elements gives it` }); continue; }
-        if (P.faces.length >= 6) { fail(f.id, { code: 'invalid_input', title: `${f.name} removes every face`, message: `shell ${f.id} removes every face of ${base}'s solid: nothing is left to offset`, param: 'faces', fix: 'keep at least one face of the solid' }); continue; }
+        if (P.faces.length >= 6) { fail(f.id, { code: 'invalid_input', title: `${f.name} removes every face`, message: `the shell removes every face of ${base}'s solid (6), leaving none to make a wall of`, param: 'faces', fix: 'keep at least one face of the solid' }); continue; }
         const t = P.thickness; const kept = (k) => !P.faces.includes(k);
         const left = [0, 1, 2].map((a) => (BOX.hi[a] - BOX.lo[a]) - (P.direction === 'inside' ? t * Object.keys(KEY_AX).filter((k) => KEY_AX[k][0] === a && kept(k)).length : 0));
         if (left.some((x) => x <= 1e-7)) {
@@ -159,7 +159,8 @@
       }
       if (f.type === 'sketch' && d.skp[f.id]) {
         const K = d.skp[f.id];
-        const pl = facePlane(K.face, geo.shell);
+        // On an origin plane (XY here, the stand-in drilling along z), or on a face by its name.
+        const pl = K.face ? facePlane(K.face, geo.shell) : { a: 2, value: 0, n: 1 };
         if (!pl) {
           fail(f.id, { code: 'reference_broken', title: `${f.name} lost its face`,
             message: `${f.id}'s plane.face, "${K.face.slice(0, 40)}"…, names no element of ${f.inputs[0]}'s solid: it isn't one of the elements that solid is made from, or an edit before this feature removed or remade it`,
@@ -203,13 +204,14 @@
         }
         const none = list.filter((h) => h.verdict === 'changed_nothing');
         if (none.length === list.length) {
-          fail(id, { code: 'kernel_failed', title: `${f.name} removes nothing`, message: `hole ${id} removes nothing from its base ${f.inputs[0]}: no hole of it meets the solid${P.extent.reversed ? ' (it runs reversed, away from the material)' : ''}`, fix: "flip the hole's direction, or move the sketch's points onto the base" });
+          // sweep.rs's words for a change of nothing; the stand-in has no measures to fill its counts with.
+          fail(id, { code: 'kernel_failed', title: `${f.name} removes nothing`, message: `hole ${id} removes nothing from its base ${f.inputs[0]}: the result's volume is the base's (its faces, edges, and vertices the base's)`, fix: "flip the hole's direction, or move the sketch's points onto the base" });
           continue;
         }
         if (none.length) {
           const one = none.length === 1;
           problems.push({ feature: id, severity: 'warning', code: 'holes_changed_nothing', title: `${none.length} hole${one ? '' : 's'} of ${f.name} cut${one ? 's' : ''} nothing`,
-            message: `hole ${id}: the hole${one ? '' : 's'} at point${one ? '' : 's'} ${none.map((h) => h.id).join(', ')} of sketch ${P.sketch} remove${one ? 's' : ''} nothing (no face of ${one ? 'it' : 'them'} is in the result)`,
+            message: `hole ${id}: the hole${one ? '' : 's'} at point${one ? '' : 's'} ${none.map((h) => h.id).join(', ')} of sketch ${P.sketch} remove${one ? 's' : ''} nothing (no face of ${one ? 'it' : 'theirs'} is in the result)`,
             elements: none.map((h) => h.id), param: 'sketch', fix: "move the point onto the base, or make it construction if no hole is meant there" });
         }
         geo.holes.push(H);
@@ -280,17 +282,17 @@
       D.name = f ? f.name : 'Shell' + count;
       D.activeBox = 'faces';
       // Faces selected before the command go in, as Fusion's and SolidWorks' preselection does.
-      if (!f) for (const s of S().sel) { const m = VP.model(); const face = m && s.kind === 'face' && m.faces.find((x) => x.id === s.id); if (face && face.key && !face.inside && !D.draft.faces.includes(face.key)) D.draft.faces.push(face.key); }
+      if (!f) for (const s of S().sel) { const m = VP.model(); const face = m && s.kind === 'face' && m.faces.find((x) => x.id === s.id); if (face && face.key && !face.inside && !face.unstable && !D.draft.faces.includes(face.key)) D.draft.faces.push(face.key); }
       D.t.thickness = fmt(D.draft.thickness);
     } else {
       D.draft = f ? clone(d.sh[id]) : firstHole();
       // Edit Feature reopens on Simple with the hole's numbers, and offers the size they match (hole.md §7.8).
       D.ui = { tap: 'simple', size: 'M3', fit: 'medium' };
-      D.match = f ? matchOf(D.draft) : null;
       D.custom = {};
       D.name = f ? f.name : 'Hole' + count; D.nameTyped = !!f;
-      D.activeBox = D.draft.sketch ? null : 'positions';
-      if (!f) { const pre = S().selFeature && d.skp[S().selFeature] ? S().selFeature : null; if (pre) { D.draft.sketch = pre; D.activeBox = null; } }
+      // Positions is the dialog's one box, so it's always active (P8).
+      D.activeBox = 'positions';
+      if (!f) { const pre = S().selFeature && d.skp[S().selFeature] ? S().selFeature : null; if (pre) D.draft.sketch = pre; }
       texts(D);
     }
     Object.assign(D, opts);
@@ -305,13 +307,14 @@
     D.t.tip = P.extent.type === 'blind' && P.extent.drill_point.type === 'angle' ? fmt(P.extent.drill_point.angle) : (D.t.tip || '118');
   }
   // The standard and size whose values a hole's are exactly, where one is (hole.md decision 4).
-  function matchOf(P) {
+  // Every one, worked from the numbers as they are now: clearance by table order, then tap drills.
+  function matchesOf(P) {
+    const out = [];
     for (const r of CLEARANCE) for (const fit of ['fine', 'medium', 'coarse']) {
-      if (r[FIT_COL[fit]] !== P.diameter) continue;
-      if (P.head.type === 'none' || headMatches(P.head, r[0])) return { tap: 'clearance', size: r[0], fit };
+      if (r[FIT_COL[fit]] === P.diameter && (P.head.type === 'none' || headMatches(P.head, r[0]))) out.push({ tap: 'clearance', size: r[0], fit });
     }
-    for (const r of TAP) if (r[2] === P.diameter && (P.head.type === 'none' || headMatches(P.head, r[0]))) return { tap: 'tapped', size: r[0] };
-    return null;
+    for (const r of TAP) if (r[2] === P.diameter && (P.head.type === 'none' || headMatches(P.head, r[0]))) out.push({ tap: 'tapped', size: r[0] });
+    return out;
   }
   function headMatches(h, size) {
     if (h.type === 'counterbore') { const c = row(CBORE, size); return !!c && c[1] === h.diameter && c[2] === h.depth; }
@@ -362,6 +365,7 @@
         } else if (D.type === 'hole') d.features[at].inputs = [d.features[at].inputs[0], D.draft.sketch];
         d.sh[D.featureId] = clone(D.draft);
       } else if (at >= 0 && D.isNew) { d.features.splice(at, 1); delete d.sh[D.featureId]; }
+      else if (at >= 0) d.sh[D.featureId] = clone(D.draft); // an edit's draft, refused by the gate, never the old feature shown
     }, { noUndo: true, preview: true });
     highlight(); app.render();
   }
@@ -438,16 +442,17 @@
     rows += `<div class="prop"><span class="k">Faces</span><div class="selbox multi ${D.activeBox === 'faces' ? 'active' : ''}" data-act="activateBox" data-box="faces" data-tip="Selection box" data-tipd="Click a face of the body in the canvas to remove it, and again to keep it">${chips ? chips + `<span style="flex:1"></span><span class="subdued" style="font-size:11px">${P.faces.length}</span>` : '<span class="subdued">Select faces to remove</span>'}</div></div>`;
     rows += numRow('Thickness', 'thickness', D, 'mm');
     rows += segRow('Direction', 'direction', P.direction, [['inside', 'dirInside', 'Inside', 'The walls are offset into the body (SolidWorks\' default)'], ['outside', 'dirOutside', 'Outside', 'The walls are offset out of the body (SolidWorks\' Shell outward)']]);
-    rows += dropRow('Type', 'join', P.join === 'arc' ? 'Rounded Offset' : 'Sharp Offset', { icon: P.join === 'arc' ? 'joinRound' : 'joinSharp', tipd: 'Where offset faces part: Sharp Offset extends them to meet, Rounded Offset rounds between them' });
+    rows += dropRow('Type', 'join', P.join === 'arc' ? 'Rounded Offset' : 'Sharp Offset', { icon: P.join === 'arc' ? 'joinRound' : 'joinSharp', tipd: 'Where offset faces part (convex edges outward, concave ones inward): Sharp Offset extends them to meet, Rounded Offset rounds between them' });
     let hints = '';
     // A join matters only where offset faces part: convex edges outward, concave ones inward (shell.md §7).
-    if (P.direction === 'outside' && P.join === 'arc' && P.faces.length) hints += `<div class="hint-block">Prototype: the stand-in draws an outward Rounded Offset's edges sharp. The kernel rounds them, a tube along each edge and a ball at each corner (shell.md §3).</div>`;
-    if (P.direction === 'inside' && P.faces.length) hints += `<div class="hint-block">On this box, inward, <b>Sharp Offset</b> and <b>Rounded Offset</b> give the same shell: the type only matters where offset faces part, at its convex edges outward.</div>`;
     // Outward, a reference to a base face moves to the other side of the wall (shell.md §3).
-    const refs = d.features.filter((f) => d.skp[f.id] && /h0000001\.shell\.Face\(G /.test(d.skp[f.id].face));
+    // Any later feature that stores a name of a face of the base the shell keeps, or of its offset (a face
+    // sketch here; a fillet's or chamfer's edge between them in the app), moves with its face.
+    const kept = Object.keys(Geo.BOX_FACES).filter((k) => !P.faces.includes(k)).map((k) => Geo.BOX_FACES[k]);
+    const refs = d.features.filter((f) => d.skp[f.id] && d.skp[f.id].face && kept.some((n) => d.skp[f.id].face === n || d.skp[f.id].face === `${D.featureId}.shell.Face(G ${n})`));
     if (D.featureId === 'h0000001' && refs.length) {
       const was = d.sh.h0000001 && clone(D.openSnap) && JSON.parse(D.openSnap).sh && JSON.parse(D.openSnap).sh.h0000001;
-      if (was && was.direction !== P.direction) hints += `<div class="err-card info"><div class="ec-head">${icon('info')}<span class="t">${esc(refs.map((f) => f.name).join(', '))} move${refs.length === 1 ? 's' : ''} with the wall</span></div><div class="ec-body"><p>${esc(refs[0].name)} is sketched on the floor's ${was.direction === 'inside' ? 'inside' : 'outside'} face, the shell's offset of the box's bottom. ${P.direction === 'outside' ? 'Outward' : 'Inward'}, that offset is the floor's ${P.direction === 'outside' ? 'outside' : 'inside'}, so the sketch, and the holes drilled from it, go there.</p></div></div>`;
+      if (was && was.direction !== P.direction) hints += `<div class="err-card info"><div class="ec-head">${icon('info')}<span class="t">${esc(refs.map((f) => f.name).join(', '))} move${refs.length === 1 ? 's' : ''} with the wall</span></div><div class="ec-body"><p>${esc(refs[0].name)} is sketched on ${/shell\.Face/.test(d.skp[refs[0].id].face) ? "the shell's offset of the box's bottom, the floor's " + (was.direction === 'inside' ? 'inside' : 'outside') : "the box's bottom, the floor's " + (was.direction === 'inside' ? 'outside' : 'inside')}. ${P.direction === 'outside' ? 'Outward' : 'Inward'}, a face the shell keeps and its offset change sides of the wall, so the sketch, and what's made from it, go to the other side.</p></div></div>`;
     }
     if (D.activeBox === 'faces') hints += `<div class="hint-block">The <b>Faces</b> box is active (blue). Click a face of the body in the canvas to remove it; click it again to keep it.</div>`;
     D.hints = hints;
@@ -460,8 +465,8 @@
     let rows = app.sectionHtml('Inputs');
     const sk = P.sketch && d.features.find((x) => x.id === P.sketch);
     const nHoles = sk && d.skp[sk.id] ? Object.values(d.skp[sk.id].points).filter((p) => !p.construction).length : 0;
-    const chip = sk ? `<span class="chip" data-tip="${esc(holeCount(d, D) || 'No points')}">${icon('sketch')} ${esc(sk.name)}<button class="chip-x" data-act="shClearPositions" aria-label="Clear Positions">${icon('close')}</button></span><span style="flex:1"></span><span class="subdued" style="font-size:11px" data-tip="Holes" data-tipd="One at each point that isn't construction">${nHoles}</span>` : '';
-    rows += `<div class="prop"><span class="k">Positions</span><div style="display:flex;gap:4px;min-width:0"><div class="selbox multi ${D.activeBox === 'positions' ? 'active' : ''}" style="flex:1" data-act="activateBox" data-box="positions" data-tip="Selection box" data-tipd="A sketch in the browser or the timeline: a hole at each of its points that isn't construction. Or a flat face, to sketch the points on it">${chip || '<span class="subdued">A sketch, or a flat face</span>'}</div>
+    const chip = sk ? `<span class="chip" data-tip="${esc(holeCount(d, D) || 'No points')}">${icon('sketch')} ${esc(sk.name)}<button class="chip-x" data-act="shClearPositions" aria-label="Clear Positions">${icon('close')}</button></span><span style="flex:1"></span><span class="subdued" style="font-size:11px;flex:none" data-tip="Holes" data-tipd="One at each point that isn't construction">${nHoles}</span>` : '';
+    rows += `<div class="prop"><span class="k">Positions</span><div style="display:flex;gap:4px;min-width:0"><div class="selbox ${D.activeBox === 'positions' ? 'active' : ''}" style="flex:1" data-act="activateBox" data-box="positions" data-tip="Selection box" data-tipd="A sketch in the browser or the timeline: a hole at each of its points that isn't construction. Or a flat face, to sketch the points on it">${chip || '<span class="subdued">A sketch, or a flat face</span>'}</div>
       <button class="ab-btn flip" data-act="shEditPositions" ${sk ? '' : 'disabled'} aria-label="Edit positions" data-tip="Edit positions" data-tipd="${sk ? 'Opens ' + esc(sk.name) + ' in sketch mode with the Point tool, as the Hole Wizard\'s Positions tab. Finish comes back here' : 'Pick a sketch or a flat face first'}">${icon('point')}</button></div></div>`;
     rows += `<div class="prop"><span class="k">Extents</span><div style="display:flex;gap:4px;min-width:0"><button class="field select" style="flex:1" data-act="shDrop" data-k="extent" aria-haspopup="menu" data-tip="Extents" data-tipd="Distance: a blind hole, its depth from the sketch's plane. All: through all of the body">${e.type === 'blind' ? 'Distance' : 'All'} ${icon('down')}</button>
       <button class="ab-btn flip ${e.reversed ? 'on' : ''}" data-act="shFlip" aria-pressed="${!!e.reversed}" aria-label="Flip Direction" data-tip="Flip Direction" data-tipd="Turns the hole round to run along the sketch's normal (writes reversed). The arrow in the canvas flips it too">${icon('flip')}</button></div></div>`;
@@ -477,33 +482,38 @@
       if (nCustom) rows += `<div class="prop"><span class="k"></span><span class="v"><span class="subdued">${nCustom} custom</span><button class="btn btn-ghost" style="margin-left:auto;height:20px" data-act="shRestore" data-tip="Restore Default Values" data-tipd="Puts ${esc(U.size)}'s table values back (SolidWorks' Custom Sizing)">Restore</button></span></div>`;
     }
     rows += diagram(D);
-    rows += numRow('Diameter', 'diameter', D, 'mm', { dim: 'dia', custom: D.custom.diameter && U.tap !== 'simple' });
+    // fusion.md's order: Drill Point, Depth, Diameter, Tip Angle, then the head's (Counterbore Depth before its
+    // Diameter); Depth to, SolidWorks', after the Tip Angle it measures with.
     if (e.type === 'blind') {
-      rows += numRow('Depth', 'depth', D, 'mm', { dim: 'depth' });
       rows += segRow('Drill Point', 'dp', e.drill_point.type, [['flat', 'dpFlat', 'Flat', 'A flat floor at the depth'], ['angle', 'dpAngle', 'Angle', "A drill's cone at the Tip Angle"]]);
-      if (e.drill_point.type === 'angle') {
-        rows += numRow('Tip Angle', 'tip', D, '°', { dim: 'tip' });
-        rows += segRow('Depth to', 'to', e.drill_point.depth_to, [['shoulder', 'toShoulder', 'Shoulder', 'The depth ends where the wall ends and the cone begins (SolidWorks\' Depth to Shoulder)'], ['tip', 'toTip', 'Tip', 'The depth ends at the cone\'s point (SolidWorks\' Depth to Tip)']]);
-      }
+      rows += numRow('Depth', 'depth', D, 'mm', { dim: 'depth' });
     } else rows += `<div class="prop"><span class="k">Drill Point</span><span class="v subdued" data-tip="No drill point" data-tipd="A hole through all is flat: it has no bottom for a drill point (SolidWorks)">None · through all</span></div>`;
+    rows += numRow('Diameter', 'diameter', D, 'mm', { dim: 'dia', custom: D.custom.diameter && U.tap !== 'simple' });
+    if (e.type === 'blind' && e.drill_point.type === 'angle') {
+      rows += numRow('Tip Angle', 'tip', D, '°', { dim: 'tip' });
+      rows += segRow('Depth to', 'to', e.drill_point.depth_to, [['shoulder', 'toShoulder', 'Shoulder', 'The depth ends where the wall ends and the cone begins (SolidWorks\' Depth to Shoulder)'], ['tip', 'toTip', 'Tip', 'The depth ends at the cone\'s point (SolidWorks\' Depth to Tip)']]);
+    }
     if (P.head.type === 'counterbore') {
       rows += app.sectionHtml('Counterbore');
-      rows += numRow('Diameter', 'hdia', D, 'mm', { dim: 'hdia', aria: 'Counterbore Diameter', custom: D.custom.hdia && U.tap !== 'simple', placeholder: 'Type it' });
       rows += numRow('Depth', 'hdepth', D, 'mm', { dim: 'hdepth', aria: 'Counterbore Depth', custom: D.custom.hdepth && U.tap !== 'simple', placeholder: 'Type it' });
+      rows += numRow('Diameter', 'hdia', D, 'mm', { dim: 'hdia', aria: 'Counterbore Diameter', custom: D.custom.hdia && U.tap !== 'simple', placeholder: 'Type it' });
     } else if (P.head.type === 'countersink') {
       rows += app.sectionHtml('Countersink');
       rows += numRow('Diameter', 'hdia', D, 'mm', { dim: 'hdia', aria: 'Countersink Diameter', custom: D.custom.hdia && U.tap !== 'simple', placeholder: 'Type it' });
       rows += numRow('Angle', 'hangle', D, '°', { dim: 'hangle', aria: 'Countersink Angle', custom: D.custom.hangle && U.tap !== 'simple', placeholder: 'Type it' });
     }
     let hints = '';
-    if (D.match && U.tap === 'simple') {
-      const m = D.match; const what = m.tap === 'tapped' ? `ISO 2306's ${m.size} tap drill` : `ISO 273's ${m.size}, ${FIT_LABEL[m.fit].toLowerCase()} fit`;
-      hints += `<div class="err-card info"><div class="ec-head">${icon('info')}<span class="t">These are ${esc(m.size)}'s values</span></div><div class="ec-body"><p>The diameter is ${esc(what)}${P.head.type === 'none' ? '' : `, and the ${P.head.type} ISO ${P.head.type === 'counterbore' ? '4762' : '10642'}'s`}. The file holds the numbers alone, so the hole reopens on Simple.</p><div class="ec-actions"><button class="btn btn-secondary" data-act="shUseMatch">Use ${esc(m.size)}${m.fit ? ', ' + esc(FIT_WORD[m.fit]) : ''}</button></div></div></div>`;
+    // Edit Feature: the sizes whose values the hole's numbers are exactly, as they are now (hole.md §7.8).
+    const ms = !D.isNew && U.tap === 'simple' ? matchesOf(P) : [];
+    if (ms.length) {
+      const said = (m) => (m.tap === 'tapped' ? `ISO 2306's ${m.size} tap drill` : `ISO 273's ${m.size}, ${FIT_LABEL[m.fit].toLowerCase()} fit`);
+      const btn = (m, i) => `<button class="btn btn-secondary" data-act="shUseMatch" data-i="${i}" data-tip="Use ${esc(m.size)}" data-tipd="Sets Hole Tap Type, Size${m.fit ? ', and Fit' : ''} to these. No number changes">Use ${esc(m.size)}${m.fit ? ', ' + esc(FIT_WORD[m.fit]) : ', tapped'}</button>`;
+      hints += `<div class="err-card info"><div class="ec-head">${icon('info')}<span class="t">${ms.length === 1 ? `These are ${esc(ms[0].size)}'s values` : `These values are ${ms.length} sizes'`}</span></div><div class="ec-body"><p>${ms.length === 1 ? `The diameter is ${esc(said(ms[0]))}${P.head.type === 'none' ? '' : `, and the ${P.head.type} ISO ${P.head.type === 'counterbore' ? '4762' : '10642'}'s`}.` : `The diameter is ${esc(ms.slice(0, 3).map(said).join(', '))}${ms.length > 3 ? ', and more' : ''}.`} The file holds the numbers alone, so the hole reopens on Simple.</p><div class="ec-actions">${ms.slice(0, 3).map(btn).join('')}</div></div></div>`;
     }
     if (D.headMissing) hints += `<div class="hint-block">${esc(D.headMissing)}</div>`;
     if (U.tap === 'simple' && P.head.type !== 'none' && !headComplete(P.head)) hints += `<div class="hint-block">Simple fills nothing: type the ${P.head.type}'s values, or pick <b>Clearance</b> or <b>Tapped</b> to fill them from a size.</div>`;
-    if (D.activeBox === 'positions') hints += `<div class="hint-block"><b>Positions</b> is active (blue). Click a sketch in the browser or the timeline: a hole goes at each of its points that isn't construction. Or click a flat face to sketch the points on it, as the Hole Wizard's Positions tab.</div>`;
-    else if (sk) hints += `<div class="hint-block">Each point of <b>${esc(sk.name)}</b> that isn't construction is a hole. <b>Edit positions</b> ${icon('point')} opens it with the Point tool; Finish comes back here.</div>`;
+    if (!sk) hints += `<div class="hint-block"><b>Positions</b> is active (blue). Click a sketch in the browser or the timeline: a hole goes at each of its points that isn't construction. Or click a flat face to sketch the points on it, as the Hole Wizard's Positions tab.</div>`;
+    else hints += `<div class="hint-block">Each point of <b>${esc(sk.name)}</b> that isn't construction is a hole. <b>Edit positions</b> ${icon('point')} opens it with the Point tool; Finish comes back here.</div>`;
     D.hints = hints;
     const what = !P.sketch ? 'Select the positions: a sketch, or a flat face to sketch on.' : `Type the ${P.head.type}'s values.`;
     return frame(D, d, rows, what);
@@ -604,7 +614,7 @@
     } }));
     if (k === 'tap') items = ['simple', 'clearance', 'tapped'].map((t) => ({ label: tick(D.ui.tap === t) + TAP_LABEL[t], run: () => {
       D.ui.tap = t; if (t !== 'simple' && !sizes(t).includes(D.ui.size)) D.ui.size = 'M3';
-      D.custom = {}; D.match = null; fill(D); apply();
+      D.custom = {}; fill(D); apply();
     } }));
     if (k === 'size') items = sizes(D.ui.tap).map((z) => ({ label: tick(D.ui.size === z) + z, sub: D.ui.tap === 'tapped' ? '⌀' + row(TAP, z)[2] : '⌀' + row(CLEARANCE, z)[FIT_COL[D.ui.fit]], run: () => { D.ui.size = z; fill(D); apply(); } }));
     if (k === 'fit') items = ['fine', 'medium', 'coarse'].map((f) => ({ label: tick(D.ui.fit === f) + FIT_LABEL[f], sub: '⌀' + row(CLEARANCE, D.ui.size)[FIT_COL[f]], run: () => { D.ui.fit = f; fill(D); apply(); } }));
@@ -613,9 +623,9 @@
   let MENU = () => {};
   function flip() { const D = S().dialog; if (!D || !D.sh) return; D.draft.extent.reversed = !D.draft.extent.reversed; apply(); }
   function restoreValues() { const D = S().dialog; fill(D, { restore: true }); apply(); }
-  function useMatch() { const D = S().dialog; const m = D.match; if (!m) return; D.ui = { tap: m.tap, size: m.size, fit: m.fit || 'medium' }; D.match = null; D.custom = {}; fill(D); apply(); }
+  function useMatch(i) { const D = S().dialog; const m = matchesOf(D.draft)[+i || 0]; if (!m) return; D.ui = { tap: m.tap, size: m.size, fit: m.fit || 'medium' }; D.custom = {}; fill(D); apply(); }
   function removeFace(k) { const D = S().dialog; D.draft.faces = D.draft.faces.filter((x) => x !== k); D.activeBox = 'faces'; apply(); }
-  function clearPositions() { const D = S().dialog; D.draft.sketch = null; D.activeBox = 'positions'; apply(); }
+  function clearPositions() { const D = S().dialog; D.draft.sketch = null; apply(); }
 
   // A pick while a Shell or Hole dialog is open: into its one box, or refused in a toast saying why.
   function pick(what) {
@@ -628,7 +638,8 @@
       // The shell's own faces, the inside it makes, aren't its base's (shell.md §3).
       if (f.maker === D.featureId && !f.key || (f.inside && f.stable.startsWith(D.featureId))) { app.toast(`${what.id} is a face ${D.name} makes (${f.stable.slice(0, 34)}…), not one of its base's. Pick a face of Box.`, 'warn', 'err'); return; }
       if (f.maker.startsWith('h') && f.maker !== D.featureId) { app.toast(`${what.id} is a face a later feature makes, not one of Box's. Pick a face of Box.`, 'warn', 'err'); return; }
-      if (f.unstable) { app.toast(`${what.id} can't be stored: its name, ${f.stable.slice(0, 30)}…, is unstable (it came about as another element did, or is its number), so an edit could make it another element.`, 'warn', 'err'); return; }
+      // references::unstable's words.
+      if (f.unstable) { app.toast(`${what.id} can't go in Faces: "${f.stable.slice(0, 30)}…" names a face, whose name is unstable (it came about as another element did, or is its number): an edit could make it another element.`, 'warn', 'err'); return; }
       if (!f.key) return;
       if (D.activeBox !== 'faces') D.activeBox = 'faces';
       const has = P.faces.includes(f.key);
@@ -643,9 +654,12 @@
       const at = d.features.findIndex((x) => x.id === D.featureId);
       if (at >= 0 && d.features.findIndex((x) => x.id === f.id) > at) { app.toast(`${f.name} comes after ${D.name}: a hole's sketch is before it.`, 'warn', 'err'); return; }
       if (!d.skp[f.id]) { app.toast(`${f.name} isn't on the floor: this prototype drills from the sketches it places on the box (Mount points, or one you sketch here).`, 'warn', 'err'); return; }
-      P.sketch = f.id; D.activeBox = null; apply(); return;
+      if (P.sketch && P.sketch !== f.id) app.toast(`Positions holds ${f.name} now, in place of ${A().featName(d, P.sketch)}.`);
+      P.sketch = f.id; apply(); return;
     }
-    if (what.word && what.word.length === 2) { startPositions({ plane: what.word.toUpperCase() }); return; }
+    // A face or a plane opens a new positions sketch; while Positions holds one, it's refused (P8.5's words).
+    if (P.sketch && (what.kind === 'face' || (what.word && what.word.length === 2))) { app.toast(`Positions holds ${A().featName(d, P.sketch)}. Clear it (×) to sketch on another face, or Edit positions to change its points.`, 'warn', 'err'); return; }
+    if (what.word && what.word.length === 2) { if (what.word !== 'xy') { app.toast('This prototype drills along z: sketch the positions on XY or a flat face across z.', 'warn', 'err'); return; } startPositions({ plane: 'XY' }); return; }
     if (what.kind === 'face') {
       if (what.ref.kind !== 'plane') { app.toast(`${what.id} is curved: hole positions are sketched on a flat face.`, 'warn', 'err'); return; }
       if (Math.abs(what.ref.normal[2]) < 0.5) { app.toast('This prototype drills along z: sketch the positions on the floor or another flat face across z.', 'warn', 'err'); return; }
@@ -678,7 +692,7 @@
     const app = A(); const d = app.doc(); const D = held; held = null; if (!D) return;
     S().dialog = D;
     if (finished) {
-      const pts = Object.fromEntries(Object.entries(K.points).filter(([, p]) => !p.origin).map(([k, p], i) => [k.startsWith('pt') ? 'pc' + String(i + 1).padStart(6, '0') : k, { u: Math.round(p.u * 1000) / 1000, v: Math.round(p.v * 1000) / 1000 }]));
+      const pts = Object.fromEntries(Object.entries(K.points).filter(([, p]) => !p.origin).map(([k, p], i) => [k.startsWith('pt') ? 'pc' + String(i + 1).padStart(6, '0') : k, p.construction ? { u: p.u, v: p.v, construction: true } : { u: p.u, v: p.v }]));
       const H = K.holeFor;
       app.edit((dd) => {
         if (H.sketch) { dd.skp[H.sketch].points = pts; return; }
@@ -687,13 +701,13 @@
         const at = dd.features.findIndex((f) => f.id === D.featureId);
         const sk = { id, type: 'sketch', name: K.name, plane: H.face ? 'Face' : K.plane, inputs: H.face ? [lastSolid(dd, at >= 0 ? D.featureId : null).id] : [] };
         if (at >= 0) dd.features.splice(at, 0, sk); else dd.features.push(sk);
-        dd.skp[id] = { face: H.face || FLOOR, points: pts };
+        dd.skp[id] = H.face ? { face: H.face, points: pts } : { plane: K.plane, points: pts };
         dd.sketchState[id] = 'under';
         D.draft.sketch = id;
       }, { noUndo: true, preview: true });
-      D.activeBox = null;
       apply();
-      app.toast(`${Object.keys(pts).length} point${Object.keys(pts).length === 1 ? '' : 's'} in ${K.name}: each is a hole.`, 'check');
+      const n = Object.values(pts).filter((p) => !p.construction).length;
+      app.toast(`${n} hole${n === 1 ? '' : 's'} at the points of ${K.name}.`, 'check');
     } else app.render();
   }
 
@@ -832,8 +846,12 @@
       return true;
     }
     if (k === '11e') {
+      // A new hole at Mount points, the counterbores removed first: Tapped, M3, blind, its drill point to the tip.
       openEnclosure(true); steep();
-      at(300, () => { open('hole', 'h0000002'); useMatch(); const D = S().dialog; D.ui.tap = 'tapped'; seg('head', 'none'); fill(D); D.draft.extent = { type: 'blind', depth: 3, drill_point: { type: 'angle', angle: 118, depth_to: 'tip' }, reversed: false }; texts(D); apply(); });
+      at(300, () => {
+        A().edit((dd) => { dd.features = dd.features.filter((f) => f.id !== 'h0000002'); delete dd.sh.h0000002; }, { label: 'Delete M3 counterbore, normal fit' });
+        at(300, () => { open('hole', null); const D = S().dialog; D.draft.sketch = 's0000002'; D.ui = { tap: 'tapped', size: 'M3', fit: 'medium' }; fill(D); D.draft.extent = { type: 'blind', depth: 3, drill_point: { type: 'angle', angle: 118, depth_to: 'tip' }, reversed: false }; texts(D); apply(); });
+      });
       return true;
     }
     if (k === '11f') {
