@@ -6322,11 +6322,16 @@ impl<K: Kernel + 'static> Engine<K> {
                     Job::Make(key) => plan.steps.get(&key).map(Step::inputs).unwrap_or_default(),
                     Job::Measure(key) => vec![key],
                 };
+                // A through-all hole's faces read their base's summary: a base summarized but
+                // still being described is given them with it. No other step reads one.
+                let hole_through = matches!(
+                    job,
+                    Job::Make(key) if matches!(plan.steps.get(&key), Some(Step::HoleThrough { .. }))
+                );
                 let inputs: Vec<Arc<Built>> = keys
                     .iter()
                     .filter_map(|input| match s.done.get(input) {
-                        // A solid summarized but still being described: its summary with it.
-                        Some(Ok(built)) if built.summary().is_none() => {
+                        Some(Ok(built)) if hole_through && built.summary().is_none() => {
                             Some(s.summarized.get(input).map_or_else(
                                 || Arc::clone(built),
                                 |summary| Arc::new(built.summarized(summary.clone())),

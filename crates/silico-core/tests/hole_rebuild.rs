@@ -785,6 +785,23 @@ fn a_through_all_holes_faces_wait_for_its_bases_summary_not_its_description() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(hole_faces(engine.kernel()).len(), 1);
+    // And the base summarized once: the hole's faces took its measure's summary.
+    let shapes: Vec<_> = engine
+        .kernel()
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::Summarize { shape } => Some(shape),
+            _ => None,
+        })
+        .collect();
+    for (i, shape) in shapes.iter().enumerate() {
+        assert!(
+            !shapes[..i].contains(shape),
+            "a shape was summarized twice ({} summaries in all)",
+            shapes.len()
+        );
+    }
     hold.release();
     assert!(matches!(
         run.wait_timeout(Duration::from_secs(60)),

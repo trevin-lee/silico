@@ -773,6 +773,8 @@ fn a_first_point_past_a_kilometre_of_the_origin_or_a_far_point_along_z_is_refuse
         &[(&a, [0.0, 0.0], [0.0, 0.0, 1.2e6])],
     )
     .unwrap();
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.feature(), Some("h0000001"));
     assert_eq!(error.parameter(), Some("sketch"));
     assert_eq!(error.elements(), ["pa000001"]);
     assert_eq!(
