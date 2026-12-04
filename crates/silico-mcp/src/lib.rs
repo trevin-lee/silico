@@ -24,11 +24,10 @@
 //! never wait on a session (`Command::answered_when_waited`: `status`, `cancel`,
 //! `read_logs`, `version`, `schema`, and `hole_sizes`) take no slot: they're answered in
 //! turn on one thread of the server's, with its other replies, so a `cancel` is answered
-//! even with every slot held. Every message is written whole
-//! under one lock on the output; whether a call is answered or cancelled is decided under a
-//! lock of its own, never the output's, so the reader never waits on a slow client's output
-//! but when the replies it has queued pass [`MAX_QUEUED_REPLIES`] (backpressure, never an
-//! unbounded queue).
+//! even with every slot held. Every message is written whole under one lock on the output;
+//! whether a call is answered or cancelled is decided under a lock of its own, never the
+//! output's, so the reader never waits on a slow client's output but when the replies it
+//! has queued pass [`MAX_QUEUED_REPLIES`] (backpressure, never an unbounded queue).
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};

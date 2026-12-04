@@ -1,8 +1,9 @@
-//! Running calls (docs/design/m4.9-mcp.md, *Running a call*): cancellation stops a call
-//! and it gets no reply; progress only grows; at most 64 calls wait on sessions at once,
+//! Running calls (docs/design/m4.9-mcp.md, *Running a call*): cancellation stops a call and
+//! it gets no reply; progress only grows; at most 64 calls wait on sessions at once,
 //! `status`, `cancel`, `read_logs`, `version`, `schema`, and `hole_sizes` outside that;
-//! calls back to back on a session run in the order sent. Timing comes from the fake kernel's holds, never the
-//! clock. Expected values: the note's rules and messages, written here by hand.
+//! calls back to back on a session run in the order sent. Timing comes from the fake
+//! kernel's holds, never the clock. Expected values: the note's rules and messages, written
+//! here by hand.
 
 use serde_json::{Value, json};
 use silico_core::kernel::{Op, Primitive};
@@ -250,6 +251,7 @@ fn past_64_calls_waiting_a_call_is_refused_at_once_but_status_and_cancel_still_a
     assert_eq!(status["result"]["running"], "check");
     assert_eq!(c.envelope(202, "version", "{}")["ok"], true);
     assert_eq!(c.envelope(203, "schema", r#"{"of": "close"}"#)["ok"], true);
+    assert_eq!(c.envelope(299, "hole_sizes", "{}")["ok"], true);
     assert_eq!(c.kernel.asked().len(), asked);
     // The cancel's reply is queued with the others, and the check it stops answers from
     // its own thread, so that answer may come first: kept, and counted, not passed over

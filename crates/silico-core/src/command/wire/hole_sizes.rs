@@ -112,7 +112,7 @@ impl JsonSchema for FillsSchema {
         words(
             "What a table's values fill in a hole: `diameter`, its `diameter`. (The head-cut \
              tables, when they come, fill its `head`.)",
-            [Fills::Diameter.word()],
+            Fills::ALL.map(Fills::word),
         )
     }
 }

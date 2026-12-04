@@ -22,6 +22,9 @@ pub enum Fills {
 }
 
 impl Fills {
+    /// Every value, so the schema's words are every word written.
+    pub const ALL: [Fills; 1] = [Fills::Diameter];
+
     /// The word `hole_sizes` writes.
     pub const fn word(self) -> &'static str {
         match self {
@@ -31,7 +34,7 @@ impl Fills {
 }
 
 /// A clearance hole's three series, ISO 273's fine, medium, and coarse (H12, H13, H14),
-/// SolidWorks' and ASME B18.2.8's close, normal, and loose: diameters in millimetres, for the
+/// SolidWorks' and ASME B18.2.8's close, normal, and loose: the hole's diameters, for the
 /// screw of `size` (its nominal `thread` diameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clearance {
@@ -44,7 +47,7 @@ pub struct Clearance {
 
 /// A tapped hole's drill for an ISO metric coarse thread of `size` (its nominal `thread`
 /// diameter and its `pitch`): the hole's diameter where the thread isn't modelled, as
-/// SolidWorks' tapped hole "cuts the hole at the tap drill diameter". Millimetres.
+/// SolidWorks' tapped hole "cuts the hole at the tap drill diameter".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TapDrill {
     pub size: &'static str,
