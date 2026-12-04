@@ -410,8 +410,17 @@ fn tolerance(
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
-            // Any other: a primitive other than a box, a fillet, a chamfer, a boolean.
-            _ => true,
+            // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
+            // so a new one has to.
+            Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. } => true,
         };
         let based = !feature.operation.inputs().is_empty();
         if based && (curved || own) && !exact_cut {
