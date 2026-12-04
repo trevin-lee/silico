@@ -498,7 +498,90 @@ pub fn blind_refused(
         }
     }
     let drawn = section(diameter, head, End::Blind { depth, drill_point });
-    unbuildable(&drawn)
+    let angle = match drill_point {
+        DrillPoint::Angle { angle, .. } => Some(angle),
+        DrillPoint::Flat => None,
+    };
+    drawn_refused(id, diameter, head, angle, &drawn)
+}
+
+/// The refusal of a drawn `section` the kernel would build wrong or refuse, if it would: a
+/// cone so slender that OCCT would turn its line into a cylinder ([`slender`]), then
+/// anything else the faces request refuses ([`unbuildable`]). `angle` is the drill point's,
+/// if it has one.
+fn drawn_refused(
+    id: &str,
+    diameter: Length,
+    head: HoleHead,
+    angle: Option<Angle>,
+    section: &Section,
+) -> Option<Refusal> {
+    slender(id, diameter, head, angle, section).or_else(|| unbuildable(section))
+}
+
+/// The refusal of a cone of `section` (a countersink's or a drill point's) whose line is so
+/// near the axis's direction that OCCT turns it into a cylinder, not a cone: its length
+/// within OCCT's 1e-7 of its length along the axis (`GeomAdaptor_SurfaceOfRevolution`,
+/// which a revolution's face takes its surface from), a needle whose wall the kernel builds
+/// as a cylinder of its base's radius, a valid solid of the wrong volume (break-it's, a
+/// ⌀0.002 hole at 0.01°), where FreeCAD's revolve of it fails. The rule exactly, on the
+/// section's numbers.
+fn slender(
+    id: &str,
+    diameter: Length,
+    head: HoleHead,
+    angle: Option<Angle>,
+    section: &Section,
+) -> Option<Refusal> {
+    let n = section.points.len();
+    for (i, role) in section.curves.iter().enumerate() {
+        if !matches!(role, Role::Tip | Role::Sink) {
+            continue;
+        }
+        let (Some((_, from)), Some((_, to))) =
+            (section.points.get(i), section.points.get((i + 1) % n))
+        else {
+            continue;
+        };
+        let (dr, ds) = (to[0] - from[0], to[1] - from[1]);
+        let length = (dr * dr + ds * ds).sqrt();
+        let along = ds.abs();
+        if length - along > LENGTH_TOLERANCE {
+            continue;
+        }
+        let cause = Some(format!(
+            "OCCT takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: this cone's side is {} mm, and {} mm along the hole",
+            mm(length),
+            mm(along)
+        ));
+        return Some(match (role, head) {
+            (
+                Role::Sink,
+                HoleHead::Countersink {
+                    diameter: across,
+                    angle,
+                },
+            ) => Refusal {
+                parameter: "head.angle",
+                message: format!(
+                    "hole {id}'s countersink, {across} mm across at {angle}°, is too slender for OCCT to build as a cone"
+                ),
+                cause,
+                suggestion: "give the countersink a wider angle".to_owned(),
+            },
+            _ => Refusal {
+                parameter: "extent.drill_point.angle",
+                message: format!(
+                    "hole {id}'s drill point, {}° on a {diameter} mm hole, is too slender for OCCT to build as a cone",
+                    angle.map_or_else(String::new, |a| a.to_string())
+                ),
+                cause,
+                suggestion: "give the drill point a wider angle, or the hole a larger diameter"
+                    .to_owned(),
+            },
+        });
+    }
+    None
 }
 
 /// The refusal of a section the faces request would refuse, if it would: a check after the
@@ -518,7 +601,8 @@ fn unbuildable(section: &Section) -> Option<Refusal> {
 /// A through-all hole's section, `length` the through-all length the rebuild worked out
 /// from its base and its points ([`silico_protocol::through_all_length`]), or its refusal
 /// (section 7.5, the rebuild's): a head as deep as that length, or within OCCT's tolerance
-/// of it.
+/// of it; a countersink too slender to build; or a section the faces request refuses, in
+/// the hole's words, as a blind hole's is.
 pub fn through(
     id: &str,
     diameter: Length,
@@ -532,7 +616,11 @@ pub fn through(
         }
         return Err(refusal);
     }
-    Ok(section(diameter, head, End::Through { length }))
+    let drawn = section(diameter, head, End::Through { length });
+    match drawn_refused(id, diameter, head, None, &drawn) {
+        Some(refusal) => Err(refusal),
+        None => Ok(drawn),
+    }
 }
 
 /// A through-all hole's faces, as its rebuild draws them on `frame` once its base is built

@@ -640,3 +640,75 @@ fn the_warnings_words_name_one_hole_or_several_points() {
         "hole h0000001: the holes at points e0000005, e0000006, and e0000007 of sketch s0000003 remove nothing (no face of theirs is in the result)"
     );
 }
+
+#[test]
+fn a_cone_so_slender_occt_would_build_a_cylinder_is_refused_at_its_angle() {
+    // OCCT turns a line whose length is within 1e-7 of its length along the axis into a
+    // cylinder (`GeomAdaptor_SurfaceOfRevolution`). A ⌀0.002 drill point at 0.01°: its side
+    // is 0.001/sin 0.005° long and 0.001/tan 0.005° along the hole, apart by 0.001 · tan
+    // 0.0025° = 4.4e-8 (break-it's needle, built as a cylinder): refused. At 1° they're
+    // 8.7e-6 apart: taken.
+    let needle = |angle: &str| {
+        blind_refused(
+            "h0000001",
+            mm("0.002"),
+            HoleHead::None,
+            mm("1"),
+            DrillPoint::Angle {
+                angle: deg(angle),
+                depth_to: DepthTo::Shoulder,
+            },
+        )
+    };
+    let refused = needle("0.01").unwrap();
+    assert_eq!(refused.parameter, "extent.drill_point.angle");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's drill point, 0.01° on a 0.002 mm hole, is too slender for OCCT to build as a cone"
+    );
+    assert_eq!(needle("1"), None);
+    // A countersink a micron wider than its ⌀6 hole at 0.0000229°: its cone 5 mm deep and
+    // 1e-6 across, its side within 1e-13 of its depth: refused at its angle, blind or
+    // through all.
+    let sink = HoleHead::Countersink {
+        diameter: mm("6.000002"),
+        angle: deg("0.0000229"),
+    };
+    let blind = blind_refused("h0000001", mm("6"), sink, mm("10"), DrillPoint::Flat).unwrap();
+    assert_eq!(blind.parameter, "head.angle");
+    assert_eq!(
+        blind.message,
+        "hole h0000001's countersink, 6.000002 mm across at 0.0000229°, is too slender for OCCT to build as a cone"
+    );
+    assert_eq!(
+        through("h0000001", mm("6"), sink, 20.0)
+            .unwrap_err()
+            .parameter,
+        "head.angle"
+    );
+}
+
+#[test]
+fn a_through_all_section_the_faces_request_would_refuse_is_refused_in_a_holes_words() {
+    // Break-it's: ⌀1 nm under a ⌀100 nm countersink at 179.999°, through 3.5e-6 mm: a
+    // section enclosing almost no area, which the faces request refuses; refused here first,
+    // at `diameter`, in the hole's words.
+    let refused = through(
+        "h0000001",
+        Length::from_nm(1),
+        HoleHead::Countersink {
+            diameter: Length::from_nm(100),
+            angle: Angle::from_ndeg(179_999_000_000),
+        },
+        3.5e-6,
+    )
+    .unwrap_err();
+    assert_eq!(refused.parameter, "diameter");
+    assert!(
+        refused
+            .message
+            .starts_with("the hole's profile can't be built from its values: "),
+        "{}",
+        refused.message
+    );
+}
