@@ -28,6 +28,7 @@ const STEP_WORKER: &str = "silico-step-worker";
 /// through the libraries themselves.
 const OCCT_LIBS: &[&str] = &[
     "TKOffset",
+    "TKShHealing",
     "TKFillet",
     "TKBO",
     "TKBool",

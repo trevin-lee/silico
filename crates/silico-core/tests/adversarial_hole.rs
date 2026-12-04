@@ -1152,7 +1152,7 @@ fn mirrored_holes(count: u32) -> String {
     let points: Vec<[f64; 2]> = (0..count)
         .map(|i| [f64::from(i) * 0.05 - 12.0, 0.0])
         .collect();
-    document(&with(
+    super::pattern_docs::document(&with(
         vec![
             rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
             pad("p0000001", None, "s0000001", &down("10")),
@@ -1196,7 +1196,7 @@ fn a_mirror_of_exactly_a_thousand_holes_is_taken_and_of_one_more_point_refused()
 fn a_pattern_of_a_hole_whose_counts_overflow_is_refused_and_never_panics() {
     // Two directions of u32::MAX each: their product overflows a u32 and a u64's multiply
     // by the points too; the gate refuses it (the instance cap), and nothing panics.
-    let document = document(&with(
+    let document = super::pattern_docs::document(&with(
         vec![
             rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
             pad("p0000001", None, "s0000001", &down("10")),

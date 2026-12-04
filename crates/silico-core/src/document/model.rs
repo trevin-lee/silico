@@ -119,9 +119,11 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
+        // `5, 6, 7, or 8`: the schemes read, as a sentence offers them.
+        let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
-            listed.join(" or "),
+            listed,
             NamingScheme::NUMBER,
             crate::naming::UNRECORDED_NAMING_SCHEME
         );
@@ -485,7 +487,8 @@ impl JsonSchema for Name {
 }
 
 /// Where a feature stores an element's name ([`Operation::stored_names`]): a fillet's or
-/// chamfer's `edges`, by place, a sketch's face, `plane.face`, a linear pattern's direction,
+/// chamfer's `edges`, by place, a sketch's face, `plane.face`, a shell's faces removed,
+/// `faces.N`, by place, a linear pattern's direction,
 /// `directions.N.along`, a polar pattern's `axis`, or a mirror's `plane`. Written as the
 /// field's path (`edges.3`, `plane.face`, `directions.1.along`), as an error's `parameter`
 /// names it.
@@ -493,6 +496,8 @@ impl JsonSchema for Name {
 pub enum NameField {
     Edge(usize),
     Face,
+    /// A shell's face removed, `faces.N`.
+    Removed(usize),
     Along(usize),
     Axis,
     Plane,
@@ -504,7 +509,7 @@ impl NameField {
     pub fn kinds(self) -> &'static [ElementKind] {
         match self {
             NameField::Edge(_) | NameField::Axis => &[ElementKind::Edge],
-            NameField::Face | NameField::Plane => &[ElementKind::Face],
+            NameField::Face | NameField::Removed(_) | NameField::Plane => &[ElementKind::Face],
             NameField::Along(_) => &[ElementKind::Edge, ElementKind::Face],
         }
     }
@@ -515,6 +520,7 @@ impl fmt::Display for NameField {
         match self {
             NameField::Edge(i) => write!(f, "edges.{i}"),
             NameField::Face => f.write_str("plane.face"),
+            NameField::Removed(i) => write!(f, "faces.{i}"),
             NameField::Along(i) => write!(f, "directions.{i}.along"),
             NameField::Axis => f.write_str("axis"),
             NameField::Plane => f.write_str("plane"),
@@ -647,6 +653,18 @@ pub enum Operation {
         #[schemars(with = "MirrorPlaneSchema")]
         plane: MirrorPlane,
     },
+    /// `base`'s solid hollowed into a wall `thickness` thick, open where `faces` are removed:
+    /// every other face offset by `thickness`, into the solid when `direction` is `inside`,
+    /// out of it when `outside`, the offset faces joined as `join` says where they part
+    /// (docs/ports/shell.md).
+    Shell {
+        base: FeatureId,
+        #[schemars(length(min = 1))]
+        faces: Vec<ElementName>,
+        thickness: Length,
+        direction: ShellDirection,
+        join: ShellJoin,
+    },
     /// Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points
     /// that isn't construction, with the `head` cut and to the `extent` given
     /// (docs/ports/hole.md, section 7).
@@ -657,6 +675,56 @@ pub enum Operation {
         head: HoleHead,
         extent: HoleExtent,
     },
+}
+
+/// Which side of its faces a shell's wall is made on: `inside` the solid (its faces the
+/// wall's outside), or `outside` it (its faces the wall's inside: SolidWorks' *Shell
+/// outward*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellDirection {
+    Inside,
+    Outside,
+}
+
+impl ShellDirection {
+    pub const ALL: [ShellDirection; 2] = [ShellDirection::Inside, ShellDirection::Outside];
+
+    /// As the file writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShellDirection::Inside => "inside",
+            ShellDirection::Outside => "outside",
+        }
+    }
+}
+
+/// How a shell's offset faces are joined where they part (outside a convex edge, inside a
+/// concave one): `arc`, rounded by a tube on each edge and a ball on each corner (Fusion's
+/// Rounded Offset), or `intersection`, the faces extended until they meet (Fusion's Sharp
+/// Offset): FreeCAD's two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellJoin {
+    Arc,
+    Intersection,
+}
+
+impl ShellJoin {
+    pub const ALL: [ShellJoin; 2] = [ShellJoin::Arc, ShellJoin::Intersection];
+
+    /// The kernel's join.
+    pub fn thick_join(self) -> silico_protocol::ThickJoin {
+        match self {
+            ShellJoin::Arc => silico_protocol::ThickJoin::Arc,
+            ShellJoin::Intersection => silico_protocol::ThickJoin::Intersection,
+        }
+    }
+
+    /// As the file writes it: the kernel's word for it.
+    pub fn as_str(self) -> &'static str {
+        self.thick_join().word()
+    }
 }
 
 /// How far a pad goes from its sketch's plane: each form holds exactly the values it needs.
@@ -863,6 +931,9 @@ pub enum Made {
     /// Copies of originals' tools, or of its base's whole solid, placed and fused with or
     /// cut from its `base` (built from M6.3).
     Pattern(PatternFeature),
+    /// Its `base` feature's solid hollowed into a wall: `thickness` signed as the kernel
+    /// takes it, negative into the solid (a shell `inside`), and the join.
+    Shell { thickness: f64, join: ShellJoin },
     /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
     Hole,
 }
@@ -956,6 +1027,18 @@ impl Operation {
             Operation::LinearPattern { .. } => Made::Pattern(PatternFeature::Linear),
             Operation::PolarPattern { .. } => Made::Pattern(PatternFeature::Polar),
             Operation::Mirror { .. } => Made::Pattern(PatternFeature::Mirror),
+            Operation::Shell {
+                thickness,
+                direction,
+                join,
+                ..
+            } => Made::Shell {
+                thickness: match direction {
+                    ShellDirection::Inside => -thickness.mm(),
+                    ShellDirection::Outside => thickness.mm(),
+                },
+                join,
+            },
             Operation::Hole { .. } => Made::Hole,
         }
     }
@@ -971,6 +1054,7 @@ impl Operation {
             | Made::Sketch
             | Made::Sweep(_)
             | Made::Pattern(_)
+            | Made::Shell { .. }
             | Made::Hole => None,
         }
     }
@@ -996,6 +1080,7 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
+            | Operation::Shell { .. }
             | Operation::Hole { .. } => None,
         }
     }
@@ -1032,15 +1117,16 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
+            | Operation::Shell { .. }
             | Operation::Hole { .. } => parameter,
         }
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, mirror's, or hole's `base`, and a pad's or
-    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
-    /// not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
-    /// [`copies`](Self::copies).)
+    /// chamfer's, pocket's, groove's, pattern's, mirror's, shell's, or hole's `base`, and a
+    /// pad's or revolve's if it has one; none for a primitive or a sketch. (A sketch a feature
+    /// sweeps is used, not consumed: [`sketch`](Self::sketch); nor is an original a pattern
+    /// copies: [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
             Operation::Fuse { base, tool }
@@ -1053,6 +1139,7 @@ impl Operation {
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
+            | Operation::Shell { base, .. }
             | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
@@ -1127,7 +1214,8 @@ impl Operation {
     }
 
     /// Every element name this feature stores, with where it stores it, in the order its
-    /// fields come: a fillet's or chamfer's `edges`, a sketch's face (`plane.face`), a linear
+    /// fields come: a fillet's or chamfer's `edges`, a sketch's face (`plane.face`), a
+    /// shell's faces removed (`faces.N`), a linear
     /// pattern's directions that are names (`directions.N.along`), a polar pattern's `axis`,
     /// and a mirror's `plane`, where they're names. Every reader of the names a feature
     /// stores reads them here, so a name stored in a field added later can't be missed.
@@ -1161,6 +1249,14 @@ impl Operation {
             Operation::Mirror { plane, .. } => {
                 found.extend(plane.name().map(|name| (NameField::Plane, name)));
             }
+            Operation::Shell { faces, .. } => {
+                found.extend(
+                    faces
+                        .iter()
+                        .enumerate()
+                        .map(|(i, face)| (NameField::Removed(i), face)),
+                );
+            }
             _ => {}
         }
         found.into_iter()
@@ -1186,6 +1282,7 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
+            | Operation::Shell { .. }
             | Operation::Hole { .. } => &[],
         }
     }
@@ -1212,7 +1309,8 @@ impl Operation {
             | Operation::Chamfer { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => None,
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. } => None,
         }
     }
 
@@ -1236,6 +1334,7 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
+            | Operation::Shell { .. }
             | Operation::Hole { .. } => None,
         }
     }
@@ -1263,6 +1362,7 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
+            | Operation::Shell { .. }
             | Operation::Hole { .. } => None,
         }
     }
@@ -1294,13 +1394,14 @@ impl Operation {
             Operation::LinearPattern { .. } => "linear_pattern",
             Operation::PolarPattern { .. } => "polar_pattern",
             Operation::Mirror { .. } => "mirror",
+            Operation::Shell { .. } => "shell",
             Operation::Hole { .. } => "hole",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 19] = [
+pub const FEATURE_TYPES: [&str; 20] = [
     "box",
     "cylinder",
     "sphere",
@@ -1319,6 +1420,7 @@ pub const FEATURE_TYPES: [&str; 19] = [
     "linear_pattern",
     "polar_pattern",
     "mirror",
+    "shell",
     "hole",
 ];
 

@@ -996,6 +996,43 @@
             "type": "object"
           },
           {
+            "description": "`base`'s solid hollowed into a wall `thickness` thick, open where `faces` are removed:\nevery other face offset by `thickness`, into the solid when `direction` is `inside`,\nout of it when `outside`, the offset faces joined as `join` says where they part\n(docs/ports/shell.md).",
+            "properties": {
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "direction": {
+                "$ref": "#/$defs/ShellDirection"
+              },
+              "faces": {
+                "items": {
+                  "$ref": "#/$defs/ElementName"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "join": {
+                "$ref": "#/$defs/ShellJoin"
+              },
+              "thickness": {
+                "$ref": "#/$defs/Length"
+              },
+              "type": {
+                "const": "shell",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "base",
+              "faces",
+              "thickness",
+              "direction",
+              "join"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
             "properties": {
               "base": {
@@ -1291,6 +1328,22 @@
             "type": "object"
           }
         ]
+      },
+      "ShellDirection": {
+        "description": "Which side of its faces a shell's wall is made on: `inside` the solid (its faces the\nwall's outside), or `outside` it (its faces the wall's inside: SolidWorks' *Shell\noutward*).",
+        "enum": [
+          "inside",
+          "outside"
+        ],
+        "type": "string"
+      },
+      "ShellJoin": {
+        "description": "How a shell's offset faces are joined where they part (outside a convex edge, inside a\nconcave one): `arc`, rounded by a tube on each edge and a ball on each corner (Fusion's\nRounded Offset), or `intersection`, the faces extended until they meet (Fusion's Sharp\nOffset): FreeCAD's two.",
+        "enum": [
+          "arc",
+          "intersection"
+        ],
+        "type": "string"
       },
       "SketchArc": {
         "additionalProperties": false,
@@ -2929,6 +2982,43 @@
             "type": "object"
           },
           {
+            "description": "`base`'s solid hollowed into a wall `thickness` thick, open where `faces` are removed:\nevery other face offset by `thickness`, into the solid when `direction` is `inside`,\nout of it when `outside`, the offset faces joined as `join` says where they part\n(docs/ports/shell.md).",
+            "properties": {
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "direction": {
+                "$ref": "#/$defs/ShellDirection"
+              },
+              "faces": {
+                "items": {
+                  "$ref": "#/$defs/ElementName"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "join": {
+                "$ref": "#/$defs/ShellJoin"
+              },
+              "thickness": {
+                "$ref": "#/$defs/Length"
+              },
+              "type": {
+                "const": "shell",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "base",
+              "faces",
+              "thickness",
+              "direction",
+              "join"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
             "properties": {
               "base": {
@@ -3612,6 +3702,22 @@
           "to"
         ],
         "type": "object"
+      },
+      "ShellDirection": {
+        "description": "Which side of its faces a shell's wall is made on: `inside` the solid (its faces the\nwall's outside), or `outside` it (its faces the wall's inside: SolidWorks' *Shell\noutward*).",
+        "enum": [
+          "inside",
+          "outside"
+        ],
+        "type": "string"
+      },
+      "ShellJoin": {
+        "description": "How a shell's offset faces are joined where they part (outside a convex edge, inside a\nconcave one): `arc`, rounded by a tube on each edge and a ball on each corner (Fusion's\nRounded Offset), or `intersection`, the faces extended until they meet (Fusion's Sharp\nOffset): FreeCAD's two.",
+        "enum": [
+          "arc",
+          "intersection"
+        ],
+        "type": "string"
       },
       "SketchArc": {
         "additionalProperties": false,

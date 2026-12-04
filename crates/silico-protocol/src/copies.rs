@@ -276,14 +276,29 @@ mod tests {
             before,
             then: Rigid::Translation { offset },
         };
-        assert!(check_copies(&[moved([0.0, 10.0, 0.0]), moved([0.0; 3], [5.0, 0.0, 0.0])], false).is_ok());
+        assert!(
+            check_copies(
+                &[
+                    moved([0.0, 10.0, 0.0], [5.0, 0.0, 0.0]),
+                    moved([0.0; 3], [5.0, 0.0, 0.0])
+                ],
+                false
+            )
+            .is_ok()
+        );
         let (parameter, message) = refused(&[moved([2e6, 0.0, 0.0], [5.0, 0.0, 0.0])]);
         assert_eq!(parameter, "placements.0.before");
-        assert!(message.starts_with("placements.0: the move before the placement's offset's x"), "{message}");
+        assert!(
+            message.starts_with("placements.0: the move before the placement's offset's x"),
+            "{message}"
+        );
         let (parameter, _) = refused(&[moved([1.0, 0.0, 0.0], [0.0; 3])]);
         assert_eq!(parameter, "placements.0.offset");
         // A rigid placement and back is the placement; a moved one has none.
-        let turn = Placement::Rotation { axis: Z, angle: 1.0 };
+        let turn = Placement::Rotation {
+            axis: Z,
+            angle: 1.0,
+        };
         assert_eq!(turn.rigid().map(Placement::from), Some(turn));
         assert_eq!(moved([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]).rigid(), None);
     }

@@ -1,0 +1,203 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 8,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "Plate outline",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 40, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 40, "y": 40, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 40, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "Plate",
+      "sketch": "s0000001",
+      "extent": {"type": "one_side", "length": 10, "reversed": true},
+      "note": "40 x 40 x 10 = 16000, its top the xy plane",
+      "fingerprint": {"volume": 16000, "area": 4800, "center": [20, 20, -5], "bbox": [0, 0, -10, 40, 40, 0], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "Simple hole points",
+      "plane": "xy",
+      "points": [
+        {"id": "pb000001", "x": 10, "y": 10, "construction": false},
+        {"id": "pb000002", "x": 20, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000001",
+      "type": "hole",
+      "v": 1,
+      "name": "Simple holes",
+      "base": "p0000001",
+      "sketch": "s0000002",
+      "diameter": 6,
+      "head": {"type": "none"},
+      "extent": {"type": "through_all", "reversed": false},
+      "note": "Two simple holes, 6 through 10: 2 x 9 pi x 10 = 180 pi, 15434.513322, centred (20.183189, 20.366378, -5)",
+      "fingerprint": {"volume": 15434.513322, "area": 5063.893783, "center": [20.183189, 20.366378, -5], "bbox": [0, 0, -10, 40, 40, 0], "faces": 8, "edges": 18, "vertices": 12}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "Counterbore point",
+      "plane": "xy",
+      "points": [
+        {"id": "pc000001", "x": 30, "y": 10, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000002",
+      "type": "hole",
+      "v": 1,
+      "name": "Counterbore",
+      "base": "h0000001",
+      "sketch": "s0000003",
+      "diameter": 6.6,
+      "head": {"type": "counterbore", "diameter": 11, "depth": 6.4},
+      "extent": {"type": "through_all", "reversed": false},
+      "note": "An M6 counterbore through: 5.5^2 pi x 6.4 + 3.3^2 pi x 3.6 = 232.804 pi, 14703.137986, centred (19.694873, 20.882031, -5.047654)",
+      "fingerprint": {"volume": 14703.137986, "area": 5291.282259, "center": [19.694873, 20.882031, -5.047654], "bbox": [0, 0, -10, 40, 40, 0], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "Countersink point",
+      "plane": "xy",
+      "points": [
+        {"id": "pd000001", "x": 10, "y": 30, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000003",
+      "type": "hole",
+      "v": 1,
+      "name": "Countersink",
+      "base": "h0000002",
+      "sketch": "s0000004",
+      "diameter": 6,
+      "head": {"type": "countersink", "diameter": 12, "angle": 90},
+      "extent": {
+        "type": "blind",
+        "depth": 8,
+        "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"},
+        "reversed": false
+      },
+      "note": "A 90 degree countersink 12 to 6 (3 deep, 63 pi), 8 deep to the tip of a 118 degree drill point h = 3 / tan 59 = 1.802582: 63 pi + 9 pi (5 - h) + 3 pi h = (108 - 6h) pi, 14397.823847, centred (19.900459, 20.688679, -5.101771)",
+      "fingerprint": {"volume": 14397.823847, "area": 5391.398457, "center": [19.900459, 20.688679, -5.101771], "bbox": [0, 0, -10, 40, 40, 0], "faces": 14, "edges": 31, "vertices": 20}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "Flat hole point",
+      "plane": "xy",
+      "points": [
+        {"id": "pe000001", "x": 30, "y": 30, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "h0000004",
+      "type": "hole",
+      "v": 1,
+      "name": "Flat hole",
+      "base": "h0000003",
+      "sketch": "s0000005",
+      "diameter": 6,
+      "head": {"type": "none"},
+      "extent": {
+        "type": "blind",
+        "depth": 5,
+        "drill_point": {"type": "flat"},
+        "reversed": false
+      },
+      "note": "6, 5 deep to a flat floor: 45 pi, 14256.452178, centred (19.800308, 20.596345, -5.127571)",
+      "fingerprint": {"volume": 14256.452178, "area": 5485.646237, "center": [19.800308, 20.596345, -5.127571], "bbox": [0, 0, -10, 40, 40, 0], "faces": 16, "edges": 34, "vertices": 22}
+    },
+    {
+      "id": "c0000001",
+      "type": "chamfer",
+      "v": 1,
+      "name": "Rim chamfer",
+      "base": "h0000004",
+      "edges": [
+        "h0000004.hole.Edge(G rim s0000005.sketch.Vertex.pe000001)"
+      ],
+      "size": {"distance": 1},
+      "note": "The flat hole's rim by its role, 1 each way: the triangle (3, 0), (4, 0), (3, -1) turned, 10 pi/3 (Pappus), its z moment -13 pi/12: 14245.980202, centred (19.792811, 20.589432, -5.131101)",
+      "fingerprint": {"volume": 14245.980202, "area": 5475.905713, "center": [19.792811, 20.589432, -5.131101], "bbox": [0, 0, -10, 40, 40, 0], "faces": 17, "edges": 36, "vertices": 23}
+    },
+    {
+      "id": "t0000001",
+      "type": "linear_pattern",
+      "v": 1,
+      "name": "Simple holes copied",
+      "base": "c0000001",
+      "copies": {"type": "features", "features": ["h0000001"]},
+      "directions": [
+        {
+          "along": "y",
+          "reversed": false,
+          "distribution": {"type": "spacing", "length": 10},
+          "count": 2
+        }
+      ],
+      "skip": [],
+      "note": "The two simple holes copied 10 along y, to (10, 20) and (20, 20): 2 x 90 pi, 13680.493525, centred (19.990923, 20.613797, -5.13652)",
+      "fingerprint": {"volume": 13680.493525, "area": 5739.799496, "center": [19.990923, 20.613797, -5.13652], "bbox": [0, 0, -10, 40, 40, 0], "faces": 19, "edges": 42, "vertices": 27}
+    },
+    {
+      "id": "c0000002",
+      "type": "chamfer",
+      "v": 1,
+      "name": "Copied rim chamfer",
+      "base": "t0000001",
+      "edges": [
+        "t0000001.linear_pattern.Edge(C1 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))"
+      ],
+      "size": {"distance": 1},
+      "note": "The copy's rim at (20, 20), by its copy's name, 1 each way: 10 pi/3 as the first: 13670.021549, centred (19.990916, 20.614267, -5.140206)",
+      "fingerprint": {"volume": 13670.021549, "area": 5730.058972, "center": [19.990916, 20.614267, -5.140206], "bbox": [0, 0, -10, 40, 40, 0], "faces": 20, "edges": 44, "vertices": 28}
+    }
+  ]
+}

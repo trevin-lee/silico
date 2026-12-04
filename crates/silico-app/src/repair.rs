@@ -502,7 +502,7 @@ mod tests {
         // The block, a fillet of two of its edges, and a chamfer of one: each dressing's
         // base and edges as its line holds them, the chamfer's marked so (its last edge's
         // words say "chamfer"); the block is none.
-        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 6, "features": [
+        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 8, "features": [
             {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10},
             {"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "k7f2qx3m", "edges": ["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"], "radius": 1},
             {"id": "c0000001", "type": "chamfer", "v": 1, "name": "Bevel", "base": "f0000001", "edges": ["f0000001.fillet.Edge3"], "size": {"distance": 0.5}}

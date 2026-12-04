@@ -53,14 +53,35 @@ const DOCUMENTS: &[&str] = &[
 {"id": "r0000001", "type": "revolve", "v": 1, "name": "Ring", "base": "q0000001", "sketch": "s0000003", "axis": "y_axis", "extent": {"type": "one_side", "angle": 360, "reversed": false}},
 {"id": "g0000001", "type": "groove", "v": 1, "name": "Groove", "base": "r0000001", "sketch": "s0000003", "axis": "y_axis", "extent": {"type": "symmetric", "angle": 90}},
 {"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "g0000001", "edges": ["p0000001.pad.Edge(G s0000001.sketch.Edge.na000003)"], "radius": 0.5}]}"#,
+    // M6.10's shell: a square padded and shelled 1 inward, its top removed.
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 7, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Square", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 10, "y": 0, "construction": false}, {"id": "pa000003", "x": 10, "y": 10, "construction": false}, {"id": "pa000004", "x": 0, "y": 10, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": false}},
+{"id": "h0000001", "type": "shell", "v": 1, "name": "Shell", "base": "p0000001", "faces": ["p0000001.pad.Face(G s0000001.sketch.Face1)"], "thickness": 1, "direction": "inside", "join": "arc"}]}"#,
+    // M6.12's holes: a square padded, a counterbore through it at two points, a countersink
+    // to a drill point's tip at a third, and a flat hole at a fourth (N12's roles).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 8, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Square", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 40, "y": 0, "construction": false}, {"id": "pa000003", "x": 40, "y": 40, "construction": false}, {"id": "pa000004", "x": 0, "y": 40, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": true}},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Points", "plane": "xy", "points": [{"id": "pb000001", "x": 10, "y": 10, "construction": false}, {"id": "pb000002", "x": 30, "y": 10, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000001", "type": "hole", "v": 1, "name": "Counterbores", "base": "p0000001", "sketch": "s0000002", "diameter": 6.6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "through_all", "reversed": false}},
+{"id": "s0000003", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pc000001", "x": 10, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000002", "type": "hole", "v": 1, "name": "Countersink", "base": "h0000001", "sketch": "s0000003", "diameter": 6, "head": {"type": "countersink", "diameter": 12, "angle": 90}, "extent": {"type": "blind", "depth": 8, "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"}, "reversed": false}},
+{"id": "s0000004", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pd000001", "x": 30, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000003", "type": "hole", "v": 1, "name": "Flat", "base": "h0000002", "sketch": "s0000004", "diameter": 6, "head": {"type": "none"}, "extent": {"type": "blind", "depth": 5, "drill_point": {"type": "flat"}, "reversed": false}}]}"#,
 ];
 
 /// Every element name of every feature of every document, in timeline and element order.
 fn names() -> String {
+    names_of(&DOCUMENTS)
+}
+
+/// Every element name of every feature of `documents`, in timeline and element order.
+fn names_of(documents: &[&str]) -> String {
     let engine = Recompute::new(FakeKernel::new(2).unwrap())
         .with_sketches(silico_core::fake::FakeSketches::new());
     let mut out = String::new();
-    for text in DOCUMENTS {
+    for text in documents {
         let document = Checked::new(read(text.as_bytes()).unwrap()).unwrap();
         let Ok(RunOutcome::Published(model)) = engine.start(document).wait() else {
             panic!("not published");
@@ -91,14 +112,18 @@ fn names() -> String {
 /// (each file: the operation, its inputs' IDs, primitives, and where each is moved to, and
 /// the history): a chamfer of a 10 mm cube's Edge7 and Edge8 (the elements above several
 /// named faces), a fillet of its Edge1, a ball (r 10) with a pin (r 2) through it (ranked
-/// rims and seam points), a plate (40 × 20 × 5) with a slot across it (ranked pieces), and
-/// two unit cubes fused, the second moved by (0.5, 0.5, 0.5) (ranked split edges).
+/// rims and seam points), a plate (40 × 20 × 5) with a slot across it (ranked pieces),
+/// two unit cubes fused, the second moved by (0.5, 0.5, 0.5) (ranked split edges), and a
+/// 20 mm cube shelled, its top removed, 2 inward and 2 outward with the arc join (offsets,
+/// a rim, an inside's edges from its faces, tubes, and balls: docs/ports/shell.md, §3).
 const RECORDED: &[&str] = &[
     "chamfer-edge7-edge8",
     "fillet-edge1",
     "ball-through-hole",
     "plate-slot",
     "two-cubes-fuse",
+    "shell-cube-inward",
+    "shell-cube-outward-arc",
 ];
 
 fn id(text: &str) -> FeatureId {
@@ -126,6 +151,7 @@ fn recorded(case: &str) -> (OpCode, Vec<ElementMap>, History) {
         "Common" => OpCode::Common,
         "Fillet" => OpCode::Fillet,
         "Chamfer" => OpCode::Chamfer,
+        "ThickSolid" => OpCode::Shell,
         other => panic!("{other}"),
     };
     let inputs = json["inputs"]
@@ -319,6 +345,15 @@ fn the_histories_take_every_step_of_the_builder() {
             "a copy of a solid's element",
             "tttttttt.mirror.Edge(S1 aaaaaaaa.box.Edge12)\n",
         ),
+        // N11: a shell's offset of a kept face, and its arc join's ball from a corner.
+        (
+            "a shell's offset face",
+            "rrrrrrrr.shell.Face(G aaaaaaaa.box.Face5)\n",
+        ),
+        (
+            "a shell's ball",
+            "rrrrrrrr.shell.Face(G aaaaaaaa.box.Vertex2)\n",
+        ),
         // N9: what of a cut's tool it keeps is a piece, the cut's own, `I`.
         (
             "a piece of a cut's tool",
@@ -352,6 +387,8 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
         "g0000001.groove.Face(G s0000003.sketch.Face1)",
         // The fillet, built, its base's names kept (the fake's fillet keeps every element).
         "f0000001 ElementRef { kind: Edge",
+        // The shell's offset of the pad's side (M6.10, docs/ports/shell.md, §3).
+        "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001))",
     ] {
         assert!(names.contains(needle), "no {needle} in:\n{names}");
     }
@@ -366,10 +403,30 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
     assert_eq!(
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
-            "silico naming 6\n",
-            "925f105a5f29034f34c3cebd83dbdab0e48d46c485841f5f1ce5b65b6f86b23a"
+            "silico naming 8\n",
+            "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
+    );
+}
+
+#[test]
+fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's document, the digest is
+    // scheme 7's, as M6.10 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
+    assert!(
+        older
+            .iter()
+            .all(|text| !text.contains("\"type\": \"hole\""))
+    );
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "d652a75f1c0673e891276e644ed91a7e1bc3aa3d40aa5f41d9cf899a21f28dda"
     );
 }
 

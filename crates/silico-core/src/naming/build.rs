@@ -198,7 +198,8 @@ impl ElementMap {
     /// `points[k]`'s vertex by its, the `k`th sent; the face itself by its number, which no
     /// element of a whole turn's sweep comes of. The hole's revolution then names its tool's
     /// elements from it ([`ElementMap::swept`]), one level, each hole's alike but for its
-    /// point.
+    /// point. A role the grammar hasn't ([`Role::NAMED`]: the axis, and its ends at a flat
+    /// face) names nothing: its element is named by its number.
     pub fn hole_profile(
         feature: FeatureId,
         point: &Arc<Name>,
@@ -213,6 +214,12 @@ impl ElementMap {
                 (ElementKind::Vertex, points, &input.vertices),
             ] {
                 for (role, fate) in roles.iter().zip(fates) {
+                    // A role the grammar hasn't (no element of a hole carries it on the real
+                    // kernel) names nothing, so no map holds a name the parser refuses: its
+                    // element is named by its number, as nothing else names it.
+                    if !Role::NAMED.contains(role) {
+                        continue;
+                    }
                     if let Some(kept) = fate.kept {
                         let name = Name::Role {
                             role: *role,

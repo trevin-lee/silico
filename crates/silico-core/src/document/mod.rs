@@ -37,7 +37,8 @@ pub(crate) use index::looked_up;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
     FeatureId, FeatureVersion, FormatVersion, ID_ALPHABET, ID_LENGTH, Made, Name, NameField,
-    NamingScheme, Operation, PadExtent, PocketExtent, Position, SweepFeature, TurnExtent, Units,
+    NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin,
+    SweepFeature, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -228,6 +229,7 @@ fn smaller(feature: &Feature) -> &'static str {
         Operation::Fillet { .. } | Operation::Chamfer { .. } => {
             "name fewer edges, or shorten this feature's name or note"
         }
+        Operation::Shell { .. } => "remove fewer faces, or shorten this feature's name or note",
         Operation::LinearPattern { .. } | Operation::PolarPattern { .. } => {
             "skip fewer instances, or shorten this feature's name or note"
         }

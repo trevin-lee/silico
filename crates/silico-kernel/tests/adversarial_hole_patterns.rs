@@ -74,39 +74,46 @@ fn built_valid(model: &Model, feature: &str) -> f64 {
     s.volume
 }
 
+/// `feature`'s failure's message: a step that changes nothing (M6.0 decision 6, S7).
+fn refused(model: &Model, feature: &str) -> String {
+    match model.outcome(&id(feature)) {
+        Some(FeatureOutcome::Failed(error)) => error.message().to_owned(),
+        other => panic!("{feature} wasn't refused: {other:?}"),
+    }
+}
+
 #[test]
-fn a_hole_on_a_polar_patterns_axis_is_copied_onto_itself_and_every_copy_named() {
+fn a_hole_on_a_polar_patterns_axis_is_copied_onto_itself_and_the_step_refused() {
     // A ⌀4 hole at the origin, patterned 4 about z: each copy lands on the hole it copies,
-    // so the disc loses one hole, 40π, and instances 1, 2, and 3 change nothing.
+    // so the step removes nothing, refused as a pocket's pattern would be (S7), never built
+    // as though it cut.
     let model = built(&disc_hole(
         &[[0.0, 0.0]],
         "4",
         polar("t0000001", "h0000001", &of("h0000001"), "z", "360", 4),
     ));
-    assert_close(
-        "one hole",
-        DISC - built_valid(&model, "t0000001"),
-        40.0 * PI,
-        1e-9,
+    let message = refused(&model, "t0000001");
+    assert!(
+        message.starts_with("polar_pattern t0000001 removes nothing from its base h0000001"),
+        "{message}"
     );
-    assert_eq!(changed_nothing(&model, "t0000001"), ["1", "2", "3"]);
 }
 
 #[test]
-fn a_hole_on_a_mirrors_plane_is_mirrored_onto_itself_and_named() {
-    // A ⌀4 hole at (0, 10), on the yz plane, mirrored about it: the copy is the hole.
+fn a_hole_on_a_mirrors_plane_is_mirrored_onto_itself_and_the_step_refused() {
+    // A ⌀4 hole at (0, 10), on the yz plane, mirrored about it: the copy is the hole, so the
+    // mirror removes nothing, refused as a notch mirrored about its own plane of symmetry is
+    // (M6.0 decision 9's example).
     let model = built(&disc_hole(
         &[[0.0, 10.0]],
         "4",
         pattern_docs::mirror("m0000001", "h0000001", &of("h0000001"), "yz"),
     ));
-    assert_close(
-        "one hole",
-        DISC - built_valid(&model, "m0000001"),
-        40.0 * PI,
-        1e-9,
+    let message = refused(&model, "m0000001");
+    assert!(
+        message.starts_with("mirror m0000001 removes nothing from its base h0000001"),
+        "{message}"
     );
-    assert_eq!(changed_nothing(&model, "m0000001"), ["1"]);
 }
 
 #[test]
@@ -114,6 +121,9 @@ fn a_two_point_hole_mirrored_with_one_point_on_the_plane_names_its_instance() {
     // Holes at (0, 10) and (10, 10), mirrored about yz: the copy of (0, 10) is that hole
     // again, the copy of (10, 10) is new at (−10, 10). The instance cut, but one of its
     // holes changed nothing, so it's named (decision 7): three holes, 120π.
+    // BREAKS: decision 6 judges a copy by its faces in the result, and the copy that lands
+    // on its original shares its faces with the original's in OCCT's history, so it reads
+    // as cutting and the instance isn't named (raised with the coordinator, 2026-12-04).
     let model = built(&disc_hole(
         &[[0.0, 10.0], [10.0, 10.0]],
         "4",

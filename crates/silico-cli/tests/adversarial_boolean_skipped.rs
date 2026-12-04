@@ -21,7 +21,7 @@ const ROD_ON_THE_POINT: &str = r#"
 {
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 6,
+  "naming": 8,
   "features": [
     {
       "id": "kkkkkkkk",
