@@ -2912,7 +2912,7 @@ enum Step {
         frame: silico_protocol::FaceFrame,
         diameter: Length,
         head: HoleHead,
-        points: [[f64; 3]; 2],
+        points_box: [[f64; 3]; 2],
     },
     /// A hole's cut (7.4): `tool`, the revolution of its section at its first point, cut
     /// from `base` with a copy of it moved by each of `offsets` (each other point less the
@@ -3049,7 +3049,7 @@ impl Step {
                 frame,
                 diameter,
                 head,
-                points,
+                points_box,
             } => {
                 let head = match *head {
                     HoleHead::None => "none".to_owned(),
@@ -3060,7 +3060,7 @@ impl Step {
                         format!("countersink {} {}", diameter.nm(), angle.ndeg())
                     }
                 };
-                let corners: Vec<f64> = points.iter().flatten().copied().collect();
+                let corners: Vec<f64> = points_box.iter().flatten().copied().collect();
                 format!(
                     "hole-through-all {feature} {base_feature} {base}{}{}{} {} {head} points{}",
                     bits(&frame.origin),
@@ -4087,7 +4087,9 @@ impl Plan {
             };
             placed.push((*id, at, plane.place(at)));
         }
-        if let Some(error) = crate::hole::coincident(&feature.id, sketch, &placed) {
+        if let Some(error) = crate::hole::coincident(&feature.id, sketch, &placed)
+            .or_else(|| crate::hole::too_far(&feature.id, sketch, &placed))
+        {
             return HolePlan::Refused(error);
         }
         let Some(&(_, _, first)) = placed.first() else {
@@ -4143,7 +4145,7 @@ impl Plan {
                     frame,
                     diameter: *diameter,
                     head: *head,
-                    points: placed.iter().fold(
+                    points_box: placed.iter().fold(
                         [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                         |[low, high], &(_, _, at)| {
                             [
@@ -4155,18 +4157,7 @@ impl Plan {
                 }
             }
         };
-        // The roles are the section's whatever its length, so a through-all hole's are
-        // known before its base is measured.
-        let roles = crate::hole::section(
-            *diameter,
-            *head,
-            match *extent {
-                HoleExtent::Blind {
-                    depth, drill_point, ..
-                } => crate::hole::End::Blind { depth, drill_point },
-                HoleExtent::ThroughAll { .. } => crate::hole::End::Through { length: 1.0 },
-            },
-        );
+        let (curves, vertices) = crate::hole::roles(*head, *extent);
         let faces = self.add(faces, &feature.id);
         let tool = self.add(
             Step::Revolution {
@@ -4194,8 +4185,8 @@ impl Plan {
         let naming = HoleNaming {
             sketch: sketch.clone(),
             points: ids.into_iter().cloned().collect(),
-            curves: roles.curves.clone(),
-            vertices: roles.point_roles(),
+            curves,
+            vertices,
         };
         let check = base_id.map(|base| HoleCheck {
             feature: feature.id.clone(),
@@ -6282,6 +6273,17 @@ impl<K: Kernel + 'static> Engine<K> {
                             continue;
                         }
                     };
+                    // A through-all hole's faces take their base's box from its measure, which a
+                    // job of its own takes once the base is made: waited for while it runs,
+                    // rather than the base summarized twice (a measure failed, it asks itself).
+                    if let Job::Make(key) = job
+                        && let Some(Step::HoleThrough { base, .. }) = plan.steps.get(&key)
+                        && s.measuring.contains(base)
+                    {
+                        s.users.entry(*base).or_default().push(key);
+                        s.waiting.insert(key, 1);
+                        continue;
+                    }
                     let pattern_base = match job {
                         Job::Make(key) => plan.patterns.get(&key).map(|p| p.base),
                         Job::Measure(_) => None,
@@ -6518,6 +6520,8 @@ impl<K: Kernel + 'static> Engine<K> {
             }
             if let Job::Measure(key) = job {
                 s.measuring.remove(&key);
+                // What waited for the measure (a through-all hole's faces) is ready now.
+                woken += release(&mut s, key);
             }
             // The last feature a sketch on a face waits on settled: a look ahead is due, taken
             // before this job stops counting as running, so the round can't end meanwhile,
@@ -7138,7 +7142,7 @@ impl<K: Kernel + 'static> Engine<K> {
                 frame,
                 diameter,
                 head,
-                points,
+                points_box,
                 ..
             } => {
                 let Some(base) = inputs.first() else {
@@ -7161,7 +7165,7 @@ impl<K: Kernel + 'static> Engine<K> {
                     &feature,
                     &base_feature,
                     bounds,
-                    &points,
+                    &points_box,
                     frame,
                     diameter,
                     head,
