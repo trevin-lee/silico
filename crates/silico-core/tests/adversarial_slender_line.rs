@@ -264,4 +264,17 @@ fn a_kilometre_slender_line_about_a_slanted_axis_never_reports_a_negative_gap() 
     let error = failed(&model, "rrrrrrrr");
     assert_eq!(error.elements(), ["na000002"], "{error:?}");
     assert!(!error.message().contains("only -"), "{}", error.message());
+    // Its gap shown as 0, and the advice for a line parallel as far as doubles tell: only a
+    // shorter line will do (the review's round 2).
+    assert!(
+        error.message().contains("only 0 mm more"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "line na000002 is parallel to the axis to the solve's precision, but over its length its ends lie 3.57e-6 mm apart across it: shorten it, so they lie within 1e-7 mm"
+        )
+    );
 }

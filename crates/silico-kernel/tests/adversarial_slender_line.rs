@@ -3,9 +3,9 @@
 //! length is within 1e-7 of its length along the axis, which OCCT's
 //! `GeomAdaptor_SurfaceOfRevolution::GetType` builds as a cylinder through one end. At the
 //! rule's exact boundary, on every origin plane and a box's face, about a slanted axis line,
-//! turned symmetrically, and a kilometre long. Every volume is worked by hand: each side of a profile turned about the axis is a
-//! frustum, a cone, or a disk, π/3 · Δs · (r₀² + r₀r₁ + r₁²) signed by its direction along
-//! the axis. Sketches are solved as stored, by the fake sketch solver.
+//! turned symmetrically, and a kilometre long. Every volume is worked by hand: each side of
+//! a profile turned about the axis is a frustum, a cone, or a disk,
+//! π/3 · Δs · (r₀² + r₀r₁ + r₁²) signed by its direction along the axis. Sketches are solved as stored, by the fake sketch solver.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::sweeps;
@@ -59,17 +59,6 @@ fn failed(model: &Model, feature: &str) -> Error {
         Err(error) => error,
         Ok(v) => panic!("{feature} built, {v} mm³"),
     }
-}
-
-/// That `got` is `want` to `relative` of it (no floor: the needle and the kilometre parts
-/// are far from 1 mm³).
-#[track_caller]
-fn assert_relative(got: f64, want: f64, relative: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= relative * want.abs(),
-        "{what}: {got} against {want} by hand, {} apart",
-        got - want
-    );
 }
 
 /// The volume of the closed polygon `corners` turned a whole turn about the line from `a`
@@ -197,11 +186,11 @@ fn a_line_a_hair_past_the_rule_about_a_slanted_axis_isnt_built_as_occts_cylinder
             ],
         );
         match outcome(&model, "rrrrrrrr") {
-            Ok(got) => assert_relative(
+            Ok(got) => super::close::assert_close(
+                &format!("x = {x}"),
                 got,
                 turned_by_hand(&corners, axis.0, axis.1),
                 1e-9,
-                &format!("x = {x}"),
             ),
             Err(error) => {
                 assert_eq!(error.parameter(), Some("axis"), "{x}: {error:?}");
@@ -247,11 +236,11 @@ fn the_rule_s_exact_boundary_is_occts_on_every_origin_plane() {
                 &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
             ],
         );
-        assert_relative(
+        super::close::assert_close(
+            &format!("{plane}, r = {past}"),
             volume(&model, "rrrrrrrr"),
             frustum_by_hand(past),
             1e-9,
-            &format!("{plane}, r = {past}"),
         );
     }
 }
@@ -283,7 +272,9 @@ fn symmetric_quarter_turns_a_hair_past_the_rule_are_built_right() {
             ],
         );
         match outcome(&model, "rrrrrrrr") {
-            Ok(got) => assert_relative(got, frustum_by_hand(r) / 4.0, 1e-9, &format!("r = {r}")),
+            Ok(got) => {
+                super::close::assert_close(&format!("r = {r}"), got, frustum_by_hand(r) / 4.0, 1e-9)
+            }
             Err(error) => assert_eq!(error.parameter(), Some("axis"), "{r}: {error:?}"),
         }
     }
@@ -316,11 +307,11 @@ fn a_frustum_on_a_box_s_face_is_refused_within_the_rule_and_built_past_it() {
             &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
         ],
     );
-    assert_relative(
+    super::close::assert_close(
+        "on the face",
         volume(&model, "rrrrrrrr"),
         frustum_by_hand(5.0011),
         1e-9,
-        "on the face",
     );
 }
 
@@ -352,10 +343,10 @@ fn a_kilometre_frustum_is_refused_within_the_rule_and_built_right_past_it() {
             &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
         ],
     );
-    assert_relative(
+    super::close::assert_close(
+        "the kilometre frustum",
         volume(&model, "rrrrrrrr"),
         PI * 1e6 * (25.0 + 5.0 * 5.5 + 5.5 * 5.5) / 3.0,
         1e-9,
-        "the kilometre frustum",
     );
 }

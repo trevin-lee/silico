@@ -301,9 +301,10 @@ pub struct Slender {
 /// volume wrong (a frustum 5 to 5.0009 mm about the axis and 5 tall, 392.769772 mm³ by
 /// hand, built as 392.72265, as FreeCAD 1.1.3 builds it: docs/ports/sketch-features.md,
 /// *A line nearly along the axis*). Which end is first is the kernel's edge's, the line as
-/// the profile's walk sends it, not as the sketch draws it; the rule refuses either way (Fable for
-/// the maintainer, 2026-12-04; the maintainer's veto open), so a line whose first end lies on the axis, which OCCT would build
-/// right, is refused as its mirror image is, and nothing hangs on the walk's direction.
+/// the profile's walk sends it, not as the sketch draws it; the rule refuses either way
+/// (Fable for the maintainer, 2026-12-04; the maintainer's veto open), so a line whose first
+/// end lies on the axis, which OCCT would build right, is refused as its mirror image is,
+/// and nothing hangs on the walk's direction.
 ///
 /// The rule on the numbers OCCT reads, as far as the core has them: the line's ends as
 /// solved, and the axis's direction normalized again as the kernel's `gp_Dir` normalizes the
@@ -332,7 +333,11 @@ pub fn slender_line(start: [f64; 2], end: [f64; 2], direction: [f64; 2]) -> Opti
 /// between lengths near 5 is known to about 1e-15, 1e-8 of it), which [`significant`]'s nine
 /// would show.
 fn figures(value: f64) -> String {
-    format!("{value:.2e}")
+    if value == 0.0 {
+        "0".to_owned()
+    } else {
+        format!("{value:.2e}")
+    }
 }
 
 /// [`check_axis`]'s refusal of every line of `profile` OCCT would build as a cylinder about
@@ -385,10 +390,23 @@ fn check_slender(
     .with_elements(slender.keys().take(PROBLEMS_LISTED).cloned())
     .with_elements_total(slender.len() as u64)
     .with_cause(SLENDER_CAUSE)
-    .with_suggestion(format!(
-        "make line {line} parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
-    )))
+    .with_suggestion(if gap <= PARALLEL_GAP * measures.length {
+        // Parallel as far as doubles tell (a long line a constraint holds parallel, which a
+        // solve leaves a hair off): parallel already, so only a shorter line will do.
+        format!(
+            "line {line} is parallel to the axis to the solve's precision, but over its length its ends lie {} mm apart across it: shorten it, so they lie within 1e-7 mm",
+            figures(measures.across)
+        )
+    } else {
+        format!(
+            "make line {line} parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+        )
+    }))
 }
+
+/// A slender line's gap, as a share of its length, at or below which it's parallel to its
+/// axis as far as doubles can tell: a few rounding errors of the length it's worked from.
+const PARALLEL_GAP: f64 = 4.0 * f64::EPSILON;
 
 /// Why OCCT builds a slender line wrong, as a refusal of one says it.
 const SLENDER_CAUSE: &str = "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other";

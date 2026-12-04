@@ -665,14 +665,13 @@ fn a_profile_line_occt_would_build_as_a_cylinder_is_refused_and_one_past_the_rul
             &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
         ],
     );
-    // Relative to the needle's own volume: assert_close's floor of 1 would pass anything.
-    let (got, want) = (
+    // Relative to the needle's own volume, with no floor (this file's assert_close has one
+    // of 1, which would pass anything this small).
+    super::close::assert_close(
+        "the needle",
         volume(&model, "rrrrrrrr"),
         PI * 0.0015 * 0.0015 * 10.0 / 3.0,
-    );
-    assert!(
-        (got - want).abs() <= 1e-9 * want,
-        "the needle: {got} against {want}"
+        1e-9,
     );
 }
 
