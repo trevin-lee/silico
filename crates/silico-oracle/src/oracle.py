@@ -301,11 +301,55 @@ def thickness(body, solids, f):
     return o
 
 
+def hole(body, sketches, f):
+    """A Hole of `f`'s sketch's points and circles (docs/ports/hole.md, section 1):
+    `BaseProfileType` 7 (circles', arcs', and lone points' holes), threads off, untapered,
+    unrefined, the head cut's values custom so no table overwrites them; each property it
+    sets read back after the recompute, so FreeCAD can't have changed one unseen."""
+    o = body.newObject("PartDesign::Hole", "hole")
+    o.Profile = sketches[f["sketch"]][0]
+    # Not refined (design S8): its default comes from the user's preferences.
+    o.Refine = False
+    o.BaseProfileType = 7
+    o.Threaded = False
+    o.ModelThread = False
+    o.ThreadType = "None"
+    o.Tapered = False
+    want = {"Diameter": f["diameter"], "HoleCutType": f["hole_cut_type"]}
+    if f["hole_cut_type"] != "None":
+        want["HoleCutCustomValues"] = True
+        if f["hole_cut_countersink_angle"] is not None:
+            want["HoleCutCountersinkAngle"] = f["hole_cut_countersink_angle"]
+        want["HoleCutDiameter"] = f["hole_cut_diameter"]
+        if f["hole_cut_depth"] is not None:
+            want["HoleCutDepth"] = f["hole_cut_depth"]
+    want["DepthType"] = f["depth_type"]
+    if f["depth"] is not None:
+        want["Depth"] = f["depth"]
+    want["DrillPoint"] = f["drill_point"]
+    if f["drill_point_angle"] is not None:
+        want["DrillPointAngle"] = f["drill_point_angle"]
+    want["DrillForDepth"] = f["drill_for_depth"]
+    want["Reversed"] = f["reversed"]
+    # In this order: the diameter before the head cut, whose values FreeCAD fills in from it
+    # when they're not above it; the depth type before the depth, which it sets through all.
+    for prop, value in want.items():
+        setattr(o, prop, value)
+    o = recomputed(body.Document, o)
+    for prop, value in want.items():
+        got = getattr(o, prop)
+        got = got.Value if hasattr(got, "Value") else got
+        if got != value:
+            raise RuntimeError("the hole's %s is %r, not the %r it was given" % (prop, got, value))
+    return o
+
+
 def part_design(doc, features):
     """A sketch-feature or pattern case (silico-oracle's features.rs): its features in one
     PartDesign body, sketches attached to the body's origin planes with their curves where
-    the document stores them, and FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern,
-    PolarPattern, Mirrored, and Thickness, each unrefined. The last feature's shape."""
+    the document stores them (and each point no curve holds as a point of its own), and
+    FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern, PolarPattern, Mirrored,
+    Thickness, and Hole, each unrefined. The last feature's shape."""
     body = doc.addObject("PartDesign::Body", "Body")
     origin = {o.Role: o for o in body.Origin.OriginFeatures}
     sketches = {}
@@ -331,6 +375,8 @@ def part_design(doc, features):
                 c = g["curve"]
                 if c == "line":
                     geo = Part.LineSegment(V(g["start"][0], g["start"][1], 0), V(g["end"][0], g["end"][1], 0))
+                elif c == "point":
+                    geo = Part.Point(V(g["at"][0], g["at"][1], 0))
                 else:
                     circle = Part.Circle(V(g["center"][0], g["center"][1], 0), V(0, 0, 1), g["radius"])
                     geo = circle if c == "circle" else Part.ArcOfCircle(circle, g["from"], g["to"])
@@ -365,6 +411,8 @@ def part_design(doc, features):
             last = solids[f["id"]] = recomputed(doc, pattern(body, origin, solids, f))
         elif kind == "thickness":
             last = solids[f["id"]] = recomputed(doc, thickness(body, solids, f))
+        elif kind == "hole":
+            last = solids[f["id"]] = hole(body, sketches, f)
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:

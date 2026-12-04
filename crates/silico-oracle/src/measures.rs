@@ -515,7 +515,8 @@ struct FreecadElement {
 /// primitive by Part's `make<Kind>` at its position, a boolean of its two solids, a fillet
 /// or chamfer of its base, each edge found by its geometry in FreeCAD's base as Silico's
 /// base describes it, and a pad, pocket, revolve, groove, linear pattern, polar pattern,
-/// mirror, or shell as a sketch-feature, pattern, or shell case's PartDesign body.
+/// mirror, shell, or hole as a sketch-feature, pattern, shell, or hole case's PartDesign
+/// body.
 pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
     let features: &[Feature] = &model.document().features;
     let feature = features
@@ -599,17 +600,13 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
         | Operation::Mirror { .. }
-        | Operation::Shell { .. } => {
+        | Operation::Shell { .. }
+        | Operation::Hole { .. } => {
             let mut body = features::part_design_model(features, id)?;
             features::describe_model(&mut body, model)?;
             json!({"part_design": {"features": body}})
         }
         Operation::Sketch(_) => return Err(format!("{id} is a sketch, which makes no solid")),
-        Operation::Hole { .. } => {
-            return Err(format!(
-                "{id} is a hole, which the measures' oracle doesn't build"
-            ));
-        }
     })
 }
 

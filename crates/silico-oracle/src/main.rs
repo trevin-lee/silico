@@ -4,7 +4,8 @@
 //!   cases (`sketches.silico`), each solved by Silico's sketch worker and by FreeCAD, and
 //!   its sketch-feature cases (`sketch-features.silico`: pads, pockets, revolves, and
 //!   grooves), pattern cases (`patterns.silico`: linear patterns, polar patterns, and
-//!   mirrors), and shell cases (`shells.silico`), each document rebuilt by Silico's
+//!   mirrors), shell cases (`shells.silico`), and hole cases (`holes.silico`: holes,
+//!   and patterns and mirrors of them), each document rebuilt by Silico's
 //!   recompute and each case built by FreeCAD's PartDesign, compared with each other and
 //!   with the case's expected values; and its
 //!   measure cases (`measures/`), pairs of elements of a document's solids measured by the
@@ -283,6 +284,7 @@ fn cases() -> Result<Asked, String> {
                     .into_iter()
                     .chain(silico_oracle::features::load_patterns(&dir)?)
                     .chain(silico_oracle::features::load_shells(&dir)?)
+                    .chain(silico_oracle::features::load_holes(&dir)?)
                     .collect(),
                 silico_oracle::measures::load(&dir)?,
                 sketch_edit::load(&dir)?,
