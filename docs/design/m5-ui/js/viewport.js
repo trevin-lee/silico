@@ -476,6 +476,10 @@
       zoomAt(e.clientX, e.clientY, f);
     }, { passive: false });
     wrap.addEventListener('mousedown', (e) => {
+      // A press on the chrome drawn over the canvas (the sketch bar, the palette, a banner, the nav bar) is
+      // that control's, never a click in the canvas: as one, it re-rendered the chrome under the pointer, so
+      // the sketch bar's Finish Sketch placed a point and was lost.
+      if (e.target.closest && e.target.closest('#canvas-ui') && e.target.closest('button, input, .sketch-bar, .palette, .canvas-banner, .nav-bar, .canvas-hint, .modify-box')) return;
       const ch = cubeHit(e.clientX, e.clientY);
       if (ch && e.button === 0) { drag = { kind: 'cube', x: e.clientX, y: e.clientY, moved: false, hit: ch }; return; }
       if (e.button === 1 || (e.button === 0 && (e.altKey || VP.navMode))) {
@@ -600,8 +604,8 @@
     r.setPixelRatio(2); r.setSize(w, h, false); r.setClearColor(0x000000, 0);
     const sc = new T.Scene(); let geo, edgesG;
     const grp = new T.Group();
-    if (kind === 'bracket' || kind === 'plate') {
-      const b = kind === 'plate' ? Geo.buildPlate(PAT.defaultGeo()) : Geo.buildBracket({ W: 60, H: 50, tb: 5, tu: 5, D: 40, r: 5, baseHoles: true, uprightHoles: true });
+    if (kind === 'bracket' || kind === 'plate' || kind === 'enclosure') {
+      const b = kind === 'plate' ? Geo.buildPlate(PAT.defaultGeo()) : kind === 'enclosure' ? Geo.buildEnclosure(SH.defaultGeo()) : Geo.buildBracket({ W: 60, H: 50, tb: 5, tu: 5, D: 40, r: 5, baseHoles: true, uprightHoles: true });
       b.faces.forEach((f) => grp.add(new T.Mesh(f.geom, faceMaterial())));
       b.edges.forEach((e) => { const m = lineMesh(e.pts, EDGE, 1.2, 1); m.material.uniforms.uRes.value.set(w * 2, h * 2); grp.add(m); });
     } else {

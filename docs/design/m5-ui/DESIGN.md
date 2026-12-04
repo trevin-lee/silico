@@ -29,6 +29,8 @@ It follows docs/design/m5.0-app.md (§3, §4, §8, §9, §12) and the two UX stu
 | 8 | **CREATE › Pattern and Mirror** (under review, below) | Open `plate-with-holes.silico` from Recent, then CREATE ▾ |
 | 8a–8h | **Rectangular Pattern, Circular Pattern, Mirror**: Edit Feature, a new pattern, Suppression's boxes, the marks, a copy selected | Double-click *Corner holes*, *Boss holes*, or *Other notch* in the plate's timeline; or CREATE › a pattern |
 | 9a–9f | **Sketch: a driven dimension made driving, unjoining an end, Measure** (under review, below) | Double-click *Bracket profile*, then click or right-click a dimension, a point, or a line; INSPECT › Measure |
+| 10–10f | **Shell** (under review, below): MODIFY › Shell, Edit Feature, a new shell, an unstable face refused, the side flipped under a sketch, a wall too thick | Open `enclosure.silico` from Recent, then MODIFY ▾ › Shell, or double-click *Shell* in its timeline |
+| 11a–11g | **Hole** (under review, below): Edit Feature on Simple, a new hole, its positions in sketch mode, standard sizes, a blind tapped hole, a custom value and a refusal, a hole that cuts nothing | Open `enclosure.silico`, then CREATE ▾ › Hole, or double-click *M3 counterbore, normal fit* |
 
 Also built: the command search (`S`), File menu, context menus on the canvas, timeline and browser, What's Wrong (click the red status or the document's root), Save As, close-with-unsaved-edits, the over-defining-dimension prompt (sketch palette › *Try: dimension a defined line*), suppress, rename (F2), the rollback bar, Undo/Redo with named steps in their tooltips, visibility eyes, view cube faces/edges/corners, orthographic/perspective, grid toggle, Look At.
 
@@ -208,8 +210,9 @@ The sheet (`?`) is generated from the same command registry as menus, tooltips a
 - `js/interact.js`: actions, keyboard and the Esc chain, viewport hooks, menus, Select Other, agents' edits, the prototype's states.
 - `js/sketch.js`: sketch mode (states, glyphs, dimensions, Modify box, line tool with inference; selection, Driven, Unjoin, and Measure on Bracket profile).
 - `js/patterns.js`: the plate (docs/design/m6.0-patterns.md section 2.2) and its stand-in core, the pattern and mirror dialogs, and the instances in the canvas.
+- `js/shellhole.js`: the enclosure and its stand-in core (a shell of the box, holes at a sketch's points), `hole_sizes`' tables, the Shell and Hole dialogs, the hole's positions in sketch mode, and their arrows and marks in the canvas.
 - `js/viewport.js`: three.js stand-in for `re_renderer` (lighting, edges in points, picking, view cube, triad, Fusion navigation).
-- `js/geometry.js`: the bracket from §7, and the plate, face by face, with element names (a copy's in scheme 6's form). `js/icons.js`: the icon set.
+- `js/geometry.js`: the bracket from §7, the plate, and the enclosure, face by face, with element names (a copy's in scheme 6's form; a shell's and a hole's in schemes 7's and 8's). `js/icons.js`: the icon set.
 - `vendor/three.min.js` (MIT), `fonts/Inter-Medium.otf` (OFL, copied from re_ui 0.38.1, `OFL.txt` beside it).
 
 Prototype limits: only `bracket.silico` and `plate-with-holes.silico` are modelled (the plate without its chamfer; its stand-in core cuts a hole that crosses the plate's edge but doesn't draw it, draws no copies turned about an axis that isn't vertical (their state is `null`, a ? in the marks' chip), and doesn't draw a whole body's copies); sketch mode selects, measures, and unjoins in Bracket profile only, deletes only the 5 mm and added dimensions, and unjoins one end at a time; element names are illustrative, in Silico's form; in a browser ⌘N, ⌘W and ⌘1–8 belong to the browser, so use the menus and the view cube for those; Alt-drag also orbits, for trackpads.
@@ -389,3 +392,106 @@ Rules the stand-in can't show, so the port doesn't have to guess (Fable, 2026-12
 - **U3, U6.** The mark and the card are drawn from the sketch's `ends_not_joined` warning, one for each cluster, whatever made it (an unjoin, a trim, an agent). They go when the warning does.
 - **M3.** Circles and arcs aren't drawn. Fable would give a circle its Diameter and an arc its Radius (Fusion's Measure; SD1's forms), a pair with one of them the shortest Distance as a point and a line get, and two of them the distance between centres too (Fusion; SolidWorks' Arc/Circle Measurements). This needs drawing before the port reaches it. The values are worked by the core, as sketch mode's tools are, so every client gets the same ones.
 - **M4.** What's copied is the value to the document's resolution, not the row's rounded text.
+
+## Under review: Shell and Hole (2026-12-04)
+
+Drawn for Trevin's approval before M6.11 and M6.13 port the dialogs (docs/roadmap/m6-features.md). Prototype states 10 to 11g show them. The document's types are built and approved: `shell` (docs/ports/shell.md §7: `base`, `faces`, `thickness`, `direction`, `join`) and `hole` (docs/ports/hole.md §7.1: `base`, `sketch`, `diameter`, `head`, `extent`), with the `hole_sizes` read (hole.md §7.8). The help each follows is in docs/ux/fusion.md (*Shell*, *Hole*) and docs/ux/solidworks.md (§5, *Shell*, *Hole Wizard*), read again for these dialogs on 2026-12-04. As the rule has it, the behaviour is SolidWorks' and the layout Fusion's. The dialogs are built of #608's parts: they dock at the right as Pad's and the patterns' do, with Name, INPUTS, the type's own sections, PREVIEW with its status line and the step's cards, then Cancel and OK. Esc stops a running preview, then cancels.
+
+The part is a third sample, `enclosure.silico` (Home › Recent): a box 80 × 50 × 20 padded from *Box outline*, shelled 5 mm inward with its top removed (*Shell*), and drilled with four M3 counterbores from *Mount points*, a sketch on the floor's inside face (*M3 counterbore, normal fit*). States 10b to 10d start from the bare box. What each row writes is in the tables; each choice below gives its recommendation and its basis, and the four marked **For Trevin** need his call.
+
+### Shell (M6.11; states 10 to 10f)
+
+MODIFY ▾ holds *Shell* after Fillet and Chamfer, and the MODIFY row has its button, as Fusion's Modify menu has it. A new shell is added at the timeline's end once its Faces box holds a face; Edit Feature (a double-click, or the feature's menu) opens on the shell's values, its stored `join` included (FreeCAD's `7da9b674fc` bug, shell.md §4).
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Shell1", "Shell2" for a new one (P19) |
+| Faces | selection box of chips, always active, a count at its right | `faces`: each face's stable name in `base`'s solid, in the order picked | A click on a face of the body takes it in, and again takes it out (P9). A chip's × takes it out. A chip shows the face's label and side, its stable name in its tooltip |
+| Thickness | number field, mm | `thickness` | above 0, at most 1,000,000 mm, as the gate's; the canvas's arrow drags it |
+| Direction | segmented, Inside and Outside, icons with tooltips | `direction`: `inside` or `outside` | Fusion's *Both* is left out (shell.md decision 2) |
+| Type | drop-down with icons: Sharp Offset, Rounded Offset | `join`: `intersection` or `arc` | Fusion's words for OCCT's joins (shell.md §7) |
+| (none) | the solid feature before the shell in the timeline | `base` | as a fillet's base |
+
+**Picks.** The canvas lights the faces in Faces in the selection blue while the dialog is open; a removed face is lit as its rim, since the rim keeps the removed face's name (shell.md §3), and a click on the rim takes it out. What can't go in is refused in a toast that says why, and nothing changes: an edge, a vertex, a feature, or an origin plane; a face the shell itself makes (its inside, `h0000001.shell.Face(G …)`), which isn't its base's; and a face whose name is unstable, in the core's words ("its name … is unstable (it came about as another element did, or is its number), so an edit could make it another element", face_plane.rs's), as M6.11's done test asks (state 10d). Faces selected before the command go in, as the app's Fillet takes selected edges (M5.8).
+
+**The canvas.** The Pad's arrow (theme.rs's: 2.5 wide, head 12 by 6, the focus blue, its value in a tag) stands across the first wall the shell keeps, at its top edge where the top is open, from the box's face toward its offset: inward into the box, outward out of it. Dragging it sets Thickness in steps of 0.5 mm, as the Pad's does.
+
+**The cards and hints.** The step's refusals are cards in the core's words, as every card's: `invalid_input` for no face or every face, `kernel_failed` for a wall too thick to offset (state 10f), `reference_broken` with candidates for a face lost upstream. Inward on a box whose edges are all convex, a hint says that Sharp Offset and Rounded Offset give the same shell, as a join matters only where offset faces part (shell.md §7). When Direction changes while a later feature uses a face the shell offsets, an info card names it and says where it goes: *Mount points* is on the floor's offset, which outward is the floor's outside, so it and its holes move there (state 10e; shell.md §3 asks the dialog to say so).
+
+**Choices:**
+
+- S1. **For Trevin.** The rows run Faces, Thickness, Direction, Type, selection first.
+  - (a) As drawn: the selection box first, as #608's dialogs and Pad's put theirs, and as SolidWorks' PropertyManager puts its faces beside its one thickness.
+  - (b) Fusion's help's order: Type, the faces, Direction, the thicknesses (fusion.md, *Shell*; the help gives no picture of the rows).
+  Recommended: (a). The help's order is its steps', not a picture of the dialog, and every Silico dialog opens on its active selection box. It's Trevin's because it's Fusion's layout that the rule otherwise follows.
+- S2. Direction is a two-button segmented control with icons (the Pad's Normal and Reversed), not a drop-down; *Both* isn't shown, off or otherwise, until it's built. *Basis:* shell.md decision 2; the app shows a control off only when it can act later in the same session.
+- S3. Type is a drop-down with icons, Fusion's control and words, though it has two values. *Basis:* fusion.md (*Type*); a third join would be a new word, not a new control.
+- S4. **For Trevin.** A new shell's first values are FreeCAD 1.1.3's Thickness: 1 mm, Inside, Rounded Offset (FreeCAD's `Join` is Arc first). Neither help gives defaults. *Alternative:* Sharp Offset first, the box's look on most printed parts. Recommended: FreeCAD's, as P18 keeps FreeCAD's first values for the patterns. Trevin's because it's a value every new shell opens on.
+- S5. The thickness arrow is drawn, though fusion.md left a manipulator "until Silico's dialogs have them": Pad has one now (M5.8), and Fusion's help sets the thickness "with the manipulator handles in the canvas, or … exact values".
+- S6. Faces picked in the canvas are lit in the selection blue, the removed ones as their rims. *Basis:* Fusion and SolidWorks highlight a feature's picked faces; the selection's tint is the app's one highlight for "picked".
+- S7. A rim keeps its removed face's name, so the canvas shows the shelled preview and the rim is picked as the face it was; no rollback to the base is drawn. *Basis:* shell.md §3 ("It is that face, cut back (SolidWorks' rim is the face it was)").
+
+### Hole (M6.13; states 11a to 11g)
+
+CREATE ▾ holds *Hole* after Groove, and the CREATE row has its button, as Fusion's Create menu has it. One hole type a feature (the Hole Wizard: "add them as separate Hole Wizard features"). A new hole is added at the timeline's end once Positions holds a sketch and the head's values are filled.
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | from the standard and size until typed (H8) |
+| Positions | selection box holding a sketch, a count of holes at its right; *Edit positions* beside it | `sketch` | Fusion's *Placement: From Sketch* only. A sketch picked in the browser or the timeline goes in; a flat face or an origin plane opens the positions sketch on it (H2) |
+| Extents | drop-down: Distance, All | `extent.type`: `blind` or `through_all` | Fusion's *Extents* less *To* (hole.md §7.9) |
+| Flip Direction | the flip button beside Extents, blue while on; the canvas's arrow shows it | `extent.reversed` | #608's flip button; Fusion's steps put Flip Direction with Extents (fusion.md) |
+| Hole Type | segmented, Simple, Counterbore, Countersink, icons with tooltips | `head.type`: `none`, `counterbore`, `countersink` | Fusion's icons in its dialog, its words |
+| Hole Tap Type | drop-down: Simple, Clearance, Tapped | nothing of its own | which table fills the numbers; Taper Tapped waits (hole.md §7.9) |
+| Standard | text: ISO 273 · clearance holes, or ISO 2306 · tap drills | nothing | one table for each type, as `hole_sizes` gives them |
+| Size | drop-down of the table's sizes, each with its diameter | fills `diameter`, and `head` | |
+| Fit | drop-down: Fine (Close), Medium (Normal), Coarse (Loose) | fills `diameter` | Clearance only; ISO 273's words, SolidWorks' in brackets (hole.md §3.1) |
+| Head | text: ISO 4762 · socket head, or ISO 10642 · countersunk | fills `head` | Clearance and Tapped, with a head |
+| the section | the hole drawn in section, each dimension with its value | nothing | Fusion's "dimension and settings preview" (H6) |
+| Diameter | number field, mm | `diameter` | |
+| Depth | number field, mm | `extent.depth` | Distance only; the canvas's arrow drags it |
+| Drill Point | segmented, Flat and Angle | `extent.drill_point.type` | Distance only; with All, "None · through all" (SolidWorks: no drill point through all) |
+| Tip Angle | number field, ° | `extent.drill_point.angle` | Angle only; 118° first (SolidWorks' default) |
+| Depth to | segmented, Shoulder and Tip | `extent.drill_point.depth_to` | Angle only; Shoulder first (hole.md decision 3) |
+| COUNTERBORE › Diameter, Depth | number fields, mm | `head.diameter`, `head.depth` | Fusion's *Counterbore Diameter* and *Counterbore Depth*, under a section head to fit the 96-point label column |
+| COUNTERSINK › Diameter, Angle | number fields, mm and ° | `head.diameter`, `head.angle` | likewise; 90° from ISO 10642 |
+| (none) | the solid feature before the hole | `base` | as a pocket's |
+
+**Sizes.** Clearance and Tapped fill the diameter from `hole_sizes` (ISO 273 by size and fit, ISO 2306 by size) and the head from ISO 4762 and ISO 10642 by size, which M6.13 takes into `hole_sizes` once each row is cross-checked (hole.md §3.3); the prototype holds FreeCAD 1.1.3's `iso4762.json` and `iso10642.json` rows for them. A size with no head row (ISO 4762 has no M1) leaves the head's fields as they were, saying so. Any number may be typed over (SolidWorks' Custom Sizing): the field then carries a dot and the tooltip *Custom*, and a row under the size says how many are custom, with *Restore*, which puts the table's values back (SolidWorks' *Restore Default Values*, its yellow field the dot here). What OK writes is the numbers alone (hole.md decision 4). M6.13's done test, M6 at the normal fit, writes 6.6.
+
+**Edit Feature** reopens on Simple with the hole's numbers, as the file holds no standard (hole.md §7.8), and an info card names the standard and size whose values they are exactly, where one is, with *Use M3, normal*, which sets Hole Tap Type, Size, and Fit to them and changes no number (state 11a).
+
+**Positions** (states 11b to 11d). A flat face or an origin plane picked while Positions is active opens sketch mode on it, as the Hole Wizard's Positions tab does: the Point tool on, the sketch bar naming the hole it places ("Sketch3 · positions of M4 counterbore, normal fit"), and the hole drawn at each point and under the pointer (its widest circle filled and its bore dashed, in the mirror plane's blue: "the first sketch point and a shaded preview of the hole follow the pointer"). Points are placed, dimensioned, and related as in any sketch. *Finish Sketch* brings the dialog back with the new sketch in Positions, its points the holes; *Cancel* brings it back without it. *Edit positions* opens the sketch in Positions the same way. The sketch is a feature before the hole, made inside the dialog's transaction: OK adds both as one undo step, and the dialog's Cancel removes both, so the text is restored byte for byte (M6.13's done test).
+
+**The canvas.** The Pad's arrow stands at the first hole point along the hole's direction, its value the depth, and drags it, as the shell's does; with All there's none. A hole that cuts nothing carries the patterns' orange ⚠ chip at its point with the point's ID in a dark tag, as P11 marks an instance, while the dialog is open or the hole is selected or hovered in the timeline (state 11g); the card is `holes_changed_nothing` in the core's words.
+
+**Choices:**
+
+- H1. Fusion's order with SolidWorks' rows in it: Positions and Extents (with Flip Direction) under INPUTS; Hole Type, Hole Tap Type, Standard, Size, Fit, and Head under HOLE; then the section, the hole's numbers, and the head's under their own head. *Basis:* fusion.md (*Hole*: the reference's order and the steps' order); solidworks.md (*Hole Wizard*: Standard, Type, Size, Fit, then Custom Sizing, then the end condition).
+- H2. Positions are sketched in sketch mode, the dialog held while the sketch is open and the sketch inside the dialog's transaction; the positions sketch is a sketch of the document, shown in the browser's Sketches as any other. *Basis:* the roadmap's M6.13 ("Its positions are a sketch drawn through M5.11's sketch mode, as the Wizard's Positions tab draws them"); hole.md decision 2; SolidWorks' tabs, either first (solidworks.md).
+- H3. Positions takes a whole sketch, never single points: a hole goes at every point of it that isn't construction (hole.md decision 2). Picking points one by one, Fusion's ⌘-click, isn't drawn. The chip's count is the holes, and the status line adds the construction points skipped.
+- H4. The Standard row is text, not a drop-down, while each type has one table; it becomes Fusion's drop-down when a second standard (ASME B18.2.8's inch clearances) is cross-checked. *Basis:* a control with one choice can't act.
+- H5. The head's values under Simple start empty, OK off until they're typed, rather than a guess (FreeCAD's ×1.6 and ×0.6 fallbacks belong to its deprecated types). Under Clearance and Tapped the size fills them.
+- H6. The section is schematic, not to scale: it redraws for the head, the extent, the drill point, and Depth to, and shows each value; a row hovered or focused lights its dimension in the focus blue. In egui it's painted, as the canvas's overlay is. *Basis:* fusion.md ("Use the dimension and settings preview in the Hole dialog"); the help shows no picture of it.
+- H7. **For Trevin.** A value typed over the table's stays when Size or Fit changes; the others follow the size.
+  - (a) As drawn: kept, marked custom, until Restore.
+  - (b) Reset: a new size puts every table value back.
+  Recommended: (a), as a value the person typed is never thrown away silently, and the dot says it didn't follow. The Hole Wizard's help says only that the end condition's depth follows the size while *Automatically Calculate Depth* is on (solidworks.md), and nothing of Custom Sizing on a size change.
+- H8. **For Trevin.** The default name, from the standard and size until a name is typed: "M3 counterbore, normal fit", "M6 clearance hole, normal fit", "M3 tap drill", "M3 countersink, tapped"; under Simple, "Hole2" by count (P19). Edit Feature keeps the feature's name. *Basis:* hole.md §7.8 (named "for M6 and its fit, as a Hole Wizard feature is named for its size"); SolidWorks' tree names the type and size (solidworks.md). Trevin's because names show in every timeline and agents read them; the words are the only new text.
+- H9. **For Trevin.** A new hole's first values are FreeCAD 1.1.3's Hole: Simple, ⌀6, Distance 25, an Angle drill point of 118° to the Shoulder (state 11b).
+  - (a) As drawn, FreeCAD's, as S4 and P18 take FreeCAD's.
+  - (b) Clearance, M6, Medium (Normal), through all: the Hole Wizard's way of starting from a size, and M6.13's done test's hole.
+  Recommended: (a), for one rule across the dialogs; (b) is a fair alternative, since a hole is usually for a fastener. Neither help gives defaults.
+- H10. The positions sketch is named by count ("Sketch3"), as Create Sketch names one (P19), not "Hole positions".
+- H11. The info card on Edit Feature offers the matching size rather than opening on it, as hole.md §7.8 has the dialog reopen on Simple.
+
+### For the port, not drawn
+
+- **OK** writes exactly what the typed `add_feature` would, and edits by `set_field` (M6.11's and M6.13's done tests). Edit Feature writes only what the person changes.
+- **Faces** are stored by the names `selection::resolve` gives, and refused by its words; the prototype fakes an unstable name on the box's right side in state 10d, where the app reads it from the model.
+- **hole_sizes** is read once when the Hole dialog opens (it takes no session); the head tables join it when M6.13 cross-checks them.
+- **Positions** in the app: every sketch tool works in the positions sketch, and a line's or an arc's ends that aren't construction are holes too (hole.md decision 2); the prototype places points alone. The positions sketch hides once the hole uses it, as a sketch a feature is built from hides.
+- **A sketch used by another feature** too, picked as Positions and then edited by *Edit positions*, moves that feature's geometry as well; the port should say so on the button's tooltip.
+- **The sketch bar's Finish** returns to the Hole dialog; ⌘↵ does too.
+
+Prototype limits: the enclosure's stand-in drills along z only, so positions go on a face across z; it draws an outward Rounded Offset's edges sharp (the hint says so), and a hole whose widest circle crosses a wall not at all; its section of a hole is schematic; and the ground grid shows through an outward shell's floor, at z = 0, as it shows through any body below it (*The ground grid*, above).

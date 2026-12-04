@@ -65,8 +65,11 @@
       opts: { constraints: true, dims: true, points: true, profile: true, auto: true },
       prevCam: { az: VP.cam.az, el: VP.cam.el, target: VP.cam.target.clone(), height: VP.cam.height },
       openSnap: A().snap(d), rollModel: opts.featureId === 's0000001',
-      points: { origin: { u: 0, v: 0, origin: true } }, lines: [], seq: 1,
+      points: Object.assign({ origin: { u: 0, v: 0, origin: true } }, opts.points || {}), lines: [], seq: 1,
+      // A hole's positions (M6.13): the Point tool on, each point a hole, Finish back to the Hole dialog.
+      holeFor: opts.holeFor || null,
     };
+    if (K.holeFor) K.tool = 'point';
     if (K.kind === 'bracket') {
       K.dims = { W: d.p.W, H: d.p.H, tb: d.p.tb }; K.tu = d.p.tu;
       K.placed = { tu: opts.mode !== 'placing' };
@@ -84,6 +87,7 @@
     const view = fr.view || viewFromNormal(frameOf(K));
     const box = new T.Box3();
     if (K.kind === 'bracket') { box.expandByPoint(new T.Vector3(-4, 0, -4)); box.expandByPoint(new T.Vector3(K.dims.W + 4, 0, K.dims.H + 4)); }
+    else if (K.holeFor) { const f = frameOf(K); const c = f.o; box.expandByPoint(c.clone().addScaledVector(f.U, -44).addScaledVector(f.V, -29)); box.expandByPoint(c.clone().addScaledVector(f.U, 44).addScaledVector(f.V, 29)); }
     else { const f = frameOf(K); const c = f.o; box.expandByPoint(c.clone().addScaledVector(f.U, -20).addScaledVector(f.V, -20)); box.expandByPoint(c.clone().addScaledVector(f.U, 80).addScaledVector(f.V, 60)); }
     VP.fitBox(box, view);
     A().render();
@@ -105,6 +109,10 @@
     if (!K) return;
     const k = K; const d = A().doc();
     if (k.modify) { toastA('Accept or cancel the value first (Enter or Esc)'); return; }
+    if (k.holeFor) {
+      if (!Object.values(k.points).some((p) => !p.origin)) { toastA('Place a point first: each point is a hole. Cancel goes back to Hole.'); return; }
+      exit(); SH.afterSketch(k, true); return;
+    }
     if (k.kind === 'bracket') {
       const st = lstate();
       const over = st.def === 'over';
@@ -126,7 +134,7 @@
     A().S.vis.sketches[id] = true; A().syncSketchLines(); A().render();
     A().toast(name + ' added. Pad (in CREATE) makes it solid once its profile closes.', 'check');
   }
-  function cancel() { if (!K) return; exit(); A().toast('Sketch changes discarded'); }
+  function cancel() { if (!K) return; const k = K; exit(); if (k.holeFor) { SH.afterSketch(k, false); A().toast('Positions unchanged'); return; } A().toast('Sketch changes discarded'); }
   function toastA(t) { A().toast(t); }
 
   // ── Modify box (Smart Dimension's value) ──
@@ -181,7 +189,7 @@
     const p = sketchPt(e); K.cursor = p;
     if (K.tool === 'dimension' && !K.modify) K.hoverLine = nearestLine(e);
     if (!K.tool && K.kind === 'bracket') { const h = hitAt(e); if (JSON.stringify(h) !== JSON.stringify(K.hover)) { K.hover = h; } }
-    if (K.tool === 'line' && p) infer(p, e);
+    if ((K.tool === 'line' || K.tool === 'point') && p) infer(p, e);
     A().renderStatus(); VP.request();
   }
   function infer(p, e) {
@@ -214,6 +222,13 @@
       } else A().toast('Smart Dimension: click a line. Esc leaves the tool.');
       return;
     }
+    if (K.tool === 'point' && K.kind === 'new') {
+      onMove(e);
+      const p = K.cursor; if (!p) return;
+      if (K.inf && K.inf.snap) { A().toast('A point is there already: one point, one hole.'); return; }
+      K.points['pt' + K.seq++] = { u: p.u, v: p.v };
+      A().render(); return;
+    }
     if (K.tool === 'line') {
       onMove(e);
       const p = K.cursor; if (!p) return;
@@ -243,6 +258,7 @@
   }
   function setTool(t) {
     if (!K) return;
+    if (K.holeFor && t !== 'point' && t !== 'dimension') { A().toast('Hole positions are points: this prototype places them with the Point tool (P).'); return; }
     if (['rect', 'circle', 'arc', 'point', 'trim'].includes(t) && K.kind === 'bracket') { A().toast('This prototype draws lines (L) in a new sketch, and places dimensions (D).'); }
     if (t === 'line' && K.kind === 'bracket') { A().toast('Lines are drawn in a new sketch in this prototype: Create Sketch, then pick a plane.'); return; }
     if (K.measure) closeMeasure(); // a tool takes every click, so Measure closes, as measure() drops the tool
@@ -380,7 +396,22 @@
       s += seg(A1, B1, COL.under, 1.8);
       if (l.rel && K.opts.constraints) { const dx = B1.x - A1.x, dy = B1.y - A1.y, L = Math.hypot(dx, dy) || 1; s += glyph(A1.x + dx * 0.5 - dy / L * 13, A1.y + dy * 0.5 + dx / L * 13, GLYPH[l.rel]); }
     }
+    // A hole's positions: the hole drawn at each point and under the pointer, its widest circle and its bore
+    // (the Hole Wizard's "shaded preview of the hole follow[s] the pointer"), in the mirror plane's colours.
+    if (K.holeFor) {
+      const pv = K.holeFor.preview; const ring = (u, v, r, dash) => { const pts = []; for (let i = 0; i <= 40; i++) { const t = i / 40 * Math.PI * 2; const q = w2s(u + Math.cos(t) * r, v + Math.sin(t) * r); pts.push(q.x.toFixed(1) + ',' + q.y.toFixed(1)); } return `<polygon points="${pts.join(' ')}" fill="#186add" fill-opacity="${dash ? 0 : 0.16}" stroke="#4676ff" stroke-width="1" ${dash ? 'stroke-dasharray="3 2"' : ''}/>`; };
+      const at = (u, v) => (pv.R ? ring(u, v, pv.R, false) + ring(u, v, pv.r, true) : ring(u, v, pv.r, false));
+      for (const p of Object.values(K.points)) if (!p.origin) s += at(p.u, p.v);
+      if (K.tool === 'point' && K.cursor) s += at(K.cursor.u, K.cursor.v);
+    }
     if (K.opts.points) for (const [id, p] of Object.entries(K.points)) { if (p.origin) continue; const q = w2s(p.u, p.v); s += `<rect x="${q.x - 2.5}" y="${q.y - 2.5}" width="5" height="5" fill="${COL.under}"/>`; }
+    if (K.tool === 'point' && K.cursor) {
+      const c = w2s(K.cursor.u, K.cursor.v);
+      if (K.inf && K.inf.align) { const q = K.points[K.inf.align.id]; const Q = w2s(q.u, q.v); s += seg(Q, c, '#4676ff', 1, '2 3'); }
+      if (K.inf && K.inf.snap) s += `<circle cx="${c.x}" cy="${c.y}" r="6" fill="none" stroke="#f2c94c" stroke-width="1.5"/>`;
+      s += `<line x1="${c.x - 8}" y1="${c.y}" x2="${c.x + 8}" y2="${c.y}" stroke="#fff" stroke-width="1"/><line x1="${c.x}" y1="${c.y - 8}" x2="${c.x}" y2="${c.y + 8}" stroke="#fff" stroke-width="1"/>`;
+      s += `<rect x="${c.x + 14}" y="${c.y + 12}" width="${(A().fmt(K.cursor.u, 2) + A().fmt(K.cursor.v, 2)).length * 6.6 + 40}" height="18" rx="3" fill="#212121" stroke="#525151"/><text x="${c.x + 20}" y="${c.y + 25}" fill="#cfcfcf" font-size="11" font-family="Inter Silico, Inter">${K.uL} ${A().fmt(K.cursor.u, 2)}, ${K.vL} ${A().fmt(K.cursor.v, 2)}</text>`;
+    }
     if (K.tool === 'line' && K.cursor) {
       const c = w2s(K.cursor.u, K.cursor.v);
       if (K.inf && K.inf.align) { const q = K.points[K.inf.align.id]; const Q = w2s(q.u, q.v); s += seg(Q, c, '#4676ff', 1, '2 3'); }
@@ -407,15 +438,15 @@
     const st = state(); const [lbl, col] = defLabel(st);
     const name = K.kind === 'bracket' ? 'Bracket profile' : (K.name || 'New sketch');
     const chk = (k, l, keys) => `<button class="check ${K.opts[k] ? 'on' : ''}" data-act="skOpt" data-k="${k}" role="checkbox" aria-checked="${K.opts[k]}"><span class="box"><svg viewBox="0 0 10 10"><path d="M2 5.2l2 2 4-4.4"/></svg></span>${l}${keys ? `<span class="k">${A().kbd(keys)}</span>` : ''}</button>`;
-    let html = `<div class="sketch-bar" role="toolbar" aria-label="Sketch"><span class="tag">Sketch</span><span class="strong">${A().esc(name)}</span><span class="subdued">on ${K.plane}</span>
+    let html = `<div class="sketch-bar" role="toolbar" aria-label="Sketch"><span class="tag">Sketch</span><span class="strong">${A().esc(name)}</span><span class="subdued">${K.holeFor ? `positions of ${A().esc(K.holeFor.dialog.name)}` : 'on ' + K.plane}</span>
       <span class="state-dot" style="background:${col}"></span><span style="color:${col}">${lbl}</span>
       <button class="btn btn-ghost" data-act="cancelSketch">Cancel</button><button class="btn" style="background:var(--blue);color:#fff" data-act="finishSketch">${icon('check')} Finish Sketch <span class="kbd" style="background:transparent;border-color:rgba(255,255,255,.4);color:#fff">${A().KEYNAME.Mod}↵</span></button></div>`;
     html += `<div class="palette" role="region" aria-label="Sketch palette"><div class="p-title">Sketch palette</div>
       <div class="p-sec"><div class="p-head">Status</div><div style="display:flex;align-items:center;gap:6px;color:${col}"><span class="state-dot" style="background:${col}"></span>${lbl}</div>
         ${st.def === 'under' ? `<div class="subdued" style="font-size:11px;margin-top:3px">Blue curves can still move. ${K.kind === 'bracket' ? (K.unjoined ? `${K.unjoined.curve}’s end is unjoined: join it to close the profile.` : 'Dimension the upright’s thickness to fix them.') : 'Add relations or dimensions.'}</div>` : ''}
         ${st.def === 'over' ? `<div class="err-text" style="font-size:11px;margin-top:3px">The red dimension repeats others. Make it driven or delete it.</div>` : ''}</div>
-      <div class="p-sec"><div class="p-head">Tool</div>${K.tool ? `<div style="display:flex;align-items:center;gap:6px">${icon({ line: 'line', dimension: 'dimension' }[K.tool] || 'line')}<span class="strong">${K.tool === 'dimension' ? 'Smart Dimension' : 'Line'}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">Esc leaves</span></div>
-        ${K.tool === 'line' ? `<div class="subdued" style="font-size:11px;margin-top:3px">Click, click: a chain. Double-click ends it. Hold ${A().KEYNAME.Mod} to add no relations.</div>${chk('auto', 'Automatic relations')}` : `<div class="subdued" style="font-size:11px;margin-top:3px">Click a line, then type its value.</div>`}` : '<div class="subdued" style="font-size:11px">None. Line <span class="kbd">L</span>, Smart Dimension <span class="kbd">D</span></div>'}
+      <div class="p-sec"><div class="p-head">Tool</div>${K.tool ? `<div style="display:flex;align-items:center;gap:6px">${icon({ line: 'line', dimension: 'dimension', point: 'point' }[K.tool] || 'line')}<span class="strong">${{ dimension: 'Smart Dimension', point: 'Point' }[K.tool] || 'Line'}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">Esc leaves</span></div>
+        ${K.tool === 'line' ? `<div class="subdued" style="font-size:11px;margin-top:3px">Click, click: a chain. Double-click ends it. Hold ${A().KEYNAME.Mod} to add no relations.</div>${chk('auto', 'Automatic relations')}` : K.tool === 'point' ? `<div class="subdued" style="font-size:11px;margin-top:3px">${K.holeFor ? 'Click to place a hole: the hole follows the pointer. Each point that isn\'t construction is one.' : 'Click to place a point.'}</div>` : `<div class="subdued" style="font-size:11px;margin-top:3px">Click a line, then type its value.</div>`}` : `<div class="subdued" style="font-size:11px">None. ${K.holeFor ? 'Point <span class="kbd">P</span>, ' : 'Line <span class="kbd">L</span>, '}Smart Dimension <span class="kbd">D</span></div>`}
         ${chk('construction', 'Construction', ['X'])}</div>
       <div class="p-sec"><div class="p-head">Show</div>${chk('profile', 'Profile')}${chk('points', 'Points')}${chk('dims', 'Dimensions')}${chk('constraints', 'Constraints')}
         <button class="check" data-act="lookAtSketch">${icon('lookAt')}Look At<span class="k">${A().kbd(['Mod', '8'])}</span></button></div>
@@ -442,14 +473,16 @@
     const rows = (k, v) => `<div class="prop"><span class="k">${k}</span><span class="v">${v}</span></div>`;
     let body = rows('Plane', K.plane) + rows('Definition', `<span style="color:${col}">${lbl}</span>`);
     if (K.kind === 'bracket') body += rows('Curves', '6 lines') + rows('Points', 6 + (K.unjoined ? 1 : 0)) + rows('Dimensions', (K.placed.tu ? 4 : 3) + K.extra.length + (K.extra.some((x) => x.driven) || K.tuDriven || Object.values(K.drivenFixed).some(Boolean) ? ` <span class="subdued">· ${K.extra.filter((x) => x.driven).length + (K.tuDriven ? 1 : 0) + Object.values(K.drivenFixed).filter(Boolean).length} driven</span>` : '')) + rows('Relations', '6 · H, V');
+    else if (K.holeFor) body += rows('Points', (Object.keys(K.points).length - 1) + ' · each a hole') + rows('Hole', `${A().esc(K.holeFor.dialog.name)} · ⌀${A().fmt(K.holeFor.preview.r * 2, 3)} mm${K.holeFor.preview.R ? ', head ⌀' + A().fmt(K.holeFor.preview.R * 2, 3) + ' mm' : ''}`);
     else body += rows('Curves', K.lines.length + ' line' + (K.lines.length === 1 ? '' : 's')) + rows('Points', Object.keys(K.points).length - 1) + rows('Relations', K.lines.filter((l) => l.rel).length);
     return `<div class="panel-title">Properties</div><div class="panel-body">
       <div class="prop-head"><div class="ph-icon">${icon('sketch')}</div><div><div class="ph-title">${A().esc(name)}</div><div class="ph-sub">Sketch${K.featureId ? ' · <span class="mono">' + K.featureId + '</span>' : ' · new'}</div></div></div>
       <div class="section">Sketch</div>${body}
       ${K.kind === 'bracket' && K.unjoined ? unjoinedCard() : ''}
       ${K.kind === 'bracket' && st.def === 'over' ? `<div class="err-card" role="alert"><div class="ec-head">${icon('error')}<span class="t">Bracket profile is over defined</span><span class="ec-code">sketch_over_defined</span></div><div class="ec-body"><p>The 55 mm length repeats what the 60 mm and the upright's thickness already give.</p><div class="ec-fix">Make it driven, or delete it.</div><div class="ec-actions"><button class="btn btn-secondary" data-act="skMakeDriven">Make it driven</button></div></div></div>` : ''}
-      <div class="hint-block">Drag a blue point or curve to move it: what's fully defined stays put. Double-click a dimension to change it.</div>
-      <div class="hint-block"><b>Finish Sketch</b> ${A().kbd(['Mod', 'Enter'])} keeps your changes and rebuilds. <b>Cancel</b> drops them.</div></div>`;
+      ${K.holeFor ? `<div class="hint-block">Each point is a hole of <b>${A().esc(K.holeFor.dialog.name)}</b>, a point that's construction none. Dimension the points to place them exactly.</div>
+      <div class="hint-block"><b>Finish Sketch</b> ${A().kbd(['Mod', 'Enter'])} returns to Hole with these positions. <b>Cancel</b> returns without them.</div></div>` : `<div class="hint-block">Drag a blue point or curve to move it: what's fully defined stays put. Double-click a dimension to change it.</div>
+      <div class="hint-block"><b>Finish Sketch</b> ${A().kbd(['Mod', 'Enter'])} keeps your changes and rebuilds. <b>Cancel</b> drops them.</div></div>`}`;
   }
   function statusText() {
     const st = state(); const [lbl, col] = defLabel(st);
@@ -766,7 +799,15 @@
     A().render();
   }
 
-  window.SK = { enter, finish, cancel, esc, state, overlay, renderCanvasUI, renderProps, statusText, onMove, onClick, onDbl, setTool, modifyInput, modifyAccept, overdefineChoice, opt, demoOver, makeDriven, lookAt, seedNew, FRAMES, get K() { return K; },
+  // Points placed, and the pointer at a place, for prototype states 11c and 11d.
+  function seedPoints(list, cursor) {
+    if (!K) return;
+    list.forEach(([u, v]) => { K.points['pt' + K.seq++] = { u, v }; });
+    if (cursor) { K.cursor = { u: cursor[0], v: cursor[1] }; K.inf = { snap: null, rel: null, align: null }; }
+    A().render();
+  }
+
+  window.SK = { seedPoints, enter, finish, cancel, esc, state, overlay, renderCanvasUI, renderProps, statusText, onMove, onClick, onDbl, setTool, modifyInput, modifyAccept, overdefineChoice, opt, demoOver, makeDriven, lookAt, seedNew, FRAMES, get K() { return K; },
     contextItems, setDriven, unjoin, join, del, measure, closeMeasure, clearMeasure, menuHover, measureHot, protoState };
   window.SK.cancelModify = () => { if (K && K.modify) { K.modify = null; A().render(); } };
 })();

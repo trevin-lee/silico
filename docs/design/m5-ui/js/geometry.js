@@ -275,5 +275,127 @@
     return { faces, edges, verts, volume: vol, area: totalArea, bbox: [X1 - X0, Y1 - Y0, zTop], hasFillet: false, holes: drawnHoles.length, undrawn: circles.length - drawnHoles.length };
   }
 
-  window.Geo = { buildBracket, buildPlate, plateGeometry, chamferBoxGeometry, rectShape };
+  // ───────── The enclosure (shell and hole, M6.11 and M6.13), face by face ─────────
+  // A box 80 × 50 × 20 (Box outline, Box), shelled (h0000001) and drilled in its floor (h0000002).
+  // g: what the stand-in core built (shellhole.js):
+  //   shell: null | { t, dir: 'inside' | 'outside', removed: [face keys] }; unstable: a face key the stand-in names unstably, or null
+  //   holes: [{ fid, sketch, zs, dir, list: [{ id, x, y, verdict, drawn, cuts: [{ segs, circles, volume }] }] }]
+  //   faceHoles: { z: [[x, y, r]] }, the circles each hole leaves in the z faces it passes through
+  // Face keys: top, bottom, x0, x1, y0, y1, each the pad's face named as the plate's are.
+  const BOX_FACES = {
+    top: 'p0000001.pad.Face(G s0000001.sketch.Face1)', bottom: 'p0000001.pad.Face(M s0000001.sketch.Face1)',
+    y0: 'p0000001.pad.Face(G s0000001.sketch.Edge.na000001)', x1: 'p0000001.pad.Face(G s0000001.sketch.Edge.na000002)',
+    y1: 'p0000001.pad.Face(G s0000001.sketch.Edge.na000003)', x0: 'p0000001.pad.Face(G s0000001.sketch.Edge.na000004)',
+  };
+  const BOX_SIDE = { top: 'top', bottom: 'bottom', y0: 'front', x1: 'right', y1: 'back', x0: 'left' };
+  // Each face key's axis (0 x, 1 y, 2 z) and side (−1 the low end, +1 the high end).
+  const KEY_AX = { x0: [0, -1], x1: [0, 1], y0: [1, -1], y1: [1, 1], bottom: [2, -1], top: [2, 1] };
+  const AXV = [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)];
+  // A face's in-plane axes, as the box's sketches and faces have them: z faces take (x, y), y faces (x, z), x faces (y, z).
+  const UV = [[1, 2], [0, 2], [0, 1]];
+  function buildEnclosure(g) {
+    const B = { lo: [-40, -25, 0], hi: [40, 25, 20] };
+    const sh = g.shell; const removed = new Set(sh ? sh.removed : []);
+    const keys = Object.keys(KEY_AX);
+    const grow = (box, by, which) => {
+      const b = { lo: box.lo.slice(), hi: box.hi.slice() };
+      for (const k of keys) { if (!which(k)) continue; const [a, s] = KEY_AX[k]; if (s < 0) b.lo[a] -= by; else b.hi[a] += by; }
+      return b;
+    };
+    const kept = (k) => !removed.has(k);
+    // Inward, the outside is the box and the inside its kept faces' offsets; outward, the reverse (shell.md §3).
+    const outer = !sh ? B : sh.dir === 'outside' ? grow(B, sh.t, kept) : B;
+    const inner = !sh ? null : sh.dir === 'outside' ? B : grow(B, -sh.t, kept);
+    const off = (k) => `h0000001.shell.Face(G ${BOX_FACES[k]})`;
+    const outsideName = (k) => (!sh || sh.dir === 'inside' || removed.has(k) ? BOX_FACES[k] : off(k));
+    const insideName = (k) => (sh.dir === 'inside' ? off(k) : BOX_FACES[k]);
+    const makerOf = (stable) => stable.slice(0, 8);
+    const faces = [], edges = [], verts = [];
+    let fi = 1, ei = 1, vi = 1;
+    const plane = (k, box, value) => {
+      const [a] = KEY_AX[k]; const [ua, va] = UV[a];
+      const o = V3(0, 0, 0); o.setComponent(a, value);
+      return { a, ua, va, o, U: AXV[ua], V: AXV[va], u0: box.lo[ua], u1: box.hi[ua], v0: box.lo[va], v1: box.hi[va] };
+    };
+    const holesOn = (k, value) => (g.faceHoles && KEY_AX[k][0] === 2 ? (g.faceHoles[value.toFixed(6)] || []) : []);
+    const addFace = (k, stable, built, normalSign, extra) => {
+      const [a] = KEY_AX[k]; const n = [0, 0, 0]; n[a] = normalSign;
+      const f = Object.assign({ id: 'Face' + fi++, stable, maker: makerOf(stable), kind: 'plane', geom: built.geom, frame: built.frame, area: area(built.geom), normal: n, key: k }, extra || {});
+      if (g.unstable === k && stable === BOX_FACES[k]) { f.stable = stable + '~2'; f.unstable = true; }
+      faces.push(f); return f;
+    };
+    for (const k of keys) {
+      const [a, s] = KEY_AX[k]; const value = s < 0 ? outer.lo[a] : outer.hi[a];
+      const P = plane(k, outer, value);
+      if (!sh || kept(k)) {
+        const holes = holesOn(k, value).map((h) => [h[0] - 0, h[1] - 0, h[2]]);
+        addFace(k, outsideName(k), planeFace(rectShape(P.u0, P.v0, P.u1, P.v1, holes), P.o, P.U, P.V), s, { side: BOX_SIDE[k], outside: true });
+      } else {
+        // The rim: the removed face less the cavity's mouth, kept by its name (modified one from one).
+        const i0 = inner.lo[P.ua], i1 = inner.hi[P.ua], j0 = inner.lo[P.va], j1 = inner.hi[P.va];
+        const strips = [[P.u0, P.v0, i0, P.v1], [i1, P.v0, P.u1, P.v1], [i0, P.v0, i1, j0], [i0, j1, i1, P.v1]]
+          .filter(([u0, v0, u1, v1]) => u1 - u0 > 1e-9 && v1 - v0 > 1e-9).map(([u0, v0, u1, v1]) => rectShape(u0, v0, u1, v1));
+        if (strips.length) addFace(k, BOX_FACES[k], planeFace(strips, P.o, P.U, P.V), s, { side: BOX_SIDE[k], rim: true });
+      }
+    }
+    if (sh) for (const k of keys) {
+      if (!kept(k)) continue;
+      const [a, s] = KEY_AX[k]; const value = s < 0 ? inner.lo[a] : inner.hi[a];
+      const P = plane(k, inner, value);
+      addFace(k, insideName(k), planeFace(rectShape(P.u0, P.v0, P.u1, P.v1, holesOn(k, value)), P.o, P.U, P.V), -s, { side: BOX_SIDE[k], inside: true });
+    }
+    // Edges: the outside's twelve, and the inside's where a face of the inside meets another or a rim.
+    const boxEdges = (box, exists, nameOf, maker) => {
+      for (let a = 0; a < 3; a++) {
+        const [b, c] = [0, 1, 2].filter((x) => x !== a);
+        for (const sb of [-1, 1]) for (const sc of [-1, 1]) {
+          const kb = keys.find((k) => KEY_AX[k][0] === b && KEY_AX[k][1] === sb), kc = keys.find((k) => KEY_AX[k][0] === c && KEY_AX[k][1] === sc);
+          if (!exists(kb, kc)) continue;
+          const p = V3(0, 0, 0), q = V3(0, 0, 0);
+          p.setComponent(a, box.lo[a]); q.setComponent(a, box.hi[a]);
+          for (const v of [p, q]) { v.setComponent(b, sb < 0 ? box.lo[b] : box.hi[b]); v.setComponent(c, sc < 0 ? box.lo[c] : box.hi[c]); }
+          edges.push({ id: 'Edge' + ei++, pts: [p, q], kind: 'line', maker, stable: nameOf(kb, kc), length: p.distanceTo(q) });
+        }
+      }
+    };
+    boxEdges(outer, () => true, (kb, kc) => `${makerOf(outsideName(kb))}.${makerOf(outsideName(kb)) === 'p0000001' ? 'pad' : 'shell'}.Edge(G ${outsideName(kb)}, G ${outsideName(kc)})`, sh && sh.dir === 'outside' ? 'h0000001' : 'p0000001');
+    if (sh) boxEdges(inner, (kb, kc) => kept(kb) || kept(kc), (kb, kc) => `h0000001.shell.Edge(${kept(kb) ? 'G ' + insideName(kb) : 'G ' + BOX_FACES[kb]}, ${kept(kc) ? 'G ' + insideName(kc) : 'G ' + BOX_FACES[kc]})`, 'h0000001');
+    for (const x of [0, 1]) for (const y of [0, 1]) for (const z of [0, 1]) verts.push({ id: 'Vertex' + vi++, p: V3(x ? outer.hi[0] : outer.lo[0], y ? outer.hi[1] : outer.lo[1], z ? outer.hi[2] : outer.lo[2]), maker: 'p0000001' });
+    // The holes: each a column of turned faces along z, clipped to the material, named by role and point (hole.md §7.6).
+    let holeVol = 0;
+    for (const H of g.holes || []) {
+      const zAt = (s) => H.zs + H.dir * s;
+      for (const h of H.list) {
+        if (h.verdict !== 'built') continue;
+        for (const c of h.cuts) holeVol += c.volume;
+        if (!h.drawn) continue;
+        const nm = (role) => `${H.fid}.hole.Face(G ${role} ${H.sketch}.sketch.Vertex.${h.id})`;
+        const enm = (role) => `${H.fid}.hole.Edge(G ${role} ${H.sketch}.sketch.Vertex.${h.id})`;
+        for (const c of h.cuts) {
+          for (const seg of c.segs) {
+            if (seg.kind === 'ring') {
+              const sh2 = new THREE.Shape(); sh2.absarc(h.x, h.y, seg.r1, 0, Math.PI * 2, false);
+              if (seg.r0 > 1e-9) { const hp = new THREE.Path(); hp.absarc(h.x, h.y, seg.r0, 0, Math.PI * 2, true); sh2.holes.push(hp); }
+              const f = planeFace(sh2, V3(0, 0, zAt(seg.s0)), V3(1, 0, 0), V3(0, 1, 0));
+              faces.push({ id: 'Face' + fi++, stable: nm(seg.role), maker: H.fid, kind: 'plane', geom: f.geom, frame: f.frame, area: area(f.geom), normal: [0, 0, -H.dir] });
+              continue;
+            }
+            const za = zAt(seg.s0), zb = zAt(seg.s1);
+            const lo = Math.min(za, zb), hi = Math.max(za, zb);
+            if (hi - lo < 1e-9) continue;
+            const rLo = za < zb ? seg.r0 : seg.r1, rHi = za < zb ? seg.r1 : seg.r0;
+            const geo = new THREE.CylinderGeometry(Math.max(rHi, 1e-4), Math.max(rLo, 1e-4), hi - lo, 48, 1, true); geo.rotateX(Math.PI / 2); geo.translate(h.x, h.y, (lo + hi) / 2);
+            const kind = Math.abs(seg.r0 - seg.r1) < 1e-9 ? 'cylinder' : 'cone';
+            faces.push({ id: 'Face' + fi++, stable: nm(seg.role), maker: H.fid, kind, geom: geo, frame: null, area: Math.PI * (seg.r0 + seg.r1) * Math.hypot(hi - lo, seg.r0 - seg.r1), radius: Math.max(seg.r0, seg.r1), axis: [0, 0, 1], center: [h.x, h.y] });
+          }
+          for (const cc of c.circles) edges.push({ id: 'Edge' + ei++, pts: circlePts(V3(h.x, h.y, zAt(cc.s)), V3(1, 0, 0), V3(0, 1, 0), cc.r), kind: 'circle', maker: H.fid, stable: enm(cc.role), length: 2 * Math.PI * cc.r, radius: cc.r, center: [h.x, h.y, zAt(cc.s)] });
+        }
+      }
+    }
+    const vol = (outer.hi[0] - outer.lo[0]) * (outer.hi[1] - outer.lo[1]) * (outer.hi[2] - outer.lo[2])
+      - (inner ? (inner.hi[0] - inner.lo[0]) * (inner.hi[1] - inner.lo[1]) * (inner.hi[2] - inner.lo[2]) : 0) - holeVol;
+    return { faces, edges, verts, volume: vol, area: faces.reduce((s, f) => s + f.area, 0), bbox: [0, 1, 2].map((a) => outer.hi[a] - outer.lo[a]), hasFillet: false, outer, inner };
+  }
+
+  window.Geo = { buildBracket, buildPlate, buildEnclosure, BOX_FACES, BOX_SIDE, plateGeometry, chamferBoxGeometry, rectShape };
 })();
