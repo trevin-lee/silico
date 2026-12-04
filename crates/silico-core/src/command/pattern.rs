@@ -461,14 +461,13 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
         for point in &points {
             sum = add(sum, plane.place(solution.point(point)?));
         }
+        // One point at least: the gate refuses a hole with none (`hole::points_refused`).
         let n = points.len() as f64;
         let radius = diameter.mm() / 2.0;
-        return (n > 0.0).then(|| {
-            (
-                n * std::f64::consts::PI * radius * radius,
-                sum.map(|c| c / n),
-            )
-        });
+        return Some((
+            n * std::f64::consts::PI * radius * radius,
+            sum.map(|c| c / n),
+        ));
     }
     let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let (area, centre) = profile.area_centre()?;
