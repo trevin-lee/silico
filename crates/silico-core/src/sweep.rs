@@ -292,9 +292,16 @@ pub struct Slender {
 /// hand, built as 392.72265, as FreeCAD 1.1.3 builds it: docs/ports/sketch-features.md,
 /// *A line nearly along the axis*). Which end is first is the edge's, not the sketch's, so
 /// the rule holds whichever it is: a line from the axis is refused as one toward it is.
-/// The rule exactly, on the line's own coordinates, `along` as OCCT measures it, the
-/// projection of the line on the axis.
+/// The rule on the numbers OCCT reads, as far as the core has them: the line's ends as
+/// solved, and the axis's direction normalized again as the kernel's `gp_Dir` normalizes the
+/// one it's sent (a unit direction worked out in doubles may be a hair short of one: the
+/// diagonal's (0.7071067811865475, 0.7071067811865475) is 1 − 1e-16 long, which moves
+/// `along` by ulps, enough to pass a line OCCT would take for a cylinder); `along` as OCCT
+/// measures it, the projection of the line on the axis. OCCT's own rounding of the edge's
+/// ends and of a placed frame can still decide a line within a few ulps of the threshold.
 pub fn slender_line(start: [f64; 2], end: [f64; 2], direction: [f64; 2]) -> Option<Slender> {
+    let norm = (direction[0] * direction[0] + direction[1] * direction[1]).sqrt();
+    let direction = [direction[0] / norm, direction[1] / norm];
     let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
     let length = (dx * dx + dy * dy).sqrt();
     let along = (dx * direction[0] + dy * direction[1]).abs();
@@ -437,7 +444,9 @@ pub fn check_axis(
                 "{word} {feature} turns line {line} of sketch {} about its axis, {said}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {} mm apart across the axis, but its length is only {} mm more than its length along it, within 1e-7 mm{more}",
                 axis.sketch,
                 figures(measures.across),
-                figures(measures.length - measures.along)
+                // A length is never less than its projection, but rounding on a long line
+                // can make it so.
+                figures((measures.length - measures.along).max(0.0))
             ),
         )
         .with_feature(feature.as_str())
@@ -1789,6 +1798,22 @@ mod tests {
         assert!((found.along - 5.0).abs() < 1e-12, "{found:?}");
         assert_eq!(slender_line([0.0, 0.0], off(0.0011), axis), None);
         assert_eq!(slender_line([0.0, 0.0], off(0.0009), [0.0, 1.0]), None);
+    }
+
+    #[test]
+    fn the_axis_direction_is_read_as_occts_gp_dir_reads_it() {
+        // Break-it's: the diagonal from (0, 0) to (10, 10) gives the unit direction
+        // (0.7071067811865475, 0.7071067811865475), 1 − 1e-16 long; the kernel's gp_Dir
+        // normalizes it again. The side from (5, 0) to (9.001504382662434, 4) is
+        // 1.0000000028e-7 longer than its length along the direction as sent, and
+        // 9.9999998504e-8 along it as gp_Dir reads it: OCCT's cylinder (measured, 222.17571
+        // mm³ for 222.210992 by hand), so slender.
+        let sent = [0.7071067811865475, 0.7071067811865475];
+        assert!(slender_line([5.0, 0.0], [9.001504382662434, 4.0], sent).is_some());
+        // A direction not yet a unit is read as gp_Dir reads it too: the same line, the same
+        // verdict.
+        assert!(slender_line([5.0, 0.0], [9.001504382662434, 4.0], [3.0, 3.0]).is_some());
+        assert_eq!(slender_line([5.0, 0.0], [9.0016, 4.0], sent), None);
     }
 
     #[test]

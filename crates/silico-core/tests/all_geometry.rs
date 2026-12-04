@@ -40,6 +40,8 @@ mod adversarial_meshes;
 mod adversarial_profile;
 #[path = "adversarial_profile_faces.rs"]
 mod adversarial_profile_faces;
+#[path = "adversarial_slender_line.rs"]
+mod adversarial_slender_line;
 #[path = "adversarial_step_export.rs"]
 mod adversarial_step_export;
 #[path = "adversarial_sweep_recompute.rs"]
