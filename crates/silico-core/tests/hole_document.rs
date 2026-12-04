@@ -514,3 +514,35 @@ fn a_role_is_refused_at_its_column_where_the_grammar_doesnt_take_it() {
         assert!(error.why.contains(says), "{text}: {}", error.why);
     }
 }
+
+#[test]
+fn a_holes_code_in_freecads_form_is_a_revolves() {
+    assert_eq!(OpCode::Hole.code(), "RVL");
+    assert_eq!(OpCode::Hole.code(), OpCode::Revolve.code());
+}
+
+#[test]
+fn a_fillet_naming_a_hole_sketchs_edge_whole_is_offered_no_sweeps_edge() {
+    // A sketch's curve whole is refused (its elements are in no solid); a sweep's base is
+    // offered the edge it made of it, but a hole names nothing of its sketch's curves, so
+    // nothing is offered.
+    let mut features = plate_hole(
+        &super::sweeps::rectangle("s0000002", "xy", [-5.0, -5.0], 10.0, 10.0),
+        "2",
+        NONE,
+        &through(false),
+    );
+    features.push(
+        r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "Fillet", "base": "h0000001", "edges": ["s0000002.sketch.Edge.na000001"], "radius": 0.5}"#
+            .to_owned(),
+    );
+    let error = problem(&features);
+    assert_eq!(error.parameter(), Some("edges.0"));
+    assert!(
+        error
+            .message()
+            .ends_with("name what a feature made of it, at column 1"),
+        "{}",
+        error.message()
+    );
+}

@@ -541,3 +541,190 @@ fn a_pattern_copies_no_hole_yet() {
         invalid.errors()
     );
 }
+
+#[test]
+fn a_through_all_holes_first_point_diameter_head_or_direction_changed_draws_its_section_again() {
+    // The tests round's: every value of a through-all hole's faces step is in its key. Its
+    // first point moved inside its points' box (the frame's origin), its diameter, its head,
+    // and `reversed` (the frame's y), each changed in the same engine, draw the section again.
+    let engine = engine();
+    let holes = |first: [f64; 2], diameter: &str, head: &str, reversed: bool| {
+        with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[first, [10.0, 10.0], [-10.0, -10.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    diameter,
+                    head,
+                    &through(reversed),
+                ),
+            ],
+        )
+    };
+    published(&engine, &holes([0.0, 0.0], "6", NONE, false));
+    let kernel = engine.kernel();
+    let before = kernel.calls().len();
+    published(&engine, &holes([1.0, 1.0], "6", NONE, false));
+    assert_eq!(sent_since(kernel, before), [1, 1, 1]);
+    assert_eq!(hole_faces(kernel).last().unwrap().0.origin, [1.0, 1.0, 0.0]);
+    let before = kernel.calls().len();
+    published(&engine, &holes([1.0, 1.0], "8", NONE, false));
+    assert_eq!(sent_since(kernel, before), [1, 1, 1]);
+    assert_eq!(
+        hole_faces(kernel).last().unwrap().1[0],
+        line([0.0, 0.0], [4.0, 0.0])
+    );
+    let before = kernel.calls().len();
+    published(
+        &engine,
+        &holes([1.0, 1.0], "8", &counterbore("10", "2"), false),
+    );
+    assert_eq!(sent_since(kernel, before), [1, 1, 1]);
+    assert_eq!(
+        hole_faces(kernel).last().unwrap().1[0],
+        line([0.0, 0.0], [5.0, 0.0])
+    );
+    let before = kernel.calls().len();
+    published(
+        &engine,
+        &holes([1.0, 1.0], "8", &counterbore("10", "2"), true),
+    );
+    assert_eq!(sent_since(kernel, before), [1, 1, 1]);
+    assert_eq!(hole_faces(kernel).last().unwrap().0.y, [0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn each_other_point_is_moved_from_the_first_in_3d_on_an_xz_sketch() {
+    // On xz, a point (x, y) is at (x, 0, y): (−10, −2) and (10, −8) are 20 along X and −6
+    // along Z apart, the first the revolution's point.
+    let engine = engine();
+    published(
+        &engine,
+        &with(
+            plate(),
+            &[
+                points(
+                    "s0000002",
+                    "xz",
+                    &[
+                        ("pa000001", [-10.0, -2.0], false),
+                        ("pa000002", [10.0, -8.0], false),
+                    ],
+                ),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "2",
+                    NONE,
+                    &through(false),
+                ),
+            ],
+        ),
+    );
+    assert_eq!(
+        cuts(engine.kernel()),
+        [(
+            CopiesOp::Cut,
+            vec![Placement::Translation {
+                offset: [20.0, 0.0, -6.0]
+            }],
+            true
+        )]
+    );
+    assert_eq!(turns(engine.kernel())[0].0, [-10.0, 0.0, -2.0]);
+}
+
+#[test]
+fn a_hole_switched_to_a_like_sketch_is_named_for_it() {
+    // Section 7.6: a hole switched to another sketch renames every element, even where its
+    // points' IDs and places are the same, and its steps are reused.
+    let engine = engine();
+    let on = |sketch: &str| {
+        with(
+            plate(),
+            &[
+                at(sketch, "xy", &[[0.0, 0.0]]),
+                hole("h0000001", "p0000001", sketch, "6", NONE, &through(false)),
+            ],
+        )
+    };
+    published(&engine, &on("s0000002"));
+    let model = published(&engine, &on("s0000003"));
+    let named: Vec<String> = names(&map(&model, "h0000001"))
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    assert!(
+        named
+            .iter()
+            .any(|n| n.contains("s0000003.sketch.Vertex.pa000001")),
+        "{named:#?}"
+    );
+    assert!(
+        !named.iter().any(|n| n.contains("s0000002.sketch")),
+        "{named:#?}"
+    );
+}
+
+#[test]
+fn a_through_all_holes_base_is_summarized_once_its_faces_waiting_for_its_measure() {
+    // The architecture round's: the faces step takes the base's box from the base's own
+    // measure, never a second summary of it.
+    let engine = engine();
+    let model = published(&engine, &plate_holes(&[[0.0, 0.0]], &through(false)));
+    assert!(matches!(
+        model.outcome(&super::sweeps::id("h0000001")),
+        Some(FeatureOutcome::Built { .. })
+    ));
+    let shapes: Vec<_> = engine
+        .kernel()
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::Summarize { shape } => Some(shape),
+            _ => None,
+        })
+        .collect();
+    for (i, shape) in shapes.iter().enumerate() {
+        assert!(
+            !shapes[..i].contains(shape),
+            "a shape was summarized twice ({} summaries in all)",
+            shapes.len()
+        );
+    }
+}
+
+#[test]
+fn points_more_than_a_kilometre_from_the_first_are_refused_in_the_holes_words() {
+    // The robustness round's: a copy moved past a kilometre on an axis is past what a copies
+    // request takes; refused before it, naming the first point and the far one.
+    let model = published(
+        &engine(),
+        &with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[[-600000.0, 0.0], [600000.0, 0.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "6",
+                    NONE,
+                    &flat("5", false),
+                ),
+            ],
+        ),
+    );
+    let error = failure(&model, "h0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("sketch"));
+    assert_eq!(error.elements(), ["pa000001", "pa000002"]);
+    assert_eq!(
+        error.message(),
+        "hole h0000001's sketch s0000002 puts point pa000002 1200000 mm from its first point, pa000001, along x, past the 1000000 mm (a kilometre) a hole's points may be from its first"
+    );
+}

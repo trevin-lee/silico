@@ -463,7 +463,7 @@ fn a_through_all_length_past_a_kilometre_is_refused_naming_extent() {
         &id("h0000001"),
         &id("p0000001"),
         Some([[0.0; 3], [4e5, 4e5, 4e5]]),
-        &[[0.0; 3]],
+        &[[0.0; 3], [0.0; 3]],
         frame,
         mm("6"),
         HoleHead::None,
@@ -484,7 +484,7 @@ fn a_through_all_length_past_a_kilometre_is_refused_naming_extent() {
         &id("h0000001"),
         &id("p0000001"),
         Some([[0.0; 3], [10.0, 10.0, 10.0]]),
-        &[[5.0, 5.0, 110.0]],
+        &[[5.0, 5.0, 110.0], [5.0, 5.0, 110.0]],
         frame,
         mm("6"),
         HoleHead::None,
@@ -710,5 +710,50 @@ fn a_through_all_section_the_faces_request_would_refuse_is_refused_in_a_holes_wo
             .starts_with("the hole's profile can't be built from its values: "),
         "{}",
         refused.message
+    );
+}
+
+#[test]
+fn a_drill_point_to_the_tip_whose_shoulder_is_within_1e7_of_the_plane_is_the_drill_points_refusal()
+{
+    // ⌀6 at 90.000000955°: the cone is 3 / tan 45.0000004775° = 2.99999995 tall, by hand
+    // (tan(45° + ε) = 1 + 2ε). To the tip 3 down, its shoulder is 5e-8 below the plane,
+    // within 1e-7: refused, at extent.depth, not by the catch-all; 3.000001 down, 1.05e-6
+    // below: taken.
+    let tip = |depth: &str| {
+        blind_refused(
+            "h0000001",
+            mm("6"),
+            HoleHead::None,
+            mm(depth),
+            DrillPoint::Angle {
+                angle: deg("90.000000955"),
+                depth_to: DepthTo::Tip,
+            },
+        )
+    };
+    let h = 3.0 / libm::tan(silico_protocol::radians(90.000000955) / 2.0);
+    assert!((3.0 - h - 5e-8).abs() < 1e-10, "{h}");
+    let refused = tip("3").unwrap();
+    assert_eq!(refused.parameter, "extent.depth");
+    assert!(
+        refused
+            .message
+            .starts_with("hole h0000001's drill point is 3 mm tall (90.000000955° on a 6 mm hole)"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(tip("3.000001"), None);
+}
+
+#[test]
+fn the_warning_names_ten_points_and_counts_the_rest() {
+    let points: Vec<ElementId> = (1..=12)
+        .map(|i| ElementId::new(&format!("e{i:07}")).unwrap())
+        .collect();
+    let listed: Vec<&ElementId> = points.iter().collect();
+    assert_eq!(
+        changed_nothing_message(&id("h0000001"), &id("s0000003"), &listed),
+        "hole h0000001: the holes at points e0000001, e0000002, e0000003, e0000004, e0000005, e0000006, e0000007, e0000008, e0000009, e0000010, and 2 more of sketch s0000003 remove nothing (no face of theirs is in the result)"
     );
 }
