@@ -728,3 +728,54 @@ fn a_square_hole_is_taken_away_and_an_xz_sketch_is_placed_in_3d() {
     assert_eq!(disc.anchor, Some(point([10.0, 0.0, 3.0])));
     assert_eq!(disc.instances[0].anchor, Some(point([25.0, 0.0, 3.0])));
 }
+
+#[test]
+fn a_holes_original_is_anchored_by_its_circles_areas_and_its_points_mean() {
+    // docs/ports/hole.md, 7.7, and Fable's rule (2026-12-03): a hole's profile is a circle
+    // of its diameter about each of its points, so its area is n·π(d/2)² and its centre its
+    // points' mean. A ⌀2 hole at (−15, 5): area π, centre (−15, 5). A ⌀4 hole at (−10, −10)
+    // and (−10, 10): area 2 · 4π = 8π, centre (−10, 0). Copied together, the anchor is
+    // their areas' centre: ((−15)π + (−10)8π, 5π + 0) / 9π = (−95/9, 5/9), by hand; the copy
+    // 15 along x is it moved 15.
+    let anchor = [-95.0 / 9.0, 5.0 / 9.0, 0.0];
+    let points = |id: &str, at: &[(&str, [f64; 2])]| {
+        let listed: Vec<String> = at
+            .iter()
+            .map(|(p, [x, y])| {
+                format!(r#"{{"id": "{p}", "x": {x}, "y": {y}, "construction": false}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "P", "plane": "xy", "points": [{}], "lines": [], "circles": [], "arcs": [], "constraints": []}}"#,
+            listed.join(", ")
+        )
+    };
+    let hole = |id: &str, base: &str, sketch: &str, diameter: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "hole", "v": 1, "name": "H", "base": "{base}", "sketch": "{sketch}", "diameter": {diameter}, "head": {{"type": "none"}}, "extent": {{"type": "through_all", "reversed": true}}}}"#
+        )
+    };
+    let text = document(&[
+        sketch("s0000001", 'a', (-50.0, -30.0, 100.0, 60.0), &[]),
+        feature("p0000001", "pad", None, "s0000001", UP),
+        points("s0000002", &[("pa000001", [-15.0, 5.0])]),
+        hole("h0000001", "p0000001", "s0000002", "2"),
+        points(
+            "s0000003",
+            &[("pb000001", [-10.0, -10.0]), ("pb000002", [-10.0, 10.0])],
+        ),
+        hole("h0000002", "h0000001", "s0000003", "4"),
+        r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "T", "base": "h0000002", "copies": {"type": "features", "features": ["h0000001", "h0000002"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "spacing", "length": 15}, "count": 2}], "skip": []}"#.to_owned(),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let (sessions, session, _) = opened(dir.path(), &text);
+    let read = answered(sessions.pattern(&session, ModelChoice::Current, id("t0000001")))
+        .result
+        .unwrap_or_else(|p| panic!("{:?}", p.errors()));
+    assert_eq!(read.anchor, Some(point(anchor)));
+    assert_eq!(read.instances.len(), 1);
+    assert_eq!(
+        read.instances[0].anchor,
+        Some(point([anchor[0] + 15.0, anchor[1], 0.0]))
+    );
+}

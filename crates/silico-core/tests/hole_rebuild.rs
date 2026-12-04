@@ -1008,3 +1008,72 @@ fn through_all_holes_their_bases_measure_failed_are_drawn_side_by_side() {
         "the two holes' summaries weren't asked side by side"
     );
 }
+
+/// The plate drilled twice: `h0000001` ⌀2 through at (−15, 5), and on it `h0000002` ⌀4
+/// through under a ⌀6 × 2 counterbore at (−10, −10) and (−10, 10); then `t0000001`, a
+/// linear pattern of `copies` on `h0000002`, 2 instances 15 apart along x.
+fn two_holes_patterned(copies: &str) -> Vec<String> {
+    with(
+        plate(),
+        &[
+            points("s0000002", "xy", &[("pa000001", [-15.0, 5.0], false)]),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "2",
+                NONE,
+                &through(false),
+            ),
+            points(
+                "s0000003",
+                "xy",
+                &[
+                    ("pb000001", [-10.0, -10.0], false),
+                    ("pb000002", [-10.0, 10.0], false),
+                ],
+            ),
+            hole(
+                "h0000002",
+                "h0000001",
+                "s0000003",
+                "4",
+                &counterbore("6", "2"),
+                &through(false),
+            ),
+            super::pattern_docs::linear_as(
+                "t0000001",
+                "h0000002",
+                copies,
+                &[super::pattern_docs::direction("x", "spacing", "15", 2)],
+                "[]",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_pattern_of_two_holes_names_each_ones_copies_from_its_own_tool() {
+    // Section 7.7 (decision 7): one copies step for each original, each instance's copies
+    // named from that original's own tool (N10's `C`). So the counterbored hole's copies are
+    // named alike whether it's copied alone or after the simple hole: each from its own
+    // section (its bore's faces among them), never from the other's.
+    let copies_of_the_second = |copies: &str| -> Vec<(silico_core::kernel::ElementKind, String)> {
+        let model = published(&engine(), &two_holes_patterned(copies));
+        let mut named: Vec<_> = names(&map(&model, "t0000001"))
+            .into_iter()
+            .filter(|(_, name)| name.contains("(C1 h0000002.hole."))
+            .collect();
+        named.sort();
+        named
+    };
+    let alone = copies_of_the_second(&of("h0000002"));
+    assert!(
+        alone.iter().any(|(_, name)| name
+            .contains("(C1 h0000002.hole.Face(G bore_floor s0000003.sketch.Vertex.pb000001))")),
+        "{alone:?}"
+    );
+    let both =
+        copies_of_the_second(r#"{"type": "features", "features": ["h0000001", "h0000002"]}"#);
+    assert_eq!(both, alone);
+}
