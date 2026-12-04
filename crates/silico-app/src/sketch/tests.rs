@@ -8617,6 +8617,68 @@ fn rectangle_and_lone_line() -> Sketch {
     sketch
 }
 
+/// [`rectangle_and_lone_line`] with, if `circle`, a circle cz000001 of radius 5 about the
+/// lone line's start pb000001, and, if `arc`, an arc az000001 about its end pb000002 from
+/// pz000001 (90, 0) to pz000002 (80, 10); each `construction` or not.
+fn lone_line_with(circle: bool, arc: bool, construction: bool) -> Sketch {
+    let mut sketch = rectangle_and_lone_line();
+    if circle {
+        sketch.circles.push(SketchCircle {
+            id: id("cz000001"),
+            center: id("pb000001"),
+            radius: Coordinate::new(5.0).unwrap(),
+            construction,
+        });
+    }
+    if arc {
+        sketch.points.push(point("pz000001", 90.0, 0.0));
+        sketch.points.push(point("pz000002", 80.0, 10.0));
+        sketch.arcs.push(SketchArc {
+            id: id("az000001"),
+            center: id("pb000002"),
+            start: id("pz000001"),
+            end: id("pz000002"),
+            construction,
+        });
+    }
+    sketch
+}
+
+#[test]
+fn a_circle_or_an_arc_not_picked_decides_a_shared_point_by_its_own_construction() {
+    // The lone line switched with a circle about its start, or an arc about its end, not
+    // picked: a construction one lets the shared point follow the line; a profile one
+    // holds it profile. Each curve kind on its own, so each one's flag is read.
+    let line = |fields: &[&str]| {
+        let mut all = vec!["lines.nb000001.construction"];
+        all.extend_from_slice(fields);
+        switch(true, &all)
+    };
+    let pick = [element("nb000001")];
+    assert_eq!(
+        switched(&lone_line_with(true, false, true), &pick),
+        line(&[
+            "points.pb000001.construction",
+            "points.pb000002.construction"
+        ])
+    );
+    assert_eq!(
+        switched(&lone_line_with(true, false, false), &pick),
+        line(&["points.pb000002.construction"])
+    );
+    assert_eq!(
+        switched(&lone_line_with(false, true, true), &pick),
+        line(&[
+            "points.pb000001.construction",
+            "points.pb000002.construction"
+        ])
+    );
+    assert_eq!(
+        switched(&lone_line_with(false, true, false), &pick),
+        line(&["points.pb000001.construction"])
+    );
+}
+
 #[test]
 fn a_curve_switched_takes_its_points_where_no_profile_curve_uses_them() {
     // A switched curve is as one drawn that way (docs/ports/hole.md, decision 2): each end
@@ -8793,7 +8855,8 @@ fn construction_sets_every_selected_curve_and_point_one_way_and_leaves_out_the_r
         )
     );
     // A curve's points follow it only where no curve that stays profile uses them: here
-    // the circle and the arc use every corner, so the bottom's ends stay as they are.
+    // the bottom's ends are corners the profile left and right sides use too (and the
+    // circle and the arc), so they stay as they are.
     assert_eq!(
         switched(&sketch, &[element("na000001")]),
         switch(true, &["lines.na000001.construction"])
