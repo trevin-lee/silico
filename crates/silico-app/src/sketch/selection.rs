@@ -189,19 +189,15 @@ pub fn construction_switch(members: &Sketch, picks: &[Reference]) -> Option<Cons
             (id, points, after)
         })
         .collect();
-    // A point follows its curves: made construction once every curve using it is, made
-    // profile once any is; only toward the value switched to, so a point shared with a
-    // profile curve is left as it is.
+    // A point of a curve picked follows its curves: made construction once every curve
+    // using it is, so a point shared with a profile curve is left as it is; made profile
+    // always, as the curve picked that uses it is profile now.
     let follows = |point: &ElementId| {
-        let mut using = curves
-            .iter()
-            .filter(|(_, points, _)| points.contains(&point))
-            .map(|&(_, _, after)| after);
-        if construction {
-            using.all(|after| after)
-        } else {
-            using.any(|after| !after)
-        }
+        !construction
+            || curves
+                .iter()
+                .filter(|(_, points, _)| points.contains(&point))
+                .all(|&(_, _, after)| after)
     };
     let held = |point: &ElementId| {
         members

@@ -8784,6 +8784,23 @@ fn a_curve_switched_takes_its_points_where_no_profile_curve_uses_them() {
             ]
         )
     );
+    // An end already construction isn't sent again: only the line and its other end.
+    let mut built = sketch.clone();
+    for p in &mut built.points {
+        if p.id == id("pb000002") {
+            p.construction = true;
+        }
+    }
+    assert_eq!(
+        switched(&built, &[element("nb000001")]),
+        switch(
+            true,
+            &[
+                "lines.nb000001.construction",
+                "points.pb000001.construction"
+            ]
+        )
+    );
     // A lone point picked alone: itself only.
     assert_eq!(
         switched(&sketch, &[element("pc000001")]),
