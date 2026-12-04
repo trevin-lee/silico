@@ -793,6 +793,337 @@ fn a_revolves_axis_line_whose_ends_solve_to_one_point_is_refused_with_no_kernel_
     assert_eq!(names(&engine), Vec::<&str>::new());
 }
 
+/// The refusal of a profile line OCCT would build as a cylinder, as recompute gives it, by
+/// hand: the feature's type word, its sketch's line, the axis as the message says it, and how
+/// far apart its ends lie across the axis and by how little its length passes its length
+/// along it, to three figures.
+fn slender_message(word: &str, line: &str, axis: &str, across: &str, gap: &str) -> String {
+    format!(
+        "{word} rrrrrrrr turns line {line} of sketch ssssssss about its axis, {axis}, so nearly along it that OCCT would build its surface as a cylinder, not a cone, and the solid wrong: its ends are {across} mm apart across the axis, but its length is only {gap} mm more than its length along it, within 1e-7 mm"
+    )
+}
+
+#[test]
+fn a_profile_line_occt_would_turn_into_a_cylinder_is_refused_before_any_kernel_step() {
+    // docs/ports/sketch-features.md, *A line nearly along the axis*: OCCT builds a turned line
+    // whose length is within 1e-7 of its length along the axis as a cylinder through one
+    // end, a valid solid of the wrong volume. The frustum (0, 0), (5, 0), (5 + d, 5), (0, 5)
+    // about the y axis: its side na000002 is √(25 + d²) long and 5 along, by hand 8.1e-8
+    // apart at d = 0.0009, 9.99999994e-8 at 0.001 (refused), and 1.21e-7 at 0.0011
+    // (built). Its side along the axis, na000004, is no cone, and never named.
+    let frustum = |d: f64| {
+        polygon(
+            "ssssssss",
+            "xy",
+            &[[0.0, 0.0], [5.0, 0.0], [5.0 + d, 5.0], [0.0, 5.0]],
+        )
+    };
+    for (word, base) in [("revolve", None), ("groove", Some("k7f2qx3m"))] {
+        for (d, across, gap) in [
+            (0.0009, "9.00e-4", "8.10e-8"),
+            (0.001, "1.00e-3", "1.00e-7"),
+        ] {
+            let engine = engine();
+            let model = published(
+                &engine,
+                &[
+                    &block("k7f2qx3m"),
+                    &frustum(d),
+                    &turned("rrrrrrrr", word, base, "ssssssss", "y_axis", TURN),
+                ],
+            );
+            let error = failed(&model, "rrrrrrrr");
+            assert_eq!(error.code(), ErrorCode::InvalidInput, "{word} {d}");
+            assert_eq!(error.feature(), Some("rrrrrrrr"));
+            assert_eq!(error.parameter(), Some("axis"));
+            assert_eq!(
+                error.message(),
+                slender_message(word, "na000002", "the sketch's y_axis", across, gap)
+            );
+            assert_eq!(error.elements(), ["na000002"]);
+            assert_eq!(error.elements_total(), 1);
+            assert_eq!(
+                error.cause(),
+                Some(
+                    "OCCT (GeomAdaptor_SurfaceOfRevolution) takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: a cylinder through one of its ends, which misses the other"
+                )
+            );
+            assert_eq!(
+                error.suggestion(),
+                Some(
+                    "make line na000002 parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+                )
+            );
+            assert!(!names(&engine).contains(&"MakeFaces"), "{word} {d}");
+        }
+    }
+    let model = published(
+        &engine(),
+        &[
+            &frustum(0.0011),
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+    // A needle 0.001 across and 10 along the axis, √(100 + 1e-6) − 10 = 5e-8: refused from
+    // its foot, (0.001, 0) to (0, 10), and drawn the other way, from (0.001, 10) back to the
+    // axis at the origin, which OCCT would build right (its first point on the axis) but the
+    // rule refuses alike, so nothing hangs on the profile's walk. 0.0015 across, 1.125e-7
+    // apart, is built.
+    let foot = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.001, 0.0], [0.0, 10.0]]);
+    let head = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.0, 10.0], [0.001, 10.0]]);
+    for (sketch, line) in [(foot, "na000002"), (head, "na000003")] {
+        let model = published(
+            &engine(),
+            &[
+                &sketch,
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        let error = failed(&model, "rrrrrrrr");
+        assert_eq!(
+            error.message(),
+            slender_message("revolve", line, "the sketch's y_axis", "1.00e-3", "5.00e-8")
+        );
+        assert_eq!(error.elements(), [line]);
+    }
+    let wider = polygon("ssssssss", "xy", &[[0.0, 0.0], [0.0015, 0.0], [0.0, 10.0]]);
+    let model = published(
+        &engine(),
+        &[
+            &wider,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+}
+
+#[test]
+fn every_slender_line_is_named_and_an_axis_line_is_said_by_its_id() {
+    // A ring section 5 to 6 from the axis, both sides tapering by 0.0009 over 5 (each 8.1e-8
+    // apart, by hand): both named, in ID order, the message the first's, and how many more.
+    // Turned about the profile's own side na000004 of the frustum, (0, 5) to (0, 0): the
+    // axis is said by its line, and the side along it is no cone.
+    let ring = polygon(
+        "ssssssss",
+        "xy",
+        &[[5.0, 0.0], [6.0, 0.0], [6.0009, 5.0], [5.0009, 5.0]],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &ring,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.message(),
+        format!(
+            "{}, as is 1 more line of it",
+            slender_message(
+                "revolve",
+                "na000002",
+                "the sketch's y_axis",
+                "9.00e-4",
+                "8.10e-8"
+            )
+        )
+    );
+    assert_eq!(error.elements(), ["na000002", "na000004"]);
+    assert_eq!(error.elements_total(), 2);
+    let frustum = polygon(
+        "ssssssss",
+        "xy",
+        &[[0.0, 0.0], [5.0, 0.0], [5.0009, 5.0], [0.0, 5.0]],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &frustum,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "na000004", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.message(),
+        slender_message("revolve", "na000002", "line na000004", "9.00e-4", "8.10e-8")
+    );
+    assert_eq!(error.elements(), ["na000002"]);
+}
+
+#[test]
+fn many_slender_lines_are_counted_and_listed_to_the_limit() {
+    // Four sides of a stepped ring each taper 0.0009 over 5 along the y axis (8.1e-8 apart,
+    // by hand): all four named, "3 more". Then a wall zig-zagging 0.0009 out and back over
+    // 102 steps of 5, each step a slender line: 102 in all, the first 100 listed by ID, the
+    // total 102, "101 more"; the outer wall at x = 6, parallel, and the ends, normal to the
+    // axis, never named.
+    let stepped = polygon(
+        "ssssssss",
+        "xy",
+        &[
+            [5.0, 0.0],
+            [6.0, 0.0],
+            [6.0009, 5.0],
+            [6.0018, 10.0],
+            [5.0018, 10.0],
+            [5.0009, 5.0],
+        ],
+    );
+    let model = published(
+        &engine(),
+        &[
+            &stepped,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    assert_eq!(
+        error.elements(),
+        ["na000002", "na000003", "na000005", "na000006"]
+    );
+    assert_eq!(error.elements_total(), 4);
+    assert!(
+        error.message().ends_with(", as are 3 more lines of it"),
+        "{}",
+        error.message()
+    );
+    let steps = 102;
+    let mut points: Vec<String> = (0..=steps)
+        .map(|i| {
+            let x = if i % 2 == 0 { 5.0 } else { 5.0009 };
+            fixture::point(&format!("p{i:07}"), x, 5.0 * f64::from(i))
+        })
+        .collect();
+    points.push(fixture::point("q0000001", 6.0, 5.0 * f64::from(steps)));
+    points.push(fixture::point("q0000002", 6.0, 0.0));
+    let mut lines: Vec<String> = (0..steps)
+        .map(|i| {
+            fixture::line(
+                &format!("n{i:07}"),
+                &format!("p{i:07}"),
+                &format!("p{:07}", i + 1),
+            )
+        })
+        .collect();
+    // The closing lines first, so the list is sorted by ID, as a file writes it.
+    let closing = [
+        fixture::line("m0000001", &format!("p{steps:07}"), "q0000001"),
+        fixture::line("m0000002", "q0000001", "q0000002"),
+        fixture::line("m0000003", "q0000002", "p0000000"),
+    ];
+    lines.splice(0..0, closing);
+    let wall = sketch_of("ssssssss", "xy", &points, &lines, &[], &[]);
+    let model = published(
+        &engine(),
+        &[
+            &wall,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    let error = failed(&model, "rrrrrrrr");
+    let listed: Vec<String> = (0..100).map(|i| format!("n{i:07}")).collect();
+    assert_eq!(error.elements(), listed);
+    assert_eq!(error.elements_total(), 102);
+    assert!(
+        error.message().ends_with(", as are 101 more lines of it"),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn a_slender_line_within_rounding_of_parallel_is_told_to_be_shorter() {
+    // A side 1000 along the y axis from (5, 0), its top 2e-5 out: its length is 1000 + 2e-13
+    // by hand (d²/2L), which doubles hold as 2 ulps of 1000, 2.27e-13, within four rounding
+    // errors of its length (4 · 2.2e-16 · 1000 = 8.9e-13): parallel as far as doubles tell,
+    // so the advice is to shorten it. 1e-4 out, 5e-12 longer, past that: the advice to make
+    // it parallel or give it more taper. Both refused (each 1e-7 or less longer, more than
+    // 1e-7 across).
+    let side = |top: f64| {
+        polygon(
+            "ssssssss",
+            "xy",
+            &[[0.0, 0.0], [5.0, 0.0], [top, 1000.0], [0.0, 1000.0]],
+        )
+    };
+    let refused = |top: f64| {
+        let model = published(
+            &engine(),
+            &[
+                &side(top),
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        failed(&model, "rrrrrrrr")
+    };
+    let error = refused(5.00002);
+    assert!(
+        error.message().contains("only 2.27e-13 mm more"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "line na000002 is parallel to the axis to the solve's precision, but over its length its ends lie 2.00e-5 mm apart across it: shorten it, so they lie within 1e-7 mm"
+        )
+    );
+    assert_eq!(
+        refused(5.0001).suggestion(),
+        Some(
+            "make line na000002 parallel to the axis, or give it more taper, so its length is more than 1e-7 mm longer than its length along the axis"
+        )
+    );
+}
+
+#[test]
+fn a_construction_line_nearly_along_the_axis_is_no_part_of_the_profile() {
+    // The frustum to 5.0011 (1.21e-7: built), beside a construction line from (5, 1) to
+    // (5.0009, 6), 5 along the axis and 0.0009 across (8.1e-8 by hand: within the rule), off
+    // the profile: the profile is the frustum alone, so the revolve builds.
+    let points = [
+        fixture::point("pa000001", 0.0, 0.0),
+        fixture::point("pa000002", 5.0, 0.0),
+        fixture::point("pa000003", 5.0011, 5.0),
+        fixture::point("pa000004", 0.0, 5.0),
+        fixture::point("pc000001", 5.0, 1.0),
+        fixture::point("pc000002", 5.0009, 6.0),
+    ];
+    let mut lines: Vec<String> = (1..=4)
+        .map(|i| {
+            fixture::line(
+                &format!("na00000{i}"),
+                &format!("pa00000{i}"),
+                &format!("pa00000{}", i % 4 + 1),
+            )
+        })
+        .collect();
+    lines.push(fixture::line_as("nc000001", "pc000001", "pc000002", true));
+    let sketch = sketch_of("ssssssss", "xy", &points, &lines, &[], &[]);
+    let model = published(
+        &engine(),
+        &[
+            &sketch,
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert!(
+        built(&model, "rrrrrrrr"),
+        "{:?}",
+        model.outcome(&id("rrrrrrrr"))
+    );
+}
+
 #[test]
 fn a_sweep_feature_that_changes_nothing_is_refused_and_blocks_what_uses_it() {
     // Design S7 through recompute: a pocket that misses its base (the sketch on XY, the

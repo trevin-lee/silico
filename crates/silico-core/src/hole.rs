@@ -12,6 +12,7 @@ use crate::document::{
     Angle, DepthTo, DrillPoint, ElementId, FeatureId, HoleExtent, HoleHead, Length, Sketch,
 };
 use crate::naming::Role;
+use crate::sweep::{Slender, slender_line};
 use crate::{Error, ErrorCode};
 
 /// The most holes a hole feature cuts: the kernel's cap on a copies request, the tool and
@@ -540,8 +541,10 @@ fn drawn_refused(
 /// within OCCT's 1e-7 of its length along the axis (`GeomAdaptor_SurfaceOfRevolution`,
 /// which a revolution's face takes its surface from), a needle whose wall the kernel builds
 /// as a cylinder of its base's radius, a valid solid of the wrong volume (break-it's, a
-/// ⌀0.002 hole at 0.01°), where FreeCAD's revolve of it fails. The rule exactly, on the
-/// section's numbers.
+/// ⌀0.002 hole at 0.01°), as FreeCAD 1.1.3's PartDesign Revolution of the section builds
+/// it too (only a bare `Part` revolve of its face throws). The rule exactly, on the
+/// section's numbers: the revolve's and groove's ([`slender_line`]), whose message is
+/// theirs.
 fn slender(
     id: &str,
     diameter: Length,
@@ -559,12 +562,13 @@ fn slender(
         else {
             continue;
         };
-        let (dr, ds) = (to[0] - from[0], to[1] - from[1]);
-        let length = (dr * dr + ds * ds).sqrt();
-        let along = ds.abs();
-        if length - along > LENGTH_TOLERANCE {
+        // The section's axis is its s axis, at r = 0. Every cone's side lies more than 1e-7
+        // across it (a drill point's from the hole's radius, at least 5e-7, to its apex; a
+        // countersink's from its rim to the hole's, at least a nanometre wider across), so
+        // the rule is its length's alone.
+        let Some(Slender { length, along, .. }) = slender_line(*from, *to, [0.0, 1.0]) else {
             continue;
-        }
+        };
         let cause = Some(format!(
             "OCCT takes a line turned about an axis for a cylinder when its length is within 1e-7 mm of its length along the axis: this cone's side is {} mm, and {} mm along the hole",
             mm(length),

@@ -91,6 +91,8 @@ mod adversarial_profile_faces;
 mod adversarial_revolution_measures;
 #[path = "adversarial_sketch_feature_build.rs"]
 mod adversarial_sketch_feature_build;
+#[path = "adversarial_slender_line.rs"]
+mod adversarial_slender_line;
 #[path = "adversarial_step_export.rs"]
 mod adversarial_step_export;
 #[path = "adversarial_sweep.rs"]

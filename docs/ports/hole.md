@@ -273,7 +273,7 @@ Read into docs/ux/solidworks.md (§5, *Hole Wizard*) and docs/ux/fusion.md (*Hol
 - **`depth_to` lives in the drill point,** the only form where the shoulder and the tip are apart: a flat end's depth is its floor's, and a through-all hole has neither. It's always written (D6), with no default in the file.
 - **Canonical form** (D7): the feature holds objects, so its members are written one to a line, each object on its line.
 
-The M6 plan's plate, with its corner holes made a hole instead of a pocket and the four of them counterbored for M5 socket heads (clearance M5 medium, ISO 273, 5.5; counterbore `iso4762.json` M5, ⌀10 × 5.4), on a sketch of four points:
+A 10 mm plate's four corner holes, made a hole instead of a pocket and counterbored for M5 socket heads (clearance M5 medium, ISO 273, 5.5; counterbore `iso4762.json` M5, ⌀10 × 5.4), on a sketch of four points:
 
 ```json
 {
@@ -394,7 +394,7 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 | A blind hole's head reaching its depth: a counterbore's depth, or a countersink's cone, within 1e-7 mm of the shoulder or past it | `head.depth`, `head.diameter` | FH:1837, 1872, stricter by the tolerance |
 | A drill point to the tip whose cone is as tall as the depth allows or taller: its shoulder, L − R/tan(A/2) down, within 1e-7 mm of the head's bottom (or of the sketch's plane, with no head) or above it | `extent.depth` | FH:1922, "Hole error: Invalid drill point", stricter by the tolerance |
 | A drill point to the shoulder whose tip is past a kilometre down | `extent.drill_point.angle` | the faces request's reach (M6.12) |
-| A drill point's or a countersink's cone so slender that OCCT would make it a cylinder: its side's length within 1e-7 mm of its length along the hole (OCCT's `GeomAdaptor_SurfaceOfRevolution`, which turns such a line into a cylinder: a ⌀0.002 drill point at 0.01° built that way, a valid solid of twice the cone's volume, where FreeCAD's revolve of it fails) | `extent.drill_point.angle`, `head.angle` | M6.12's break-it |
+| A drill point's or a countersink's cone so slender that OCCT would make it a cylinder: its side's length within 1e-7 mm of its length along the hole (OCCT's `GeomAdaptor_SurfaceOfRevolution`, which turns such a line into a cylinder: a ⌀0.002 drill point at 0.01° built that way, a valid solid of twice the cone's volume; FreeCAD 1.1.3's PartDesign Revolution of the same section builds it so too, valid, 2.946e-5 mm³ for the 1.514e-5 by hand, and only a bare `Part` revolve of its face throws, `BRep_API: command not done`; the revolve's and groove's rule too, docs/ports/sketch-features.md, *A line nearly along the axis*) | `extent.drill_point.angle`, `head.angle` | M6.12's break-it |
 
 A counterbore as deep as the hole (the TestHole counterbore's 5 in a 10 hole is fine; this one isn't):
 

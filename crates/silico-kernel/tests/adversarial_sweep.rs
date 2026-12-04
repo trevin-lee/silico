@@ -408,7 +408,10 @@ fn a_side_nearly_parallel_to_the_axis_is_swept_into_a_cylinder_as_occt_does() {
     // lean: this 100 mm wall leaning 3e-3 mm comes out 1.1e-4 of its volume too small, a
     // valid solid (docs/ports/extrude-revolve.md; FreeCAD's OCCT does the same). Accepted
     // as FreeCAD accepts it; pinned here so a change either way shows: worse than 2e-4,
-    // or right (to 1e-6), means the note is out of date.
+    // or right (to 1e-6), means the note is out of date. The kernel's request still builds
+    // it; a document's revolve, groove, or hole refuses such a side in the core since
+    // 2026-12-04 (silico_core::sweep::slender_line; docs/ports/sketch-features.md, *A line
+    // nearly along the axis*).
     let wall = profile(&[z(40.0, 0.0), z(50.0, 0.0), z(50.003, 100.0), z(40.0, 100.0)]);
     let (_, moment) = area_and_moment(&wall.points);
     let (_, s) = sound("wall", revolve(&wall, &axis([0.0; 3], Y), 360.0));

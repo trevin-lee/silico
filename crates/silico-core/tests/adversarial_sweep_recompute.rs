@@ -642,6 +642,37 @@ mod axis_reach {
         (document, solution, p, q)
     }
 
+    #[test]
+    fn an_arcs_chord_nearly_along_the_axis_is_refused_as_slender_and_one_along_it_turns() {
+        // The case the property's random arcs find now and then: the arc of radius 2 about
+        // the origin from π/2 − 1 through 2 radians (2 + 1e-5), above the x axis (the axis,
+        // its offset 0), its chord from (2 cos 0.5708, 2 sin 0.5708) across to the left at
+        // y ≈ 1.08: through 2 radians exactly, level (its ends' heights equal to the last
+        // bits: on the axis's direction, a cylinder to the tolerance), it turns; through
+        // 2 + 1e-5, the left end is 2 cos(π/2 + 1) · 1e-5 = 1.68e-5 lower, its length 3.37
+        // only 1.68e-5² / (2 · 3.37) = 4.2e-11 more than along: slender, refused, naming it.
+        let a = PI / 2.0 - 1.0;
+        let (document, solution, _, _) = case([0.0, 0.0], 2.0, a, 2.0, 0.0, 0.0);
+        let profile = silico_core::profile::profile(&document, &id("ssssssss"), &solution).unwrap();
+        assert!(
+            silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile)
+                .is_ok()
+        );
+        let (document, solution, _, _) = case([0.0, 0.0], 2.0, a, 2.0 + 1e-5, 0.0, 0.0);
+        let profile = silico_core::profile::profile(&document, &id("ssssssss"), &solution).unwrap();
+        let error =
+            silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile)
+                .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("would build its surface as a cylinder"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(error.elements(), ["na000001"]);
+    }
+
     fn offsets() -> impl Strategy<Value = f64> {
         let hair = prop_oneof![
             Just(0.0),
@@ -699,13 +730,30 @@ mod axis_reach {
             let near = |v: f64| (v.abs() - TOL).abs() < 1e-8;
             prop_assume!(!near(low) && !near(high));
             let crossing = low < -TOL && high > TOL;
+            // The chord, if it lies so nearly along the axis that OCCT would build it as a
+            // cylinder (docs/ports/sketch-features.md, *A line nearly along the axis*): its
+            // length within 1e-7 of its length along the axis, its ends more than 1e-7 apart
+            // across it. Refused after the crossing check; skip what lies within 1e-12 of
+            // either boundary, where rounding decides.
+            let start = [cx + r * libm::cos(a), cy + r * libm::sin(a)];
+            let end = [cx + r * libm::cos(a + s), cy + r * libm::sin(a + s)];
+            let chord = [end[0] - start[0], end[1] - start[1]];
+            let chord_len = (sq(chord[0]) + sq(chord[1])).sqrt();
+            let gap = chord_len - (chord[0] * d[0] + chord[1] * d[1]).abs();
+            let across = (d[0] * chord[1] - d[1] * chord[0]).abs();
+            prop_assume!((gap - TOL).abs() > 1e-12 && (across - TOL).abs() > 1e-12);
+            let slender = gap <= TOL && across > TOL;
             let got = silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile);
             match got {
                 Err(error) if error.message().contains("crosses its profile") => {
                     prop_assert!(crossing, "refused, but sampled {low} .. {high}: {}", error.message());
                 }
+                Err(error) if error.message().contains("would build its surface as a cylinder") => {
+                    prop_assert!(!crossing && slender, "refused as slender, but sampled {low} .. {high}, the chord {gap} longer than along and {across} across: {}", error.message());
+                    prop_assert_eq!(error.elements(), ["na000001"]);
+                }
                 Err(error) => prop_assert!(false, "{error:?}"),
-                Ok(()) => prop_assert!(!crossing, "passed, but sampled {low} .. {high}"),
+                Ok(()) => prop_assert!(!crossing && !slender, "passed, but sampled {low} .. {high}, the chord {gap} longer than along and {across} across"),
             }
         }
     }

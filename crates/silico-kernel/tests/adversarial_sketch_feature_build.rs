@@ -550,6 +550,132 @@ fn a_revolve_whose_side_is_a_nanometre_from_its_axis_builds_or_fails_naming_itse
 }
 
 #[test]
+fn a_profile_line_occt_would_build_as_a_cylinder_is_refused_and_one_past_the_rule_is_its_cone() {
+    // docs/ports/sketch-features.md, *A line nearly along the axis*: OCCT takes a turned line
+    // whose length is within 1e-7 of its length along the axis for a cylinder through one
+    // end, valid and wrong (the frustum below at 5.0009, 392.72265 mm³ built, as FreeCAD
+    // 1.1.3 builds it, for 392.769772 by hand). The frustum (0, 0), (5, 0), (r, 5), (0, 5)
+    // about the y axis, π·5·(25 + 5r + r²)/3: at r = 5.0009 (8.1e-8 apart) and 5.001
+    // (9.99999994e-8) refused, as a revolve and as a groove of a cylinder r 10 by 10 (1000π);
+    // at 5.0011 (1.21e-7) built, to 1e-9 of its hand volume, and the groove 1000π less it.
+    let frustum = |r: f64| {
+        polygon(
+            "ssssssss",
+            "xy",
+            &[[0.0, 0.0], [5.0, 0.0], [r, 5.0], [0.0, 5.0]],
+        )
+    };
+    let by_hand = |r: f64| PI * 5.0 * (25.0 + 5.0 * r + r * r) / 3.0;
+    let cylinder = rectangle("bbbbbbbb", "xy", [0.0, 0.0], 10.0, 10.0);
+    let base = turned("cccccccc", "revolve", None, "bbbbbbbb", "y_axis", TURN);
+    let engine = engine();
+    for r in [5.0009, 5.001] {
+        let model = publish(
+            &engine,
+            &[
+                &frustum(r),
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        let error = failed(&model, "rrrrrrrr");
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{r}");
+        assert_eq!(error.parameter(), Some("axis"), "{r}");
+        assert_eq!(error.elements(), ["na000002"], "{r}");
+        let model = publish(
+            &engine,
+            &[
+                &cylinder,
+                &base,
+                &frustum(r),
+                &turned(
+                    "rrrrrrrr",
+                    "groove",
+                    Some("cccccccc"),
+                    "ssssssss",
+                    "y_axis",
+                    TURN,
+                ),
+            ],
+        );
+        assert_close(
+            volume(&model, "cccccccc"),
+            1000.0 * PI,
+            1e-9,
+            "the cylinder",
+        );
+        let error = failed(&model, "rrrrrrrr");
+        assert_eq!(error.parameter(), Some("axis"), "groove {r}");
+        assert_eq!(error.elements(), ["na000002"], "groove {r}");
+    }
+    let model = publish(
+        &engine,
+        &[
+            &frustum(5.0011),
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    assert_close(
+        volume(&model, "rrrrrrrr"),
+        by_hand(5.0011),
+        1e-9,
+        "the frustum",
+    );
+    let model = publish(
+        &engine,
+        &[
+            &cylinder,
+            &base,
+            &frustum(5.0011),
+            &turned(
+                "rrrrrrrr",
+                "groove",
+                Some("cccccccc"),
+                "ssssssss",
+                "y_axis",
+                TURN,
+            ),
+        ],
+    );
+    assert_close(
+        volume(&model, "rrrrrrrr"),
+        1000.0 * PI - by_hand(5.0011),
+        1e-9,
+        "the grooved cylinder",
+    );
+    // A needle 0.001 across and 10 long (5e-8 apart), drawn from its foot and from its head,
+    // refused either way; 0.0015 across (1.125e-7) built, π·0.0015²·10/3.
+    for corners in [
+        [[0.0, 0.0], [0.001, 0.0], [0.0, 10.0]],
+        [[0.0, 0.0], [0.0, 10.0], [0.001, 10.0]],
+    ] {
+        let model = publish(
+            &engine,
+            &[
+                &polygon("ssssssss", "xy", &corners),
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+            ],
+        );
+        let error = failed(&model, "rrrrrrrr");
+        assert_eq!(error.parameter(), Some("axis"), "{corners:?}");
+    }
+    let model = publish(
+        &engine,
+        &[
+            &polygon("ssssssss", "xy", &[[0.0, 0.0], [0.0015, 0.0], [0.0, 10.0]]),
+            &turned("rrrrrrrr", "revolve", None, "ssssssss", "y_axis", TURN),
+        ],
+    );
+    // Relative to the needle's own volume, with no floor (this file's assert_close has one
+    // of 1, which would pass anything this small).
+    super::close::assert_close(
+        "the needle",
+        volume(&model, "rrrrrrrr"),
+        PI * 0.0015 * 0.0015 * 10.0 / 3.0,
+        1e-9,
+    );
+}
+
+#[test]
 fn a_revolve_by_one_nanodegree_from_the_axis_is_a_valid_wedge_or_refused() {
     // The smallest angle the gate admits, 1e-9° (1.745e-11 rad, above OCCT's angular
     // precision of 1e-12), on a rectangle from the axis out to 10 m, 1 mm tall: its far
