@@ -720,7 +720,7 @@ fn made_of_sketch(
         Some(base)
             if is_edge
                 && base.operation.sketch() == Some(&sketch)
-                && base.operation.extent().is_some() =>
+                && matches!(base.operation.made(), super::Made::Sweep(_)) =>
         {
             let word = Maker::of(&base.operation).type_word();
             let at_its_plane = matches!(

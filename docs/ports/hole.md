@@ -237,6 +237,7 @@ What it says: the geometry has been stable since 2022, and its bugs were a profi
 | `testNoRefineHole` | A second box overlapping the first by 1, unrefined, then the hole: 15 faces | Yes, with FreeCAD as the oracle (its 15) |
 | `testRefineHole` | The same refined: 7 faces | No: no refine (S8) |
 | `testThreadEnums` | The thread tables' order, for saved files' indices | No: Silico's file stores no index. M6.13's table tests pin each row against section 3 instead |
+| `TestSketcherSolver.py`'s `testRemovedExternalGeometryReference` (its hole half, 513–540) | A reversed ⌀6 hole 8 deep to the shoulder at 118° into a pad from below: 17 edges | Covered: section 1's cube case pins the same shape (8, 17, 11); its threads and external geometry aren't ported |
 
 `TestTopologicalNamingProblem.py`'s `testPartDesignElementMapHole` (1.1.3, line 859) ports too: a sketch on the 10 mm box's top face (`Face6`, M5.9's face sketch), FreeCAD's default hole (⌀6, 25 deep, 118°), through the box: 1000 − 90π removed, and (7, 15, 10) faces, edges, and vertices. Its element-map sizes (32) are FreeCAD's names, not ported. Main's `testStartOffset` and `testStartReferenceOffsetForPointProfile` wait with start offsets. The four ported cases sketch on `xy` and pad the box from it, its hole sketched on `xy` too and `reversed`, so the oracle's harness needs no face attachment (docs/roadmap/m6-features.md, *What earlier milestones leave*).
 
@@ -320,7 +321,7 @@ It's decided from the document's structure alone, so the gate decides it. **Sket
 - **One point, one hole.** A point shared as two circles' centre is one hole, exactly, by its ID: FreeCAD's duplicate check (`8cadc2294d`, lost by `b2d6787571`) for free.
 - **Two points at one place** (within 1e-7 mm once solved: two circles drawn about two separate centres that a constraint brings together) are refused at the rebuild, naming both: they'd cut one hole twice, each copy's elements named for a different point (section 7.5).
 - **Order:** holes are taken in their points' ID order, the order the sketch writes them (M3.2's D5), so nothing depends on the order they were drawn.
-- **At most 1,000 holes,** the pattern's cap and the kernel's (`MAX_INSTANCES`, section 7.4).
+- **At most 1,000 holes,** the pattern's cap and the kernel's (`MAX_INSTANCES`, section 7.4). A hole alone is bound first by its sketch, which holds at most 512 points (the sketch gate's 1,024 unknowns), so its own cap is reached only through a pattern's instances times its points (section 7.7).
 
 ### 7.3 The profile the core draws
 
@@ -392,6 +393,8 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 | A blind depth of 0 or less, or past a kilometre | `extent.depth` | FH:1780 |
 | A blind hole's head reaching its depth: a counterbore's depth, or a countersink's cone, within 1e-7 mm of the shoulder or past it | `head.depth`, `head.diameter` | FH:1837, 1872, stricter by the tolerance |
 | A drill point to the tip whose cone is as tall as the depth allows or taller: its shoulder, L − R/tan(A/2) down, within 1e-7 mm of the head's bottom (or of the sketch's plane, with no head) or above it | `extent.depth` | FH:1922, "Hole error: Invalid drill point", stricter by the tolerance |
+| A drill point to the shoulder whose tip is past a kilometre down | `extent.drill_point.angle` | the faces request's reach (M6.12) |
+| A drill point's or a countersink's cone so slender that OCCT would make it a cylinder: its side's length within 1e-7 mm of its length along the hole (OCCT's `GeomAdaptor_SurfaceOfRevolution`, which turns such a line into a cylinder: a ⌀0.002 drill point at 0.01° built that way, a valid solid of twice the cone's volume, where FreeCAD's revolve of it fails) | `extent.drill_point.angle`, `head.angle` | M6.12's break-it |
 
 A counterbore as deep as the hole (the TestHole counterbore's 5 in a 10 hole is fine; this one isn't):
 
@@ -419,6 +422,7 @@ A sketch with no hole point, a construction rectangle only, its corners construc
 |---|---|---|---|
 | The sketch fails to solve | blocked on the sketch | | |
 | Two hole points at one place, once solved (within 1e-7 mm) | `invalid_input` | `sketch` | both points' IDs |
+| A hole point more than a kilometre from the first on an axis, past what a copy's move may be (or the first past a kilometre of the origin, where its axis can't be) | `invalid_input` | `sketch` | the first point's ID and the far one's |
 | Through all of a base past half a kilometre (the through-all length past a kilometre) | `invalid_input` | `extent` | |
 | A through-all hole's head as deep as the through-all length | `invalid_input` | `head.depth` | |
 | More than one solid | `kernel_failed` | | |

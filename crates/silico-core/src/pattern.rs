@@ -734,7 +734,7 @@ pub(crate) fn verdict(
 
 /// The most instances a message names, the rest counted (`…, and 989 more`); `elements`
 /// holds the first [`PROBLEMS_LISTED`].
-const SAID: usize = 10;
+pub(crate) const SAID: usize = 10;
 
 /// `the copy of instance 3` or `the copies of instances 3 and 4`, of `original`'s where a
 /// pattern copies several, and whether it's plural.

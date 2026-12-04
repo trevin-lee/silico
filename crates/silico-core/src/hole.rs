@@ -269,6 +269,22 @@ fn head_bottom(head: HoleHead, radius: f64) -> f64 {
     }
 }
 
+/// The roles of the curves and the points of a hole's section with `head` and `extent`, in
+/// the order its faces request sends them: what names its elements (section 7.6). They
+/// depend on the head's and the end's forms alone, not on any length, so a through-all
+/// hole's are known before its base is measured.
+pub fn roles(head: HoleHead, extent: HoleExtent) -> (Vec<Role>, Vec<Role>) {
+    let end = match extent {
+        HoleExtent::Blind {
+            depth, drill_point, ..
+        } => End::Blind { depth, drill_point },
+        HoleExtent::ThroughAll { .. } => End::Through { length: 1.0 },
+    };
+    let drawn = section(Length::from_nm(2), head, end);
+    let points = drawn.point_roles();
+    (drawn.curves, points)
+}
+
 /// The section of a hole `diameter` across, with `head`, to `end`, as section 7.3's tables
 /// draw it; whether it can be built is [`blind_refused`]'s and [`through_refused`]'s.
 pub fn section(diameter: Length, head: HoleHead, end: End) -> Section {
@@ -625,21 +641,24 @@ pub fn through(
 
 /// A through-all hole's faces, as its rebuild draws them on `frame` once its base is built
 /// (section 7.3): its length 2.02 times the diagonal of the box round the base, as its
-/// measure gives it (`bounds`), and its hole `points`, as the pocket's rule takes the base
-/// and the profile (`through_all_length`); or, named `id`, its refusal: that length past a
+/// measure gives it (`bounds`), and the box round its hole points (`points_box`, its lowest
+/// corner then its highest), as the pocket's rule takes the base and the profile (`through_all_length`); or, named `id`, its refusal: that length past a
 /// kilometre (`extent`), or a head that reaches it.
 pub fn through_faces(
     id: &FeatureId,
     base: &FeatureId,
     bounds: Option<[[f64; 3]; 2]>,
-    points: &[[f64; 3]],
+    points_box: &[[f64; 3]; 2],
     frame: silico_protocol::FaceFrame,
     diameter: Length,
     head: HoleHead,
 ) -> Result<FaceRegions, Error> {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
-    let corners = bounds.into_iter().flatten().chain(points.iter().copied());
+    let corners = bounds
+        .into_iter()
+        .flatten()
+        .chain(points_box.iter().copied());
     for corner in corners {
         for k in 0..3 {
             low[k] = low[k].min(corner[k]);
@@ -717,6 +736,62 @@ pub fn coincident(
     None
 }
 
+/// The refusal of hole points too far apart for the kernel to place (section 7.4), `placed`
+/// each point with its place, in ID order, the first the tool's: the first point past a
+/// kilometre of the model's origin on an axis, where its revolution's axis can't be; or,
+/// first in ID order, a point more than a kilometre from the first on an axis, so its copy's
+/// move is past what a copies request takes. Named by both points, as two at one place are
+/// ([`coincident`]).
+pub fn too_far(
+    id: &FeatureId,
+    sketch: &FeatureId,
+    placed: &[(&ElementId, [f64; 2], [f64; 3])],
+) -> Option<Error> {
+    let (first, _, origin) = placed.first()?;
+    // Past it, or not a number.
+    let past = |v: [f64; 3]| (0..3).find(|&k| v[k].abs() > MAX_LENGTH || v[k].is_nan());
+    let axis = |k: usize| ["x", "y", "z"].get(k).copied().unwrap_or("x");
+    if let Some(k) = past(*origin) {
+        return Some(
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "hole {id}'s first point, {first} of sketch {sketch}, is {} mm from the model's origin along {}, past the {} mm (a kilometre) a hole's axis may be",
+                    mm(origin[k].abs()),
+                    axis(k),
+                    silico_protocol::format_number(MAX_LENGTH)
+                ),
+            )
+            .with_feature(id.as_str())
+            .with_parameter("sketch")
+            .with_element(first.to_string())
+            .with_suggestion("move the sketch's points nearer the model's origin"),
+        );
+    }
+    placed.iter().skip(1).find_map(|(point, _, at)| {
+        let offset = silico_protocol::vec3::sub(*at, *origin);
+        let k = past(offset)?;
+        Some(
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "hole {id}'s sketch {sketch} puts point {point} {} mm from its first point, {first}, along {}, past the {} mm (a kilometre) a hole's points may be from its first",
+                    mm(offset[k].abs()),
+                    axis(k),
+                    silico_protocol::format_number(MAX_LENGTH)
+                ),
+            )
+            .with_feature(id.as_str())
+            .with_parameter("sketch")
+            .with_elements([first.to_string(), point.to_string()])
+            .with_elements_total(2)
+            .with_suggestion(
+                "move the points within a kilometre of each other, or drill the far ones with a hole of their own",
+            ),
+        )
+    })
+}
+
 /// The gate's refusal of a hole's sketch by its points (section 7.5): none that isn't
 /// construction (FreeCAD's "Finding axis failed", FH:1993), or more than [`MOST_HOLES`].
 pub fn points_refused(sketch_id: &str, sketch: &Sketch) -> Option<Refusal> {
@@ -753,7 +828,7 @@ pub fn changed_nothing_message(
     sketch: &FeatureId,
     points: &[&ElementId],
 ) -> String {
-    const SAID: usize = 10;
+    use crate::pattern::SAID;
     let texts: Vec<String> = points.iter().map(ToString::to_string).collect();
     match texts.as_slice() {
         [one] => format!(

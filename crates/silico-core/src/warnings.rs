@@ -209,8 +209,8 @@ fn of_feature(
         }
         _ => {}
     }
-    // A pattern that built, whatever a transaction reached: its copies that changed nothing,
-    // after its fingerprint's warnings, as the codes are ordered.
+    // A pattern or hole that built, whatever a transaction reached: its copies or holes that
+    // changed nothing, after its fingerprint's warnings, as the codes are ordered.
     if let FeatureOutcome::Built { built, .. } = outcome {
         instances_changed_nothing(model, feature, warnings);
         holes_changed_nothing(model, feature, built, warnings);
