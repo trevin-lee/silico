@@ -2084,7 +2084,8 @@ fn the_fake_cuts_the_tool_too_when_asked_with_or_without_copies() {
     assert_eq!(
         FakeKernel::describe(&three.shape).as_deref(),
         Some(
-            "copies_cut(box(40, 20, 10), prism(faces(xy, [rectangle 4 3]), 0, 0, 10), \
+            "copies_cut(box(40, 20, 10), \
+             prism(faces(xy, 1 regions, 4 curves), 0, 0, 0, 0, 0, 10), \
              [tool, t:10,0,0, t:20,0,0])"
         )
     );
