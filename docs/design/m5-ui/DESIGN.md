@@ -428,7 +428,7 @@ MODIFY ▾ holds *Shell* after Fillet and Chamfer, and the MODIFY row has its bu
 - S3. Type is a drop-down with icons, though it has two values. *Basis:* fusion.md gives *Type*'s words, not its control (a drop-down is Fusion's, outside docs/ux); a third join would be a new word, not a new control.
 - S4. **For Trevin.** A new shell's first values are FreeCAD 1.1.3's Thickness: 1 mm, Inside, Rounded Offset (FreeCAD's `Join` is Arc first). Neither help gives defaults. *Alternative:* Sharp Offset first, the box's look on most printed parts. Recommended: FreeCAD's, as P18 keeps FreeCAD's first values for the patterns. Trevin's because it's a value every new shell opens on.
 - S5. The thickness arrow is drawn, though fusion.md left a manipulator "until Silico's dialogs have them": Pad has one now (M5.8), and Fusion's help sets the thickness "with the manipulator handles in the canvas, or … exact values".
-- S6. Faces picked in the canvas are lit in the selection blue, the removed ones as their rims. *Basis:* Fusion and SolidWorks highlight a feature's picked faces; the selection's tint is the app's one highlight for "picked".
+- S6. Faces picked in the canvas are lit in the selection blue, the removed ones as their rims. *Basis:* the selection's tint is the app's one highlight for "picked". Neither help says how picked faces are drawn (outside docs/ux).
 - S7. A rim keeps its removed face's name, so the canvas shows the shelled preview and the rim is picked as the face it was; no rollback to the base is drawn. *Basis:* shell.md §3 ("It is that face, cut back (SolidWorks' rim is the face it was)").
 
 ### Hole (M6.13; states 11a to 11g)
