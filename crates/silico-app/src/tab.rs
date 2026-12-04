@@ -4997,7 +4997,7 @@ impl Tab {
                     sketch,
                     picks,
                     hushed,
-                } => match self.judge_delete(serial, &sketch, &picks) {
+                } => match self.judge_delete(serial, &picks) {
                     // Its read not there yet: it keeps its place, and what's after it waits.
                     Judged::Wait => {
                         self.edits.queue.push_front(Queued::SketchDelete {
@@ -8804,15 +8804,15 @@ impl Tab {
         self.advance(sessions);
     }
 
-    /// Sketch mode numbered `serial`'s Delete of `picks` in the sketch `sketch`, come up in
-    /// the queue, judged ([`sketch::deletion_of`]) on its read. Only a lone point's turns on
+    /// Sketch mode numbered `serial`'s Delete of `picks` in its sketch, come up in the
+    /// queue, judged ([`sketch::deletion_of`]) on its read. Only a lone point's turns on
     /// the read (whether two curves end at it); one the read doesn't hold, which an edit
     /// asked before it made (the point a split leaves, before the read of the split has
     /// come), waits for the read of the tab's revision, the one it's sent against, unless
     /// that read won't come unasked (its rebuild stopped or failed). Anything else is judged
     /// on the read as it is, at once, as it was pressed. Let go, said, if its sketch mode has
     /// gone (a Revert behind a Save closed it), as a click is.
-    fn judge_delete(&self, serial: u64, sketch: &FeatureId, picks: &[Hit]) -> Judged {
+    fn judge_delete(&self, serial: u64, picks: &[Hit]) -> Judged {
         let Some(mode) = self
             .sketch
             .iter()
@@ -8822,9 +8822,7 @@ impl Tab {
             return Judged::Gone(undeleted(SKETCH_CLOSED));
         };
         let read = mode.read.as_ref();
-        let drawn = read
-            .and_then(|read| read.result.as_ref().ok())
-            .filter(|drawn| &drawn.sketch == sketch);
+        let drawn = read.and_then(|read| read.result.as_ref().ok());
         let unheld = match picks {
             [only] if only.kind == ElementKind::Point => {
                 !drawn.is_some_and(|drawn| drawn.members.points.iter().any(|p| p.id == only.id))
@@ -8949,7 +8947,7 @@ impl Tab {
             // next, as the palette does.
             (Err(_), Some(model)) if model < self.revision => return Planned::Wait,
             (Err(problems), _) => return gone(&said(problems)),
-            (Ok(drawn), Some(model)) if drawn.sketch == click.sketch => (model, drawn),
+            (Ok(drawn), Some(model)) => (model, drawn),
             _ => return Planned::Wait,
         };
         let relation = match click.applies {
@@ -11555,6 +11553,31 @@ mod tests {
         tab.base_read(8, Kind::Pocket, theirs, Ok(timeline(0, None, joined(true))));
         assert_eq!(tab.dialog, before);
         assert!(tab.edits.queue.is_empty());
+    }
+
+    #[test]
+    fn the_fields_marked_refused_are_those_of_the_open_dialogs_own_feature() {
+        // A Pad's dialog, its feature p0000001: its own extent's last edit refused, and
+        // another feature's sketch: only its extent is marked, never its sketch (refused
+        // only of the other) nor its base. With its dialog's feature not added yet, or no
+        // dialog open, none is.
+        let fid = |text: &str| FeatureId::new(text).unwrap();
+        let pad = fid("p0000001");
+        let mut tab = tab();
+        tab.refused.insert((pad.clone(), "extent".to_owned()));
+        tab.refused.insert((fid("p0000002"), "sketch".to_owned()));
+        assert!(!tab.field_refused("extent"), "no dialog open");
+        let mut dialog = Dialog::new(Kind::Pad, Some(fid("s0000001")), 1);
+        tab.dialog = Some(dialog.clone());
+        assert!(!tab.field_refused("extent"), "its feature not added yet");
+        dialog.feature = Some(pad);
+        tab.dialog = Some(dialog);
+        assert!(tab.field_refused("extent"));
+        assert!(
+            !tab.field_refused("sketch"),
+            "refused only of another feature"
+        );
+        assert!(!tab.field_refused("base"), "its own, not refused");
     }
 
     #[test]

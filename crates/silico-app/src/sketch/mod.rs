@@ -384,7 +384,10 @@ pub struct SketchMode {
     /// its opening's marker find it.
     pub serial: u64,
     /// The sketch open: an existing one's, or, for Create Sketch, its ID once its add has
-    /// answered.
+    /// answered. Set once (from none, for Create Sketch) and never changed, and read only
+    /// once it's set ([`poll`](Self::poll)), so every read the mode holds is of this sketch:
+    /// a click or a Delete made in the mode, which carries it, is planned or judged on the
+    /// mode's read with no check of whose sketch the read is.
     pub sketch: Option<FeatureId>,
     /// For Create Sketch, the name its add gives the sketch: what its Finish's step adds
     /// ("Add Sketch1"), and what its steps call it till the timeline lists it. None for Edit
