@@ -8605,6 +8605,114 @@ fn switch(construction: bool, fields: &[&str]) -> Option<(bool, Vec<String>)> {
     ))
 }
 
+/// [`rectangle`] (corners pa000001 to pa000004, sides na000001 to na000004, each side's
+/// ends the corners it runs between, each corner shared by two sides), and a lone line,
+/// nb000001 from pb000001 (60, 0) to pb000002 (80, 0), and a lone point pc000001.
+fn rectangle_and_lone_line() -> Sketch {
+    let mut sketch = rectangle(Vec::new());
+    sketch.points.push(point("pb000001", 60.0, 0.0));
+    sketch.points.push(point("pb000002", 80.0, 0.0));
+    sketch.points.push(point("pc000001", 70.0, 10.0));
+    sketch.lines.push(line("nb000001", "pb000001", "pb000002"));
+    sketch
+}
+
+#[test]
+fn a_curve_switched_takes_its_points_where_no_profile_curve_uses_them() {
+    // A switched curve is as one drawn that way (docs/ports/hole.md, decision 2): each end
+    // or centre is construction exactly when every curve using it is, so a point shared
+    // with a profile curve stays a profile point; a lone point changes only when picked.
+    let sketch = rectangle_and_lone_line();
+    // A lone line: its ends are its alone, so they're made construction with it, and drill
+    // nothing; the lone point is left as it is.
+    assert_eq!(
+        switched(&sketch, &[element("nb000001")]),
+        switch(
+            true,
+            &[
+                "lines.nb000001.construction",
+                "points.pb000001.construction",
+                "points.pb000002.construction"
+            ]
+        )
+    );
+    // The rectangle's bottom: each end a corner shared with a profile side, so both stay.
+    assert_eq!(
+        switched(&sketch, &[element("na000001")]),
+        switch(true, &["lines.na000001.construction"])
+    );
+    // The bottom and the right: their shared corner pa000002 is now used by construction
+    // curves alone, and follows; pa000001 (with the left) and pa000003 (with the top) stay.
+    assert_eq!(
+        switched(&sketch, &[element("na000001"), element("na000002")]),
+        switch(
+            true,
+            &[
+                "lines.na000001.construction",
+                "lines.na000002.construction",
+                "points.pa000002.construction"
+            ]
+        )
+    );
+    // Back: the lone line and its ends construction, switched to profile, ends and all.
+    let mut built = sketch.clone();
+    for p in &mut built.points {
+        if ["pb000001", "pb000002"].contains(&p.id.as_str()) {
+            p.construction = true;
+        }
+    }
+    built.lines[4].construction = true;
+    assert_eq!(built.lines[4].id, id("nb000001"));
+    assert_eq!(
+        switched(&built, &[element("nb000001")]),
+        switch(
+            false,
+            &[
+                "lines.nb000001.construction",
+                "points.pb000001.construction",
+                "points.pb000002.construction"
+            ]
+        )
+    );
+    // Back from a whole construction rectangle, its corners construction: one side made
+    // profile takes both its ends back, as a profile curve now uses each.
+    let mut built = sketch.clone();
+    for p in built.points.iter_mut().take(4) {
+        p.construction = true;
+    }
+    for l in built.lines.iter_mut().take(4) {
+        l.construction = true;
+    }
+    assert_eq!(
+        switched(&built, &[element("na000001")]),
+        switch(
+            false,
+            &[
+                "lines.na000001.construction",
+                "points.pa000001.construction",
+                "points.pa000002.construction"
+            ]
+        )
+    );
+    // A point picked with its own line is listed once, in pick order.
+    assert_eq!(
+        switched(&sketch, &[element("pb000002"), element("nb000001")]),
+        switch(
+            true,
+            &[
+                "points.pb000002.construction",
+                "lines.nb000001.construction",
+                "points.pb000001.construction"
+            ]
+        )
+    );
+    // A lone point picked alone: itself only.
+    assert_eq!(
+        switched(&sketch, &[element("pc000001")]),
+        switch(true, &["points.pc000001.construction"])
+    );
+}
+
 #[test]
 fn construction_sets_every_selected_curve_and_point_one_way_and_leaves_out_the_rest() {
     let sketch = switching();
@@ -8668,7 +8776,8 @@ fn construction_sets_every_selected_curve_and_point_one_way_and_leaves_out_the_r
             ]
         )
     );
-    // A curve's points aren't switched with it: only what's picked.
+    // A curve's points follow it only where no curve that stays profile uses them: here
+    // the circle and the arc use every corner, so the bottom's ends stay as they are.
     assert_eq!(
         switched(&sketch, &[element("na000001")]),
         switch(true, &["lines.na000001.construction"])

@@ -113,8 +113,9 @@ impl SketchSelection {
 /// points with them, since a hole goes at every point that isn't construction,
 /// docs/ports/hole.md, decision 2): the value they all take, and each field to set to it
 /// (`lines.<id>.construction`, and the circles', arcs', and points' the same), for those
-/// that don't hold it already, in pick order: `first`, then `rest`. There's always one,
-/// since the value is the one something selected doesn't hold.
+/// that don't hold it already, and for the points of curves picked that follow them, in
+/// [`construction_switch`]'s order: `first`, then `rest`. There's always one, since the
+/// value is the one something selected doesn't hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstructionSwitch {
     pub construction: bool,
@@ -125,10 +126,17 @@ pub struct ConstructionSwitch {
 /// Construction's switch of the curves and points among `picks`, each a line, circle, arc,
 /// or point of `members`, once: all made construction, unless every one is already, when
 /// all are made profile, as SolidWorks' *For construction* and Fusion's Construction set a
-/// mixed selection one way. A point is switched only when it's picked itself, never for a
-/// curve it ends or centres. Constraints, the origin, and the axes among `picks` are left
-/// out, and so is what `members` doesn't hold. None when no curve or point is picked: then
-/// the palette's setting is what Construction turns.
+/// mixed selection one way. Then each end or centre point of a curve picked follows its
+/// curves, so a curve switched is as one drawn that way (a hole goes at every point that
+/// isn't construction, docs/ports/hole.md, decision 2): made construction, a point is
+/// construction once every curve that uses it is, and one shared with a profile curve is
+/// left as it is; made profile, every such point is profile. A point on its own changes
+/// only when it's picked. Constraints, the origin, and the axes among `picks` are left out,
+/// and so is what `members` doesn't hold. The fields are the picks' that change, in pick
+/// order, then their points', curve by curve in pick order and each curve's points in
+/// their order (a line's `from`, `to`; a circle's `center`; an arc's `center`, `start`,
+/// `end`), each once. None when no curve or point is picked: then the palette's setting is
+/// what Construction turns.
 pub fn construction_switch(members: &Sketch, picks: &[Reference]) -> Option<ConstructionSwitch> {
     let switchable = |id: &ElementId| -> Option<(ElementKind, bool)> {
         let line = members.lines.iter().find(|line| &line.id == id);
@@ -154,10 +162,82 @@ pub fn construction_switch(members: &Sketch, picks: &[Reference]) -> Option<Cons
         return None;
     }
     let construction = !switched.iter().all(|&(_, _, construction)| construction);
-    let mut fields = switched
+    let picked: BTreeSet<&ElementId> = switched.iter().map(|&(id, _, _)| id).collect();
+    // Each curve's points, and whether it's construction once the switch is made.
+    let curves: Vec<(&ElementId, Vec<&ElementId>, bool)> = members
+        .lines
         .iter()
-        .filter(|&&(_, _, held)| held != construction)
-        .map(|(id, kind, _)| format!("{}.{id}.construction", kind.list()));
+        .map(|l| (&l.id, vec![&l.from, &l.to], l.construction))
+        .chain(
+            members
+                .circles
+                .iter()
+                .map(|c| (&c.id, vec![&c.center], c.construction)),
+        )
+        .chain(
+            members
+                .arcs
+                .iter()
+                .map(|a| (&a.id, vec![&a.center, &a.start, &a.end], a.construction)),
+        )
+        .map(|(id, points, held)| {
+            let after = if picked.contains(id) {
+                construction
+            } else {
+                held
+            };
+            (id, points, after)
+        })
+        .collect();
+    // A point follows its curves: made construction once every curve using it is, made
+    // profile once any is; only toward the value switched to, so a point shared with a
+    // profile curve is left as it is.
+    let follows = |point: &ElementId| {
+        let mut using = curves
+            .iter()
+            .filter(|(_, points, _)| points.contains(&point))
+            .map(|&(_, _, after)| after);
+        if construction {
+            using.all(|after| after)
+        } else {
+            using.any(|after| !after)
+        }
+    };
+    let held = |point: &ElementId| {
+        members
+            .points
+            .iter()
+            .find(|p| &p.id == point)
+            .map(|p| p.construction)
+    };
+    let mut listed: BTreeSet<&ElementId> = BTreeSet::new();
+    let mut fields: Vec<String> = Vec::new();
+    for &(id, kind, held) in &switched {
+        if held != construction {
+            listed.insert(id);
+            fields.push(format!("{}.{id}.construction", kind.list()));
+        }
+    }
+    for &(id, kind, _) in &switched {
+        if kind == ElementKind::Point {
+            continue;
+        }
+        let Some((_, points, _)) = curves.iter().find(|(curve, _, _)| *curve == id) else {
+            continue;
+        };
+        for &point in points {
+            if held(point).is_some_and(|held| held != construction)
+                && follows(point)
+                && listed.insert(point)
+            {
+                fields.push(format!(
+                    "{}.{point}.construction",
+                    ElementKind::Point.list()
+                ));
+            }
+        }
+    }
+    let mut fields = fields.into_iter();
     let first = fields.next()?;
     Some(ConstructionSwitch {
         construction,

@@ -34379,10 +34379,19 @@ fn construction_on_two_profile_lines_makes_both_construction_and_one_undo_and_re
         construction_now(&f, &mut h),
         constructed(&["na000001", "na000002", "na000003"])
     );
-    // One `set_field` for each, in pick order; nothing else sent of sketch mode's.
+    // One `set_field` for each, in pick order, then for each line's ends, which no other
+    // curve uses, so they follow it and drill no hole (docs/ports/hole.md, decision 2);
+    // nothing else sent of sketch mode's.
     assert_eq!(
         fields_sent(&h),
-        ["lines.na000001.construction", "lines.na000002.construction"]
+        [
+            "lines.na000001.construction",
+            "lines.na000002.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+            "points.pa000003.construction",
+            "points.pa000004.construction",
+        ]
     );
     assert!(sketch_sends(&h).is_empty());
     // The palette's setting left as it was, the selection kept.
@@ -34419,8 +34428,18 @@ fn construction_on_a_mixed_selection_makes_all_construction_and_on_all_construct
         construction_now(&f, &mut h),
         constructed(&["na000001", "na000003"])
     );
-    // Only the bottom changed.
-    assert_eq!(fields_sent(&h), ["lines.na000001.construction"]);
+    // Of the curves, only the bottom changed; then the ends of both, the construction
+    // line's first, as picked, since each is the one curve's that uses it.
+    assert_eq!(
+        fields_sent(&h),
+        [
+            "lines.na000001.construction",
+            "points.pa000005.construction",
+            "points.pa000006.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+        ]
+    );
     // Both construction now, both selected still: X makes both profile.
     assert_eq!(
         sketch_picks(&h),
@@ -34459,12 +34478,20 @@ fn construction_switches_a_circle_and_an_arc_selected_with_a_line() {
         construction_now(&f, &mut h),
         constructed(&["na000002", "na000003", "cc000001", "ab000001"])
     );
+    // Then their points, curve by curve as picked: the circle's centre, the arc's centre,
+    // start, and end, the line's ends.
     assert_eq!(
         fields_sent(&h),
         [
             "circles.cc000001.construction",
             "arcs.ab000001.construction",
-            "lines.na000002.construction"
+            "lines.na000002.construction",
+            "points.pc000001.construction",
+            "points.pb000001.construction",
+            "points.pb000002.construction",
+            "points.pb000003.construction",
+            "points.pa000003.construction",
+            "points.pa000004.construction",
         ]
     );
     // Three edits, one step.
@@ -34640,7 +34667,16 @@ fn constructions_button_and_x_do_the_same_to_a_selection() {
     };
     let (now, sent, palette, text, undone) = by(true);
     assert_eq!(now, constructed(&["na000001", "na000003"]));
-    assert_eq!(sent, ["lines.na000001.construction"]);
+    assert_eq!(
+        sent,
+        [
+            "lines.na000001.construction",
+            "points.pa000001.construction",
+            "points.pa000002.construction",
+            "points.pa000005.construction",
+            "points.pa000006.construction",
+        ]
+    );
     assert!(!palette);
     assert_eq!(undone, CONSTRUCTING);
     assert_eq!(by(false), (now, sent, palette, text, undone));
@@ -34670,14 +34706,21 @@ fn a_second_construction_before_the_firsts_read_is_refused_as_stale_and_planned_
     let began = silico_core::document::read(CONSTRUCTING.as_bytes()).unwrap();
     let now = silico_core::document::read(text_of(&f.sessions, &h).as_bytes()).unwrap();
     assert_eq!(now, began);
-    // The first chain's two fields; the second's stale attempt (planned on the first's read:
-    // its first field, of either line as that read holds them); then the second chain's
-    // two, planned again.
-    let both = ["lines.na000001.construction", "lines.na000002.construction"];
+    // The first chain's six fields, the two lines and their four ends; the second's stale
+    // attempt (planned on the first's read: its first field, of either line as that read
+    // holds them); then the second chain's six, planned again.
+    let both = [
+        "lines.na000001.construction",
+        "lines.na000002.construction",
+        "points.pa000001.construction",
+        "points.pa000002.construction",
+        "points.pa000003.construction",
+        "points.pa000004.construction",
+    ];
     let sent = fields_sent(&h);
-    assert!(sent.len() >= 5, "a stale attempt among {sent:?}");
-    assert_eq!(sent[..2], both, "{sent:?}");
-    assert_eq!(sent[sent.len() - 2..], both, "{sent:?}");
+    assert!(sent.len() >= 13, "a stale attempt among {sent:?}");
+    assert_eq!(sent[..6], both, "{sent:?}");
+    assert_eq!(sent[sent.len() - 6..], both, "{sent:?}");
     assert_eq!(h.state().tabs()[0].message, None);
     // Two steps: Undo takes back the second (both construction again), then the first.
     undo_by_key(&mut h);
