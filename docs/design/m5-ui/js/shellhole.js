@@ -405,7 +405,7 @@
   function status(D, d, what) {
     const app = A(); const probs = (d.next ? d.next.problems : d.problems).filter((p) => p.feature === D.featureId);
     if (emptied(D)) return `<div class="dlg-status" style="color:var(--red)">${icon('error')} The preview has an error: a shell removes at least one face. OK is off until one is picked.</div>`;
-    if (!complete(D)) return `<div class="dlg-status">${icon('info')} ${what} Nothing is previewed until then.</div>`;
+    if (!complete(D)) return `<div class="dlg-status">${icon('info')} ${what} ${d.features.some((f) => f.id === D.featureId) ? 'The preview is the last complete one.' : 'Nothing is previewed until then.'}</div>`;
     if (S().rebuild.state === 'running') return `<div class="dlg-status running"><span class="spinner"></span>Rebuilding the preview · ${S().rebuild.done} of ${S().rebuild.steps}<span style="flex:1"></span><span class="subdued">Esc stops it</span></div>`;
     if (S().rebuild.state === 'stopped') return `<div class="dlg-status">${icon('stop')} Preview stopped. Rebuild ${app.kbd(['Mod', 'B'])} resumes it.</div>`;
     if (probs.some((p) => p.severity === 'error')) return `<div class="dlg-status" style="color:var(--red)">${icon('error')} The preview has an error. OK keeps the feature with it.</div>`;
