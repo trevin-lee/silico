@@ -55,17 +55,20 @@ fn initialize_answers_with_the_pinned_revision_whatever_the_client_asks() {
     let patterns = instructions
         .find("To repeat or mirror what's built")
         .unwrap();
-    // And how to hollow it (M6.10), after the patterns, before the transaction rule.
+    // And how to hollow it (M6.10), and how to drill holes in it (M6.12), after the
+    // patterns, before the transaction rule.
     let shells = instructions.find("To hollow a solid into a wall").unwrap();
+    let holes = instructions.find("To drill holes, sketch a point").unwrap();
     let transaction = instructions.find("Edit inside a transaction").unwrap();
     assert!(
-        sketch_first < patterns && patterns < shells && shells < transaction,
+        sketch_first < patterns && patterns < shells && shells < holes && holes < transaction,
         "{instructions}"
     );
     assert!(
         instructions.contains("`direction` (`inside` or `outside`)"),
         "{instructions}"
     );
+    assert!(instructions.contains("`hole_sizes`"), "{instructions}");
     assert!(
         instructions.contains("`C2`, `C2,1`, `S1`"),
         "{instructions}"

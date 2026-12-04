@@ -752,6 +752,46 @@ fn values(operation: &Operation) -> String {
             }
             values.join(", ")
         }
+        // Every value on its line, each by its path, as set_field names it.
+        Operation::Hole {
+            base,
+            sketch,
+            diameter,
+            head,
+            extent,
+        } => {
+            let mut values = vec![
+                format!("base {base}"),
+                format!("sketch {sketch}"),
+                format!("diameter {diameter}"),
+                format!("head {}", head.type_name()),
+            ];
+            match *head {
+                document::HoleHead::None => {}
+                document::HoleHead::Counterbore { diameter, depth } => {
+                    values.push(format!("head.diameter {diameter}"));
+                    values.push(format!("head.depth {depth}"));
+                }
+                document::HoleHead::Countersink { diameter, angle } => {
+                    values.push(format!("head.diameter {diameter}"));
+                    values.push(format!("head.angle {angle}"));
+                }
+            }
+            values.push(format!("extent {}", extent.type_name()));
+            if let document::HoleExtent::Blind {
+                depth, drill_point, ..
+            } = *extent
+            {
+                values.push(format!("extent.depth {depth}"));
+                values.push(format!("extent.drill_point {}", drill_point.type_name()));
+                if let document::DrillPoint::Angle { angle, depth_to } = drill_point {
+                    values.push(format!("extent.drill_point.angle {angle}"));
+                    values.push(format!("extent.drill_point.depth_to {}", depth_to.as_str()));
+                }
+            }
+            values.push(format!("extent.reversed {}", extent.reversed()));
+            values.join(", ")
+        }
     }
 }
 

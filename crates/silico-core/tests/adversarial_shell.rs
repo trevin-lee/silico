@@ -297,9 +297,9 @@ fn a_shell_is_written_canonically_whatever_order_its_members_came_in_its_faces_a
 
 #[test]
 fn a_shell_name_under_scheme_5_or_6_reads_and_is_written_as_7() {
-    // Scheme 7 reads 5's and 6's documents as they are; a shell in one (which no Silico of
-    // 5 or 6 could have written) still reads, and its save says 7.
-    for scheme in ["5", "6"] {
+    // Scheme 8 reads 5's, 6's, and 7's documents as they are; a shell in one (which no
+    // Silico of 5 or 6 could have written) still reads, and its save says 8.
+    for scheme in ["5", "6", "7"] {
         let text = doc(&cube_and(shell(
             "h0000001",
             "p0000001",
@@ -308,10 +308,11 @@ fn a_shell_name_under_scheme_5_or_6_reads_and_is_written_as_7() {
             "inside",
             "arc",
         )))
-        .replace("\"naming\": 7", &format!("\"naming\": {scheme}"));
+        .replace("\"naming\": 8", &format!("\"naming\": {scheme}"));
+        assert!(text.contains(&format!("\"naming\": {scheme},")), "{text}");
         let document = read(text.as_bytes()).unwrap();
         validate(&document).unwrap();
-        assert!(write(&document).unwrap().contains("\"naming\": 7,"));
+        assert!(write(&document).unwrap().contains("\"naming\": 8,"));
     }
 }
 

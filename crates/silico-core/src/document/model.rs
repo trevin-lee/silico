@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 
 use super::fingerprint::Fingerprint;
+use super::hole::{HoleExtent, HoleHead};
 use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
@@ -118,7 +119,7 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, or 7`: the schemes read, as a sentence offers them.
+        // `5, 6, 7, or 8`: the schemes read, as a sentence offers them.
         let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
@@ -353,7 +354,7 @@ impl JsonSchema for ElementName {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1).",
+            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
             "type": "string",
             "minLength": 1
         })
@@ -664,6 +665,16 @@ pub enum Operation {
         direction: ShellDirection,
         join: ShellJoin,
     },
+    /// Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points
+    /// that isn't construction, with the `head` cut and to the `extent` given
+    /// (docs/ports/hole.md, section 7).
+    Hole {
+        base: FeatureId,
+        sketch: FeatureId,
+        diameter: Length,
+        head: HoleHead,
+        extent: HoleExtent,
+    },
 }
 
 /// Which side of its faces a shell's wall is made on: `inside` the solid (its faces the
@@ -923,6 +934,8 @@ pub enum Made {
     /// Its `base` feature's solid hollowed into a wall: `thickness` signed as the kernel
     /// takes it, negative into the solid (a shell `inside`), and the join.
     Shell { thickness: f64, join: ShellJoin },
+    /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
+    Hole,
 }
 
 impl Operation {
@@ -1026,6 +1039,7 @@ impl Operation {
                 },
                 join,
             },
+            Operation::Hole { .. } => Made::Hole,
         }
     }
 
@@ -1040,7 +1054,8 @@ impl Operation {
             | Made::Sketch
             | Made::Sweep(_)
             | Made::Pattern(_)
-            | Made::Shell { .. } => None,
+            | Made::Shell { .. }
+            | Made::Hole => None,
         }
     }
 
@@ -1065,7 +1080,8 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => None,
+            | Operation::Shell { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
@@ -1101,15 +1117,16 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => parameter,
+            | Operation::Shell { .. }
+            | Operation::Hole { .. } => parameter,
         }
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, mirror's, or shell's `base`, and a pad's or
-    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps
-    /// is used, not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
-    /// [`copies`](Self::copies).)
+    /// chamfer's, pocket's, groove's, pattern's, mirror's, shell's, or hole's `base`, and a
+    /// pad's or revolve's if it has one; none for a primitive or a sketch. (A sketch a feature
+    /// sweeps is used, not consumed: [`sketch`](Self::sketch); nor is an original a pattern
+    /// copies: [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
             Operation::Fuse { base, tool }
@@ -1122,7 +1139,8 @@ impl Operation {
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
-            | Operation::Shell { base, .. } => {
+            | Operation::Shell { base, .. }
+            | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
             Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
@@ -1264,17 +1282,20 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => &[],
+            | Operation::Shell { .. }
+            | Operation::Hole { .. } => &[],
         }
     }
 
-    /// The sketch a pad, pocket, revolve, or groove sweeps; none for another feature.
+    /// The sketch a pad, pocket, revolve, or groove sweeps, or whose points a hole drills;
+    /// none for another feature.
     pub fn sketch(&self) -> Option<&FeatureId> {
         match self {
             Operation::Pad { sketch, .. }
             | Operation::Pocket { sketch, .. }
             | Operation::Revolve { sketch, .. }
-            | Operation::Groove { sketch, .. } => Some(sketch),
+            | Operation::Groove { sketch, .. }
+            | Operation::Hole { sketch, .. } => Some(sketch),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1313,11 +1334,13 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => None,
+            | Operation::Shell { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
-    /// How far a pad, pocket, revolve, or groove goes; none for another feature.
+    /// How far a pad, pocket, revolve, or groove goes; none for another feature (a hole's
+    /// `extent` is a form of its own: [`HoleExtent`]).
     pub fn extent(&self) -> Option<Extent> {
         match *self {
             Operation::Pad { extent, .. } => Some(Extent::Pad(extent)),
@@ -1339,7 +1362,8 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => None,
+            | Operation::Shell { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
@@ -1371,12 +1395,13 @@ impl Operation {
             Operation::PolarPattern { .. } => "polar_pattern",
             Operation::Mirror { .. } => "mirror",
             Operation::Shell { .. } => "shell",
+            Operation::Hole { .. } => "hole",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 19] = [
+pub const FEATURE_TYPES: [&str; 20] = [
     "box",
     "cylinder",
     "sphere",
@@ -1396,6 +1421,7 @@ pub const FEATURE_TYPES: [&str; 19] = [
     "polar_pattern",
     "mirror",
     "shell",
+    "hole",
 ];
 
 #[cfg(test)]

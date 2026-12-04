@@ -90,6 +90,14 @@
         }
       ]
     },
+    "DepthTo": {
+      "description": "Where a drill point's hole is measured to: its shoulder, where the wall ends and the\ncone begins (SolidWorks' Depth to Shoulder; FreeCAD's default), or its tip, the cone's\napex (Depth to Tip; FreeCAD's `DrillForDepth`).",
+      "enum": [
+        "shoulder",
+        "tip"
+      ],
+      "type": "string"
+    },
     "Direction": {
       "description": "How two curves meeting at a point run there: on in the `same` direction (a smooth\njoin), or back the `opposite` way (a cusp).",
       "enum": [
@@ -109,13 +117,52 @@
       ],
       "description": "A linear pattern's direction: x, y, or z, the model's axes from the origin (their sense is reversed's alone), or a straight edge, from its start to its end, or a planar face, along its outward normal, of the base's solid by its stable name."
     },
+    "DrillPoint": {
+      "description": "A blind hole's end: a drill point's cone, its included `angle` above 0° and below 180°,\nthe depth measured to its shoulder (where the wall ends and the cone begins) or its tip\n(the cone's apex), as `depth_to` says; or a flat floor, the depth measured to it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "$ref": "#/$defs/Angle"
+            },
+            "depth_to": {
+              "$ref": "#/$defs/DepthTo"
+            },
+            "type": {
+              "const": "angle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "angle",
+            "depth_to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "flat",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ElementId": {
       "description": "A sketch element's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u), unique within its sketch.",
       "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
       "type": "string"
     },
     "ElementName": {
-      "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1).",
+      "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
       "minLength": 1,
       "type": "string"
     },
@@ -724,6 +771,39 @@
             "join"
           ],
           "type": "object"
+        },
+        {
+          "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/FeatureId"
+            },
+            "diameter": {
+              "$ref": "#/$defs/Length"
+            },
+            "extent": {
+              "$ref": "#/$defs/HoleExtent"
+            },
+            "head": {
+              "$ref": "#/$defs/HoleHead"
+            },
+            "sketch": {
+              "$ref": "#/$defs/FeatureId"
+            },
+            "type": {
+              "const": "hole",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "base",
+            "sketch",
+            "diameter",
+            "head",
+            "extent"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -822,6 +902,118 @@
     "FormatVersion": {
       "const": 1,
       "description": "The format's version: 1."
+    },
+    "HoleExtent": {
+      "description": "How deep a hole goes from its sketch's plane: a depth, with a drill point or a flat end,\nor through all of its base (SolidWorks' end conditions). `reversed` as a pocket's: the\nhole goes against the sketch's normal, or along it when `true`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "`depth` (above 0, at most a kilometre) from the sketch's plane, to the drill point's\nshoulder or tip as `drill_point` says, or to a flat floor.",
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/Length"
+            },
+            "drill_point": {
+              "$ref": "#/$defs/DrillPoint"
+            },
+            "reversed": {
+              "type": "boolean"
+            },
+            "type": {
+              "const": "blind",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "depth",
+            "drill_point",
+            "reversed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Through all of its base, with a flat end and no drill point.",
+          "properties": {
+            "reversed": {
+              "type": "boolean"
+            },
+            "type": {
+              "const": "through_all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reversed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HoleHead": {
+      "description": "What a hole's top is cut as, for a fastener's head to sit in (FreeCAD's `HoleCutType`;\nFusion's *Hole Type*): nothing, a counterbore, or a countersink.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "No head cut: the hole's wall runs up to its sketch's plane.",
+          "properties": {
+            "type": {
+              "const": "none",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A wider bore at the top, `diameter` across (above the hole's) and `depth` deep\n(above 0), its floor square to the hole.",
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/Length"
+            },
+            "diameter": {
+              "$ref": "#/$defs/Length"
+            },
+            "type": {
+              "const": "counterbore",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "diameter",
+            "depth"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A cone at the top, `diameter` across at the sketch's plane (above the hole's), its\nincluded `angle` above 0° and below 180°, down to where it meets the hole's wall: its\ndepth follows from them, and isn't stored.",
+          "properties": {
+            "angle": {
+              "$ref": "#/$defs/Angle"
+            },
+            "diameter": {
+              "$ref": "#/$defs/Length"
+            },
+            "type": {
+              "const": "countersink",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "diameter",
+            "angle"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Instance": {
       "description": "An instance of a pattern: its steps from the original along each direction, direction 1 first, trailing zeros left off, as its copies' names write it (C2, C2,1): [2], [2, 1], [0, 1].",
@@ -936,11 +1128,12 @@
       "type": "string"
     },
     "NamingScheme": {
-      "description": "The naming scheme the document's element names were written under: 5, 6, or 7, and every save writes 7. A document without it was saved before Silico recorded it, and is read as scheme 5.",
+      "description": "The naming scheme the document's element names were written under: 5, 6, 7, or 8, and every save writes 8. A document without it was saved before Silico recorded it, and is read as scheme 5.",
       "enum": [
         5,
         6,
-        7
+        7,
+        8
       ]
     },
     "OriginAxis": {

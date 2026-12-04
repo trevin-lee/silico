@@ -734,6 +734,58 @@ pub fn pattern_change_holds(
     judged("", PatternChange { kind, op }, "", before, after).is_ok()
 }
 
+/// What a hole's result must be, once its cut is built (docs/ports/hole.md, 7.4): one solid
+/// (S5: a hole that cuts its base in two is refused, where FreeCAD keeps a piece or both
+/// silently, a deliberate departure) and a change to its base's volume (S7: a hole whose
+/// every hole misses its base removes nothing), each `kernel_failed`, naming the feature,
+/// by [`check_result`]'s rule and in a hole's words. A hole inside its base, a void, is one
+/// solid and changes its volume: built, as FreeCAD builds it.
+pub fn check_hole_result(
+    feature: &FeatureId,
+    base: &FeatureId,
+    before: &Measured,
+    after: &Measured,
+) -> Result<(), Error> {
+    judged(feature.as_str(), HoleChange, base.as_str(), before, after)
+}
+
+/// Whether [`check_hole_result`] passes a result, as [`result_holds`] is for a sketch
+/// feature's.
+pub fn hole_result_holds(before: &Measured, after: &Measured) -> bool {
+    judged("", HoleChange, "", before, after).is_ok()
+}
+
+/// A hole, as S5 and S7 judge its cut.
+#[derive(Debug, Clone, Copy)]
+struct HoleChange;
+
+impl Changes for HoleChange {
+    fn word(self) -> &'static str {
+        "hole"
+    }
+
+    fn adds(self) -> bool {
+        false
+    }
+
+    fn when_lost(self) -> &'static str {
+        "move the sketch's points or make the holes smaller, so the base keeps some of itself"
+    }
+
+    fn when_parted(self) -> String {
+        "move the sketch's points or make the holes smaller, so the base stays in one piece"
+            .to_owned()
+    }
+
+    fn when_too_small(self) -> String {
+        "make the holes larger, or drill them in a smaller part".to_owned()
+    }
+
+    fn when_unchanged(self) -> String {
+        "if the holes go away from the base, reverse them; if their points miss it, move them onto it".to_owned()
+    }
+}
+
 /// A pattern's step, as S7 judges its change.
 #[derive(Debug, Clone, Copy)]
 struct PatternChange {

@@ -58,14 +58,30 @@ const DOCUMENTS: &[&str] = &[
 {"id": "s0000001", "type": "sketch", "v": 1, "name": "Square", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 10, "y": 0, "construction": false}, {"id": "pa000003", "x": 10, "y": 10, "construction": false}, {"id": "pa000004", "x": 0, "y": 10, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
 {"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": false}},
 {"id": "h0000001", "type": "shell", "v": 1, "name": "Shell", "base": "p0000001", "faces": ["p0000001.pad.Face(G s0000001.sketch.Face1)"], "thickness": 1, "direction": "inside", "join": "arc"}]}"#,
+    // M6.12's holes: a square padded, a counterbore through it at two points, a countersink
+    // to a drill point's tip at a third, and a flat hole at a fourth (N12's roles).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 8, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Square", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 40, "y": 0, "construction": false}, {"id": "pa000003", "x": 40, "y": 40, "construction": false}, {"id": "pa000004", "x": 0, "y": 40, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": true}},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Points", "plane": "xy", "points": [{"id": "pb000001", "x": 10, "y": 10, "construction": false}, {"id": "pb000002", "x": 30, "y": 10, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000001", "type": "hole", "v": 1, "name": "Counterbores", "base": "p0000001", "sketch": "s0000002", "diameter": 6.6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "through_all", "reversed": false}},
+{"id": "s0000003", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pc000001", "x": 10, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000002", "type": "hole", "v": 1, "name": "Countersink", "base": "h0000001", "sketch": "s0000003", "diameter": 6, "head": {"type": "countersink", "diameter": 12, "angle": 90}, "extent": {"type": "blind", "depth": 8, "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"}, "reversed": false}},
+{"id": "s0000004", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pd000001", "x": 30, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000003", "type": "hole", "v": 1, "name": "Flat", "base": "h0000002", "sketch": "s0000004", "diameter": 6, "head": {"type": "none"}, "extent": {"type": "blind", "depth": 5, "drill_point": {"type": "flat"}, "reversed": false}}]}"#,
 ];
 
 /// Every element name of every feature of every document, in timeline and element order.
 fn names() -> String {
+    names_of(DOCUMENTS)
+}
+
+/// Every element name of every feature of `documents`, in timeline and element order.
+fn names_of(documents: &[&str]) -> String {
     let engine = Recompute::new(FakeKernel::new(2).unwrap())
         .with_sketches(silico_core::fake::FakeSketches::new());
     let mut out = String::new();
-    for text in DOCUMENTS {
+    for text in documents {
         let document = Checked::new(read(text.as_bytes()).unwrap()).unwrap();
         let Ok(RunOutcome::Published(model)) = engine.start(document).wait() else {
             panic!("not published");
@@ -387,10 +403,30 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
     assert_eq!(
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
-            "silico naming 7\n",
-            "d652a75f1c0673e891276e644ed91a7e1bc3aa3d40aa5f41d9cf899a21f28dda"
+            "silico naming 8\n",
+            "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
+    );
+}
+
+#[test]
+fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's document, the digest is
+    // scheme 7's, as M6.10 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
+    assert!(
+        older
+            .iter()
+            .all(|text| !text.contains("\"type\": \"hole\""))
+    );
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "d652a75f1c0673e891276e644ed91a7e1bc3aa3d40aa5f41d9cf899a21f28dda"
     );
 }
 

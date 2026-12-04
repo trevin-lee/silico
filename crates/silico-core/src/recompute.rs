@@ -58,8 +58,8 @@ use sha2::{Digest, Sha256};
 use crate::cache::Cache;
 use crate::document::PatternFeature;
 use crate::document::{
-    Checked, Document, ElementId, ElementName, Feature, FeatureId, FeatureIndex, Fingerprint, Made,
-    Operation, ShellJoin, SweepFeature,
+    Checked, Document, ElementId, ElementName, Feature, FeatureId, FeatureIndex, Fingerprint,
+    HoleExtent, HoleHead, Length, Made, Operation, ShellJoin, SweepFeature,
 };
 use crate::elements::Entry;
 use crate::face_plane::{Defaulted, Live, Placed};
@@ -67,7 +67,7 @@ use crate::kernel::{
     BooleanOp, BuiltData, DESCRIBE_BATCH, DescribedBatch, ElementKind, FaceRegions, Generation,
     History, Kernel, KernelRequest, Primitive, ShapeData, ShapeSummary, SweepKind,
 };
-use crate::naming::{Copied, ElementMap, Instance, Maker, NAMING_SCHEME, OpCode};
+use crate::naming::{Copied, ElementMap, Instance, Maker, NAMING_SCHEME, Name, OpCode, Role};
 use crate::pattern::StepVerdict;
 use crate::pool::{Outcome, Pending};
 use crate::profile::Profile;
@@ -2909,6 +2909,31 @@ enum Step {
         copies: usize,
         values: [u8; 32],
     },
+    /// A through-all hole's faces (docs/ports/hole.md, 7.3): its section, `diameter` across
+    /// with `head`, drawn on `frame` once `base` (the solid of `base_feature`) is built, its
+    /// length through all of the base's box and `points`, the box round its hole points in
+    /// 3D (lowest corner, highest), by the pocket's rule (`through_all_length`): so a point
+    /// moved inside that box leaves it as it is. Refused, in `feature`'s words, if that's
+    /// past a kilometre or the head reaches it: its feature's own step (its key holds the
+    /// ID, as its refusals do). A history of one input, the region, as a faces step's.
+    HoleThrough {
+        feature: FeatureId,
+        base_feature: FeatureId,
+        base: Key,
+        frame: silico_protocol::FaceFrame,
+        diameter: Length,
+        head: HoleHead,
+        points_box: [[f64; 3]; 2],
+    },
+    /// A hole's cut (7.4): `tool`, the revolution of its section at its first point, cut
+    /// from `base` with a copy of it moved by each of `offsets` (each other point less the
+    /// first, in 3D), in one boolean, the tool too (`with_tool`): no copy for a hole of one
+    /// point.
+    HoleCut {
+        base: Key,
+        tool: Key,
+        offsets: Arc<[[f64; 3]]>,
+    },
 }
 
 /// A pattern's step, as the plan holds it by its key: what it copies and where to, for the
@@ -3076,6 +3101,45 @@ impl Step {
                 let tool = tool.map_or_else(|| "none".to_owned(), |tool| tool.to_string());
                 format!("copies {op} {base} {tool} {copies} {}", crate::hex(values))
             }
+            Step::HoleThrough {
+                feature,
+                base_feature,
+                base,
+                frame,
+                diameter,
+                head,
+                points_box,
+            } => {
+                let head = match *head {
+                    HoleHead::None => "none".to_owned(),
+                    HoleHead::Counterbore { diameter, depth } => {
+                        format!("counterbore {} {}", diameter.nm(), depth.nm())
+                    }
+                    HoleHead::Countersink { diameter, angle } => {
+                        format!("countersink {} {}", diameter.nm(), angle.ndeg())
+                    }
+                };
+                let corners: Vec<f64> = points_box.iter().flatten().copied().collect();
+                format!(
+                    "hole-through-all {feature} {base_feature} {base}{}{}{} {} {head} points{}",
+                    bits(&frame.origin),
+                    bits(&frame.x),
+                    bits(&frame.y),
+                    diameter.nm(),
+                    bits(&corners)
+                )
+            }
+            // `with_tool` written, so a hole's cut never shares a key with a pattern's step of
+            // the same base, tool, and moves, whose history numbers its inputs otherwise; a
+            // pattern's line is as it was (section 7.4).
+            Step::HoleCut {
+                base,
+                tool,
+                offsets,
+            } => {
+                let moves: Vec<f64> = offsets.iter().flatten().copied().collect();
+                format!("copies cut {base} {tool} with_tool{}", bits(&moves))
+            }
         };
         let mut hash = Sha256::new();
         hash.update(b"silico recompute 1\n");
@@ -3091,6 +3155,8 @@ impl Step {
             Step::Boolean { base, tool, .. } => vec![base, tool],
             Step::Dress { base, .. } | Step::Shell { base, .. } => vec![base],
             Step::Copies { base, tool, .. } => std::iter::once(base).chain(tool).collect(),
+            Step::HoleThrough { base, .. } => vec![base],
+            Step::HoleCut { base, tool, .. } => vec![base, tool],
             Step::Prism { faces, .. } | Step::Revolution { faces, .. } => vec![faces],
             // The base only sizes the prism.
             Step::PrismThroughAll { faces, base, .. } => vec![faces, base],
@@ -3107,6 +3173,10 @@ impl Step {
             // The base, then each copy; the identity's is its base's, whatever it is
             // (`fits`).
             Step::Copies { copies, .. } => 1 + copies,
+            // The base, the tool, and each copy.
+            Step::HoleCut { offsets, .. } => 2 + offsets.len(),
+            // The region: its base only sizes it.
+            Step::HoleThrough { .. } => 1,
             Step::Translate { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
@@ -3128,7 +3198,9 @@ impl Step {
             | Step::Dress { .. }
             | Step::Shell { .. }
             | Step::Copies { .. }
-            | Step::Faces(_) => None,
+            | Step::Faces(_)
+            | Step::HoleThrough { .. }
+            | Step::HoleCut { .. } => None,
         }
     }
 }
@@ -3262,6 +3334,16 @@ enum Check {
     /// A pattern's steps, each in turn on the one before (section 4.2): one solid, its
     /// copies on the base and its base in one piece, and a change of volume by S7's rule.
     Pattern(Arc<PatternCheck>),
+    /// A hole's cut (docs/ports/hole.md, 7.4): one solid (S5) and a change of volume (S7),
+    /// in a hole's words.
+    Hole(HoleCheck),
+}
+
+/// A hole's feature and its base, for its check's words.
+#[derive(Debug, Clone)]
+struct HoleCheck {
+    feature: FeatureId,
+    base: FeatureId,
 }
 
 /// What a pattern's result is checked for, and words its refusal by.
@@ -3462,6 +3544,30 @@ enum Naming {
     Operation(OpCode),
     Sweep(Arc<SweepNaming>),
     Pattern(Arc<PatternNaming>),
+    Hole(Arc<HoleNaming>),
+}
+
+/// What a hole's names come from beside its steps' histories (docs/ports/hole.md, 7.6): its
+/// sketch, its hole points' IDs in order (the first the tool's, each other a copy's, in the
+/// cut's order), and the roles of its section's curves and points in the order its faces
+/// step sends them.
+#[derive(Debug)]
+struct HoleNaming {
+    sketch: FeatureId,
+    points: Vec<ElementId>,
+    curves: Vec<Role>,
+    vertices: Vec<Role>,
+}
+
+/// What a hole's plan came to.
+enum HolePlan {
+    /// Its steps (its faces, their revolution, and its cut), how its elements are named, and
+    /// what its result is checked for.
+    Steps(Vec<Key>, Arc<HoleNaming>, Option<HoleCheck>),
+    /// Refused before any step: two of its points at one place, once solved.
+    Refused(Error),
+    /// Its sketch didn't solve, or its base can't be built: blocked on that.
+    Waits,
 }
 
 /// How a pattern's elements are named (N10): each step's copies, from the map of what it
@@ -3669,6 +3775,7 @@ impl Plan {
             let mut refused = None;
             let mut sweeps = None;
             let mut pattern_check = None;
+            let mut hole_check = None;
             let naming = match feature.operation.made() {
                 Made::Primitive(primitive) => {
                     let made = plan.add(Step::Make(primitive), &feature.id);
@@ -3725,6 +3832,25 @@ impl Plan {
                     tools = planned.tools;
                     pattern_check = planned.check;
                     planned.naming
+                }
+                Made::Hole => {
+                    uses = stands.iter().filter_map(|(_, stand)| *stand).collect();
+                    sweeps = feature
+                        .operation
+                        .sketch()
+                        .and_then(|sketch| document.place(sketch));
+                    match plan.hole(document, feature, &uses, swept) {
+                        HolePlan::Steps(steps, naming, check) => {
+                            own = steps;
+                            hole_check = check;
+                            Some(Naming::Hole(naming))
+                        }
+                        HolePlan::Refused(error) => {
+                            refused = Some(error);
+                            None
+                        }
+                        HolePlan::Waits => None,
+                    }
                 }
                 Made::Sweep(kind) => {
                     // A pad's or revolve's base whose whole chain is suppressed stands for
@@ -3809,6 +3935,7 @@ impl Plan {
                         _ => None,
                     },
                     Made::Pattern(_) => pattern_check.map(Check::Pattern),
+                    Made::Hole => hole_check.map(Check::Hole),
                     _ => plan.checks_of.remove(&feature.id).map(Check::Sweep),
                 },
                 suppressed: false,
@@ -3955,6 +4082,186 @@ impl Plan {
             steps,
             Arc::new(SweepNaming::of(kind, sketch, profile, faces)),
         )
+    }
+
+    /// The steps of `feature`, a hole (the next feature planned), whose base is `uses`, its
+    /// sketch solved in `swept` (docs/ports/hole.md, 7.3 and 7.4): its points, in ID order,
+    /// each placed in 3D on the sketch's plane as resolved, refused if two are at one place;
+    /// its section on the frame at its first point, its x the sketch's and its y the hole's
+    /// direction (−n, or n `reversed`), drawn now for a blind hole and, through all, once its
+    /// base is measured; their revolution a whole turn about the frame's y, the tool; and the
+    /// cut of the tool and a copy of it at each other point from its base. With how its
+    /// elements are named, and what its result is checked for.
+    fn hole(
+        &mut self,
+        document: &Checked,
+        feature: &crate::document::Feature,
+        uses: &[usize],
+        swept: &BTreeMap<FeatureId, Swept>,
+    ) -> HolePlan {
+        let Operation::Hole {
+            sketch,
+            diameter,
+            head,
+            extent,
+            ..
+        } = &feature.operation
+        else {
+            return HolePlan::Refused(
+                silico_bug("a hole's plan was asked of another feature")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        // A sketch that didn't solve blocks it.
+        let Some(solved) = swept.get(sketch) else {
+            return HolePlan::Waits;
+        };
+        let Some(drawn) = document
+            .feature(sketch)
+            .ok()
+            .and_then(|f| match &f.operation {
+                Operation::Sketch(drawn) => Some(drawn),
+                _ => None,
+            })
+        else {
+            return HolePlan::Waits;
+        };
+        // Its base's solid: one that can't be planned has failed, and blocks it.
+        let Some((b, base)) = uses.first().and_then(|&b| {
+            self.features
+                .get(b)
+                .and_then(Planned::key)
+                .map(|key| (b, key))
+        }) else {
+            return HolePlan::Waits;
+        };
+        // The sketch's plane as resolved: an origin plane's, or its face's frame.
+        let Some(plane) = document
+            .place(sketch)
+            .and_then(|at| self.features.get(at))
+            .and_then(|planned| planned.plane(&drawn.plane))
+        else {
+            return HolePlan::Waits;
+        };
+        let ids = crate::hole::hole_points(drawn);
+        let mut placed = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let Some(at) = solved.solution.point(id) else {
+                return HolePlan::Refused(
+                    silico_bug("a hole's point isn't in its sketch's solve")
+                        .with_feature(feature.id.as_str()),
+                );
+            };
+            placed.push((*id, at, plane.place(at)));
+        }
+        if let Some(error) = crate::hole::coincident(&feature.id, sketch, &placed)
+            .or_else(|| crate::hole::too_far(&feature.id, sketch, &placed))
+        {
+            return HolePlan::Refused(error);
+        }
+        let Some(&(_, _, first)) = placed.first() else {
+            // The gate refuses a hole with no point.
+            return HolePlan::Refused(
+                silico_bug("a hole has no point, though the gate checked it has")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        let n = plane.normal();
+        let direction = if extent.reversed() { n } else { n.map(|c| -c) }.map(plus_zero);
+        let frame = silico_protocol::FaceFrame {
+            origin: first.map(plus_zero),
+            x: plane.x_axis(),
+            y: direction,
+        };
+        if let Err(invalid) = frame.check() {
+            return HolePlan::Refused(
+                Error::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "hole {}'s first point can't be drilled from: {}",
+                        feature.id, invalid.message
+                    ),
+                )
+                .with_feature(feature.id.as_str())
+                .with_parameter("sketch")
+                .with_suggestion("move the sketch's points nearer the model's origin"),
+            );
+        }
+        let base_id = self.feature_id(b).cloned();
+        let faces = match *extent {
+            HoleExtent::Blind {
+                depth, drill_point, ..
+            } => {
+                let section = crate::hole::section(
+                    *diameter,
+                    *head,
+                    crate::hole::End::Blind { depth, drill_point },
+                );
+                Step::Faces(Arc::new(
+                    section.faces(silico_protocol::SketchPlane::Face(frame)),
+                ))
+            }
+            HoleExtent::ThroughAll { .. } => {
+                let Some(base_feature) = base_id.clone() else {
+                    return HolePlan::Waits;
+                };
+                Step::HoleThrough {
+                    feature: feature.id.clone(),
+                    base_feature,
+                    base,
+                    frame,
+                    diameter: *diameter,
+                    head: *head,
+                    // Each point's place is `SketchPlane::place`'s, a zero of either sign
+                    // as +0, so no corner is −0, and the key's bits of a box are its place's.
+                    points_box: placed.iter().fold(
+                        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+                        |[low, high], &(_, _, at)| {
+                            [
+                                std::array::from_fn(|k| low[k].min(at[k])),
+                                std::array::from_fn(|k| high[k].max(at[k])),
+                            ]
+                        },
+                    ),
+                }
+            }
+        };
+        let (curves, vertices) = crate::hole::roles(*head, *extent);
+        let faces = self.add(faces, &feature.id);
+        let tool = self.add(
+            Step::Revolution {
+                faces,
+                origin: frame.origin,
+                direction,
+                start: 0.0,
+                angle: silico_protocol::radians(360.0),
+            },
+            &feature.id,
+        );
+        let offsets: Arc<[[f64; 3]]> = placed
+            .iter()
+            .skip(1)
+            .map(|&(_, _, at)| silico_protocol::vec3::sub(at, first).map(plus_zero))
+            .collect();
+        let cut = self.add(
+            Step::HoleCut {
+                base,
+                tool,
+                offsets,
+            },
+            &feature.id,
+        );
+        let naming = HoleNaming {
+            sketch: sketch.clone(),
+            points: ids.into_iter().cloned().collect(),
+            curves,
+            vertices,
+        };
+        let check = base_id.map(|base| HoleCheck {
+            feature: feature.id.clone(),
+            base,
+        });
+        HolePlan::Steps(vec![faces, tool, cut], Arc::new(naming), check)
     }
 
     /// The steps of `feature`, a linear pattern, polar pattern, or mirror of type `kind`
@@ -4191,6 +4498,10 @@ impl Plan {
                 &before()?,
                 &measured_of(built)?,
             )),
+            Check::Hole(_) => Some(crate::sweep::hole_result_holds(
+                &before()?,
+                &measured_of(built)?,
+            )),
             // Judged above, every step.
             Check::Pattern(_) => None,
         }
@@ -4372,7 +4683,7 @@ impl Plan {
                     _ => None,
                 });
         }
-        let Some(Check::Sweep(_)) = &planned.check else {
+        let Some(Check::Sweep(_) | Check::Hole(_)) = &planned.check else {
             return None;
         };
         let key = planned.key()?;
@@ -5069,6 +5380,10 @@ struct Schedule {
     measured: BTreeSet<Key>,
     /// The solids whose measures are queued or running, by their steps' keys.
     measuring: BTreeSet<Key>,
+    /// The summaries of solids whose measures are still describing them, by their steps'
+    /// keys: a through-all hole's faces take their base's box from it (`Step::HoleThrough`),
+    /// waiting for the summary alone, not the description.
+    summarized: BTreeMap<Key, ShapeSummary>,
     /// How many jobs are running, and the look ahead a round starts with while it runs
     /// ([`Engine::look_ahead`]): the round ends once none is and none is ready.
     running: usize,
@@ -5431,7 +5746,7 @@ impl<K: Kernel + 'static> Engine<K> {
                         .iter()
                         .filter_map(|step| step.original.as_ref().map(|(_, s)| s.faces))
                         .collect(),
-                    Naming::Primitive(_) | Naming::Operation(_) => Vec::new(),
+                    Naming::Primitive(_) | Naming::Operation(_) | Naming::Hole(_) => Vec::new(),
                 };
                 std::iter::once(n.key).chain(faces)
             })
@@ -5540,6 +5855,7 @@ impl<K: Kernel + 'static> Engine<K> {
             done,
             doomed: BTreeSet::new(),
             measuring: BTreeSet::new(),
+            summarized: BTreeMap::new(),
             waiting: BTreeMap::new(),
             users: BTreeMap::new(),
             ready: VecDeque::new(),
@@ -6088,6 +6404,21 @@ impl<K: Kernel + 'static> Engine<K> {
                             continue;
                         }
                     };
+                    // A through-all hole's faces take their base's box from its summary, which
+                    // the base's measure, a job of its own, takes once it's made: waited for
+                    // while it's to come, rather than the base summarized twice, and released
+                    // once it's had, before the description (a measure that fails releases
+                    // it, and it asks itself).
+                    if let Job::Make(key) = job
+                        && let Some(Step::HoleThrough { base, .. }) = plan.steps.get(&key)
+                        && s.measuring.contains(base)
+                        && !s.summarized.contains_key(base)
+                        && matches!(s.done.get(base), Some(Ok(built)) if built.summary().is_none())
+                    {
+                        s.users.entry(*base).or_default().push(key);
+                        s.waiting.insert(key, 1);
+                        continue;
+                    }
                     let pattern_base = match job {
                         Job::Make(key) => plan.patterns.get(&key).map(|p| p.base),
                         Job::Measure(_) => None,
@@ -6117,10 +6448,12 @@ impl<K: Kernel + 'static> Engine<K> {
                     Job::Make(key) => plan.steps.get(&key).map(Step::inputs).unwrap_or_default(),
                     Job::Measure(key) => vec![key],
                 };
+                // An input summarized but still being described is given with its summary
+                // ([`with_summary`]): a through-all hole's faces read their base's box from it.
                 let inputs: Vec<Arc<Built>> = keys
                     .iter()
                     .filter_map(|input| match s.done.get(input) {
-                        Some(Ok(built)) => Some(Arc::clone(built)),
+                        Some(Ok(built)) => Some(with_summary(built, s.summarized.get(input))),
                         _ => None,
                     })
                     .collect();
@@ -6199,7 +6532,19 @@ impl<K: Kernel + 'static> Engine<K> {
                         )))),
                     },
                     Job::Measure(_) => match inputs.first() {
-                        Some(built) => Ran::Measured(self.measure(built, generation)),
+                        Some(built) => {
+                            // Once summarized, what waits for the summary alone is ready.
+                            let summarized = |summary: &ShapeSummary| {
+                                let mut s = lock(schedule);
+                                s.summarized.insert(key, summary.clone());
+                                let woken = release(&mut s, key);
+                                drop(s);
+                                for _ in 0..woken {
+                                    changed.notify_one();
+                                }
+                            };
+                            Ran::Measured(self.measure(built, generation, &summarized))
+                        }
                         None => Ran::Measured(Outcome::Done(Err(silico_bug(
                             "a feature's solid was measured before it was made",
                         )))),
@@ -6345,6 +6690,8 @@ impl<K: Kernel + 'static> Engine<K> {
             }
             if let Job::Measure(key) = job {
                 s.measuring.remove(&key);
+                // What waited for the measure (a through-all hole's faces) is ready now.
+                woken += release(&mut s, key);
             }
             // The last feature a sketch on a face waits on settled: a look ahead is due, taken
             // before this job stops counting as running, so the round can't end meanwhile,
@@ -6860,7 +7207,14 @@ impl<K: Kernel + 'static> Engine<K> {
     /// time ([`Engine::describe`]), so a read of the model it's published in asks the kernel
     /// nothing. A summary refused or failed is the measure's failure; a description refused
     /// or failed is kept beside the summary, which stands: only element reads report it.
-    fn measure(&self, built: &Built, generation: Generation) -> Outcome<Built> {
+    /// `summarized` is told a summary the kernel gave as soon as it's had, before the
+    /// description: what waits for it alone (a through-all hole's faces) needn't wait for that.
+    fn measure(
+        &self,
+        built: &Built,
+        generation: Generation,
+        summarized: &dyn Fn(&ShapeSummary),
+    ) -> Outcome<Built> {
         let (built, summary) = match built.summary() {
             Some(summary) => (built.clone(), summary.clone()),
             None => match self
@@ -6868,7 +7222,10 @@ impl<K: Kernel + 'static> Engine<K> {
                 .submit(generation, KernelRequest::summarize(&built.shape))
                 .wait()
             {
-                Outcome::Done(Ok(summary)) => (built.summarized(summary.clone()), summary),
+                Outcome::Done(Ok(summary)) => {
+                    summarized(&summary);
+                    (built.summarized(summary.clone()), summary)
+                }
                 Outcome::Done(Err(error)) => return Outcome::Done(Err(error)),
                 Outcome::Superseded => return Outcome::Superseded,
             },
@@ -7018,6 +7375,62 @@ impl<K: Kernel + 'static> Engine<K> {
             Step::Copies { .. } => Outcome::Done(Err(silico_bug(
                 "a pattern's step ran without its references resolved",
             ))),
+            Step::HoleCut { offsets, .. } => match (shape(0), shape(1)) {
+                (Some(base), Some(tool)) => {
+                    let placements: Vec<silico_protocol::Placement> = offsets
+                        .iter()
+                        .map(|&offset| silico_protocol::Placement::Translation { offset })
+                        .collect();
+                    match KernelRequest::copies(CopiesOp::Cut, base, tool, &placements, true) {
+                        Ok(request) => {
+                            let _span = tracing::debug_span!("hole_cut", holes = offsets.len() + 1)
+                                .entered();
+                            map(self.kernel.submit(generation, request).wait(), built)
+                        }
+                        Err(e) => Outcome::Done(Err(e)),
+                    }
+                }
+                _ => missing(),
+            },
+            Step::HoleThrough {
+                feature,
+                base_feature,
+                frame,
+                diameter,
+                head,
+                points_box,
+                ..
+            } => {
+                let Some(base) = inputs.first() else {
+                    return missing();
+                };
+                // The base's box, as its measure gives it: measured already, or asked for.
+                let bounds = match base.summary() {
+                    Some(summary) => summary.bounds,
+                    None => match self
+                        .kernel
+                        .submit(generation, KernelRequest::summarize(&base.shape))
+                        .wait()
+                    {
+                        Outcome::Done(Ok(summary)) => summary.bounds,
+                        Outcome::Done(Err(e)) => return Outcome::Done(Err(e)),
+                        Outcome::Superseded => return Outcome::Superseded,
+                    },
+                };
+                let faces = crate::hole::through_faces(
+                    &feature,
+                    &base_feature,
+                    bounds,
+                    &points_box,
+                    frame,
+                    diameter,
+                    head,
+                );
+                match faces.and_then(|faces| KernelRequest::make_faces(&faces)) {
+                    Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
+                    Err(e) => Outcome::Done(Err(e)),
+                }
+            }
             Step::Faces(regions) => match KernelRequest::make_faces(&regions) {
                 Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
                 Err(e) => Outcome::Done(Err(e)),
@@ -7065,6 +7478,18 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
         .map(|said| (*said).to_owned())
         .or_else(|| panic.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic with no message".to_owned())
+}
+
+/// `built`, with `summary`, the one its measure has had this round, if it holds none yet: a
+/// solid summarized but still being described. A through-all hole's faces read their base's
+/// box from it (`Step::HoleThrough`), waiting for that summary rather than the description.
+/// Any other step reads only its inputs' shapes, so it's given to every step alike: the
+/// summary is the solid's own, the one its measured copy will hold.
+fn with_summary(built: &Arc<Built>, summary: Option<&ShapeSummary>) -> Arc<Built> {
+    match (built.summary(), summary) {
+        (None, Some(summary)) => Arc::new(built.summarized(summary.clone())),
+        _ => Arc::clone(built),
+    }
 }
 
 /// Releases step `key`'s users waiting on it, now that it's built: each made ready once
@@ -7926,6 +8351,35 @@ fn named_as(
             }
             on?
         }
+        Naming::Hole(hole) => {
+            let ([base], [_, _, _]) = (inputs, steps) else {
+                return None;
+            };
+            let (faces, turned, cut) = (history(0)?, history(1)?, history(2)?);
+            // Each hole's tool named from its section at its own point: the first's the
+            // tool's, each other's its copy's, numbered as the tool's (`Copies`' history).
+            let tools: Vec<ElementMap> = hole
+                .points
+                .iter()
+                .map(|point| {
+                    let point = Arc::new(Name::Sketch {
+                        feature: hole.sketch.clone(),
+                        kind: ElementKind::Vertex,
+                        id: point.clone(),
+                    });
+                    let profile = ElementMap::hole_profile(
+                        id.clone(),
+                        &point,
+                        &hole.curves,
+                        &hole.vertices,
+                        faces,
+                    );
+                    ElementMap::swept(id.clone(), OpCode::Hole, &profile, turned)
+                })
+                .collect();
+            let maps: Vec<&ElementMap> = std::iter::once(*base).chain(tools.iter()).collect();
+            ElementMap::operation(id.clone(), OpCode::Hole, &maps, cut)
+        }
     })
 }
 
@@ -7977,7 +8431,25 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
         Naming::Operation(op) => *op as u8 + 1,
         Naming::Sweep(sweep) => sweep.operation as u8 + 1,
         Naming::Pattern(pattern) => pattern.operation as u8 + 1,
+        Naming::Hole(_) => OpCode::Hole as u8 + 1,
     }]);
+    // A hole's names come from its sketch's point IDs and its section's roles, which its
+    // steps' keys leave out (docs/ports/hole.md, 7.4: its naming key every hole point's ID).
+    if let Naming::Hole(hole) = how {
+        hash.update((hole.sketch.as_str().len() as u64).to_be_bytes());
+        hash.update(hole.sketch.as_str().as_bytes());
+        for list in [&hole.curves, &hole.vertices] {
+            hash.update((list.len() as u64).to_be_bytes());
+            for role in list {
+                hash.update((role.word().len() as u64).to_be_bytes());
+                hash.update(role.word().as_bytes());
+            }
+        }
+        hash.update((hole.points.len() as u64).to_be_bytes());
+        for point in &hole.points {
+            hash.update(point.as_str().as_bytes());
+        }
+    }
     // A sweep feature's names come from its sketch's IDs too, which its steps' keys leave
     // out (design S3): two profiles alike but for an ID make one faces step and two maps.
     if let Naming::Sweep(sweep) = how {
@@ -8082,6 +8554,11 @@ fn checked(
             .map_err(Unmeasured::error)
             .and_then(|(before, after)| {
                 crate::sweep::check_result(&sweep.feature, sweep.kind, &sweep.base, &before, &after)
+            }),
+        Check::Hole(hole) => measures()
+            .map_err(Unmeasured::error)
+            .and_then(|(before, after)| {
+                crate::sweep::check_hole_result(&hole.feature, &hole.base, &before, &after)
             }),
         Check::Pattern(_) => Ok(()),
     };
@@ -10762,7 +11239,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 7`, M6.10's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 8`, M6.12's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -10785,7 +11262,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "de6ba69ee3be8297623cf4f87cd1c033a8271c309a05fe96a771e4033d46127e"
+            "6647233bd81924259d72c4ec20c141070f5137f9a127eb895357da27d0dcef52"
         );
         let cut = naming_key(
             made,
@@ -10795,7 +11272,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "9d9151f835a5abdae81b30f4b4f60fd7c219a153491f4ed5260f2f93212e5c15"
+            "6b2b085feb85f72cf82da3ccb0259732f5dff392ba538e7c6b5e10bacc35098e"
         );
         let shell = naming_key(
             made,
@@ -10805,7 +11282,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "42115650fb412013773eb1e1d21f9903f712f927944ec568bbf84120f0539fd8"
+            "ceed3fec7898f9835a66925ad00ffb6d288635950b8ef6e915b2879e1831f4dd"
         );
     }
 
@@ -10858,7 +11335,7 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "ecec47062a505b0eb136712bb9d0ffdb79e529a05fc270a7f83ebf06d62e988a"
+            "2f303e22ab17fda24385191e5445249532f8b91e3c892e63e0b310a28d6383fe"
         );
     }
 
@@ -10888,7 +11365,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "ebeecc1f7f949c7b81910bcb01765b75d0e82dc0cf7f4552fc5672ba944ae071"
+            "2c3a1052f05ec9dc6d7add0ef2b3e14a0efd81c19b66ce3daf10981d43772bc6"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -10916,8 +11393,38 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "405bbb9ae7e36e864afe89261708badc9238d9b9e9beb7e05df89a2eaecea9a9"
+            "e04e8bd32574fd2f2887c3ab75bdd8b80139628fdf2c7a88243947d1b1dbc4f1"
         );
+    }
+
+    /// A hole's naming key, pinned as a sweep's is: the scheme's line, the step's key, the
+    /// ID, 1 + its op code (a hole's, 14, so 15), its sketch's ID (its length first), its
+    /// curves' and its points' roles (each list's count, then each word, its length first),
+    /// its points' IDs (their count first), then the inputs'. Computed by hand with Python's
+    /// hashlib from bytes chosen here (docs/ports/hole.md, 7.4).
+    #[test]
+    fn a_holes_naming_key_holds_its_sketch_its_roles_and_its_points() {
+        let id = |text: &str| FeatureId::new(text).unwrap();
+        let point = |text: &str| ElementId::new(text).unwrap();
+        let hole = |points: Vec<ElementId>| {
+            Naming::Hole(Arc::new(HoleNaming {
+                sketch: id("ssssssss"),
+                points,
+                curves: vec![Role::Top, Role::Wall, Role::Floor],
+                vertices: vec![Role::Rim, Role::Shoulder],
+            }))
+        };
+        let key = |naming: &Naming| {
+            naming_key(Key([1; 32]), &id("hhhhhhhh"), naming, &[NamingKey([3; 32])])
+        };
+        let two = hole(vec![point("pa000001"), point("pa000002")]);
+        assert_eq!(
+            crate::hex(&key(&two).0),
+            "260c31a173275da5fb1f6f193116ea9856a4e59643a1d4c42bd7b9785d7e799c"
+        );
+        // Another point's ID is another key: its names say its points.
+        let other = hole(vec![point("pa000001"), point("pa000003")]);
+        assert_ne!(crate::hex(&key(&two).0), crate::hex(&key(&other).0));
     }
 
     /// M3.6's step kinds' keys (design S3), pinned, computed by hand with Python's hashlib
@@ -11443,7 +11950,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 7, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

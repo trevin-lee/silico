@@ -28,6 +28,8 @@ mod example;
 mod export_report;
 #[path = "common/forged.rs"]
 mod forged;
+#[path = "common/holes.rs"]
+mod holes;
 #[path = "common/lateness.rs"]
 mod lateness;
 #[path = "common/entries.rs"]
@@ -138,6 +140,8 @@ mod face_sketch_add;
 mod face_sketch_read;
 #[path = "fingerprint.rs"]
 mod fingerprint;
+#[path = "hole_document.rs"]
+mod hole_document;
 #[path = "hole_sizes.rs"]
 mod hole_sizes;
 #[path = "mass_properties.rs"]

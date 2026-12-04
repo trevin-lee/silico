@@ -1536,7 +1536,7 @@ fn a_distance_from_a_centre_is_written_whole() {
 const BLOCK: &str = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 7,
+  "naming": 8,
   "features": [
     {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
   ]
@@ -2606,8 +2606,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
             }
         }
     }
-    // 78 errors and the two warnings' examples, and M6.5's pattern's two refusals.
-    assert_eq!(errors, 82);
+    // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, and M6.12's
+    // warning, `holes_changed_nothing`.
+    assert_eq!(errors, 83);
     assert_eq!(
         ranked,
         [
@@ -2622,7 +2623,11 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
         ]
     );
     // The warnings' are `[]`, as a warning has no candidates to rank.
-    for name in ["ends-not-joined", "instances-changed-nothing"] {
+    for name in [
+        "ends-not-joined",
+        "instances-changed-nothing",
+        "holes-changed-nothing",
+    ] {
         let warning: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(root.join(format!("warning/{name}.json"))).unwrap(),
         )

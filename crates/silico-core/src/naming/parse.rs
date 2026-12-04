@@ -21,7 +21,14 @@
 //!          | feature "." type "." kind "(" ( "C" | "S" ) instance " " name ")"
 //!                                  a copy (scheme 6, N10): `C` of a tool's element, `S` of
 //!                                  the base solid's, placed at `instance`
-//! source   = ( "M" | "G" | "I" ) [ place ] " " name
+//! source   = ( "M" | "G" | "I" ) [ place ] " " [ role " " ] name
+//!                                  a role under `hole` only, its name a sketch's point
+//!                                  (scheme 8, docs/ports/hole.md, 7.6)
+//! role     = "top" | "bore_wall" | "bore_floor" | "sink" | "wall" | "floor" | "tip"
+//!                                  a profile curve's: under `Face` or `Edge`
+//!          | "rim" | "bore_rim" | "bore_corner" | "bore_step" | "sink_rim" | "sink_step"
+//!          | "shoulder" | "tip_shoulder" | "apex"
+//!                                  a profile point's: under `Edge` or `Vertex`
 //! place    = count "/" count                                 rank/size, size >= 2
 //! instance = offset ( "," offset )*     one a direction, direction 1's first, the last 1 or more
 //! offset   = "0" | a number from 1, no leading zero, at most 2^32 - 1
@@ -30,6 +37,7 @@
 //!          | "pad" | "pocket" | "revolve" | "groove"            number the last resort, unstable
 //!          | "linear_pattern" | "polar_pattern" | "mirror"      the only ones that copy
 //!          | "shell"                                            scheme 7's (a shell's wall)
+//!          | "hole"                                             scheme 8's, its sources' roles
 //!          | "sketch"                    `Face1` (its only region), its IDs, `U` and `L` only
 //! kind     = "Vertex" | "Edge" | "Face" | "Solid"
 //! id       = 8 characters of the ID alphabet
@@ -39,6 +47,11 @@
 //! A sketch's elements are in no solid, so a name that is one, whole, is refused: they
 //! appear only as sources in what a feature made of them (docs/design/m3.6-sketch-features.md,
 //! S4).
+//!
+//! A role is read by the type word its text writes too: refused under any word but `hole`,
+//! on a source that isn't a sketch's point, a point's role under `Face` or a curve's under
+//! `Vertex`, and a role the grammar hasn't, each at its column; and a hole's source that's a
+//! sketch's point is refused without its role, which every element a hole makes of one has.
 //!
 //! A copy is read by the type word its text writes (N8, N10), whatever the feature is now:
 //! refused under a word that copies nothing, with more offsets than its word has directions
@@ -53,7 +66,7 @@ use std::sync::Arc;
 
 use super::build::{MOST_DEPTH, MOST_SOURCES, MOST_WEIGHT};
 use super::{
-    Copied, Instance, Name, OpCode, Place, PrimitiveKind, Raw, Relation, Source, TypeWord,
+    Copied, Instance, Name, OpCode, Place, PrimitiveKind, Raw, Relation, Role, Source, TypeWord,
 };
 use crate::document::{ElementId, FeatureId, Made, Operation};
 use crate::kernel::{ElementKind, ElementRef};
@@ -147,6 +160,7 @@ impl Maker {
             Made::Sweep(kind) => Maker::By(kind.into()),
             Made::Pattern(kind) => Maker::By(kind.into()),
             Made::Shell { .. } => Maker::By(OpCode::Shell),
+            Made::Hole => Maker::By(OpCode::Hole),
         }
     }
 }
@@ -334,14 +348,14 @@ impl Reader<'_> {
                 more,
             }
         } else {
-            let first = self.source(depth)?;
+            let first = self.source(depth, operation, kind)?;
             tallest = tallest.max(self.height);
             let mut more = Vec::new();
             while self.eat(", ") {
                 if more.len() + 1 >= MOST_SOURCES {
                     return Err(self.error(&format!("more than {MOST_SOURCES} sources")));
                 }
-                more.push(self.source(depth)?);
+                more.push(self.source(depth, operation, kind)?);
                 tallest = tallest.max(self.height);
             }
             Name::Derived {
@@ -563,8 +577,14 @@ impl Reader<'_> {
         Ok(self.count()?.get())
     }
 
-    /// A source, `depth` names inside another; [`Reader::height`] its name's.
-    fn source(&mut self, depth: u32) -> Result<Source, NameError> {
+    /// A source of an element of `kind` that `operation` made, `depth` names inside
+    /// another; [`Reader::height`] its name's.
+    fn source(
+        &mut self,
+        depth: u32,
+        operation: OpCode,
+        kind: ElementKind,
+    ) -> Result<Source, NameError> {
         let relation = if self.eat("M") {
             Relation::Modified
         } else if self.eat("G") {
@@ -576,7 +596,46 @@ impl Reader<'_> {
         };
         let place = self.place()?;
         self.expect(" ")?;
+        let role = self.role(operation, kind)?;
+        let name_at = self.at;
         let name = self.name(depth + 1)?;
+        let point = matches!(
+            name,
+            Name::Sketch {
+                kind: ElementKind::Vertex,
+                ..
+            }
+        );
+        let name = match role {
+            Some(role) if point => Name::Role {
+                role,
+                point: Arc::new(name),
+            },
+            Some(role) => {
+                self.at = name_at;
+                return Err(self.error(&format!(
+                    "a role ({}) is of the profile drawn at a hole's point: the name after it is a sketch's point (`<sketch>.sketch.Vertex.<id>`)",
+                    role.word()
+                )));
+            }
+            None if operation == OpCode::Hole && point => {
+                self.at = name_at;
+                return Err(self.error(
+                    "a hole names what its profile made at a sketch's point by the profile's role, before the point (`G wall <sketch>.sketch.Vertex.<id>`)",
+                ));
+            }
+            None => name,
+        };
+        // A role is a level of its own, as the builder counts it.
+        if role.is_some() {
+            self.height += 1;
+            self.weight += 1;
+            if self.weight > MOST_WEIGHT {
+                return Err(self.error(&format!(
+                    "a name of more than {MOST_WEIGHT} names written out, which no map holds"
+                )));
+            }
+        }
         Ok(Source {
             relation,
             place,
@@ -584,6 +643,44 @@ impl Reader<'_> {
             position: Raw(None),
             name: Arc::new(name),
         })
+    }
+
+    /// A source's role and its space, if the text writes one here: a word of lower-case
+    /// letters and `_` and a space, which no feature's ID begins (an ID is eight characters
+    /// with no space). Refused under any operation but a hole, of a kind the role's sweep
+    /// makes none of, or not one of the grammar's roles.
+    fn role(&mut self, operation: OpCode, kind: ElementKind) -> Result<Option<Role>, NameError> {
+        let rest = self.text.get(self.at..).unwrap_or_default();
+        let length = rest
+            .iter()
+            .take_while(|b| b.is_ascii_lowercase() || **b == b'_')
+            .count();
+        if length == 0 || rest.get(length) != Some(&b' ') {
+            return Ok(None);
+        }
+        let word = std::str::from_utf8(rest.get(..length).unwrap_or_default()).unwrap_or("");
+        let Some(role) = Role::NAMED.into_iter().find(|role| role.word() == word) else {
+            let roles: Vec<&str> = Role::NAMED.iter().map(|role| role.word()).collect();
+            return Err(self.error(&format!(
+                "`{word}` isn't a role a hole's name writes: one of {}",
+                roles.join(", ")
+            )));
+        };
+        if operation != OpCode::Hole {
+            return Err(self.error(&format!(
+                "a role (`{word}`) is a hole's: a {}'s sources have none",
+                operation.word()
+            )));
+        }
+        if !role.makes(kind) {
+            let made = match role.kind() {
+                ElementKind::Edge => "a curve's role names a face it sweeps, or its seam (an edge)",
+                _ => "a point's role names the circle it sweeps (an edge), or itself (a vertex)",
+            };
+            return Err(self.error(&format!("`{word}` names no {}: {made}", kind.word())));
+        }
+        self.at += length + 1;
+        Ok(Some(role))
     }
 
     /// A place, `rank/size`, if the text says one here.

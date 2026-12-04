@@ -59,7 +59,6 @@ crates/silico-core/src/profile.rs | regions | replace > with >= | #98
 crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/profile.rs | regions | replace || with && | #98
-crates/silico-core/src/recompute.rs | Engine<K>::serve | replace && with || | #96
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with += | #96
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with /= | #96
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace == with != | #96
@@ -875,3 +874,5 @@ crates/silico-app/src/select_other.rs | SelectOther::clicked | delete field seco
 # wrote itself (`Dialog::add`, each value quoted or a number it read), so `feature_node`
 # always reads them, and the dialog of the add is never looked for there.
 crates/silico-app/src/tab.rs | Tab::advance | replace == with != | #639
+crates/silico-core/src/hole.rs | against | replace > with >= | #645
+crates/silico-core/src/hole.rs | slender | replace > with >= | #645

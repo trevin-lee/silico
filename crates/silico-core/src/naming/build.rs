@@ -28,8 +28,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use super::{
-    Copied, ElementMap, Instance, LastOp, Name, OpCode, Place, Raw, Relation, Side, Source, Stage,
-    TypeWord, freecad,
+    Copied, ElementMap, Instance, LastOp, Name, OpCode, Place, Raw, Relation, Role, Side, Source,
+    Stage, TypeWord, freecad,
 };
 use crate::document::{ElementId, FeatureId};
 use crate::kernel::{ElementKind, ElementRef, History};
@@ -183,6 +183,51 @@ impl ElementMap {
                     more: Vec::new(),
                 };
                 builder.set(element_ref(ElementKind::Face, n), Arc::new(name));
+            }
+        }
+        builder.by_number(history);
+        builder.settle(&[]);
+        builder.map
+    }
+
+    /// The map of the face a hole's core drew at one hole point, `point` (a sketch's point,
+    /// [`Name::Sketch`]), for hole `feature` (`KernelRequest::make_faces` of its profile's one
+    /// region; docs/ports/hole.md, 7.3 and 7.6), with `history` the face's (which the core
+    /// has checked: each curve kept as one edge, each point as one vertex): curve `curves[i]`'s
+    /// edge named by its role at the point (`wall s.sketch.Vertex.v`), the `i`th sent; point
+    /// `points[k]`'s vertex by its, the `k`th sent; the face itself by its number, which no
+    /// element of a whole turn's sweep comes of. The hole's revolution then names its tool's
+    /// elements from it ([`ElementMap::swept`]), one level, each hole's alike but for its
+    /// point. A role the grammar hasn't ([`Role::NAMED`]: the axis, and its ends at a flat
+    /// face) names nothing: its element is named by its number.
+    pub fn hole_profile(
+        feature: FeatureId,
+        point: &Arc<Name>,
+        curves: &[Role],
+        points: &[Role],
+        history: &History,
+    ) -> Self {
+        let mut builder = Builder::new(feature, OpCode::Hole, Stage::Last);
+        if let Some(input) = history.inputs.first() {
+            for (kind, roles, fates) in [
+                (ElementKind::Edge, curves, &input.edges),
+                (ElementKind::Vertex, points, &input.vertices),
+            ] {
+                for (role, fate) in roles.iter().zip(fates) {
+                    // A role the grammar hasn't (no element of a hole carries it on the real
+                    // kernel) names nothing, so no map holds a name the parser refuses: its
+                    // element is named by its number, as nothing else names it.
+                    if !Role::NAMED.contains(role) {
+                        continue;
+                    }
+                    if let Some(kept) = fate.kept {
+                        let name = Name::Role {
+                            role: *role,
+                            point: Arc::clone(point),
+                        };
+                        builder.set(element_ref(kind, kept), Arc::new(name));
+                    }
+                }
             }
         }
         builder.by_number(history);

@@ -93,7 +93,7 @@ fn each_other_form_is_read_and_written_back_byte_for_byte() {
     for form in forms {
         let indented: Vec<String> = form.lines().map(|line| format!("    {line}")).collect();
         let text = format!(
-            "{{\n  \"silico\": 1,\n  \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}},\n  \"naming\": 7,\n  \"features\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"silico\": 1,\n  \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}},\n  \"naming\": 8,\n  \"features\": [\n{}\n  ]\n}}\n",
             indented.join("\n")
         );
         let document = read(text.as_bytes()).unwrap();
@@ -122,7 +122,7 @@ fn a_patterns_sets_are_read_in_any_order_and_written_sorted() {
     );
     let wrap = |feature: &str| {
         format!(
-            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{feature}]}}"
+            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{feature}]}}"
         )
     };
     let read_shuffled = read(wrap(&shuffled).as_bytes()).unwrap();
@@ -150,7 +150,7 @@ fn the_outline_writes_each_pattern_as_the_design_gives_it() {
     let forms = blocks(&section("### 2.3 Other forms", "### 2.4"), "json");
     for form in &forms {
         let wrapped = format!(
-            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{form}]}}"
+            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{form}]}}"
         );
         document
             .features
@@ -349,7 +349,7 @@ fn each_gate_refusal_on_the_plate_is_its_example_byte_for_byte() {
         .map(|f| silico_core::document::write_feature(f).unwrap())
         .collect();
     let small = format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{}, {}, {}, {}]}}",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{}, {}, {}, {}]}}",
         first_two[0],
         first_two[1],
         r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "Rim", "base": "p0000001", "edges": ["p0000001.pad.Edge(G s0000001.sketch.Vertex.pa000001)"], "radius": 1}"#,
@@ -618,7 +618,7 @@ fn each_pattern_builds_and_what_is_built_on_it_builds_too() {
         ),
     ] {
         let text = format!(
-            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{}, {pattern}, {}]}}",
+            "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{}, {pattern}, {}]}}",
             features.join(", "),
             r#"{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Rim", "base": "m0000001", "edges": ["p0000001.pad.Edge(G s0000001.sketch.Vertex.pa000001)"], "size": {"distance": 0.5}}"#
         );
@@ -705,7 +705,7 @@ fn a_patterns_originals_are_listed_in_timeline_order_not_their_ids() {
     features.push(r#"{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Rim", "base": "a0000002", "edges": ["p0000001.pad.Edge(G s0000001.sketch.Vertex.pa000001)"], "size": {"distance": 0.5}}"#.to_owned());
     features.push(r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Holes", "base": "c0000001", "copies": {"type": "features", "features": ["a0000002", "z0000001"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "extent", "length": 80}, "count": 3}], "skip": []}"#.to_owned());
     let text = format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{}]}}",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{}]}}",
         features.join(", ")
     );
     let document = read(text.as_bytes()).unwrap();

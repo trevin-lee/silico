@@ -868,7 +868,8 @@ fn names_instead(operation: &Operation) -> &'static str {
         | Operation::Pad { .. }
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
-        | Operation::Groove { .. } => "edges to names of other features' elements",
+        | Operation::Groove { .. }
+        | Operation::Hole { .. } => "edges to names of other features' elements",
     }
 }
 
@@ -997,7 +998,8 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::LinearPattern { base, .. }
         | Operation::PolarPattern { base, .. }
         | Operation::Mirror { base, .. }
-        | Operation::Shell { base, .. } => vec![("base", Some(base))],
+        | Operation::Shell { base, .. }
+        | Operation::Hole { base, .. } => vec![("base", Some(base))],
         Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
             vec![("base", base.as_ref())]
         }
@@ -1025,7 +1027,8 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
-            | Operation::Shell { base, .. },
+            | Operation::Shell { base, .. }
+            | Operation::Hole { base, .. },
             "base",
         ) => {
             if let Some(to) = to {

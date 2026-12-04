@@ -504,7 +504,7 @@ fn a_skipped_instance_is_listed_skipped_in_its_place() {
 /// A document under scheme 6 of these features.
 fn document(features: &[String]) -> String {
     format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{}]}}\n",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 8, \"features\": [{}]}}\n",
         features.join(", ")
     )
 }

@@ -605,6 +605,11 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
             json!({"part_design": {"features": body}})
         }
         Operation::Sketch(_) => return Err(format!("{id} is a sketch, which makes no solid")),
+        Operation::Hole { .. } => {
+            return Err(format!(
+                "{id} is a hole, which the measures' oracle doesn't build"
+            ));
+        }
     })
 }
 

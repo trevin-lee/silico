@@ -696,7 +696,7 @@ mod tests {
         regions: usize,
     ) -> SketchRead {
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 7, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
         );
         let document = silico_core::document::read(text.as_bytes()).unwrap();
         let Operation::Sketch(members) = document.features[0].operation.clone() else {
@@ -1198,7 +1198,7 @@ mod tests {
         let path = dir.path().join("part.silico");
         std::fs::write(
             &path,
-            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 7, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
+            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 8, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
         )
         .unwrap();
         let kernel = std::sync::Arc::new(silico_core::fake::FakeKernel::new(1).unwrap());
@@ -1237,8 +1237,9 @@ mod tests {
     fn every_kind_but_the_primitives_has_parameters() {
         // The format's every type (`FEATURE_TYPES`), and by hand those with none: the
         // primitives, which the app makes none of, the patterns and mirror (M6.2), whose
-        // rows come with their rebuild and their dialogs, past M6.3, and the shell (M6.10),
-        // whose rows come with its dialog (M6.11).
+        // rows come with their rebuild and their dialogs, past M6.3, the shell (M6.10), whose
+        // rows come with its dialog (M6.11), and the hole (M6.12), whose rows come with its
+        // dialog (M6.13).
         let none = [
             "box",
             "cylinder",
@@ -1249,6 +1250,7 @@ mod tests {
             "polar_pattern",
             "mirror",
             "shell",
+            "hole",
         ];
         for kind in silico_core::document::FEATURE_TYPES {
             assert_eq!(has_parameters(kind), !none.contains(&kind), "{kind}");
