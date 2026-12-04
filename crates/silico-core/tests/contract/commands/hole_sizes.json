@@ -1,0 +1,190 @@
+{
+  "request": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`hole_sizes`'s request: it has no fields. It takes no session, so its response's\n`session` is null.",
+    "title": "HoleSizesRequest",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "ClearanceRow": {
+        "additionalProperties": false,
+        "description": "A clearance hole's diameters for one screw size, in each of ISO 273's three series:\nfine (H12), medium (H13), and coarse (H14), SolidWorks' close, normal, and loose.",
+        "properties": {
+          "coarse": {
+            "$ref": "#/$defs/Length",
+            "description": "The coarse series' hole diameter (loose)."
+          },
+          "fine": {
+            "$ref": "#/$defs/Length",
+            "description": "The fine series' hole diameter (close)."
+          },
+          "medium": {
+            "$ref": "#/$defs/Length",
+            "description": "The medium series' hole diameter (normal): the hole dialog's first fit."
+          },
+          "size": {
+            "description": "The screw's size, `M6`.",
+            "type": "string"
+          },
+          "thread": {
+            "$ref": "#/$defs/Length",
+            "description": "The screw's nominal diameter."
+          }
+        },
+        "required": [
+          "coarse",
+          "fine",
+          "medium",
+          "size",
+          "thread"
+        ],
+        "type": "object"
+      },
+      "ClearanceTable": {
+        "additionalProperties": false,
+        "description": "ISO 273's clearance holes, with where they come from.",
+        "properties": {
+          "checked_against": {
+            "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
+            "type": "string"
+          },
+          "fills": {
+            "$ref": "#/$defs/Fills",
+            "description": "What its values fill: `diameter`."
+          },
+          "rows": {
+            "description": "Each size, from the smallest.",
+            "items": {
+              "$ref": "#/$defs/ClearanceRow"
+            },
+            "type": "array"
+          },
+          "standard": {
+            "description": "The standard, `ISO 273:1979`.",
+            "type": "string"
+          },
+          "taken_from": {
+            "description": "The table the values were taken from: FreeCAD 1.1.3's.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The standard's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checked_against",
+          "fills",
+          "rows",
+          "standard",
+          "taken_from",
+          "title"
+        ],
+        "type": "object"
+      },
+      "Fills": {
+        "description": "What a table's values fill in a hole: `diameter`, its `diameter`. (The head-cut tables, when they come, fill its `head`.)",
+        "enum": [
+          "diameter"
+        ],
+        "type": "string"
+      },
+      "Length": {
+        "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+        "type": "number"
+      },
+      "TapDrillRow": {
+        "additionalProperties": false,
+        "description": "The drill for one ISO metric coarse thread: a tapped hole's diameter, the thread not\nmodelled (SolidWorks' tapped hole \"cuts the hole at the tap drill diameter\").",
+        "properties": {
+          "pitch": {
+            "$ref": "#/$defs/Length",
+            "description": "The thread's pitch, coarse."
+          },
+          "size": {
+            "description": "The thread's size, `M6`.",
+            "type": "string"
+          },
+          "tap_drill": {
+            "$ref": "#/$defs/Length",
+            "description": "The tap drill's diameter."
+          },
+          "thread": {
+            "$ref": "#/$defs/Length",
+            "description": "The thread's nominal diameter."
+          }
+        },
+        "required": [
+          "pitch",
+          "size",
+          "tap_drill",
+          "thread"
+        ],
+        "type": "object"
+      },
+      "TapDrillTable": {
+        "additionalProperties": false,
+        "description": "ISO 2306's tap drills, with where they come from.",
+        "properties": {
+          "checked_against": {
+            "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
+            "type": "string"
+          },
+          "fills": {
+            "$ref": "#/$defs/Fills",
+            "description": "What its values fill: `diameter`."
+          },
+          "rows": {
+            "description": "Each size, from the smallest.",
+            "items": {
+              "$ref": "#/$defs/TapDrillRow"
+            },
+            "type": "array"
+          },
+          "standard": {
+            "description": "The standard, `ISO 2306:1972`.",
+            "type": "string"
+          },
+          "taken_from": {
+            "description": "The table the values were taken from: FreeCAD 1.1.3's.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The standard's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checked_against",
+          "fills",
+          "rows",
+          "standard",
+          "taken_from",
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`hole_sizes`'s result: the standard sizes a hole is filled from, as the hole dialog fills\none (docs/ports/hole.md, section 3). A hole holds only the numbers (`diameter`, `head`):\nno standard, size, or fit is stored, so a value taken from here may be changed freely.",
+    "properties": {
+      "clearance": {
+        "$ref": "#/$defs/ClearanceTable",
+        "description": "ISO 273's clearance holes for metric screws: a hole's `diameter` for a screw that\npasses through, by size and fit."
+      },
+      "tap_drill": {
+        "$ref": "#/$defs/TapDrillTable",
+        "description": "ISO 2306's tap drills for ISO metric coarse threads: a tapped hole's `diameter`, the\nthread not modelled, by size."
+      }
+    },
+    "required": [
+      "clearance",
+      "tap_drill"
+    ],
+    "title": "HoleSizesResult",
+    "type": "object"
+  }
+}

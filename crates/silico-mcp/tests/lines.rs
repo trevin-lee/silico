@@ -416,9 +416,10 @@ fn calls_that_wait_on_nothing_sent_just_before_stdins_end_are_answered_in_order(
 fn slot_free_answers_queued_when_stdins_end_is_read_are_written_and_the_call_in_flight_never() {
     // The note (*A client that goes away*): on stdin's end "the replies queued" are still
     // written, and every call in flight is cancelled, so never answered. `status`, `cancel`,
-    // `read_logs`, `version`, and `schema` take no slot: each is answered on serve's thread
-    // as it's read, its reply queued for the replies' thread. Here each is read and queued
-    // behind a pong the client isn't reading, stdin's end is read after them, and only then
+    // `read_logs`, `version`, `schema`, and `hole_sizes` take no slot: each is answered on
+    // serve's thread as it's read, its reply queued for the replies' thread. Here each (but
+    // `hole_sizes`, which calls.rs sends past the bound) is read and queued behind a pong the
+    // client isn't reading, stdin's end is read after them, and only then
     // is the output let go: the order is the protocol's, never the clock's.
     let (mut c, hold) = mid_call();
     c.stall_output();

@@ -2057,6 +2057,9 @@ const fn snapshot_of(command: Command) -> MakeSnapshot {
         Command::Pattern => {
             command_schema::<pattern::PatternRequestSchema, pattern::PatternResultSchema>
         }
+        Command::HoleSizes => {
+            command_schema::<hole_sizes::HoleSizesRequestSchema, hole_sizes::HoleSizesResultSchema>
+        }
     }
 }
 
@@ -2150,6 +2153,7 @@ pub mod drag;
 pub mod edits;
 pub mod elements;
 pub mod export;
+pub mod hole_sizes;
 pub mod logs;
 pub mod measure;
 pub mod meshes;
