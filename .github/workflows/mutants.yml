@@ -48,7 +48,7 @@ on:
         description: "Only these packages' tests for each mutant, space-separated, each a --test-package; workspace for every workspace test. Empty: every workspace test for a filler run; for any other, the plan's choice (.github/mutants-tests.py), the mutated packages and every package that depends on them, the only tests that can see a mutant through Cargo; or every workspace test when a mutant is in code linked into the worker binaries, which other packages' tests run from disk. Naming packages is sound only where the mutated code is in them or the libraries they build: a worker binary another package builds isn't rebuilt for their tests, so its mutants would read as missed"
         default: ""
       shards:
-        description: "The fewest shards to share the work (1 to 32; up to six run at once, twelve for a long run). The plan adds shards, up to 32, so none holds more than 40 mutants, about 4.5 hours on a hosted runner; a filler run has exactly these"
+        description: "The fewest shards to share the work (1 to 32; up to six run at once, twelve for a long run). The plan adds shards, up to 32, so none runs past about 4.5 hours on a hosted runner, by the minutes each mutant is expected to take with its tests (.github/mutants-tests.py), and none holds more than 40 mutants; a filler run has exactly these"
         default: "1"
       long:
         description: "Empty (the default) for a run that gates a merge: at most six shards, six at once. Set (true) for a long one, a milestone's or a whole crate's, hours long: up to 32 shards, twelve at once. A run without it whose plan needs more than six shards is refused at the plan, saying so"
@@ -134,14 +134,21 @@ jobs:
           *) echo "::error::long must be empty or true, not '$LONG'"; exit 1 ;;
           esac
           # Enough shards that none runs past about 4.5 hours, three quarters of a hosted job's
-          # 6 (the shard's timeout-minutes, below), the rest for its setup and baseline: 40
-          # mutants each (per, below). On a hosted runner's 4 vCPUs a caught mutant took about
-          # 2 minutes, build and tests, even with every workspace test to run (run 45382472584:
-          # vec3.rs's 51, two shards of 25 and 26 in 50 and 52 minutes after a 6-minute setup),
-          # so 40 take about 80 minutes, leaving room for six that run the whole suite to their
-          # 30-minute limit (tests/mutants.sh). Counted as the shards will list them, in a tree
-          # of the ref; past 32 shards' worth (1,280 mutants), a shard holds more. A filler run
-          # is cut off after an hour whatever it holds, so has the shards it asks for.
+          # 6 (the shard's timeout-minutes, below), the rest for its setup and baseline. Each
+          # shard is given about 180 minutes of mutants, and at most 40 of them. A mutant's time
+          # is mostly its tests', so it's estimated from the tests the plan gives it
+          # (.github/mutants-tests.py --minutes, which says how it was measured): about 2
+          # minutes with silico-app's tests alone, 7 with silico-core's and its dependents'
+          # (some 10,800 tests), 9 with every workspace test, 12 for a silico-oracle mutant. A
+          # flat 2 minutes each, as before, put 40 of silico-core's in a shard, and runs
+          # 47287494559 and 47300845475 lost shards to the job's limit, at 9.7 and 10.4 minutes
+          # a mutant. The slowest shard seen ran 1.4 times its run's mean, so 180 minutes is
+          # some 250 at worst, and its setup and baseline under 25 more (a baseline is the
+          # mutated packages' tests alone, at most 19 minutes so far). The 40 keeps a run of
+          # quick mutants (silico-app's, 1 to 2 minutes each) in shards of about an hour.
+          # Counted as the shards will list them, in a tree of the ref; past 32 shards' worth, a
+          # shard holds more. A filler run is cut off after an hour whatever it holds, so has
+          # the shards it asks for.
           shards=$SHARDS
           if [ -z "$FILLER" ]; then
             resolve() { git rev-parse --verify --quiet "origin/$1^{commit}" || git rev-parse --verify "$1^{commit}"; }
@@ -171,11 +178,6 @@ jobs:
             if [ -n "$RE" ]; then args+=("--re=$RE"); fi
             cargo mutants "${args[@]}" >"$RUNNER_TEMP/mutants.txt"
             mutants=$(grep -c . "$RUNNER_TEMP/mutants.txt" || true)
-            per=40
-            needed=$(( (mutants + per - 1) / per ))
-            shards=$(( needed > shards ? needed : shards ))
-            shards=$(( shards > 32 ? 32 : shards ))
-            echo "$mutants mutants: $shards shards ($SHARDS asked for)" | tee -a "$GITHUB_STEP_SUMMARY"
             # Empty: the mutated packages and those that depend on them, unless a mutant is
             # linked into the worker binaries (#445: a silico-mcp mutant only silico-mcp's
             # tests catch took 26 to 30 minutes of the 30 a mutant then got, waiting for the whole
@@ -188,6 +190,19 @@ jobs:
               tests_why=${chosen#*$'\n'}
             fi
             echo "Tests: ${TESTS:-every workspace test} ($tests_why)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A fault here takes every mutant at 12 minutes, the script's slowest figure
+            # (OWN_TESTS_ONLY; keep the two equal): more shards, none past the job's limit.
+            minutes=$(python3 -I .github/mutants-tests.py --minutes "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/mutants.txt" "$TESTS") || {
+              echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 12 minutes"
+              minutes=$(( mutants * 12 ))
+            }
+            budget=180 per=40
+            needed=$(( (minutes + budget - 1) / budget ))
+            by_count=$(( (mutants + per - 1) / per ))
+            needed=$(( by_count > needed ? by_count : needed ))
+            shards=$(( needed > shards ? needed : shards ))
+            shards=$(( shards > 32 ? 32 : shards ))
+            echo "$mutants mutants, about $minutes minutes with those tests: $shards shards ($SHARDS asked for)" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           # A run that gates a merge holds at most six of the account's 20 hosted jobs at once
           # (the shard's max-parallel), so two such runs leave gates eight; one that needs more
@@ -211,8 +226,9 @@ jobs:
   shard:
     needs: plan
     runs-on: ubuntu-24.04
-    # The plan gives a shard about 4.5 hours of mutants, under GitHub's 6 hours a job, but no
-    # more than 32 shards: a run past 1,280 mutants holds more, and a whole-workspace run
+    # The plan gives a shard about 180 estimated minutes of mutants, so none runs past about
+    # 4.5 hours, under GitHub's 6 hours a job, but no more than 32 shards: a run past 32
+    # shards' worth holds more, and a whole-workspace run
     # (11,547 mutants on 2026-10-29, silico-core 8,557) is cut off here even at 32, so narrow
     # it by package, file, or base. A filler run stops after an hour.
     timeout-minutes: ${{ inputs.filler != '' && 60 || 350 }}
