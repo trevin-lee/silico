@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 
 use super::fingerprint::{Fingerprint, Measure};
+use super::hole::{DrillPoint, HoleExtent, HoleHead};
 use super::model::{
     Axis, Document, ElementName, Extent, ExtentValue, Feature, FeatureId, FeatureVersion,
     FormatVersion, NamingScheme, Operation, Position, Units,
@@ -421,7 +422,66 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             ("copies", self::copies(copies)),
             ("plane", Out::Str(plane.as_str())),
         ],
+        Operation::Hole {
+            base,
+            sketch,
+            diameter,
+            head,
+            extent,
+        } => vec![
+            ("base", reference(base)),
+            ("sketch", reference(sketch)),
+            ("diameter", number(*diameter)),
+            ("head", hole_head(*head)),
+            ("extent", hole_extent(*extent)),
+        ],
     }
+}
+
+/// A hole's `head`: its form, then its values, on one line.
+fn hole_head(head: HoleHead) -> Out<'static> {
+    let mut members = vec![("type", Out::Str(head.type_name()))];
+    match head {
+        HoleHead::None => {}
+        HoleHead::Counterbore { diameter, depth } => {
+            members.extend([("diameter", number(diameter)), ("depth", number(depth))]);
+        }
+        HoleHead::Countersink { diameter, angle } => {
+            members.extend([
+                ("diameter", number(diameter)),
+                ("angle", self::angle(angle)),
+            ]);
+        }
+    }
+    Out::Object(members)
+}
+
+/// A hole's `extent`: its form, then its values, a blind hole's drill point an object of
+/// its own, on one line (so its extent a member to a line, as it holds an object).
+fn hole_extent(extent: HoleExtent) -> Out<'static> {
+    let mut members = vec![("type", Out::Str(extent.type_name()))];
+    match extent {
+        HoleExtent::Blind {
+            depth,
+            drill_point,
+            reversed,
+        } => {
+            let mut point = vec![("type", Out::Str(drill_point.type_name()))];
+            if let DrillPoint::Angle { angle, depth_to } = drill_point {
+                point.extend([
+                    ("angle", self::angle(angle)),
+                    ("depth_to", Out::Str(depth_to.as_str())),
+                ]);
+            }
+            members.extend([
+                ("depth", number(depth)),
+                ("drill_point", Out::Object(point)),
+                ("reversed", boolean(reversed)),
+            ]);
+        }
+        HoleExtent::ThroughAll { reversed } => members.push(("reversed", boolean(reversed))),
+    }
+    Out::Object(members)
 }
 
 /// A pattern's or mirror's `copies`: its form, and for `features` its originals sorted by

@@ -154,6 +154,11 @@ codes! {
         /// exactly as asked, as a perforated plate's holes past its edge are: the instances
         /// paste into `skip`.
         InstancesChangedNothing = "instances_changed_nothing",
+        /// A hole's holes at some of its sketch's points remove nothing: none of their faces
+        /// is in the result (docs/ports/hole.md, section 7.5, decision 8). Built exactly as
+        /// asked, as a plate's holes past its edge are: the points paste into a sketch
+        /// command, to move them or make them construction.
+        HolesChangedNothing = "holes_changed_nothing",
     }
 }
 

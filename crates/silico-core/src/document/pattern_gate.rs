@@ -444,7 +444,7 @@ impl<'a> Gate<'a, '_> {
                     ),
                     "use the ID of a feature before this one".to_owned(),
                 )),
-                Ordering::Less if copied.operation.sketch().is_none() => {
+                Ordering::Less if !matches!(copied.operation.made(), Made::Sweep(_)) => {
                     let suggestion = match &copied.operation {
                         Operation::Fillet { .. } => {
                             "copy the feature it rounds, then fillet the copies' edges by name; or copy the whole base with a copies of type solid"

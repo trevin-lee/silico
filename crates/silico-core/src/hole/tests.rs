@@ -1,0 +1,642 @@
+//! The hole's section and refusals, by hand (docs/ports/hole.md, sections 7.3, 7.5, 7.10):
+//! each point worked from the design's tables, each message the design's example.
+
+use super::*;
+use crate::document::{DepthTo, DrillPoint, HoleExtent, HoleHead};
+
+fn mm(text: &str) -> Length {
+    Length::parse(text).unwrap()
+}
+
+fn deg(text: &str) -> Angle {
+    Angle::parse(text).unwrap()
+}
+
+fn id(text: &str) -> FeatureId {
+    FeatureId::new(text).unwrap()
+}
+
+/// tan 59°, half of 118°, by `libm` as the core works it.
+fn tan59() -> f64 {
+    libm::tan(silico_protocol::radians(59.0))
+}
+
+#[track_caller]
+fn assert_points(section: &Section, want: &[(Role, [f64; 2])]) {
+    assert_eq!(section.points.len(), want.len(), "{section:?}");
+    for ((role, at), (want_role, want_at)) in section.points.iter().zip(want) {
+        assert_eq!(role, want_role, "{section:?}");
+        for k in 0..2 {
+            assert!(
+                (at[k] - want_at[k]).abs() <= 1e-12,
+                "{role:?}: {at:?}, not {want_at:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_counterbores_section_is_section_73s_table_round_its_profile() {
+    // ⌀6.6 through, a counterbore ⌀11 × 6.4 (iso4762.json's M6), 20 long.
+    let section = section(
+        mm("6.6"),
+        HoleHead::Counterbore {
+            diameter: mm("11"),
+            depth: mm("6.4"),
+        },
+        End::Through { length: 20.0 },
+    );
+    assert_points(
+        &section,
+        &[
+            (Role::Center, [0.0, 0.0]),
+            (Role::BoreRim, [5.5, 0.0]),
+            (Role::BoreCorner, [5.5, 6.4]),
+            (Role::BoreStep, [3.3, 6.4]),
+            (Role::Shoulder, [3.3, 20.0]),
+            (Role::Bottom, [0.0, 20.0]),
+        ],
+    );
+    assert_eq!(
+        section.curves,
+        [
+            Role::Top,
+            Role::BoreWall,
+            Role::BoreFloor,
+            Role::Wall,
+            Role::Floor,
+            Role::Axis
+        ]
+    );
+}
+
+#[test]
+fn a_countersinks_cone_meets_the_wall_where_its_angle_says() {
+    // ⌀6.6, a countersink ⌀13.4 × 90° (iso10642.json's M6): (6.7 − 3.3) / tan 45° = 3.4.
+    let section = section(
+        mm("6.6"),
+        HoleHead::Countersink {
+            diameter: mm("13.4"),
+            angle: deg("90"),
+        },
+        End::Through { length: 10.0 },
+    );
+    assert_points(
+        &section,
+        &[
+            (Role::Center, [0.0, 0.0]),
+            (Role::SinkRim, [6.7, 0.0]),
+            (Role::SinkStep, [3.3, 3.4]),
+            (Role::Shoulder, [3.3, 10.0]),
+            (Role::Bottom, [0.0, 10.0]),
+        ],
+    );
+    assert_eq!(
+        section.curves,
+        [Role::Top, Role::Sink, Role::Wall, Role::Floor, Role::Axis]
+    );
+}
+
+#[test]
+fn a_drill_point_hangs_below_the_shoulder_or_ends_at_the_tip_as_depth_to_says() {
+    // ⌀6, 10 deep, 118°: the cone 3/tan 59° = 1.802582 tall. To the shoulder its apex is
+    // 11.802582 down; to the tip its apex is 10 down and its shoulder 8.197418.
+    let h = 3.0 / tan59();
+    assert!((h - 1.802582).abs() < 1e-6, "{h}");
+    for (depth_to, shoulder, apex) in [
+        (DepthTo::Shoulder, 10.0, 10.0 + h),
+        (DepthTo::Tip, 10.0 - h, 10.0),
+    ] {
+        let section = section(
+            mm("6"),
+            HoleHead::None,
+            End::Blind {
+                depth: mm("10"),
+                drill_point: DrillPoint::Angle {
+                    angle: deg("118"),
+                    depth_to,
+                },
+            },
+        );
+        assert_points(
+            &section,
+            &[
+                (Role::Center, [0.0, 0.0]),
+                (Role::Rim, [3.0, 0.0]),
+                (Role::TipShoulder, [3.0, shoulder]),
+                (Role::Apex, [0.0, apex]),
+            ],
+        );
+        // `depth_to` moves two points and renames nothing.
+        assert_eq!(
+            section.curves,
+            [Role::Top, Role::Wall, Role::Tip, Role::Axis]
+        );
+    }
+}
+
+#[test]
+fn a_sections_region_is_its_points_in_order_counter_clockwise() {
+    // The flat ⌀6, 10 deep: (0, 0), (3, 0), (3, 10), (0, 10), area +30 by the shoelace.
+    let section = section(
+        mm("6"),
+        HoleHead::None,
+        End::Blind {
+            depth: mm("10"),
+            drill_point: DrillPoint::Flat,
+        },
+    );
+    let region = section.region();
+    assert!(region.holes.is_empty());
+    let ends: Vec<([f64; 2], [f64; 2])> = region.outer.iter().map(|c| c.ends().unwrap()).collect();
+    assert_eq!(
+        ends,
+        [
+            ([0.0, 0.0], [3.0, 0.0]),
+            ([3.0, 0.0], [3.0, 10.0]),
+            ([3.0, 10.0], [0.0, 10.0]),
+            ([0.0, 10.0], [0.0, 0.0]),
+        ]
+    );
+    let area: f64 = ends
+        .iter()
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum::<f64>()
+        / 2.0;
+    assert_eq!(area, 30.0);
+    assert!(section.faces(SketchPlane::Xy).check().is_ok());
+    assert_eq!(
+        section.point_roles(),
+        [Role::Center, Role::Rim, Role::Shoulder, Role::Bottom]
+    );
+}
+
+#[test]
+fn a_counterbore_as_deep_as_its_hole_is_refused_in_the_designs_words() {
+    // Section 7.5's first example, a counterbore 10 deep in a hole 10 deep.
+    let refusal = blind_refused(
+        "h0000002",
+        mm("6"),
+        HoleHead::Counterbore {
+            diameter: mm("8"),
+            depth: mm("10"),
+        },
+        mm("10"),
+        DrillPoint::Flat,
+    )
+    .unwrap();
+    let error = refusal.into_error("h0000002");
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.feature(), Some("h0000002"));
+    assert_eq!(error.parameter(), Some("head.depth"));
+    assert_eq!(
+        error.message(),
+        "hole h0000002's counterbore is 10 mm deep, as deep as the hole's 10 mm: the counterbore must end above the hole's shoulder"
+    );
+    assert_eq!(error.cause(), None);
+    assert_eq!(
+        error.suggestion(),
+        Some("make the counterbore shallower than the hole, or the hole deeper")
+    );
+    // TestHole's 5 in a 10 is taken, and so is a nanometre shallower than the hole (1e-6,
+    // past OCCT's 1e-7: the file's nanometres never come within it); one deeper refused.
+    let deep = |depth: &str| {
+        blind_refused(
+            "h0000002",
+            mm("6"),
+            HoleHead::Counterbore {
+                diameter: mm("8"),
+                depth: mm(depth),
+            },
+            mm("10"),
+            DrillPoint::Flat,
+        )
+    };
+    assert_eq!(deep("5"), None);
+    assert_eq!(deep("9.999999"), None);
+    assert!(
+        deep("12")
+            .unwrap()
+            .message
+            .contains("12 mm deep, deeper than the hole's 10 mm")
+    );
+}
+
+#[test]
+fn a_countersink_meeting_the_wall_below_the_depth_is_refused_in_the_designs_words() {
+    // Section 7.5's second example: a ⌀9 hole 1 deep, a countersink ⌀12 × 90°, whose cone
+    // meets the wall (12 − 9) / 2 / tan 45° = 1.5 down.
+    let refusal = blind_refused(
+        "h0000002",
+        mm("9"),
+        HoleHead::Countersink {
+            diameter: mm("12"),
+            angle: deg("90"),
+        },
+        mm("1"),
+        DrillPoint::Flat,
+    )
+    .unwrap();
+    let error = refusal.into_error("h0000002");
+    assert_eq!(error.parameter(), Some("head.diameter"));
+    assert_eq!(
+        error.message(),
+        "hole h0000002's countersink, 12 mm across at 90°, meets the hole's wall 1.5 mm down, below the hole's 1 mm depth"
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "a countersink's cone runs from its diameter down to the hole's at its angle, so its depth is (12 − 9) / 2 / tan 45° = 1.5 mm"
+        )
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some("give the countersink a smaller diameter or a wider angle, or deepen the hole")
+    );
+    // 2 deep, the cone's 1.5 is above it: taken.
+    assert_eq!(
+        blind_refused(
+            "h0000002",
+            mm("9"),
+            HoleHead::Countersink {
+                diameter: mm("12"),
+                angle: deg("90"),
+            },
+            mm("2"),
+            DrillPoint::Flat,
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_drill_point_to_the_tip_too_tall_for_its_depth_is_refused_naming_extent_depth() {
+    // ⌀6, 118°: the cone is 1.802582 tall. To the tip 1.8 down, its shoulder would be
+    // 0.002582 above the sketch's plane (FreeCAD's "Invalid drill point", FH:1922); 1.9
+    // down, 0.097418 below it, taken. Under a counterbore 1 deep the shoulder must be below
+    // 1: 2.8 down leaves it at 0.997418, refused; 2.9, 1.097418, taken.
+    let tip = |depth: &str, head| {
+        blind_refused(
+            "h0000001",
+            mm("6"),
+            head,
+            mm(depth),
+            DrillPoint::Angle {
+                angle: deg("118"),
+                depth_to: DepthTo::Tip,
+            },
+        )
+    };
+    let refused = tip("1.8", HoleHead::None).unwrap();
+    assert_eq!(refused.parameter, "extent.depth");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's drill point is 1.802582 mm tall (118° on a 6 mm hole), so with its tip 1.8 mm down its shoulder is 0.002582 mm above the sketch's plane: it must be below the sketch's plane, by more than 1e-7 mm"
+    );
+    assert_eq!(
+        refused.cause.as_deref(),
+        Some(
+            "a drill point's height is the hole's radius over tan of half its angle: 3 / tan 59° = 1.802582 mm"
+        )
+    );
+    assert_eq!(tip("1.9", HoleHead::None), None);
+    let bore = || HoleHead::Counterbore {
+        diameter: mm("8"),
+        depth: mm("1"),
+    };
+    let refused = tip("2.8", bore()).unwrap();
+    assert_eq!(refused.parameter, "extent.depth");
+    assert!(
+        refused.message.contains(
+            "its shoulder is 0.997418 mm down: it must be below the counterbore's floor, 1 mm down"
+        ),
+        "{}",
+        refused.message
+    );
+    assert_eq!(tip("2.9", bore()), None);
+    // A counterbore as deep as the tip itself is the counterbore's refusal, not the point's.
+    assert_eq!(
+        tip(
+            "3",
+            HoleHead::Counterbore {
+                diameter: mm("8"),
+                depth: mm("3"),
+            }
+        )
+        .unwrap()
+        .parameter,
+        "head.depth"
+    );
+}
+
+#[test]
+fn a_drill_point_whose_tip_is_past_a_kilometre_is_refused_at_its_angle() {
+    // ⌀6, 1e-6° wide: its cone is 3 / tan 5e-7° ≈ 3.4e8 mm tall, past a kilometre.
+    let refused = blind_refused(
+        "h0000001",
+        mm("6"),
+        HoleHead::None,
+        mm("10"),
+        DrillPoint::Angle {
+            angle: deg("0.000001"),
+            depth_to: DepthTo::Shoulder,
+        },
+    )
+    .unwrap();
+    assert_eq!(refused.parameter, "extent.drill_point.angle");
+    assert!(
+        refused
+            .message
+            .contains("past the 1000000 mm (a kilometre) a hole may reach")
+    );
+}
+
+#[test]
+fn each_value_is_refused_alone_at_its_field_by_the_files_integers() {
+    let blind = |depth: &str, angle: &str| HoleExtent::Blind {
+        depth: mm(depth),
+        drill_point: DrillPoint::Angle {
+            angle: deg(angle),
+            depth_to: DepthTo::Shoulder,
+        },
+        reversed: false,
+    };
+    let fields = |diameter: &str, head: HoleHead, extent: HoleExtent| -> Vec<&'static str> {
+        values_refused("h0000001", mm(diameter), head, extent)
+            .into_iter()
+            .map(|r| r.parameter)
+            .collect()
+    };
+    assert!(fields("6", HoleHead::None, blind("10", "118")).is_empty());
+    // A kilometre is taken, a nanometre past it isn't; 0 isn't.
+    assert!(fields("1000000", HoleHead::None, blind("1000000", "118")).is_empty());
+    assert_eq!(
+        fields("1000000.000001", HoleHead::None, blind("0", "118")),
+        ["diameter", "extent.depth"]
+    );
+    // 180° and 0° aren't a cone's; 179.999999999 is.
+    assert_eq!(
+        fields("6", HoleHead::None, blind("10", "180")),
+        ["extent.drill_point.angle"]
+    );
+    assert_eq!(
+        fields("6", HoleHead::None, blind("10", "0")),
+        ["extent.drill_point.angle"]
+    );
+    assert!(fields("6", HoleHead::None, blind("10", "179.999999999")).is_empty());
+    // A head as wide as its hole, or a nanometre narrower, is refused; a nanometre wider is
+    // taken (its floor is 0.5 nm, past OCCT's 0.1).
+    let bore = |diameter: &str, depth: &str| HoleHead::Counterbore {
+        diameter: mm(diameter),
+        depth: mm(depth),
+    };
+    assert_eq!(
+        fields(
+            "6",
+            bore("6", "0"),
+            HoleExtent::ThroughAll { reversed: false }
+        ),
+        ["head.diameter", "head.depth"]
+    );
+    assert!(
+        fields(
+            "6",
+            bore("6.000001", "1"),
+            HoleExtent::ThroughAll { reversed: false }
+        )
+        .is_empty()
+    );
+    let sink = |diameter: &str, angle: &str| HoleHead::Countersink {
+        diameter: mm(diameter),
+        angle: deg(angle),
+    };
+    assert_eq!(
+        fields(
+            "6",
+            sink("5.999999", "180"),
+            HoleExtent::ThroughAll { reversed: false }
+        ),
+        ["head.diameter", "head.angle"]
+    );
+    let narrow = values_refused(
+        "h0000001",
+        mm("6"),
+        sink("5.999999", "90"),
+        HoleExtent::ThroughAll { reversed: false },
+    );
+    assert_eq!(
+        narrow[0].message,
+        "hole h0000001's countersink is 5.999999 mm across, narrower than the hole's 6 mm: a countersink is wider than its hole"
+    );
+}
+
+#[test]
+fn a_through_all_hole_is_drawn_to_its_length_or_refused_when_its_head_reaches_it() {
+    let length = 2.02 * 1200.0_f64.sqrt();
+    let bore = |depth: &str| HoleHead::Counterbore {
+        diameter: mm("11"),
+        depth: mm(depth),
+    };
+    let section = through("h0000001", mm("6.6"), bore("6.4"), length).unwrap();
+    assert_eq!(section.points[4], (Role::Shoulder, [3.3, length]));
+    let refused = through("h0000001", mm("6.6"), bore("100"), length).unwrap_err();
+    assert_eq!(refused.parameter, "head.depth");
+    assert_eq!(
+        refused.message,
+        format!(
+            "hole h0000001's counterbore is 100 mm deep, deeper than the {} mm it goes through all of its base: the counterbore must end above the hole's shoulder",
+            silico_protocol::format_number(libm::round(length * 1e6) / 1e6)
+        )
+    );
+}
+
+#[test]
+fn a_through_all_length_past_a_kilometre_is_refused_naming_extent() {
+    // A base 600 km on each side... a box 4e5 mm across each way: its diagonal 6.93e5, 2.02
+    // times it 1.4e6, past a kilometre.
+    let frame = silico_protocol::FaceFrame {
+        origin: [0.0; 3],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 0.0, -1.0],
+    };
+    let error = through_faces(
+        &id("h0000001"),
+        &id("p0000001"),
+        Some([[0.0; 3], [4e5, 4e5, 4e5]]),
+        &[[0.0; 3]],
+        frame,
+        mm("6"),
+        HoleHead::None,
+    )
+    .unwrap_err();
+    assert_eq!(error.parameter(), Some("extent"));
+    assert_eq!(error.feature(), Some("h0000001"));
+    assert!(
+        error
+            .message()
+            .starts_with("hole h0000001 goes through all of its base p0000001 and its points, 692820.323028 mm across"),
+        "{}",
+        error.message()
+    );
+    // Its points count in the box: a point 100 above a 10 mm cube's top makes the box 110
+    // high, so the hole reaches past the cube's far side, as a pocket's profile counts.
+    let faces = through_faces(
+        &id("h0000001"),
+        &id("p0000001"),
+        Some([[0.0; 3], [10.0, 10.0, 10.0]]),
+        &[[5.0, 5.0, 110.0]],
+        frame,
+        mm("6"),
+        HoleHead::None,
+    )
+    .unwrap();
+    let want = 2.02 * (10.0_f64 * 10.0 + 10.0 * 10.0 + 110.0 * 110.0).sqrt();
+    let deepest = faces
+        .points()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert_eq!(deepest, want);
+}
+
+#[test]
+fn two_points_at_one_place_are_refused_in_the_designs_words() {
+    let (a, b, c) = (
+        ElementId::new("c0000001").unwrap(),
+        ElementId::new("c0000002").unwrap(),
+        ElementId::new("c0000003").unwrap(),
+    );
+    let error = coincident(
+        &id("h0000001"),
+        &id("s0000003"),
+        &[
+            (&a, [40.0, 20.0], [40.0, 20.0, 0.0]),
+            (&b, [40.0, 20.0], [40.0, 20.0, 0.0]),
+            (&c, [0.0, 0.0], [0.0, 0.0, 0.0]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("sketch"));
+    assert_eq!(
+        error.message(),
+        "hole h0000001's sketch s0000003 puts points c0000001 and c0000002 at one place, (40, 20), so two holes would be cut there"
+    );
+    assert_eq!(error.elements(), ["c0000001", "c0000002"]);
+    assert_eq!(error.elements_total(), 2);
+    assert_eq!(
+        error.cause(),
+        Some("the two points are 0 mm apart once the sketch is solved, within OCCT's 1e-7 mm")
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "merge the points into one (silico fmt --merge-touching, or Coincident in the sketch), or move one of them"
+        )
+    );
+    // 1e-7 apart is one place to OCCT; 2e-7 isn't. A pair after the first point is found
+    // too, not only pairs with it.
+    let near = |apart: f64| {
+        coincident(
+            &id("h0000001"),
+            &id("s0000003"),
+            &[
+                (&c, [5.0, 0.0], [5.0, 0.0, 0.0]),
+                (&a, [0.0, 0.0], [0.0, 0.0, 0.0]),
+                (&b, [apart, 0.0], [apart, 0.0, 0.0]),
+            ],
+        )
+    };
+    assert_eq!(near(1e-7).unwrap().elements(), ["c0000001", "c0000002"]);
+    assert!(near(2e-7).is_none());
+}
+
+#[test]
+fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words() {
+    let sketch = |points: &str| -> Sketch {
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "features": [{{"id": "s0000004", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{points}], "lines": [], "circles": [], "arcs": [], "constraints": []}}]}}"#
+        );
+        match crate::document::read(text.as_bytes())
+            .unwrap()
+            .features
+            .remove(0)
+            .operation
+        {
+            crate::document::Operation::Sketch(sketch) => sketch,
+            other => panic!("{other:?}"),
+        }
+    };
+    let all = sketch(r#"{"id": "pa000001", "x": 0, "y": 0, "construction": true}"#);
+    let refused = points_refused("s0000004", &all).unwrap();
+    assert_eq!(refused.parameter, "sketch");
+    assert_eq!(
+        refused.message,
+        "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are"
+    );
+    assert_eq!(
+        refused.suggestion,
+        "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't"
+    );
+    assert!(
+        points_refused("s0000004", &sketch(""))
+            .unwrap()
+            .message
+            .ends_with("and it has none")
+    );
+    // A point that isn't construction is a hole point; the points are taken in ID order,
+    // whatever order the file lists them in.
+    let two = sketch(
+        r#"{"id": "pb000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000001", "x": 1, "y": 0, "construction": false}, {"id": "pc000001", "x": 2, "y": 0, "construction": true}"#,
+    );
+    assert_eq!(points_refused("s0000004", &two), None);
+    let ids: Vec<&str> = hole_points(&two)
+        .into_iter()
+        .map(ElementId::as_str)
+        .collect();
+    assert_eq!(ids, ["pa000001", "pb000001"]);
+}
+
+#[test]
+fn more_than_a_thousand_hole_points_are_refused() {
+    let points = |n: usize| -> Sketch {
+        let listed: Vec<String> = (0..n)
+            .map(|i| format!(r#"{{"id": "p{i:07}", "x": {i}, "y": 0, "construction": false}}"#))
+            .collect();
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "features": [{{"id": "s0000004", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{}], "lines": [], "circles": [], "arcs": [], "constraints": []}}]}}"#,
+            listed.join(", ")
+        );
+        match crate::document::read(text.as_bytes())
+            .unwrap()
+            .features
+            .remove(0)
+            .operation
+        {
+            crate::document::Operation::Sketch(sketch) => sketch,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(points_refused("s0000004", &points(1000)), None);
+    let refused = points_refused("s0000004", &points(1001)).unwrap();
+    assert_eq!(
+        refused.message,
+        "sketch s0000004 has 1001 points a hole goes at, past the 1000 holes one hole feature cuts"
+    );
+}
+
+#[test]
+fn the_warnings_words_name_one_hole_or_several_points() {
+    let points = ["e0000005", "e0000006", "e0000007"].map(|p| ElementId::new(p).unwrap());
+    assert_eq!(
+        changed_nothing_message(&id("h0000001"), &id("s0000003"), &[&points[0]]),
+        "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result)"
+    );
+    assert_eq!(
+        changed_nothing_message(
+            &id("h0000001"),
+            &id("s0000003"),
+            &points.iter().collect::<Vec<_>>()
+        ),
+        "hole h0000001: the holes at points e0000005, e0000006, and e0000007 of sketch s0000003 remove nothing (no face of theirs is in the result)"
+    );
+}

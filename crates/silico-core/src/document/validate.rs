@@ -12,8 +12,11 @@
 //! without consuming (any number of features may sweep one sketch), goes a length above 0
 //! and at most a kilometre or turns an angle above 0° and at most 360°, and turns about the
 //! sketch's x or y axis or a line of the sketch. What only a solve can tell (an axis whose
-//! ends the solve brings together) is the rebuild's. A feature that depends on a suppressed
-//! one is suppressed too (`suppression`).
+//! ends the solve brings together) is the rebuild's. A hole (docs/ports/hole.md, section
+//! 7.5) drills a sketch before it, which has a point that isn't construction and at most a
+//! thousand, and its values are in range and, for a blind hole, draw a profile the kernel
+//! takes (`crate::hole`). A feature that depends on a suppressed one is suppressed too
+//! (`suppression`).
 
 use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset, format_number};
 
@@ -294,6 +297,31 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         "shorten extent.length or extent.length2".to_owned(),
                     )
                 });
+            }
+        }
+        // A hole's values, each alone, then, if they pass, a blind hole's as they draw
+        // together, as the kernel would take them (docs/ports/hole.md, section 7.5).
+        if let Operation::Hole {
+            diameter,
+            head,
+            extent,
+            ..
+        } = &feature.operation
+        {
+            let id = label(index);
+            let values = crate::hole::values_refused(&id, *diameter, *head, *extent);
+            let alone = values.is_empty();
+            for refusal in values {
+                problems.add(|| refusal.into_error(&id));
+            }
+            if alone
+                && let super::HoleExtent::Blind {
+                    depth, drill_point, ..
+                } = *extent
+                && let Some(refusal) =
+                    crate::hole::blind_refused(&id, *diameter, *head, depth, drill_point)
+            {
+                problems.add(|| refusal.into_error(&id));
             }
         }
         // A pattern's or mirror's counts, lengths, angles, originals, and instances skipped
@@ -618,6 +646,17 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                     Operation::Sketch(_) => Some(used),
                     _ => None,
                 });
+        // A hole's sketch's points: one at least that isn't construction, at most a
+        // thousand (section 7.5).
+        if let (Operation::Hole { .. }, Some(Operation::Sketch(sketch))) = (
+            &feature.operation,
+            swept
+                .and_then(|used| features.get(used))
+                .map(|f| &f.operation),
+        ) && let Some(refusal) = crate::hole::points_refused(target.as_str(), sketch)
+        {
+            problems.add(|| refusal.into_error(&label(index)));
+        }
         if let (Some(Axis::Line(line)), Some(used)) = (feature.operation.axis(), swept) {
             let advice = || "name a line of the sketch, x_axis, or y_axis".to_owned();
             match element_of(used, line.as_str()) {
@@ -677,7 +716,12 @@ fn made_of_sketch(
         .and_then(|(_, base)| features.iter().find(|f| &f.id == *base));
     use super::model::{Extent, PadExtent, PocketExtent, TurnExtent};
     match base {
-        Some(base) if is_edge && base.operation.sketch() == Some(&sketch) => {
+        // A sweep's: a hole names nothing of its sketch's curves.
+        Some(base)
+            if is_edge
+                && base.operation.sketch() == Some(&sketch)
+                && base.operation.extent().is_some() =>
+        {
             let word = Maker::of(&base.operation).type_word();
             let at_its_plane = matches!(
                 base.operation.extent(),

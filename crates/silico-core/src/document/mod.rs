@@ -7,6 +7,7 @@ pub mod chain;
 mod decode;
 mod diff;
 mod fingerprint;
+mod hole;
 mod index;
 pub mod json;
 mod model;
@@ -29,6 +30,7 @@ pub(crate) use decode::{
 pub(crate) use decode::optional_members;
 pub use diff::{Change, diff, diff_until};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
+pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
 #[cfg(test)]
 pub(crate) use index::looked_up;
@@ -241,7 +243,8 @@ fn smaller(feature: &Feature) -> &'static str {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
-        | Operation::Mirror { .. } => "make this feature's name or note shorter",
+        | Operation::Mirror { .. }
+        | Operation::Hole { .. } => "make this feature's name or note shorter",
     }
 }
 

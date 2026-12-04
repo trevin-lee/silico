@@ -672,6 +672,22 @@ fn result_faces(history: &History, input: usize) -> BTreeSet<u32> {
         })
 }
 
+/// Whether input `input` of `history` changed nothing: none of its faces is in the result,
+/// kept or modified, and none generates anything (decision 6): a pattern's copy, or a hole
+/// (docs/ports/hole.md, decision 8).
+pub(crate) fn changed_nothing(history: &History, input: usize) -> bool {
+    changed_nothing_of(history, input, &result_faces(history, input))
+}
+
+/// [`changed_nothing`], `faces` its faces in the result.
+fn changed_nothing_of(history: &History, input: usize, faces: &BTreeSet<u32>) -> bool {
+    let generating = history
+        .inputs
+        .get(input)
+        .is_some_and(|input| input.faces.iter().any(|fate| !fate.generated.is_empty()));
+    faces.is_empty() && !generating
+}
+
 /// What step `history` says of its copies, the copy at input k being `instances[k − 1]`.
 pub(crate) fn verdict(
     history: &History,
@@ -697,11 +713,7 @@ pub(crate) fn verdict(
     for (k, instance) in instances.iter().enumerate() {
         let input = k + 1;
         let faces = result_faces(history, input);
-        let generating = history
-            .inputs
-            .get(input)
-            .is_some_and(|input| input.faces.iter().any(|fate| !fate.generated.is_empty()));
-        if faces.is_empty() && !generating {
+        if changed_nothing_of(history, input, &faces) {
             changed_nothing.push(instance.clone());
         }
         if let [held] = base.iter().copied().collect::<Vec<_>>().as_slice()

@@ -79,6 +79,11 @@ pub enum OpCode {
     LinearPattern,
     PolarPattern,
     Mirror,
+    /// A hole's steps (scheme 8, docs/ports/hole.md, section 7.6): the revolution of the
+    /// profile its core drew, every element of it named from the profile's roles at each
+    /// hole point, as a revolve's are from its sketch's IDs (S4), and the cut of every hole
+    /// from its base, which bites every input.
+    Hole,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -123,7 +128,7 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
-    pub const ALL: [OpCode; 13] = [
+    pub const ALL: [OpCode; 14] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -137,6 +142,7 @@ impl OpCode {
         OpCode::LinearPattern,
         OpCode::PolarPattern,
         OpCode::Mirror,
+        OpCode::Hole,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -155,6 +161,7 @@ impl OpCode {
             OpCode::LinearPattern => "linear_pattern",
             OpCode::PolarPattern => "polar_pattern",
             OpCode::Mirror => "mirror",
+            OpCode::Hole => "hole",
         }
     }
 
@@ -174,16 +181,18 @@ impl OpCode {
             | OpCode::Pocket
             | OpCode::Revolve
             | OpCode::Groove
-            | OpCode::Sketch => None,
+            | OpCode::Sketch
+            | OpCode::Hole => None,
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, or groove's), whose
-    /// sweep step is the only tool a pattern copies (N10: a copy marked `C` is of one).
+    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, or groove's), or a
+    /// hole's, whose revolution of its profile is a sweep too: the only tools a pattern
+    /// copies (N10: a copy marked `C` is of one), each named from its profile in one level.
     pub fn sweeps(self) -> bool {
         matches!(
             self,
-            OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove
+            OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove | OpCode::Hole
         )
     }
 
@@ -227,7 +236,8 @@ impl OpCode {
                 | OpCode::Sketch
                 | OpCode::LinearPattern
                 | OpCode::PolarPattern
-                | OpCode::Mirror,
+                | OpCode::Mirror
+                | OpCode::Hole,
                 _,
             ) => Side::Outside,
         }
@@ -255,6 +265,10 @@ impl OpCode {
             OpCode::Revolve | OpCode::Groove => "RVL",
             OpCode::Sketch => "SKT",
             OpCode::LinearPattern | OpCode::PolarPattern | OpCode::Mirror => "FUS",
+            // A hole is named as a revolve is (S4), its revolution's word for every element
+            // it names, its cut's too (M6.12's pinning of FreeCAD's form, which numbers a
+            // hole's faces by their place in its prototype: docs/ports/hole.md, 7.6).
+            OpCode::Hole => "RVL",
         }
     }
 }
@@ -288,6 +302,147 @@ impl Copied {
             (Copied::Tool, TypeWord::Operation(op)) => op.sweeps(),
             (Copied::Tool, TypeWord::Primitive(_)) => false,
             (Copied::Solid, made) => made != TypeWord::Operation(OpCode::Sketch),
+        }
+    }
+}
+
+/// A curve or point of the half-section a hole's core draws (docs/ports/hole.md, section
+/// 7.3), by what it is in the hole: a curve's role names the face it sweeps (and its seam),
+/// and a point's the circle it sweeps where the two curves beside it meet, so one role for
+/// each pair (a simple hole's `rim` is no counterbore's `bore_rim`). Its roles name a hole's
+/// elements in place of N7's ranks, which change when a counterbore is added (scheme 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    // The curves, from the top, round the profile.
+    Top,
+    BoreWall,
+    BoreFloor,
+    Sink,
+    Wall,
+    Floor,
+    Tip,
+    /// The curve back up the axis, which sweeps no face and leaves no edge: in no name.
+    Axis,
+    // The points, from the top, round the profile.
+    Center,
+    Rim,
+    BoreRim,
+    BoreCorner,
+    BoreStep,
+    SinkRim,
+    SinkStep,
+    Shoulder,
+    TipShoulder,
+    Bottom,
+    Apex,
+}
+
+impl Role {
+    /// Every role, curves first, each in the profile's order.
+    pub const ALL: [Role; 19] = [
+        Role::Top,
+        Role::BoreWall,
+        Role::BoreFloor,
+        Role::Sink,
+        Role::Wall,
+        Role::Floor,
+        Role::Tip,
+        Role::Axis,
+        Role::Center,
+        Role::Rim,
+        Role::BoreRim,
+        Role::BoreCorner,
+        Role::BoreStep,
+        Role::SinkRim,
+        Role::SinkStep,
+        Role::Shoulder,
+        Role::TipShoulder,
+        Role::Bottom,
+        Role::Apex,
+    ];
+
+    /// The roles a name may write (decision 5): those some element of a hole carries on the
+    /// real kernel, across every head, end, and drill point, and a hole inside its base
+    /// (silico-kernel's tests/hole_documents.rs builds each and pins this list). Three carry
+    /// nothing: `axis`, which sweeps no face and leaves no edge; and `center` and `bottom`,
+    /// the axis's ends at a flat face, which OCCT's whole turn makes a disc with no vertex
+    /// at its middle (a cone's apex keeps one, and a degenerate edge: `apex`).
+    pub const NAMED: [Role; 16] = [
+        Role::Top,
+        Role::BoreWall,
+        Role::BoreFloor,
+        Role::Sink,
+        Role::Wall,
+        Role::Floor,
+        Role::Tip,
+        Role::Rim,
+        Role::BoreRim,
+        Role::BoreCorner,
+        Role::BoreStep,
+        Role::SinkRim,
+        Role::SinkStep,
+        Role::Shoulder,
+        Role::TipShoulder,
+        Role::Apex,
+    ];
+
+    /// The word a name writes.
+    pub fn word(self) -> &'static str {
+        match self {
+            Role::Top => "top",
+            Role::BoreWall => "bore_wall",
+            Role::BoreFloor => "bore_floor",
+            Role::Sink => "sink",
+            Role::Wall => "wall",
+            Role::Floor => "floor",
+            Role::Tip => "tip",
+            Role::Axis => "axis",
+            Role::Center => "center",
+            Role::Rim => "rim",
+            Role::BoreRim => "bore_rim",
+            Role::BoreCorner => "bore_corner",
+            Role::BoreStep => "bore_step",
+            Role::SinkRim => "sink_rim",
+            Role::SinkStep => "sink_step",
+            Role::Shoulder => "shoulder",
+            Role::TipShoulder => "tip_shoulder",
+            Role::Bottom => "bottom",
+            Role::Apex => "apex",
+        }
+    }
+
+    /// What it is in the profile: a curve, an edge (whose sweep is a face), or a point, a
+    /// vertex (whose sweep is a circle).
+    pub fn kind(self) -> ElementKind {
+        match self {
+            Role::Top
+            | Role::BoreWall
+            | Role::BoreFloor
+            | Role::Sink
+            | Role::Wall
+            | Role::Floor
+            | Role::Tip
+            | Role::Axis => ElementKind::Edge,
+            Role::Center
+            | Role::Rim
+            | Role::BoreRim
+            | Role::BoreCorner
+            | Role::BoreStep
+            | Role::SinkRim
+            | Role::SinkStep
+            | Role::Shoulder
+            | Role::TipShoulder
+            | Role::Bottom
+            | Role::Apex => ElementKind::Vertex,
+        }
+    }
+
+    /// Whether an element of `kind` can come of it in a hole: a curve's face, or its seam
+    /// (an edge); a point's circle (an edge), or itself (a vertex).
+    pub fn makes(self, kind: ElementKind) -> bool {
+        match self.kind() {
+            ElementKind::Edge => matches!(kind, ElementKind::Face | ElementKind::Edge),
+            _ => matches!(kind, ElementKind::Edge | ElementKind::Vertex),
         }
     }
 }
@@ -544,6 +699,12 @@ pub enum Name {
         kind: ElementKind,
         id: ElementId,
     },
+    /// A curve or point of the profile a hole's core drew, by its `role`, at the hole point
+    /// `point` (a sketch's point, [`Name::Sketch`]) (scheme 8, docs/ports/hole.md, section
+    /// 7.6): written `wall s0000003.sketch.Vertex.0a1b2c3d`. Never a whole reference, as a
+    /// sketch's element isn't: the profile is in no solid, and appears only as a source in
+    /// what the hole made of it (`h.hole.Face(G wall s.sketch.Vertex.v)`).
+    Role { role: Role, point: Arc<Name> },
     /// A copy of the element `of` names, placed at `instance` by `feature`'s `operation`, a
     /// pattern or mirror (N10, scheme 6): `of` an element of a feature's tool (`C`) or of
     /// the base solid (`S`), as `copied` says. The copy's element is the tool's, wrapped once,
@@ -599,6 +760,7 @@ impl Name {
             | Name::Lower { kind, .. }
             | Name::Sketch { kind, .. }
             | Name::Copy { kind, .. } => *kind,
+            Name::Role { role, .. } => role.kind(),
             Name::Duplicate { name, .. } | Name::Modified { name, .. } => name.kind(),
         }
     }
@@ -670,7 +832,9 @@ impl Name {
                 add(feature, found, seen);
                 of.collect_features(found, seen);
             }
-            Name::Duplicate { name, .. } | Name::Modified { name, .. } => {
+            Name::Duplicate { name, .. }
+            | Name::Modified { name, .. }
+            | Name::Role { point: name, .. } => {
                 name.collect_features(found, seen);
             }
         }
@@ -686,7 +850,9 @@ impl Name {
             | Name::Lower { feature, .. }
             | Name::Sketch { feature, .. }
             | Name::Copy { feature, .. } => feature,
-            Name::Duplicate { name, .. } | Name::Modified { name, .. } => name.feature(),
+            Name::Duplicate { name, .. }
+            | Name::Modified { name, .. }
+            | Name::Role { point: name, .. } => name.feature(),
         }
     }
 
@@ -701,7 +867,9 @@ impl Name {
             | Name::Lower { operation, .. }
             | Name::Copy { operation, .. } => TypeWord::Operation(*operation),
             Name::Sketch { .. } => TypeWord::Operation(OpCode::Sketch),
-            Name::Duplicate { name, .. } | Name::Modified { name, .. } => name.type_word(),
+            Name::Duplicate { name, .. }
+            | Name::Modified { name, .. }
+            | Name::Role { point: name, .. } => name.type_word(),
         }
     }
 
@@ -727,7 +895,8 @@ impl Name {
             Name::Lower { first, more, .. } => std::iter::once(first).chain(more).collect(),
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Copy { of: name, .. } => vec![name],
+            | Name::Copy { of: name, .. }
+            | Name::Role { point: name, .. } => vec![name],
         }
     }
 }
@@ -748,6 +917,7 @@ impl Ord for Name {
             Name::Modified { .. } => 5,
             Name::Sketch { .. } => 6,
             Name::Copy { .. } => 7,
+            Name::Role { .. } => 8,
         };
         variant(a).cmp(&variant(b)).then_with(|| match (a, b) {
             (
@@ -869,6 +1039,9 @@ impl Ord for Name {
                 .then(copied.cmp(c))
                 .then_with(|| instance.cmp(i))
                 .then_with(|| of.cmp(n)),
+            (Name::Role { role, point }, Name::Role { role: r, point: p }) => {
+                role.cmp(r).then_with(|| point.cmp(p))
+            }
             // Different variants are ordered above; a `Modified` is never an identity.
             _ => std::cmp::Ordering::Equal,
         })
@@ -969,6 +1142,10 @@ impl std::hash::Hash for Name {
                 copied.hash(state);
                 instance.hash(state);
                 of.hash(state);
+            }
+            Name::Role { role, point } => {
+                role.hash(state);
+                point.hash(state);
             }
             Name::Modified { .. } => {}
         }
@@ -1095,6 +1272,7 @@ impl fmt::Display for Name {
                 kind_word(*kind),
                 copied.letter()
             ),
+            Name::Role { role, point } => write!(f, "{} {point}", role.word()),
         }
     }
 }

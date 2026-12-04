@@ -132,6 +132,14 @@ fn write(name: &Name, out: &mut String) {
         // holds and would rename names when it changed (this form orders a name's sources):
         // a grid's copies are written by Silico's offsets (`_2,1`), and none of a grid's,
         // even one of one offset, is FreeCAD's (N10, decided 2026-11-16).
+        // FreeCAD numbers a hole's faces by their place in its prototype, each `M` from its
+        // profile's element (`FeatureHole.cpp`:2190–2197), which no Silico name holds: the
+        // role is written as Silico's text, before its point's (docs/ports/hole.md, 7.6).
+        Name::Role { role, point } => {
+            out.push_str(role.word());
+            out.push(' ');
+            write(point, out);
+        }
         Name::Copy { instance, of, .. } => {
             write(of, out);
             // Copy k of one direction is written `k`, so its postfix is `_k`, as FreeCAD's.

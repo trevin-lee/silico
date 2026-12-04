@@ -8,6 +8,8 @@
 mod close;
 #[path = "../../silico-core/tests/common/sketch.rs"]
 mod fixture;
+#[path = "../../silico-core/tests/common/holes.rs"]
+mod holes;
 #[path = "common/imports.rs"]
 mod imports;
 #[path = "common/numbers.rs"]
@@ -43,6 +45,8 @@ mod face_sketches;
 mod history;
 #[path = "history_fixtures.rs"]
 mod history_fixtures;
+#[path = "hole_documents.rs"]
+mod hole_documents;
 #[path = "name_collisions.rs"]
 mod name_collisions;
 #[path = "naming.rs"]

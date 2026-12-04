@@ -71,11 +71,17 @@
 //!   the message naming each original's; from the verdicts the model keeps
 //!   (`Model::pattern_verdicts`), uncapped. Not spared inside a transaction: it's the
 //!   geometry's, not the file's.
+//! - `holes_changed_nothing` (docs/ports/hole.md, section 7.5, decision 8): a hole that
+//!   built, some of whose holes remove nothing (none of their faces in the result, by its
+//!   cut's history's fates, as a pattern's instance is judged), one warning a hole, naming
+//!   each such hole's point by its ID, bare, as a sketch feature's errors name a sketch's
+//!   members, in ID order, the first hundred and their total; its parameter `sketch`. Not
+//!   spared inside a transaction, as `instances_changed_nothing` isn't.
 //!
 //! **Order:** by timeline (the document's features, in order), then by code, in
 //! [`WarningCode`]'s order (`ends_not_joined`, `constraints_redundant`,
 //! `fingerprint_missing`, `constraints_partially_redundant`, `fingerprint_incomplete`,
-//! `instances_changed_nothing`), then,
+//! `instances_changed_nothing`, `holes_changed_nothing`), then,
 //! for a sketch's `ends_not_joined`, by cluster, by its least point ID. The first
 //! [`PROBLEMS_LISTED`](crate::document::PROBLEMS_LISTED) are listed, all counted, as
 //! problems are. Nothing depends on the order the file lists a sketch's members in.
@@ -205,9 +211,48 @@ fn of_feature(
     }
     // A pattern that built, whatever a transaction reached: its copies that changed nothing,
     // after its fingerprint's warnings, as the codes are ordered.
-    if let FeatureOutcome::Built { .. } = outcome {
+    if let FeatureOutcome::Built { built, .. } = outcome {
         instances_changed_nothing(model, feature, warnings);
+        holes_changed_nothing(model, feature, built, warnings);
     }
+}
+
+/// `holes_changed_nothing` (docs/ports/hole.md, section 7.5), of a hole that built, from its
+/// cut's history: input 1 the hole at its first point, input k + 1 the hole at its point
+/// k + 1, its points in ID order (`hole::hole_points`) of its sketch as the model holds it.
+fn holes_changed_nothing(model: &Model, feature: &Feature, built: &Built, warnings: &mut Warnings) {
+    let (Operation::Hole { sketch, .. }, Some(history)) = (&feature.operation, &built.history)
+    else {
+        return;
+    };
+    let Some(Operation::Sketch(drawn)) = model.feature(sketch).map(|f| &f.operation) else {
+        return;
+    };
+    let points = crate::hole::hole_points(drawn);
+    let missed: Vec<&ElementId> = points
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| crate::pattern::changed_nothing(history, k + 1))
+        .map(|(_, point)| *point)
+        .collect();
+    if missed.is_empty() {
+        return;
+    }
+    let plural = missed.len() > 1;
+    let warning = Warning::new(
+        WarningCode::HolesChangedNothing,
+        crate::hole::changed_nothing_message(&feature.id, sketch, &missed),
+    )
+    .with_feature(feature.id.as_str())
+    .with_elements(missed.iter().take(PROBLEMS_LISTED).map(ToString::to_string))
+    .with_elements_total(missed.len() as u64)
+    .with_parameter("sketch")
+    .with_suggestion(if plural {
+        "move the points onto the base, or make them construction if no holes are meant there"
+    } else {
+        "move the point onto the base, or make it construction if no hole is meant there"
+    });
+    warnings.push_with(|| warning);
 }
 
 /// `instances_changed_nothing` (docs/design/m6.0-patterns.md, section 4.3), of a pattern

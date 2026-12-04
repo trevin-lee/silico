@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 
 use super::fingerprint::Fingerprint;
+use super::hole::{HoleExtent, HoleHead};
 use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
@@ -646,6 +647,16 @@ pub enum Operation {
         #[schemars(with = "MirrorPlaneSchema")]
         plane: MirrorPlane,
     },
+    /// Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points
+    /// that isn't construction, with the `head` cut and to the `extent` given
+    /// (docs/ports/hole.md, section 7).
+    Hole {
+        base: FeatureId,
+        sketch: FeatureId,
+        diameter: Length,
+        head: HoleHead,
+        extent: HoleExtent,
+    },
 }
 
 /// How far a pad goes from its sketch's plane: each form holds exactly the values it needs.
@@ -852,6 +863,8 @@ pub enum Made {
     /// Copies of originals' tools, or of its base's whole solid, placed and fused with or
     /// cut from its `base` (built from M6.3).
     Pattern(PatternFeature),
+    /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
+    Hole,
 }
 
 impl Operation {
@@ -943,6 +956,7 @@ impl Operation {
             Operation::LinearPattern { .. } => Made::Pattern(PatternFeature::Linear),
             Operation::PolarPattern { .. } => Made::Pattern(PatternFeature::Polar),
             Operation::Mirror { .. } => Made::Pattern(PatternFeature::Mirror),
+            Operation::Hole { .. } => Made::Hole,
         }
     }
 
@@ -956,7 +970,8 @@ impl Operation {
             | Made::Chamfer { .. }
             | Made::Sketch
             | Made::Sweep(_)
-            | Made::Pattern(_) => None,
+            | Made::Pattern(_)
+            | Made::Hole => None,
         }
     }
 
@@ -980,7 +995,8 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => None,
+            | Operation::Mirror { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
@@ -1015,13 +1031,14 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => parameter,
+            | Operation::Mirror { .. }
+            | Operation::Hole { .. } => parameter,
         }
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, or mirror's `base`, and a pad's or revolve's
-    /// if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
+    /// chamfer's, pocket's, groove's, pattern's, mirror's, or hole's `base`, and a pad's or
+    /// revolve's if it has one; none for a primitive or a sketch. (A sketch a feature sweeps is used,
     /// not consumed: [`sketch`](Self::sketch); nor is an original a pattern copies:
     /// [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
@@ -1035,7 +1052,8 @@ impl Operation {
             | Operation::Groove { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
-            | Operation::Mirror { base, .. } => {
+            | Operation::Mirror { base, .. }
+            | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
             Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
@@ -1167,17 +1185,20 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => &[],
+            | Operation::Mirror { .. }
+            | Operation::Hole { .. } => &[],
         }
     }
 
-    /// The sketch a pad, pocket, revolve, or groove sweeps; none for another feature.
+    /// The sketch a pad, pocket, revolve, or groove sweeps, or whose points a hole drills;
+    /// none for another feature.
     pub fn sketch(&self) -> Option<&FeatureId> {
         match self {
             Operation::Pad { sketch, .. }
             | Operation::Pocket { sketch, .. }
             | Operation::Revolve { sketch, .. }
-            | Operation::Groove { sketch, .. } => Some(sketch),
+            | Operation::Groove { sketch, .. }
+            | Operation::Hole { sketch, .. } => Some(sketch),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1214,11 +1235,13 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => None,
+            | Operation::Mirror { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
-    /// How far a pad, pocket, revolve, or groove goes; none for another feature.
+    /// How far a pad, pocket, revolve, or groove goes; none for another feature (a hole's
+    /// `extent` is a form of its own: [`HoleExtent`]).
     pub fn extent(&self) -> Option<Extent> {
         match *self {
             Operation::Pad { extent, .. } => Some(Extent::Pad(extent)),
@@ -1239,7 +1262,8 @@ impl Operation {
             | Operation::Chamfer { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
-            | Operation::Mirror { .. } => None,
+            | Operation::Mirror { .. }
+            | Operation::Hole { .. } => None,
         }
     }
 
@@ -1270,12 +1294,13 @@ impl Operation {
             Operation::LinearPattern { .. } => "linear_pattern",
             Operation::PolarPattern { .. } => "polar_pattern",
             Operation::Mirror { .. } => "mirror",
+            Operation::Hole { .. } => "hole",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 18] = [
+pub const FEATURE_TYPES: [&str; 19] = [
     "box",
     "cylinder",
     "sphere",
@@ -1294,6 +1319,7 @@ pub const FEATURE_TYPES: [&str; 18] = [
     "linear_pattern",
     "polar_pattern",
     "mirror",
+    "hole",
 ];
 
 #[cfg(test)]
