@@ -190,8 +190,8 @@ jobs:
               tests_why=${chosen#*$'\n'}
             fi
             echo "Tests: ${TESTS:-every workspace test} ($tests_why)" | tee -a "$GITHUB_STEP_SUMMARY"
-            # A fault here takes every mutant at 12 minutes, the slowest figure: more shards, none
-            # past the job's limit.
+            # A fault here takes every mutant at 12 minutes, the script's slowest figure
+            # (OWN_TESTS_ONLY; keep the two equal): more shards, none past the job's limit.
             minutes=$(python3 -I .github/mutants-tests.py --minutes "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/mutants.txt" "$TESTS") || {
               echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 12 minutes"
               minutes=$(( mutants * 12 ))
@@ -226,8 +226,9 @@ jobs:
   shard:
     needs: plan
     runs-on: ubuntu-24.04
-    # The plan gives a shard about 4.5 hours of mutants, under GitHub's 6 hours a job, but no
-    # more than 32 shards: a run past 32 shards' worth holds more, and a whole-workspace run
+    # The plan gives a shard about 180 estimated minutes of mutants, so none runs past about
+    # 4.5 hours, under GitHub's 6 hours a job, but no more than 32 shards: a run past 32
+    # shards' worth holds more, and a whole-workspace run
     # (11,547 mutants on 2026-10-29, silico-core 8,557) is cut off here even at 32, so narrow
     # it by package, file, or base. A filler run stops after an hour.
     timeout-minutes: ${{ inputs.filler != '' && 60 || 350 }}

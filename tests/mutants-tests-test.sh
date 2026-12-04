@@ -116,9 +116,9 @@ expect prefix "" "a mutant in crates/silico-corex/src/lib.rs is in no package" "
 
 # minutes NAME WANT TESTS MUTANT...: the minutes mutants named as `cargo mutants --list` names
 # them are expected to take, each running TESTS' tests (empty: every workspace test). The
-# figures: 2 a mutant with tests that drive no worker or FreeCAD, 7 with silico-core's,
-# silico-kernel's, silico-sketch's, silico-render's, or silico-oracle's among them, 9 with
-# every workspace test, and 12 for a silico-oracle mutant, whichever tests it runs.
+# measured figures: 7 a mutant with silico-core's, silico-kernel's, silico-sketch's,
+# silico-render's, or silico-oracle's tests among them, 2 with none of those, 9 with every
+# workspace test, and 12 for a silico-oracle mutant, whichever tests it runs.
 minutes() {
   local name=$1 want=$2 tests=$3 got
   shift 3

@@ -41,10 +41,14 @@ import sys
 WORKER = "silico-worker"
 
 # Minutes a mutant is expected to take, by the tests it runs (the slowest package's figure)
-# or, for silico-oracle, by where it is: measured as the docstring says, rounded up.
+# or, for silico-oracle, by where it is: measured as the docstring says, rounded up. Each
+# figure is a measurement, not a rule: a package goes in SLOW_TESTS once its mutants are
+# measured slower than OTHER_TESTS (silico-app's and silico-cli's suites drive workers too,
+# yet their mutants took 1 to 2 minutes). mutants.yml's plan takes every mutant at 12, the
+# slowest figure here, if this script fails: keep the two equal.
 EVERY_TEST = 9
 SLOW_TESTS = {
-    # Their suites drive the kernel, sketch, and render workers, or FreeCAD.
+    # Measured, or tested with silico-core's (kernel, sketch, render, oracle), at about 7.
     "silico-core": 7,
     "silico-kernel": 7,
     "silico-sketch": 7,
