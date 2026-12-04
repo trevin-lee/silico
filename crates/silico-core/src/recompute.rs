@@ -4237,12 +4237,14 @@ impl Plan {
                     frame,
                     diameter: *diameter,
                     head: *head,
+                    // Each point's place is `SketchPlane::place`'s, a zero of either sign
+                    // as +0, so no corner is −0, and the key's bits of a box are its place's.
                     points_box: placed.iter().fold(
                         [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                         |[low, high], &(_, _, at)| {
                             [
-                                std::array::from_fn(|k| low[k].min(at[k]) + 0.0),
-                                std::array::from_fn(|k| high[k].max(at[k]) + 0.0),
+                                std::array::from_fn(|k| low[k].min(at[k])),
+                                std::array::from_fn(|k| high[k].max(at[k])),
                             ]
                         },
                     ),
@@ -6524,22 +6526,12 @@ impl<K: Kernel + 'static> Engine<K> {
                     Job::Make(key) => plan.steps.get(&key).map(Step::inputs).unwrap_or_default(),
                     Job::Measure(key) => vec![key],
                 };
-                // A through-all hole's faces read their base's summary: a base summarized but
-                // still being described is given them with it. No other step reads one.
-                let hole_through = matches!(
-                    job,
-                    Job::Make(key) if matches!(plan.steps.get(&key), Some(Step::HoleThrough { .. }))
-                );
+                // An input summarized but still being described is given with its summary
+                // ([`with_summary`]): a through-all hole's faces read their base's box from it.
                 let inputs: Vec<Arc<Built>> = keys
                     .iter()
                     .filter_map(|input| match s.done.get(input) {
-                        Some(Ok(built)) if hole_through && built.summary().is_none() => {
-                            Some(s.summarized.get(input).map_or_else(
-                                || Arc::clone(built),
-                                |summary| Arc::new(built.summarized(summary.clone())),
-                            ))
-                        }
-                        Some(Ok(built)) => Some(Arc::clone(built)),
+                        Some(Ok(built)) => Some(with_summary(built, s.summarized.get(input))),
                         _ => None,
                     })
                     .collect();
@@ -7577,6 +7569,18 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
         .map(|said| (*said).to_owned())
         .or_else(|| panic.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic with no message".to_owned())
+}
+
+/// `built`, with `summary`, the one its measure has had this round, if it holds none yet: a
+/// solid summarized but still being described. A through-all hole's faces read their base's
+/// box from it (`Step::HoleThrough`), waiting for that summary rather than the description.
+/// Any other step reads only its inputs' shapes, so it's given to every step alike: the
+/// summary is the solid's own, the one its measured copy will hold.
+fn with_summary(built: &Arc<Built>, summary: Option<&ShapeSummary>) -> Arc<Built> {
+    match (built.summary(), summary) {
+        (None, Some(summary)) => Arc::new(built.summarized(summary.clone())),
+        _ => Arc::clone(built),
+    }
 }
 
 /// Releases step `key`'s users waiting on it, now that it's built: each made ready once
