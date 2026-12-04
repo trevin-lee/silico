@@ -73,7 +73,7 @@ const DOCUMENTS: &[&str] = &[
 
 /// Every element name of every feature of every document, in timeline and element order.
 fn names() -> String {
-    names_of(&DOCUMENTS)
+    names_of(DOCUMENTS)
 }
 
 /// Every element name of every feature of `documents`, in timeline and element order.
