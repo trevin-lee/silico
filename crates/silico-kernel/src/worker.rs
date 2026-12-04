@@ -151,10 +151,11 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             tool,
             op,
             placements,
+            with_tool,
         } => {
             let base = shape_of(&base)?;
             let tool = shape_of(&tool)?;
-            built_reply(crate::copies(op, &base, &tool, &placements).map_err(failure)?)
+            built_reply(crate::copies(op, &base, &tool, &placements, with_tool).map_err(failure)?)
         }
         Op::ThickSolid {
             shape,

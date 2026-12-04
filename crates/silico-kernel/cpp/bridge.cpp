@@ -1811,10 +1811,14 @@ gp_Trsf placement_trsf(const CopyPlacement &placement) {
 }
 } // namespace
 
-std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlacement> placements) {
+std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlacement> placements,
+                                   bool with_tool) {
   TopoDS_Compound copies;
   BRep_Builder builder;
   builder.MakeCompound(copies);
+  if (with_tool) {
+    builder.Add(copies, tool.shape);
+  }
   const TopAbs_ShapeEnum types[3] = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
   ShapeMap tools[3];
   for (int t = 0; t < 3; ++t) {

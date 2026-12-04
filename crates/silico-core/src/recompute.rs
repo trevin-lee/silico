@@ -6837,7 +6837,7 @@ impl<K: Kernel + 'static> Engine<K> {
         let Some(tool) = job.inputs.get(1) else {
             return bug("a pattern's step ran before its tool was built");
         };
-        let request = match KernelRequest::copies(op, &on.shape, &tool.shape, &placements) {
+        let request = match KernelRequest::copies(op, &on.shape, &tool.shape, &placements, false) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(error.with_feature(id.as_str())))),
         };

@@ -10,6 +10,7 @@ use crate::model::WAIT;
 use std::path::PathBuf;
 
 use silico_core::command::render::Render;
+use silico_core::command::wire::hole_sizes::HoleSizes;
 use silico_core::command::wire::{COMMANDS, Layout, response_text};
 use silico_core::command::{
     Answered, Call, Calling, CheckModel, Command, ModelChoice, Response, Revision, SessionId,
@@ -58,7 +59,8 @@ fn the_commands_are_one_list_in_one_order() {
     assert_eq!(names, listed);
     // The design's section 7, in its order, written out by hand (read_logs comes with its
     // command), then M5.0's section 7's, in its order (M5.1's, M5.3's, M5.5's, then M5.10's), then
-    // `diff` (Fable's decision of 2026-11-04), then M6.5's `pattern`.
+    // `diff` (Fable's decision of 2026-11-04), then M6.5's `pattern`, then the hole's
+    // `hole_sizes` (docs/ports/hole.md, decision 4).
     assert_eq!(
         names,
         [
@@ -108,6 +110,7 @@ fn the_commands_are_one_list_in_one_order() {
             "redo",
             "diff",
             "pattern",
+            "hole_sizes",
         ]
     );
     for command in Command::ALL {
@@ -132,6 +135,16 @@ fn every_command_dispatches_by_its_name_to_its_own_request_reader() {
                 result: Ok(VERSION),
             };
             assert_eq!(answer, as_written(&version));
+            continue;
+        }
+        // `hole_sizes`'s takes none either: it runs, its tables its answer.
+        if name == "hole_sizes" {
+            let sizes: Response<_> = Response {
+                session: None,
+                model: None,
+                result: Ok(HoleSizes),
+            };
+            assert_eq!(answer, as_written(&sizes));
             continue;
         }
         assert!(!answer.ok, "{name}: {}", answer.text);
@@ -621,7 +634,7 @@ fn a_request_refused_before_it_runs_carries_the_state_of_the_open_session_it_nam
     // Every command that takes a session, refused by its reader for the same extra field:
     // each carries s1's state, as any other refusal of it does.
     for (name, _) in COMMANDS {
-        if ["version", "open", "schema"].contains(&name) {
+        if ["version", "open", "schema", "hole_sizes"].contains(&name) {
             continue;
         }
         let answer = f.call(name, &extra(r#""s1""#));
@@ -659,7 +672,7 @@ fn a_request_refused_before_it_runs_carries_the_state_of_the_open_session_it_nam
         );
         assert_eq!(envelope(&answer)["errors"][0]["parameter"], "session");
     }
-    for name in ["version", "schema"] {
+    for name in ["version", "schema", "hole_sizes"] {
         let answer = f.call(name, r#"{"session": "s1"}"#);
         assert!(!answer.ok, "{name}");
         assert_eq!(
@@ -909,7 +922,8 @@ fn each_commands_calling_is_answered_when_waited_on_exactly_as_the_command_says(
             Command::Status,
             Command::Cancel,
             Command::Schema,
-            Command::ReadLogs
+            Command::ReadLogs,
+            Command::HoleSizes
         ]
     );
     // Each command's own example request (the contract's, which its reader takes), on a

@@ -23,7 +23,9 @@
 //!   A press that ends with no release (the viewport's [`Event::Cancel`]) is dropped: the
 //!   gesture is as it was before the press, a chain's points kept.
 //! - **For construction** ([`Context::construction`]): each line, circle, and arc a tool
-//!   adds is construction, and its preview says so; points and relations are as ever.
+//!   adds is construction, and its preview says so; so is each new point it adds, since a
+//!   hole goes at every point that isn't construction (docs/ports/hole.md, decision 2). A
+//!   point a click shares is left as it is, and relations are as ever.
 //! - **Points shared.** A click on a point of the sketch always shares it: structure, never a
 //!   relation, whatever *Automatic relations* says and whether Ctrl is held (#278's F). The
 //!   point tool clicked on a point adds nothing, and says so (#278's D).
@@ -155,9 +157,11 @@ pub struct Context<'a> {
     pub automatic_relations: bool,
     /// SolidWorks' *For construction* (X): every line, circle, and arc a tool adds is
     /// `construction: true`, and its [`Preview::construction`] says so, for the canvas to
-    /// dash them. Points are left as the tool makes them (a centre rectangle's centre is
-    /// construction either way, every other point not), and the relations inferred are the
-    /// same. Smart Dimension, which adds no curve, doesn't read it.
+    /// dash them; so is every new point the tool adds, a curve's or the Point tool's, since a
+    /// hole goes at every point that isn't construction (docs/ports/hole.md, decision 2).
+    /// Without it, only a centre rectangle's centre is construction. A point a click shares
+    /// is left as it is, and the relations inferred are the same. Smart Dimension, which adds
+    /// nothing, doesn't read it.
     pub construction: bool,
     /// The newest read's states: its points' (fully defined or not) are what a drawing tool
     /// reads to leave out an inferred relation the sketch already fixes (#278's G as amended,
@@ -450,8 +454,10 @@ pub struct Preview {
     /// or behind, where no arc passes.
     pub guides: Vec<[Xy; 2]>,
     /// Whether the entity's `lines`, `circles`, and `arcs` are construction, as the add
-    /// will make them ([`Context::construction`]): the canvas dashes them. The guides are
-    /// guides whatever it says.
+    /// will make them ([`Context::construction`]): the canvas dashes them. Its new `points`
+    /// are construction with them, as the add makes them; `construction_points` are those
+    /// construction whatever it says (a centre rectangle's centre). The guides are guides
+    /// whatever it says.
     pub construction: bool,
     /// What the entity under way measures, for the canvas to label, and nothing else: a
     /// line's length from its start to the pointer's end; a rectangle's width, then its

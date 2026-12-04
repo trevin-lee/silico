@@ -163,7 +163,8 @@ fn effect(command: Command) -> Effect {
         | Command::Timeline
         | Command::Meshes
         | Command::Sketch
-        | Command::Pattern => Effect::Reads,
+        | Command::Pattern
+        | Command::HoleSizes => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -378,6 +379,10 @@ fn words(command: Command) -> (&'static str, String) {
             "Schema",
             "The document's JSON Schema, or a command's request and result schemas. Takes no session.",
         ),
+        Command::HoleSizes => (
+            "Hole sizes",
+            "The standard sizes a `hole` is filled from: ISO 273's clearance hole diameters by metric screw size and fit (fine, medium, coarse: close, normal, loose), and ISO 2306's tap drill diameters by metric coarse thread, each table citing its standard and the reproduction its rows were checked against. A hole stores only the numbers, so copy a value into its `diameter`. Takes no session.",
+        ),
         Command::MassProperties => (
             "Mass properties",
             "The volume, area, and centre of mass of one feature's solid, or of every body.",
@@ -459,6 +464,7 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::Outline
         | Command::Diff
         | Command::Schema
+        | Command::HoleSizes
         | Command::CacheClear
         | Command::Export
         | Command::DragBegin

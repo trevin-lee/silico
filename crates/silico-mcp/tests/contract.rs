@@ -121,6 +121,7 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         "meshes",
         "sketch",
         "pattern",
+        "hole_sizes",
     ];
     let destructive = [
         "commit",
@@ -397,8 +398,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // request of a revision (Fable's restore, 2026-11-04); and diff's request and result of
     // the file on disk (Fable's 6d decision, the same day); and M6.3's warning,
     // `instances_changed_nothing`; and M6.5's 6, pattern's: its request, its three results
-    // (a linear pattern, a polar pattern, and a mirror), and its two refusals.
-    assert_eq!(seen, 204);
+    // (a linear pattern, a polar pattern, and a mirror), and its two refusals; and the
+    // hole's `hole_sizes`, its request and its result.
+    assert_eq!(seen, 206);
 }
 
 #[test]

@@ -32267,6 +32267,556 @@
         "type": "object"
       },
       "title": "Read a pattern"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Hole sizes"
+      },
+      "description": "The standard sizes a `hole` is filled from: ISO 273's clearance hole diameters by metric screw size and fit (fine, medium, coarse: close, normal, loose), and ISO 2306's tap drill diameters by metric coarse thread, each table citing its standard and the reproduction its rows were checked against. A hole stores only the numbers, so copy a value into its `diameter`. Takes no session.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`hole_sizes`'s request: it has no fields. It takes no session, so its response's\n`session` is null.",
+        "title": "HoleSizesRequest",
+        "type": "object"
+      },
+      "name": "hole_sizes",
+      "outputSchema": {
+        "$defs": {
+          "ClearanceRow": {
+            "additionalProperties": false,
+            "description": "A clearance hole's diameters for one screw size, in each of ISO 273's three series:\nfine (H12), medium (H13), and coarse (H14), SolidWorks' close, normal, and loose.",
+            "properties": {
+              "coarse": {
+                "$ref": "#/$defs/Length",
+                "description": "The coarse series' hole diameter (loose)."
+              },
+              "fine": {
+                "$ref": "#/$defs/Length",
+                "description": "The fine series' hole diameter (close)."
+              },
+              "medium": {
+                "$ref": "#/$defs/Length",
+                "description": "The medium series' hole diameter (normal): the hole dialog's first fit."
+              },
+              "size": {
+                "description": "The screw's size, `M6`.",
+                "type": "string"
+              },
+              "thread": {
+                "$ref": "#/$defs/Length",
+                "description": "The screw's nominal diameter."
+              }
+            },
+            "required": [
+              "coarse",
+              "fine",
+              "medium",
+              "size",
+              "thread"
+            ],
+            "type": "object"
+          },
+          "ClearanceTable": {
+            "additionalProperties": false,
+            "description": "ISO 273's clearance holes, with where they come from.",
+            "properties": {
+              "checked_against": {
+                "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
+                "type": "string"
+              },
+              "fills": {
+                "$ref": "#/$defs/Fills",
+                "description": "What its values fill: `diameter`."
+              },
+              "rows": {
+                "description": "Each size, from the smallest.",
+                "items": {
+                  "$ref": "#/$defs/ClearanceRow"
+                },
+                "type": "array"
+              },
+              "standard": {
+                "description": "The standard, `ISO 273:1979`.",
+                "type": "string"
+              },
+              "taken_from": {
+                "description": "The table the values were taken from: FreeCAD 1.1.3's.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The standard's title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "checked_against",
+              "fills",
+              "rows",
+              "standard",
+              "taken_from",
+              "title"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "Fills": {
+            "description": "What a table's values fill in a hole: `diameter`, its `diameter`. (The head-cut tables, when they come, fill its `head`.)",
+            "enum": [
+              "diameter"
+            ],
+            "type": "string"
+          },
+          "Length": {
+            "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "type": "number"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          },
+          "TapDrillRow": {
+            "additionalProperties": false,
+            "description": "The drill for one ISO metric coarse thread: a tapped hole's diameter, the thread not\nmodelled (SolidWorks' tapped hole \"cuts the hole at the tap drill diameter\").",
+            "properties": {
+              "pitch": {
+                "$ref": "#/$defs/Length",
+                "description": "The thread's pitch, coarse."
+              },
+              "size": {
+                "description": "The thread's size, `M6`.",
+                "type": "string"
+              },
+              "tap_drill": {
+                "$ref": "#/$defs/Length",
+                "description": "The tap drill's diameter."
+              },
+              "thread": {
+                "$ref": "#/$defs/Length",
+                "description": "The thread's nominal diameter."
+              }
+            },
+            "required": [
+              "pitch",
+              "size",
+              "tap_drill",
+              "thread"
+            ],
+            "type": "object"
+          },
+          "TapDrillTable": {
+            "additionalProperties": false,
+            "description": "ISO 2306's tap drills, with where they come from.",
+            "properties": {
+              "checked_against": {
+                "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
+                "type": "string"
+              },
+              "fills": {
+                "$ref": "#/$defs/Fills",
+                "description": "What its values fill: `diameter`."
+              },
+              "rows": {
+                "description": "Each size, from the smallest.",
+                "items": {
+                  "$ref": "#/$defs/TapDrillRow"
+                },
+                "type": "array"
+              },
+              "standard": {
+                "description": "The standard, `ISO 2306:1972`.",
+                "type": "string"
+              },
+              "taken_from": {
+                "description": "The table the values were taken from: FreeCAD 1.1.3's.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The standard's title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "checked_against",
+              "fills",
+              "rows",
+              "standard",
+              "taken_from",
+              "title"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`hole_sizes`'s result: the standard sizes a hole is filled from, as the hole dialog fills\none (docs/ports/hole.md, section 3). A hole holds only the numbers (`diameter`, `head`):\nno standard, size, or fit is stored, so a value taken from here may be changed freely.",
+                "properties": {
+                  "clearance": {
+                    "$ref": "#/$defs/ClearanceTable",
+                    "description": "ISO 273's clearance holes for metric screws: a hole's `diameter` for a screw that\npasses through, by size and fit."
+                  },
+                  "tap_drill": {
+                    "$ref": "#/$defs/TapDrillTable",
+                    "description": "ISO 2306's tap drills for ISO metric coarse threads: a tapped hole's `diameter`, the\nthread not modelled, by size."
+                  }
+                },
+                "required": [
+                  "clearance",
+                  "tap_drill"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Hole sizes"
     }
   ]
 }

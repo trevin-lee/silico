@@ -301,8 +301,9 @@ const POINT: Button = registered(
     Does::Tool(Choice::Draw(ToolKind::Point)),
 );
 /// Construction, as the prototype has it: the selected curves switched between profile and
-/// construction (`Tab::sketch_construction`); with no curve selected, the palette's setting
-/// for the curves drawn next. Shown pressed while that setting is on.
+/// construction, and the selected points with them (`Tab::sketch_construction`); with no
+/// curve or point selected, the palette's setting for the curves drawn next and their new
+/// points. Shown pressed while that setting is on.
 const CONSTRUCTION: Button = registered(shortcuts::Command::Construction, Does::Construction);
 const TRIM: Button = registered(shortcuts::Command::Trim, Does::Tool(Choice::Trim));
 /// SolidWorks' Extend Entities, a tool of its own beside Trim's drag-extend, as the

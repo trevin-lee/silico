@@ -478,7 +478,11 @@ mod ffi {
             warnings: &mut Vec<String>,
             skipped: &mut Vec<SkippedElement>,
         ) -> Result<UniquePtr<Shape>>;
-        fn make_copies(tool: &Shape, placements: &[CopyPlacement]) -> Result<UniquePtr<Shape>>;
+        fn make_copies(
+            tool: &Shape,
+            placements: &[CopyPlacement],
+            with_tool: bool,
+        ) -> Result<UniquePtr<Shape>>;
         fn copies_boolean(
             op: BooleanOp,
             base: &Shape,
@@ -1881,8 +1885,11 @@ pub fn boolean(op: BooleanOp, base: &Shape, tool: &Shape) -> Result<Built, Kerne
 /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
 /// boolean, each copy a tool of its own (docs/ports/patterns.md, §7, *The kernel*): a rigid
 /// move is a location, as [`translate`] places a shape, and a reflection a rebuilt copy
-/// (`from_brep` refuses a location that mirrors). The history has `base` as input 0 and copy
-/// k (at `placements[k - 1]`) as input k, each copy's elements numbered as the tool's. The
+/// (`from_brep` refuses a location that mirrors). With `with_tool`, the tool where it is is
+/// a tool of the boolean too, before its copies (a hole's, docs/ports/hole.md, §7.4), and
+/// `placements` may be empty. The history has `base` as input 0 and copy k (at
+/// `placements[k - 1]`) as input k, or, with the tool, the tool as input 1 and copy k as
+/// input k + 1; each copy's elements numbered as the tool's. The
 /// placements are checked first ([`silico_protocol::check_copies`]); then it's refused and
 /// checked as [`boolean`] is: an empty base or tool, an empty result, one turned inside
 /// out, and the result check every operation's passes, each copy taking the tool's
@@ -1892,8 +1899,9 @@ pub fn copies(
     base: &Shape,
     tool: &Shape,
     placements: &[Placement],
+    with_tool: bool,
 ) -> Result<Built, KernelError> {
-    silico_protocol::check_copies(placements).map_err(|refused| {
+    silico_protocol::check_copies(placements, with_tool).map_err(|refused| {
         KernelError::new(Refusal::InvalidParameter {
             parameter: refused.parameter,
             message: refused.message,
@@ -1901,7 +1909,8 @@ pub fn copies(
     })?;
     let boolean = op.boolean();
     let name = boolean.name().to_lowercase();
-    let _span = tracing::debug_span!("copies", op = %name, copies = placements.len()).entered();
+    let _span =
+        tracing::debug_span!("copies", op = %name, copies = placements.len(), with_tool).entered();
     let operation = Operation::Boolean { op: boolean };
     let (base_inner, tool_inner) = (base.get()?, tool.get()?);
     for (role, input) in [(Role::Base, base_inner), (Role::Tool, tool_inner)] {
@@ -1912,8 +1921,10 @@ pub fn copies(
             }));
         }
     }
+    // With the tool, the bridge puts the tool itself first, where it is, before its copies;
+    // a copy that can't be made is named by its place in `placements`, from 0.
     let placements: Vec<ffi::CopyPlacement> = placements.iter().map(copy_placement).collect();
-    let copies = ffi::make_copies(tool_inner, &placements)
+    let copies = ffi::make_copies(tool_inner, &placements, with_tool)
         .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     let copies = copies.as_ref().ok_or_else(|| {
         KernelError::new(Refusal::NothingReturned {
@@ -1947,7 +1958,14 @@ pub fn copies(
     if !skipped.is_empty() {
         tracing::warn!(
             "OCCT skipped intersecting {} in the {name} of copies, taking them as not meeting",
-            skipped_words(&skipped, copies_input)
+            skipped_words(
+                &skipped,
+                if with_tool {
+                    copies_with_tool_input
+                } else {
+                    copies_input
+                }
+            )
         );
     }
     let result = built.as_ref().ok_or_else(|| {
@@ -1990,9 +2008,12 @@ pub fn copies(
         }));
     }
     // Every copy has the tool's elements, in its order (the bridge checked), so each is
-    // counted as the tool.
+    // counted as the tool; the tool itself, with `with_tool`, among them.
     let inputs: Vec<&ffi::Shape> = std::iter::once(base_inner)
-        .chain(std::iter::repeat_n(tool_inner, placements.len()))
+        .chain(std::iter::repeat_n(
+            tool_inner,
+            usize::from(with_tool) + placements.len(),
+        ))
         .collect();
     let history = history_of(&inputs, result, &entries)?;
     Ok(Built {
@@ -2296,6 +2317,16 @@ fn copies_input(input: u32) -> String {
     match input {
         0 => "the base".to_owned(),
         k => format!("copy {k}"),
+    }
+}
+
+/// A copies boolean's input in words when the tool is one of its tools: `the base` (input
+/// 0), `the tool` (input 1), or `copy k` (input k + 1).
+fn copies_with_tool_input(input: u32) -> String {
+    match input {
+        0 => "the base".to_owned(),
+        1 => "the tool".to_owned(),
+        k => format!("copy {}", k - 1),
     }
 }
 
@@ -2700,7 +2731,7 @@ mod imports;
 
 #[cfg(test)]
 mod tests {
-    use super::{boolean_input, copies_input, ffi, skipped_words};
+    use super::{boolean_input, copies_input, copies_with_tool_input, ffi, skipped_words};
 
     /// An element of the bridge's: its kind, its input (0 the base, 1 the tool), its number
     /// there (0 for no input's).
@@ -2730,6 +2761,21 @@ mod tests {
         assert_eq!(
             skipped_words(&pairs, copies_input),
             "the base's Face2 with copy 1's Face3 and copy 998's Edge7 with a vertex OCCT made"
+        );
+    }
+
+    #[test]
+    fn with_its_tool_a_copies_booleans_skipped_pairs_name_the_tool_then_each_copy() {
+        // Input 0 the base, input 1 the tool, input k + 1 copy k.
+        let pairs = [
+            face(0, 2),
+            face(1, 3),
+            element(ffi::Kind::Edge, 2, 7),
+            element(ffi::Kind::Face, 1000, 1),
+        ];
+        assert_eq!(
+            skipped_words(&pairs, copies_with_tool_input),
+            "the base's Face2 with the tool's Face3 and copy 1's Edge7 with copy 999's Face1"
         );
     }
 

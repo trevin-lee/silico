@@ -138,6 +138,8 @@ mod face_sketch_add;
 mod face_sketch_read;
 #[path = "fingerprint.rs"]
 mod fingerprint;
+#[path = "hole_sizes.rs"]
+mod hole_sizes;
 #[path = "mass_properties.rs"]
 mod mass_properties;
 #[path = "measures.rs"]

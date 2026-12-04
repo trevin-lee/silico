@@ -585,7 +585,15 @@ fn the_commands_a_session_runs_are_the_wires_in_the_designs_order() {
         .collect();
     assert_eq!(
         others,
-        ["version", "open", "status", "cancel", "schema", "read_logs"]
+        [
+            "version",
+            "open",
+            "status",
+            "cancel",
+            "schema",
+            "read_logs",
+            "hole_sizes"
+        ]
     );
     // The design's reads of the published model (section 2: those that take `model`; and
     // M5.0's A8, `meshes`, `sketch`, and `timeline`; and M6.5's `pattern`).

@@ -1052,7 +1052,8 @@ fn schema_refuses_names_that_arent_names_safely_and_briefly() {
                 "undo",
                 "redo",
                 "diff",
-                "pattern"
+                "pattern",
+                "hole_sizes"
             ]
         );
         assert!(printable(error.message()), "{of:?}: {:?}", error.message());

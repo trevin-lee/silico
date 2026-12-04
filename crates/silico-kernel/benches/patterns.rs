@@ -103,6 +103,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &base.shape,
         &tool,
         &placements,
+        false,
     )?)?;
     let step = start.elapsed();
     writeln!(

@@ -389,12 +389,14 @@ fn every_op() -> Vec<Op> {
                     offset: [0.0, 5e-324, 3.000_000_000_000_000_4],
                 },
             ],
+            with_tool: false,
         },
         Op::Copies {
             base: ShapeData::unchecked(Blob::inline(vec![])),
             tool: ShapeData::checked(Blob::inline(vec![1]), false),
             op: CopiesOp::Cut,
             placements: vec![],
+            with_tool: true,
         },
         // A thick solid by each join, with values at the edges of what's allowed and past them.
         Op::ThickSolid {

@@ -723,12 +723,15 @@ const DIMENSION: Entry = entry(
 )
 .with_icon(Icon::Dimension);
 /// Construction's help line, the button's and the shortcut sheet's: the approved
-/// prototype's (app.js), and a clause for no curve selected, which it doesn't cover.
+/// prototype's (app.js), then Silico's own clauses: selected points switched too (a hole
+/// goes at every point that isn't construction, docs/ports/hole.md, decision 2), and what
+/// it does with none selected, which the prototype doesn't cover.
 pub const CONSTRUCTION_HELP: &str = "Toggles the selected curves between profile and \
-    construction; with none selected, whether the next curves are drawn as construction";
+    construction, and selected points too; with none selected, whether the next curves are \
+    drawn as construction";
 
-/// Construction: X switches the selected curves between profile and construction, or, with
-/// none selected, the palette's setting for the curves drawn next.
+/// Construction: X switches the selected curves and points between profile and
+/// construction, or, with none selected, the palette's setting for the curves drawn next.
 const CONSTRUCTION: Entry = entry(
     Command::Construction,
     "Construction",
