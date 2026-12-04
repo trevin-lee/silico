@@ -1142,3 +1142,90 @@ fn the_order_a_sketch_lists_its_points_in_changes_no_request() {
         assert_eq!(calls(&order), first, "{order:?}");
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// D2: patterns of holes at the gate's cap (section 7.7)
+// ---------------------------------------------------------------------------------------
+
+/// The plate, a hole of `count` points through it, and a mirror of the hole.
+fn mirrored_holes(count: u32) -> String {
+    let points: Vec<[f64; 2]> = (0..count)
+        .map(|i| [f64::from(i) * 0.05 - 12.0, 0.0])
+        .collect();
+    document(&with(
+        vec![
+            rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
+            pad("p0000001", None, "s0000001", &down("10")),
+        ],
+        &[
+            at("s0000002", "xy", &points),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "0.01",
+                NONE,
+                &through_all(false),
+            ),
+            super::pattern_docs::mirror(
+                "m0000001",
+                "h0000001",
+                &super::pattern_docs::of("h0000001"),
+                "yz",
+            ),
+        ],
+    ))
+}
+
+#[test]
+fn a_mirror_of_exactly_a_thousand_holes_is_taken_and_of_one_more_point_refused() {
+    // The cap counts the original's holes too: a mirror's 2 instances of 500 points are
+    // 1,000 holes, the cap itself; of 501, 1,002, past it, refused naming the hole's place.
+    validate(&read(mirrored_holes(500).as_bytes()).unwrap()).unwrap();
+    let invalid = validate(&read(mirrored_holes(501).as_bytes()).unwrap()).unwrap_err();
+    assert_eq!(invalid.total(), 1, "{:?}", invalid.errors());
+    let error = &invalid.errors()[0];
+    assert_eq!(error.parameter(), Some("copies.features.0"));
+    assert_eq!(
+        error.message(),
+        "mirror m0000001 places 2 instances of hole h0000001's 501 holes, 1002 holes in all, more than the 1000 a pattern may have"
+    );
+}
+
+#[test]
+fn a_pattern_of_a_hole_whose_counts_overflow_is_refused_and_never_panics() {
+    // Two directions of u32::MAX each: their product overflows a u32 and a u64's multiply
+    // by the points too; the gate refuses it (the instance cap), and nothing panics.
+    let document = document(&with(
+        vec![
+            rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
+            pad("p0000001", None, "s0000001", &down("10")),
+        ],
+        &[
+            at("s0000002", "xy", &[[0.0, 0.0], [5.0, 0.0]]),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "1",
+                NONE,
+                &through_all(false),
+            ),
+            super::pattern_docs::linear_as(
+                "t0000001",
+                "h0000001",
+                &super::pattern_docs::of("h0000001"),
+                &[
+                    super::pattern_docs::direction("x", "spacing", "1", u32::MAX),
+                    super::pattern_docs::direction("y", "spacing", "1", u32::MAX),
+                ],
+                "[]",
+            ),
+        ],
+    ));
+    let result = read(document.as_bytes()).map(|d| validate(&d));
+    assert!(
+        matches!(result, Err(_) | Ok(Err(_))),
+        "a pattern of 2^64 instances was taken"
+    );
+}
