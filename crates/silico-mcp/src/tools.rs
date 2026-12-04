@@ -218,6 +218,10 @@ pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in 
 /// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
 /// `pattern`'s descriptions.
 pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies.";
+/// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
+/// said after [`PATTERNS`] in `initialize`'s instructions, and in `add_feature`'s
+/// description.
+pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -408,7 +412,13 @@ fn words(command: Command) -> (&'static str, String) {
         ),
     };
     let tips: &[&str] = match command {
-        Command::AddFeature => &[SKETCH_FIRST, PATTERNS, IN_A_TRANSACTION, READ_CURRENT],
+        Command::AddFeature => &[
+            SKETCH_FIRST,
+            PATTERNS,
+            SHELLS,
+            IN_A_TRANSACTION,
+            READ_CURRENT,
+        ],
         Command::Pattern => &[PATTERNS, READ_CURRENT],
         Command::Begin
         | Command::Commit
