@@ -153,11 +153,12 @@ trap 'rm -f "$nextest_config"' EXIT
 # limit: its small baseline leaves it at the 30-minute floor. cargo-mutants has no upper
 # bound on the limit, and the worst case is a mutant that slows tests without failing them
 # (one that fails a test ends the run there: the profile keeps nextest's fail-fast), which
-# runs to the limit. On CI's hosted runners (mutants.yml) a shard holds 40 mutants in a job of
-# 6 hours: a caught one takes about 2 minutes, so some 80 minutes of them, and its setup and
-# baseline under half an hour, leave about 3.5 hours, room for six mutants that run to a
-# 30-minute limit, or fewer at a longer one (a baseline past 450 s). A shard past them ends at
-# its job's limit, and the summary reads it incomplete. (On the CI VM, loaded, at 80 mutants
+# runs to the limit. On CI's hosted runners (mutants.yml) a shard holds about 180 minutes of
+# mutants, each estimated by the tests it runs (.github/mutants-tests.py --minutes), and at
+# most 40, in a job of 6 hours (350 minutes): with its setup and baseline under half an hour,
+# that leaves about 2.5 hours for mutants slower than their estimate, room for four that run
+# past it to a 30-minute limit, or fewer at a longer one (a baseline past 450 s). A shard past
+# them ends at its job's limit, and the summary reads it incomplete. (On the CI VM, loaded, at 80 mutants
 # a shard of 24 hours, run 44253716210's took about 250 s each against a 1305 s baseline.) A
 # fixed 30 minutes would instead time out every mutant once the baseline passed it, each a
 # timeout triaged as missed.

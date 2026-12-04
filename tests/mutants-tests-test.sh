@@ -2,9 +2,11 @@
 # .github/mutants-tests.py, the tests a mutants run gives each mutant when its `tests` input
 # is empty, against a made-up workspace shaped as Silico's is: a protocol every package uses,
 # silico-worker and the worker packages built on it (kernel, render), silico-core, which runs
-# the workers from disk without depending on them, and mcp, cli and app above it, the kernel
+# the workers from disk without depending on them, and mcp, cli, oracle and app above it, the kernel
 # and the render worker taking core as a dev-dependency. Each case says which tests it expects, worked by hand from
-# that graph. Needs bash and python3; no network. `pixi run test` runs it.
+# that graph. Then the minutes it expects mutants to take with the tests they run (--minutes),
+# worked by hand from the figures in its docstring. Needs bash and python3; no network.
+# `pixi run test` runs it.
 #
 #   pixi run test-ci-decisions   (or bash tests/mutants-tests-test.sh)
 set -euo pipefail
@@ -33,6 +35,7 @@ graph = {
     "silico-core": ["silico-protocol:normal", "silico-core:dev"],
     "silico-mcp": ["silico-core:normal"],
     "silico-cli": ["silico-core:normal", "silico-mcp:normal"],
+    "silico-oracle": ["silico-core:normal"],
     "silico-app": ["silico-core:normal", "silico-render:normal", "silico-font:normal"],
     "silico-font": [],
     "silico-gen": [],
@@ -89,7 +92,7 @@ expect font "silico-app silico-font" "(silico-font)" "$(m silico-font)"
 expect union "silico-app silico-cli silico-mcp" "(silico-app silico-mcp)" "$(m silico-mcp)" "$(m silico-app)"
 # silico-core: its dependents, the kernel's and the render worker's dev-dependencies on it
 # among them; a dev-dependency isn't linked into a worker, so core is in none.
-expect core "silico-app silico-cli silico-core silico-kernel silico-mcp silico-render" "(silico-core)" "$(m silico-core)"
+expect core "silico-app silico-cli silico-core silico-kernel silico-mcp silico-oracle silico-render" "(silico-core)" "$(m silico-core)"
 # A build-dependency counts: the dependent's build script runs the mutated code; and so does
 # what depends on the dependent, at any depth.
 expect build "silico-gen silico-top silico-uses-gen" "(silico-gen)" "$(m silico-gen)"
@@ -110,5 +113,49 @@ expect none "" "no mutants"
 expect stray "" "a mutant in tools/x.rs is in no package of the workspace" "tools/x.rs:1:1: replace g with ()"
 # A package whose name another's begins with isn't taken for it (silico-core vs silico-corex).
 expect prefix "" "a mutant in crates/silico-corex/src/lib.rs is in no package" "$(m silico-corex)"
+
+# minutes NAME WANT TESTS MUTANT...: the minutes mutants named as `cargo mutants --list` names
+# them are expected to take, each running TESTS' tests (empty: every workspace test). The
+# figures: 2 a mutant with tests that drive no worker or FreeCAD, 7 with silico-core's,
+# silico-kernel's, silico-sketch's, silico-render's, or silico-oracle's among them, 9 with
+# every workspace test, and 12 for a silico-oracle mutant, whichever tests it runs.
+minutes() {
+  local name=$1 want=$2 tests=$3 got
+  shift 3
+  printf '%s\n' "$@" >"$tmp/mutants.txt"
+  got=$(python3 -I "$repo/.github/mutants-tests.py" --minutes "$tmp/metadata.json" "$tmp/mutants.txt" "$tests")
+  [ "$got" = "$want" ] || fail "$name: $got minutes, not $want"
+  passed=$((passed + 1))
+}
+
+core_tests="silico-app silico-cli silico-core silico-kernel silico-mcp silico-oracle silico-render"
+# silico-app's mutants with its tests alone: 2 each, 3 × 2.
+minutes app 6 "silico-app" "$(m silico-app)" "$(m silico-app)" "$(m silico-app)"
+# silico-mcp's with its and the CLI's: 2.
+minutes mcp 2 "silico-cli silico-mcp" "$(m silico-mcp)"
+# silico-core's with its dependents' (the kernel's and the render worker's among them): 7 each.
+minutes core 14 "$core_tests" "$(m silico-core)" "$(m silico-core)"
+# An app mutant in that run runs the same tests as core's: 7, not 2.
+minutes app-with-core 14 "$core_tests" "$(m silico-core)" "$(m silico-app)"
+# Every workspace test: 9 each, whatever the package (protocol's, then the app's).
+minutes workspace 18 "" "$(m silico-protocol)" "$(m silico-app)"
+# One slow package among quick ones decides: the kernel's tests named alone, 7.
+minutes kernel 7 "silico-kernel" "$(m silico-kernel)"
+minutes mixed-tests 7 "silico-app silico-sketch" "$(m silico-app)"
+# Each slow package on its own: the render worker's tests (as #634 asked for them),
+# silico-core's, and silico-oracle's asked for a core mutant.
+minutes render 7 "silico-render" "$(m silico-render)"
+minutes core-alone 7 "silico-core" "$(m silico-core)"
+minutes oracle-tests 7 "silico-oracle" "$(m silico-core)"
+# A silico-oracle mutant is 12 with its own tests, with core's beside them, and with every
+# workspace test; core's beside it in that run stay at 7: 12 + 12 + 7 + 12.
+minutes oracle 12 "silico-oracle" "$(m silico-oracle)"
+minutes oracle-with-core 31 "$core_tests" "$(m silico-oracle)" "$(m silico-oracle)" "$(m silico-core)"
+minutes oracle-every 12 "" "$(m silico-oracle)"
+# A mutant in no package of the workspace is taken at the slowest figure, 12, beside an app
+# one at 2.
+minutes stray 14 "silico-app" "tools/x.rs:1:1: replace g with ()" "$(m silico-app)"
+# No mutants (an empty line is none): 0.
+minutes none 0 "silico-app" ""
 
 echo "mutants-tests: $passed cases passed"
