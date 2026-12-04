@@ -546,3 +546,112 @@ fn a_fillet_naming_a_hole_sketchs_edge_whole_is_offered_no_sweeps_edge() {
         error.message()
     );
 }
+
+#[test]
+fn a_roles_refusal_under_the_wrong_kind_says_what_a_curves_or_a_points_role_names() {
+    // Section 7.6: a curve's role names a face it sweeps, or its seam (an edge); a point's,
+    // the circle it sweeps (an edge), or itself (a vertex). Each refusal says which.
+    for (text, why) in [
+        (
+            "h0000001.hole.Vertex(M wall s0000003.sketch.Vertex.0a1b2c3d)",
+            "`wall` names no vertex: a curve's role names a face it sweeps, or its seam (an edge)",
+        ),
+        (
+            "h0000001.hole.Face(G rim s0000003.sketch.Vertex.0a1b2c3d)",
+            "`rim` names no face: a point's role names the circle it sweeps (an edge), or itself (a vertex)",
+        ),
+    ] {
+        let error = Name::parse(text, &makers).unwrap_err();
+        assert_eq!(error.why, why, "{text}");
+    }
+}
+
+/// The hole's wall at its point: the builder's name of three levels (the derived name, the
+/// role, the sketch's point) and three names written out, a role being a name of its own
+/// (`Name::Role`, which the builder counts as it counts any name made of another).
+const WALL: &str = "h0000001.hole.Face(G wall s0000003.sketch.Vertex.0a1b2c3d)";
+
+#[test]
+fn a_role_is_a_level_of_a_name_as_the_builder_counts_it() {
+    // A name at most 256 deep, as a map holds (naming/build.rs's MOST_DEPTH): the wall is 3
+    // deep, and each `~2` a level more, so with 253 it's 256, read; with 254, 257, refused.
+    let read = |tildes: usize| Name::parse(&format!("{WALL}{}", "~2".repeat(tildes)), &makers);
+    assert!(read(253).is_ok(), "{:?}", read(253).err());
+    let error = read(254).unwrap_err();
+    assert!(
+        error.why.contains("a name nested more than 256 deep"),
+        "{}",
+        error.why
+    );
+}
+
+#[test]
+fn a_role_is_a_name_written_out_as_the_builder_counts_it() {
+    // At most 4,096 names written out, as a map holds (naming/build.rs's MOST_WEIGHT): a cut
+    // of five sources at each level is 1, 6, 31, 156, 781, 3,906 names deep 0 to 5; the
+    // hole's face of three such cuts and the wall's role at its point is 1 + 3,906 + 156 +
+    // 31 + 2 = 4,096 names, read; with the third cut repeated (`~2`, a name more), 4,097,
+    // refused. In both the last name counted is the role's.
+    fn wide(level: u32) -> String {
+        if level == 0 {
+            return "b0000001.box.Face1".to_owned();
+        }
+        let inner = wide(level - 1);
+        let sources: Vec<String> = (0..5).map(|_| format!("G {inner}")).collect();
+        format!("c0000001.cut.Face({})", sources.join(", "))
+    }
+    let face = |third: &str| {
+        format!(
+            "h0000001.hole.Face(G {}, G {}, G {third}, G wall s0000003.sketch.Vertex.0a1b2c3d)",
+            wide(5),
+            wide(3)
+        )
+    };
+    let most = face(&wide(2));
+    let name = Name::parse(&most, &makers).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(name.to_string(), most);
+    let error = Name::parse(&face(&format!("{}~2", wide(2))), &makers).unwrap_err();
+    assert!(
+        error
+            .why
+            .contains("a name of more than 4096 names written out"),
+        "{}",
+        error.why
+    );
+}
+
+#[test]
+fn a_fillet_naming_a_pads_sketch_edge_whole_is_offered_the_pads_edge_as_m36_words_it() {
+    // Beside the hole's case above (offered nothing), the sweep's, which the same words
+    // serve: docs/design/m3.6-sketch-features.md's "s0000001 is a sketch: its elements are in
+    // no solid; name what a feature made of it (p0000001.pad.Edge(M s0000001.sketch.Edge.
+    // ...))", the start edge a one-sided pad made of the curve (S4). A symmetric pad starts
+    // off the sketch's plane, so it's offered only the form its own edges take.
+    let features = |extent: &str| {
+        vec![
+            rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
+            pad("p0000001", None, "s0000001", extent),
+            r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "Fillet", "base": "p0000001", "edges": ["s0000001.sketch.Edge.na000001"], "radius": 0.5}"#
+                .to_owned(),
+        ]
+    };
+    let error = problem(&features(
+        r#"{"type": "one_side", "length": 10, "reversed": false}"#,
+    ));
+    assert_eq!(error.parameter(), Some("edges.0"));
+    assert!(
+        error.message().ends_with(
+            "s0000001 is a sketch: its elements are in no solid; name what a feature made of it (p0000001.pad.Edge(M s0000001.sketch.Edge.na000001)), at column 1"
+        ),
+        "{}",
+        error.message()
+    );
+    let error = problem(&features(r#"{"type": "symmetric", "length": 10}"#));
+    assert!(
+        error.message().ends_with(
+            "name what a feature made of it (an edge p0000001 made, as it names it: p0000001.pad.Edge(...); its extent, symmetric, doesn't start at the sketch's plane, so no edge of it is the curve's own), at column 1"
+        ),
+        "{}",
+        error.message()
+    );
+}
