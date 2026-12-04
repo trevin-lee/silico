@@ -8654,6 +8654,22 @@ fn a_curve_switched_takes_its_points_where_no_profile_curve_uses_them() {
             ]
         )
     );
+    // A curve already construction counts though it isn't picked: with the left side
+    // construction, the bottom switched leaves its corner with the left, pa000001, used by
+    // construction curves alone, so it follows; pa000002, with the profile right, stays.
+    let mut built = sketch.clone();
+    built.lines[3].construction = true;
+    assert_eq!(built.lines[3].id, id("na000004"));
+    assert_eq!(
+        switched(&built, &[element("na000001")]),
+        switch(
+            true,
+            &[
+                "lines.na000001.construction",
+                "points.pa000001.construction"
+            ]
+        )
+    );
     // Back: the lone line and its ends construction, switched to profile, ends and all.
     let mut built = sketch.clone();
     for p in &mut built.points {
