@@ -807,3 +807,221 @@ fn a_first_point_past_a_kilometre_of_the_origin_or_a_far_point_along_z_is_refuse
         None
     );
 }
+
+#[test]
+fn a_heads_diameter_of_a_kilometre_is_taken_and_a_nanometre_more_is_refused() {
+    // Section 7.1: every length a hole holds is at most a kilometre. A counterbore exactly
+    // 1000000 mm across on a ⌀6 hole is wider than its hole and within the bound: taken. A
+    // nanometre more is refused at its diameter, in the bound's words.
+    let bore = |across: &str| HoleHead::Counterbore {
+        diameter: mm(across),
+        depth: mm("1"),
+    };
+    let through = HoleExtent::ThroughAll { reversed: false };
+    let taken = values_refused("h0000001", mm("6"), bore("1000000"), through);
+    assert!(taken.is_empty(), "{taken:?}");
+    let refused = values_refused("h0000001", mm("6"), bore("1000000.000001"), through);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].parameter, "head.diameter");
+    assert_eq!(
+        refused[0].message,
+        "hole head.diameter must be at most 1000000 mm (a kilometre), got 1000000.000001"
+    );
+}
+
+#[test]
+fn a_drill_points_shoulder_exactly_at_the_sketchs_plane_is_said_to_be_at_it() {
+    // Section 7.5: a drill point to the tip whose shoulder is within 1e-7 mm of the sketch's
+    // plane, or above it, is refused. ⌀482000.005457 at 30°: its cone is 241000.0027285 /
+    // tan 15° = 899424.254807 mm tall (by hand, to 5e-11), so with its tip 899424.254807
+    // down its shoulder is at the plane itself, neither down nor above it. In f64 the two are
+    // the same number (checked first), which is the boundary between "down" and "above".
+    let diameter = mm("482000.005457");
+    let angle = deg("30");
+    let depth = mm("899424.254807");
+    let h = diameter.mm() / 2.0 / libm::tan(silico_protocol::radians(30.0) / 2.0);
+    assert_eq!(
+        depth.mm(),
+        h,
+        "the case's cone is no longer its depth in f64"
+    );
+    let refused = blind_refused(
+        "h0000001",
+        diameter,
+        HoleHead::None,
+        depth,
+        DrillPoint::Angle {
+            angle,
+            depth_to: DepthTo::Tip,
+        },
+    )
+    .unwrap();
+    assert_eq!(refused.parameter, "extent.depth");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's drill point is 899424.254807 mm tall (30° on a 482000.005457 mm hole), so with its tip 899424.254807 mm down its shoulder is at the sketch's plane: it must be below the sketch's plane, by more than 1e-7 mm"
+    );
+}
+
+#[test]
+fn a_through_all_countersink_ending_exactly_1e7_above_the_length_is_refused_as_within_it() {
+    // Section 7.5: a head within 1e-7 mm of the hole's end, or past it, is refused. A
+    // countersink a nanometre wider than its ⌀6 hole at 118°: its cone is 0.0000005 / tan 59°
+    // ≈ 3.004e-7 deep (by hand). Through all of a length exactly 1e-7 more than that (the
+    // sum is exact in f64 here: the cone's depth lies in [2^-22, 2^-21), where 1e-7 is a
+    // whole number of its units, checked first), it ends 1e-7 above the hole's end: within
+    // OCCT's tolerance, so refused at its diameter, never drawn.
+    let sink = HoleHead::Countersink {
+        diameter: mm("6.000001"),
+        angle: deg("118"),
+    };
+    let cone = (6.000001 / 2.0 - 3.0) / libm::tan(silico_protocol::radians(118.0) / 2.0);
+    assert!((cone - 3.004e-7).abs() < 1e-10, "{cone}");
+    let length = cone + LENGTH_TOLERANCE;
+    assert_eq!(length - cone, LENGTH_TOLERANCE, "not 1e-7 apart in f64");
+    let refused = through("h0000001", mm("6"), sink, length).unwrap_err();
+    assert_eq!(refused.parameter, "head.diameter");
+    assert!(
+        refused
+            .message
+            .starts_with("hole h0000001's countersink, 6.000001 mm across at 118°, meets the hole's wall 0 mm down, within 1e-7 mm of the "),
+        "{}",
+        refused.message
+    );
+}
+
+#[test]
+fn a_through_all_countersink_meeting_the_wall_at_the_holes_end_is_said_to_meet_it_there() {
+    // Section 7.5's countersink, ⌀12 × 90° on a ⌀9 hole: its cone meets the wall (12 − 9) / 2
+    // / tan 45° = 1.5 down. Through all of exactly that length (as f64 works the cone), it
+    // meets the wall at the hole's end, neither below it nor short of it.
+    let sink = HoleHead::Countersink {
+        diameter: mm("12"),
+        angle: deg("90"),
+    };
+    let cone = (12.0 / 2.0 - 4.5) / libm::tan(silico_protocol::radians(90.0) / 2.0);
+    assert!((cone - 1.5).abs() < 1e-12, "{cone}");
+    let refused = through("h0000001", mm("9"), sink, cone).unwrap_err();
+    assert_eq!(refused.parameter, "head.diameter");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's countersink, 12 mm across at 90°, meets the hole's wall 1.5 mm down, at the 1.5 mm it goes through all of its base"
+    );
+}
+
+#[test]
+fn a_drill_point_to_the_shoulder_is_refused_only_past_a_kilometre() {
+    // Section 7.5: a drill point to the shoulder whose tip is past a kilometre down. ⌀6,
+    // 118°, 600 m deep: its tip is 600001.802582 down, well within a kilometre: taken.
+    let shoulder = |diameter: &str, depth: &str| {
+        blind_refused(
+            "h0000001",
+            mm(diameter),
+            HoleHead::None,
+            mm(depth),
+            DrillPoint::Angle {
+                angle: deg("118"),
+                depth_to: DepthTo::Shoulder,
+            },
+        )
+    };
+    assert_eq!(shoulder("6", "600000"), None);
+    // ⌀6.016367 at 118°: its cone is 3.0081835 / tan 59° = 1.807498999958 tall (by hand), so
+    // 999998.192501 deep its tip is 4.2e-11 short of a kilometre, which f64 adds up to
+    // exactly 1000000 (checked first): a tip at a kilometre, not past it, is taken.
+    let h = 6.016367 / 2.0 / tan59();
+    assert!((h - 1.807498999958).abs() < 1e-11, "{h}");
+    assert_eq!(
+        999998.192501 + h,
+        MAX_LENGTH,
+        "the case's tip isn't 1e6 in f64"
+    );
+    assert_eq!(shoulder("6.016367", "999998.192501"), None);
+    // A nanometre deeper is past it.
+    assert_eq!(
+        shoulder("6.016367", "999998.192502").unwrap().parameter,
+        "extent.drill_point.angle"
+    );
+}
+
+#[test]
+fn a_cone_is_slender_by_its_own_side_against_its_own_length_along_the_hole() {
+    // Section 7.5's last row. A drill point's side, of a hole of radius r at angle A, is
+    // r / sin(A/2) long and r / tan(A/2) along the hole: apart by r · tan(A/4) (by hand), its
+    // own cone's, whatever the hole's depth or its other curves.
+    let shoulder = |diameter: &str, angle: &str, depth: &str| {
+        blind_refused(
+            "h0000001",
+            mm(diameter),
+            HoleHead::None,
+            mm(depth),
+            DrillPoint::Angle {
+                angle: deg(angle),
+                depth_to: DepthTo::Shoulder,
+            },
+        )
+    };
+    // ⌀0.002 at 1°, 10 deep: 0.001 · tan 0.25° = 4.4e-6 apart, past 1e-7: a cone, taken
+    // (the depth below its shoulder isn't its cone's).
+    assert!((0.001 * libm::tan(silico_protocol::radians(0.25)) - 4.3634e-6).abs() < 1e-9);
+    assert_eq!(shoulder("0.002", "1", "10"), None);
+    // ⌀2 at 30°, 10 deep: 1 · tan 7.5° = 0.13 apart: taken.
+    assert_eq!(shoulder("2", "30", "10"), None);
+    // ⌀0.0002 at 0.1°, 1 deep: 0.0001 · tan 0.025° = 4.4e-8 apart, within 1e-7: a needle
+    // OCCT would build as a cylinder, refused at its angle.
+    assert!((0.0001 * libm::tan(silico_protocol::radians(0.025)) - 4.3633e-8).abs() < 1e-11);
+    let refused = shoulder("0.0002", "0.1", "1").unwrap();
+    assert_eq!(refused.parameter, "extent.drill_point.angle");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's drill point, 0.1° on a 0.0002 mm hole, is too slender for OCCT to build as a cone"
+    );
+}
+
+#[test]
+fn a_through_all_length_past_a_kilometre_says_the_length_it_would_be() {
+    // A base 4e5 mm on each side: 4e5 · √3 = 692820.323028 across, and through all of it
+    // 2.02 times that, 1399497.052516 (by hand), which the refusal says.
+    let frame = silico_protocol::FaceFrame {
+        origin: [0.0; 3],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 0.0, -1.0],
+    };
+    let error = through_faces(
+        &id("h0000001"),
+        &id("p0000001"),
+        Some([[0.0; 3], [4e5, 4e5, 4e5]]),
+        &[[0.0; 3], [0.0; 3]],
+        frame,
+        mm("6"),
+        HoleHead::None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.message(),
+        "hole h0000001 goes through all of its base p0000001 and its points, 692820.323028 mm across, which is 1399497.052516 mm: a hole may go at most 1000000 mm (a kilometre)"
+    );
+}
+
+#[test]
+fn two_points_at_one_place_a_hair_below_zero_are_placed_at_0_not_minus_0() {
+    // A place to the nanometre: (−1e-8, −2e-8) is (0, 0), written as the file writes 0,
+    // never "-0".
+    let (a, b) = (
+        ElementId::new("c0000001").unwrap(),
+        ElementId::new("c0000002").unwrap(),
+    );
+    let error = coincident(
+        &id("h0000001"),
+        &id("s0000003"),
+        &[
+            (&a, [-1e-8, -2e-8], [-1e-8, -2e-8, 0.0]),
+            (&b, [0.0, 0.0], [0.0, 0.0, 0.0]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        error.message(),
+        "hole h0000001's sketch s0000003 puts points c0000001 and c0000002 at one place, (0, 0), so two holes would be cut there"
+    );
+}

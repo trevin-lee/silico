@@ -858,3 +858,88 @@ fn a_cause_gives_each_of_its_different_advices_once() {
         );
     }
 }
+
+#[test]
+fn a_holes_cut_is_judged_by_s5_and_s7_in_a_holes_words() {
+    // docs/ports/hole.md, 7.4: a hole's result must be one solid (S5) that removes more than
+    // a billionth of its base (S7), each refusal `kernel_failed`, naming the hole, in a
+    // hole's words and with a hole's advice. On the 1000 mm³ cube a billionth is 1e-6 mm³.
+    use silico_core::sweep::{check_hole_result, hole_result_holds};
+    let hole = |after: Measured| {
+        check_hole_result(&fid("h0000001"), &fid(BASE), &cube(), &after).unwrap_err()
+    };
+    // A hole removing 90π (the design's ⌀6 through 10) passes.
+    let drilled = result(1000.0 - 90.0 * std::f64::consts::PI);
+    assert_eq!(
+        check_hole_result(&fid("h0000001"), &fid(BASE), &cube(), &drilled),
+        Ok(())
+    );
+    assert!(hole_result_holds(&cube(), &drilled));
+    // Nothing left.
+    let lost = Measured {
+        solids: 0,
+        volume: 0.0,
+        ..cube()
+    };
+    let none = hole(lost);
+    assert_eq!(none.code(), ErrorCode::KernelFailed);
+    assert_eq!(none.feature(), Some("h0000001"));
+    assert_eq!(
+        none.message(),
+        "hole h0000001 leaves nothing of its base b0000001: the result is no solid"
+    );
+    assert_eq!(
+        none.suggestion(),
+        Some(
+            "move the sketch's points or make the holes smaller, so the base keeps some of itself"
+        )
+    );
+    assert!(!hole_result_holds(&cube(), &lost));
+    // Two pieces: section 7.5's example's words.
+    let parted = Measured {
+        solids: 2,
+        ..result(900.0)
+    };
+    let two = hole(parted);
+    assert_eq!(
+        two.message(),
+        "hole h0000001 cuts its base b0000001 in two: the result is 2 solids"
+    );
+    assert_eq!(
+        two.suggestion(),
+        Some("move the sketch's points or make the holes smaller, so the base stays in one piece")
+    );
+    assert!(!hole_result_holds(&cube(), &parted));
+    // A change of a billionth of the base or less: too small to tell.
+    let small = result(1000.0 - 0.99e-6);
+    let tiny = hole(small);
+    assert!(
+        tiny.message().starts_with(
+            "hole h0000001 removes nothing from its base b0000001 that its volume can tell"
+        ),
+        "{}",
+        tiny.message()
+    );
+    assert_eq!(
+        tiny.suggestion(),
+        Some("make the holes larger, or drill them in a smaller part")
+    );
+    assert!(!hole_result_holds(&cube(), &small));
+    // No change at all: S7's words, "removes nothing from its base".
+    let same = result(1000.0);
+    let unchanged = hole(same);
+    assert!(
+        unchanged
+            .message()
+            .starts_with("hole h0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³"),
+        "{}",
+        unchanged.message()
+    );
+    assert_eq!(
+        unchanged.suggestion(),
+        Some(
+            "if the holes go away from the base, reverse them; if their points miss it, move them onto it"
+        )
+    );
+    assert!(!hole_result_holds(&cube(), &same));
+}
