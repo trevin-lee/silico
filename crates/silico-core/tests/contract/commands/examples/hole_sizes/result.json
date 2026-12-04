@@ -1,5 +1,6 @@
 {
   "clearance": {
+    "fills": "diameter",
     "standard": "ISO 273:1979",
     "title": "Fasteners - Clearance holes for bolts and screws",
     "taken_from": "FreeCAD 1.1.3, src/Mod/PartDesign/App/FeatureHole.cpp, Hole::metricHoleDiameters",
@@ -41,6 +42,7 @@
     ]
   },
   "tap_drill": {
+    "fills": "diameter",
     "standard": "ISO 2306:1972",
     "title": "Drills for use prior to tapping screw threads",
     "taken_from": "FreeCAD 1.1.3, src/Mod/PartDesign/App/FeatureHole.cpp, Hole::threadDescription, ISO metric regular",

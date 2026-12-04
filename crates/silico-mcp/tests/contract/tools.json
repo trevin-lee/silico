@@ -32168,6 +32168,10 @@
                 "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
                 "type": "string"
               },
+              "fills": {
+                "$ref": "#/$defs/Fills",
+                "description": "What its values fill: `diameter`."
+              },
               "rows": {
                 "description": "Each size, from the smallest.",
                 "items": {
@@ -32190,6 +32194,7 @@
             },
             "required": [
               "checked_against",
+              "fills",
               "rows",
               "standard",
               "taken_from",
@@ -32310,6 +32315,13 @@
               "suggestion"
             ],
             "type": "object"
+          },
+          "Fills": {
+            "description": "What a table's values fill in a hole: `diameter`, its `diameter`. (The head-cut tables, when they come, fill its `head`.)",
+            "enum": [
+              "diameter"
+            ],
+            "type": "string"
           },
           "Length": {
             "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
@@ -32544,6 +32556,10 @@
                 "description": "The published reproduction of the standard each row was checked against, and when\nit was read. A row it doesn't list isn't given.",
                 "type": "string"
               },
+              "fills": {
+                "$ref": "#/$defs/Fills",
+                "description": "What its values fill: `diameter`."
+              },
               "rows": {
                 "description": "Each size, from the smallest.",
                 "items": {
@@ -32566,6 +32582,7 @@
             },
             "required": [
               "checked_against",
+              "fills",
               "rows",
               "standard",
               "taken_from",

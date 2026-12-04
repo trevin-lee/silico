@@ -672,7 +672,7 @@ fn a_request_refused_before_it_runs_carries_the_state_of_the_open_session_it_nam
         );
         assert_eq!(envelope(&answer)["errors"][0]["parameter"], "session");
     }
-    for name in ["version", "schema"] {
+    for name in ["version", "schema", "hole_sizes"] {
         let answer = f.call(name, r#"{"session": "s1"}"#);
         assert!(!answer.ok, "{name}");
         assert_eq!(

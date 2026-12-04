@@ -3,13 +3,15 @@
 //! ([`crate::hole_sizes`]); and the mirrors its snapshot, `commands/hole_sizes.json`, is
 //! generated from.
 
-use schemars::JsonSchema;
+use std::borrow::Cow;
 
-use super::{Json, RequestFields, ToWire, wire_shape};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+
+use super::{Json, RequestFields, ToWire, wire_shape, words};
 use crate::command::Problems;
 use crate::document::Length;
 use crate::document::json::Node;
-use crate::hole_sizes::{CLEARANCE, CLEARANCE_SOURCE, Source, TAP_DRILL, TAP_DRILL_SOURCE};
+use crate::hole_sizes::{CLEARANCE, CLEARANCE_SOURCE, Fills, Source, TAP_DRILL, TAP_DRILL_SOURCE};
 
 /// A `hole_sizes` request: it has no fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,14 +35,9 @@ impl ToWire for HoleSizesRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoleSizes;
 
-/// A table's value in millimetres, as a length is written: every value in the tables is a
-/// whole number of nanometres (`null` for one that isn't, which none is, as a test holds).
-fn mm(value: f64) -> Json<'static> {
-    Length::rounded(value).map_or_else(Json::null, Json::length)
-}
-
-fn source(source: &'static Source) -> [(&'static str, Json<'static>); 4] {
+fn source(source: &'static Source) -> [(&'static str, Json<'static>); 5] {
     [
+        ("fills", Json::str(source.fills.word())),
         ("standard", Json::str(source.standard)),
         ("title", Json::str(source.title)),
         ("taken_from", Json::str(source.taken_from)),
@@ -53,18 +50,18 @@ impl ToWire for HoleSizes {
         let clearance = CLEARANCE.iter().map(|row| {
             Json::object([
                 ("size", Json::str(row.size)),
-                ("thread", mm(row.thread)),
-                ("fine", mm(row.fine)),
-                ("medium", mm(row.medium)),
-                ("coarse", mm(row.coarse)),
+                ("thread", Json::length(row.thread)),
+                ("fine", Json::length(row.fine)),
+                ("medium", Json::length(row.medium)),
+                ("coarse", Json::length(row.coarse)),
             ])
         });
         let tap_drill = TAP_DRILL.iter().map(|row| {
             Json::object([
                 ("size", Json::str(row.size)),
-                ("thread", mm(row.thread)),
-                ("pitch", mm(row.pitch)),
-                ("tap_drill", mm(row.tap_drill)),
+                ("thread", Json::length(row.thread)),
+                ("pitch", Json::length(row.pitch)),
+                ("tap_drill", Json::length(row.tap_drill)),
             ])
         });
         let table = |cited: &'static Source, rows: Json<'static>| {
@@ -103,10 +100,29 @@ pub struct HoleSizesResultSchema {
     pub tap_drill: TapDrillTableSchema,
 }
 
+/// What a table's values fill in a hole.
+pub struct FillsSchema;
+
+impl JsonSchema for FillsSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "Fills".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        words(
+            "What a table's values fill in a hole: `diameter`, its `diameter`. (The head-cut \
+             tables, when they come, fill its `head`.)",
+            [Fills::Diameter.word()],
+        )
+    }
+}
+
 /// ISO 273's clearance holes, with where they come from.
 #[derive(JsonSchema)]
 #[schemars(rename = "ClearanceTable", transform = wire_shape)]
 pub struct ClearanceTableSchema {
+    /// What its values fill: `diameter`.
+    pub fills: FillsSchema,
     /// The standard, `ISO 273:1979`.
     pub standard: String,
     /// The standard's title.
@@ -141,6 +157,8 @@ pub struct ClearanceRowSchema {
 #[derive(JsonSchema)]
 #[schemars(rename = "TapDrillTable", transform = wire_shape)]
 pub struct TapDrillTableSchema {
+    /// What its values fill: `diameter`.
+    pub fills: FillsSchema,
     /// The standard, `ISO 2306:1972`.
     pub standard: String,
     /// The standard's title.

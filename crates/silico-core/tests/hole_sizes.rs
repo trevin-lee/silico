@@ -111,9 +111,9 @@ fn the_clearance_table_is_iso_273s_row_for_row() {
     assert_eq!(CLEARANCE.len(), ISO_273.len());
     for (row, &(size, fine, medium, coarse)) in CLEARANCE.iter().zip(&ISO_273) {
         assert_eq!(row.size, size);
-        assert_eq!(row.thread, nominal(size), "{size}");
+        assert_eq!(row.thread.mm(), nominal(size), "{size}");
         assert_eq!(
-            (row.fine, row.medium, row.coarse),
+            (row.fine.mm(), row.medium.mm(), row.coarse.mm()),
             (fine, medium, coarse),
             "{size}"
         );
@@ -122,7 +122,7 @@ fn the_clearance_table_is_iso_273s_row_for_row() {
     }
     // M6.13's done test: an M6 screw's normal (medium) clearance is 6.6.
     let m6 = CLEARANCE.iter().find(|row| row.size == "M6").unwrap();
-    assert_eq!(m6.medium, 6.6);
+    assert_eq!(m6.medium.mm(), 6.6);
     // Neither row the reproduction doesn't list.
     assert!(
         !CLEARANCE
@@ -136,34 +136,43 @@ fn the_tap_drill_table_is_iso_2306s_row_for_row() {
     assert_eq!(TAP_DRILL.len(), ISO_2306.len());
     for (row, &(size, pitch, drill)) in TAP_DRILL.iter().zip(&ISO_2306) {
         assert_eq!(row.size, size);
-        assert_eq!(row.thread, nominal(size), "{size}");
-        assert_eq!((row.pitch, row.tap_drill), (pitch, drill), "{size}");
+        assert_eq!(row.thread.mm(), nominal(size), "{size}");
+        assert_eq!(
+            (row.pitch.mm(), row.tap_drill.mm()),
+            (pitch, drill),
+            "{size}"
+        );
         // A tap drill leaves the thread's depth: narrower than the thread, wider than the
         // thread less two pitches.
-        assert!(row.tap_drill < row.thread && row.tap_drill > row.thread - 2.0 * row.pitch);
+        let (drill, thread, pitch) = (row.tap_drill.nm(), row.thread.nm(), row.pitch.nm());
+        assert!(drill < thread && drill > thread - 2 * pitch);
     }
     // FreeCAD's rows past M30 aren't cross-checked, and aren't given.
     assert_eq!(TAP_DRILL.last().unwrap().size, "M30");
     let m6 = TAP_DRILL.iter().find(|row| row.size == "M6").unwrap();
-    assert_eq!((m6.pitch, m6.tap_drill), (1.0, 5.0));
+    assert_eq!((m6.pitch.mm(), m6.tap_drill.mm()), (1.0, 5.0));
 }
 
 #[test]
 fn every_tables_sizes_rise_once_each() {
     for sizes in [
-        CLEARANCE.iter().map(|row| row.thread).collect::<Vec<_>>(),
-        TAP_DRILL.iter().map(|row| row.thread).collect(),
+        CLEARANCE
+            .iter()
+            .map(|row| row.thread.nm())
+            .collect::<Vec<_>>(),
+        TAP_DRILL.iter().map(|row| row.thread.nm()).collect(),
     ] {
         assert!(sizes.windows(2).all(|pair| pair[0] < pair[1]), "{sizes:?}");
     }
 }
 
 #[test]
-fn the_answer_is_every_table_with_its_source_every_value_a_length() {
+fn the_answer_is_every_table_with_what_it_fills_and_its_source() {
     let written = write(&HoleSizes.to_wire(), Layout::Canonical).unwrap() + "\n";
     assert_eq!(example("result", &written), written);
     let value: serde_json::Value = serde_json::from_str(&written).unwrap();
     let clearance = &value["clearance"];
+    assert_eq!(clearance["fills"], "diameter");
     assert_eq!(clearance["standard"], "ISO 273:1979");
     assert!(
         clearance["checked_against"]
@@ -179,6 +188,7 @@ fn the_answer_is_every_table_with_its_source_every_value_a_length() {
         serde_json::json!({"size": "M6", "thread": 6, "fine": 6.4, "medium": 6.6, "coarse": 7})
     );
     let taps = &value["tap_drill"];
+    assert_eq!(taps["fills"], "diameter");
     assert_eq!(taps["standard"], "ISO 2306:1972");
     let rows = taps["rows"].as_array().unwrap();
     assert_eq!(rows.len(), ISO_2306.len());
@@ -186,8 +196,6 @@ fn the_answer_is_every_table_with_its_source_every_value_a_length() {
         rows[0],
         serde_json::json!({"size": "M1", "thread": 1, "pitch": 0.25, "tap_drill": 0.75})
     );
-    // Every value written as a length: none null, as a value of no whole nanometre would be.
-    assert!(!written.contains("null"));
 }
 
 #[test]

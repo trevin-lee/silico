@@ -19,10 +19,10 @@
 //! `call` never waits on a session: a command it starts is queued on its session (or, for a
 //! read of the published model, started on a thread of its own) and runs off the caller's
 //! thread, so commands a caller sends to one session reach it in the order sent, and `open`s
-//! take their session IDs in that order. `status`, `cancel`, `read_logs`, `version`, and
-//! `schema`, which take no place in a session's queue, are answered when the [`Calling`] is
-//! waited on, on the waiting thread, so the caller (MCP's reader) never takes what they
-//! lock.
+//! take their session IDs in that order. The commands that take no place in a session's
+//! queue ([`Command::answered_when_waited`]: `status`, `cancel`, `read_logs`, `version`,
+//! `schema`, and `hole_sizes`) are answered when the [`Calling`] is waited on, on the
+//! waiting thread, so the caller (MCP's reader) never takes what they lock.
 
 use std::time::Duration;
 
@@ -314,10 +314,9 @@ enum Pending {
     /// A command running off the caller's thread (queued on its session, or a read of the
     /// published model on its own thread).
     Waiting(Box<dyn Waiting>),
-    /// A command answered when it's waited on, on the waiting thread: `status`, `cancel`,
-    /// `read_logs`, `version`, `schema`, and `hole_sizes`, which take no place in a
-    /// session's queue, and a
-    /// request refused before it ran, which finds the session it names then.
+    /// A command answered when it's waited on, on the waiting thread: those that take no
+    /// place in a session's queue ([`Command::answered_when_waited`]), and a request refused
+    /// before it ran, which finds the session it names then.
     Later(Box<dyn FnOnce() -> Answered + Send>),
 }
 
