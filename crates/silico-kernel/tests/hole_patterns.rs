@@ -211,6 +211,24 @@ fn an_instance_one_of_whose_holes_misses_the_base_is_named_by_the_warning() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(nothing, ["1"]);
+    // Naming the hole's point (Fable, 2026-12-04), the elements the instances skip takes,
+    // and the suggestion saying skip takes an instance whole.
+    let said = warnings(&model);
+    let warning = said
+        .iter()
+        .find(|w| w.code() == silico_core::WarningCode::InstancesChangedNothing)
+        .unwrap_or_else(|| panic!("{said:#?}"));
+    assert_eq!(
+        warning.message(),
+        "linear_pattern t0000001: the copy of the hole at point pa000002 in instance 1 removes nothing (none of its faces is in the result)"
+    );
+    assert_eq!(warning.elements(), ["1"]);
+    assert_eq!(
+        warning.suggestion(),
+        Some(
+            "lower count or add them to skip if they aren't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked; skip takes an instance whole, with every hole of it"
+        )
+    );
     assert_close(
         "three holes",
         PI * 900.0 * 10.0 - summary(&model, "t0000001").volume,
@@ -255,4 +273,113 @@ fn a_pocket_and_a_hole_copied_together_are_anchored_by_their_areas() {
     let x = 40.0 * 18.0 * PI / (100.0 + 18.0 * PI);
     assert!((x - 14.448840).abs() < 1e-6, "{x}");
     assert_eq!(read.anchor, Some(point([x, 0.0, 0.0])));
+}
+
+/// The warnings `model`'s features give, none spared.
+fn warnings(model: &Model) -> Vec<silico_core::Warning> {
+    let spared = model
+        .document()
+        .features
+        .iter()
+        .map(|f| f.id.clone())
+        .collect();
+    silico_core::warnings::of(model, &spared).listed().to_vec()
+}
+
+#[test]
+fn each_copied_rim_name_finds_its_own_instances_hole() {
+    // The tests round's: the copies are sent instance by instance, each instance's holes in
+    // their points' ID order, and named so. Holes at (−15, −5) and (−15, 5), stepped 10
+    // along x three times: C1 of the pa000002 rim is the circle about (−5, 5), C2's about
+    // (5, 5), never another instance's hole.
+    let plate = vec![
+        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
+        pad("p0000001", None, "s0000001", &down("10")),
+    ];
+    let model = built(&with(
+        plate,
+        &[
+            at("s0000002", "xy", &[[-15.0, -5.0], [-15.0, 5.0]]),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "2",
+                NONE,
+                &through(false),
+            ),
+            pattern_docs::linear_as(
+                "t0000001",
+                "h0000001",
+                &of("h0000001"),
+                &[pattern_docs::direction("x", "spacing", "10", 3)],
+                "[]",
+            ),
+        ],
+    ));
+    let map = map(&model, "t0000001");
+    let description = model.description(&id("t0000001")).unwrap();
+    let maker = |f: &silico_core::document::FeatureId| {
+        model
+            .document()
+            .features
+            .iter()
+            .find(|x| &x.id == f)
+            .map(|x| silico_core::naming::Maker::of(&x.operation))
+    };
+    for k in 1..=2u32 {
+        for (point, y) in [("pa000001", -5.0), ("pa000002", 5.0)] {
+            let name = format!(
+                "t0000001.linear_pattern.Edge(C{k} h0000001.hole.Edge(G rim s0000002.sketch.Vertex.{point}))"
+            );
+            let parsed = silico_core::naming::Name::parse(&name, &maker).unwrap();
+            let edge = &description.edges[map.element(&parsed).unwrap().index as usize - 1];
+            let silico_protocol::EdgeCurve::Circle { axis, .. } = &edge.curve else {
+                panic!("{name}: {edge:?}")
+            };
+            let want = [-15.0 + 10.0 * f64::from(k), y];
+            assert!(
+                (axis.origin[0] - want[0]).abs() < 1e-9 && (axis.origin[1] - want[1]).abs() < 1e-9,
+                "{name} is at {:?}, not {want:?}",
+                axis.origin
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hole_sketched_on_xz_is_anchored_where_its_plane_puts_its_points() {
+    // A plate on xz padded 10 along +y; ⌀2 holes at (−13, 7) and (−3, 7) of the xz sketch,
+    // its x the model's x and its y the model's z, so the hole goes along +y through it,
+    // stepped 20 along x once: four holes, 40π; the original anchored at its points' mean
+    // placed, (−8, 0, 7), and its instance at (12, 0, 7).
+    let model = built(&[
+        rectangle("s0000001", "xz", [-20.0, -20.0], 40.0, 40.0),
+        pad("p0000001", None, "s0000001", &down("10")),
+        at("s0000002", "xz", &[[-13.0, 7.0], [-3.0, 7.0]]),
+        hole(
+            "h0000001",
+            "p0000001",
+            "s0000002",
+            "2",
+            NONE,
+            &through(false),
+        ),
+        pattern_docs::linear_as(
+            "t0000001",
+            "h0000001",
+            &of("h0000001"),
+            &[pattern_docs::direction("x", "spacing", "20", 2)],
+            "[]",
+        ),
+    ]);
+    assert_close(
+        "four holes",
+        16000.0 - summary(&model, "t0000001").volume,
+        40.0 * PI,
+        1e-9,
+    );
+    let read = read(&model, &id("t0000001")).unwrap();
+    assert_eq!(read.anchor, Some(point([-8.0, 0.0, 7.0])));
+    assert_eq!(read.instances[0].anchor, Some(point([12.0, 0.0, 7.0])));
 }

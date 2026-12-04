@@ -183,7 +183,7 @@
         "type": "array"
       },
       "InstanceState": {
-        "description": "What the rebuild said of the instance's copy, the first that holds: skipped (`skip` holds it), off_base (its copy misses the base, which refuses the pattern), changed_nothing (its copy adds or removes nothing: none of its faces is in the result), or built. Null where a step that would place it didn't run, or named no instance.",
+        "description": "What the rebuild said of the instance's copy, the first that holds: skipped (`skip` holds it), off_base (its copy misses the base, which refuses the pattern), changed_nothing (its copy adds or removes nothing: none of its faces is in the result), or built. Null where a step that would place it didn't run, or named no instance. A copy whose every face in the result is also the base's or an earlier copy's, one that lands exactly on what is already there, changes nothing too; and an instance of a hole of several points is changed_nothing when any one of its holes' copies is.",
         "enum": [
           "skipped",
           "off_base",

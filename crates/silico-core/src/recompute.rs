@@ -3368,7 +3368,9 @@ struct CheckedStep {
     original: Option<FeatureId>,
     op: CopiesOp,
     instances: Arc<[Instance]>,
-    holes: usize,
+    /// The original's hole points in ID order, each instance's copies in a row, where it's
+    /// a hole; none for any other original.
+    points: Arc<[ElementId]>,
 }
 
 /// A solid as the checks read it: its stored summary, and its solids as its last step's
@@ -4444,7 +4446,7 @@ impl Plan {
                 original: None,
                 op: CopiesOp::Fuse,
                 instances: Arc::clone(&instances),
-                holes: 1,
+                points: Arc::from([]),
             });
         } else {
             for (step, (id, naming, faces, sweep, op, befores)) in tools.into_iter().enumerate() {
@@ -4479,6 +4481,10 @@ impl Plan {
                 );
                 planned.steps.push(key);
                 planned.tools.extend([faces, sweep]);
+                let points: Arc<[ElementId]> = match &naming {
+                    OriginalNaming::Hole(hole) => Arc::from(hole.points.as_slice()),
+                    OriginalNaming::Sweep(_) => Arc::from([]),
+                };
                 copies.push(CopyNaming {
                     copied: Copied::Tool,
                     original: Some((id.clone(), naming)),
@@ -4488,7 +4494,7 @@ impl Plan {
                     original: Some(id),
                     op,
                     instances: Arc::clone(&instances),
-                    holes: 1 + befores.len(),
+                    points,
                 });
                 on = key;
             }
@@ -7266,23 +7272,17 @@ impl<K: Kernel + 'static> Engine<K> {
         };
         // A hole's: each instance's copy of its first hole, then of each other, moved there
         // from the first before the instance's placement (docs/ports/hole.md, 7.7).
-        let placements: Vec<Placement> = if job.pattern.befores.is_empty() {
-            placements
-        } else {
-            placements
-                .iter()
-                .flat_map(|placement| {
-                    std::iter::once(*placement).chain(placement.rigid().into_iter().flat_map(
-                        |then| {
-                            job.pattern
-                                .befores
-                                .iter()
-                                .map(move |&before| Placement::Moved { before, then })
-                        },
-                    ))
-                })
-                .collect()
-        };
+        let placements: Vec<Placement> = placements
+            .iter()
+            .flat_map(|&then| {
+                std::iter::once(Placement::from(then)).chain(
+                    job.pattern
+                        .befores
+                        .iter()
+                        .map(move |&before| Placement::Moved { before, then }),
+                )
+            })
+            .collect();
         let request = match KernelRequest::copies(op, &on.shape, &tool.shape, &placements, false) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(error.with_feature(id.as_str())))),
@@ -8237,7 +8237,7 @@ fn model(
                         crate::pattern::verdict(
                             history,
                             &step.instances,
-                            step.holes,
+                            &step.points,
                             step.original.clone(),
                             step.op,
                         )
@@ -8748,7 +8748,7 @@ fn pattern_checked(
             let verdict = crate::pattern::verdict(
                 history,
                 &step.instances,
-                step.holes,
+                &step.points,
                 step.original.clone(),
                 step.op,
             );
