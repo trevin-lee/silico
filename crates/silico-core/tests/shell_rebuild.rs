@@ -377,3 +377,40 @@ fn a_shell_step_that_fails_otherwise_isnt_kept_as_a_hang() {
     }
     assert_eq!(thick_solids(engine.kernel()).len(), 2);
 }
+
+#[test]
+fn a_shell_is_a_child_of_its_base_in_suppression_and_removal() {
+    // docs/ports/shell.md, §7: a shell is its base's child, as a fillet is. Suppressing the
+    // pad suppresses the shell built on it (its base, and the maker of every face it
+    // names); removing the shell links what was built on it to the pad.
+    let features = with(
+        cube_shell(&[TOP], "2", "inside", "arc"),
+        &[
+            super::sweeps::circles("s0000002", "xy", &[([10.0, 10.0], 2.0)]),
+            super::sweeps::pocket(
+                "q0000001",
+                "h0000001",
+                "s0000002",
+                r#"{"type": "one_side", "length": 1, "reversed": true}"#,
+            ),
+        ],
+    );
+    let checked = checked(&features);
+    let suppressed =
+        silico_core::document::suppression::suppress(&checked, &id("p0000001")).unwrap();
+    let ids: Vec<&str> = suppressed
+        .suppressed
+        .iter()
+        .map(FeatureId::as_str)
+        .collect();
+    assert_eq!(ids, ["p0000001", "h0000001", "q0000001"]);
+    let removed = silico_core::document::chain::remove(&checked, &id("h0000001")).unwrap();
+    let pocket = removed
+        .document
+        .features
+        .iter()
+        .find(|f| f.id == id("q0000001"))
+        .unwrap();
+    assert_eq!(pocket.operation.base(), Some(&id("p0000001")));
+    assert_eq!(removed.rewired.len(), 1, "{:?}", removed.rewired);
+}

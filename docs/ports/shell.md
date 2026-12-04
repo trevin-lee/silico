@@ -304,7 +304,7 @@ The shell's step words the kernel's refusal (`shell::Shell::refused`), which car
 ```
 
 ```json
-{"code": "kernel_failed", "message": "the kernel couldn't shell p0000001's solid: OCCT's offset stopped (UnknownError)", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "try a thinner wall, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset", "candidates": [], "ranking": [], "advice": null}
+{"code": "kernel_failed", "message": "the kernel couldn't shell p0000001's solid: OCCT's offset stopped (UnknownError)", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "try another thickness, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset, nor can one a few nanometres thin", "candidates": [], "ranking": [], "advice": null}
 ```
 
 ```json

@@ -62,8 +62,9 @@ fn a_wall_one_nanometre_thick_is_refused_either_way_never_built() {
     assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
     assert_eq!(error.feature(), Some("h0000001"));
     // The thinnest wall the gate takes can't be made thinner: what to try mustn't say so.
-    // BREAKS: OCCT's offset stops (UnknownError) and the shell suggests "try a thinner
-    // wall", which a 1 nm wall can't be (the gate refuses less).
+    // Break-it found OCCT's offset stopping (UnknownError) and the shell suggesting "try a
+    // thinner wall", which a 1 nm wall can't be (the gate refuses less): it says another
+    // thickness now.
     let suggestion = error.suggestion().unwrap();
     assert!(!suggestion.contains("thinner"), "{suggestion}");
 }

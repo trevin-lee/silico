@@ -14,8 +14,10 @@ use crate::{Error, ErrorCode};
 
 /// What a shell's OCCT offset that stopped, or threw, suggests: OCCT names no face, and it
 /// stops where a wall is as thick as a fillet's radius or more (a face's offset collapsing),
-/// or wider than a face (docs/ports/shell.md, §2).
-pub(crate) const STOPPED: &str = "try a thinner wall, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset";
+/// or wider than a face, and where it's a nanometre or so thin, the gate's least
+/// (docs/ports/shell.md, §2; break-it found a thinner wall suggested to one of 1 nm), so it
+/// says another thickness, either way.
+pub(crate) const STOPPED: &str = "try another thickness, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset, nor can one a few nanometres thin";
 
 /// What a shell whose step hung suggests, beside asking again: the one hang probed, the
 /// intersection join at exactly a fillet's radius, which OCCT never returns from

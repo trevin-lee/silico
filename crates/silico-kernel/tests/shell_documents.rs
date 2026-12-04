@@ -369,7 +369,7 @@ fn a_filleted_cube_shells_within_its_fillets_and_refuses_past_them_with_what_to_
         assert_eq!(
             error.suggestion(),
             Some(
-                "try a thinner wall, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset"
+                "try another thickness, or remove fewer faces: a wall as thick as, or thicker than, a fillet's radius, or than a face is wide, can't be offset, nor can one a few nanometres thin"
             )
         );
     }
