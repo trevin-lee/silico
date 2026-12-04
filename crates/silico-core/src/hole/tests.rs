@@ -757,3 +757,51 @@ fn the_warning_names_ten_points_and_counts_the_rest() {
         "hole h0000001: the holes at points e0000001, e0000002, e0000003, e0000004, e0000005, e0000006, e0000007, e0000008, e0000009, e0000010, and 2 more of sketch s0000003 remove nothing (no face of theirs is in the result)"
     );
 }
+
+#[test]
+fn a_first_point_past_a_kilometre_of_the_origin_or_a_far_point_along_z_is_refused() {
+    // `too_far`'s two branches by hand: a first point 1.2 km out on z, where its revolution's
+    // axis can't be (reachable from a face sketch's frame); and a point 1.2 km from the first
+    // along z.
+    let (a, b) = (
+        ElementId::new("pa000001").unwrap(),
+        ElementId::new("pa000002").unwrap(),
+    );
+    let error = too_far(
+        &id("h0000001"),
+        &id("s0000002"),
+        &[(&a, [0.0, 0.0], [0.0, 0.0, 1.2e6])],
+    )
+    .unwrap();
+    assert_eq!(error.parameter(), Some("sketch"));
+    assert_eq!(error.elements(), ["pa000001"]);
+    assert_eq!(
+        error.message(),
+        "hole h0000001's first point, pa000001 of sketch s0000002, is 1200000 mm from the model's origin along z, past the 1000000 mm (a kilometre) a hole's axis may be"
+    );
+    let error = too_far(
+        &id("h0000001"),
+        &id("s0000002"),
+        &[
+            (&a, [0.0, 0.0], [0.0, 0.0, -6e5]),
+            (&b, [0.0, 0.0], [0.0, 0.0, 6e5]),
+        ],
+    )
+    .unwrap();
+    assert!(
+        error
+            .message()
+            .contains("1200000 mm from its first point, pa000001, along z")
+    );
+    assert_eq!(
+        too_far(
+            &id("h0000001"),
+            &id("s0000002"),
+            &[
+                (&a, [0.0, 0.0], [0.0; 3]),
+                (&b, [0.0, 0.0], [0.0, 0.0, 1e6])
+            ],
+        ),
+        None
+    );
+}

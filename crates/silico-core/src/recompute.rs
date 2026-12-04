@@ -5254,6 +5254,10 @@ struct Schedule {
     measured: BTreeSet<Key>,
     /// The solids whose measures are queued or running, by their steps' keys.
     measuring: BTreeSet<Key>,
+    /// The summaries of solids whose measures are still describing them, by their steps'
+    /// keys: a through-all hole's faces take their base's box from it (`Step::HoleThrough`),
+    /// waiting for the summary alone, not the description.
+    summarized: BTreeMap<Key, ShapeSummary>,
     /// How many jobs are running, and the look ahead a round starts with while it runs
     /// ([`Engine::look_ahead`]): the round ends once none is and none is ready.
     running: usize,
@@ -5725,6 +5729,7 @@ impl<K: Kernel + 'static> Engine<K> {
             done,
             doomed: BTreeSet::new(),
             measuring: BTreeSet::new(),
+            summarized: BTreeMap::new(),
             waiting: BTreeMap::new(),
             users: BTreeMap::new(),
             ready: VecDeque::new(),
@@ -6273,12 +6278,16 @@ impl<K: Kernel + 'static> Engine<K> {
                             continue;
                         }
                     };
-                    // A through-all hole's faces take their base's box from its measure, which a
-                    // job of its own takes once the base is made: waited for while it runs,
-                    // rather than the base summarized twice (a measure failed, it asks itself).
+                    // A through-all hole's faces take their base's box from its summary, which
+                    // the base's measure, a job of its own, takes once it's made: waited for
+                    // while it's to come, rather than the base summarized twice, and released
+                    // once it's had, before the description (a measure that fails releases
+                    // it, and it asks itself).
                     if let Job::Make(key) = job
                         && let Some(Step::HoleThrough { base, .. }) = plan.steps.get(&key)
                         && s.measuring.contains(base)
+                        && !s.summarized.contains_key(base)
+                        && matches!(s.done.get(base), Some(Ok(built)) if built.summary().is_none())
                     {
                         s.users.entry(*base).or_default().push(key);
                         s.waiting.insert(key, 1);
@@ -6316,6 +6325,13 @@ impl<K: Kernel + 'static> Engine<K> {
                 let inputs: Vec<Arc<Built>> = keys
                     .iter()
                     .filter_map(|input| match s.done.get(input) {
+                        // A solid summarized but still being described: its summary with it.
+                        Some(Ok(built)) if built.summary().is_none() => {
+                            Some(s.summarized.get(input).map_or_else(
+                                || Arc::clone(built),
+                                |summary| Arc::new(built.summarized(summary.clone())),
+                            ))
+                        }
                         Some(Ok(built)) => Some(Arc::clone(built)),
                         _ => None,
                     })
@@ -6374,7 +6390,19 @@ impl<K: Kernel + 'static> Engine<K> {
                         )))),
                     },
                     Job::Measure(_) => match inputs.first() {
-                        Some(built) => Ran::Measured(self.measure(built, generation)),
+                        Some(built) => {
+                            // Once summarized, what waits for the summary alone is ready.
+                            let summarized = |summary: &ShapeSummary| {
+                                let mut s = lock(schedule);
+                                s.summarized.insert(key, summary.clone());
+                                let woken = release(&mut s, key);
+                                drop(s);
+                                for _ in 0..woken {
+                                    changed.notify_one();
+                                }
+                            };
+                            Ran::Measured(self.measure(built, generation, &summarized))
+                        }
                         None => Ran::Measured(Outcome::Done(Err(silico_bug(
                             "a feature's solid was measured before it was made",
                         )))),
@@ -6965,7 +6993,14 @@ impl<K: Kernel + 'static> Engine<K> {
     /// time ([`Engine::describe`]), so a read of the model it's published in asks the kernel
     /// nothing. A summary refused or failed is the measure's failure; a description refused
     /// or failed is kept beside the summary, which stands: only element reads report it.
-    fn measure(&self, built: &Built, generation: Generation) -> Outcome<Built> {
+    /// `summarized` is told a summary the kernel gave as soon as it's had, before the
+    /// description: what waits for it alone (a through-all hole's faces) needn't wait for that.
+    fn measure(
+        &self,
+        built: &Built,
+        generation: Generation,
+        summarized: &dyn Fn(&ShapeSummary),
+    ) -> Outcome<Built> {
         let (built, summary) = match built.summary() {
             Some(summary) => (built.clone(), summary.clone()),
             None => match self
@@ -6973,7 +7008,10 @@ impl<K: Kernel + 'static> Engine<K> {
                 .submit(generation, KernelRequest::summarize(&built.shape))
                 .wait()
             {
-                Outcome::Done(Ok(summary)) => (built.summarized(summary.clone()), summary),
+                Outcome::Done(Ok(summary)) => {
+                    summarized(&summary);
+                    (built.summarized(summary.clone()), summary)
+                }
                 Outcome::Done(Err(error)) => return Outcome::Done(Err(error)),
                 Outcome::Superseded => return Outcome::Superseded,
             },

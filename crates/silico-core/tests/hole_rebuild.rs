@@ -653,7 +653,9 @@ fn a_hole_switched_to_a_like_sketch_is_named_for_it() {
         )
     };
     published(&engine, &on("s0000002"));
+    let before = engine.kernel().calls().len();
     let model = published(&engine, &on("s0000003"));
+    assert_eq!(sent_since(engine.kernel(), before), [0, 0, 0]);
     let named: Vec<String> = names(&map(&model, "h0000001"))
         .into_iter()
         .map(|(_, n)| n)
@@ -727,4 +729,113 @@ fn points_more_than_a_kilometre_from_the_first_are_refused_in_the_holes_words() 
         error.message(),
         "hole h0000001's sketch s0000002 puts point pa000002 1200000 mm from its first point, pa000001, along x, past the 1000000 mm (a kilometre) a hole's points may be from its first"
     );
+}
+
+#[test]
+fn a_through_all_holes_faces_ask_for_the_box_themselves_when_its_bases_measure_fails() {
+    // The tests round's: a base whose summary fails releases the hole's faces, which ask for
+    // it themselves and fail with the kernel's words, never left unrun.
+    let engine = engine();
+    engine.kernel().refuse(|op| match op {
+        Op::Summarize { shape } => FakeKernel::describe(shape)
+            .filter(|m| {
+                m.contains("box(40, 40, 10)") && !m.contains("cut") && !m.contains("copies")
+            })
+            .map(|_| silico_core::Error::new(ErrorCode::KernelFailed, "Summarize failed")),
+        _ => None,
+    });
+    let model = published(
+        &engine,
+        &[
+            box_at("k0000001", [-20.0, -20.0, -10.0], 40.0, 40.0, 10.0),
+            points("s0000002", "xy", &[("pa000001", [0.0, 0.0], false)]),
+            hole(
+                "h0000001",
+                "k0000001",
+                "s0000002",
+                "6",
+                NONE,
+                &through(false),
+            ),
+        ],
+    );
+    let error = failure(&model, "h0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.message(), "Summarize failed");
+}
+
+#[test]
+fn a_through_all_holes_faces_wait_for_its_bases_summary_not_its_description() {
+    // The architecture round's: with the base's description held, the hole's faces, its
+    // revolution, and its cut are all sent, its summary all they wait for.
+    let engine = engine();
+    let hold = engine
+        .kernel()
+        .hold(|op| matches!(op, Op::Describe { .. } | Op::DescribeAll { .. }));
+    let run = engine.start(super::pattern_docs::checked(&plate_holes(
+        &[[0.0, 0.0]],
+        &through(false),
+    )));
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while cuts(engine.kernel()).is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the hole's cut wasn't sent while the base's description was held"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(hole_faces(engine.kernel()).len(), 1);
+    hold.release();
+    assert!(matches!(
+        run.wait_timeout(Duration::from_secs(60)),
+        Ok(Ok(silico_core::recompute::RunOutcome::Published(_)))
+    ));
+}
+
+#[test]
+fn points_too_far_apart_along_y_are_refused_naming_y_and_a_kilometre_apart_are_not() {
+    // The tests round's: every axis is checked, and a kilometre exactly is taken, as the
+    // kernel's move takes it.
+    let model = published(
+        &engine(),
+        &with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[[0.0, -600000.0], [0.0, 600000.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "6",
+                    NONE,
+                    &flat("5", false),
+                ),
+            ],
+        ),
+    );
+    assert_eq!(
+        failure(&model, "h0000001").message(),
+        "hole h0000001's sketch s0000002 puts point pa000002 1200000 mm from its first point, pa000001, along y, past the 1000000 mm (a kilometre) a hole's points may be from its first"
+    );
+    let model = published(
+        &engine(),
+        &with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[[0.0, 0.0], [1000000.0, 0.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "6",
+                    NONE,
+                    &flat("5", false),
+                ),
+            ],
+        ),
+    );
+    assert!(matches!(
+        model.outcome(&super::sweeps::id("h0000001")),
+        Some(FeatureOutcome::Built { .. })
+    ));
 }
