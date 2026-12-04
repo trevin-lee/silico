@@ -1776,7 +1776,8 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
 namespace {
 // The transformation a placement says, by OCCT's own: a translation, a rotation (about the
 // axis through `origin` along `direction`), a mirror in the plane through `origin` whose
-// normal is `direction`, or the rotation then the translation.
+// normal is `direction`, or the rotation then the translation; each after the move `before`
+// where it's `moved`.
 gp_Trsf placement_trsf(const CopyPlacement &placement) {
   const gp_Pnt origin(placement.origin.x, placement.origin.y, placement.origin.z);
   const gp_Vec offset(placement.offset.x, placement.offset.y, placement.offset.z);
@@ -1805,6 +1806,12 @@ gp_Trsf placement_trsf(const CopyPlacement &placement) {
   }
   default:
     throw Standard_Failure("unknown placement");
+  }
+  // Moved first, where it says so (a pattern's copy of a hole other than its first).
+  if (placement.moved) {
+    gp_Trsf before;
+    before.SetTranslation(gp_Vec(placement.before.x, placement.before.y, placement.before.z));
+    trsf = trsf * before;
   }
   return trsf;
 }

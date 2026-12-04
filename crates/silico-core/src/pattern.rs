@@ -530,10 +530,16 @@ pub(crate) fn placements(
                 .with_feature(id.as_str())
                 .with_suggestion(crate::worker::SILICO_BUG)
             })?;
-            placement
-                .check()
-                .map(|()| placement)
-                .map_err(|invalid| unplaceable(id, kind, instance, &placement, &invalid.message))
+            match placement.check() {
+                Ok(()) => Ok(placement),
+                Err(invalid) => Err(unplaceable(
+                    id,
+                    kind,
+                    instance,
+                    &placement,
+                    &invalid.message,
+                )),
+            }
         })
         .collect()
 }
@@ -587,7 +593,10 @@ fn unplaceable(
     why: &str,
 ) -> Error {
     let parameter = match placement {
-        Placement::Translation { .. } | Placement::TurnedAndMoved { .. } => "directions",
+        // A pattern's own placements are never moved: a hole's copies are moved from these.
+        Placement::Translation { .. }
+        | Placement::TurnedAndMoved { .. }
+        | Placement::Moved { .. } => "directions",
         Placement::Rotation { .. } => "axis",
         Placement::Mirror { .. } => "plane",
     };
@@ -688,10 +697,14 @@ fn changed_nothing_of(history: &History, input: usize, faces: &BTreeSet<u32>) ->
     faces.is_empty() && !generating
 }
 
-/// What step `history` says of its copies, the copy at input k being `instances[k − 1]`.
+/// What step `history` says of its copies, each instance `holes` copies in a row from input
+/// 1 (`instances[i]`'s at inputs 1 + i·holes onward): one, or a hole's each hole, an
+/// instance off the base where any of its copies is, and changing nothing where any of its
+/// copies does (docs/ports/hole.md, decision 7).
 pub(crate) fn verdict(
     history: &History,
     instances: &[Instance],
+    holes: usize,
     original: Option<FeatureId>,
     op: CopiesOp,
 ) -> StepVerdict {
@@ -710,14 +723,23 @@ pub(crate) fn verdict(
     let base = solids_of(&result_faces(history, 0));
     let mut off_base = Vec::new();
     let mut changed_nothing = Vec::new();
+    let holes = holes.max(1);
     for (k, instance) in instances.iter().enumerate() {
-        let input = k + 1;
-        let faces = result_faces(history, input);
-        if changed_nothing_of(history, input, &faces) {
+        let inputs = (1 + k * holes)..(1 + (k + 1) * holes);
+        let copies: Vec<BTreeSet<u32>> = inputs
+            .clone()
+            .map(|input| result_faces(history, input))
+            .collect();
+        if inputs
+            .zip(&copies)
+            .any(|(input, faces)| changed_nothing_of(history, input, faces))
+        {
             changed_nothing.push(instance.clone());
         }
         if let [held] = base.iter().copied().collect::<Vec<_>>().as_slice()
-            && solids_of(&faces).iter().any(|s| s != held)
+            && copies
+                .iter()
+                .any(|faces| solids_of(faces).iter().any(|s| s != held))
         {
             off_base.push(instance.clone());
         }

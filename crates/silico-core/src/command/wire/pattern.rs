@@ -169,7 +169,8 @@ pub struct PatternResultSchema {
     /// Where the original sits (mm): the centre of area of its originals' profiles, each on
     /// its sketch's plane, weighted by their areas; or, for a whole solid's copies
     /// (`copies` of type `solid`), the base's centre of mass. Null where it can't be had
-    /// (`problems` says why).
+    /// (`problems` says why). A `hole` original counts as a circle of its `diameter` about
+    /// each of its hole points.
     pub anchor: Option<[Length; 3]>,
     /// Every instance but the original, skipped or not, in `skip`'s order (direction 1's
     /// offset first): none where the references didn't resolve.

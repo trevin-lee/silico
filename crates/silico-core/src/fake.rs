@@ -2885,6 +2885,12 @@ fn affine(placement: &Placement) -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) {
         })
     };
     match *placement {
+        // `then` after the move: p ↦ a·(p + before − origin) + origin + offset.
+        Placement::Moved { before, then } => {
+            let (a, origin, offset) = affine(&Placement::from(then));
+            let moved = [0, 1, 2].map(|i| offset[i] + dot(a[i], before));
+            (a, origin, moved)
+        }
         Placement::Translation { offset } => (IDENTITY, [0.0; 3], offset),
         Placement::Rotation { axis, angle } => (turn(axis.direction, angle), axis.origin, [0.0; 3]),
         Placement::Mirror { origin, normal: n } => (
@@ -2935,9 +2941,20 @@ impl Measured {
 /// A placement as one word of a shape's bytes, its values as Rust writes them, which read
 /// back as the same numbers: `t:20,0,0` (a translation by its offset), `r:` (a rotation: the
 /// axis's point, its direction, the angle), `m:` (a mirror: the plane's point, its normal),
-/// `tm:` (a rotation's values, then the move's).
+/// `tm:` (a rotation's values, then the move's); a moved one `mv:` and its move before, then
+/// `;` and its placement's word.
 fn placement_word(placement: &Placement) -> String {
+    if let Placement::Moved { before, then } = *placement {
+        let before: Vec<String> = before.iter().map(f64::to_string).collect();
+        return format!(
+            "mv:{};{}",
+            before.join(","),
+            placement_word(&Placement::from(then))
+        );
+    }
     let (tag, values): (&str, Vec<f64>) = match *placement {
+        // Written above.
+        Placement::Moved { .. } => ("mv", Vec::new()),
         Placement::Translation { offset } => ("t", offset.to_vec()),
         Placement::Rotation { axis, angle } => (
             "r",
@@ -2968,6 +2985,21 @@ fn placement_word(placement: &Placement) -> String {
 
 /// The placement a word of a shape's bytes says, if it's one ([`placement_word`]).
 fn parse_placement(word: &str) -> Option<Placement> {
+    if let Some(rest) = word.strip_prefix("mv:") {
+        let (before, then) = rest.split_once(';')?;
+        let b: Vec<f64> = before
+            .split(',')
+            .map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite()))
+            .collect::<Option<_>>()?;
+        let then = parse_placement(then)?.rigid()?;
+        return match *b.as_slice() {
+            [x, y, z] => Some(Placement::Moved {
+                before: [x, y, z],
+                then,
+            }),
+            _ => None,
+        };
+    }
     let (tag, values) = word.split_once(':')?;
     let v: Vec<f64> = values
         .split(',')

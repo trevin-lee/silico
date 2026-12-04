@@ -74,7 +74,9 @@ pub struct PatternRead {
     pub plane: Option<PlaneRead>,
     /// Where the original sits: the centre of area of its originals' profiles, each on its
     /// sketch's plane, weighted by their areas; or, for a whole solid's copies, the base's
-    /// centre of mass. None where it can't be had: `problems` says why.
+    /// centre of mass. None where it can't be had: `problems` says why. A hole original
+    /// counts as a circle of its diameter about each of its hole points (Fable, 2026-12-03:
+    /// alone, at its points' mean).
     pub anchor: Option<Point>,
     /// Every instance but the original, in `skip`'s order: none where the references didn't
     /// resolve.
@@ -437,19 +439,38 @@ fn anchor(
 /// The area of the original `original`'s profile and its centre of area in 3D: the profile
 /// of the sketch it sweeps, from the loops of that sketch's solve the model keeps
 /// ([`Profile::area_centre`](profile::Profile::area_centre)), placed on its sketch's plane as
-/// the rebuild resolved it. None where any of it can't be had.
+/// the rebuild resolved it. A hole's is a circle of its diameter about each of its hole
+/// points, overlapping or not, so its area is n·π(d/2)² and its centre its points' mean, in
+/// 3D (Fable's rule, 2026-12-03; docs/ports/hole.md, 7.7). None where any of it can't be
+/// had.
 fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])> {
-    let sketch_id = model.feature(original)?.operation.sketch()?;
+    let operation = &model.feature(original)?.operation;
+    let sketch_id = operation.sketch()?;
     let Operation::Sketch(sketch) = &model.feature(sketch_id)?.operation else {
         return None;
     };
     let diagnosed = model.diagnosed(sketch_id)?.ok()?;
     let solution = diagnosed.outcome().ok()?;
-    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let plane = match sketch.plane.origin() {
         Some(origin) => SketchPlane::from(origin),
         None => SketchPlane::Face(*model.frame(sketch_id)?),
     };
+    if let Operation::Hole { diameter, .. } = operation {
+        let points = crate::hole::hole_points(sketch);
+        let mut sum = [0.0; 3];
+        for point in &points {
+            sum = add(sum, plane.place(solution.point(point)?));
+        }
+        let n = points.len() as f64;
+        let radius = diameter.mm() / 2.0;
+        return (n > 0.0).then(|| {
+            (
+                n * std::f64::consts::PI * radius * radius,
+                sum.map(|c| c / n),
+            )
+        });
+    }
+    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let (area, centre) = profile.area_centre()?;
     Some((area, plane.place(centre)))
 }
@@ -617,6 +638,7 @@ fn placed(placement: &Placement, point: [f64; 3]) -> [f64; 3] {
             angle,
             offset,
         } => add(turned(axis, *angle, point), *offset),
+        Placement::Moved { before, then } => placed(&Placement::from(*then), add(point, *before)),
     }
 }
 

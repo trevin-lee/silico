@@ -225,14 +225,17 @@ mod ffi {
 
     /// Where one copy of a tool goes, as the bridge takes it: moved by `offset`; turned
     /// `angle` radians about the axis through `origin` along the unit `direction`; reflected
-    /// in the plane through `origin` whose unit normal is `direction`; or turned, then moved.
-    /// Unused fields are 0.
+    /// in the plane through `origin` whose unit normal is `direction`; or turned, then moved;
+    /// each, where `moved`, after a move by `before` (a pattern's copy of a hole other than
+    /// its first). Unused fields are 0.
     struct CopyPlacement {
         kind: PlacementKind,
         origin: Point3,
         direction: Point3,
         angle: f64,
         offset: Point3,
+        moved: bool,
+        before: Point3,
     }
 
     /// What kind of curve a [`FaceCurve`] is.
@@ -2022,10 +2025,20 @@ pub fn copies(
     })
 }
 
-/// A placement as the bridge takes it, every unused field 0.
+/// A placement as the bridge takes it, every unused field 0: a moved one as the placement it
+/// then is, with its move before.
 fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
+    if let Placement::Moved { before, then } = *placement {
+        return ffi::CopyPlacement {
+            moved: true,
+            before: point3(before),
+            ..copy_placement(&Placement::from(then))
+        };
+    }
     let none = || point3([0.0; 3]);
     let (kind, origin, direction, angle, offset) = match *placement {
+        // Taken above.
+        Placement::Moved { .. } => (ffi::PlacementKind::Translation, none(), none(), 0.0, none()),
         Placement::Translation { offset } => (
             ffi::PlacementKind::Translation,
             none(),
@@ -2065,6 +2078,8 @@ fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
         direction,
         angle,
         offset,
+        moved: false,
+        before: none(),
     }
 }
 

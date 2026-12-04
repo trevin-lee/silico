@@ -637,6 +637,8 @@ fn footprint(placement: &Placement) -> [[f64; 2]; 4] {
             let [x, y] = turned(p, axis.origin, angle);
             [x + offset[0], y + offset[1]]
         }
+        // The random placements are a pattern's own, never moved first.
+        Placement::Moved { .. } => panic!("a moved placement among the random ones"),
     })
 }
 

@@ -78,7 +78,7 @@ use crate::sketch::{
 use crate::sweep::plus_zero;
 use crate::worker::lock;
 use crate::{Error, ErrorCode};
-use silico_protocol::{CopiesOp, Description};
+use silico_protocol::{CopiesOp, Description, Placement};
 
 /// The most steps one recompute waits on at once: enough to keep a pool of workers busy
 /// (the kernel queues what it can't run yet), few enough that a document of thousands of
@@ -2935,6 +2935,10 @@ struct PatternStep {
     base: usize,
     /// The instances it places, in `skip`'s order: none for the identity.
     instances: Arc<[Instance]>,
+    /// A hole's moves from its first point to each other (its cut's), each copied in every
+    /// instance after the first's copy, moved by it before the instance's placement; none
+    /// for any other original.
+    befores: Arc<[[f64; 3]]>,
 }
 
 /// What a pattern's step runs with ([`Engine::copied`]): its plan's entry, its step, its
@@ -3290,9 +3294,19 @@ struct PatternCheck {
     kind: PatternFeature,
     feature: FeatureId,
     base: FeatureId,
-    /// Each step's original (none for a whole solid's copies), whether it fuses, and the
-    /// instances it places, in order.
-    steps: Vec<(Option<FeatureId>, CopiesOp, Arc<[Instance]>)>,
+    /// Each step, in order.
+    steps: Vec<CheckedStep>,
+}
+
+/// One of a pattern's steps, as its check reads it: its original (none for a whole solid's
+/// copies), whether it fuses, the instances it places, and how many copies each instance is
+/// (a hole's points, one for anything else), its copies in its history instance by instance.
+#[derive(Debug)]
+struct CheckedStep {
+    original: Option<FeatureId>,
+    op: CopiesOp,
+    instances: Arc<[Instance]>,
+    holes: usize,
 }
 
 /// A solid as the checks read it: its stored summary, and its solids as its last step's
@@ -3525,8 +3539,17 @@ struct PatternNaming {
 #[derive(Debug)]
 struct CopyNaming {
     copied: Copied,
-    original: Option<(FeatureId, Arc<SweepNaming>)>,
+    original: Option<(FeatureId, OriginalNaming)>,
     instances: Arc<[Instance]>,
+}
+
+/// How a pattern's original's tool is named: a sweep feature's sweep step, or a hole's
+/// revolution, named for each of its points, each copied in every instance (its points in
+/// ID order, the first's tool unmoved, docs/ports/hole.md, section 7.7).
+#[derive(Debug)]
+enum OriginalNaming {
+    Sweep(Arc<SweepNaming>),
+    Hole(Arc<HoleNaming>),
 }
 
 /// What a pad's, pocket's, revolve's, or groove's names come from beside its steps'
@@ -4246,24 +4269,41 @@ impl Plan {
             let (Some(original), Some(made)) = (self.features.get(o), features.get(o)) else {
                 return planned;
             };
-            let (Some(Naming::Sweep(naming)), [faces, sweep, ..], Made::Sweep(sweeps)) = (
+            // A sweep's tool is its sweep; a hole's its revolution at its first point, each
+            // other point's hole a copy of it moved from there (its cut's moves) first.
+            let tool = match (
                 &original.naming,
                 original.steps.as_slice(),
                 made.operation.made(),
-            ) else {
-                return planned;
+            ) {
+                (Some(Naming::Sweep(naming)), [faces, sweep, ..], Made::Sweep(sweeps)) => (
+                    original.id.clone(),
+                    OriginalNaming::Sweep(Arc::clone(naming)),
+                    *faces,
+                    *sweep,
+                    if sweeps.adds() {
+                        CopiesOp::Fuse
+                    } else {
+                        CopiesOp::Cut
+                    },
+                    Arc::<[[f64; 3]]>::from([]),
+                ),
+                (Some(Naming::Hole(naming)), [faces, turned, cut], Made::Hole) => {
+                    let Some(Step::HoleCut { offsets, .. }) = self.steps.get(cut) else {
+                        return planned;
+                    };
+                    (
+                        original.id.clone(),
+                        OriginalNaming::Hole(Arc::clone(naming)),
+                        *faces,
+                        *turned,
+                        CopiesOp::Cut,
+                        Arc::clone(offsets),
+                    )
+                }
+                _ => return planned,
             };
-            tools.push((
-                original.id.clone(),
-                Arc::clone(naming),
-                *faces,
-                *sweep,
-                if sweeps.adds() {
-                    CopiesOp::Fuse
-                } else {
-                    CopiesOp::Cut
-                },
-            ));
+            tools.push(tool);
         }
         // What decides the placements, but which input is copied: the base feature's naming
         // key and each reference as written, a word or a name alike, then the integers.
@@ -4287,6 +4327,7 @@ impl Plan {
             feature: index,
             base: b,
             instances: Arc::clone(&instances),
+            befores: Arc::from([]),
         };
         if instances.is_empty() {
             // The identity: no copy placed, its references still resolved and checked.
@@ -4332,20 +4373,43 @@ impl Plan {
                 original: None,
                 instances: Arc::clone(&instances),
             });
-            checked.push((None, CopiesOp::Fuse, Arc::clone(&instances)));
+            checked.push(CheckedStep {
+                original: None,
+                op: CopiesOp::Fuse,
+                instances: Arc::clone(&instances),
+                holes: 1,
+            });
         } else {
-            for (step, (id, naming, faces, sweep, op)) in tools.into_iter().enumerate() {
+            for (step, (id, naming, faces, sweep, op, befores)) in tools.into_iter().enumerate() {
+                // A hole's step copies each of its holes in every instance, and its key holds
+                // their moves from the first, which a sweep's step hasn't (its key as it was).
+                let values = if befores.is_empty() {
+                    values("C", step)
+                } else {
+                    let mut digest = Sha256::new();
+                    digest.update(values("H", step));
+                    for before in befores.iter().flatten() {
+                        digest.update(before.to_bits().to_be_bytes());
+                    }
+                    digest.finalize().into()
+                };
                 let key = self.add(
                     Step::Copies {
                         base: on,
                         tool: Some(sweep),
                         op,
-                        copies: instances.len(),
-                        values: values("C", step),
+                        copies: instances.len() * (1 + befores.len()),
+                        values,
                     },
                     &feature.id,
                 );
-                self.patterns.insert(key, pattern_step.clone());
+                self.patterns.insert(
+                    key,
+                    PatternStep {
+                        befores: Arc::clone(&befores),
+                        ..pattern_step.clone()
+                    },
+                );
                 planned.steps.push(key);
                 planned.tools.extend([faces, sweep]);
                 copies.push(CopyNaming {
@@ -4353,7 +4417,12 @@ impl Plan {
                     original: Some((id.clone(), naming)),
                     instances: Arc::clone(&instances),
                 });
-                checked.push((Some(id), op, Arc::clone(&instances)));
+                checked.push(CheckedStep {
+                    original: Some(id),
+                    op,
+                    instances: Arc::clone(&instances),
+                    holes: 1 + befores.len(),
+                });
                 on = key;
             }
         }
@@ -5618,7 +5687,10 @@ impl<K: Kernel + 'static> Engine<K> {
                     Naming::Pattern(pattern) => pattern
                         .steps
                         .iter()
-                        .filter_map(|step| step.original.as_ref().map(|(_, s)| s.faces))
+                        .filter_map(|step| match &step.original {
+                            Some((_, OriginalNaming::Sweep(sweep))) => Some(sweep.faces),
+                            Some((_, OriginalNaming::Hole(_))) | None => None,
+                        })
                         .collect(),
                     Naming::Primitive(_) | Naming::Operation(_) | Naming::Hole(_) => Vec::new(),
                 };
@@ -6977,6 +7049,25 @@ impl<K: Kernel + 'static> Engine<K> {
         let Some(tool) = job.inputs.get(1) else {
             return bug("a pattern's step ran before its tool was built");
         };
+        // A hole's: each instance's copy of its first hole, then of each other, moved there
+        // from the first before the instance's placement (docs/ports/hole.md, 7.7).
+        let placements: Vec<Placement> = if job.pattern.befores.is_empty() {
+            placements
+        } else {
+            placements
+                .iter()
+                .flat_map(|placement| {
+                    std::iter::once(*placement).chain(placement.rigid().into_iter().flat_map(
+                        |then| {
+                            job.pattern
+                                .befores
+                                .iter()
+                                .map(move |&before| Placement::Moved { before, then })
+                        },
+                    ))
+                })
+                .collect()
+        };
         let request = match KernelRequest::copies(op, &on.shape, &tool.shape, &placements, false) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(error.with_feature(id.as_str())))),
@@ -7920,9 +8011,15 @@ fn model(
                 .steps
                 .iter()
                 .zip(&planned.steps)
-                .map_while(|((original, op, instances), key)| match done.get(key) {
+                .map_while(|(step, key)| match done.get(key) {
                     Some(Ok(built)) => built.history.as_ref().map(|history| {
-                        crate::pattern::verdict(history, instances, original.clone(), *op)
+                        crate::pattern::verdict(
+                            history,
+                            &step.instances,
+                            step.holes,
+                            step.original.clone(),
+                            step.op,
+                        )
                     }),
                     _ => None,
                 })
@@ -8091,27 +8188,37 @@ fn named_as(
             let mut on: Option<ElementMap> = None;
             let mut tool = 0;
             for (step, copies) in own.iter().zip(&pattern.steps) {
-                let copied = match (&copies.original, copies.copied) {
-                    (Some((original, sweep)), Copied::Tool) => {
+                // What each instance copies: a sweep's tool, a hole's every hole (its points
+                // in ID order, as its copies are placed), or the base's solid.
+                let copied: Vec<ElementMap> = match (&copies.original, copies.copied) {
+                    (Some((original, OriginalNaming::Sweep(sweep))), Copied::Tool) => {
                         let faces = tools.get(tool)?.history.as_ref()?;
                         let swept = tools.get(tool + 1)?.history.as_ref()?;
                         tool += 2;
-                        swept_map(original, sweep, faces, swept, known)
+                        vec![swept_map(original, sweep, faces, swept, known)]
                     }
-                    (None, Copied::Solid) => (*base).clone(),
+                    (Some((original, OriginalNaming::Hole(hole))), Copied::Tool) => {
+                        let faces = tools.get(tool)?.history.as_ref()?;
+                        let turned = tools.get(tool + 1)?.history.as_ref()?;
+                        tool += 2;
+                        hole_tools(original, hole, faces, turned)
+                    }
+                    (None, Copied::Solid) => vec![(*base).clone()],
                     _ => return None,
                 };
                 let placed: Option<Vec<ElementMap>> = copies
                     .instances
                     .iter()
-                    .map(|instance| {
-                        ElementMap::copy(
-                            &copied,
-                            id.clone(),
-                            pattern.operation,
-                            copies.copied,
-                            instance,
-                        )
+                    .flat_map(|instance| {
+                        copied.iter().map(move |map| {
+                            ElementMap::copy(
+                                map,
+                                id.clone(),
+                                pattern.operation,
+                                copies.copied,
+                                instance,
+                            )
+                        })
                     })
                     .collect();
                 let placed = placed?;
@@ -8131,31 +8238,37 @@ fn named_as(
                 return None;
             };
             let (faces, turned, cut) = (history(0)?, history(1)?, history(2)?);
-            // Each hole's tool named from its section at its own point: the first's the
-            // tool's, each other's its copy's, numbered as the tool's (`Copies`' history).
-            let tools: Vec<ElementMap> = hole
-                .points
-                .iter()
-                .map(|point| {
-                    let point = Arc::new(Name::Sketch {
-                        feature: hole.sketch.clone(),
-                        kind: ElementKind::Vertex,
-                        id: point.clone(),
-                    });
-                    let profile = ElementMap::hole_profile(
-                        id.clone(),
-                        &point,
-                        &hole.curves,
-                        &hole.vertices,
-                        faces,
-                    );
-                    ElementMap::swept(id.clone(), OpCode::Hole, &profile, turned)
-                })
-                .collect();
+            let tools = hole_tools(id, hole, faces, turned);
             let maps: Vec<&ElementMap> = std::iter::once(*base).chain(tools.iter()).collect();
             ElementMap::operation(id.clone(), OpCode::Hole, &maps, cut)
         }
     })
+}
+
+/// Hole `id`'s tool's map at each of its points, in ID order: each named from its section at
+/// its own point (`ElementMap::hole_profile`), by its faces' history `faces`, then its
+/// revolution's, `turned`, the same for every hole: the first point's the tool's, each
+/// other's its copy's, numbered as the tool's (`Copies`' history). A hole's cut names its
+/// solid from them, and a pattern copies each (docs/ports/hole.md, 7.6 and 7.7).
+fn hole_tools(
+    id: &FeatureId,
+    hole: &HoleNaming,
+    faces: &History,
+    turned: &History,
+) -> Vec<ElementMap> {
+    hole.points
+        .iter()
+        .map(|point| {
+            let point = Arc::new(Name::Sketch {
+                feature: hole.sketch.clone(),
+                kind: ElementKind::Vertex,
+                id: point.clone(),
+            });
+            let profile =
+                ElementMap::hole_profile(id.clone(), &point, &hole.curves, &hole.vertices, faces);
+            ElementMap::swept(id.clone(), OpCode::Hole, &profile, turned)
+        })
+        .collect()
 }
 
 /// The map of feature `id`'s sweep of its sketch's profile's faces (S3's second pass): the
@@ -8194,6 +8307,24 @@ fn kept_in(known: &NamedMaps, key: NamingKey, map: ElementMap) -> Arc<ElementMap
     Arc::clone(lock(known).entry(key).or_insert_with(|| Arc::new(map)))
 }
 
+/// What a hole's names come from beside its steps' histories, into a naming key's hash: its
+/// sketch, its section's roles, and every hole point's ID.
+fn hole_naming_hash(hash: &mut Sha256, hole: &HoleNaming) {
+    hash.update((hole.sketch.as_str().len() as u64).to_be_bytes());
+    hash.update(hole.sketch.as_str().as_bytes());
+    for list in [&hole.curves, &hole.vertices] {
+        hash.update((list.len() as u64).to_be_bytes());
+        for role in list {
+            hash.update((role.word().len() as u64).to_be_bytes());
+            hash.update(role.word().as_bytes());
+        }
+    }
+    hash.update((hole.points.len() as u64).to_be_bytes());
+    for point in &hole.points {
+        hash.update(point.as_str().as_bytes());
+    }
+}
+
 /// A feature's naming key: of the naming scheme, its solid's step `key`, its ID, how it
 /// names, and its inputs' naming keys.
 fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> NamingKey {
@@ -8211,19 +8342,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
     // A hole's names come from its sketch's point IDs and its section's roles, which its
     // steps' keys leave out (docs/ports/hole.md, 7.4: its naming key every hole point's ID).
     if let Naming::Hole(hole) = how {
-        hash.update((hole.sketch.as_str().len() as u64).to_be_bytes());
-        hash.update(hole.sketch.as_str().as_bytes());
-        for list in [&hole.curves, &hole.vertices] {
-            hash.update((list.len() as u64).to_be_bytes());
-            for role in list {
-                hash.update((role.word().len() as u64).to_be_bytes());
-                hash.update(role.word().as_bytes());
-            }
-        }
-        hash.update((hole.points.len() as u64).to_be_bytes());
-        for point in &hole.points {
-            hash.update(point.as_str().as_bytes());
-        }
+        hole_naming_hash(&mut hash, hole);
     }
     // A sweep feature's names come from its sketch's IDs too, which its steps' keys leave
     // out (design S3): two profiles alike but for an ID make one faces step and two maps.
@@ -8236,10 +8355,13 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
         hash.update((pattern.steps.len() as u64).to_be_bytes());
         for step in &pattern.steps {
             hash.update([step.copied.letter() as u8]);
-            if let Some((original, sweep)) = &step.original {
+            if let Some((original, naming)) = &step.original {
                 hash.update((original.as_str().len() as u64).to_be_bytes());
                 hash.update(original.as_str().as_bytes());
-                hash.update(sweep.faces.0);
+                match naming {
+                    OriginalNaming::Sweep(sweep) => hash.update(sweep.faces.0),
+                    OriginalNaming::Hole(hole) => hole_naming_hash(&mut hash, hole),
+                }
             }
             hash.update((step.instances.len() as u64).to_be_bytes());
             for instance in step.instances.iter() {
@@ -8348,7 +8470,7 @@ fn checked(
 /// before by S7's rule (section 4.2). None while a measure it needs is still to come.
 fn pattern_holds(check: &PatternCheck, built: &[&Built]) -> Option<bool> {
     let mut before = measured_of(built.first()?)?;
-    for ((_, op, _), step) in check.steps.iter().zip(built.iter().skip(1)) {
+    for (CheckedStep { op, .. }, step) in check.steps.iter().zip(built.iter().skip(1)) {
         if step.history.as_ref().map_or(1, |h| h.result.solids) > 1 {
             return Some(false);
         }
@@ -8396,12 +8518,19 @@ fn pattern_checked(
     };
     let mut before = measured(&base)?;
     let several = check.steps.len() > 1;
-    for ((original, op, instances), key) in check.steps.iter().zip(&planned.steps) {
+    for (step, key) in check.steps.iter().zip(&planned.steps) {
         let Some(Ok(built)) = done.get(key) else {
             return Err(unbuilt());
         };
+        let op = &step.op;
         if let Some(history) = &built.history {
-            let verdict = crate::pattern::verdict(history, instances, original.clone(), *op);
+            let verdict = crate::pattern::verdict(
+                history,
+                &step.instances,
+                step.holes,
+                step.original.clone(),
+                step.op,
+            );
             let bounds = built.summary().and_then(|summary| summary.bounds);
             if let Some(error) = crate::pattern::solids_refused(
                 id,
@@ -11108,14 +11237,14 @@ mod tests {
                 copied: Copied::Tool,
                 original: Some((
                     id("p0000002"),
-                    Arc::new(SweepNaming {
+                    OriginalNaming::Sweep(Arc::new(SweepNaming {
                         operation: OpCode::Pad,
                         sketch: id("ssssssss"),
                         curves: Vec::new(),
                         points: Vec::new(),
                         regions: Vec::new(),
                         faces: NamingKey([2; 32]),
-                    }),
+                    })),
                 )),
                 instances: vec![instance(&[1]), instance(&[0, 1])].into(),
             }],

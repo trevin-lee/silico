@@ -58,6 +58,73 @@ pub enum Placement {
         angle: f64,
         offset: [f64; 3],
     },
+    /// Moved by `before` first, then placed as `then` says: a pattern's copy of a hole other
+    /// than its first, the instance's placement after the move from the first hole to it
+    /// (docs/ports/hole.md, decision 7). Said, not folded into `then`, since a reflection
+    /// after a move is no reflection.
+    Moved { before: [f64; 3], then: Rigid },
+}
+
+/// A placement that isn't [`Placement::Moved`]: what a moved one is placed by after its
+/// move, each form a [`Placement`]'s of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Rigid {
+    Translation {
+        offset: [f64; 3],
+    },
+    Rotation {
+        axis: Axis,
+        angle: f64,
+    },
+    Mirror {
+        origin: [f64; 3],
+        normal: [f64; 3],
+    },
+    TurnedAndMoved {
+        axis: Axis,
+        angle: f64,
+        offset: [f64; 3],
+    },
+}
+
+impl From<Rigid> for Placement {
+    fn from(rigid: Rigid) -> Self {
+        match rigid {
+            Rigid::Translation { offset } => Placement::Translation { offset },
+            Rigid::Rotation { axis, angle } => Placement::Rotation { axis, angle },
+            Rigid::Mirror { origin, normal } => Placement::Mirror { origin, normal },
+            Rigid::TurnedAndMoved {
+                axis,
+                angle,
+                offset,
+            } => Placement::TurnedAndMoved {
+                axis,
+                angle,
+                offset,
+            },
+        }
+    }
+}
+
+impl Placement {
+    /// It as a [`Rigid`], if it isn't moved.
+    pub fn rigid(self) -> Option<Rigid> {
+        Some(match self {
+            Placement::Translation { offset } => Rigid::Translation { offset },
+            Placement::Rotation { axis, angle } => Rigid::Rotation { axis, angle },
+            Placement::Mirror { origin, normal } => Rigid::Mirror { origin, normal },
+            Placement::TurnedAndMoved {
+                axis,
+                angle,
+                offset,
+            } => Rigid::TurnedAndMoved {
+                axis,
+                angle,
+                offset,
+            },
+            Placement::Moved { .. } => return None,
+        })
+    }
 }
 
 /// A copies request's values refused: the parameter at fault as errors name it, a dotted
@@ -78,6 +145,16 @@ impl Placement {
     /// moves something. Returns the field at fault, under the placement.
     pub fn check(&self) -> Result<(), InvalidParameter> {
         match *self {
+            Placement::Moved { before, then } => {
+                check_offset(before).map_err(|invalid| InvalidParameter {
+                    parameter: "before",
+                    message: format!(
+                        "the move before the placement's {}",
+                        invalid.message.trim_start_matches("the ")
+                    ),
+                })?;
+                Placement::from(then).check()
+            }
             Placement::Translation { offset } => check_move(offset, "translation"),
             Placement::Rotation { axis, angle } => check_turn(axis, angle),
             Placement::Mirror { origin, normal } => {
@@ -178,7 +255,7 @@ pub fn check_copies(placements: &[Placement], with_tool: bool) -> Result<(), Cop
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use super::{CopiesOp, MAX_COPIES, Placement, check_copies};
+    use super::{CopiesOp, MAX_COPIES, Placement, Rigid, check_copies};
     use crate::{Axis, BooleanOp};
 
     const Z: Axis = Axis {
@@ -189,6 +266,26 @@ mod tests {
     fn refused(placements: &[Placement]) -> (String, String) {
         let r = check_copies(placements, false).unwrap_err();
         (r.parameter, r.message)
+    }
+
+    #[test]
+    fn a_moved_placement_is_checked_as_its_move_then_its_placement() {
+        // A hole's copy in a pattern's instance: moved first, then placed. Its move is any
+        // offset within a kilometre (none too), its placement one that moves the copy.
+        let moved = |before: [f64; 3], offset: [f64; 3]| Placement::Moved {
+            before,
+            then: Rigid::Translation { offset },
+        };
+        assert!(check_copies(&[moved([0.0, 10.0, 0.0]), moved([0.0; 3], [5.0, 0.0, 0.0])], false).is_ok());
+        let (parameter, message) = refused(&[moved([2e6, 0.0, 0.0], [5.0, 0.0, 0.0])]);
+        assert_eq!(parameter, "placements.0.before");
+        assert!(message.starts_with("placements.0: the move before the placement's offset's x"), "{message}");
+        let (parameter, _) = refused(&[moved([1.0, 0.0, 0.0], [0.0; 3])]);
+        assert_eq!(parameter, "placements.0.offset");
+        // A rigid placement and back is the placement; a moved one has none.
+        let turn = Placement::Rotation { axis: Z, angle: 1.0 };
+        assert_eq!(turn.rigid().map(Placement::from), Some(turn));
+        assert_eq!(moved([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]).rigid(), None);
     }
 
     #[test]

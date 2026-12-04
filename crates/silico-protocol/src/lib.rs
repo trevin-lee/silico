@@ -32,7 +32,9 @@ use serde::{Deserialize, Serialize};
 
 pub use chamfer::ChamferSize;
 pub use classify::{MAX_CLASSIFY_COORDINATE, PointPlace, check_classify_point};
-pub use copies::{CopiesOp, CopiesRefused, MAX_COPIES, MAX_INSTANCES, Placement, check_copies};
+pub use copies::{
+    CopiesOp, CopiesRefused, MAX_COPIES, MAX_INSTANCES, Placement, Rigid, check_copies,
+};
 pub use describe::{
     DESCRIBE_BATCH, Description, EdgeCurve, EdgeDescription, FaceDescription, FaceOrientation,
     Impossible, Quantity, Surface, What, batches, describe_in_batches,

@@ -49,6 +49,8 @@ mod history;
 mod history_fixtures;
 #[path = "hole_documents.rs"]
 mod hole_documents;
+#[path = "hole_patterns.rs"]
+mod hole_patterns;
 #[path = "name_collisions.rs"]
 mod name_collisions;
 #[path = "naming.rs"]

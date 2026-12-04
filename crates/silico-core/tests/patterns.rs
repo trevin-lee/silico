@@ -1031,8 +1031,8 @@ fn a_linear_patterns_reach_directions_and_originals_hold_at_their_edges() {
         ),
         (
             "\"features\": [\"s0000003\"]},\n      \"directions\"",
-            "copies.features.0 s0000003 is Corner hole outline, a sketch, not a pad, pocket, revolve, or groove",
-            "copy the pads, pockets, revolves, or grooves it's built from",
+            "copies.features.0 s0000003 is Corner hole outline, a sketch, not a pad, pocket, revolve, groove, or hole",
+            "copy the pads, pockets, revolves, grooves, or holes it's built from",
         ),
     ] {
         let errors = refused(&edited(&plate_text(), copies, to));
@@ -1663,7 +1663,7 @@ fn a_chamfer_as_an_original_is_told_to_copy_the_feature_it_bevels() {
         errors,
         [(
             Some("copies.features.0"),
-            "copies.features.0 c0000001 is Corner hole rim, a chamfer, not a pad, pocket, revolve, or groove",
+            "copies.features.0 c0000001 is Corner hole rim, a chamfer, not a pad, pocket, revolve, groove, or hole",
             Some(
                 "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid"
             ),

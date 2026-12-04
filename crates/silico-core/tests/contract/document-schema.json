@@ -54,7 +54,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted.",
+          "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance.",
           "properties": {
             "features": {
               "items": {

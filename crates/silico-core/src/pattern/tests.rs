@@ -572,7 +572,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
         &[all.clone(), vec![false; 3], all.clone(), all.clone()],
         vec![(1..=9).collect(), vec![10, 11, 12], vec![13, 14, 15]],
     );
-    let verdict = verdict(&h, &instances, None, CopiesOp::Fuse);
+    let verdict = verdict(&h, &instances, 1, None, CopiesOp::Fuse);
     assert_eq!(texts(&verdict.off_base), ["3", "4"]);
     assert_eq!(texts(&verdict.changed_nothing), ["2"]);
     assert_eq!(verdict.base_solids, 1);
@@ -593,7 +593,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
         std::slice::from_ref(&all),
         vec![vec![1, 2, 3, 7], vec![4, 5, 6, 8, 9]],
     );
-    let verdict = super::verdict(&split, &instances[..1], None, CopiesOp::Fuse);
+    let verdict = super::verdict(&split, &instances[..1], 1, None, CopiesOp::Fuse);
     assert!(verdict.off_base.is_empty());
     assert_eq!(verdict.base_solids, 2);
     // A copy that generates a face is in the result, though none of its faces is kept.
@@ -608,7 +608,7 @@ fn a_steps_history_names_the_copies_off_the_base_and_those_that_changed_nothing(
             position: 1,
         });
     assert!(
-        super::verdict(&generating, &instances[..1], None, CopiesOp::Fuse)
+        super::verdict(&generating, &instances[..1], 1, None, CopiesOp::Fuse)
             .changed_nothing
             .is_empty()
     );
@@ -623,7 +623,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         &[all.clone(), all.clone()],
         vec![vec![1, 2, 7], vec![3, 4, 8, 9], vec![5, 6, 10, 11, 12]],
     );
-    let cut = verdict(&h, &instances, None, CopiesOp::Cut);
+    let cut = verdict(&h, &instances, 1, None, CopiesOp::Cut);
     let error = solids_refused(
         &id("t0000006"),
         "polar_pattern",
@@ -641,7 +641,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
         &[all.clone(), all],
         vec![vec![1, 2, 3, 7], vec![4, 5, 6, 8, 9], vec![10, 11, 12]],
     );
-    let fused = verdict(&h, &instances, None, CopiesOp::Fuse);
+    let fused = verdict(&h, &instances, 1, None, CopiesOp::Fuse);
     let error = solids_refused(
         &id("t0000007"),
         "linear_pattern",
@@ -666,6 +666,7 @@ fn a_base_cut_in_pieces_or_left_in_pieces_is_refused_naming_no_instance() {
     let one = verdict(
         &history(6, &[vec![true; 3]], vec![(1..=9).collect()]),
         &instances[..1],
+        1,
         None,
         CopiesOp::Fuse,
     );
@@ -824,7 +825,7 @@ fn copies_off_the_base_of_several_originals_are_named_with_their_originals() {
         &[all.clone(), all],
         vec![(1..=9).collect(), vec![10, 11, 12]],
     );
-    let verdict = verdict(&h, &instances, Some(id("z0000001")), CopiesOp::Fuse);
+    let verdict = verdict(&h, &instances, 1, Some(id("z0000001")), CopiesOp::Fuse);
     let several = solids_refused(
         &id("t0000005"),
         "linear_pattern",
