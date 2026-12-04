@@ -4997,7 +4997,7 @@ impl Tab {
                     sketch,
                     picks,
                     hushed,
-                } => match self.judge_delete(serial, &sketch, &picks) {
+                } => match self.judge_delete(serial, &picks) {
                     // Its read not there yet: it keeps its place, and what's after it waits.
                     Judged::Wait => {
                         self.edits.queue.push_front(Queued::SketchDelete {
@@ -8804,15 +8804,15 @@ impl Tab {
         self.advance(sessions);
     }
 
-    /// Sketch mode numbered `serial`'s Delete of `picks` in the sketch `sketch`, come up in
-    /// the queue, judged ([`sketch::deletion_of`]) on its read. Only a lone point's turns on
+    /// Sketch mode numbered `serial`'s Delete of `picks` in its sketch, come up in the
+    /// queue, judged ([`sketch::deletion_of`]) on its read. Only a lone point's turns on
     /// the read (whether two curves end at it); one the read doesn't hold, which an edit
     /// asked before it made (the point a split leaves, before the read of the split has
     /// come), waits for the read of the tab's revision, the one it's sent against, unless
     /// that read won't come unasked (its rebuild stopped or failed). Anything else is judged
     /// on the read as it is, at once, as it was pressed. Let go, said, if its sketch mode has
     /// gone (a Revert behind a Save closed it), as a click is.
-    fn judge_delete(&self, serial: u64, sketch: &FeatureId, picks: &[Hit]) -> Judged {
+    fn judge_delete(&self, serial: u64, picks: &[Hit]) -> Judged {
         let Some(mode) = self
             .sketch
             .iter()
@@ -8822,9 +8822,7 @@ impl Tab {
             return Judged::Gone(undeleted(SKETCH_CLOSED));
         };
         let read = mode.read.as_ref();
-        let drawn = read
-            .and_then(|read| read.result.as_ref().ok())
-            .filter(|drawn| &drawn.sketch == sketch);
+        let drawn = read.and_then(|read| read.result.as_ref().ok());
         let unheld = match picks {
             [only] if only.kind == ElementKind::Point => {
                 !drawn.is_some_and(|drawn| drawn.members.points.iter().any(|p| p.id == only.id))
