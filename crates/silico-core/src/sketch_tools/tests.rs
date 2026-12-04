@@ -2243,24 +2243,30 @@ fn a_cancel_after_another_sketchs_read_cancels_nothing() {
 // --- For construction ------------------------------------------------------------------------
 
 #[test]
-fn for_construction_each_tools_curves_are_construction_and_its_points_as_made() {
+fn for_construction_each_tools_curves_and_new_points_are_construction() {
     // Each tool's gesture, drawn with *For construction* off and on: the same members, the
-    // same IDs, the same relations, the same points (a centre rectangle's centre the one
-    // construction point either way), and every line, circle, and arc construction only
-    // when it's on. By hand, the curves each adds: the line's chain two lines, a rectangle
-    // four, the circle one, an arc one, the point none.
-    let cases: [(ToolKind, usize, usize, usize, usize); 8] = [
-        // (kind, lines, circles, arcs, construction points)
-        (ToolKind::Line, 2, 0, 0, 0),
-        (ToolKind::CornerRectangle, 4, 0, 0, 0),
-        (ToolKind::CenterRectangle, 4, 0, 0, 1),
-        (ToolKind::Circle, 0, 1, 0, 0),
-        (ToolKind::CenterpointArc, 0, 0, 1, 0),
-        (ToolKind::ThreePointArc, 0, 0, 1, 0),
-        (ToolKind::TangentArc, 0, 0, 1, 0),
-        (ToolKind::Point, 0, 0, 0, 0),
+    // same IDs, the same relations, the same points in the same places, and every line,
+    // circle, and arc construction only when it's on; and every point the gesture adds
+    // construction only when it's on too, but a centre rectangle's centre, construction
+    // either way, since a hole goes at every point that isn't construction
+    // (docs/ports/hole.md, decision 2). By hand, the curves each adds: the line's chain two
+    // lines, a rectangle four, the circle one, an arc one, the point none; and its new
+    // points: the chain's three clicks, a corner rectangle's four corners, a centre
+    // rectangle's four and its centre, a circle's centre, a centrepoint or 3-point arc's
+    // centre, start, and end, a tangent arc's centre and end (its start the line's end,
+    // shared, and left as it is), and the point.
+    let cases: [(ToolKind, usize, usize, usize, usize, usize); 8] = [
+        // (kind, lines, circles, arcs, construction points off, on)
+        (ToolKind::Line, 2, 0, 0, 0, 3),
+        (ToolKind::CornerRectangle, 4, 0, 0, 0, 4),
+        (ToolKind::CenterRectangle, 4, 0, 0, 1, 5),
+        (ToolKind::Circle, 0, 1, 0, 0, 1),
+        (ToolKind::CenterpointArc, 0, 0, 1, 0, 3),
+        (ToolKind::ThreePointArc, 0, 0, 1, 0, 3),
+        (ToolKind::TangentArc, 0, 0, 1, 0, 2),
+        (ToolKind::Point, 0, 0, 0, 0, 1),
     ];
-    for (kind, lines, circles, arcs, construction_points) in cases {
+    for (kind, lines, circles, arcs, points_off, points_on) in cases {
         let run = |construction: bool| {
             let sketch = if kind == ToolKind::TangentArc {
                 one_line()
@@ -2309,7 +2315,8 @@ fn for_construction_each_tools_curves_are_construction_and_its_points_as_made() 
         };
         assert_eq!(curves(&on), (lines, circles, arcs), "{kind:?}");
         for (made_off, made_on) in off.made.iter().zip(&on.made) {
-            assert_eq!(made_on.points, made_off.points, "{kind:?}");
+            assert_eq!(made_on.points.len(), made_off.points.len(), "{kind:?}");
+            assert!(made_on.points.iter().all(|p| p.construction), "{kind:?}");
             assert_eq!(made_on.constraints, made_off.constraints, "{kind:?}");
             assert!(made_off.lines.iter().all(|l| !l.construction), "{kind:?}");
             assert!(made_off.circles.iter().all(|c| !c.construction), "{kind:?}");
@@ -2317,22 +2324,29 @@ fn for_construction_each_tools_curves_are_construction_and_its_points_as_made() 
             assert!(made_on.lines.iter().all(|l| l.construction), "{kind:?}");
             assert!(made_on.circles.iter().all(|c| c.construction), "{kind:?}");
             assert!(made_on.arcs.iter().all(|a| a.construction), "{kind:?}");
-            // Nothing else differs.
+            // Nothing else differs: with each curve and point as it's made with it off.
             let as_made = |m: &Members| {
                 let mut m = m.clone();
                 m.lines.iter_mut().for_each(|l| l.construction = false);
                 m.circles.iter_mut().for_each(|c| c.construction = false);
                 m.arcs.iter_mut().for_each(|a| a.construction = false);
+                for (point, off) in m.points.iter_mut().zip(&made_off.points) {
+                    point.construction = off.construction;
+                }
                 m
             };
             assert_eq!(as_made(made_on), *made_off, "{kind:?}");
         }
-        let points: usize = on
-            .made
-            .iter()
-            .map(|m| m.points.iter().filter(|p| p.construction).count())
-            .sum();
-        assert_eq!(points, construction_points, "{kind:?}");
+        let construction_points = |d: &Drive| -> usize {
+            d.made
+                .iter()
+                .map(|m| m.points.iter().filter(|p| p.construction).count())
+                .sum()
+        };
+        let all_points = |d: &Drive| -> usize { d.made.iter().map(|m| m.points.len()).sum() };
+        assert_eq!(construction_points(&off), points_off, "{kind:?}");
+        assert_eq!(construction_points(&on), points_on, "{kind:?}");
+        assert_eq!(all_points(&on), points_on, "{kind:?}");
         // The preview: the same figure, and construction only when it's on.
         let (p_off, p_on) = (off.tool.preview(), on.tool.preview());
         assert!(!p_off.construction, "{kind:?}");
@@ -2374,7 +2388,8 @@ fn for_construction_each_tools_curves_are_construction_and_its_points_as_made() 
 fn for_construction_the_preview_of_a_rectangle_under_way_is_construction() {
     // A corner rectangle pressed at (10, 10) and dragged to (40, 30), *For construction* on:
     // its four sides drawn, construction; and the add they make, four construction lines
-    // with the rectangle's own horizontals and verticals, its corners points.
+    // with the rectangle's own horizontals and verticals, its corners construction points,
+    // so no hole goes there (docs/ports/hole.md, decision 2).
     let mut d = Drive::new(ToolKind::CornerRectangle, empty());
     d.construction = true;
     d.to(10.0, 10.0).press(10.0, 10.0).to(40.0, 30.0);
@@ -2390,10 +2405,27 @@ fn for_construction_the_preview_of_a_rectangle_under_way_is_construction() {
         ]
     );
     d.release(40.0, 30.0);
-    assert_eq!(d.adds(), [rectangle_10_10_40_30()]);
+    assert_eq!(
+        d.adds(),
+        [sorted(&[
+            "construction point (10, 10)",
+            "construction point (40, 10)",
+            "construction point (40, 30)",
+            "construction point (10, 30)",
+            "line (10, 10)-(40, 10)",
+            "line (40, 10)-(40, 30)",
+            "line (40, 30)-(10, 30)",
+            "line (10, 30)-(10, 10)",
+            "horizontal line (10, 10)-(40, 10)",
+            "vertical line (40, 10)-(40, 30)",
+            "horizontal line (40, 30)-(10, 30)",
+            "vertical line (10, 30)-(10, 10)",
+        ])]
+    );
     assert_eq!(d.made[0].lines.len(), 4);
     assert!(d.made[0].lines.iter().all(|l| l.construction));
-    assert!(d.made[0].points.iter().all(|p| !p.construction));
+    assert_eq!(d.made[0].points.len(), 4);
+    assert!(d.made[0].points.iter().all(|p| p.construction));
 }
 
 // --- What the pointer shows ---------------------------------------------------------------

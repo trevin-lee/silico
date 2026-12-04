@@ -391,7 +391,7 @@ enum Queued {
 }
 
 /// A constraint tool's click in sketch mode numbered `serial`, or Construction's of the
-/// curves selected, on the sketch `sketch`: what it applies, and the selection it was made
+/// curves and points selected, on the sketch `sketch`: what it applies, and the selection it was made
 /// on, in pick order. Kept to be planned again on a newer read if its plan was stale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Click {
@@ -402,7 +402,8 @@ struct Click {
 }
 
 /// What a click in sketch mode applies to the selection: a constraint tool's relation, or
-/// Construction's switch of the curves selected between profile and construction.
+/// Construction's switch of the curves and points selected between profile and
+/// construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Applies {
     Relation(RelationTool),
@@ -453,7 +454,7 @@ enum Relating {
 /// What a click (a constraint tool's, or Construction's) come up in the queue does
 /// ([`Tab::plan`]): waits for the read it's planned on; sends its chain's first edit,
 /// against that read's revision; has said why it sends nothing (toasted); or is let go, its
-/// sketch mode gone, its read refused, or its curves gone, saying so.
+/// sketch mode gone, its read refused, or its curves or points gone, saying so.
 #[derive(Debug, Clone, PartialEq)]
 enum Planned {
     Wait,
@@ -493,9 +494,9 @@ const REBUILD_STOPPED: &str =
 const REBUILD_FAILED: &str =
     "the rebuild failed before the sketch was read; Rebuild, then try again";
 
-/// Why Construction's click is let go unsent: none of the curves it was pressed on is in
-/// the read it's planned on (an edit queued before it removed them).
-const CURVES_GONE: &str = "the curves selected are no longer in the sketch";
+/// Why Construction's click is let go unsent: none of the curves or points it was pressed
+/// on is in the read it's planned on (an edit queued before it removed them).
+const SWITCHED_GONE: &str = "the curves and points selected are no longer in the sketch";
 
 /// Why a click (a constraint tool's, or Construction's) waiting to be planned, or a Delete
 /// waiting to be judged, is let go at its sketch mode's Cancel, which takes back its edits
@@ -8465,9 +8466,10 @@ impl Tab {
     }
 
     /// Construction's button or X in sketch mode (the approved prototype's "Toggles the
-    /// selected curves between profile and construction"): with curves selected (lines,
-    /// circles, arcs, as the read drawn holds them), a click, as a constraint tool's is,
-    /// that sets them all to one value, construction unless all of them are already
+    /// selected curves between profile and construction"): with curves or points selected
+    /// (lines, circles, arcs, points, as the read drawn holds them), a click, as a
+    /// constraint tool's is, that sets them all to one value, construction unless all of
+    /// them are already
     /// ([`construction_switch`](sketch::selection::construction_switch)), one step for undo
     /// named "Construction", the palette's setting and the selection left as they are. With
     /// none, the palette's Construction turned on or off, for the curves drawn next.
@@ -8477,10 +8479,10 @@ impl Tab {
             return;
         };
         let picks = mode.selection.references();
-        let curves = mode.drawable().is_some_and(|read| {
+        let switching = mode.drawable().is_some_and(|read| {
             sketch::selection::construction_switch(&read.members, &picks).is_some()
         });
-        if curves {
+        if switching {
             self.sketch_click(sessions, Applies::Construction);
         } else {
             mode.settings.construction = !mode.settings.construction;
@@ -8958,7 +8960,7 @@ impl Tab {
                 let Some(switch) =
                     sketch::selection::construction_switch(&drawn.members, &click.picks)
                 else {
-                    return gone(CURVES_GONE);
+                    return gone(SWITCHED_GONE);
                 };
                 let relating = Relating::Fields {
                     construction: switch.construction,

@@ -602,9 +602,10 @@ fn each_drawing_tool_adds_its_members() {
 }
 
 #[test]
-fn construction_on_draws_the_tools_curves_as_construction_and_leaves_their_points() {
+fn construction_on_draws_the_tools_curves_and_their_new_points_as_construction() {
     // Construction (X) reaches the tool as its context's: a rectangle's four lines, a
-    // circle, each `construction`, their points as made; the preview says so.
+    // circle, each `construction`, and their new points too, so no hole goes there
+    // (docs/ports/hole.md, decision 2); the preview says so.
     let mut desk = Desk::new(Choice::Draw(ToolKind::CornerRectangle), empty());
     desk.mode.settings.construction = true;
     desk.frame(&[
@@ -616,19 +617,22 @@ fn construction_on_draws_the_tools_curves_as_construction_and_leaves_their_point
     let add = &desk.adds[0];
     assert_eq!(add.lines.len(), 4);
     assert!(add.lines.iter().all(|l| l.construction));
-    assert!(add.points.iter().all(|p| !p.construction));
+    assert_eq!(add.points.len(), 4);
+    assert!(add.points.iter().all(|p| p.construction));
     let mut desk = Desk::new(Choice::Draw(ToolKind::Circle), empty());
     desk.mode.settings.construction = true;
     desk.frame(&click(20.0, 20.0));
     desk.frame(&click(25.0, 20.0));
     let add = &desk.adds[0];
     assert!(add.circles.iter().all(|c| c.construction) && add.circles.len() == 1);
-    assert!(add.points.iter().all(|p| !p.construction));
+    assert_eq!(add.points.len(), 1);
+    assert!(add.points.iter().all(|p| p.construction));
     // Off, nothing is.
     let mut desk = Desk::new(Choice::Draw(ToolKind::Circle), empty());
     desk.frame(&click(20.0, 20.0));
     desk.frame(&click(25.0, 20.0));
     assert!(!desk.adds[0].circles[0].construction);
+    assert!(!desk.adds[0].points[0].construction);
 }
 
 /// na000001 from (0, 0) to (40, 0), na000002 from (20, −10) to (20, 10), crossing it at
@@ -1483,7 +1487,7 @@ fn trim_and_split_take_an_arc_where_its_clicked_crossed_or_dragged_past_its_end(
 }
 
 #[test]
-fn construction_on_draws_an_arc_as_construction_and_leaves_its_points() {
+fn construction_on_draws_an_arc_and_its_new_points_as_construction() {
     let mut desk = Desk::new(Choice::Draw(ToolKind::ThreePointArc), empty());
     desk.mode.settings.construction = true;
     for [x, y] in [[10.0, 10.0], [30.0, 10.0], [20.0, 20.0]] {
@@ -1493,7 +1497,8 @@ fn construction_on_draws_an_arc_as_construction_and_leaves_its_points() {
         panic!("{:?}", desk.adds);
     };
     assert!(arc.construction);
-    assert!(desk.adds[0].points.iter().all(|p| !p.construction));
+    assert_eq!(desk.adds[0].points.len(), 3);
+    assert!(desk.adds[0].points.iter().all(|p| p.construction));
 }
 
 #[test]
