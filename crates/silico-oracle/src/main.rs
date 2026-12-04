@@ -4,8 +4,8 @@
 //!   cases (`sketches.silico`), each solved by Silico's sketch worker and by FreeCAD, and
 //!   its sketch-feature cases (`sketch-features.silico`: pads, pockets, revolves, and
 //!   grooves), pattern cases (`patterns.silico`: linear patterns, polar patterns, and
-//!   mirrors), and shell cases (`shells.silico`), each document rebuilt by Silico's recompute and each case built by FreeCAD's
-//!   PartDesign, compared with each other and with the case's expected values; and its
+//!   mirrors), and shell cases (`shells.silico`), each document rebuilt by Silico's
+//!   recompute and each case built by FreeCAD's PartDesign, compared with each other and with the case's expected values; and its
 //!   measure cases (`measures/`), pairs of elements of a document's solids measured by the
 //!   core's `distance` and `angle` and by FreeCAD's Measure, compared by the decision's
 //!   rules and with the case's values.

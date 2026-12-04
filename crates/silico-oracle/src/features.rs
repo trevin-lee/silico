@@ -53,9 +53,9 @@ pub const PATTERNS: &str = "patterns.silico";
 pub const SHELLS: &str = "shells.silico";
 
 /// What a case's note says its feature's solid measures, after `Expected: `: `volume V`,
-/// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0 X1 Y1 Z1`
-/// (the tight box's corners), and `center X Y Z` (of mass), separated by `; `, ending with a
-/// full stop.
+/// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0
+/// X1 Y1 Z1` (the tight box's corners), and `center X Y Z` (of mass), separated by `; `,
+/// ending with a full stop.
 pub const EXPECTED: &str = "Expected: ";
 
 /// What a case's solid should measure, from an independent source: a formula, or FreeCAD's
