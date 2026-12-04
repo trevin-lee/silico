@@ -281,11 +281,31 @@ def pattern(body, origin, solids, f):
     return o
 
 
+def thickness(body, solids, f):
+    """A Thickness of the faces `f` removes, each found in its feature's shape by its
+    geometry as Silico's rebuild describes it (`element`): Skin mode, `Intersection` off,
+    unrefined (docs/ports/shell.md, section 5)."""
+    o = body.newObject("PartDesign::Thickness", "thickness")
+    of = {r["of"] for r in f["faces"]}
+    if len(of) != 1:
+        raise ValueError("a thickness's faces are of one feature's shape")
+    base = solids[of.pop()]
+    o.Base = (base, [element(base.Shape, r["element"]) for r in f["faces"]])
+    # Not refined (design S8): its default comes from the user's preferences.
+    o.Refine = False
+    o.Value = f["value"]
+    o.Reversed = f["reversed"]
+    o.Mode = "Skin"
+    o.Join = f["join"]
+    o.Intersection = False
+    return o
+
+
 def part_design(doc, features):
     """A sketch-feature or pattern case (silico-oracle's features.rs): its features in one
     PartDesign body, sketches attached to the body's origin planes with their curves where
     the document stores them, and FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern,
-    PolarPattern, and Mirrored, each unrefined. The last feature's shape."""
+    PolarPattern, Mirrored, and Thickness, each unrefined. The last feature's shape."""
     body = doc.addObject("PartDesign::Body", "Body")
     origin = {o.Role: o for o in body.Origin.OriginFeatures}
     sketches = {}
@@ -343,6 +363,8 @@ def part_design(doc, features):
             last = solids[f["id"]] = recomputed(doc, o)
         elif kind in PATTERNS:
             last = solids[f["id"]] = recomputed(doc, pattern(body, origin, solids, f))
+        elif kind == "thickness":
+            last = solids[f["id"]] = recomputed(doc, thickness(body, solids, f))
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:

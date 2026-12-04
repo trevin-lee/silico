@@ -59,7 +59,7 @@ use crate::cache::Cache;
 use crate::document::PatternFeature;
 use crate::document::{
     Checked, Document, ElementId, ElementName, Feature, FeatureId, FeatureIndex, Fingerprint, Made,
-    Operation, SweepFeature,
+    Operation, ShellJoin, SweepFeature,
 };
 use crate::elements::Entry;
 use crate::face_plane::{Defaulted, Live, Placed};
@@ -2876,12 +2876,23 @@ enum Step {
     },
     /// A fillet or chamfer of `base`'s solid: of the edges its feature names, which the
     /// plan holds (`Plan::dresses`), found by name in the base feature's element map when
-    /// the step runs. `names` is the digest of what decides which edges those are: the
-    /// base feature's naming key and the names as written.
+    /// the step runs. `names` is the digest of what decides which edges those are: the base
+    /// feature's naming key and the names as written.
     Dress {
         dressing: Dressing,
         base: Key,
         names: [u8; 32],
+    },
+    /// A shell of `base`'s solid (docs/ports/shell.md, §7): the faces its feature removes,
+    /// which the plan holds (`Plan::dresses`), found as a fillet's edges are, every other
+    /// face offset by `thickness`, signed as the kernel takes it (negative into the solid),
+    /// joined as `join` says. `names` is the digest of the base feature's naming key and the
+    /// faces as written.
+    Shell {
+        base: Key,
+        names: [u8; 32],
+        thickness: f64,
+        join: ShellJoin,
     },
     /// A linear pattern's, polar pattern's, or mirror's step (docs/design/m6.0-patterns.md,
     /// section 2.4): `copies` copies of `tool`'s solid fused into `base`'s or cut from it as
@@ -2923,6 +2934,38 @@ struct CopiesJob<'a> {
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
+/// What a fillet's, chamfer's, or shell's names found ([`Engine::resolve`]): the elements
+/// they name, each once, in the order first named; the names by number, for the kernel's
+/// errors; and the base's map they were found in.
+struct Resolved {
+    elements: Vec<u32>,
+    names: EdgeNames,
+    map: Arc<ElementMap>,
+}
+
+/// What a shell's step runs with ([`Engine::shelled`]): its plan's entry, its signed
+/// thickness and its join (its step's), its inputs' results (its base's), and what its base
+/// feature's element map is named from.
+struct ShellJob<'a> {
+    dress: &'a Dress,
+    thickness: f64,
+    join: ShellJoin,
+    inputs: &'a [Arc<Built>],
+    sources: &'a BTreeMap<usize, MapSource>,
+}
+
+/// Where a fillet, chamfer, or shell stores each name it stores, by the name's place
+/// (`edges.N`, `faces.N`), and the kind of element each names.
+type Stores = (fn(usize) -> crate::document::NameField, ElementKind);
+
+/// What a fillet, chamfer, or shell feature plans ([`Plan::dress`]): a fillet's or chamfer's
+/// step of the edges it names, or a shell's of the faces it removes.
+#[derive(Debug, Clone, Copy)]
+enum Dressed {
+    Edges(Dressing),
+    Shell { thickness: f64, join: ShellJoin },
+}
+
 /// What a fillet or chamfer does to each edge.
 #[derive(Debug, Clone, Copy)]
 enum Dressing {
@@ -2930,15 +2973,20 @@ enum Dressing {
     Chamfer { distance: f64 },
 }
 
-/// A fillet's or chamfer's edges, as its feature names them, and the feature whose solid's
-/// elements they name.
+/// A fillet's or chamfer's edges, or a shell's faces removed, as its feature names them,
+/// and the feature whose solid's elements they name.
 #[derive(Debug, Clone)]
 struct Dress {
-    /// The fillet's or chamfer's own feature, by index.
+    /// The fillet's, chamfer's, or shell's own feature, by index.
     feature: usize,
     /// Its base feature, by index.
     base: usize,
-    edges: Vec<ElementName>,
+    /// Where it stores each name (`edges.N`, `faces.N`), by its place, and the kind of
+    /// element each names.
+    field: fn(usize) -> crate::document::NameField,
+    kind: ElementKind,
+    /// The names it stores: a fillet's or chamfer's edges, a shell's faces.
+    names: Vec<ElementName>,
 }
 
 /// What a feature's element map is named from, for a fillet or chamfer to read its base's:
@@ -3003,6 +3051,17 @@ impl Step {
                     format!("chamfer {base} {}{}", crate::hex(names), bits(&[distance]))
                 }
             },
+            Step::Shell {
+                base,
+                names,
+                thickness,
+                join,
+            } => format!(
+                "shell {base} {}{} {}",
+                crate::hex(names),
+                bits(&[*thickness]),
+                join.as_str()
+            ),
             Step::Copies {
                 base,
                 tool,
@@ -3030,7 +3089,7 @@ impl Step {
             Step::Make(_) | Step::Faces(_) => Vec::new(),
             Step::Translate { input, .. } => vec![input],
             Step::Boolean { base, tool, .. } => vec![base, tool],
-            Step::Dress { base, .. } => vec![base],
+            Step::Dress { base, .. } | Step::Shell { base, .. } => vec![base],
             Step::Copies { base, tool, .. } => std::iter::once(base).chain(tool).collect(),
             Step::Prism { faces, .. } | Step::Revolution { faces, .. } => vec![faces],
             // The base only sizes the prism.
@@ -3050,6 +3109,7 @@ impl Step {
             Step::Copies { copies, .. } => 1 + copies,
             Step::Translate { .. }
             | Step::Dress { .. }
+            | Step::Shell { .. }
             | Step::Faces(_)
             | Step::Prism { .. }
             | Step::PrismThroughAll { .. }
@@ -3066,6 +3126,7 @@ impl Step {
             | Step::Translate { .. }
             | Step::Boolean { .. }
             | Step::Dress { .. }
+            | Step::Shell { .. }
             | Step::Copies { .. }
             | Step::Faces(_) => None,
         }
@@ -3148,7 +3209,8 @@ struct Plan {
     features: Vec<Planned>,
     /// The steps that make features' solids, which are measured once they're made.
     results: BTreeSet<Key>,
-    /// Each fillet's or chamfer's step, by key: the edges it names, and of what.
+    /// Each fillet's, chamfer's, or shell's step, by key: the edges or faces it names, and of
+    /// what.
     dresses: BTreeMap<Key, Dress>,
     /// Each pattern's step, by key: whose it is, its base feature, and what it places.
     patterns: BTreeMap<Key, PatternStep>,
@@ -3643,13 +3705,18 @@ impl Plan {
                 Made::Sketch => None,
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
-                    (own, uses) = plan.dress(feature, base_of(&stands), dressing);
+                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
                     Some(Naming::Operation(OpCode::Fillet))
                 }
                 Made::Chamfer { distance } => {
                     let dressing = Dressing::Chamfer { distance };
-                    (own, uses) = plan.dress(feature, base_of(&stands), dressing);
+                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
                     Some(Naming::Operation(OpCode::Chamfer))
+                }
+                Made::Shell { thickness, join } => {
+                    let shell = Dressed::Shell { thickness, join };
+                    (own, uses) = plan.dress(feature, base_of(&stands), shell);
+                    Some(Naming::Operation(OpCode::Shell))
                 }
                 Made::Pattern(kind) => {
                     let planned = plan.pattern(document, feature, kind, base_of(&stands));
@@ -4375,14 +4442,14 @@ impl Plan {
         })
     }
 
-    /// The step of a fillet or chamfer `feature` (the next feature planned), of its base
+    /// The step of a fillet, chamfer, or shell `feature` (the next feature planned), of its base
     /// `base`, by place (its effective base: the feature whose solid stands for the one it
     /// names): its steps, and the features it uses.
     fn dress(
         &mut self,
         feature: &crate::document::Feature,
         base: Option<usize>,
-        dressing: Dressing,
+        dressed: Dressed,
     ) -> (Vec<Key>, Vec<usize>) {
         // The gate has checked that the base is an earlier feature, with something
         // unsuppressed up its chain, so it's planned.
@@ -4396,17 +4463,37 @@ impl Plan {
         ) else {
             return (Vec::new(), vec![b]);
         };
-        let edges = feature.operation.edges().to_vec();
+        // The edges it rounds or bevels, or the faces it removes: every name it stores.
+        let names: Vec<ElementName> = feature
+            .operation
+            .stored_names()
+            .map(|(_, name)| name.clone())
+            .collect();
         let mut digest = Sha256::new();
         digest.update(naming.0);
-        for edge in &edges {
-            digest.update((edge.as_str().len() as u64).to_be_bytes());
-            digest.update(edge.as_str().as_bytes());
+        for name in &names {
+            digest.update((name.as_str().len() as u64).to_be_bytes());
+            digest.update(name.as_str().as_bytes());
         }
-        let step = Step::Dress {
-            dressing,
-            base,
-            names: digest.finalize().into(),
+        let digest: [u8; 32] = digest.finalize().into();
+        let (step, (field, kind)): (Step, Stores) = match dressed {
+            Dressed::Edges(dressing) => (
+                Step::Dress {
+                    dressing,
+                    base,
+                    names: digest,
+                },
+                (crate::document::NameField::Edge, ElementKind::Edge),
+            ),
+            Dressed::Shell { thickness, join } => (
+                Step::Shell {
+                    base,
+                    names: digest,
+                    thickness,
+                    join,
+                },
+                (crate::document::NameField::Removed, ElementKind::Face),
+            ),
         };
         let key = self.add(step, &feature.id);
         self.dresses.insert(
@@ -4414,7 +4501,9 @@ impl Plan {
             Dress {
                 feature: self.features.len(),
                 base: b,
-                edges,
+                field,
+                kind,
+                names,
             },
         );
         (vec![key], vec![b])
@@ -4630,37 +4719,72 @@ fn kept(error: &Error) -> bool {
     )
 }
 
-/// Why a pattern's step whose copies hung is kept for the session (section 4.2, *A hang
-/// kept*): the advice its error says, as a description's that hung says [`HUNG_KEPT`].
-const COPIES_HUNG: &str = "making this pattern's copies, or describing what it references, hung, \
-     which a busy machine can cause as well as the shapes; the session keeps that rather than \
-     wait on it at every rebuild";
+/// A step whose request hangs, kept for the session ([`kept_if_hung`]): a pattern's copies
+/// step (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*), and a shell's
+/// (docs/ports/shell.md, §2: OCCT's intersection join at exactly a fillet's radius never
+/// returns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hang {
+    Copies,
+    Shell,
+}
 
-/// `error`, a pattern's step's request's, kept for the session if it's a hang ([`hung`]):
-/// a copies request's or a reference's description's (section 4.2, *A hang kept*), so an
-/// edit downstream of it doesn't hold a worker for the kernel's timeout at every rebuild. Its
-/// advice says so, and to check with fresh to ask again.
-fn kept_if_hung(error: Error) -> Error {
+impl Hang {
+    const ALL: [Hang; 2] = [Hang::Copies, Hang::Shell];
+
+    /// Why it's kept: the advice its error says, as a description's that hung says
+    /// [`HUNG_KEPT`].
+    fn why(self) -> &'static str {
+        match self {
+            Hang::Copies => {
+                "making this pattern's copies, or describing what it references, hung, which a \
+                 busy machine can cause as well as the shapes; the session keeps that rather \
+                 than wait on it at every rebuild"
+            }
+            Hang::Shell => {
+                "shelling this solid hung, which a busy machine can cause as well as the \
+                 shapes; the session keeps that rather than wait on it at every rebuild"
+            }
+        }
+    }
+
+    /// What its error suggests: asking again, and what to change if it hangs again.
+    fn suggestion(self) -> &'static str {
+        match self {
+            Hang::Copies => {
+                "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count"
+            }
+            Hang::Shell => crate::shell::HUNG,
+        }
+    }
+}
+
+/// `error`, a step's request's, kept for the session if it's a hang ([`hung`]): `what`'s,
+/// a pattern's copies request's or a reference's description's (section 4.2, *A hang
+/// kept*), or a shell's thick solid's, so an edit downstream of it doesn't hold a worker for
+/// the kernel's timeout at every rebuild. Its advice says so, and to check with fresh to ask
+/// again. The one rule every step that keeps a hang keeps it by.
+fn kept_if_hung(error: Error, what: Hang) -> Error {
     if !hung(&error) {
         return error;
     }
     error
         .with_advice(crate::worker::Advice::TryAgain {
             once_more: false,
-            why: COPIES_HUNG.to_owned(),
+            why: what.why().to_owned(),
         })
-        .reworded(
-            "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count",
-        )
+        .reworded(what.suggestion())
 }
 
-/// Whether `error` is a pattern's step's hang, kept for the session as a description's is
-/// ([`hung`]): never on disk, since a hang isn't a fact about the shape (`cache::lasting`).
+/// Whether `error` is a step's hang kept for the session ([`kept_if_hung`]), as a
+/// description's is ([`hung`]): never on disk, since a hang isn't a fact about the shape
+/// (`cache::lasting`).
 fn kept_hang(error: &Error) -> bool {
     error.code() == ErrorCode::WorkerTimeout
         && matches!(
             error.advice(),
-            Some(crate::worker::Advice::TryAgain { why, .. }) if why == COPIES_HUNG
+            Some(crate::worker::Advice::TryAgain { why, .. })
+                if Hang::ALL.iter().any(|hang| why == hang.why())
         )
 }
 
@@ -6033,19 +6157,40 @@ impl<K: Kernel + 'static> Engine<K> {
                         }
                     }
                     Job::Make(key) => match (plan.steps.get(&key), plan.dresses.get(&key)) {
-                        (Some(step), Some(dress)) => {
+                        (
+                            Some(&Step::Shell {
+                                thickness, join, ..
+                            }),
+                            Some(dress),
+                        ) => {
+                            let sources = sources.unwrap_or_default();
+                            let job = ShellJob {
+                                dress,
+                                thickness,
+                                join,
+                                inputs: &inputs,
+                                sources: &sources,
+                            };
+                            self.shelled(&plan, &job, known, generation)
+                        }
+                        (Some(&Step::Dress { dressing, .. }), Some(dress)) => {
                             let sources = sources.unwrap_or_default();
                             match self.resolve(&plan, dress, &sources, known) {
-                                Ok((edges, names)) => Ran::Made(self.dressed(
-                                    step.clone(),
+                                Ok(resolved) => Ran::Made(self.dressed(
+                                    dressing,
                                     &inputs,
-                                    &edges,
-                                    names,
+                                    &resolved.elements,
+                                    resolved.names,
                                     generation,
                                 )),
                                 Err(broken) => Ran::Unresolved(broken),
                             }
                         }
+                        // The plan holds names only for a fillet's, chamfer's, or shell's
+                        // step.
+                        (Some(_), Some(_)) => Ran::Made(Outcome::Done(Err(silico_bug(
+                            "a step the plan holds names for isn't a fillet's, chamfer's, or shell's",
+                        )))),
                         (Some(step), None) => {
                             Ran::Made(self.step(step.clone(), &inputs, generation))
                         }
@@ -6450,15 +6595,12 @@ impl<K: Kernel + 'static> Engine<K> {
     /// naming them as `names` says, so the kernel's errors name them so), for `generation`.
     fn dressed(
         &self,
-        step: Step,
+        dressing: Dressing,
         inputs: &[Arc<Built>],
         edges: &[u32],
         names: EdgeNames,
         generation: Generation,
     ) -> Outcome<Built> {
-        let Step::Dress { dressing, .. } = step else {
-            return self.step(step, inputs, generation);
-        };
         let Some(base) = inputs.first() else {
             return Outcome::Done(Err(silico_bug(
                 "a fillet's step ran before its base was built",
@@ -6484,22 +6626,22 @@ impl<K: Kernel + 'static> Engine<K> {
         }
     }
 
-    /// The edge numbers `dress`'s names find in its base feature's solid, its map named
-    /// from `sources` (`Plan::sources`), and the names by number; or, for every name that
-    /// finds none (or an edge whose name is unstable, N3), its `reference_broken` error,
-    /// with candidates (N4, N6).
+    /// The element numbers `dress`'s names find in its base feature's solid (a fillet's
+    /// edges, a shell's faces), its map named from `sources` (`Plan::sources`), the names by
+    /// number, and the map; or, for every name that finds none (or an element whose name is
+    /// unstable, N3), its `reference_broken` error, with candidates (N4, N6).
     fn resolve(
         &self,
         plan: &Plan,
         dress: &Dress,
         sources: &BTreeMap<usize, MapSource>,
         known: &NamedMaps,
-    ) -> Result<(Vec<u32>, EdgeNames), crate::references::Broken> {
+    ) -> Result<Resolved, crate::references::Broken> {
         // How many maps the names are read from, named or to be named: one or two in a
         // chain of fillets, each named as the next is resolved.
         let _span = tracing::debug_span!(
             "resolve",
-            edges = dress.edges.len(),
+            names = dress.names.len(),
             sources = sources.len()
         )
         .entered();
@@ -6513,7 +6655,78 @@ impl<K: Kernel + 'static> Engine<K> {
                 "a fillet's feature wasn't planned",
             )));
         };
-        crate::references::resolve(feature, &dress.edges, &map, &|f| plan.maker(f))
+        let (elements, names) = crate::references::resolve(
+            feature,
+            &dress.names,
+            (dress.field, dress.kind),
+            &map,
+            &|f| plan.maker(f),
+        )?;
+        Ok(Resolved {
+            elements,
+            names,
+            map,
+        })
+    }
+
+    /// Runs a shell's step of `dress`'s faces, by `job`'s signed thickness and join
+    /// (docs/ports/shell.md, §7): each face
+    /// found by name in its base feature's element map, named from `sources` (each broken
+    /// one `reference_broken` with candidates, as a fillet's edges are); then the thick solid
+    /// of the step's base, for `generation`, its refusals worded as the shell's, its faces
+    /// named by that map. A request that hangs is kept for the session ([`Hang::Shell`]).
+    fn shelled(
+        &self,
+        plan: &Plan,
+        job: &ShellJob<'_>,
+        known: &NamedMaps,
+        generation: Generation,
+    ) -> Ran {
+        let ShellJob {
+            dress,
+            thickness,
+            join,
+            inputs,
+            sources,
+        } = *job;
+        let bug = |message: &str| Ran::Made(Outcome::Done(Err(silico_bug(message))));
+        let resolved = match self.resolve(plan, dress, sources, known) {
+            Ok(resolved) => resolved,
+            Err(broken) => return Ran::Unresolved(broken),
+        };
+        let Some(base) = plan.feature_id(dress.base) else {
+            return bug("a shell's base wasn't planned");
+        };
+        // In increasing order, as the kernel hands OCCT them; each face once (two names
+        // finding one face remove it once).
+        let mut faces = resolved.elements;
+        faces.sort_unstable();
+        let Some(on) = inputs.first() else {
+            return bug("a shell's step ran before its base was built");
+        };
+        let words = crate::shell::Shell {
+            base,
+            thickness,
+            map: &resolved.map,
+        };
+        let request =
+            match KernelRequest::thick_solid(&on.shape, &faces, thickness, join.thick_join()) {
+                Ok(request) => request,
+                Err(error) => return Ran::Made(Outcome::Done(Err(words.refused(error)))),
+            };
+        let _span = tracing::debug_span!("thick_solid", faces = faces.len()).entered();
+        match self.kernel.submit(generation, request).wait() {
+            Outcome::Done(Ok(data)) => Ran::Made(Outcome::Done(Ok(Built::new(
+                data.shape,
+                Some(data.history),
+                None,
+            )))),
+            Outcome::Done(Err(error)) => Ran::Made(Outcome::Done(Err(kept_if_hung(
+                words.refused(error),
+                Hang::Shell,
+            )))),
+            Outcome::Superseded => Ran::Made(Outcome::Superseded),
+        }
     }
 
     /// Runs a pattern's step, `job`'s (docs/design/m6.0-patterns.md, section 2.4): its
@@ -6523,7 +6736,7 @@ impl<K: Kernel + 'static> Engine<K> {
     /// descriptions and checked; then each instance placed, the placements checked, and the
     /// copies of the tool made on the step's base in one request, for `generation`. The
     /// identity places nothing: it passes its base through. A request that hangs is kept for
-    /// the session ([`COPIES_HUNG`]), whether it's the copies' or a reference's description.
+    /// the session ([`Hang::Copies`]), whether it's the copies' or a reference's description.
     fn copied(
         &self,
         plan: &Plan,
@@ -6592,7 +6805,9 @@ impl<K: Kernel + 'static> Engine<K> {
                 .ok_or_else(|| {
                     silico_bug("the kernel described no element of a pattern's reference")
                 }),
-                Outcome::Done(Err(error)) => Err(kept_if_hung(error).with_feature(id.as_str())),
+                Outcome::Done(Err(error)) => {
+                    Err(kept_if_hung(error, Hang::Copies).with_feature(id.as_str()))
+                }
                 Outcome::Superseded => {
                     superseded = true;
                     Err(stopped())
@@ -6633,7 +6848,9 @@ impl<K: Kernel + 'static> Engine<K> {
                 Some(data.history),
                 None,
             )))),
-            Outcome::Done(Err(error)) => Ran::Made(Outcome::Done(Err(kept_if_hung(error)))),
+            Outcome::Done(Err(error)) => {
+                Ran::Made(Outcome::Done(Err(kept_if_hung(error, Hang::Copies))))
+            }
             Outcome::Superseded => Ran::Made(Outcome::Superseded),
         }
     }
@@ -6792,6 +7009,10 @@ impl<K: Kernel + 'static> Engine<K> {
             // Run by `dressed`, once its edges are resolved.
             Step::Dress { .. } => Outcome::Done(Err(silico_bug(
                 "a fillet's step ran without its edges resolved",
+            ))),
+            // Run by `shelled`, once its faces are resolved.
+            Step::Shell { .. } => Outcome::Done(Err(silico_bug(
+                "a shell's step ran without its faces resolved",
             ))),
             // Run by `copied`, once its references are resolved.
             Step::Copies { .. } => Outcome::Done(Err(silico_bug(
@@ -10541,8 +10762,8 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 6`, M6.1's), the step's key, the ID, how it names (0 a
-    /// primitive, 1 + the op code), and the inputs' naming keys.
+    /// scheme's line (`silico naming 7`, M6.10's), the step's key, the ID, how it names (0 a
+    /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
         let made = Step::Make(Primitive::Box {
@@ -10564,7 +10785,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "7989332e0f447b3c011256790f1b6dfad221db2c9bc0e1510836639cd6614002"
+            "de6ba69ee3be8297623cf4f87cd1c033a8271c309a05fe96a771e4033d46127e"
         );
         let cut = naming_key(
             made,
@@ -10574,7 +10795,47 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "e1846c56c574c3e45b71c739be881a60850e8b3949273993a188c9ca114799ab"
+            "9d9151f835a5abdae81b30f4b4f60fd7c219a153491f4ed5260f2f93212e5c15"
+        );
+        let shell = naming_key(
+            made,
+            &id("hhhhhhhh"),
+            &Naming::Operation(OpCode::Shell),
+            &[block],
+        );
+        assert_eq!(
+            crate::hex(&shell.0),
+            "42115650fb412013773eb1e1d21f9903f712f927944ec568bbf84120f0539fd8"
+        );
+    }
+
+    /// A shell's step key (docs/ports/shell.md, §7), pinned, computed by hand with Python's
+    /// hashlib from the line its doc describes: `shell`, its base's key, the digest of its
+    /// names, its signed thickness's bits, and its join's word. So the side and the join
+    /// each make another step.
+    #[test]
+    fn a_shells_step_key_holds_its_base_its_names_its_signed_thickness_and_its_join() {
+        let shell = |thickness: f64, join: ShellJoin| {
+            Step::Shell {
+                base: Key([1; 32]),
+                names: [2; 32],
+                thickness,
+                join,
+            }
+            .key()
+        };
+        assert_eq!(
+            shell(-2.0, ShellJoin::Arc).to_string(),
+            "4a42ea6fe65821e433ab0e4aac56f5998186000cd6a9f776bbec99dea00a24fd"
+        );
+        assert_eq!(
+            shell(2.0, ShellJoin::Intersection).to_string(),
+            "80be9f33bb545349dc532ab6d84cef2be7914e05c076b1a4a5eb3ad3af824a10"
+        );
+        assert_ne!(shell(2.0, ShellJoin::Arc), shell(-2.0, ShellJoin::Arc));
+        assert_ne!(
+            shell(2.0, ShellJoin::Arc),
+            shell(2.0, ShellJoin::Intersection)
         );
     }
 
@@ -10597,7 +10858,7 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "69a5b2ab9b8eb0828cff4b38c8eff23dfd51309a33c6f9b06c767df822285b3c"
+            "ecec47062a505b0eb136712bb9d0ffdb79e529a05fc270a7f83ebf06d62e988a"
         );
     }
 
@@ -10627,7 +10888,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "a0631205362feeec2564c5b0f7bc10ecce61c49e3b10b081a5084239d244bd3d"
+            "ebeecc1f7f949c7b81910bcb01765b75d0e82dc0cf7f4552fc5672ba944ae071"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -10655,7 +10916,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "144414d3af073aa42ec77417651ca080e1e4dcb766a176600e462810e284bb42"
+            "405bbb9ae7e36e864afe89261708badc9238d9b9e9beb7e05df89a2eaecea9a9"
         );
     }
 
@@ -11182,7 +11443,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 6, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 7, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()
@@ -11342,36 +11603,52 @@ mod tests {
     }
 
     #[test]
-    fn only_a_hang_of_a_patterns_request_is_kept_and_said_so() {
+    fn only_a_hang_of_a_patterns_or_a_shells_request_is_kept_and_said_so() {
         use crate::worker::Advice;
         // Section 4.2, *A hang kept*: a copies request that hung is kept for the session,
-        // its advice and suggestion saying so; any other failure, or a worker slow to start
-        // (try again, said of the launch), is as it was, never kept.
-        let hang = kept_if_hung(Error::new(
-            ErrorCode::WorkerTimeout,
-            "the kernel worker timed out",
-        ));
-        assert!(kept_hang(&hang));
-        assert_eq!(
-            hang.suggestion(),
-            Some(
-                "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count"
-            )
-        );
-        for other in [
-            Error::new(ErrorCode::KernelFailed, "Copies failed")
-                .with_advice(Advice::SimplifyOrWait),
-            Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out").with_advice(
-                Advice::TryAgain {
-                    once_more: true,
-                    why: "the worker was slow to start".to_owned(),
-                },
+        // its advice and suggestion saying so; and a shell's thick solid by the same rule
+        // (docs/ports/shell.md, §2), its suggestion saying what to try. Any other failure,
+        // or a worker slow to start (try again, said of the launch), is as it was, never
+        // kept.
+        let timeout = || Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out");
+        for (what, suggestion) in [
+            (
+                Hang::Copies,
+                "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count",
+            ),
+            (
+                Hang::Shell,
+                "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius",
             ),
         ] {
-            let kept = kept_if_hung(other.clone());
-            assert_eq!(kept, other);
-            assert!(!kept_hang(&kept));
+            let hang = kept_if_hung(timeout(), what);
+            assert!(kept_hang(&hang), "{what:?}");
+            assert_eq!(hang.suggestion(), Some(suggestion));
+            assert!(
+                matches!(hang.advice(), Some(Advice::TryAgain { once_more: false, why }) if why == what.why()),
+                "{what:?}"
+            );
+            for other in [
+                Error::new(ErrorCode::KernelFailed, "Copies failed")
+                    .with_advice(Advice::SimplifyOrWait),
+                timeout().with_advice(Advice::TryAgain {
+                    once_more: true,
+                    why: "the worker was slow to start".to_owned(),
+                }),
+            ] {
+                let kept = kept_if_hung(other.clone(), what);
+                assert_eq!(kept, other);
+                assert!(!kept_hang(&kept));
+            }
         }
+        // Each is its own: the two hangs' words differ, and a timeout said for any other
+        // reason isn't kept.
+        assert_ne!(Hang::Copies.why(), Hang::Shell.why());
+        let said = timeout().with_advice(Advice::TryAgain {
+            once_more: false,
+            why: "something else hung".to_owned(),
+        });
+        assert!(!kept_hang(&said));
     }
 
     /// A sketch `s0000001`, a triangle (0, 0), (`x`, 0), (0, 10) with no constraint: a

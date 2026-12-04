@@ -1708,8 +1708,11 @@ fn failure_error_with_edge_names(
         None => element.to_string(),
     };
     // A kernel worker's refusal of a measure is kept with the error, so the rebuild cache
-    // keeps it as data, for the core that reads it to word (no other error is cached).
-    let words = (kind == WorkerKind::Kernel && MEASURES.contains(&op) && names.is_none())
+    // keeps it as data, for the core that reads it to word (no other error is cached); and
+    // its refusal of a thick solid, for a shell's step to word as the shell's, its faces
+    // named as the document names them (`shell::Shell::refused`).
+    let words = (kind == WorkerKind::Kernel
+        && (MEASURES.contains(&op) && names.is_none() || op == "ThickSolid"))
         .then(|| failure.clone());
     let described = failure.refusal.describe(failure.cause.as_deref(), &name);
     // Why it failed: OCCT's words where it threw; otherwise the refusal's.

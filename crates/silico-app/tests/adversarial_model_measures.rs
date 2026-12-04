@@ -37,7 +37,7 @@ fn opened(features: &[&str], setup: impl FnOnce(&FakeKernel)) -> Opened {
     std::fs::write(
         &document,
         format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 6, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 7, "features": [{}]}}"#,
             features.join(", ")
         ),
     )

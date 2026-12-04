@@ -514,8 +514,8 @@ struct FreecadElement {
 /// The solid `id` of `model`'s document as FreeCAD builds it (`oracle.py`'s `build`): a
 /// primitive by Part's `make<Kind>` at its position, a boolean of its two solids, a fillet
 /// or chamfer of its base, each edge found by its geometry in FreeCAD's base as Silico's
-/// base describes it, and a pad, pocket, revolve, groove, linear pattern, polar pattern, or
-/// mirror as a sketch-feature or pattern case's PartDesign body.
+/// base describes it, and a pad, pocket, revolve, groove, linear pattern, polar pattern,
+/// mirror, or shell as a sketch-feature, pattern, or shell case's PartDesign body.
 pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
     let features: &[Feature] = &model.document().features;
     let feature = features
@@ -598,7 +598,8 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Groove { .. }
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
-        | Operation::Mirror { .. } => {
+        | Operation::Mirror { .. }
+        | Operation::Shell { .. } => {
             let mut body = features::part_design_model(features, id)?;
             features::describe_model(&mut body, model)?;
             json!({"part_design": {"features": body}})

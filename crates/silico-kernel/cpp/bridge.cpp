@@ -43,6 +43,7 @@
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <ShapeUpgrade_RemoveLocations.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_JoinType.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -1967,6 +1968,30 @@ uint32_t offset_status(BRepOffset_Error error) {
   }
   return 1000 + static_cast<uint32_t>(error);
 }
+
+// Whether a location turns what it places (a rotation, or a rotation and a move), rather
+// than moving it alone or leaving it.
+bool turns(const TopLoc_Location &location) {
+  const gp_TrsfForm form = location.Transformation().Form();
+  return form != gp_Identity && form != gp_Translation;
+}
+
+// Whether `shape`, or any face, edge, or vertex of it, is placed by a location that turns it
+// (each sub-shape's location as found in the shape, its ancestors' composed with its own).
+bool turned(const TopoDS_Shape &shape) {
+  if (turns(shape.Location())) {
+    return true;
+  }
+  for (const TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+    for (TopExp_Explorer at(shape, kind); at.More(); at.Next()) {
+      if (turns(at.Current().Location())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
@@ -1975,8 +2000,42 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   // OCCT's offset changes the topology it's given (its edges' curves on faces, and
   // tolerances), so it's given a copy of the topology, numbered as the shape, sharing its
   // geometry: the shape is left as it came.
-  const TopoDS_Shape input =
+  const TopoDS_Shape copied =
       BRepBuilderAPI_Copy(shape.shape, Standard_False, Standard_False).Shape();
+  // OCCT's offset refuses faces a location turns where it offsets the same faces placed
+  // where they lie (FreeCAD's issue 5829, which its main fixes for a feature's placement,
+  // d8d85f05ff): a polar pattern's copies are its tool turned by a location, kept by the
+  // fuse as their faces' location, and a solid whose corners three fillets meet at is then
+  // refused (BadNormalsOnGeometry) located, and offset once baked. So a shape some location
+  // turns is given with every location taken into its geometry, a compound's own too, its
+  // elements numbered as the shape's (`ShapeUpgrade_RemoveLocations` rebuilds them in order:
+  // checked, element by element, rather than assumed); one only moved, or not placed at
+  // all, is given as it came, as it always was.
+  TopoDS_Shape input = copied;
+  if (turned(copied)) {
+    ShapeUpgrade_RemoveLocations unlocated;
+    unlocated.SetRemoveLevel(TopAbs_COMPOUND);
+    unlocated.Remove(copied);
+    input = unlocated.GetResult();
+    if (input.IsNull() || turned(input)) {
+      throw Standard_Failure("the shape's locations couldn't be taken into its geometry");
+    }
+    for (const TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+      ShapeMap before;
+      ShapeMap after;
+      TopExp::MapShapes(copied, kind, before);
+      TopExp::MapShapes(input, kind, after);
+      if (before.Extent() != after.Extent()) {
+        throw Standard_Failure("the shape with its locations taken in has other elements");
+      }
+      for (int i = 1; i <= before.Extent(); ++i) {
+        if (!unlocated.ModifiedShape(before(i)).IsSame(after(i))) {
+          throw Standard_Failure(
+              "the shape with its locations taken in doesn't number its elements as the shape");
+        }
+      }
+    }
+  }
   // A compound of one solid gives OCCT's offset a shell, not a solid (FreeCAD's c3a8348861):
   // the solid itself is offset. Its faces are the compound's, in the same order.
   TopoDS_Shape solid = input;

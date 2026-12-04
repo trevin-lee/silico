@@ -1,0 +1,244 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 7,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "thickness_reversed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "thickness_reversed_seed",
+      "sketch": "s0000001",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "TestThickness.py testReversedThickness's seed: a 10 mm cube from the origin, a square sketched on xy and padded (FreeCAD's AdditiveBox; primitives left the app). Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000001",
+      "type": "shell",
+      "v": 1,
+      "name": "thickness_reversed",
+      "base": "p0000001",
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Edge.na000004)"
+      ],
+      "thickness": 1,
+      "direction": "inside",
+      "join": "arc",
+      "note": "TestThickness.py testReversedThickness: the cube's x = 0 face (FreeCAD's Face1) removed, 1 inward, Skin, Arc: 11 faces, as the test counts them, and 24 edges and 16 vertices (its 51 names less the solid). By hand: 1000 - 9 x 8 x 8 = 424; area 5 x 100 outside, the rim 100 - 64, the cavity's floor at x = 9 64 and its four sides 9 x 8 each: 888; its center x (1000 x 5 - 576 x 4.5) / 424 = 2408 / 424. Expected: volume 424; area 888; faces 11; edges 24; vertices 16; box 0 0 0 10 10 10; center 5.679245283 5 5.",
+      "fingerprint": {"volume": 424, "area": 888, "center": [5.679245, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "thickness_part_box_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 2, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 2, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "thickness_part_box_seed",
+      "sketch": "s0000002",
+      "extent": {"type": "one_side", "length": 3, "reversed": false},
+      "note": "PartFeaturesTest testThickness's seed: a 1 x 2 x 3 box from the origin, a 1 x 2 rectangle sketched on xy and padded 3. Expected: volume 6; area 22; faces 6; edges 12; vertices 8; box 0 0 0 1 2 3; center 0.5 1 1.5.",
+      "fingerprint": {"volume": 6, "area": 22, "center": [0.5, 1, 1.5], "bbox": [0, 0, 0, 1, 2, 3], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000002",
+      "type": "shell",
+      "v": 1,
+      "name": "thickness_part_box",
+      "base": "p0000002",
+      "faces": [
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000004)"
+      ],
+      "thickness": 0.25,
+      "direction": "outside",
+      "join": "intersection",
+      "note": "PartFeaturesTest testThickness: the box's x = 0 face (Face1) removed, 0.25 outward, Intersection: volume 4.9375, area 42.5, and box (0, -0.25, -0.25) to (1.25, 2.25, 3.25), as the test has them. By hand: 1.25 x 2.5 x 3.5 - 6 = 4.9375; area 8.75 + 8.75 + 6.25 outside, 6 + 6 + 4 inside, and the rim 2.5 x 3.5 - 2 x 3 = 2.75: 42.5; its center x (10.9375 x 0.625 - 6 x 0.5) / 4.9375 = 3.8359375 / 4.9375. Expected: volume 4.9375; area 42.5; faces 11; edges 24; vertices 16; box 0 -0.25 -0.25 1.25 2.25 3.25; center 0.776898734 1 1.5.",
+      "fingerprint": {"volume": 4.9375, "area": 42.5, "center": [0.776899, 1, 1.5], "bbox": [0, -0.25, -0.25, 1.25, 2.25, 3.25], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "thickness_unit_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000003",
+      "type": "pad",
+      "v": 1,
+      "name": "thickness_unit_cube_seed",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": 1, "reversed": false},
+      "note": "TopoShapeExpansionTest makeElementThickSolid's seed: a unit cube from the origin, a unit square sketched on xy and padded 1. Expected: volume 1; area 6; faces 6; edges 12; vertices 8; box 0 0 0 1 1 1; center 0.5 0.5 0.5.",
+      "fingerprint": {"volume": 1, "area": 6, "center": [0.5, 0.5, 0.5], "bbox": [0, 0, 0, 1, 1, 1], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000003",
+      "type": "shell",
+      "v": 1,
+      "name": "thickness_unit_cube",
+      "base": "p0000003",
+      "faces": [
+        "p0000003.pad.Face(G s0000003.sketch.Edge.na000004)",
+        "p0000003.pad.Face(G s0000003.sketch.Edge.na000002)"
+      ],
+      "thickness": 0.1,
+      "direction": "outside",
+      "join": "arc",
+      "note": "TopoShapeExpansionTest makeElementThickSolid: the unit cube's x = 0 and x = 1 faces removed, 0.1 outward, Arc: area 9.4911509 to 1e-6, as the test has it. By hand: a section of a 1.2 square with corners rounded r 0.1, 1.4 + 0.01 pi, less the unit square, 1 long: 0.4 + 0.01 pi; area 4 inside, 4 outside, four quarter tubes 0.2 pi, and two caps 0.4 + 0.01 pi each: 8.8 + 0.22 pi. Expected: volume 0.431415927; area 9.491150384; faces 14; edges 36; vertices 24; box 0 -0.1 -0.1 1 1.1 1.1; center 0.5 0.5 0.5.",
+      "fingerprint": {"volume": 0.431416, "area": 9.49115, "center": [0.5, 0.5, 0.5], "bbox": [0, -0.1, -0.1, 1, 1.1, 1.1], "faces": 14, "edges": 36, "vertices": 24}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "thickness_box1_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 2, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 2, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000004",
+      "type": "pad",
+      "v": 1,
+      "name": "thickness_box1_seed",
+      "sketch": "s0000004",
+      "extent": {"type": "one_side", "length": 2, "reversed": false},
+      "note": "TopoShapeTest testTopoShapeMakeThickness's seed: Box1, 1 x 2 x 2 from the origin, a 1 x 2 rectangle sketched on xy and padded 2. Expected: volume 4; area 16; faces 6; edges 12; vertices 8; box 0 0 0 1 2 2; center 0.5 1 1.",
+      "fingerprint": {"volume": 4, "area": 16, "center": [0.5, 1, 1], "bbox": [0, 0, 0, 1, 2, 2], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000004",
+      "type": "shell",
+      "v": 1,
+      "name": "thickness_box1",
+      "base": "p0000004",
+      "faces": [
+        "p0000004.pad.Face(G s0000004.sketch.Edge.na000004)",
+        "p0000004.pad.Face(G s0000004.sketch.Edge.na000002)"
+      ],
+      "thickness": 0.1,
+      "direction": "outside",
+      "join": "arc",
+      "note": "TopoShapeTest testTopoShapeMakeThickness: Box1's x = 0 and x = 1 faces removed, 0.1 outward, Arc (the test measures nothing; its area by hand). By hand: a section of a 2.2 square with corners rounded r 0.1, 4.8 + 0.01 pi, less the 2 square, 1 long: 0.8 + 0.01 pi; area 8 inside, 8 outside, four quarter tubes 0.2 pi, and two caps 0.8 + 0.01 pi each: 17.6 + 0.22 pi. Expected: volume 0.831415927; area 18.291150384; faces 14; edges 36; vertices 24; box 0 -0.1 -0.1 1 2.1 2.1; center 0.5 1 1.",
+      "fingerprint": {"volume": 0.831416, "area": 18.29115, "center": [0.5, 1, 1], "bbox": [0, -0.1, -0.1, 1, 2.1, 2.1], "faces": 14, "edges": 36, "vertices": 24}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "thickness_cube_20_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 20, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 20, "y": 20, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000005",
+      "type": "pad",
+      "v": 1,
+      "name": "thickness_cube_20_seed",
+      "sketch": "s0000005",
+      "extent": {"type": "one_side", "length": 20, "reversed": false},
+      "note": "shell.md section 2's cube: a 20 mm cube from the origin, a square sketched on xy and padded 20. Expected: volume 8000; area 2400; faces 6; edges 12; vertices 8; box 0 0 0 20 20 20; center 10 10 10.",
+      "fingerprint": {"volume": 8000, "area": 2400, "center": [10, 10, 10], "bbox": [0, 0, 0, 20, 20, 20], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "h0000005",
+      "type": "shell",
+      "v": 1,
+      "name": "thickness_cube_20",
+      "base": "p0000005",
+      "faces": [
+        "p0000005.pad.Face(G s0000005.sketch.Face1)"
+      ],
+      "thickness": 2,
+      "direction": "inside",
+      "join": "arc",
+      "note": "shell.md section 2's first row (M6.9's and M6.10's cube): its top removed, 2 inward, Arc. By hand: 8000 - 16 x 16 x 18 = 3392; area 5 x 400 outside, the rim 400 - 256, the floor 256 and four sides 16 x 18 inside: 3552; its center z (8000 x 10 - 4608 x 11) / 3392 = 29312 / 3392. Expected: volume 3392; area 3552; faces 11; edges 24; vertices 16; box 0 0 0 20 20 20; center 10 10 8.641509434.",
+      "fingerprint": {"volume": 3392, "area": 3552, "center": [10, 10, 8.641509], "bbox": [0, 0, 0, 20, 20, 20], "faces": 11, "edges": 24, "vertices": 16}
+    }
+  ]
+}

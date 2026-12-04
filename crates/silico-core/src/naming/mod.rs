@@ -31,19 +31,20 @@ use crate::kernel::{BooleanOp, ElementCounts, ElementKind, ElementRef};
 /// this, and its result is kept on disk, so a result another scheme made, from the edges
 /// its names found then, is never taken for this one's (the review found a warm cache
 /// re-pointing a fillet after the cone's numbers changed).
-pub const NAMING_SCHEME: &[u8] = b"silico naming 6\n";
+pub const NAMING_SCHEME: &[u8] = b"silico naming 7\n";
 
 /// The naming scheme's number, the one [`NAMING_SCHEME`] holds: what a document's header
 /// records (`naming`, M4.0) as the scheme its names were written under, and what every
 /// save writes. Bumped with it.
-pub const NAMING_SCHEME_NUMBER: u32 = 6;
+pub const NAMING_SCHEME_NUMBER: u32 = 7;
 
-/// The schemes whose names this Silico reads, as they are: its own, and 5, of which it's a
-/// strict superset (N10, docs/design/m2.7-naming.md: scheme 6 adds the copy form and three
-/// type words, and every scheme-5 name is a scheme-6 name, written alike, naming the same
-/// element). A document of either is read with no migration; any other is refused, naming
-/// its `naming`.
-pub const NAMING_SCHEMES_READ: [u32; 2] = [5, NAMING_SCHEME_NUMBER];
+/// The schemes whose names this Silico reads, as they are: its own, and 5 and 6, of which
+/// it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy form and three
+/// type words, N10, and scheme 7 the type word `shell`, N11; every scheme-5 name is a
+/// scheme-6 name, and every scheme-6 name a scheme-7 name, written alike, naming the same
+/// element). A document of any of them is read with no migration; any other is refused,
+/// naming its `naming`.
+pub const NAMING_SCHEMES_READ: [u32; 3] = [5, 6, NAMING_SCHEME_NUMBER];
 
 /// The scheme a document that records none is read as: 5, the scheme Silico named by when
 /// the header gained `naming` (M4.0). Only documents saved before then lack the field, and
@@ -79,6 +80,10 @@ pub enum OpCode {
     LinearPattern,
     PolarPattern,
     Mirror,
+    /// A shell's thick solid (N11, scheme 7): its base hollowed into a wall, its input
+    /// bitten, so a kept face keeps its name, a removed face's rim is that face's (N7), and
+    /// an offset face is generated from its face (docs/ports/shell.md, §3).
+    Shell,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -123,7 +128,7 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
-    pub const ALL: [OpCode; 13] = [
+    pub const ALL: [OpCode; 14] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -137,6 +142,7 @@ impl OpCode {
         OpCode::LinearPattern,
         OpCode::PolarPattern,
         OpCode::Mirror,
+        OpCode::Shell,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -155,6 +161,7 @@ impl OpCode {
             OpCode::LinearPattern => "linear_pattern",
             OpCode::PolarPattern => "polar_pattern",
             OpCode::Mirror => "mirror",
+            OpCode::Shell => "shell",
         }
     }
 
@@ -174,7 +181,8 @@ impl OpCode {
             | OpCode::Pocket
             | OpCode::Revolve
             | OpCode::Groove
-            | OpCode::Sketch => None,
+            | OpCode::Sketch
+            | OpCode::Shell => None,
         }
     }
 
@@ -203,7 +211,7 @@ impl OpCode {
     /// What step `stage` of the operation keeps of input `input` (N9; M3.6's S4, the table
     /// in docs/design/m3.6-sketch-features.md): per type word, step, and input, a fixed
     /// table. A cut keeps its base's outside and its tool's inside, a common both insides,
-    /// a fuse both outsides, a fillet or chamfer its input's outside. A pad's or revolve's
+    /// a fuse both outsides, a fillet, chamfer, or shell its input's outside. A pad's or revolve's
     /// fuse, and a pocket's or groove's cut, bite both their base and their own sweep: its
     /// elements already say the feature and its type, and nothing else operates on it. A
     /// sweep keeps neither side of its profile, which is in no solid. A pattern's or mirror's
@@ -227,7 +235,8 @@ impl OpCode {
                 | OpCode::Sketch
                 | OpCode::LinearPattern
                 | OpCode::PolarPattern
-                | OpCode::Mirror,
+                | OpCode::Mirror
+                | OpCode::Shell,
                 _,
             ) => Side::Outside,
         }
@@ -255,6 +264,8 @@ impl OpCode {
             OpCode::Revolve | OpCode::Groove => "RVL",
             OpCode::Sketch => "SKT",
             OpCode::LinearPattern | OpCode::PolarPattern | OpCode::Mirror => "FUS",
+            // `makeElementThickSolid`'s (docs/ports/shell.md, §3).
+            OpCode::Shell => "THK",
         }
     }
 }

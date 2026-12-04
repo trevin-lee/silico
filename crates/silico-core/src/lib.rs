@@ -43,6 +43,7 @@ pub mod recompute;
 mod references;
 pub mod render;
 pub mod selection;
+mod shell;
 pub mod sketch;
 pub mod sketch_judge;
 pub mod sketch_states;

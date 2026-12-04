@@ -7,10 +7,10 @@
 
 use silico_oracle::features::{self, Cases};
 
-/// A document of `features` (JSON, after the header), under scheme 6.
+/// A document of `features` (JSON, after the header), under scheme 7.
 fn document(features: &str) -> Vec<u8> {
     format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 6, \"features\": [{features}]}}"
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{features}]}}"
     )
     .into_bytes()
 }

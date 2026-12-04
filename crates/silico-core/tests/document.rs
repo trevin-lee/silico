@@ -83,7 +83,7 @@ fn every_feature_type_reads_and_writes_on_one_line() {
     let text = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 6,
+  "naming": 7,
   "features": [
     {"id": "00000000", "type": "sphere", "v": 1, "name": "S", "position": [1, 2, 3], "radius": 0.000001},
     {"id": "11111111", "type": "cone", "v": 1, "name": "C", "position": [0, 0, 0], "radius1": 5, "radius2": 0, "height": 7.25},
@@ -128,7 +128,7 @@ fn every_feature_type_reads_and_writes_on_one_line() {
 
 #[test]
 fn a_document_with_no_features_writes_an_empty_array() {
-    let text = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 6,\n  \"features\": []\n}\n";
+    let text = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 7,\n  \"features\": []\n}\n";
     let document = read(text.as_bytes()).unwrap();
     assert!(document.features.is_empty());
     assert_eq!(write(&document).unwrap(), text);
@@ -177,7 +177,7 @@ fn any_spelling_of_the_same_document_writes_the_same_canonical_bytes() {
     let tidy = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 6,
+  "naming": 7,
   "features": [
     {"id": "m3tq8v0z", "type": "cut", "v": 1, "name": "Hole", "base": "k7f2qx3m", "tool": "a91cw0de", "note": "Clearance for an M5 bolt"}
   ]
@@ -714,6 +714,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             plane: OriginOrName::Origin(silico_core::document::OriginPlane::Yz),
         },
+        Operation::Shell {
+            base: id("00000000"),
+            faces: vec![ElementName::new("00000000.box.Face6").unwrap()],
+            thickness: one,
+            direction: silico_core::document::ShellDirection::Outside,
+            join: silico_core::document::ShellJoin::Intersection,
+        },
     ];
     let names: Vec<&str> = samples.iter().map(Operation::type_name).collect();
     assert_eq!(names, FEATURE_TYPES);
@@ -1177,6 +1184,31 @@ fn any_operation() -> impl Strategy<Value = Operation> {
                 extent
             }
         ),
+        (
+            any_id(),
+            prop::collection::vec((any_id(), 1u32..100), 1..4),
+            any_length(),
+            any::<bool>(),
+            any::<bool>()
+        )
+            .prop_map(|(base, faces, thickness, inside, arc)| Operation::Shell {
+                base,
+                faces: faces
+                    .into_iter()
+                    .map(|(id, n)| ElementName::new(&format!("{id}.box.Face{n}")).unwrap())
+                    .collect(),
+                thickness,
+                direction: if inside {
+                    silico_core::document::ShellDirection::Inside
+                } else {
+                    silico_core::document::ShellDirection::Outside
+                },
+                join: if arc {
+                    silico_core::document::ShellJoin::Arc
+                } else {
+                    silico_core::document::ShellJoin::Intersection
+                },
+            }),
     ]
 }
 

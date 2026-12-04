@@ -44,7 +44,7 @@ const CHAMFER: &str = r#"{"id": "c0000001", "type": "chamfer", "v": 1, "name": "
 
 fn document(features: &[&str]) -> Result<Checked, Box<dyn Error>> {
     let text = format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 6, \"features\": [{}]}}",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 7, \"features\": [{}]}}",
         features.join(",\n")
     );
     Ok(Checked::new(read(text.as_bytes())?).map_err(|e| format!("{:?}", e.errors()))?)

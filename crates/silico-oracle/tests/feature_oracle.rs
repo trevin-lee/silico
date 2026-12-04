@@ -349,9 +349,10 @@ fn a_case_file_that_would_check_less_than_it_seems_is_refused() {
         (
             format!(
                 "{SQUARE}, {}",
-                pad("p0000001", "", "Expected: volume 1; area 2.")
+                // `area` is a case's since M6.10's shells; a word it isn't is still refused.
+                pad("p0000001", "", "Expected: volume 1; mass 2.")
             ),
-            "\"area\" isn't something",
+            "\"mass\" isn't something",
         ),
         (
             format!(

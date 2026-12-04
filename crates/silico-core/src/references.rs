@@ -142,42 +142,46 @@ pub(crate) fn look_up(
     Lookup::Missing { name, retyped }
 }
 
-/// The edge numbers `edges` (feature `feature`'s, in order) name in `map`, each once, with
-/// the names that find them (for the kernel's errors to name them as the document does); or
-/// the broken ones' errors, as [`find`] gives them. `makers` says how each feature makes its
-/// elements, to read the names. An edge two names find is filleted once, as FreeCAD's
-/// PartDesign takes it (each name still finds it: nothing re-points).
+/// The element numbers `names` (feature `feature`'s, in order, each stored at `field` of its
+/// place and naming an element of `kind`: a fillet's `edges.N` edges, a shell's `faces.N`
+/// faces) name in `map`, each once, with the names that find them (for the kernel's errors
+/// to name them as the document does); or the broken ones' errors, as [`find`] gives them.
+/// `makers` says how each feature makes its elements, to read the names. An element two
+/// names find is taken once, as FreeCAD's PartDesign takes an edge it's given twice (each
+/// name still finds it: nothing re-points).
 pub(crate) fn resolve(
     feature: &FeatureId,
-    edges: &[ElementName],
+    names: &[ElementName],
+    (field, kind): (fn(usize) -> NameField, ElementKind),
     map: &ElementMap,
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
 ) -> Result<(Vec<u32>, EdgeNames), Broken> {
-    let wanted: Vec<(NameField, &ElementName, ElementKind)> = edges
+    let wanted: Vec<(NameField, &ElementName, ElementKind)> = names
         .iter()
         .enumerate()
-        .map(|(i, edge)| (NameField::Edge(i), edge, ElementKind::Edge))
+        .map(|(i, name)| (field(i), name, kind))
         .collect();
     let elements = find(feature, &wanted, map, makers)?;
-    let mut found = Vec::with_capacity(edges.len());
+    let mut found = Vec::with_capacity(names.len());
     let mut seen = BTreeSet::new();
-    let mut names = EdgeNames::default();
-    for (i, (edge, element)) in edges.iter().zip(elements).enumerate() {
+    let mut named = EdgeNames::default();
+    for (i, (name, element)) in names.iter().zip(elements).enumerate() {
         if seen.insert(element.index) {
             found.push(element.index);
         }
-        names.insert(element.index, i, edge.as_str());
+        named.insert(element.index, i, name.as_str());
     }
-    Ok((found, names))
+    Ok((found, named))
 }
 
 /// The element each of `wanted` (feature `feature`'s stored names, each with its field and
 /// the kind it must name) finds in `map`, in order; or the broken ones' errors, the first
 /// [`PROBLEMS_LISTED`], each `reference_broken` at its field's path with its candidates, and
 /// how many are broken, listed or not (as the gate lists its problems and counts them). What
-/// a fillet's or chamfer's edges and a pattern's direction, axis, or plane are found by, in
-/// their base feature's one map, so they refuse alike, in one set of words (a face sketch's
-/// face is found among the solids live at its place, `face_plane`, by `look_up` too).
+/// a fillet's or chamfer's edges, a shell's faces, and a pattern's direction, axis, or plane
+/// are found by, in their base feature's one map, so they refuse alike, in one set of words
+/// (a face sketch's face is found among the solids live at its place, `face_plane`, by
+/// `look_up` too).
 /// `makers` says how each feature makes its elements, to read the names.
 pub(crate) fn find(
     feature: &FeatureId,
@@ -474,6 +478,9 @@ mod tests {
     };
     use crate::naming::{OpCode, PrimitiveKind};
 
+    /// A fillet's names: each an edge, at `edges.N`.
+    const EDGES: (fn(usize) -> NameField, ElementKind) = (NameField::Edge, ElementKind::Edge);
+
     fn id(text: &str) -> FeatureId {
         FeatureId::new(text).unwrap()
     }
@@ -499,7 +506,7 @@ mod tests {
 
     fn resolved(map: &ElementMap, edges: &[&str]) -> Result<Vec<u32>, Vec<Error>> {
         let edges: Vec<ElementName> = edges.iter().map(|e| ElementName::new(e).unwrap()).collect();
-        resolve(&id("ffffffff"), &edges, map, &makers)
+        resolve(&id("ffffffff"), &edges, EDGES, map, &makers)
             .map(|(found, _)| found)
             .map_err(|broken| {
                 assert_eq!(broken.total, broken.errors.len() as u64);
@@ -810,7 +817,7 @@ mod tests {
             .iter()
             .map(|e| ElementName::new(e).unwrap())
             .collect();
-        let Ok((found, names)) = resolve(&id("ffffffff"), &edges, &map, &makers) else {
+        let Ok((found, names)) = resolve(&id("ffffffff"), &edges, EDGES, &map, &makers) else {
             panic!("broken");
         };
         assert_eq!(found, [1, 2]);
