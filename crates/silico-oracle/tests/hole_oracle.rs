@@ -105,9 +105,10 @@ fn shifted(mut case: FeatureCase, dx: f64) -> FeatureCase {
     case
 }
 
-/// Whether `got` is `want` to the nine decimals a note writes.
+/// Whether `got`, a value a note writes rounded to nine decimals, is `want`: within 1e-9 of
+/// it, absolutely (half a unit of the ninth decimal, and room for the formula's rounding).
 fn written(got: f64, want: f64) -> bool {
-    (got - want).abs() <= 1e-9 * want.abs().max(1.0)
+    (got - want).abs() <= 1e-9
 }
 
 #[test]
@@ -223,7 +224,7 @@ fn the_hole_file_holds_every_case_of_the_step() {
 fn a_hole_case_is_held_to_a_curved_shapes_tolerance_not_a_curved_booleans() {
     // A hole's walls meet its base's planar faces in exact circles, so its cut, and a
     // pattern's or mirror's of holes, makes no curved boolean: every hole case is held to
-    // CURVED's 1e-8 (the review's finding: CURVED_BOOLEAN's 1e-5 of the box let a hole half
+    // CURVED's 1e-8 (#647: CURVED_BOOLEAN's 1e-5 of the box let a hole half
     // a millimetre off pass). The pads under them keep their own: planar boxes, and the disc
     // curved.
     let cases = cases();
@@ -602,11 +603,25 @@ fn a_hole_is_freecads_hole_as_the_port_note_maps_it() {
     );
 }
 
+/// The hole file's text, as tests/oracle holds it.
+fn hole_file() -> String {
+    std::fs::read_to_string(Path::new(CASES).join(features::HOLES)).unwrap()
+}
+
+/// `text` loaded as the hole file of a directory of its own.
+fn loaded_text(text: &str) -> Result<Option<Cases>, String> {
+    let temp = tempfile::Builder::new()
+        .prefix("silico-hole-oracle-")
+        .tempdir()
+        .unwrap();
+    std::fs::write(temp.path().join(features::HOLES), text).unwrap();
+    features::load_holes(temp.path())
+}
+
 /// The hole file with the sketch named `sketch` changed by `edit`, loaded from a directory
 /// of its own.
 fn loaded_editing(sketch: &str, edit: impl FnOnce(&mut Value)) -> Result<Option<Cases>, String> {
-    let text = std::fs::read_to_string(Path::new(CASES).join(features::HOLES)).unwrap();
-    let mut document: Value = serde_json::from_str(&text).unwrap();
+    let mut document: Value = serde_json::from_str(&hole_file()).unwrap();
     let found = document["features"]
         .as_array_mut()
         .unwrap()
@@ -614,32 +629,14 @@ fn loaded_editing(sketch: &str, edit: impl FnOnce(&mut Value)) -> Result<Option<
         .find(|f| f["name"] == sketch)
         .unwrap();
     edit(found);
-    let temp = tempfile::Builder::new()
-        .prefix("silico-hole-oracle-")
-        .tempdir()
-        .unwrap();
-    std::fs::write(
-        temp.path().join(features::HOLES),
-        serde_json::to_string_pretty(&document).unwrap(),
-    )
-    .unwrap();
-    features::load_holes(temp.path())
+    loaded_text(&serde_json::to_string_pretty(&document).unwrap())
 }
 
 /// The hole file's text with `from` put for `to` once, loaded from a directory of its own.
 fn loaded_with(from: &str, to: &str) -> Result<Option<Cases>, String> {
-    let text = std::fs::read_to_string(Path::new(CASES).join(features::HOLES)).unwrap();
+    let text = hole_file();
     assert_eq!(text.matches(from).count(), 1, "{from}");
-    let temp = tempfile::Builder::new()
-        .prefix("silico-hole-oracle-")
-        .tempdir()
-        .unwrap();
-    std::fs::write(
-        temp.path().join(features::HOLES),
-        text.replacen(from, to, 1),
-    )
-    .unwrap();
-    features::load_holes(temp.path())
+    loaded_text(&text.replacen(from, to, 1))
 }
 
 #[test]
@@ -714,4 +711,23 @@ fn a_sketch_whose_holes_freecad_and_silico_place_apart_is_refused_naming_both() 
             && arc.contains("and at none by FreeCAD 1.1.3's"),
         "{arc}"
     );
+}
+
+#[test]
+fn a_property_freecad_rewrites_is_read_back_and_refused() {
+    // A depth past the through-all length: FreeCAD's Hole clamps Depth to it as it's set
+    // (FeatureHole.cpp's onChanged), so the hole it would build isn't the one asked for, and
+    // oracle.py's read-back refuses it, naming the property, rather than measuring it.
+    let described = features::described(&cases()).unwrap();
+    let wrong = [spoiled(case(&described, "hole_flat"), |h| {
+        h.depth = Some(1000.0);
+    })];
+    let theirs = features::freecad(&wrong).unwrap();
+    match &theirs[0] {
+        Outcome::Failed(why) => assert!(
+            why.contains("the hole's Depth is") && why.contains("not the 1000.0 it was given"),
+            "{why}"
+        ),
+        other => panic!("{other:?}"),
+    }
 }

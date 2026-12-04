@@ -361,12 +361,11 @@ fn chain<'a>(
 /// hole's cut, or a pattern's or mirror's of holes alone. A hole's walls are revolutions
 /// about its axis, drilled square into its sketch's plane, so where they meet its base's
 /// planar faces they meet them in exact circles, as the two sides of a curved shape's
-/// surfaces are the same analytic ones: the 29 hole cases' two sides agree to 3e-16, and
-/// their hand values to 5e-11 (measured when it was set, 2026-12-04), and a hole placed half
-/// a millimetre off is caught (`hole_oracle.rs`), where a curved boolean's 1e-5 of the box
-/// would let its centre pass. A hole cut on a base that's a curved boolean already stays
-/// one; a hole whose wall met a curved face would be held too tight, and fail loudly rather
-/// than pass.
+/// surfaces are the same analytic ones, and a curved boolean's tolerance would let a hole a
+/// fraction of a millimetre off pass on its centre (docs/ports/hole.md, section 7.10, has
+/// the agreement measured). A hole cut on a base that's a curved boolean already stays one;
+/// a hole whose wall met a curved face would be held too tight, and fail loudly rather than
+/// pass.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -410,6 +409,8 @@ fn tolerance(
             // intersection join extends planes into planes.
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
             // A hole's walls are revolutions: cylinders and cones.
+            Operation::Hole { .. } => true,
+            // Any other: a primitive other than a box, a fillet, a chamfer, a boolean.
             _ => true,
         };
         let based = !feature.operation.inputs().is_empty();
