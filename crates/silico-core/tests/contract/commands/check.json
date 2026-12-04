@@ -250,7 +250,8 @@
               "fingerprint_missing",
               "constraints_partially_redundant",
               "fingerprint_incomplete",
-              "instances_changed_nothing"
+              "instances_changed_nothing",
+              "holes_changed_nothing"
             ],
             "type": "string"
           },

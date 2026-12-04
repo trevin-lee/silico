@@ -2900,10 +2900,11 @@ enum Step {
     },
     /// A through-all hole's faces (docs/ports/hole.md, 7.3): its section, `diameter` across
     /// with `head`, drawn on `frame` once `base` (the solid of `base_feature`) is built, its
-    /// length through all of the base's box and `points` (every hole point, in 3D) by the
-    /// pocket's rule (`through_all_length`); refused, in `feature`'s words, if that's past a
-    /// kilometre or the head reaches it. Its feature's own step (its key holds the ID, as its
-    /// refusals do). A history of one input, the region, as a faces step's.
+    /// length through all of the base's box and `points`, the box round its hole points in
+    /// 3D (lowest corner, highest), by the pocket's rule (`through_all_length`): so a point
+    /// moved inside that box leaves it as it is. Refused, in `feature`'s words, if that's
+    /// past a kilometre or the head reaches it: its feature's own step (its key holds the
+    /// ID, as its refusals do). A history of one input, the region, as a faces step's.
     HoleThrough {
         feature: FeatureId,
         base_feature: FeatureId,
@@ -2911,7 +2912,7 @@ enum Step {
         frame: silico_protocol::FaceFrame,
         diameter: Length,
         head: HoleHead,
-        points: Arc<[[f64; 3]]>,
+        points: [[f64; 3]; 2],
     },
     /// A hole's cut (7.4): `tool`, the revolution of its section at its first point, cut
     /// from `base` with a copy of it moved by each of `offsets` (each other point less the
@@ -4142,7 +4143,15 @@ impl Plan {
                     frame,
                     diameter: *diameter,
                     head: *head,
-                    points: placed.iter().map(|&(_, _, at)| at).collect(),
+                    points: placed.iter().fold(
+                        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+                        |[low, high], &(_, _, at)| {
+                            [
+                                std::array::from_fn(|k| low[k].min(at[k]) + 0.0),
+                                std::array::from_fn(|k| high[k].max(at[k]) + 0.0),
+                            ]
+                        },
+                    ),
                 }
             }
         };
