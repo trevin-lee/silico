@@ -41,6 +41,8 @@
     rectPattern: { label: 'Rectangular Pattern', keys: [], group: 'Create', icon: 'patRect', desc: 'Copies features or the body in rows and columns' },
     circPattern: { label: 'Circular Pattern', keys: [], group: 'Create', icon: 'patCirc', desc: 'Copies features or the body round an axis' },
     mirror: { label: 'Mirror', keys: [], group: 'Create', icon: 'mirror', desc: 'Copies features or the body across a plane' },
+    hole: { label: 'Hole', keys: [], group: 'Create', icon: 'hole', desc: "Drills a hole at each point of a sketch: simple, counterbore, or countersink, filled from a standard size" },
+    shell: { label: 'Shell', keys: [], group: 'Modify', icon: 'shell', desc: 'Hollows the body into walls, opening the faces you pick' },
     measure: { label: 'Measure', keys: [], group: 'Inspect', icon: 'measure', desc: 'Lengths, distances, and angles of what you select' },
     filterFace: { label: 'Faces', keys: ['X'], group: 'Selection', icon: 'selFace', desc: 'Toggles whether faces can be selected' },
     filterEdge: { label: 'Edges', keys: ['E'], group: 'Selection', icon: 'selEdge', desc: 'Toggles whether edges can be selected' },
@@ -79,9 +81,9 @@
   };
   // The primitives' icons and names stay for those a file holds, which edit but are never made here
   // (Trevin's decision of 2026-11-09: solids are made sketch-first).
-  const FEATURE_ICON = { sketch: 'sketch', pad: 'pad', pocket: 'pocket', fillet: 'fillet', chamfer: 'chamfer', revolve: 'revolve', groove: 'groove', box: 'box', cylinder: 'cylinder', sphere: 'sphere', cone: 'cone', torus: 'torus', linear_pattern: 'patRect', polar_pattern: 'patCirc', mirror: 'mirror' };
+  const FEATURE_ICON = { sketch: 'sketch', pad: 'pad', pocket: 'pocket', fillet: 'fillet', chamfer: 'chamfer', revolve: 'revolve', groove: 'groove', box: 'box', cylinder: 'cylinder', sphere: 'sphere', cone: 'cone', torus: 'torus', linear_pattern: 'patRect', polar_pattern: 'patCirc', mirror: 'mirror', shell: 'shell', hole: 'hole' };
   // A pattern's kind is Fusion's word for it; the document's type word (linear_pattern, polar_pattern) is the agents'.
-  const FEATURE_KIND = { sketch: 'Sketch', pad: 'Pad', pocket: 'Pocket', fillet: 'Fillet', chamfer: 'Chamfer', box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone', torus: 'Torus', linear_pattern: 'Rectangular pattern', polar_pattern: 'Circular pattern', mirror: 'Mirror' };
+  const FEATURE_KIND = { sketch: 'Sketch', pad: 'Pad', pocket: 'Pocket', fillet: 'Fillet', chamfer: 'Chamfer', box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone', torus: 'Torus', linear_pattern: 'Rectangular pattern', polar_pattern: 'Circular pattern', mirror: 'Mirror', shell: 'Shell', hole: 'Hole' };
 
   // ───────── Documents ─────────
   function bracketFeatures() {
@@ -98,26 +100,28 @@
   // Who goes with a feature when it's suppressed (Fable's rule: its true children).
   const CHILDREN = { s0000001: ['p0000001', 'h0000001', 'h0000002', 'f0000001'], p0000001: ['h0000001', 'h0000002', 'f0000001'], s0000002: ['h0000001'], s0000003: ['h0000002'], h0000001: [], h0000002: [], f0000001: [] };
   let docSeq = 1;
-  function makeDoc(kind, file, path) {
+  function makeDoc(kind, file, path, opts = {}) {
     const d = {
       uid: 'd' + docSeq++, kind, file, path,
-      rev: kind === 'bracket' ? 12 : kind === 'plate' ? 15 : 1, modelRev: kind === 'bracket' ? 12 : kind === 'plate' ? 15 : 1,
+      rev: kind === 'bracket' ? 12 : kind === 'plate' ? 15 : kind === 'enclosure' ? 9 : 1, modelRev: kind === 'bracket' ? 12 : kind === 'plate' ? 15 : kind === 'enclosure' ? 9 : 1,
       p: { W: 60, H: 50, tb: 5, tu: 5, D: 40, r: 5, rev: true },
-      features: kind === 'bracket' ? bracketFeatures() : kind === 'plate' ? PAT.plateFeatures() : [],
+      features: kind === 'bracket' ? bracketFeatures() : kind === 'plate' ? PAT.plateFeatures() : kind === 'enclosure' ? SH.features(opts.bare) : [],
       pat: kind === 'plate' ? PAT.platePatterns() : {},
+      // The enclosure's shells and holes (their fields) and its sketches' points (shellhole.js).
+      sh: kind === 'enclosure' ? SH.params(opts.bare) : {}, skp: kind === 'enclosure' ? SH.sketches(opts.bare) : {},
       suppressed: {}, scenario: null, sketchState: { s0000003: 'under' }, newSketches: {},
       outside: {}, rollback: null,
       undo: [], redo: [], disk: 'unchanged', pendingDisk: null,
       health: {}, problems: [], built: null,
     };
-    if (kind === 'plate') d.features.filter((f) => f.type === 'sketch').forEach((f) => { d.sketchState[f.id] = 'under'; });
+    if (kind === 'plate' || kind === 'enclosure') d.features.filter((f) => f.type === 'sketch').forEach((f) => { d.sketchState[f.id] = 'under'; });
     d.saved = snap(d);
     evaluate(d); d.built = d.next; d.health = d.next.health; d.problems = d.next.problems;
     return d;
   }
   // The plate's features and patterns are held whole, as a pattern is added and removed by its dialog.
-  function snap(d) { return JSON.stringify({ p: d.p, s: d.suppressed, sc: d.scenario, f: d.features.map((f) => [f.id, f.name]), ss: d.sketchState, ns: d.newSketches, ...(d.kind === 'plate' ? { ft: d.features, pat: d.pat } : {}) }); }
-  function restore(d, s) { const o = JSON.parse(s); d.p = o.p; d.suppressed = o.s; d.scenario = o.sc; d.sketchState = o.ss; d.newSketches = o.ns || {}; if (o.ft) { d.features = o.ft; d.pat = o.pat; return; } const names = Object.fromEntries(o.f); d.features = o.f.map(([id]) => d.features.find((f) => f.id === id) || newSketchFeature(d, id)).filter(Boolean); d.features.forEach((f) => { f.name = names[f.id]; }); }
+  function snap(d) { return JSON.stringify({ p: d.p, s: d.suppressed, sc: d.scenario, f: d.features.map((f) => [f.id, f.name]), ss: d.sketchState, ns: d.newSketches, ...(d.kind === 'plate' ? { ft: d.features, pat: d.pat } : {}), ...(d.kind === 'enclosure' ? { ft: d.features, sh: d.sh, skp: d.skp } : {}) }, (k, v) => (k === 'placed' ? undefined : v)); }
+  function restore(d, s) { const o = JSON.parse(s); d.p = o.p; d.suppressed = o.s; d.scenario = o.sc; d.sketchState = o.ss; d.newSketches = o.ns || {}; if (o.ft) { d.features = o.ft; if (o.pat) d.pat = o.pat; if (o.sh) { d.sh = o.sh; d.skp = o.skp; } return; } const names = Object.fromEntries(o.f); d.features = o.f.map(([id]) => d.features.find((f) => f.id === id) || newSketchFeature(d, id)).filter(Boolean); d.features.forEach((f) => { f.name = names[f.id]; }); }
   function newSketchFeature(d, id) { const ns = d.newSketches[id]; return ns ? { id, type: 'sketch', name: ns.name, plane: ns.plane, inputs: [] } : null; }
   const dirty = (d) => snap(d) !== d.saved;
 
@@ -132,7 +136,7 @@
     const health = {}, problems = [];
     const roll = d.rollback == null ? d.features.length : d.rollback;
     const supp = new Set();
-    const CH = d.kind === 'plate' ? PAT.children(d) : CHILDREN;
+    const CH = d.kind === 'plate' ? PAT.children(d) : d.kind === 'enclosure' ? SH.children(d) : CHILDREN;
     for (const id of Object.keys(d.suppressed)) if (d.suppressed[id]) { supp.add(id); (CH[id] || []).forEach((c) => supp.add(c)); }
     d.features.forEach((f, i) => {
       if (i >= roll) health[f.id] = 'rolled';
@@ -143,6 +147,10 @@
     if (d.kind === 'plate') {
       const r = PAT.evaluate(d, health, problems);
       d.next = { health, problems, geoParams: r.geo, instances: r.instances, rev: d.rev };
+      return d.next;
+    }
+    if (d.kind === 'enclosure') {
+      d.next = { health, problems, geoParams: SH.evaluate(d, health, problems), rev: d.rev };
       return d.next;
     }
     if (d.kind === 'bracket') {
@@ -266,7 +274,7 @@
     if (!d || doc() !== d) return;
     const gp = d.built && d.built.geoParams;
     if (S.sketch && S.sketch.rollModel) { VP.setModel(null); return; }
-    VP.setModel(gp ? (d.kind === 'plate' ? Geo.buildPlate(gp) : Geo.buildBracket(gp)) : null);
+    VP.setModel(gp ? (d.kind === 'plate' ? Geo.buildPlate(gp) : d.kind === 'enclosure' ? Geo.buildEnclosure(gp) : Geo.buildBracket(gp)) : null);
     VP.setBodyVisible(S.vis.body);
     syncHighlight();
     syncSketchLines();
@@ -327,7 +335,8 @@
       }
     }
     const maker = S.hoverFeature || S.selFeature;
-    VP.setHighlight({ hover: S.hover, sel: S.sel, cand, candHot, maker });
+    // While a Shell dialog is open, the faces in its Faces box are lit, as a selection is (shellhole.js).
+    VP.setHighlight({ hover: S.hover, sel: S.dialog && S.dialog.sh ? SH.selected() : S.sel, cand, candHot, maker });
   }
 
   // ───────── Toasts and tooltips ─────────
@@ -419,8 +428,8 @@
     } else {
       const hasEdge = S.sel.some((s) => s.kind === 'edge');
       panels = `
-        <div class="tb-panel"><div class="tb-row">${tbBtn('createSketch', { on: !!S.pickPlane })}${tbBtn('pad')}${tbBtn('pocket')}${tbBtn('revolve')}${tbBtn('groove')}${tbBtn('rectPattern', { on: !!(S.dialog && S.dialog.type === 'linear_pattern') })}${tbBtn('circPattern', { on: !!(S.dialog && S.dialog.type === 'polar_pattern') })}${tbBtn('mirror', { on: !!(S.dialog && S.dialog.type === 'mirror') })}</div><button class="tb-label" data-act="createMenu" aria-haspopup="menu">Create ${icon('down')}</button></div>
-        <div class="tb-panel"><div class="tb-row">${tbBtn('fillet', { why: hasEdge ? 'Rounds the ' + S.sel.filter((s) => s.kind === 'edge').length + ' selected edge(s)' : 'Rounds edges. Select them first, or after' })}${tbBtn('chamfer')}${tbBtn('union')}${tbBtn('subtract')}${tbBtn('intersect')}</div><button class="tb-label" data-act="modifyMenu" aria-haspopup="menu">Modify ${icon('down')}</button></div>
+        <div class="tb-panel"><div class="tb-row">${tbBtn('createSketch', { on: !!S.pickPlane })}${tbBtn('pad')}${tbBtn('pocket')}${tbBtn('revolve')}${tbBtn('groove')}${tbBtn('hole', { on: !!(S.dialog && S.dialog.type === 'hole') })}${tbBtn('rectPattern', { on: !!(S.dialog && S.dialog.type === 'linear_pattern') })}${tbBtn('circPattern', { on: !!(S.dialog && S.dialog.type === 'polar_pattern') })}${tbBtn('mirror', { on: !!(S.dialog && S.dialog.type === 'mirror') })}</div><button class="tb-label" data-act="createMenu" aria-haspopup="menu">Create ${icon('down')}</button></div>
+        <div class="tb-panel"><div class="tb-row">${tbBtn('fillet', { why: hasEdge ? 'Rounds the ' + S.sel.filter((s) => s.kind === 'edge').length + ' selected edge(s)' : 'Rounds edges. Select them first, or after' })}${tbBtn('chamfer')}${tbBtn('shell', { on: !!(S.dialog && S.dialog.type === 'shell') })}${tbBtn('union')}${tbBtn('subtract')}${tbBtn('intersect')}</div><button class="tb-label" data-act="modifyMenu" aria-haspopup="menu">Modify ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">${tbBtn('measure')}</div><button class="tb-label" data-act="noop">Inspect ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">
           ${tbBtn('filterFace', { act: 'filter', toggle: S.filter.face, pressable: true })}${tbBtn('filterEdge', { act: 'filter', toggle: S.filter.edge, pressable: true })}${tbBtn('filterVertex', { act: 'filter', toggle: S.filter.vertex, pressable: true })}
@@ -566,6 +575,7 @@
     const healthTxt = warned && h === 'healthy' ? '<span class="warn-text">Built, with a warning</span>' : { healthy: '<span class="ok-text">Healthy</span>', error: '<span class="err-text">Error</span>', suppressed: 'Suppressed', rolled: 'Rolled back', blocked: '<span class="warn-text">Not built: an earlier feature failed</span>' }[h] || h;
     let rows = '';
     if (d.kind === 'plate') rows += PAT.isPattern(f.type) ? PAT.featureRows(d, f) : PAT.plateRows(d, f);
+    else if (d.kind === 'enclosure') rows += SH.featureRows(d, f);
     else if (f.type === 'sketch') {
       const st = sketchDefState(d, id);
       rows += prop('Plane', f.plane) + prop('Definition', st === 'under' ? '<span style="color:var(--sk-under)">Under defined</span>' : st === 'over' ? '<span class="err-text">Over defined</span>' : 'Fully defined');
@@ -638,6 +648,7 @@
   // Docked feature dialog (Fusion's look, SolidWorks' PropertyManager behavior).
   function renderDialog(d) {
     if (S.dialog.pattern) return PAT.renderDialog(d);
+    if (S.dialog.sh) return SH.renderDialog(d);
     const D = S.dialog; const f = D.featureId ? d.features.find((x) => x.id === D.featureId) : null;
     const title = { pad: 'Pad', pocket: 'Pocket', fillet: 'Fillet' }[D.type];
     const running = S.rebuild.state === 'running';
@@ -711,6 +722,7 @@
   function okDialog() {
     const D = S.dialog; const d = doc(); if (!D || !d) return;
     if (D.pattern) { PAT.ok(); return; }
+    if (D.sh) { SH.ok(); return; }
     if (D.bad) return;
     if (D.featureId) { const f = d.features.find((x) => x.id === D.featureId); if (f && D.name.trim()) f.name = D.name.trim(); }
     if (D.type === 'pad' && !D.featureId) { toast('Prototype: a new pad from ' + (D.profile || 'nothing') + ' would be added here.'); S.dialog = null; render(); return; }
@@ -800,7 +812,7 @@
     if (S.banner) html += renderBanner(d);
     if (!d) {
       html += `<div class="empty-canvas"><div class="t">No document open</div><div class="s">The canvas is ready. Start a part, or open one.</div><div class="acts"><button class="btn btn-primary" data-act="newDoc" style="height:28px">${icon('newDoc')} New part ${kbd(['Mod', 'N'])}</button><button class="btn btn-secondary" data-act="open" style="height:28px">${icon('open')} Open… ${kbd(['Mod', 'O'])}</button></div>
-        <div class="s" style="margin-top:14px;font-size:11px">Recent: <span class="link" data-act="openRecent" data-k="bracket">bracket.silico</span> · <span class="link" data-act="openRecent" data-k="plate">plate-with-holes.silico</span></div></div>`;
+        <div class="s" style="margin-top:14px;font-size:11px">Recent: <span class="link" data-act="openRecent" data-k="bracket">bracket.silico</span> · <span class="link" data-act="openRecent" data-k="plate">plate-with-holes.silico</span> · <span class="link" data-act="openRecent" data-k="enclosure">enclosure.silico</span></div></div>`;
     } else if (!d.features.length && !S.sketch && !S.pickPlane) {
       html += `<div class="canvas-hint" style="top:auto;bottom:64px">${icon('sketch')}<span>Start with a sketch: <b class="strong" style="font-weight:inherit">Create Sketch</b>, then pick a plane.</span><button class="btn btn-primary" data-act="cmd" data-cmd="createSketch">Create Sketch</button></div>`;
     }
@@ -973,6 +985,7 @@
     const recents = [
       { k: 'bracket', name: 'bracket.silico', path: '~/Desktop/silico-samples', when: '12 min ago' },
       { k: 'plate', name: 'plate-with-holes.silico', path: '~/Desktop/silico-samples', when: 'Yesterday' },
+      { k: 'enclosure', name: 'enclosure.silico', path: '~/Desktop/silico-samples', when: 'Yesterday' },
       { k: 'chamfer', name: 'chamfered-box.silico', path: '~/Desktop/silico-samples', when: 'Oct 28' },
       { k: 'missing', name: 'vise-jaw.silico', path: '~/Git/fixtures', when: 'Oct 21', missing: true },
     ];
@@ -1007,6 +1020,8 @@
     ['1', 'Start'], ['1b', 'Blank canvas'], ['2', 'Part open'], ['2r', 'Rebuilding'], ['3', 'Pad dialog'], ['3e', 'Failed preview'], ['4', 'Selection'],
     ['5', 'Sketch: dimension'], ['5n', 'New sketch'], ['6a', 'Failed feature'], ['6b', 'Broken reference'], ['6c', 'Agent edit'], ['6d', 'Agent edit + your edits'], ['7', 'Shortcuts'],
     ['8', 'CREATE › Pattern, Mirror'], ['8a', 'Rectangular Pattern (edit)'], ['8b', 'New pattern, FreeCAD’s first values'], ['8h', 'New pattern, a copy cuts nothing'], ['8c', 'Circular Pattern, Partial'], ['8d', 'Mirror (edit)'], ['8g', 'New mirror that changes nothing'], ['8e', 'A copy selected'], ['8f', 'Pattern selected, its marks'],
+    ['10', 'MODIFY › Shell'], ['10a', 'Shell (edit)'], ['10b', 'New shell, nothing picked'], ['10c', 'New shell, two faces, outside, sharp'], ['10d', 'Shell: an unstable face refused'], ['10e', 'Shell: outside moves the floor\u2019s sketch'], ['10f', 'Shell: a wall too thick'],
+    ['11a', 'Hole (edit): reopens on Simple'], ['11b', 'New hole, Positions active'], ['11c', 'Hole positions in sketch mode'], ['11d', 'New hole: M4 counterbores'], ['11e', 'Hole: tapped, blind, to the tip'], ['11f', 'Hole: a custom value, and a refusal'], ['11g', 'Hole: a point off the box'],
     ['9a', 'Sketch: a driven dimension'], ['9b', 'Sketch: driving again'], ['9c', 'Sketch: unjoin'], ['9d', 'Sketch: unjoined'], ['9e', 'Sketch: Measure'], ['9f', 'Sketch: selection measures'],
   ];
   function renderProto() {

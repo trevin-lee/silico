@@ -534,3 +534,30 @@ button.st-item:hover { background: var(--g300); color: var(--g1000); }
 .measure-v:hover { background: var(--g250); color: var(--g1000); }
 .err-card .ec-head { flex-wrap: wrap; }
 .err-card .ec-head .t { flex: 1 1 120px; }
+
+/* Shell and Hole (M6.11, M6.13) */
+.menu.tall { max-height: 340px; overflow-y: auto; }
+/* A value typed over the table's (SolidWorks' Custom Sizing): a dot before it, until Restore. */
+.field.custom::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--g750); margin-left: 6px; }
+/* The hole's section, its dimensions marked (Fusion's Hole dialog); a row hovered or focused lights its dimension. */
+.hole-diagram { margin: 6px var(--pad); padding: 6px 0; border-radius: var(--r); background: var(--g150); display: grid; place-items: center; }
+.hole-diagram svg { display: block; overflow: visible; }
+.hole-diagram .blk { fill: var(--g300); stroke: var(--g550); stroke-width: 1; }
+.hole-diagram .brk { fill: none; stroke: var(--g550); stroke-dasharray: 3 2; }
+.hole-diagram .axis { stroke: var(--g400); stroke-width: 1; stroke-dasharray: 6 3 1.5 3; }
+.hole-diagram .dim path { fill: none; stroke: var(--g550); stroke-width: 1; }
+.hole-diagram .dim path.ext { stroke-dasharray: 2 2; }
+.hole-diagram text { fill: var(--g750); font-size: 10px; font-variant-numeric: tabular-nums; }
+.hole-diagram text.note { fill: var(--g550); }
+.dlg-hole:has([data-dim="dia"]:hover, [data-dim="dia"]:focus-within) .dim-dia path,
+.dlg-hole:has([data-dim="hdia"]:hover, [data-dim="hdia"]:focus-within) .dim-hdia path,
+.dlg-hole:has([data-dim="hdepth"]:hover, [data-dim="hdepth"]:focus-within) .dim-hdepth path,
+.dlg-hole:has([data-dim="hangle"]:hover, [data-dim="hangle"]:focus-within) .dim-hangle path,
+.dlg-hole:has([data-dim="depth"]:hover, [data-dim="depth"]:focus-within) .dim-depth path,
+.dlg-hole:has([data-dim="tip"]:hover, [data-dim="tip"]:focus-within) .dim-tip path { stroke: var(--blue-hi); stroke-width: 1.5; }
+.dlg-hole:has([data-dim="dia"]:hover, [data-dim="dia"]:focus-within) .dim-dia text,
+.dlg-hole:has([data-dim="hdia"]:hover, [data-dim="hdia"]:focus-within) .dim-hdia text,
+.dlg-hole:has([data-dim="hdepth"]:hover, [data-dim="hdepth"]:focus-within) .dim-hdepth text,
+.dlg-hole:has([data-dim="hangle"]:hover, [data-dim="hangle"]:focus-within) .dim-hangle text,
+.dlg-hole:has([data-dim="depth"]:hover, [data-dim="depth"]:focus-within) .dim-depth text,
+.dlg-hole:has([data-dim="tip"]:hover, [data-dim="tip"]:focus-within) .dim-tip text { fill: var(--g1000); }
