@@ -422,4 +422,21 @@ fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_named_though_it_alone_cuts
         1e-9,
     );
     assert_eq!(changed_nothing(&model, "t0000001"), ["1,1"]);
+    // A hole of one point is named by its point all the same, through the rebuild, with
+    // skip's words (Fable, 2026-12-04).
+    let said = warnings(&model);
+    let warning = said
+        .iter()
+        .find(|w| w.code() == silico_core::WarningCode::InstancesChangedNothing)
+        .unwrap_or_else(|| panic!("{said:#?}"));
+    assert_eq!(
+        warning.message(),
+        "linear_pattern t0000001: the copy of the hole at point pa000001 in instance 1,1 removes nothing (none of its faces is in the result)"
+    );
+    assert_eq!(
+        warning.suggestion(),
+        Some(
+            "lower count or add them to skip if they aren't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked; skip takes an instance whole, with every hole of it"
+        )
+    );
 }
