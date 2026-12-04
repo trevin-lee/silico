@@ -7480,8 +7480,6 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a panic with no message".to_owned())
 }
 
-/// Releases step `key`'s users waiting on it, now that it's built: each made ready once
-/// nothing else holds it. How many were.
 /// `built`, with `summary`, the one its measure has had this round, if it holds none yet: a
 /// solid summarized but still being described. A through-all hole's faces read their base's
 /// box from it (`Step::HoleThrough`), waiting for that summary rather than the description.
@@ -7494,6 +7492,8 @@ fn with_summary(built: &Arc<Built>, summary: Option<&ShapeSummary>) -> Arc<Built
     }
 }
 
+/// Releases step `key`'s users waiting on it, now that it's built: each made ready once
+/// nothing else holds it. How many were.
 fn release(s: &mut Schedule, key: Key) -> usize {
     let mut woken = 0;
     for user in s.users.remove(&key).unwrap_or_default() {
