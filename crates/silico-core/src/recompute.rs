@@ -3443,8 +3443,9 @@ struct Planned {
     /// The sketch a pad, pocket, revolve, or groove sweeps, by index: a sketch that doesn't
     /// solve blocks it.
     sweeps: Option<usize>,
-    /// The planes it names by ID, by index (a sketch on one, a mirror about one;
-    /// docs/ports/construction-planes.md, section 7.2): a plane that isn't placed blocks it.
+    /// The planes it names by ID, by index (a sketch on one, a plane from one, a mirror about
+    /// one; docs/ports/construction-planes.md, section 7.2): a plane that isn't placed blocks
+    /// it, after its base, tool, and sweep ([`Planned::waits_on`]).
     planes: Vec<usize>,
     /// For a sketch on a face, where its face is, as far as the rounds so far have found.
     on_face: OnFace,

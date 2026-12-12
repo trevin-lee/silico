@@ -1235,6 +1235,38 @@ fn a_plane_blocked_through_the_solid_its_face_was_looked_in_is_an_error_and_so_i
 }
 
 #[test]
+fn a_feature_whose_base_and_plane_both_failed_is_blocked_on_its_base_first() {
+    // FeatureOutcome::Blocked's order: its base, then the sketch it sweeps, then the planes
+    // it names. A mirror, the one feature with both a base and a plane, of a broken fillet
+    // (an edge the box hasn't) about a broken plane (a face the second box hasn't) is
+    // blocked on the fillet, its base, not the plane.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "F", "base": "b0000001", "edges": ["b0000001.box.Edge40"], "radius": 1}"#;
+    let features = [
+        box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        box_at("b0000002", [50.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        fillet.to_owned(),
+        offset("w0000001", "b0000002.box.Face99", "2"),
+        mirror("m0000001", "f0000001", "w0000001"),
+    ];
+    let model = published(&engine, &strs(&features));
+    for broken in ["f0000001", "w0000001"] {
+        assert!(
+            matches!(
+                model.outcome(&id(broken)),
+                Some(FeatureOutcome::Broken { .. })
+            ),
+            "{broken}: {:?}",
+            model.outcome(&id(broken))
+        );
+    }
+    assert_eq!(
+        model.outcome(&id("m0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("f0000001") })
+    );
+}
+
+#[test]
 fn the_schemas_plane_descriptions_keep_their_old_words_and_name_a_plane_feature() {
     // A protected description may gain sentences, its old text a byte-for-byte prefix
     // (Fable's ruling for the maintainer, 2026-12-12).
