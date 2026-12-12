@@ -17,7 +17,9 @@ use silico_kernel::{
     Built, Curve, FaceFrame, FaceRegions, Refusal, Region, Shape, SketchPlane, make_faces,
     summarize, sweep_along, to_brep, translate,
 };
-use silico_protocol::{MAX_FACE_CURVES, ShapeSummary, SweepOrientation, SweepPath, check_sweep};
+use silico_protocol::{
+    MAX_FACE_CURVES, Operation, ShapeSummary, SweepOrientation, SweepPath, check_sweep,
+};
 
 use SweepOrientation::{Fixed, Follow};
 
@@ -107,10 +109,10 @@ fn through_core(
     profile: &FaceRegions,
     along: &SweepPath,
     orientation: SweepOrientation,
-    placements: &[f64],
+    placement: f64,
 ) -> Result<(BuiltData, ShapeSummary), silico_core::Error> {
     let faces: ShapeData = k.make_faces(profile).unwrap().shape;
-    let built = k.sweep_along(&faces, along, orientation, placements)?;
+    let built = k.sweep_along(&faces, along, orientation, placement)?;
     let summary = k.summarize(&built.shape).unwrap();
     Ok((built, summary))
 }
@@ -160,7 +162,7 @@ fn a_loop_misplaced_by_less_than_half_a_nanometre_is_told_two_different_places()
     // End to end: an open path, where OCCT places the profile at the path's start, told
     // 3e-7 along it.
     let mut k = kernel();
-    let error = through_core(&mut k, &disc_regions(1.0), &up(10.0), Follow, &[3e-7])
+    let error = through_core(&mut k, &disc_regions(1.0), &up(10.0), Follow, 3e-7)
         .expect_err("a loop 3e-7 off its place was swept");
     assert_eq!(error.parameter(), Some("path"));
     assert!(
@@ -183,9 +185,9 @@ fn a_loop_misplaced_at_a_huge_finite_distance_is_told_what_was_sent() {
         !message.contains("inf"),
         "a finite placement read back as infinite: {message}"
     );
-    assert!(check_sweep(&up(10.0), &[1e303]).is_ok());
+    assert!(check_sweep(&up(10.0), 1e303).is_ok());
     let mut k = kernel();
-    let error = through_core(&mut k, &disc_regions(1.0), &up(10.0), Follow, &[1e303])
+    let error = through_core(&mut k, &disc_regions(1.0), &up(10.0), Follow, 1e303)
         .expect_err("a loop 1e303 along was swept");
     assert!(!error.message().contains("inf"), "{}", error.message());
 }
@@ -198,24 +200,39 @@ fn a_loop_misplaced_at_a_huge_finite_distance_is_told_what_was_sent() {
 fn the_requests_check_takes_and_refuses_its_edge_values() {
     let ok = up(10.0);
     for bad in [
-        vec![],
-        vec![f64::NAN],
-        vec![f64::INFINITY],
-        vec![-f64::MIN_POSITIVE],
-        vec![-5e-324],
-        vec![0.0; MAX_FACE_CURVES + 1],
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -f64::MIN_POSITIVE,
+        -5e-324,
+        -1.0,
     ] {
-        let error = check_sweep(&ok, &bad).unwrap_err();
-        assert_eq!(error.parameter, "placements", "{bad:?}");
+        let error = check_sweep(&ok, bad).unwrap_err();
+        assert_eq!(error.parameter, "placement", "{bad:?}");
     }
-    for good in [
-        vec![-0.0],
-        vec![5e-324],
-        vec![f64::MAX],
-        vec![0.0; MAX_FACE_CURVES],
-    ] {
-        assert!(check_sweep(&ok, &good).is_ok(), "{:?}", &good[..1]);
+    for good in [-0.0, 0.0, 5e-324, f64::MAX] {
+        assert!(check_sweep(&ok, good).is_ok(), "{good:?}");
     }
+    // A path of as many curves as a profile may have is taken; one more is refused, naming
+    // the path.
+    let chain = |n: usize| {
+        path(
+            SketchPlane::Xz,
+            (0..n)
+                .map(|i| line([0.0, i as f64], [0.0, (i + 1) as f64]))
+                .collect(),
+        )
+    };
+    assert!(check_sweep(&chain(MAX_FACE_CURVES), 0.0).is_ok());
+    let error = check_sweep(&chain(MAX_FACE_CURVES + 1), 0.0).unwrap_err();
+    assert_eq!(error.parameter, "path");
+    assert_eq!(
+        error.message,
+        format!(
+            "a path may have at most {MAX_FACE_CURVES} curves, got {}",
+            MAX_FACE_CURVES + 1
+        )
+    );
     // A joint an ulp apart is refused; one that differs only in a zero's sign is the same
     // point.
     let gap = path(
@@ -225,7 +242,7 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
             line([0.0, f64::from_bits(10.0f64.to_bits() + 1)], [0.0, 20.0]),
         ],
     );
-    assert_eq!(check_sweep(&gap, &[0.0]).unwrap_err().parameter, "path");
+    assert_eq!(check_sweep(&gap, 0.0).unwrap_err().parameter, "path");
     let signed = path(
         SketchPlane::Xz,
         vec![
@@ -233,7 +250,7 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
             line([0.0, 10.0], [0.0, 20.0]),
         ],
     );
-    assert!(check_sweep(&signed, &[0.0]).is_ok());
+    assert!(check_sweep(&signed, 0.0).is_ok());
     // A closed path whose last end is the first start with zeros of the other sign is
     // closed, and its points are each once.
     let closed = path(
@@ -246,7 +263,7 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
     );
     assert!(closed.is_closed());
     assert_eq!(closed.points().len(), 3);
-    assert!(check_sweep(&closed, &[0.0]).is_ok());
+    assert!(check_sweep(&closed, 0.0).is_ok());
     // A branch: an open path ending on its own middle, and one starting on it.
     let ends_on_middle = path(
         SketchPlane::Xz,
@@ -256,7 +273,7 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
             line([10.0, 10.0], [0.0, 10.0]),
         ],
     );
-    assert!(check_sweep(&ends_on_middle, &[0.0]).is_err());
+    assert!(check_sweep(&ends_on_middle, 0.0).is_err());
     let through_start = path(
         SketchPlane::Xz,
         vec![
@@ -266,18 +283,18 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
             line([0.0, 0.0], [-10.0, 0.0]),
         ],
     );
-    assert!(check_sweep(&through_start, &[0.0]).is_err());
+    assert!(check_sweep(&through_start, 0.0).is_err());
     // A circle with anything else, and an arc of a whole turn or none.
     let circle_and_line = path(
         SketchPlane::Xz,
         vec![circle([0.0, 0.0], 5.0), line([5.0, 0.0], [5.0, 10.0])],
     );
-    assert!(check_sweep(&circle_and_line, &[0.0]).is_err());
+    assert!(check_sweep(&circle_and_line, 0.0).is_err());
     let whole = path(
         SketchPlane::Xz,
         vec![arc([0.0, 0.0], 5.0, 0.0, 2.0 * PI, [5.0, 0.0], [5.0, 0.0])],
     );
-    assert!(check_sweep(&whole, &[0.0]).is_err());
+    assert!(check_sweep(&whole, 0.0).is_err());
 }
 
 // ---------------------------------------------------------------------------------------
@@ -299,7 +316,7 @@ fn a_disc_touching_an_arcs_axis_at_its_seam_vertex_builds_as_pappus_through_the_
         &make_faces(&profile).unwrap().shape,
         &quarter(3.0),
         Follow,
-        &[0.0],
+        0.0,
     );
     let built = built.unwrap_or_else(|e| panic!("S12b refused: {:?}", e.refusal()));
     let s = summarize(&built.shape).unwrap();
@@ -311,7 +328,7 @@ fn a_disc_touching_an_arcs_axis_at_its_seam_vertex_builds_as_pappus_through_the_
         "S12b: OCCT's history isn't the sweep's rule"
     );
     let mut k = kernel();
-    match through_core(&mut k, &profile, &quarter(3.0), Follow, &[0.0]) {
+    match through_core(&mut k, &profile, &quarter(3.0), Follow, 0.0) {
         Ok((_, s)) => assert_valid_volume("S12b through the core", &s, 13.5 * PI * PI),
         Err(e) => {
             assert_refused_as_data("S12b through the core", &e);
@@ -334,7 +351,7 @@ fn two_half_circles_joined_on_an_arcs_axis_build_as_the_disc_does() {
         Vec::new(),
     );
     let mut k = kernel();
-    match through_core(&mut k, &halves, &quarter(3.0), Follow, &[0.0]) {
+    match through_core(&mut k, &halves, &quarter(3.0), Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("two halves", &s, 13.5 * PI * PI);
             assert_eq!(built.history.path_sweep_fault(false), None);
@@ -356,7 +373,7 @@ fn an_annulus_along_a_quarter_arc_is_a_bent_tube_by_pappus() {
         vec![reversed(vec![circle([0.0, 0.0], 1.0)])],
     );
     let mut k = kernel();
-    let (built, s) = through_core(&mut k, &annulus, &quarter(20.0), Follow, &[0.0, 0.0])
+    let (built, s) = through_core(&mut k, &annulus, &quarter(20.0), Follow, 0.0)
         .unwrap_or_else(|e| panic!("{}: {:?}", e.message(), e.cause()));
     assert_valid_volume("bent tube", &s, 30.0 * PI * PI);
     assert_close(
@@ -389,7 +406,7 @@ fn a_square_with_a_square_hole_along_a_line_an_arc_and_a_line_is_pappus() {
     );
     let length = 20.0 + 5.0 * PI;
     let mut k = kernel();
-    let (built, s) = through_core(&mut k, &holed, &lal, Follow, &[0.0, 0.0])
+    let (built, s) = through_core(&mut k, &holed, &lal, Follow, 0.0)
         .unwrap_or_else(|e| panic!("{}: {:?}", e.message(), e.cause()));
     assert_valid_volume("holed square", &s, 12.0 * length);
     assert_close("holed square: area", s.area, 24.0 * length + 24.0, PRECISE);
@@ -408,7 +425,7 @@ fn collinear_lines_in_a_path_build_one_straight_prism() {
         ],
     );
     let mut k = kernel();
-    let (_, s) = through_core(&mut k, &square, &straight, Follow, &[0.0])
+    let (_, s) = through_core(&mut k, &square, &straight, Follow, 0.0)
         .unwrap_or_else(|e| panic!("{}: {:?}", e.message(), e.cause()));
     assert_valid_volume("collinear", &s, 80.0);
     assert_close("collinear: area", s.area, 168.0, PRECISE);
@@ -429,7 +446,7 @@ fn arcs_whose_angles_are_a_turn_or_two_off_sweep_the_same_quarter() {
             SketchPlane::Xz,
             vec![arc([20.0, 0.0], 20.0, from, to, [0.0, 0.0], [20.0, 20.0])],
         );
-        match through_core(&mut k, &disc_regions(2.0), &along, Follow, &[0.0]) {
+        match through_core(&mut k, &disc_regions(2.0), &along, Follow, 0.0) {
             Ok((_, s)) => assert_valid_volume(what, &s, 40.0 * PI * PI),
             Err(e) => {
                 assert_refused_as_data(what, &e);
@@ -451,9 +468,9 @@ fn an_arc_just_short_of_a_whole_turn_sweeps_an_open_ring() {
         SketchPlane::Xz,
         vec![arc([20.0, 0.0], 20.0, PI, to, [0.0, 0.0], end)],
     );
-    assert!(check_sweep(&along, &[0.0]).is_ok());
+    assert!(check_sweep(&along, 0.0).is_ok());
     let mut k = kernel();
-    match through_core(&mut k, &disc_regions(2.0), &along, Follow, &[0.0]) {
+    match through_core(&mut k, &disc_regions(2.0), &along, Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("open ring", &s, 80.0 * PI * theta);
             assert_eq!(built.history.path_sweep_fault(false), None);
@@ -520,7 +537,7 @@ fn a_path_whose_ends_are_within_occts_tolerance_but_not_joined_is_swept_open_or_
     for gap in [5e-8, 2e-7] {
         let along = nearly_closed(gap);
         assert!(!along.is_closed());
-        assert!(check_sweep(&along, &[0.0]).is_ok());
+        assert!(check_sweep(&along, 0.0).is_ok());
         let frame = FaceFrame {
             origin: [-10.0 + gap, 0.0, -20.0],
             x: [0.0, 1.0, 0.0],
@@ -532,7 +549,7 @@ fn a_path_whose_ends_are_within_occts_tolerance_but_not_joined_is_swept_open_or_
             Vec::new(),
         );
         let mut k = kernel();
-        match through_core(&mut k, &profile, &along, Follow, &[0.0]) {
+        match through_core(&mut k, &profile, &along, Follow, 0.0) {
             Ok((_, s)) => assert_valid_volume(
                 &format!("gap {gap}"),
                 &s,
@@ -554,7 +571,7 @@ fn a_path_in_the_profiles_own_plane_is_not_built_flat() {
     let along = path(SketchPlane::Xy, vec![line([0.0, 0.0], [10.0, 0.0])]);
     let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 1.0)], Vec::new());
     for orientation in [Follow, Fixed] {
-        match sweep_along(&disc, &along, orientation, &[0.0]) {
+        match sweep_along(&disc, &along, orientation, 0.0) {
             Ok(built) => {
                 let s = summarize(&built.shape).unwrap();
                 panic!(
@@ -562,10 +579,14 @@ fn a_path_in_the_profiles_own_plane_is_not_built_flat() {
                     s.volume
                 );
             }
-            Err(e) => assert!(
-                !e.message().is_empty(),
-                "{orientation:?}: {:?}",
-                e.refusal()
+            Err(e) => assert_eq!(
+                *e.refusal(),
+                Refusal::ResultInvalid {
+                    operation: Operation::Sweep,
+                    edges: Vec::new(),
+                },
+                "{orientation:?}: {}",
+                e.message()
             ),
         }
     }
@@ -583,7 +604,7 @@ fn a_closed_path_that_goes_there_and_back_is_not_a_solid() {
     assert!(there_and_back.is_closed());
     let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 1.0)], Vec::new());
     for orientation in [Follow, Fixed] {
-        if let Ok(built) = sweep_along(&disc, &there_and_back, orientation, &[0.0]) {
+        if let Ok(built) = sweep_along(&disc, &there_and_back, orientation, 0.0) {
             let s = summarize(&built.shape).unwrap();
             panic!(
                 "{orientation:?}: there and back built, volume {}, valid {}",
@@ -601,7 +622,7 @@ fn a_moved_face_is_refused_naming_the_faces_or_swept_where_it_is() {
     let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 1.0)], Vec::new());
     let moved = translate(&disc, [0.0, 0.0, 5.0]).unwrap().shape;
     let along = path(SketchPlane::Xz, vec![line([0.0, 5.0], [0.0, 15.0])]);
-    match sweep_along(&moved, &along, Follow, &[0.0]) {
+    match sweep_along(&moved, &along, Follow, 0.0) {
         Ok(built) => {
             let s = summarize(&built.shape).unwrap();
             assert_valid_volume("moved", &s, 10.0 * PI);
@@ -625,7 +646,7 @@ fn a_moved_face_is_refused_naming_the_faces_or_swept_where_it_is() {
 fn paths_at_the_extremes_of_length_sweep_their_volume_or_refuse() {
     // A disc r 1 along a line 2e-7 long (twice OCCT's tolerance): π · 2e-7, or a refusal.
     let disc1 = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 1.0)], Vec::new());
-    match sweep_along(&disc1, &up(2e-7), Follow, &[0.0]) {
+    match sweep_along(&disc1, &up(2e-7), Follow, 0.0) {
         Ok(built) => {
             let s = summarize(&built.shape).unwrap();
             assert!(s.valid, "a 2e-7 sweep isn't valid");
@@ -635,7 +656,7 @@ fn paths_at_the_extremes_of_length_sweep_their_volume_or_refuse() {
     }
     // A disc r 1e-3 along a line a kilometre long: π · 1e-6 · 1e6 = π.
     let thin = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 1e-3)], Vec::new());
-    match sweep_along(&thin, &up(1e6), Follow, &[0.0]) {
+    match sweep_along(&thin, &up(1e6), Follow, 0.0) {
         Ok(built) => {
             let s = summarize(&built.shape).unwrap();
             assert!(s.valid, "a kilometre-long needle isn't valid");
@@ -661,13 +682,13 @@ fn sweeping_one_face_twice_in_a_process_gives_the_same_bytes_and_leaves_it_as_it
             line([10.0, 20.0], [20.0, 20.0]),
         ],
     );
-    let first: Built = sweep_along(&profile, &lal, Follow, &[0.0]).unwrap();
+    let first: Built = sweep_along(&profile, &lal, Follow, 0.0).unwrap();
     assert_eq!(
         to_brep(&profile).unwrap(),
         before,
         "the profile's bytes changed"
     );
-    let again: Built = sweep_along(&profile, &lal, Follow, &[0.0]).unwrap();
+    let again: Built = sweep_along(&profile, &lal, Follow, 0.0).unwrap();
     assert_eq!(
         to_brep(&first.shape).unwrap(),
         to_brep(&again.shape).unwrap(),
@@ -675,8 +696,8 @@ fn sweeping_one_face_twice_in_a_process_gives_the_same_bytes_and_leaves_it_as_it
     );
     assert_eq!(first.history, again.history);
     // A refusal in between leaves the next sweep as it was.
-    assert!(sweep_along(&profile, &lal, Follow, &[1.0]).is_err());
-    let after: Built = sweep_along(&profile, &lal, Follow, &[0.0]).unwrap();
+    assert!(sweep_along(&profile, &lal, Follow, 1.0).is_err());
+    let after: Built = sweep_along(&profile, &lal, Follow, 0.0).unwrap();
     assert_eq!(
         to_brep(&first.shape).unwrap(),
         to_brep(&after.shape).unwrap()
@@ -690,11 +711,21 @@ fn a_square_whose_corner_is_the_paths_start_builds_through_the_core() {
     // volume 1, area 6, 6/12/8.
     let square = regions(SketchPlane::Xy, rectangle(0.0, 0.0, 1.0, 1.0), Vec::new());
     let mut k = kernel();
-    let (built, s) = through_core(&mut k, &square, &up(1.0), Follow, &[0.0])
+    let (built, s) = through_core(&mut k, &square, &up(1.0), Follow, 0.0)
         .unwrap_or_else(|e| panic!("{}: {:?}", e.message(), e.cause()));
     assert_valid_volume("unit square", &s, 1.0);
     assert_close("unit square: area", s.area, 6.0, PRECISE);
     assert_eq!([s.faces, s.edges, s.vertices], [6, 12, 8]);
+    // Where it stands: the unit cube from the origin (a square placed or turned wrongly
+    // keeps the volume, area, and counts). OCCT's tight box grows by the shape's
+    // tolerance, 1e-7.
+    let [low, high] = s.bounds.unwrap();
+    for k in 0..3 {
+        assert!(
+            low[k].abs() <= 2e-7 && (high[k] - 1.0).abs() <= 2e-7,
+            "unit square: box {low:?} to {high:?}"
+        );
+    }
     assert_eq!(built.history.path_sweep_fault(false), None);
 }
 
@@ -725,12 +756,22 @@ fn the_fake_refuses_what_the_kernel_refuses_of_a_path_in_the_profiles_plane() {
         .unwrap()
         .shape;
         let made = on_the_fake(
-            silico_core::kernel::KernelRequest::sweep_along(&faces, &along, orientation, &[0.0])
+            silico_core::kernel::KernelRequest::sweep_along(&faces, &along, orientation, 0.0)
                 .unwrap(),
         );
-        assert!(
-            made.is_err(),
-            "{orientation:?}: the fake swept a profile along its own plane"
+        let Err(fake) = made else {
+            panic!("{orientation:?}: the fake swept a profile along its own plane");
+        };
+        // As the kernel refuses it, through the core: the same code and parameter.
+        let mut k = kernel();
+        let real = through_core(&mut k, &disc_regions(1.0), &along, orientation, 0.0)
+            .expect_err("the kernel swept a profile along its own plane");
+        assert_eq!(
+            (fake.code(), fake.parameter()),
+            (real.code(), real.parameter()),
+            "{orientation:?}: the fake's {} against the kernel's {}",
+            fake.message(),
+            real.message()
         );
     }
 }

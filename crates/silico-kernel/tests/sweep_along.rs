@@ -22,7 +22,7 @@ use silico_kernel::{
     Built, Curve, ElementKind, ElementRef, FaceFrame, FaceRegions, KernelErrorKind, Refusal,
     Region, Shape, SketchPlane, make_faces, point_distance, summarize, sweep_along,
 };
-use silico_protocol::{Operation, SweepOrientation, SweepPath};
+use silico_protocol::{Operation, PipeStatus, SweepOrientation, SweepPath};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 
@@ -121,11 +121,11 @@ fn up(x: f64, h: f64) -> SweepPath {
     path(SketchPlane::Xz, vec![line([x, 0.0], [x, h])])
 }
 
-fn swept(faces: &Shape, along: &SweepPath, orientation: SweepOrientation, at: &[f64]) -> Built {
+fn swept(faces: &Shape, along: &SweepPath, orientation: SweepOrientation, at: f64) -> Built {
     sweep_along(faces, along, orientation, at).unwrap()
 }
 
-fn refusal(faces: &Shape, along: &SweepPath, orientation: SweepOrientation, at: &[f64]) -> Refusal {
+fn refusal(faces: &Shape, along: &SweepPath, orientation: SweepOrientation, at: f64) -> Refusal {
     match sweep_along(faces, along, orientation, at) {
         Ok(_) => panic!("swept"),
         Err(e) => e.refusal().clone(),
@@ -195,7 +195,7 @@ fn arc_centroid(center: [f64; 2], from: f64, to: f64, moment1: f64, moment2: f64
 #[test]
 fn testpipe_and_a_straight_path_build_as_cylinders() {
     // S1, FreeCAD's TestPipe: a circle r 1 along a line 1: π, area 2π + 2π, 3/3/2.
-    let s1 = swept(&disc(0.0, 0.0, 1.0), &up(0.0, 1.0), Follow, &[0.0]);
+    let s1 = swept(&disc(0.0, 0.0, 1.0), &up(0.0, 1.0), Follow, 0.0);
     assert_swept(
         "S1",
         &s1,
@@ -209,7 +209,7 @@ fn testpipe_and_a_straight_path_build_as_cylinders() {
         },
     );
     // S3: a circle r 2 along a line 50: 200π; area 4π·50 + 8π.
-    let s3 = swept(&disc(0.0, 0.0, 2.0), &up(0.0, 50.0), Follow, &[0.0]);
+    let s3 = swept(&disc(0.0, 0.0, 2.0), &up(0.0, 50.0), Follow, 0.0);
     assert_swept(
         "S3",
         &s3,
@@ -224,7 +224,7 @@ fn testpipe_and_a_straight_path_build_as_cylinders() {
     );
     // S7c: the path beside the profile, x = 10, from its plane: the profile keeps its offset,
     // and the solid is where the profile is: 80π, area 80π + 8π.
-    let s7c = swept(&disc(0.0, 0.0, 2.0), &up(10.0, 20.0), Follow, &[0.0]);
+    let s7c = swept(&disc(0.0, 0.0, 2.0), &up(10.0, 20.0), Follow, 0.0);
     assert_swept(
         "S7c",
         &s7c,
@@ -244,7 +244,7 @@ fn testpipe_and_a_straight_path_build_as_cylinders() {
         vec![circle([0.0, 0.0], 2.0)],
         vec![reversed(vec![circle([0.0, 0.0], 1.0)])],
     );
-    let s11 = swept(&annulus, &up(0.0, 10.0), Follow, &[0.0, 0.0]);
+    let s11 = swept(&annulus, &up(0.0, 10.0), Follow, 0.0);
     assert_swept(
         "S11",
         &s11,
@@ -268,7 +268,7 @@ fn an_oblique_path_keeps_the_profile_at_its_angle() {
         &disc(0.0, 0.0, 2.0),
         &path(SketchPlane::Xz, vec![line([0.0, 0.0], [10.0, 10.0])]),
         Follow,
-        &[0.0],
+        0.0,
     );
     let (a, b) = (2.0, SQRT_2);
     // The ellipse's perimeter by the trapezoid rule on its smooth periodic integrand,
@@ -302,7 +302,7 @@ fn along_arcs_the_solids_are_pappus_and_the_profile_turns_with_the_path() {
     // S4: a circle r 2 along the quarter arc r 20: 4π · 10π = 40π²; its wall 4π · 10π and
     // its ends 8π. The disc's centroid ∫ρ² / ∫ρ = (400 + 1) / 20 from the axis.
     let disc2 = disc(0.0, 0.0, 2.0);
-    let s4 = swept(&disc2, &quarter(20.0), Follow, &[0.0]);
+    let s4 = swept(&disc2, &quarter(20.0), Follow, 0.0);
     let a = 4.0 * PI;
     assert_swept(
         "S4",
@@ -324,7 +324,7 @@ fn along_arcs_the_solids_are_pappus_and_the_profile_turns_with_the_path() {
         &face(SketchPlane::Xy, rectangle(-2.0, -1.0, 4.0, 2.0), Vec::new()),
         &quarter(20.0),
         Follow,
-        &[0.0],
+        0.0,
     );
     assert_swept(
         "S10",
@@ -342,7 +342,7 @@ fn along_arcs_the_solids_are_pappus_and_the_profile_turns_with_the_path() {
     // the profile's plane outside the profile): ρ from 13 to 17, 16 · 15 · π/2 = 120π; its
     // wall 16 · 15 · π/2 and ends 32; ∫ρ dA = 240, ∫ρ² dA = 4 (17³ − 13³) / 3 = 10864/3.
     let square = face(SketchPlane::Xy, rectangle(3.0, -2.0, 4.0, 4.0), Vec::new());
-    let s13 = swept(&square, &quarter(20.0), Follow, &[0.0]);
+    let s13 = swept(&square, &quarter(20.0), Follow, 0.0);
     assert_swept(
         "S13",
         &s13,
@@ -358,7 +358,7 @@ fn along_arcs_the_solids_are_pappus_and_the_profile_turns_with_the_path() {
     // S13 fixed: the square translated, never turned, rising 20: 16 · 20 = 320. Its sides
     // along x sweep planes of 4 · 20 each, those along y cylinders of 4 · 10π each, its ends
     // 32. Its centre: x = 5 + the mean over z of 20 − √(400 − z²), 20 − 5π; z = 10.
-    let fixed = swept(&square, &quarter(20.0), Fixed, &[0.0]);
+    let fixed = swept(&square, &quarter(20.0), Fixed, 0.0);
     assert_swept(
         "S13 fixed",
         &fixed,
@@ -395,7 +395,7 @@ fn a_line_an_arc_and_a_line_and_an_s_curve_build_as_their_pieces() {
     ];
     let volume: f64 = pieces.iter().map(|p| p.0).sum();
     let center = [0, 1, 2].map(|k| pieces.iter().map(|p| p.0 * p.1[k]).sum::<f64>() / volume);
-    let built = swept(&disc(0.0, 0.0, 2.0), &s5, Follow, &[0.0]);
+    let built = swept(&disc(0.0, 0.0, 2.0), &s5, Follow, 0.0);
     assert_swept(
         "S5",
         &built,
@@ -436,7 +436,7 @@ fn a_line_an_arc_and_a_line_and_an_s_curve_build_as_their_pieces() {
         &face(SketchPlane::Xy, rectangle(1.0, -1.0, 2.0, 2.0), Vec::new()),
         &s14,
         Follow,
-        &[0.0],
+        0.0,
     );
     assert_swept(
         "S14",
@@ -506,7 +506,7 @@ fn closed_paths_build_as_tori_and_tubes_with_each_loop_where_the_core_says() {
     // S8: a disc r 2 at (20, 0, 0) round the ring: a torus, 160π², its area 4π · 40π; 1/2/1,
     // placed at the ring's vertex, 0 along it.
     let ring_box = [[-22.0, -2.0, -22.0], [22.0, 2.0, 22.0]];
-    let s8 = swept(&disc(20.0, 0.0, 2.0), &ring(), Follow, &[0.0]);
+    let s8 = swept(&disc(20.0, 0.0, 2.0), &ring(), Follow, 0.0);
     assert_swept(
         "S8",
         &s8,
@@ -520,7 +520,7 @@ fn closed_paths_build_as_tori_and_tubes_with_each_loop_where_the_core_says() {
         },
     );
     // S8c: at (−20, 0, 0), half way round: the same torus, placed at 20π.
-    let s8c = swept(&disc(-20.0, 0.0, 2.0), &ring(), Follow, &[20.0 * PI]);
+    let s8c = swept(&disc(-20.0, 0.0, 2.0), &ring(), Follow, 20.0 * PI);
     assert_swept(
         "S8c",
         &s8c,
@@ -540,7 +540,7 @@ fn closed_paths_build_as_tori_and_tubes_with_each_loop_where_the_core_says() {
         vec![circle([20.0, 0.0], 2.0)],
         vec![reversed(vec![circle([20.0, 0.0], 1.0)])],
     );
-    let tube = swept(&annulus, &ring(), Follow, &[0.0, 0.0]);
+    let tube = swept(&annulus, &ring(), Follow, 0.0);
     assert_swept(
         "S8 annulus",
         &tube,
@@ -558,7 +558,7 @@ fn closed_paths_build_as_tori_and_tubes_with_each_loop_where_the_core_says() {
     // 20π); 8/16/8.
     let s8b = path(SketchPlane::Xz, rounded());
     let at = 30.0 + 5.0 * PI;
-    let built = swept(&disc(20.0, 0.0, 2.0), &s8b, Follow, &[at]);
+    let built = swept(&disc(20.0, 0.0, 2.0), &s8b, Follow, at);
     let square_box = [[-22.0, -2.0, -22.0], [22.0, 2.0, 22.0]];
     assert_swept(
         "S8b",
@@ -580,7 +580,7 @@ fn closed_paths_build_as_tori_and_tubes_with_each_loop_where_the_core_says() {
         &disc(-20.0, 0.0, 2.0),
         &path(SketchPlane::Xz, turned),
         Follow,
-        &[at],
+        at,
     );
     assert_swept(
         "S8b from the top",
@@ -621,20 +621,20 @@ fn a_loop_placed_elsewhere_than_the_core_says_is_refused_naming_it() {
     // S8 told 1 along, and S8c told 0: OCCT places them at 0 and 20π.
     assert_misplaced(
         "S8 at 1",
-        refusal(&disc(20.0, 0.0, 2.0), &ring(), Follow, &[1.0]),
+        refusal(&disc(20.0, 0.0, 2.0), &ring(), Follow, 1.0),
         0,
         0.0,
         1.0,
     );
     assert_misplaced(
         "S8c at 0",
-        refusal(&disc(-20.0, 0.0, 2.0), &ring(), Follow, &[0.0]),
+        refusal(&disc(-20.0, 0.0, 2.0), &ring(), Follow, 0.0),
         0,
         20.0 * PI,
         0.0,
     );
     // Round a closed path either way: S8 told the ring's whole length is placed.
-    assert!(sweep_along(&disc(20.0, 0.0, 2.0), &ring(), Follow, &[40.0 * PI]).is_ok());
+    assert!(sweep_along(&disc(20.0, 0.0, 2.0), &ring(), Follow, 40.0 * PI).is_ok());
     // A hole nearer the path's other crossing than the one inside the outer loop: a thin
     // rectangle from x −10 to 25 round the ring's crossing at (20, 0, 0), its hole a circle
     // r 1 at (−5, 0), 15 from the crossing at (−20, 0, 0) and 25 from this one. OCCT places
@@ -647,7 +647,7 @@ fn a_loop_placed_elsewhere_than_the_core_says_is_refused_naming_it() {
     );
     assert_misplaced(
         "the hole",
-        refusal(&holed, &ring(), Follow, &[0.0, 0.0]),
+        refusal(&holed, &ring(), Follow, 0.0),
         1,
         20.0 * PI,
         0.0,
@@ -687,7 +687,7 @@ fn a_loop_placed_elsewhere_than_the_core_says_is_refused_naming_it() {
     let inside = 15.0 + PI * l / 2.0;
     assert_misplaced(
         "the stadium",
-        refusal(&thin, &stadium, Follow, &[inside]),
+        refusal(&thin, &stadium, Follow, inside),
         0,
         5.0,
         inside,
@@ -833,7 +833,7 @@ fn a_joint_within_occts_tolerance_of_the_plane_is_taken_only_where_no_farther_th
         );
     }
     for (what, profile, at) in &cases {
-        let built = sweep_along(profile, &clockwise(), Follow, &[*at])
+        let built = sweep_along(profile, &clockwise(), Follow, *at)
             .unwrap_or_else(|e| panic!("{what}: {:?}", e.refusal()));
         assert!(summarize(&built.shape).unwrap().valid, "{what}");
         // Placed anywhere else, by more than the tolerance, it's refused with OCCT's place.
@@ -844,7 +844,7 @@ fn a_joint_within_occts_tolerance_of_the_plane_is_taken_only_where_no_farther_th
         };
         assert_misplaced(
             what,
-            refusal(profile, &clockwise(), Follow, &[wrong]),
+            refusal(profile, &clockwise(), Follow, wrong),
             0,
             *at,
             wrong,
@@ -864,7 +864,7 @@ fn what_occt_cant_sweep_is_refused_as_data() {
         ),
         &quarter(5.0),
         Follow,
-        &[0.0],
+        0.0,
     );
     assert_eq!(
         s12c,
@@ -879,7 +879,7 @@ fn what_occt_cant_sweep_is_refused_as_data() {
         &face(SketchPlane::Xy, rectangle(-1.0, -2.0, 4.0, 4.0), Vec::new()),
         &quarter(3.0),
         Follow,
-        &[0.0],
+        0.0,
     ) else {
         panic!("the edge on the axis was swept");
     };
@@ -889,22 +889,44 @@ fn what_occt_cant_sweep_is_refused_as_data() {
         "{:?}",
         on_axis.refusal()
     );
-    // S8 swept fixed: the disc carried round and back has no volume.
     assert_eq!(
-        refusal(&disc(20.0, 0.0, 2.0), &ring(), Fixed, &[0.0]),
+        *on_axis.refusal(),
+        Refusal::SweepNotDone {
+            profile_loop: 0,
+            status: PipeStatus::NotDone,
+        }
+    );
+    // A disc r 2 swept fixed along an arc r 10 on XZ about (10, 0, 0) from the origin up and
+    // over, past three quarters of a turn, to (4, 0, −8): the path comes back down through
+    // the profile's plane, and OCCT builds a solid valid to its check whose volume is
+    // negative (−100.53, the tests review's probe): inside out, refused.
+    let over = path(
+        SketchPlane::Xz,
+        vec![arc(
+            [10.0, 0.0],
+            10.0,
+            PI,
+            -PI + libm::atan2(8.0, 6.0),
+            [0.0, 0.0],
+            [4.0, -8.0],
+        )],
+    );
+    assert_eq!(
+        refusal(&disc(0.0, 0.0, 2.0), &over, Fixed, 0.0),
         Refusal::ResultInvalid {
             operation: Operation::Sweep,
             edges: Vec::new(),
         }
     );
-    // Placements that aren't one for each loop, and faces that aren't one face.
-    match refusal(&disc(0.0, 0.0, 1.0), &up(0.0, 1.0), Follow, &[0.0, 0.0]) {
-        Refusal::InvalidParameter { parameter, message } => {
-            assert_eq!(parameter, "placements");
-            assert!(message.contains("its face has 1, got 2"), "{message}");
+    // S8 swept fixed: the disc carried round and back has no volume.
+    assert_eq!(
+        refusal(&disc(20.0, 0.0, 2.0), &ring(), Fixed, 0.0),
+        Refusal::ResultInvalid {
+            operation: Operation::Sweep,
+            edges: Vec::new(),
         }
-        other => panic!("{other:?}"),
-    }
+    );
+    // Faces that aren't one face.
     let two = make_faces(&FaceRegions {
         plane: SketchPlane::Xy,
         regions: vec![
@@ -920,7 +942,7 @@ fn what_occt_cant_sweep_is_refused_as_data() {
     })
     .unwrap()
     .shape;
-    match refusal(&two, &up(0.0, 1.0), Follow, &[0.0]) {
+    match refusal(&two, &up(0.0, 1.0), Follow, 0.0) {
         Refusal::InvalidParameter { parameter, .. } => assert_eq!(parameter, "faces"),
         other => panic!("{other:?}"),
     }
@@ -931,7 +953,7 @@ fn two_of_occts_wrong_results_are_built_as_it_builds_them() {
     // S12: a circle r 5 along the quarter arc r 3, reaching past its axis: OCCT's solid is
     // valid and crosses itself (+370.110165, by Pappus 37.5π² were it not to); the core's
     // to refuse first (M6.S3).
-    let s12 = swept(&disc(0.0, 0.0, 5.0), &quarter(3.0), Follow, &[0.0]);
+    let s12 = swept(&disc(0.0, 0.0, 5.0), &quarter(3.0), Follow, 0.0);
     let s = summarize(&s12.shape).unwrap();
     assert!(s.valid);
     assert_close("S12", s.volume, 370.110165, 1e-8);
@@ -952,7 +974,7 @@ fn two_of_occts_wrong_results_are_built_as_it_builds_them() {
             line([10.0, 10.0], [1.0, 10.0]),
         ],
     );
-    let built = swept(&disc(0.0, 0.0, 2.0), &s23, Follow, &[0.0]);
+    let built = swept(&disc(0.0, 0.0, 2.0), &s23, Follow, 0.0);
     let s = summarize(&built.shape).unwrap();
     assert!(s.valid);
     assert_close("S23", s.volume, 4.0 * PI * (29.0 + 15.0 * PI), PRECISE);
@@ -992,7 +1014,7 @@ fn a_squares_history_along_a_line_an_arc_and_a_line_is_each_element_where_it_mus
             line([10.0, 20.0], [20.0, 20.0]),
         ],
     );
-    let built = swept(&square, &lal, Follow, &[0.0]);
+    let built = swept(&square, &lal, Follow, 0.0);
     assert_eq!(
         [
             built.history.result.faces,
@@ -1129,7 +1151,7 @@ fn a_squares_history_along_a_line_an_arc_and_a_line_is_each_element_where_it_mus
 }
 
 fn request(faces: &silico_core::kernel::ShapeData) -> KernelRequest<BuiltData> {
-    KernelRequest::sweep_along(faces, &quarter(20.0), Follow, &[0.0]).unwrap()
+    KernelRequest::sweep_along(faces, &quarter(20.0), Follow, 0.0).unwrap()
 }
 
 #[test]
@@ -1175,7 +1197,7 @@ fn through_the_worker_a_refusal_is_data_and_the_bytes_are_the_same_everywhere() 
     // A loop OCCT places elsewhere, refused by the worker as data: the core's error names
     // the loop and says where OCCT would put it.
     let error = k
-        .sweep_along(&disc2, &quarter(20.0), Follow, &[3.0])
+        .sweep_along(&disc2, &quarter(20.0), Follow, 3.0)
         .unwrap_err();
     assert_eq!(error.code(), ErrorCode::InvalidInput);
     assert_eq!(error.parameter(), Some("path"));
@@ -1186,25 +1208,63 @@ fn through_the_worker_a_refusal_is_data_and_the_bytes_are_the_same_everywhere() 
     );
     // Values the core can judge are refused before sending.
     let sent = k.requests_sent();
-    for (placements, parameter) in [(vec![], "placements"), (vec![-1.0], "placements")] {
-        let Err(error) = KernelRequest::sweep_along(&disc2, &quarter(20.0), Follow, &placements)
+    for placement in [-1.0, f64::NAN, f64::INFINITY] {
+        let Err(error) = KernelRequest::sweep_along(&disc2, &quarter(20.0), Follow, placement)
         else {
-            panic!("{placements:?} was sent");
+            panic!("{placement:?} was sent");
         };
         assert_eq!(error.code(), ErrorCode::InvalidInput);
-        assert_eq!(error.parameter(), Some(parameter));
+        assert_eq!(error.parameter(), Some("placement"));
     }
     let Err(error) =
-        KernelRequest::sweep_along(&disc2, &path(SketchPlane::Xz, vec![]), Follow, &[0.0])
+        KernelRequest::sweep_along(&disc2, &path(SketchPlane::Xz, vec![]), Follow, 0.0)
     else {
         panic!("no curve was sent");
     };
     assert_eq!(error.parameter(), Some("path"));
     assert_eq!(k.requests_sent(), sent);
     // The worker is still there.
-    assert!(
-        k.sweep_along(&disc2, &quarter(20.0), Follow, &[0.0])
-            .is_ok()
+    assert!(k.sweep_along(&disc2, &quarter(20.0), Follow, 0.0).is_ok());
+}
+
+#[test]
+fn a_closed_path_and_a_fixed_sweep_go_through_the_core() {
+    // Through the core's request and reader, not the library alone: a closed path's history
+    // read by the closed path's rule, and `fixed` sent as fixed (the tests review's probe:
+    // either dropped passes every other test).
+    let mut k = kernel();
+    let mut faces = |outer: Vec<Curve>| {
+        k.make_faces(&FaceRegions {
+            plane: SketchPlane::Xy,
+            regions: vec![Region {
+                outer,
+                holes: Vec::new(),
+            }],
+        })
+        .unwrap()
+        .shape
+    };
+    let disc = faces(vec![circle([20.0, 0.0], 2.0)]);
+    let square = faces(rectangle(3.0, -2.0, 4.0, 4.0));
+    // S8: the disc r 2 round the ring r 20, 2π · 20 · 4π = 160π².
+    let s8 = k
+        .sweep_along(&disc, &ring(), Follow, 0.0)
+        .unwrap_or_else(|e| panic!("S8 through the core: {} ({:?})", e.message(), e.cause()));
+    assert_close(
+        "S8 through the core",
+        k.summarize(&s8.shape).unwrap().volume,
+        160.0 * PI * PI,
+        PRECISE,
+    );
+    // S13 fixed: 320, where following the arc gives 120π.
+    let fixed = k
+        .sweep_along(&square, &quarter(20.0), Fixed, 0.0)
+        .unwrap_or_else(|e| panic!("S13 fixed through the core: {}", e.message()));
+    assert_close(
+        "S13 fixed through the core",
+        k.summarize(&fixed.shape).unwrap().volume,
+        320.0,
+        PRECISE,
     );
 }
 
@@ -1234,7 +1294,7 @@ fn a_vertex_on_an_arcs_axis_stays_where_it_is_and_is_reported_once() {
         ("line, arc", &line_arc, 45.0 * PI + 13.5 * PI * PI),
         ("arc, line", &arc_line, 13.5 * PI * PI + 90.0 * PI),
     ] {
-        let built = swept(&disc3, along, Follow, &[0.0]);
+        let built = swept(&disc3, along, Follow, 0.0);
         let s = summarize(&built.shape).unwrap();
         assert!(s.valid, "{what}");
         assert_close(&format!("{what}: volume"), s.volume, volume, PRECISE);

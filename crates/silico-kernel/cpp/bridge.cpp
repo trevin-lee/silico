@@ -1550,22 +1550,31 @@ uint32_t pipe_status_code(BRepBuilderAPI_PipeError status) {
 }
 } // namespace
 
-std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
-                                   rust::Slice<const FaceCurve> curves, SweepHow how,
-                                   rust::Slice<const double> placements,
-                                   rust::Vec<HistoryEntry> &history, SweepFacts &facts) {
+namespace {
+// A sweep's request as sweep.h takes it: the profile's one face, the path built by wire.h on
+// its sketch's plane, its orientation, and whether it's open.
+struct SweepInput {
+  TopoDS_Face face;
+  silico_sweep::Path path;
+  silico_sweep::Orientation orientation = silico_sweep::Orientation::Follow;
+  bool open = true;
+};
+
+// The request read into `input`; false, and nothing built, if the face is reversed or moved,
+// not as make_faces makes it.
+bool sweep_input(const Shape &faces, rust::Slice<const Point3> points,
+                 rust::Slice<const FaceCurve> curves, const SweepHow &how, SweepInput &input) {
   TopExp_Explorer faces_of(faces.shape, TopAbs_FACE);
   if (!faces_of.More()) {
     throw Standard_Failure("the profile has no face");
   }
-  const TopoDS_Face face = TopoDS::Face(faces_of.Current());
+  input.face = TopoDS::Face(faces_of.Current());
   faces_of.Next();
   if (faces_of.More()) {
     throw Standard_Failure("the profile has more than one face");
   }
-  if (face.Orientation() != TopAbs_FORWARD || !face.Location().IsIdentity()) {
-    facts.moved = true;
-    return nullptr;
+  if (input.face.Orientation() != TopAbs_FORWARD || !input.face.Location().IsIdentity()) {
+    return false;
   }
   const gp_Dir x(how.plane.x_axis.x, how.plane.x_axis.y, how.plane.x_axis.z);
   std::vector<gp_Pnt> places;
@@ -1578,28 +1587,47 @@ std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3>
   for (const FaceCurve &curve : curves) {
     path_curves.push_back(wire_curve(curve, x));
   }
-  const silico_sweep::Path path = silico_sweep::make_path(places, path_curves);
-  facts.loops = static_cast<uint32_t>(silico_sweep::loops_of(face).size());
-  if (facts.loops != placements.size()) {
+  input.path = silico_sweep::make_path(places, path_curves);
+  input.orientation = how.orientation == SweepMode::Fixed ? silico_sweep::Orientation::Fixed
+                                                          : silico_sweep::Orientation::Follow;
+  input.open = !how.closed;
+  return true;
+}
+} // namespace
+
+SweepPlaces sweep_places(const Shape &faces, rust::Slice<const Point3> points,
+                         rust::Slice<const FaceCurve> curves, SweepHow how) {
+  SweepPlaces out{false, rust::Vec<double>(), 0.0};
+  SweepInput input;
+  if (!sweep_input(faces, points, curves, how, input)) {
+    out.moved = true;
+    return out;
+  }
+  const silico_sweep::Placed placed =
+      silico_sweep::place(input.face, input.path.wire, input.open, input.orientation);
+  for (const double at : placed.placements) {
+    out.placements.push_back(at);
+  }
+  out.length = placed.length;
+  return out;
+}
+
+std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
+                                   rust::Slice<const FaceCurve> curves, SweepHow how,
+                                   rust::Vec<HistoryEntry> &history, SweepFacts &facts) {
+  SweepInput input;
+  if (!sweep_input(faces, points, curves, how, input)) {
+    facts.moved = true;
     return nullptr;
   }
-  const std::vector<double> expected(placements.begin(), placements.end());
-  const silico_sweep::Orientation orientation = how.orientation == SweepMode::Fixed
-                                                    ? silico_sweep::Orientation::Fixed
-                                                    : silico_sweep::Orientation::Follow;
   silico_sweep::Swept swept =
-      silico_sweep::sweep(face, path.wire, !how.closed, orientation, &expected);
-  if (swept.misplaced >= 0) {
-    facts.misplaced = swept.misplaced;
-    facts.abscissa = swept.placements[static_cast<size_t>(swept.misplaced)];
-    return nullptr;
-  }
+      silico_sweep::sweep(input.face, input.path.wire, input.open, input.orientation);
   if (swept.not_done >= 0) {
     facts.not_done = swept.not_done;
     facts.status = pipe_status_code(swept.status);
     return nullptr;
   }
-  capture_path_sweep(swept, face, path, !how.closed, swept.solid, history);
+  capture_path_sweep(swept, input.face, input.path, input.open, swept.solid, history);
   return std::make_unique<Shape>(Shape{swept.solid});
 }
 

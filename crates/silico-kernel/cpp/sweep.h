@@ -189,25 +189,6 @@ inline gp_Vec tangent_at(const Handle(BRepFill_LocationLaw) &law, double absciss
   return tangent;
 }
 
-// How far OCCT's placement of a loop may be from where the core says the loop crosses the
-// path, along it (docs/ports/sweep.md, decision 6): OCCT's tolerance.
-constexpr double kPlacementTolerance = 1e-7;
-
-// Whether OCCT placed a loop at `abscissa` where the core expected it, at `expected`: within
-// kPlacementTolerance along the path, or, on a closed path of `length`, along it either way
-// round past its first point.
-inline bool placed_at(double abscissa, double expected, double length, bool open) {
-  double apart = abscissa - expected;
-  if (!open) {
-    if (apart > length / 2) {
-      apart -= length;
-    } else if (apart < -length / 2) {
-      apart += length;
-    }
-  }
-  return apart <= kPlacementTolerance && apart >= -kPlacementTolerance;
-}
-
 // A swept solid and what built it, for its history.
 struct Swept {
   // One maker for each of the profile's loops, its outer first, then its holes in the face's
@@ -219,9 +200,6 @@ struct Swept {
   std::vector<double> placements;
   // The path's length, as the location law measures it.
   double length = 0;
-  // The first loop, from 0, OCCT placed elsewhere than where the caller expected it, or -1;
-  // nothing is swept when one is.
-  int misplaced = -1;
   // Whether the loops were reversed.
   bool reversed = false;
   // The end faces, on the wires the makers start and end on; null on a closed path.
@@ -294,38 +272,42 @@ inline TopoDS_Face end_face(const std::vector<TopoDS_Shape> &wires, const TopoDS
   return result;
 }
 
-// Sweeps `face` (a profile's, as MakeFaces builds it: its outer loop counter-clockwise about
-// its normal, its holes clockwise) along `path` (make_path's), each loop by a MakePipeShell
-// set up as FreeCAD sets it: at FreeCAD's tolerance, the default transition, the
-// orientation's trihedron, and the loop added where it lies, without contact or correction,
-// at the path's first vertex if `open`, or where OCCT places it on a closed path. A wall
-// faces outward when its loop runs counter-clockwise about the path where the loop is
-// placed, so the loops are reversed when the path leaves the plane against the face's normal
-// there; then nothing is turned to face outward after, and a solid that comes out inside out
-// crossed itself. Nothing here checks that the solid doesn't overlap itself:
-// BRepAlgoAPI_Check's self-interference test finds it, but costs hundreds of times the sweep
-// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. Given
-// `expected`, where the core says each loop crosses the path, each loop OCCT would place
-// elsewhere stops the sweep before anything is built (Swept::misplaced). On an open
-// path the ends are faced on the makers' first and last wires; on a closed path the outer
-// loop's shell bounds the solid and each hole's is a void in it.
-// OCCT's exceptions pass through.
-inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
-                   Orientation orientation, const std::vector<double> *expected = nullptr) {
-  Swept swept;
+// Where OCCT places each of `face`'s loops on `path` (make_path's), its outer first, as
+// sweep places them: the profile's face and loops checked, the path's location law built,
+// and each loop put to BRepFill_SectionPlacement (placement, above). The kernel's caller
+// compares these with where the core says each loop crosses the path, and refuses a loop
+// placed elsewhere before anything is swept (docs/ports/sweep.md, decision 6).
+struct Placed {
+  std::vector<TopoDS_Wire> loops;
+  // An open path's first vertex, null on a closed path.
+  TopoDS_Vertex start;
+  Handle(BRepFill_LocationLaw) law;
+  // Where OCCT places each loop, along the path from its first point.
+  std::vector<double> placements;
+  // The path's length, as the location law measures it.
+  double length = 0;
+};
+
+// The loops of `face` placed on `path`, open as `open` says, turning as `orientation` says
+// (Placed). The face is taken as make_faces builds it: a face reversed or moved, or without
+// a loop or with an empty one, and a path closed or not as `open` doesn't say, throw.
+inline Placed place(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
+                    Orientation orientation) {
+  Placed placed;
   if (face.IsNull()) {
     throw Standard_Failure("the profile has no face");
   }
   // The face's own orientation and location; its loops are taken as make_faces builds them,
-  // plain (a loop reversed or moved inside the face is the request check's, M6.S2).
+  // plain (a loop reversed or moved inside the face, which make_faces never builds and the
+  // core never sends, is unchecked: M6.S2's port review).
   if (face.Orientation() != TopAbs_FORWARD || !face.Location().IsIdentity()) {
     throw Standard_Failure("the profile's face is reversed or moved");
   }
-  const std::vector<TopoDS_Wire> loops = loops_of(face);
-  if (loops.empty()) {
+  placed.loops = loops_of(face);
+  if (placed.loops.empty()) {
     throw Standard_Failure("the profile has no loop");
   }
-  for (const TopoDS_Wire &loop : loops) {
+  for (const TopoDS_Wire &loop : placed.loops) {
     if (!TopoDS_Iterator(loop).More()) {
       throw Standard_Failure("a loop of the profile has no edge");
     }
@@ -333,26 +315,41 @@ inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
   if (open == is_closed(path)) {
     throw Standard_Failure(open ? "the path is closed" : "the path isn't closed");
   }
-  TopoDS_Vertex start;
   if (open) {
     TopoDS_Vertex end;
-    TopExp::Vertices(path, start, end);
+    TopExp::Vertices(path, placed.start, end);
   }
-  const Handle(BRepFill_LocationLaw) law = location_law(path, orientation, swept.length);
-  for (const TopoDS_Wire &loop : loops) {
-    swept.placements.push_back(placement(law, loop, start));
+  placed.law = location_law(path, orientation, placed.length);
+  for (const TopoDS_Wire &loop : placed.loops) {
+    placed.placements.push_back(placement(placed.law, loop, placed.start));
   }
-  if (expected != nullptr) {
-    if (expected->size() != loops.size()) {
-      throw Standard_Failure("the placements aren't one for each of the profile's loops");
-    }
-    for (size_t i = 0; i < loops.size(); ++i) {
-      if (!placed_at(swept.placements[i], (*expected)[i], swept.length, open)) {
-        swept.misplaced = static_cast<int>(i);
-        return swept;
-      }
-    }
-  }
+  return placed;
+}
+
+// Sweeps `face` (a profile's, as MakeFaces builds it: its outer loop counter-clockwise about
+// its normal, its holes clockwise) along `path` (make_path's), each loop by a MakePipeShell
+// set up as FreeCAD sets it: at FreeCAD's tolerance, the default transition, the
+// orientation's trihedron, and the loop added where it lies, without contact or correction,
+// at the path's first vertex if `open`, or where OCCT places it on a closed path (place,
+// above, whose placements the caller has compared with the core's before asking for the
+// sweep). A wall faces outward when its loop runs counter-clockwise about the path where the
+// loop is placed, so the loops are reversed when the path leaves the plane against the face's
+// normal there; then nothing is turned to face outward after, and a solid that comes out
+// inside out crossed itself. Nothing here checks that the solid doesn't overlap itself:
+// BRepAlgoAPI_Check's self-interference test finds it, but costs hundreds of times the sweep
+// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. On an open
+// path the ends are faced on the makers' first and last wires; on a closed path the outer
+// loop's shell bounds the solid and each hole's is a void in it.
+// OCCT's exceptions pass through.
+inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
+                   Orientation orientation) {
+  Swept swept;
+  const Placed placed = place(face, path, open, orientation);
+  const std::vector<TopoDS_Wire> &loops = placed.loops;
+  const TopoDS_Vertex &start = placed.start;
+  const Handle(BRepFill_LocationLaw) &law = placed.law;
+  swept.placements = placed.placements;
+  swept.length = placed.length;
   swept.reversed = tangent_at(law, swept.placements.front()).Dot(gp_Vec(normal_of(face))) < 0;
   for (size_t i = 0; i < loops.size(); ++i) {
     TopoDS_Wire loop = loops[i];

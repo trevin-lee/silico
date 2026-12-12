@@ -413,7 +413,7 @@ fn every_op() -> Vec<Op> {
             join: ThickJoin::Intersection,
         },
         // A sweep along a line, an arc, and a line, and one along a circle on a face's frame,
-        // each orientation, with placements at the edges of what's allowed and past them.
+        // each orientation, with a placement at the edge of what's allowed and one past it.
         Op::Sweep {
             faces: ShapeData::checked(Blob::inline(vec![4, 2]), true),
             path: SweepPath {
@@ -438,7 +438,7 @@ fn every_op() -> Vec<Op> {
                 ],
             },
             orientation: SweepOrientation::Follow,
-            placements: vec![0.0, -0.0, f64::MAX],
+            placement: -0.0,
         },
         Op::Sweep {
             faces: ShapeData::unchecked(Blob::inline(vec![])),
@@ -454,7 +454,7 @@ fn every_op() -> Vec<Op> {
                 }],
             },
             orientation: SweepOrientation::Fixed,
-            placements: vec![f64::INFINITY, -1.0],
+            placement: f64::INFINITY,
         },
     ];
     let indices: std::collections::BTreeSet<usize> = ops

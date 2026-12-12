@@ -170,12 +170,10 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             faces,
             path,
             orientation,
-            placements,
+            placement,
         } => {
             let faces = shape_of(&faces)?;
-            built_reply(
-                crate::sweep_along(&faces, &path, orientation, &placements).map_err(failure)?,
-            )
+            built_reply(crate::sweep_along(&faces, &path, orientation, placement).map_err(failure)?)
         }
         Op::Tessellate {
             shape,

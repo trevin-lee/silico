@@ -364,10 +364,10 @@ pub enum Op {
     /// `path` (docs/ports/sweep.md, §7): each of its loops by OCCT's
     /// `BRepOffsetAPI_MakePipeShell`, set up as FreeCAD's PartDesign Pipe sets it, turning as
     /// `orientation` says, on one thread, the ends faced and the solid assembled, nothing sewn.
-    /// An open path starts at its first curve's start; on a closed one OCCT places each loop,
-    /// and `placements` says where the core expects each loop (its outer, then its holes, as
-    /// the face holds them), as a distance along the path from its first point: a loop OCCT
-    /// would place elsewhere is refused before anything is swept
+    /// An open path starts at its first curve's start; on a closed one OCCT places each loop.
+    /// `placement` says where the core finds the path crosses the profile's plane, as a
+    /// distance along the path from its first point, where each of the face's loops must be
+    /// placed: a loop OCCT would place elsewhere is refused before anything is swept
     /// ([`Refusal::LoopMisplaced`]). The values are checked by [`check_sweep`]. Replies with
     /// [`Reply::Built`], whose history has the face as input 0 and the path as input 1 (its
     /// curves as edges, its points as vertices, [`SweepPath`]), each wall, rail, and element
@@ -376,7 +376,7 @@ pub enum Op {
         faces: ShapeData,
         path: SweepPath,
         orientation: SweepOrientation,
-        placements: Vec<f64>,
+        placement: f64,
     },
 }
 

@@ -1,12 +1,14 @@
 //! A sweep along a path: a profile's face swept along another sketch's curves
 //! (docs/ports/sweep.md, §7, *The kernel request*). OCCT builds it, one
 //! `BRepOffsetAPI_MakePipeShell` for each of the face's loops, as FreeCAD's PartDesign Pipe
-//! sets it up (`cpp/sweep.h`); what's refused is decided here, from the values, from where
-//! OCCT would place each loop against where the core says it crosses the path, and from the
+//! sets it up (`cpp/sweep.h`); what's refused is decided here: from the values; from where
+//! OCCT would place each loop, which the bridge reports before anything is swept, against
+//! where the core says the path crosses the profile's plane ([`placed_at`]); and from the
 //! result.
 
 use silico_protocol::{
-    ElementCounts, Operation, PipeStatus, Refusal, SweepOrientation, SweepPath, check_sweep,
+    ElementCounts, LENGTH_TOLERANCE, Operation, PipeStatus, Refusal, SweepOrientation, SweepPath,
+    check_sweep,
 };
 
 use crate::{
@@ -17,12 +19,12 @@ use crate::{
 /// `faces`, one face (a profile's region, [`crate::make_faces`]), swept along `path`, turning
 /// as `orientation` says, at FreeCAD's tolerance, single-threaded. An open path starts at its
 /// first curve's start, the profile swept from where it lies; on a closed one OCCT places each
-/// loop where the path crosses the profile's plane nearest the loop's centre. `placements`
-/// says where the core expects each loop, its outer then its holes, as a distance along the
-/// path from its first point; OCCT's placement is asked first (`BRepFill_SectionPlacement`,
-/// as the pipe asks it), and a loop placed elsewhere, by more than OCCT's tolerance (round a
-/// closed path either way), is refused before anything is swept. The kernel never works out
-/// the crossing itself (decision 6).
+/// loop where the path crosses the profile's plane nearest the loop's centre. `placement`
+/// says where the core finds the path crosses the profile's plane, as a distance along the
+/// path from its first point, where every loop of the face must be placed: OCCT's placement
+/// of each is asked first (`BRepFill_SectionPlacement`, as the pipe asks it), and a loop
+/// placed elsewhere ([`placed_at`]) is refused before anything is swept. The kernel never
+/// works out the crossing itself (decision 6).
 ///
 /// The history has the face as input 0 and the path as input 1, its curves as edges and its
 /// points as vertices in the request's order ([`SweepPath`]), each wall face, rail, and
@@ -31,24 +33,19 @@ use crate::{
 /// ([`silico_protocol::History::path_sweep_fault`]).
 ///
 /// Refused before OCCT: the values [`check_sweep`] refuses; faces that aren't one face on a
-/// plane, or one reversed or moved; placements that aren't one for each of the face's loops. Refused after: a loop OCCT
-/// would place elsewhere ([`Refusal::LoopMisplaced`]); a loop's pipe not done, with OCCT's
-/// status; OCCT's throw; and a result that's invalid, empty, or inside out. Nothing checks
-/// that the solid doesn't overlap itself: the core's exact rules stand in for OCCT's
-/// self-interference check, which costs hundreds of times the sweep (decision 6, as amended).
+/// plane, or one reversed or moved. Refused after: a loop OCCT would place elsewhere
+/// ([`Refusal::LoopMisplaced`]); a loop's pipe not done, with OCCT's status; OCCT's throw;
+/// and a result that's invalid, empty, or inside out. Nothing checks that the solid doesn't
+/// overlap itself: the core's exact rules stand in for OCCT's self-interference check, which
+/// costs hundreds of times the sweep (decision 6, as amended).
 pub fn sweep_along(
     faces: &Shape,
     path: &SweepPath,
     orientation: SweepOrientation,
-    placements: &[f64],
+    placement: f64,
 ) -> Result<Built, KernelError> {
-    check_sweep(path, placements).map_err(|invalid| refused(None, invalid))?;
-    let _span = tracing::debug_span!(
-        "sweep_along",
-        curves = path.curves.len(),
-        loops = placements.len()
-    )
-    .entered();
+    check_sweep(path, placement).map_err(|invalid| refused(None, invalid))?;
+    let _span = tracing::debug_span!("sweep_along", curves = path.curves.len()).entered();
     sweepable(faces)?;
     let inner = faces.get()?;
     let profile = element_counts(&ffi::count_elements(inner)?);
@@ -79,7 +76,7 @@ pub fn sweep_along(
         })
         .collect();
     let plane = path.plane;
-    let how = ffi::SweepHow {
+    let how = || ffi::SweepHow {
         plane: ffi::FacePlane {
             origin: point3(plane.origin()),
             normal: point3(plane.normal()),
@@ -91,28 +88,22 @@ pub fn sweep_along(
         },
         closed,
     };
+    let operation = Operation::Sweep;
+    let places = ffi::sweep_places(inner, &points, &curves, how())
+        .map_err(|e| KernelError::from(e).during(operation.clone()))?;
+    if let Some(refusal) = misplaced(&places, placement, closed) {
+        return Err(KernelError::new(refusal));
+    }
     let mut entries = Vec::new();
     let mut facts = ffi::SweepFacts {
         moved: false,
-        loops: 0,
-        misplaced: -1,
-        abscissa: 0.0,
         not_done: -1,
         status: 0,
     };
-    let operation = Operation::Sweep;
-    let solid = ffi::sweep_along(
-        inner,
-        &points,
-        &curves,
-        how,
-        placements,
-        &mut entries,
-        &mut facts,
-    )
-    .map_err(|e| KernelError::from(e).during(operation.clone()))?;
+    let solid = ffi::sweep_along(inner, &points, &curves, how(), &mut entries, &mut facts)
+        .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     if solid.is_null() {
-        return Err(KernelError::new(unbuilt(&facts, placements)));
+        return Err(KernelError::new(unbuilt(&facts)));
     }
     let result = checked_result(&[faces], solid, operation.clone())?;
     match amount_of(result.get()?, &[])? {
@@ -141,35 +132,54 @@ pub fn sweep_along(
     })
 }
 
-/// Why the bridge built nothing: placements that aren't one for each loop, a loop OCCT would
-/// place elsewhere, or a loop's pipe not done.
-fn unbuilt(facts: &ffi::SweepFacts, placements: &[f64]) -> Refusal {
+/// Whether OCCT placed a loop at `abscissa` where the core expects it, at `expected`: within
+/// [`LENGTH_TOLERANCE`] along the path, or, on a closed path of `length`, along it either way
+/// round past its first point (a loop OCCT places just before the first point, at nearly
+/// `length`, is at the core's 0).
+pub(crate) fn placed_at(abscissa: f64, expected: f64, length: f64, closed: bool) -> bool {
+    let mut apart = abscissa - expected;
+    if closed {
+        if apart > length / 2.0 {
+            apart -= length;
+        } else if apart < -length / 2.0 {
+            apart += length;
+        }
+    }
+    (-LENGTH_TOLERANCE..=LENGTH_TOLERANCE).contains(&apart)
+}
+
+/// Why the sweep isn't asked for, from where OCCT would place the face's loops: the face
+/// reversed or moved, or the first loop OCCT would place elsewhere than `placement`.
+fn misplaced(places: &ffi::SweepPlaces, placement: f64, closed: bool) -> Option<Refusal> {
+    if places.moved {
+        return Some(moved());
+    }
+    let (profile_loop, &abscissa) = places
+        .placements
+        .iter()
+        .enumerate()
+        .find(|(_, at)| !placed_at(**at, placement, places.length, closed))?;
+    Some(Refusal::LoopMisplaced {
+        profile_loop: number(profile_loop),
+        abscissa,
+        expected: placement,
+    })
+}
+
+/// A face reversed or moved, not as [`crate::make_faces`] makes it.
+fn moved() -> Refusal {
+    Refusal::InvalidParameter {
+        parameter: "faces".to_owned(),
+        message: "a sweep along a path takes a profile's face as the kernel made it, not \
+                  reversed or moved"
+            .to_owned(),
+    }
+}
+
+/// Why the bridge built nothing: a face reversed or moved, or a loop's pipe not done.
+fn unbuilt(facts: &ffi::SweepFacts) -> Refusal {
     if facts.moved {
-        return Refusal::InvalidParameter {
-            parameter: "faces".to_owned(),
-            message: "a sweep along a path takes a profile's face as the kernel made it, not reversed or moved"
-                .to_owned(),
-        };
-    }
-    if facts.loops as usize != placements.len() {
-        return Refusal::InvalidParameter {
-            parameter: "placements".to_owned(),
-            message: format!(
-                "a sweep places each of the profile's loops, and its face has {}, got {} placements",
-                facts.loops,
-                placements.len()
-            ),
-        };
-    }
-    if let Ok(profile_loop) = u32::try_from(facts.misplaced) {
-        return Refusal::LoopMisplaced {
-            profile_loop,
-            abscissa: facts.abscissa,
-            expected: placements
-                .get(profile_loop as usize)
-                .copied()
-                .unwrap_or(f64::NAN),
-        };
+        return moved();
     }
     if let Ok(profile_loop) = u32::try_from(facts.not_done) {
         return Refusal::SweepNotDone {
@@ -186,54 +196,102 @@ fn unbuilt(facts: &ffi::SweepFacts, placements: &[f64]) -> Refusal {
 mod tests {
     use super::*;
 
-    fn facts(loops: u32, misplaced: i32, not_done: i32) -> ffi::SweepFacts {
-        ffi::SweepFacts {
-            moved: false,
-            loops,
-            misplaced,
-            abscissa: 65.5,
-            not_done,
-            status: 1,
+    fn places(moved: bool, placements: &[f64], length: f64) -> ffi::SweepPlaces {
+        ffi::SweepPlaces {
+            moved,
+            placements: placements.to_vec(),
+            length,
         }
     }
 
     #[test]
-    fn nothing_built_says_why_first_the_count_then_the_place_then_the_pipe() {
-        // A face reversed or moved before anything.
-        let moved = ffi::SweepFacts {
-            moved: true,
-            ..facts(2, 0, 0)
+    fn a_loop_is_placed_within_the_length_tolerance_and_round_a_closed_path_either_way() {
+        // Open: 1e-7 either side is placed, past it isn't, and nothing wraps.
+        assert!(placed_at(10.0, 10.0, 40.0, false));
+        assert!(placed_at(10.0 + 0.9e-7, 10.0, 40.0, false));
+        assert!(placed_at(10.0 - 0.9e-7, 10.0, 40.0, false));
+        assert!(!placed_at(10.0 + 1.1e-7, 10.0, 40.0, false));
+        assert!(!placed_at(10.0 - 1.1e-7, 10.0, 40.0, false));
+        assert!(!placed_at(40.0, 0.0, 40.0, false));
+        assert!(!placed_at(0.0, 40.0, 40.0, false));
+        // Closed: OCCT's place at the path's end is the core's at its start, either way
+        // round, to the same tolerance.
+        assert!(placed_at(40.0, 0.0, 40.0, true));
+        assert!(placed_at(0.0, 40.0, 40.0, true));
+        assert!(placed_at(40.0 - 0.9e-7, 0.0, 40.0, true));
+        assert!(placed_at(0.9e-7, 40.0, 40.0, true));
+        assert!(!placed_at(40.0 - 1.1e-7, 0.0, 40.0, true));
+        assert!(!placed_at(1.1e-7, 40.0, 40.0, true));
+        // Half the path apart is apart either way.
+        assert!(!placed_at(20.0, 0.0, 40.0, true));
+        assert!(!placed_at(0.0, 20.0, 40.0, true));
+        assert!(!placed_at(30.0, 5.0, 40.0, true));
+        // Nothing past a whole turn is taken back further.
+        assert!(!placed_at(80.0, 0.0, 40.0, true));
+        // Not a number is never placed.
+        assert!(!placed_at(f64::NAN, 0.0, 40.0, true));
+    }
+
+    #[test]
+    fn a_misplaced_loop_is_the_first_placed_elsewhere_and_a_moved_face_comes_first() {
+        let Some(Refusal::InvalidParameter { parameter, .. }) =
+            misplaced(&places(true, &[], 0.0), 1.0, false)
+        else {
+            panic!("a moved face wasn't refused");
         };
-        let Refusal::InvalidParameter { parameter, .. } = unbuilt(&moved, &[1.0]) else {
+        assert_eq!(parameter, "faces");
+        assert_eq!(
+            misplaced(&places(false, &[1.0, 1.0], 40.0), 1.0, false),
+            None
+        );
+        assert_eq!(
+            misplaced(&places(false, &[1.0, 65.5, 3.0], 80.0), 1.0, false),
+            Some(Refusal::LoopMisplaced {
+                profile_loop: 1,
+                abscissa: 65.5,
+                expected: 1.0,
+            })
+        );
+        assert_eq!(
+            misplaced(&places(false, &[7.0, 1.0], 80.0), 1.0, true),
+            Some(Refusal::LoopMisplaced {
+                profile_loop: 0,
+                abscissa: 7.0,
+                expected: 1.0,
+            })
+        );
+        // Round a closed path, OCCT's end is the core's start.
+        assert_eq!(
+            misplaced(&places(false, &[80.0, 0.0], 80.0), 0.0, true),
+            None
+        );
+        assert!(misplaced(&places(false, &[80.0], 80.0), 0.0, false).is_some());
+    }
+
+    #[test]
+    fn nothing_built_says_why_the_face_then_the_pipe() {
+        let facts = |moved: bool, not_done: i32| ffi::SweepFacts {
+            moved,
+            not_done,
+            status: 1,
+        };
+        let Refusal::InvalidParameter { parameter, message } = unbuilt(&facts(true, 0)) else {
             panic!("a moved face wasn't refused first");
         };
         assert_eq!(parameter, "faces");
-        let Refusal::InvalidParameter { parameter, message } = unbuilt(&facts(2, 0, 0), &[1.0])
-        else {
-            panic!("a count that differs wasn't refused first");
-        };
-        assert_eq!(parameter, "placements");
         assert_eq!(
             message,
-            "a sweep places each of the profile's loops, and its face has 2, got 1 placements"
+            "a sweep along a path takes a profile's face as the kernel made it, not reversed or moved"
         );
         assert_eq!(
-            unbuilt(&facts(2, 1, 0), &[1.0, 2.5]),
-            Refusal::LoopMisplaced {
-                profile_loop: 1,
-                abscissa: 65.5,
-                expected: 2.5,
-            }
-        );
-        assert_eq!(
-            unbuilt(&facts(1, -1, 0), &[1.0]),
+            unbuilt(&facts(false, 0)),
             Refusal::SweepNotDone {
                 profile_loop: 0,
                 status: PipeStatus::NotDone,
             }
         );
         assert_eq!(
-            unbuilt(&facts(1, -1, -1), &[1.0]),
+            unbuilt(&facts(false, -1)),
             Refusal::NothingReturned {
                 what: Returned::Shape,
             }

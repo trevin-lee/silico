@@ -1015,8 +1015,8 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             faces,
             path,
             orientation,
-            placements,
-        } => along(faces, path, *orientation, placements),
+            placement,
+        } => along(faces, path, *orientation, *placement),
         Op::Revolution {
             faces,
             axis,
@@ -1641,27 +1641,27 @@ impl SweepNumbers {
 
 /// The fake's sweep of `faces`, one face a fake kernel made from a region, along `path`,
 /// refused as the kernel refuses it (its `Refusal`s, worded by the path a worker's reply
-/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face,
-/// placements that aren't one for each of its loops, and a result with no volume (the fake's
-/// measures, [`Measured::along`]). The fake has no OCCT to ask where a loop goes, so it
-/// places each where `placements` says. Numbered as [`AlongNumbers`] says.
+/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, and
+/// a result with no volume (the fake's measures, [`Measured::along`]). The fake has no OCCT
+/// to ask where a loop goes, so it places each at `placement`. Numbered as [`AlongNumbers`]
+/// says.
 fn along(
     faces: &ShapeData,
     path: &SweepPath,
     orientation: SweepOrientation,
-    placements: &[f64],
+    placement: f64,
 ) -> Result<Reply, Error> {
     use silico_protocol::Refusal;
     let refused =
         |refusal| crate::worker::failure_error("Sweep", silico_protocol::Failure::new(refusal));
-    if let Err(invalid) = silico_protocol::check_sweep(path, placements) {
+    if let Err(invalid) = silico_protocol::check_sweep(path, placement) {
         return Err(refused(Refusal::InvalidParameter {
             parameter: invalid.name(None),
             message: invalid.message,
         }));
     }
     let regions = swept_faces(faces)?;
-    let [region] = regions.regions.as_slice() else {
+    let [_] = regions.regions.as_slice() else {
         return Err(refused(Refusal::InvalidParameter {
             parameter: "faces".to_owned(),
             message: format!(
@@ -1670,16 +1670,6 @@ fn along(
             ),
         }));
     };
-    let loops = 1 + region.holes.len();
-    if loops != placements.len() {
-        return Err(refused(Refusal::InvalidParameter {
-            parameter: "placements".to_owned(),
-            message: format!(
-                "a sweep places each of the profile's loops, and its face has {loops}, got {} placements",
-                placements.len()
-            ),
-        }));
-    }
     if Measured::along(&regions, path, orientation).volume == 0.0 {
         return Err(refused(Refusal::ResultInvalid {
             operation: silico_protocol::Operation::Sweep,
@@ -1701,7 +1691,7 @@ fn along(
             input: 0,
             path: Box::new(path.clone()),
             orientation,
-            placements: placements.to_vec(),
+            placement,
         },
     ]);
     Ok(Reply::Built(BuiltData {
@@ -2309,7 +2299,7 @@ enum Step {
         input: usize,
         path: Box<SweepPath>,
         orientation: SweepOrientation,
-        placements: Vec<f64>,
+        placement: f64,
     },
     /// Copies of `tool` at `placements`, fused into or cut from `base`, as a boolean's
     /// inputs are laid out: the base's steps, then the tool's, which end just before it.
@@ -2445,12 +2435,12 @@ impl Symbolic {
                 input,
                 path,
                 orientation,
-                placements,
+                placement,
             } => Step::Along {
                 input: input + shift,
                 path,
                 orientation,
-                placements,
+                placement,
             },
             Step::Dress {
                 chamfer,
@@ -2524,8 +2514,8 @@ impl Symbolic {
                     input,
                     path,
                     orientation,
-                    placements,
-                } => text.push_str(&along_line(*input, path, *orientation, placements)),
+                    placement,
+                } => text.push_str(&along_line(*input, path, *orientation, *placement)),
                 Step::Dress {
                     chamfer,
                     input,
@@ -2603,21 +2593,19 @@ impl Symbolic {
                     && *input == index - 1)
                     .then(|| sizes.get(*input).map(|s| s + 1))
                     .flatten(),
-                // One face, swept along a path: the step just before, with a placement for
-                // each of its loops, made into something with a volume.
+                // One face, swept along a path: the step just before, made into something
+                // with a volume.
                 Step::Along {
                     input,
                     path,
                     orientation,
-                    placements,
+                    placement: _,
                 } => (index > 0
                     && *input == index - 1
                     && matches!(
                         steps.get(*input),
-                        Some(Step::Faces(regions)) if matches!(
-                            regions.regions.as_slice(),
-                            [region] if region.holes.len() + 1 == placements.len()
-                        ) && Measured::along(regions, path, *orientation).volume != 0.0
+                        Some(Step::Faces(regions)) if regions.regions.len() == 1
+                            && Measured::along(regions, path, *orientation).volume != 0.0
                     ))
                 .then_some(2),
                 // Faces, and only faces, are swept: the step just before.
@@ -2934,17 +2922,15 @@ impl Symbolic {
                         input,
                         path,
                         orientation,
-                        placements,
+                        placement,
                     }) => {
                         out.push_str("along(");
-                        let placements: Vec<String> =
-                            placements.iter().map(f64::to_string).collect();
                         parts.push(Part::Text(format!(
-                            ", {}, {} {} curves, [{}])",
+                            ", {}, {} {} curves, at {})",
                             orientation_word(*orientation),
                             path.plane.word(),
                             path.curves.len(),
-                            placements.join(", ")
+                            placement + 0.0
                         )));
                         parts.push(Part::Step(*input));
                     }
@@ -3138,20 +3124,8 @@ impl Measured {
                 perimeter += area_and_perimeter(curves).1;
             }
         }
-        let length: f64 = path
-            .curves
-            .iter()
-            .map(|curve| match *curve {
-                Curve::Line { start, end } => libm::hypot(end[0] - start[0], end[1] - start[1]),
-                Curve::Arc {
-                    radius,
-                    start_angle,
-                    end_angle,
-                    ..
-                } => radius * (end_angle - start_angle).abs(),
-                Curve::Circle { radius, .. } => std::f64::consts::TAU * radius,
-            })
-            .sum();
+        // The path's length: its curves' lengths summed, as a loop's perimeter is.
+        let length = area_and_perimeter(&path.curves).1;
         let closed = path.is_closed();
         let ends = if closed { 0.0 } else { 2.0 * faces.area };
         // A path in the face's own plane slides the face within it: no volume, either way.
@@ -3547,14 +3521,11 @@ fn parse_step(line: &str) -> Option<Step> {
     if name == "faces" {
         return parse_faces(&words).map(|regions| Step::Faces(Box::new(regions)));
     }
-    if let ("along", [input, orientation, placements, rest @ ..]) = (name, words.as_slice()) {
+    if let ("along", [input, orientation, placement, rest @ ..]) = (name, words.as_slice()) {
         let orientation = [SweepOrientation::Follow, SweepOrientation::Fixed]
             .into_iter()
             .find(|o| orientation_word(*o) == *orientation)?;
-        let placements: Vec<f64> = placements
-            .split(',')
-            .map(|w| w.parse::<f64>().ok())
-            .collect::<Option<_>>()?;
+        let placement = number(placement)?;
         let (plane, rest) = parse_plane(rest)?;
         let ("path", curves) = rest.split_first().map(|(w, r)| (*w, r))? else {
             return None;
@@ -3564,12 +3535,12 @@ fn parse_step(line: &str) -> Option<Step> {
             curves: parse_curves(curves)?,
         };
         // Only what a request could have asked.
-        silico_protocol::check_sweep(&path, &placements).ok()?;
+        silico_protocol::check_sweep(&path, placement).ok()?;
         return Some(Step::Along {
             input: index(input)?,
             path: Box::new(path),
             orientation,
-            placements,
+            placement,
         });
     }
     if let ("copies", [op, base, tool, rest @ ..]) = (name, words.as_slice()) {
@@ -3881,20 +3852,18 @@ fn faces_line(regions: &FaceRegions) -> String {
     line
 }
 
-/// A sweep along a path as a line of a shape's bytes: `along 0 follow 0,2.5 xz path line 0
-/// 0 0 10 arc ...`, its placements in the order of the face's loops, every number as Rust
-/// writes it (a zero of either sign written as 0).
+/// A sweep along a path as a line of a shape's bytes: `along 0 follow 2.5 xz path line 0 0
+/// 0 10 arc ...`, every number as Rust writes it (a zero of either sign written as 0).
 fn along_line(
     input: usize,
     path: &SweepPath,
     orientation: SweepOrientation,
-    placements: &[f64],
+    placement: f64,
 ) -> String {
-    let placements: Vec<String> = placements.iter().map(|p| (p + 0.0).to_string()).collect();
     format!(
         "along {input} {} {} {} path{}",
         orientation_word(orientation),
-        placements.join(","),
+        placement + 0.0,
         plane_line(path.plane),
         curves_words(&path.curves)
     )
@@ -4266,14 +4235,14 @@ mod tests {
         faces: ShapeData,
         path: SweepPath,
         orientation: SweepOrientation,
-        placements: Vec<f64>,
+        placement: f64,
     ) -> Result<(BuiltData, ShapeSummary), Error> {
         let closed = path.is_closed();
         let reply = answer(&Op::Sweep {
             faces,
             path,
             orientation,
-            placements,
+            placement,
         })?;
         let Reply::Built(built) = reply else {
             panic!("not built: {reply:?}");
@@ -4299,6 +4268,67 @@ mod tests {
             vertices,
             solids: 1,
         }
+    }
+
+    #[test]
+    fn the_cores_reader_takes_a_sweeps_history_only_if_it_keeps_the_rule() {
+        // The core's request for a sweep along a path reads the worker's reply by the path
+        // sweep's rule, open or closed as the path is: the fake's history, as the kernel
+        // reports it, is read; one element reported by another path element too, or a
+        // closed path's history read as an open one's, is the worker's fault.
+        let line = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Line {
+                start: [1.0, 0.0],
+                end: [1.0, 10.0],
+            }],
+        };
+        let faces = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
+        let reply = |path: &SweepPath| {
+            answer(&Op::Sweep {
+                faces: faces.clone(),
+                path: path.clone(),
+                orientation: SweepOrientation::Follow,
+                placement: 0.0,
+            })
+            .unwrap()
+        };
+        let read = |path: &SweepPath, reply: Reply| {
+            crate::kernel::KernelRequest::sweep_along(&faces, path, SweepOrientation::Follow, 0.0)
+                .unwrap()
+                .answer(Ok(reply))
+        };
+        let good = reply(&line);
+        let Reply::Built(built) = good.clone() else {
+            panic!("not built");
+        };
+        assert_eq!(read(&line, good), Ok(built.clone()));
+        // The path's start, which reports nothing (the profile's start is the profile's),
+        // reporting its curve's first wall too.
+        let mut twice = built.clone();
+        let wall = twice.history.inputs[1].edges[0].generated[0];
+        assert!(twice.history.inputs[1].vertices[0].generated.is_empty());
+        twice.history.inputs[1].vertices[0].generated.push(wall);
+        let error = read(&line, Reply::Built(twice)).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ProtocolError);
+        assert_eq!(
+            error.message(),
+            "the kernel worker sent a history that breaks a sweep along a path's rule for Sweep"
+        );
+        assert!(error.cause().is_some_and(|cause| !cause.is_empty()));
+        assert_eq!(error.suggestion(), Some("start a new kernel worker"));
+        // A closed path's history, read as the open path's request reads it.
+        let ring = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 10.0,
+            }],
+        };
+        let closed = reply(&ring);
+        assert!(read(&ring, closed.clone()).is_ok());
+        let error = read(&line, closed).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ProtocolError);
     }
 
     #[test]
@@ -4337,7 +4367,7 @@ mod tests {
             profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
             path.clone(),
             SweepOrientation::Follow,
-            vec![0.0],
+            0.0,
         )
         .unwrap();
         assert_eq!(built.history.result, counts(14, 28, 16));
@@ -4380,7 +4410,7 @@ mod tests {
             profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
             path,
             SweepOrientation::Fixed,
-            vec![0.0],
+            0.0,
         )
         .unwrap();
         assert!((fixed.volume - 4.0 * end[1]).abs() < 1e-9);
@@ -4413,7 +4443,7 @@ mod tests {
             profile(SketchPlane::Xy, square(-2.0, 2.0), vec![hole]),
             line,
             SweepOrientation::Follow,
-            vec![0.0, 0.0],
+            0.0,
         )
         .unwrap();
         assert_eq!(built.history.result, counts(10, 24, 16));
@@ -4434,7 +4464,7 @@ mod tests {
             profile(SketchPlane::Xz, disc, Vec::new()),
             ring,
             SweepOrientation::Follow,
-            vec![0.0],
+            0.0,
         )
         .unwrap();
         assert_eq!(built.history.result, counts(1, 2, 1));
@@ -4474,7 +4504,7 @@ mod tests {
             ),
             halves.clone(),
             SweepOrientation::Follow,
-            vec![20.0 * PI],
+            20.0 * PI,
         )
         .unwrap();
         assert_eq!(built.history.result, counts(8, 16, 8));
@@ -4484,7 +4514,7 @@ mod tests {
             profile(SketchPlane::Xz, square(-1.0, 1.0), Vec::new()),
             halves,
             SweepOrientation::Fixed,
-            vec![0.0],
+            0.0,
         )
         .unwrap_err();
         assert_eq!(e.code(), ErrorCode::InvalidResult);
@@ -4500,28 +4530,27 @@ mod tests {
             }],
         };
         let one = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
-        let refused = |faces: ShapeData, path: SweepPath, placements: Vec<f64>| {
+        let refused = |faces: ShapeData, path: SweepPath, placement: f64| {
             answer(&Op::Sweep {
                 faces,
                 path,
                 orientation: SweepOrientation::Follow,
-                placements,
+                placement,
             })
             .unwrap_err()
         };
-        // A placement for each loop: one face, one loop.
-        let e = refused(one.clone(), line.clone(), vec![0.0, 0.0]);
+        // A placement not a distance along the path.
+        let e = refused(one.clone(), line.clone(), -1.0);
         assert_eq!(e.code(), ErrorCode::InvalidInput);
-        assert_eq!(e.parameter(), Some("placements"));
-        assert!(e.message().contains("its face has 1, got 2 placements"));
-        let e = refused(one.clone(), line.clone(), vec![-1.0]);
-        assert_eq!(e.parameter(), Some("placements"));
+        assert_eq!(e.parameter(), Some("placement"));
+        let e = refused(one.clone(), line.clone(), f64::NAN);
+        assert_eq!(e.parameter(), Some("placement"));
         let mut gap = line.clone();
         gap.curves.push(Curve::Line {
             start: [0.0, 10.5],
             end: [5.0, 10.5],
         });
-        let e = refused(one, gap, vec![0.0]);
+        let e = refused(one, gap, 0.0);
         assert_eq!(e.parameter(), Some("path"));
         // Two faces: a sweep along a path takes one.
         let two = Symbolic::faces(&FaceRegions {
@@ -4538,7 +4567,7 @@ mod tests {
             ],
         })
         .shape();
-        let e = refused(two, line, vec![0.0]);
+        let e = refused(two, line, 0.0);
         assert_eq!(e.parameter(), Some("faces"));
     }
 

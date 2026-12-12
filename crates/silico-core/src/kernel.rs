@@ -513,19 +513,19 @@ impl KernelRequest<BuiltData> {
     /// `faces`, one face (a profile's region, as [`make_faces`](Self::make_faces) makes it),
     /// swept along `path`, turning as `orientation` says (docs/ports/sweep.md, §7): an open
     /// path from its first curve's start, a closed one where OCCT places each loop, which
-    /// must be `placements` (where the core finds the path crosses each loop, its outer then
-    /// its holes, as a distance along the path from its first point), or the worker refuses
-    /// it naming the loop. The history has the face as input 0 and the path as input 1, each
-    /// wall, rail, and element at a joint reported by both ([`History::path_sweep_fault`]);
-    /// a reply that breaks that is the worker's fault. Values a sweep can't take are refused,
-    /// naming the parameter, before anything is sent.
+    /// must be at `placement` (where the core finds the path crosses the profile's plane, as a
+    /// distance along the path from its first point), or the worker refuses it naming the
+    /// loop. The history has the face as input 0 and the path as input 1, each wall, rail,
+    /// and element at a joint reported by both ([`History::path_sweep_fault`]); a reply that
+    /// breaks that is the worker's fault. Values a sweep can't take are refused, naming the
+    /// parameter, before anything is sent.
     pub fn sweep_along(
         faces: &ShapeData,
         path: &SweepPath,
         orientation: SweepOrientation,
-        placements: &[f64],
+        placement: f64,
     ) -> Result<Self, Error> {
-        if let Err(invalid) = silico_protocol::check_sweep(path, placements) {
+        if let Err(invalid) = silico_protocol::check_sweep(path, placement) {
             return Err(refused("sweep", None, invalid));
         }
         let closed = path.is_closed();
@@ -533,7 +533,7 @@ impl KernelRequest<BuiltData> {
             faces: faces.clone(),
             path: path.clone(),
             orientation,
-            placements: placements.to_vec(),
+            placement,
         };
         Ok(Self::new(op, read_path_sweep(closed)))
     }
@@ -1252,32 +1252,32 @@ fn read_built(inputs: usize) -> impl FnOnce(&'static str, Reply) -> Result<Built
 /// Reads a sweep's result: its history checked as any one-input operation's
 /// ([`read_built`]), and by the sweep's own rule ([`History::sweep_fault`]).
 fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
-    let read = read_built(1);
-    move |name, reply| {
-        let built = read(name, reply)?;
-        match built.history.sweep_fault(kind) {
-            None => Ok(built),
-            Some(problem) => Err(Error::new(
-                ErrorCode::ProtocolError,
-                format!("the kernel worker sent a history that breaks the sweep's rule for {name}"),
-            )
-            .with_cause(problem)
-            .with_suggestion("start a new kernel worker")),
-        }
-    }
+    read_by_rule(1, "a sweep's", move |history| history.sweep_fault(kind))
 }
 
 /// Reads a sweep along a path's result: its history checked as any two-input operation's
 /// ([`read_built`]), and by the sweep's own rule ([`History::path_sweep_fault`]).
 fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
-    let read = read_built(2);
+    read_by_rule(2, "a sweep along a path's", move |history| {
+        history.path_sweep_fault(closed)
+    })
+}
+
+/// Reads a result of `inputs` inputs ([`read_built`]) whose history must also keep `rule`
+/// (named for the error, as "a sweep's"): what `fault` finds is the worker's fault.
+fn read_by_rule(
+    inputs: usize,
+    rule: &'static str,
+    fault: impl FnOnce(&History) -> Option<String>,
+) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(inputs);
     move |name, reply| {
         let built = read(name, reply)?;
-        match built.history.path_sweep_fault(closed) {
+        match fault(&built.history) {
             None => Ok(built),
             Some(problem) => Err(Error::new(
                 ErrorCode::ProtocolError,
-                format!("the kernel worker sent a history that breaks the sweep's rule for {name}"),
+                format!("the kernel worker sent a history that breaks {rule} rule for {name}"),
             )
             .with_cause(problem)
             .with_suggestion("start a new kernel worker")),
@@ -1532,13 +1532,13 @@ impl KernelWorker {
         faces: &ShapeData,
         path: &SweepPath,
         orientation: SweepOrientation,
-        placements: &[f64],
+        placement: f64,
     ) -> Result<BuiltData, Error> {
         self.run(KernelRequest::sweep_along(
             faces,
             path,
             orientation,
-            placements,
+            placement,
         )?)
     }
 

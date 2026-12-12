@@ -175,17 +175,22 @@ mod ffi {
         closed: bool,
     }
 
-    /// What a sweep along a path found when it built nothing: how many loops the profile
-    /// has; the first loop (from 0) OCCT would place elsewhere than asked, or -1, and where
-    /// OCCT would place it; and the first loop whose pipe wasn't done, or -1, with OCCT's
-    /// status by the bridge's number (`silico_protocol::PipeStatus::from_code`). `moved`
-    /// when the face isn't as `make_faces` makes it, reversed or moved, which is checked
-    /// first.
+    /// Where OCCT would place each of a profile's loops along a path, its outer first, as a
+    /// distance along the path from its first point, and the path's length as OCCT's law
+    /// measures it; or, `moved`, nothing, the face reversed or moved, not as `make_faces`
+    /// makes it.
+    struct SweepPlaces {
+        moved: bool,
+        placements: Vec<f64>,
+        length: f64,
+    }
+
+    /// What a sweep along a path found when it built nothing: `moved` when the face isn't
+    /// as `make_faces` makes it, reversed or moved; or the first loop whose pipe wasn't done
+    /// (from 0, or -1), with OCCT's status by the bridge's number
+    /// (`silico_protocol::PipeStatus::from_code`).
     struct SweepFacts {
         moved: bool,
-        loops: u32,
-        misplaced: i32,
-        abscissa: f64,
         not_done: i32,
         status: u32,
     }
@@ -481,12 +486,17 @@ mod ffi {
             region_loops: &[u32],
             history: &mut Vec<HistoryEntry>,
         ) -> Result<UniquePtr<Shape>>;
+        fn sweep_places(
+            faces: &Shape,
+            points: &[Point3],
+            curves: &[FaceCurve],
+            how: SweepHow,
+        ) -> Result<SweepPlaces>;
         fn sweep_along(
             faces: &Shape,
             points: &[Point3],
             curves: &[FaceCurve],
             how: SweepHow,
-            placements: &[f64],
             history: &mut Vec<HistoryEntry>,
             facts: &mut SweepFacts,
         ) -> Result<UniquePtr<Shape>>;

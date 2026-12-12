@@ -151,48 +151,20 @@ impl SweepPath {
     }
 }
 
-/// That a sweep's request can be made: its path sound ([`SweepPath::check`]), and a
-/// placement for each of the profile's loops, at most one for each curve a profile may have,
-/// each a finite distance along the path, not below 0, and each the same (the face's one
-/// place; a zero is 0 or −0 alike) (the worker compares each with where
-/// OCCT places its loop, and how many loops the face has is the worker's to count).
-pub fn check_sweep(path: &SweepPath, placements: &[f64]) -> Result<(), InvalidParameter> {
+/// That a sweep's request can be made: its path sound ([`SweepPath::check`]), and its
+/// placement a finite distance along the path, not below 0 (the worker compares it with where
+/// OCCT places each of the face's loops: a face is one piece, so each of its loops lies where
+/// the path crosses its plane inside the outer loop, and each is placed there).
+pub fn check_sweep(path: &SweepPath, placement: f64) -> Result<(), InvalidParameter> {
     path.check()?;
-    let invalid = |message: String| InvalidParameter {
-        parameter: "placements",
-        message,
-    };
-    if placements.is_empty() || placements.len() > MAX_FACE_CURVES {
-        return Err(invalid(format!(
-            "a sweep places each of the profile's loops, from 1 to {MAX_FACE_CURVES}, got {}",
-            placements.len()
-        )));
-    }
-    if let Some((n, &at)) = placements
-        .iter()
-        .enumerate()
-        .find(|(_, at)| !(at.is_finite() && **at >= 0.0))
-    {
-        return Err(invalid(format!(
-            "loop {}'s placement must be a finite distance along the path, not below 0, got {}",
-            n + 1,
-            format_number(at)
-        )));
-    }
-    // A face is one piece: each of its loops lies where the path crosses its plane inside
-    // the outer loop, so each is placed there (each loop's own pipe would otherwise carry
-    // a hole from somewhere else).
-    if let Some((n, &at)) = placements
-        .iter()
-        .enumerate()
-        .find(|(_, at)| **at != placements[0])
-    {
-        return Err(invalid(format!(
-            "loop {}'s placement is {}, but the outer loop's is {}: a face's loops are swept from one place",
-            n + 1,
-            format_number(at),
-            format_number(placements[0])
-        )));
+    if !(placement.is_finite() && placement >= 0.0) {
+        return Err(InvalidParameter {
+            parameter: "placement",
+            message: format!(
+                "a sweep's placement must be a finite distance along the path, not below 0, got {}",
+                format_number(placement)
+            ),
+        });
     }
     Ok(())
 }
@@ -724,33 +696,32 @@ mod tests {
     }
 
     #[test]
-    fn placements_are_one_for_each_loop_finite_not_below_0_and_one_place() {
+    fn the_placement_is_finite_and_not_below_0() {
         let p = open();
-        assert!(check_sweep(&p, &[0.0]).is_ok());
-        assert!(check_sweep(&p, &[2.5, 2.5, 2.5]).is_ok());
-        assert!(check_sweep(&p, &[0.0, -0.0]).is_ok());
+        assert!(check_sweep(&p, 0.0).is_ok());
+        assert!(check_sweep(&p, -0.0).is_ok());
+        assert!(check_sweep(&p, 2.5).is_ok());
+        assert!(check_sweep(&p, f64::MIN_POSITIVE / 2.0).is_ok());
         for bad in [
-            vec![],
-            vec![f64::NAN],
-            vec![-1.0],
-            vec![f64::INFINITY],
-            vec![0.0; MAX_FACE_CURVES + 1],
+            f64::NAN,
+            -1.0,
+            -f64::MIN_POSITIVE,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
         ] {
             assert_eq!(
-                check_sweep(&p, &bad).unwrap_err().parameter,
-                "placements",
+                check_sweep(&p, bad).unwrap_err().parameter,
+                "placement",
                 "{bad:?}"
             );
         }
-        let apart = check_sweep(&p, &[2.5, 2.5, 3.0]).unwrap_err();
-        assert_eq!(apart.parameter, "placements");
         assert_eq!(
-            apart.message,
-            "loop 3's placement is 3, but the outer loop's is 2.5: a face's loops are swept from one place"
+            check_sweep(&p, -1.0).unwrap_err().message,
+            "a sweep's placement must be a finite distance along the path, not below 0, got -1"
         );
         // The path is checked first.
         assert_eq!(
-            check_sweep(&path(Vec::new()), &[0.0])
+            check_sweep(&path(Vec::new()), f64::NAN)
                 .unwrap_err()
                 .parameter,
             "path"
