@@ -43,16 +43,19 @@ pub const MIN_HELIX_PART: f64 = 1e-5;
 /// The most side faces a helix may have, its profile's edges times its turns, counted in
 /// integers. The kernel worker's time for a helix grows faster than its side faces: on the
 /// CI VM (2026-12-12), 4000 took it 12 s as a 40-gon swept 100 turns and 15 s as a 500-gon
-/// swept 8, and a 100-gon swept 150 turns (15000) took 58.7 s, near its minute.
-pub const MAX_HELIX_SIDES: u64 = 4000;
+/// swept 8, and a 100-gon swept 150 turns (15000) took 58.7 s, near its minute. The 500-gon
+/// swept 8 took 31.5 s in the gate on GitHub's hosted runners, past the 30 s allowed there,
+/// so the cap is 2000, half of what the CI VM's times would allow (docs/ports/helix.md,
+/// section 7.3, *Side faces*).
+pub const MAX_HELIX_SIDES: u64 = 2000;
 
 /// The most edges a helix's profile may have, whatever its turns, the core's limit and the
 /// kernel's alike (an integer, so no margin between them): a thread's or a spring's profile
 /// has a few dozen at most. OCCT's pipe takes time that grows with the square of the
 /// profile's edges, one turn of a 1000-gon 1.6 s and of a 3800-gon 24 s on the CI VM
 /// (2026-12-12), and one turn of a 4000-gon crashes it (a segfault in
-/// `BRepFill_Pipe::MakeShape`, whatever the stack). Within both caps the slowest, a 500-gon
-/// swept 8 turns, takes the worker 15 s. A cap can be loosened later, never tightened.
+/// `BRepFill_Pipe::MakeShape`, whatever the stack). Within both caps the slowest is a
+/// 500-gon swept 4 turns. A cap can be loosened later, never tightened.
 pub const MAX_HELIX_PROFILE_EDGES: u32 = 500;
 
 /// Which way a helix turns: by the right-hand rule about the direction it advances in, a
@@ -460,10 +463,12 @@ mod tests {
 
     #[test]
     fn a_helix_has_at_most_its_cap_of_side_faces_and_its_axis_point_in_its_plane() {
-        assert_eq!(refused(check_helix_sides(40, 100)), "accepted");
-        assert_eq!(refused(check_helix_sides(40, 101)), "turns");
-        assert_eq!(refused(check_helix_sides(500, 8)), "accepted");
-        assert_eq!(refused(check_helix_sides(500, 9)), "turns");
+        assert_eq!(refused(check_helix_sides(40, 50)), "accepted");
+        assert_eq!(refused(check_helix_sides(40, 51)), "turns");
+        assert_eq!(refused(check_helix_sides(20, 100)), "accepted");
+        assert_eq!(refused(check_helix_sides(21, 100)), "turns");
+        assert_eq!(refused(check_helix_sides(500, 4)), "accepted");
+        assert_eq!(refused(check_helix_sides(500, 5)), "turns");
         assert_eq!(refused(check_helix_sides(501, 1)), "faces");
         assert_eq!(refused(check_helix_sides(4000, 1)), "faces");
         assert_eq!(refused(check_helix_sides(500, u32::MAX)), "turns");

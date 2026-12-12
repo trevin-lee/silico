@@ -896,24 +896,28 @@ fn the_least_part_turn_builds_right_and_a_sliver_is_refused() {
 
 #[test]
 fn the_most_side_faces_build_and_one_more_turn_is_refused() {
-    assert_eq!(MAX_HELIX_SIDES, 4000);
-    // A 40-gon: 100 turns build, 101 are refused before OCCT.
+    assert_eq!(MAX_HELIX_SIDES, 2000);
+    // A 40-gon: 50 turns build, 50 and a part are refused before OCCT.
     let forty = polygon(40, 10.0, 0.4);
-    let swept = sweep(&forty, 5.0, (100, 0.0));
-    assert_eq!(swept.built.history.helix_fault(100), None);
+    let swept = sweep(&forty, 5.0, (50, 0.0));
+    assert_eq!(swept.built.history.helix_fault(50), None);
     let s = summarize(&swept.built.shape).unwrap();
     assert!(s.valid);
-    assert_eq!((s.faces, s.edges, s.vertices), counts(40, 40, 100));
+    assert_eq!((s.faces, s.edges, s.vertices), counts(40, 40, 50));
     assert_eq!(
-        refusal(&faces_of(&forty), Z, 5.0, (101, 0.0)),
+        refusal(&faces_of(&forty), Z, 5.0, (50, 0.5)),
+        invalid("turns")
+    );
+    assert_eq!(
+        refusal(&faces_of(&forty), Z, 5.0, (51, 0.0)),
         invalid("turns")
     );
 }
 
 #[test]
 fn the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute() {
-    // The slowest helix the caps take (section 7.3, *Side faces*): a 500-gon swept 8 turns,
-    // 4000 side faces, through a worker within its minute, as a rebuild asks it, and timed by
+    // The slowest helix the caps take (section 7.3, *Side faces*): a 500-gon swept 4 turns,
+    // 2000 side faces, through a worker within its minute, as a rebuild asks it, and timed by
     // the gate on each runner it runs on, its time nextest's for the test (held to a wall
     // clock, so tests/mutants.sh leaves it out; the caps' refusals are the next test's).
     assert_eq!(MAX_HELIX_PROFILE_EDGES, 500);
@@ -921,12 +925,12 @@ fn the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute
     let mut k = kernel();
     let faces = k.make_faces(&most).unwrap();
     let built = k
-        .run(KernelRequest::helix(&faces.shape, Z, 5.0, 8, 0.0, Hand::Right, false).unwrap())
+        .run(KernelRequest::helix(&faces.shape, Z, 5.0, 4, 0.0, Hand::Right, false).unwrap())
         .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
-    assert_eq!(built.history.helix_fault(8), None);
+    assert_eq!(built.history.helix_fault(4), None);
     let s = k.summarize(&built.shape).unwrap();
     assert!(s.valid);
-    assert_eq!((s.faces, s.edges, s.vertices), counts(500, 500, 8));
+    assert_eq!((s.faces, s.edges, s.vertices), counts(500, 500, 4));
 }
 
 #[test]
@@ -934,7 +938,11 @@ fn one_more_profile_edge_or_turn_than_the_caps_is_refused_before_occt() {
     assert_eq!(MAX_HELIX_PROFILE_EDGES, 500);
     let most = polygon(500, 10.0, 0.4);
     assert_eq!(
-        refusal(&faces_of(&most), Z, 5.0, (9, 0.0)),
+        refusal(&faces_of(&most), Z, 5.0, (5, 0.0)),
+        invalid("turns")
+    );
+    assert_eq!(
+        refusal(&faces_of(&most), Z, 5.0, (4, 0.5)),
         invalid("turns")
     );
     assert_eq!(

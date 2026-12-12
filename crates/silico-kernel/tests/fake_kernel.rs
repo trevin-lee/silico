@@ -579,13 +579,13 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
         };
         on_xz((0..n).map(|i| line(corner(i), corner(i + 1))).collect())
     };
-    let (forty_one, five_hundred_and_one) = (polygon(41), polygon(501));
+    let (twenty_one, five_hundred_and_one) = (polygon(21), polygon(501));
     for (what, sent, axis, pitch, whole) in [
         ("too steep", &near, z, 200.0, 4),
         ("an axis along the normal", &disc, along_normal, 5.0, 4),
         ("an axis point off the plane", &disc, off_the_plane, 5.0, 4),
         ("two faces", &two, z, 5.0, 4),
-        ("41 edges at 100 turns", &forty_one, z, 5.0, 100),
+        ("21 edges at 100 turns", &twenty_one, z, 5.0, 100),
         ("501 edges", &five_hundred_and_one, z, 5.0, 1),
     ] {
         let refused = helix_refusal(&real, sent, axis, pitch, whole);
