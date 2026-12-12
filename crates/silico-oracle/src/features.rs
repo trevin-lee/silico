@@ -134,7 +134,8 @@ impl Attachment {
             if numbers.len() == want {
                 Ok(numbers)
             } else {
-                Err(format!("{key} takes {want} numbers, not {}", numbers.len()))
+                let noun = if want == 1 { "number" } else { "numbers" };
+                Err(format!("{key} takes {want} {noun}, not {}", numbers.len()))
             }
         };
         let triple = |key: &str| numbers(key, 3).map(|n| [n[0], n[1], n[2]]);
@@ -493,6 +494,9 @@ fn chain<'a>(
             _ => None,
         })
         .collect();
+    // A support's feature, as the datum the harness builds holds it: a [`FeatureId`] written
+    // as text, so always one.
+    let id_of = |of: &str| FeatureId::new(of).ok_or_else(|| format!("{of} isn't a feature's ID"));
     let mut solids = BTreeSet::new();
     while let Some(plane) = planes.pop() {
         let i = place(&plane)?;
@@ -503,8 +507,6 @@ fn chain<'a>(
             return Err(format!("{plane} isn't a plane"));
         };
         // Each support by the feature it's of: a plane's datum, or the solid an element is of.
-        let id_of =
-            |of: &str| FeatureId::new(of).ok_or_else(|| format!("{of} isn't a feature's ID"));
         for support in DatumAttacher::of(method)?.support {
             match support {
                 Reference::Datum { of } => planes.push(id_of(&of)?),

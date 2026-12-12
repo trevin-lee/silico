@@ -358,27 +358,32 @@ fn a_plane_case_must_give_its_centre() {
     // calls that build right. The harness took such a case without a word; it now refuses
     // a plane case (a pad of a sketch on a plane, or a mirror about one) whose note doesn't
     // give its centre.
-    let loaded = loaded_document(|d| {
+    // Its box kept: the refusal is for the centre, which the box doesn't stand in for.
+    let refused = loaded_document(|d| {
         let f = feature(d, "plane_on_reversed_plane");
         let note = f["note"].as_str().unwrap();
         let (before, _) = note.split_once("Expected: ").unwrap();
         f["note"] = Value::String(format!(
-            "{before}Expected: volume 90; area 126; faces 6; edges 12; vertices 8."
+            "{before}Expected: volume 90; area 126; faces 6; edges 12; vertices 8; box 2 -4 5 8 -1 10."
         ));
-    });
+    })
+    .unwrap_err();
     assert!(
-        loaded.is_err(),
-        "a plane case that can't tell where its frame is was taken"
+        refused.contains("p0000004 (plane_on_reversed_plane) is built on a construction plane, but its note doesn't give its center"),
+        "{refused}"
     );
     // And a mirror about a plane, whose copy's side only its centre and box pin.
-    let loaded = loaded_document(|d| {
+    let refused = loaded_document(|d| {
         let f = feature(d, "mirror_about_plane");
         let note = f["note"].as_str().unwrap();
         let (before, _) = note.split_once("Expected: ").unwrap();
-        f["note"] = Value::String(format!("{before}Expected: volume 6000; area 2200."));
-    });
+        f["note"] = Value::String(format!(
+            "{before}Expected: volume 6000; area 2200; box 0 0 0 30 20 10."
+        ));
+    })
+    .unwrap_err();
     assert!(
-        loaded.is_err(),
-        "a mirror about a plane that can't tell where its copy is was taken"
+        refused.contains("m0000001 (mirror_about_plane) is built on a construction plane, but its note doesn't give its center"),
+        "{refused}"
     );
 }
