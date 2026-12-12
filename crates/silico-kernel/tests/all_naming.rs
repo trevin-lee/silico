@@ -8,6 +8,8 @@
 mod close;
 #[path = "../../silico-core/tests/common/sketch.rs"]
 mod fixture;
+#[path = "../../silico-core/tests/common/helices.rs"]
+mod helices;
 #[path = "../../silico-core/tests/common/holes.rs"]
 mod holes;
 #[path = "common/imports.rs"]
@@ -49,6 +51,8 @@ mod adversarial_sweep_faces;
 mod adversarial_type_words;
 #[path = "face_sketches.rs"]
 mod face_sketches;
+#[path = "helix_documents.rs"]
+mod helix_documents;
 #[path = "history.rs"]
 mod history;
 #[path = "history_fixtures.rs"]
