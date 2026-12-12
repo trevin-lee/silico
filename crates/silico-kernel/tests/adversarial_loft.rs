@@ -78,7 +78,7 @@ fn a_bitten_square_lofted_to_itself_is_its_prism() {
     .unwrap();
     let area = summarize(&drawn.shape).unwrap().area;
     assert!((area - BITTEN_AREA).abs() < 1e-9, "{area}");
-    // BREAKS: through the core's matching (the same section 20 above: four curves each,
+    // Broke (break-it): through the core's matching (the same section 20 above: four curves each,
     // matched corner to corner) the bite is sent as its circle's other three quarters, and
     // OCCT builds a valid prism of 20 × 242.81 = 4,856.19 mm³ instead of 20 × 85.73 =
     // 1,714.60: a silently wrong solid.
@@ -398,7 +398,7 @@ fn the_fakes_counts_are_the_kernels_on_points_at_both_ends_rings_and_smoothed_tr
             false,
         ),
     ];
-    // BREAKS: smoothed, a point at an end of a square gives OCCT a degenerate edge in each
+    // Broke (break-it): smoothed, a point at an end of a square gives OCCT a degenerate edge in each
     // wall at the point (a point at each end: 4 faces, 12 edges, 2 vertices; a point and three
     // squares: 5/12/5), where the fake gives a point's degenerate edge only to a loop of one
     // edge (a circle), so its 4/4/2 and 5/8/5 aren't the kernel's. Ruled, the same sections

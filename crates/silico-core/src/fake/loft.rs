@@ -7,8 +7,9 @@
 //! column in each span and every face section's loop; a smoothed one a wall for each column
 //! and only its end sections' loops. Each column is a side edge in each span (or one through
 //! a smoothed loft), each end face section an end face (none when closed), each point a
-//! vertex, and a point meeting a loop of one edge (a circle) an edge of its own, OCCT's
-//! degenerate edge at a cone's apex.
+//! vertex, and a point meets each wall at a degenerate edge of its own, OCCT's edge at a
+//! cone's apex: in a smoothed loft at every column, in a ruled one only where the loop is one
+//! edge (a circle), a ruled pyramid's walls meeting at the point alone.
 //!
 //! Numbered: the first end face, the walls span by span (each span's outer columns, then its
 //! hole's), the last end face; the loops' edges section by section (outer, then hole), then
@@ -76,6 +77,8 @@ struct Numbers {
     points: Vec<usize>,
     first_end: Option<u32>,
     last_end: Option<u32>,
+    /// Whether each point has an apex edge in each column (see the module's note).
+    apexed: bool,
     /// Where the walls, side edges, apex edges, and points' vertices start, less one.
     walls: u32,
     sides: u32,
@@ -111,8 +114,9 @@ impl Numbers {
         let loops = number(looped.len()) * columns;
         let sides = loops;
         let apexes = sides + rows * columns;
-        let apex_count = if outer == 1 && hole == 0 {
-            number(points.len())
+        let apexed = !ruled || (outer == 1 && hole == 0);
+        let apex_count = if apexed {
+            number(points.len()) * columns
         } else {
             0
         };
@@ -122,6 +126,7 @@ impl Numbers {
             closed,
             outer,
             hole,
+            apexed,
             counts: ElementCounts {
                 solids: 1,
                 faces,
@@ -208,10 +213,11 @@ impl Numbers {
         }
     }
 
-    /// The apex edge of the point section `k`, if it has one.
-    fn apex(&self, k: usize) -> Option<u32> {
+    /// The apex edge of the point section `k` in column `c`, if it has one.
+    fn apex(&self, k: usize, c: u32) -> Option<u32> {
         let p = self.point_place(k)?;
-        (self.counts.edges > self.apexes).then_some(self.apexes + p + 1)
+        self.apexed
+            .then_some(self.apexes + p * self.columns() + c + 1)
     }
 }
 
@@ -272,8 +278,8 @@ pub(super) fn lofted(sections: &[Section], ruled: bool, closed: bool) -> Lofted 
                 Some(at.side(row, at.next(c))),
                 at.loop_edge(b, c),
                 Some(at.side(row, c)),
-                at.apex(a),
-                at.apex(b),
+                at.apex(a, c),
+                at.apex(b, c),
             ]);
             topology.outer_edges.push(set(edges.clone()));
             topology.face_edges.push(edges);
@@ -301,8 +307,10 @@ pub(super) fn lofted(sections: &[Section], ruled: bool, closed: bool) -> Lofted 
         }
     }
     for &k in &at.points {
-        if at.apex(k).is_some() {
-            topology.edge_vertices.push(once([at.vertex(k, 0)]));
+        for c in 0..columns {
+            if at.apex(k, c).is_some() {
+                topology.edge_vertices.push(once([at.vertex(k, 0)]));
+            }
         }
     }
     topology.solid_faces = vec![(1..=at.counts.faces).collect()];
@@ -322,7 +330,7 @@ pub(super) fn lofted(sections: &[Section], ruled: bool, closed: bool) -> Lofted 
 /// each edge kept where its loop is the result's and the loft ruled, and generating the walls
 /// it bounds (a smoothed loft's every section its column's one wall); each
 /// vertex kept as its loop's and generating its side edges; a point's vertex kept and
-/// generating the side edges from it and its apex edge.
+/// generating the side edges from it and its apex edges.
 fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
     let rows = at.rows_of(k);
     match section {
@@ -372,7 +380,7 @@ fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
                 .flat_map(|&row| (0..at.columns()).map(move |c| (row, c)))
                 .map(|(row, c)| at.side(row, c))
                 .collect();
-            generated.extend(at.apex(k));
+            generated.extend((0..at.columns()).filter_map(|c| at.apex(k, c)));
             InputHistory {
                 faces: Vec::new(),
                 edges: Vec::new(),

@@ -2381,7 +2381,8 @@ impl Symbolic {
                     && steps[*first..index]
                         .iter()
                         .all(|s| matches!(s, Step::Faces(_) | Step::Point(_))))
-                .then_some(count + 1),
+                .then(|| count.checked_add(1))
+                .flatten(),
                 Step::Translate { input, offset } => (index > 0
                     && *input == index - 1
                     && !nothing(offset)

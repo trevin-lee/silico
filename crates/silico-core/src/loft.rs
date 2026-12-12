@@ -9,10 +9,12 @@
 //! a point's the point; the outer loops are matched among themselves and the holes among
 //! themselves. From one loop section to the next, the earlier is carried onto the later's
 //! plane: turned by the least rotation taking its normal to the later's (each taken along
-//! the loft's direction, from the one section's centre to the next's) and moved centre to
-//! centre. Every walk sent runs counter-clockwise about the loft's direction, each section on
+//! the loft's direction, from the one section's centre to the next's; where they're exactly
+//! opposite, a loft turning back, the half turn about the axis it bends about toward the
+//! section after) and moved centre to centre. Every walk sent runs counter-clockwise about the loft's direction, each section on
 //! a frame whose normal runs along it (its sketch's, or the sketch's with its y reversed), its
-//! hole sent clockwise from the same start.
+//! hole sent clockwise from the same start. Each arc keeps the way it turns: a concave one
+//! (clockwise in a counter-clockwise loop) is sent and cut clockwise.
 //!
 //! Where every loop has as many curves as the others and not every loop is a circle's or an
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
@@ -174,7 +176,8 @@ struct Seg {
 enum Shape {
     /// A line, its ends from the one with the lesser ID: where a cut along it is measured from.
     Line { from: Xy, to: Xy },
-    /// An arc counter-clockwise from `start` (or a whole circle, `span` a turn).
+    /// An arc from `start_angle` turning `span`: counter-clockwise where it's above 0,
+    /// clockwise where it's below, as the loop walks it (a whole circle a turn, counter-clockwise).
     Arc {
         center: Xy,
         radius: f64,
@@ -383,7 +386,13 @@ fn chain(
             continue;
         }
         let a = looped[i - 1];
-        let step = least_rotation(frame(a).normal(), frame(b).normal());
+        // Where the loft goes from b: what a half turn turns toward, if one is needed.
+        let leaving = if b + 1 < n {
+            sub(centres[b + 1], centres[b])
+        } else {
+            sub(centres[b], centres[a])
+        };
+        let step = least_rotation(frame(a).normal(), frame(b).normal(), leaving);
         to_first.push(compose(to_first[i - 1], transpose(step)));
         steps.push(step);
     }
@@ -472,6 +481,9 @@ fn chain(
 struct Column {
     angle: f64,
     vertex: Vec<Option<usize>>,
+    /// The least and greatest angles of the columns merged into it: every point it has on a
+    /// loop lies on a ray between them.
+    reach: [f64; 2],
 }
 
 /// The cut (the loops' edge counts differ, or every loop is smooth): `walks` for every loop.
@@ -523,12 +535,16 @@ fn cut(
         let length = libm::hypot(d[0], d[1]);
         hits(&l.segs, l.center, [d[0] / length, d[1] / length])
     };
-    let mut columns: Vec<Column> = vertices
+    let columns: Vec<Column> = vertices
         .iter()
         .map(|&(angle, i, s)| {
             let mut vertex = vec![None; looped.len()];
             vertex[i] = Some(s);
-            Column { angle, vertex }
+            Column {
+                angle,
+                vertex,
+                reach: [angle, angle],
+            }
         })
         .collect();
     let point_on = |column: &Column, i: usize| -> Option<Xy> {
@@ -537,44 +553,76 @@ fn cut(
             None => ray(i, column.angle).first().map(|h| h.0),
         }
     };
-    // Merge neighbouring columns whose points lie within MERGE_DISTANCE on any loop.
-    loop {
-        let count = columns.len();
-        if count < 2 {
-            break;
-        }
-        let mut merged = false;
-        for c in 0..count {
-            let next = (c + 1) % count;
-            let near = (0..looped.len()).any(|i| {
-                match (point_on(&columns[c], i), point_on(&columns[next], i)) {
-                    (Some(p), Some(q)) => libm::hypot(p[0] - q[0], p[1] - q[1]) <= MERGE_DISTANCE,
-                    _ => false,
-                }
-            });
-            if !near {
-                continue;
+    // Merge neighbouring columns whose points lie within MERGE_DISTANCE on any loop, in one
+    // sweep round: each column joins the one before it while they're near (the one before
+    // keeping its angle, and taking the vertices it lacks), and then the last the first.
+    // Each loop's least distance from its centre: two of its points on rays `gap` radians
+    // apart lie at least this times sin(gap) apart (for a gap below a quarter turn), so a loop
+    // that keeps them farther than twice MERGE_DISTANCE needs no ray.
+    let inner: Vec<f64> = (0..looped.len())
+        .map(|i| loop_at(i).map_or(0.0, |l| least_reach(&l.segs, l.center)))
+        .collect();
+    // `b` after `a`, `turn` (0 or a turn) added to `b`'s angles.
+    let near = |a: &Column, b: &Column, turn: f64| {
+        let gap = (b.reach[0] + turn - a.reach[1]).clamp(0.0, std::f64::consts::FRAC_PI_2);
+        let apart = libm::sin(gap);
+        (0..looped.len()).any(|i| {
+            if inner[i] * apart > 2.0 * MERGE_DISTANCE {
+                return false;
             }
-            for (i, &k) in looped.iter().enumerate() {
-                match (columns[c].vertex[i], columns[next].vertex[i]) {
-                    (Some(s), Some(t)) if s != t => {
-                        return Err(Refused {
-                            section: k,
-                            problem: Problem::VerticesInOneColumn { hole },
-                        });
-                    }
-                    (None, Some(t)) => columns[c].vertex[i] = Some(t),
-                    _ => {}
-                }
+            match (point_on(a, i), point_on(b, i)) {
+                (Some(p), Some(q)) => libm::hypot(p[0] - q[0], p[1] - q[1]) <= MERGE_DISTANCE,
+                _ => false,
             }
-            columns.remove(next);
-            merged = true;
-            break;
+        })
+    };
+    let join = |keep: &mut Column, gone: Column, turn: f64| -> Result<(), Refused> {
+        keep.reach = [
+            keep.reach[0].min(gone.reach[0] + turn),
+            keep.reach[1].max(gone.reach[1] + turn),
+        ];
+        for (i, &k) in looped.iter().enumerate() {
+            match (keep.vertex[i], gone.vertex[i]) {
+                (Some(s), Some(t)) if s != t => {
+                    return Err(Refused {
+                        section: k,
+                        problem: Problem::VerticesInOneColumn { hole },
+                    });
+                }
+                (None, Some(t)) => keep.vertex[i] = Some(t),
+                _ => {}
+            }
         }
-        if !merged {
-            break;
+        Ok(())
+    };
+    // The last two joined while they're near.
+    let settle = |merged: &mut Vec<Column>| -> Result<(), Refused> {
+        while let [.., before, last] = merged.as_slice()
+            && near(before, last, 0.0)
+        {
+            let Some(gone) = merged.pop() else {
+                break;
+            };
+            if let Some(before) = merged.last_mut() {
+                join(before, gone, 0.0)?;
+            }
         }
+        Ok(())
+    };
+    let mut merged: Vec<Column> = Vec::with_capacity(columns.len());
+    for column in columns {
+        merged.push(column);
+        settle(&mut merged)?;
     }
+    let turn = std::f64::consts::TAU;
+    while merged.len() >= 2 && near(&merged[merged.len() - 1], &merged[0], turn) {
+        let gone = merged.remove(0);
+        if let Some(last) = merged.last_mut() {
+            join(last, gone, turn)?;
+        }
+        settle(&mut merged)?;
+    }
+    let columns = merged;
     // Star-shaped: every column's ray meets every loop once.
     for column in &columns {
         for (i, &k) in looped.iter().enumerate() {
@@ -666,16 +714,21 @@ fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
                         continue;
                     }
                     let p = [o[0] + d[0] * t, o[1] + d[1] * t];
+                    // How far round from its start, the way it turns.
                     let mut a = libm::atan2(p[1] - center[1], p[0] - center[0]) - start_angle;
+                    if span < 0.0 {
+                        a = 0.0 - a;
+                    }
                     while a < 0.0 {
                         a += std::f64::consts::TAU;
                     }
                     while a >= std::f64::consts::TAU {
                         a -= std::f64::consts::TAU;
                     }
-                    if a <= span + ON_CURVE
+                    let reach = span.abs();
+                    if a <= reach + ON_CURVE
                         || a >= std::f64::consts::TAU - ON_CURVE
-                        || span >= std::f64::consts::TAU
+                        || reach >= std::f64::consts::TAU
                     {
                         push(p, s);
                     }
@@ -684,6 +737,28 @@ fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
         }
     }
     out
+}
+
+/// The least distance from `o` to `segs`, or less: a line's exactly, an arc's its circle's.
+fn least_reach(segs: &[Seg], o: Xy) -> f64 {
+    segs.iter()
+        .map(|seg| match seg.shape {
+            Shape::Line { from, to } => {
+                let e = [to[0] - from[0], to[1] - from[1]];
+                let w = [o[0] - from[0], o[1] - from[1]];
+                let length = e[0] * e[0] + e[1] * e[1];
+                let t = if length > 0.0 {
+                    ((w[0] * e[0] + w[1] * e[1]) / length).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                libm::hypot(w[0] - e[0] * t, w[1] - e[1] * t)
+            }
+            Shape::Arc { center, radius, .. } => {
+                (libm::hypot(o[0] - center[0], o[1] - center[1]) - radius).abs()
+            }
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// `curves` (a loop as the profile walks it) on `frame`, walked counter-clockwise about the
@@ -740,15 +815,25 @@ fn seg(curve: &LoopCurve, from: usize, frame: Frame, reversed: bool) -> Seg {
             start,
             end,
             radius,
-            ..
+            start_angle,
+            end_angle,
         } => {
             let (c, a, b) = (p(center), p(start), p(end));
             let (s, e) = if reversed { (b, a) } else { (a, b) };
-            // Counter-clockwise on the frame from s to e.
+            // The way it turns as the loop walks it (its angles' order), mirrored by a frame
+            // that reverses the sketch's y and by walking it backwards: a concave arc stays
+            // concave.
+            let counter_clockwise = ((end_angle > start_angle) != frame.flipped) != reversed;
             let a0 = libm::atan2(s[1] - c[1], s[0] - c[0]);
             let mut span = libm::atan2(e[1] - c[1], e[0] - c[0]) - a0;
-            while span <= 0.0 {
-                span += std::f64::consts::TAU;
+            if counter_clockwise {
+                while span <= 0.0 {
+                    span += std::f64::consts::TAU;
+                }
+            } else {
+                while span >= 0.0 {
+                    span -= std::f64::consts::TAU;
+                }
             }
             Seg {
                 start: s,
@@ -849,8 +934,9 @@ fn rotated(walk: &Walk, j: usize) -> Walk {
 }
 
 /// A loop's walk as the faces request takes it: each piece from a column's point to the
-/// next's along its curve, counter-clockwise on the frame (a hole's reversed, clockwise, from
-/// the same first point), and the given curve each piece is of.
+/// next's along its curve, the way the curve turns (the walk counter-clockwise on the frame; a
+/// hole's reversed, clockwise, from the same first point), and the given curve each piece is
+/// of.
 fn sent((l, walk): &(Loop, Walk), hole: bool) -> (Vec<Curve>, Vec<usize>) {
     let m = walk.points.len();
     let mut curves = Vec::with_capacity(m);
@@ -864,11 +950,22 @@ fn sent((l, walk): &(Loop, Walk), hole: bool) -> (Vec<Curve>, Vec<usize>) {
         curves.push(match seg.shape {
             Shape::Line { .. } => Curve::Line { start: a, end: b },
             Shape::Arc { center, radius, .. } if m == 1 => Curve::Circle { center, radius },
-            Shape::Arc { center, radius, .. } => {
+            Shape::Arc {
+                center,
+                radius,
+                span,
+                ..
+            } => {
                 let a0 = libm::atan2(a[1] - center[1], a[0] - center[0]);
                 let mut a1 = libm::atan2(b[1] - center[1], b[0] - center[0]);
-                while a1 <= a0 {
-                    a1 += std::f64::consts::TAU;
+                if span > 0.0 {
+                    while a1 <= a0 {
+                        a1 += std::f64::consts::TAU;
+                    }
+                } else {
+                    while a1 >= a0 {
+                        a1 -= std::f64::consts::TAU;
+                    }
                 }
                 Curve::Arc {
                     center,
@@ -919,15 +1016,31 @@ fn reverse(curve: Curve) -> Curve {
 
 const IDENTITY: Rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// The least rotation taking the unit `u` to the unit `v`.
-fn least_rotation(u: Xyz, v: Xyz) -> Rotation {
+/// The least rotation taking the unit `u` to the unit `v`. Where they are exactly opposite,
+/// every half turn about an axis square to `u` is least: the one turning `u` toward `bend`
+/// (where the loft goes on to: a loft that turns back bends about that axis), or, with `bend`
+/// along `u`, about the axis square to `u` and to the model axis `u` lies least along.
+fn least_rotation(u: Xyz, v: Xyz, bend: Xyz) -> Rotation {
     let axis = cross(u, v);
     let sin = norm(axis);
     let cos = dot(u, v);
-    if sin == 0.0 {
+    let k = if sin > 0.0 {
+        axis.map(|c| c / sin)
+    } else if cos > 0.0 {
         return IDENTITY;
-    }
-    let k = axis.map(|c| c / sin);
+    } else {
+        let toward = cross(u, bend);
+        if norm(toward) > SQUARE * norm(bend) {
+            normalized(toward)
+        } else {
+            let least = (0..3)
+                .min_by(|&i, &j| u[i].abs().total_cmp(&u[j].abs()))
+                .unwrap_or(0);
+            let mut e = [0.0; 3];
+            e[least] = 1.0;
+            normalized(cross(u, e))
+        }
+    };
     let t = 1.0 - cos;
     [
         [
@@ -1284,6 +1397,31 @@ mod tests {
                 section: 0,
                 problem: Problem::VerticesInOneColumn { hole: false }
             })
+        );
+    }
+
+    #[test]
+    fn opposite_normals_turn_a_half_turn_about_the_axis_the_loft_bends_about() {
+        let close = |a: Xyz, b: Xyz| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-15);
+        // Up, then on toward +x and down: a half turn about y, x to −x, y kept.
+        let r = least_rotation([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [30.0, 0.0, -10.0]);
+        assert!(close(apply(r, [1.0, 0.0, 0.0]), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, [0.0, 1.0, 0.0]), [0.0, 1.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, [0.0, 0.0, 1.0]), [0.0, 0.0, -1.0]), "{r:?}");
+        // On toward −y: about x, y to −y, x kept.
+        let r = least_rotation([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, -4.0, 0.0]);
+        assert!(close(apply(r, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, [0.0, 1.0, 0.0]), [0.0, -1.0, 0.0]), "{r:?}");
+        // The bend along the normal: about the axis square to x and to y, the first model
+        // axis x lies least along, so z: y to −y, z kept.
+        let r = least_rotation([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-2.0, 0.0, 0.0]);
+        assert!(close(apply(r, [1.0, 0.0, 0.0]), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, [0.0, 1.0, 0.0]), [0.0, -1.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, [0.0, 0.0, 1.0]), [0.0, 0.0, 1.0]), "{r:?}");
+        // Alike: no turn, whatever the bend.
+        assert_eq!(
+            least_rotation([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            IDENTITY
         );
     }
 

@@ -141,7 +141,7 @@ fn the_bitten_square_is_a_valid_face_of_its_area_by_hand() {
 
 #[test]
 fn a_clockwise_arc_in_an_outer_loop_is_sent_as_drawn_where_counts_agree() {
-    // BREAKS: `seg` and `sent` take every arc as running counter-clockwise from its start to
+    // Broke (break-it): `seg` and `sent` take every arc as running counter-clockwise from its start to
     // its end, so the bite (a clockwise arc, as the profile walks a concave arc of an outer
     // loop) is sent as the other three quarters of its circle, bulging out to x = 10 + √50:
     // MakeFaces's check takes the face, and the loft is silently built through a section that
@@ -166,7 +166,7 @@ fn a_clockwise_arc_in_an_outer_loop_is_sent_as_drawn_where_counts_agree() {
 
 #[test]
 fn a_clockwise_arc_in_an_outer_loop_is_cut_as_drawn_where_counts_differ() {
-    // BREAKS: as above, where the loops are cut (the bitten square to a circle r 5 20 above):
+    // Broke (break-it): as above, where the loops are cut (the bitten square to a circle r 5 20 above):
     // the rays are cut against the arc's complement, which the ray to the right meets at
     // x ≈ 17 instead of 2.93.
     let matched = match_sections(&[
@@ -300,7 +300,7 @@ fn a_hole_with_a_clockwise_arc_as_drawn_is_sent_as_drawn() {
 
 #[test]
 fn a_loft_that_turns_back_is_never_sent_clockwise() {
-    // BREAKS: a triangle at z = 0, a triangle at z = 10, and a square on the plane x = 30
+    // Broke (break-it): a triangle at z = 0, a triangle at z = 10, and a square on the plane x = 30
     // (from z = −15 to 15, so it crosses z = 10: no section has both neighbours wholly on one
     // side of it). Section 1's frame runs along the loft toward the square, down and out, so
     // its normal is −z, against section 0's +z, and `least_rotation` of two opposite normals
@@ -308,7 +308,8 @@ fn a_loft_that_turns_back_is_never_sent_clockwise() {
     // cut, and the rays carried by that identity onto section 1's frame (its y reversed) walk
     // it clockwise. The match is `Ok`, its section 1 an outer loop MakeFaces refuses as
     // clockwise: the matching's own promise (every walk counter-clockwise about the loft) is
-    // broken, and the refusal that follows names the wrong cause.
+    // broken, and the refusal that follows names the wrong cause. Now the half turn is about
+    // y, the axis the loft bends about toward the square.
     let triangle = |first| polygon(&regular(3, 3.0, 0.0), first);
     let upright = SketchPlane::Face(FaceFrame {
         origin: [30.0, 0.0, 0.0],
@@ -494,12 +495,13 @@ fn a_cut_of_fifty_sections_has_a_column_for_each_corner() {
 
 #[test]
 fn a_cut_at_the_section_cap_is_matched_in_seconds() {
-    // BREAKS: the cut merges one pair of neighbouring columns a pass, each pass starting over
+    // Broke (break-it): the cut merges one pair of neighbouring columns a pass, each pass starting over
     // from the first column and asking every loop for its point on both (each a ray's hits on
     // the whole loop), so merging the squares' 2,000 corners into four columns behind the
     // triangles' 1,500 takes thousands of passes of millions of rays. At the cap (1,000
     // sections, which `check_loft` takes) the core's matching runs for minutes, uncancellable
     // (on the CI VM's debug build 200 of these sections took 22.6 s; 50, a third of a second).
+    // Now one sweep, skipping each loop that keeps two columns apart: 2.5 s there.
     let sections = squares_and_triangles(1000);
     let start = Instant::now();
     let matched = within(sections, Duration::from_secs(10));
@@ -1185,7 +1187,7 @@ fn forged_loft_and_point_lines_are_refused_never_read() {
 
 #[test]
 fn a_forged_loft_count_of_the_largest_integer_is_refused() {
-    // BREAKS: `Symbolic::read` sizes a loft step by `.then_some(count + 1)`, which evaluates
+    // Broke (break-it): `Symbolic::read` sizes a loft step by `.then_some(count + 1)`, which evaluates
     // `count + 1` whether or not the loft's indices hold: a count of usize::MAX overflows and
     // panics ("attempt to add with overflow", fake.rs) on bytes a test hands the fake, where
     // every other forged line is refused as `invalid_input`.
