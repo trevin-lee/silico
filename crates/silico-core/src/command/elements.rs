@@ -1043,6 +1043,7 @@ mod tests {
                 solid_faces: vec![(1..=faces).collect()],
                 ..topology
             },
+            cells: Vec::new(),
         };
         let count = history.inputs.len();
         history.validate(count).unwrap();

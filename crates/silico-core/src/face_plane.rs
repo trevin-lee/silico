@@ -1336,6 +1336,7 @@ mod tests {
                 edge_vertices: vec![],
                 solid_faces: vec![vec![1, 2, 3]],
             },
+            cells: Vec::new(),
         };
         history.validate(1).unwrap();
         let map = ElementMap::operation(

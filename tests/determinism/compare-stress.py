@@ -10,6 +10,18 @@ import sys
 
 KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
          "revolve", "bspline prism", "loft", "pipe sweep", "mesh"]
+HELIX = len(KINDS)  # the helices, named helix000 on, after every kind's cases
+KINDS.append("helix")
+SWEEP = len(KINDS)  # the sweeps after the helices, keyed by name (sweep_S1, sweep000)
+KINDS.append("sweep")
+
+
+def kind_of(case):
+    if case.startswith("helix"):
+        return HELIX
+    if case.startswith("sweep"):
+        return SWEEP
+    return int(case.split("kind")[1])
 
 
 def as_double(h):
@@ -22,8 +34,12 @@ def main(a_path, b_path):
     per_kind = collections.defaultdict(lambda: [0, 0, 0])  # identical, differ, errors-in-both
     worst = []
     for case, ra in a.items():
-        kind = int(case.split("kind")[1])
-        rb = b[case]
+        kind = kind_of(case)
+        rb = b.get(case)
+        if rb is None:
+            per_kind[kind][1] += 1
+            worst.append(f"  {case}: missing from B")
+            continue
         if ra == rb:
             per_kind[kind][0] += 1
             if "error" in ra:
@@ -33,6 +49,11 @@ def main(a_path, b_path):
         detail = []
         if "error" in ra or "error" in rb:
             detail.append(f"error A={ra.get('error')!r} B={rb.get('error')!r}")
+        elif ra.keys() != rb.keys():
+            # One built where the other wasn't (a sweep's not_done and status, say).
+            only = sorted(ra.keys() ^ rb.keys())
+            detail.append(f"fields only in one: {only}; not_done A={ra.get('not_done')!r} "
+                          f"B={rb.get('not_done')!r}, status A={ra.get('status')!r} B={rb.get('status')!r}")
         else:
             for k, va in ra.items():
                 if va != rb[k]:
@@ -42,11 +63,14 @@ def main(a_path, b_path):
                     else:
                         detail.append(k)
         worst.append(f"  {case}: " + ", ".join(detail))
+    for case in sorted(b.keys() - a.keys()):
+        per_kind[kind_of(case)][1] += 1
+        worst.append(f"  {case}: missing from A")
     total_same = sum(v[0] for v in per_kind.values())
     for k in sorted(per_kind):
         same, diff, errs = per_kind[k]
         print(f"{KINDS[k]:16} {same:3}/{same + diff:<3} identical  ({errs} identical failures)")
-    print(f"\nTOTAL: {total_same}/{len(a)} cases bit-identical")
+    print(f"\nTOTAL: {total_same}/{len(a.keys() | b.keys())} cases bit-identical")
     if worst:
         print("\nDifferences:")
         print("\n".join(worst[:30]))
