@@ -197,6 +197,20 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         assert!(said(name, "`C2,1`"), "{name}");
     }
     assert!(said("pattern", "`model: \"current\"`"));
+    // How to build on a plane of one's own, where an agent adds one and where it reads one.
+    for name in ["add_feature", "plane"] {
+        assert!(
+            said(name, "To sketch or mirror on a plane that isn't"),
+            "{name}"
+        );
+        assert!(
+            said(
+                name,
+                "`plane: {\"feature\": <its ID>, \"reversed\": false}`"
+            ),
+            "{name}"
+        );
+    }
     for name in [
         "sketch_split",
         "sketch_trim",
