@@ -198,8 +198,6 @@ struct Swept {
   std::vector<TopoDS_Wire> loops;
   // Where OCCT placed each loop, along the path from its first point.
   std::vector<double> placements;
-  // The path's length, as the location law measures it.
-  double length = 0;
   // Whether the loops were reversed.
   bool reversed = false;
   // The end faces, on the wires the makers start and end on; null on a closed path.
@@ -349,7 +347,6 @@ inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
   const TopoDS_Vertex &start = placed.start;
   const Handle(BRepFill_LocationLaw) &law = placed.law;
   swept.placements = placed.placements;
-  swept.length = placed.length;
   swept.reversed = tangent_at(law, swept.placements.front()).Dot(gp_Vec(normal_of(face))) < 0;
   for (size_t i = 0; i < loops.size(); ++i) {
     TopoDS_Wire loop = loops[i];

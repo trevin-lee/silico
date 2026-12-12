@@ -4312,9 +4312,7 @@ mod tests {
             .validate(built.history.result)
             .unwrap();
         // The worker's raw history, paired as the core pairs it, is the fake's numbering's.
-        let paired = built.history.paired_path_sweep(closed).unwrap();
-        paired.validate(2).unwrap();
-        assert_eq!(paired.path_sweep_fault(closed), None);
+        let paired = built.history.checked_path_sweep(closed).unwrap();
         let Some(Step::Faces(regions)) = Symbolic::read(&built.shape).unwrap().0.first().cloned()
         else {
             panic!("not a sweep of faces");
@@ -4489,6 +4487,38 @@ mod tests {
     }
 
     #[test]
+    fn a_raw_profile_element_kept_is_kept_through_the_pairing_and_refused() {
+        // OCCT never keeps a profile's face, edge, or vertex in a sweep: the pairing carries
+        // a raw `kept` through, and the rule refuses it (the tests review's probe: dropped in
+        // the pairing, the reply was taken).
+        for closed in [false, true] {
+            let (_, raw) = raw_sweep(closed);
+            for (which, kind) in ["Face1", "Edge1", "Vertex1"].into_iter().enumerate() {
+                let mut h = raw.clone();
+                match which {
+                    0 => h.inputs[0].faces[0].kept = Some(1),
+                    1 => h.inputs[0].edges[0].kept = Some(1),
+                    _ => h.inputs[0].vertices[0].kept = Some(1),
+                }
+                let paired = h.paired_path_sweep(closed).unwrap();
+                let fates = [
+                    &paired.inputs[0].faces[0],
+                    &paired.inputs[0].edges[0],
+                    &paired.inputs[0].vertices[0],
+                ];
+                assert_eq!(fates[which].kept, Some(1), "{closed} {kind}");
+                assert_eq!(
+                    h.checked_path_sweep(closed),
+                    Err(format!(
+                        "the profile's {kind} is kept: a sweep's start is modified, never kept"
+                    )),
+                    "{closed} {kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_sweeps_rule_refuses_every_way_off_it() {
         use ElementKind::{Edge, Face, Vertex};
         // C = 3, E = V = 4. Open (points 0 to 3): wall (i, k) is face 4(k − 1) + i, rail
@@ -4657,8 +4687,8 @@ mod tests {
     fn the_cores_reader_takes_a_sweeps_history_only_if_it_pairs_and_keeps_the_rule() {
         // The core's request for a sweep along a path reads the worker's raw reply, pairs it,
         // and checks the pairs by the path sweep's rule, open or closed as the path is: the
-        // fake's history is read, paired; one the core can't pair, or whose pairs break the
-        // rule, or a closed path's read as an open one's, is the worker's fault.
+        // fake's history is read; one the core can't pair, or whose pairs break the rule, or
+        // a closed path's read as an open one's, is the worker's fault.
         let faces = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
         let read = |path: &SweepPath, history: History| {
             crate::kernel::KernelRequest::sweep_along(&faces, path, SweepOrientation::Follow, 0.0)
@@ -4669,8 +4699,10 @@ mod tests {
                 })))
         };
         let (open, raw) = raw_sweep(false);
+        // Read, the worker's raw history kept as it came (so the cache holds the worker's
+        // alone, and naming pairs it as the running core does).
         let read_back = read(&open, raw.clone()).unwrap();
-        assert_eq!(read_back.history, raw.paired_path_sweep(false).unwrap());
+        assert_eq!(read_back.history, raw);
         let broken = |error: Error| {
             assert_eq!(error.code(), ErrorCode::ProtocolError);
             assert_eq!(

@@ -1,9 +1,8 @@
 //! break-it for M6.S2, the sweep along a path (docs/ports/sweep.md, §7): hostile and
 //! degenerate requests to the protocol's checks (`check_sweep`, `SweepPath::check`), the
 //! kernel's `sweep_along`, and the core's reader of its reply (`KernelRequest::sweep_along`,
-//! whose history check, `History::path_sweep_fault` of the pairs `History::paired_path_sweep`
-//! makes of OCCT's history, turns any reply off the sweep's rule
-//! into a worker's protocol error). Every volume and area is worked by hand (Pappus's
+//! whose history check, `History::checked_path_sweep`, pairs OCCT's history and turns any
+//! reply off the sweep's rule into a worker's protocol error). Every volume and area is worked by hand (Pappus's
 //! theorems and Cavalieri's principle); a case the code may refuse is held to a refusal as
 //! data, never a crash, a protocol error, or a message that contradicts itself.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -323,15 +322,9 @@ fn a_disc_touching_an_arcs_axis_at_its_seam_vertex_builds_as_pappus_through_the_
     let s = summarize(&built.shape).unwrap();
     assert_valid_volume("S12b", &s, 13.5 * PI * PI);
     assert_close("S12b: area", s.area, 9.0 * PI * PI + 18.0 * PI, PRECISE);
-    let paired = built
-        .history
-        .paired_path_sweep(false)
-        .unwrap_or_else(|e| panic!("S12b: OCCT's history can't be paired: {e}"));
-    assert_eq!(
-        paired.path_sweep_fault(false),
-        None,
-        "S12b: OCCT's history isn't the sweep's rule"
-    );
+    if let Err(fault) = built.history.checked_path_sweep(false) {
+        panic!("S12b: OCCT's history isn't the sweep's rule: {fault}");
+    }
     let mut k = kernel();
     match through_core(&mut k, &profile, &quarter(3.0), Follow, 0.0) {
         Ok((_, s)) => assert_valid_volume("S12b through the core", &s, 13.5 * PI * PI),
@@ -359,7 +352,7 @@ fn two_half_circles_joined_on_an_arcs_axis_build_as_the_disc_does() {
     match through_core(&mut k, &halves, &quarter(3.0), Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("two halves", &s, 13.5 * PI * PI);
-            assert_eq!(built.history.path_sweep_fault(false), None);
+            assert!(built.history.checked_path_sweep(false).is_ok());
         }
         Err(e) => {
             assert_refused_as_data("two halves", &e);
@@ -478,7 +471,7 @@ fn an_arc_just_short_of_a_whole_turn_sweeps_an_open_ring() {
     match through_core(&mut k, &disc_regions(2.0), &along, Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("open ring", &s, 80.0 * PI * theta);
-            assert_eq!(built.history.path_sweep_fault(false), None);
+            assert!(built.history.checked_path_sweep(false).is_ok());
         }
         Err(e) => {
             assert_refused_as_data("open ring", &e);
@@ -731,7 +724,7 @@ fn a_square_whose_corner_is_the_paths_start_builds_through_the_core() {
             "unit square: box {low:?} to {high:?}"
         );
     }
-    assert_eq!(built.history.path_sweep_fault(false), None);
+    assert!(built.history.checked_path_sweep(false).is_ok());
 }
 
 /// The fake kernel's answer to `request`.

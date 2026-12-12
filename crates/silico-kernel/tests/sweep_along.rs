@@ -173,12 +173,9 @@ fn assert_swept(what: &str, built: &Built, closed: bool, want: Want) {
     assert_eq!(built.history.result.solids, 1, "{what}: one solid");
     built.history.validate(2).unwrap();
     // OCCT's history, paired as the core pairs it, keeps the sweep's rule.
-    let paired = built
-        .history
-        .paired_path_sweep(closed)
-        .unwrap_or_else(|e| panic!("{what}: the history can't be paired: {e}"));
-    paired.validate(2).unwrap();
-    assert_eq!(paired.path_sweep_fault(closed), None, "{what}: the history");
+    if let Err(fault) = built.history.checked_path_sweep(closed) {
+        panic!("{what}: the history: {fault}");
+    }
 }
 
 /// The centre of mass of a disc or square's sweep along an arc of angle `theta` about
@@ -1026,8 +1023,7 @@ fn a_squares_history_along_a_line_an_arc_and_a_line_is_each_element_where_it_mus
         [14, 28, 16]
     );
     // OCCT's history as the worker reports it, paired as the core pairs it.
-    let history = built.history.paired_path_sweep(false).unwrap();
-    assert_eq!(history.path_sweep_fault(false), None);
+    let history = built.history.checked_path_sweep(false).unwrap();
     let length = 20.0 + 5.0 * PI;
     let curve_middle = [5.0, 10.0 + 2.5 * PI, 15.0 + 5.0 * PI];
     let points = [0.0, 10.0, 10.0 + 5.0 * PI, length];
@@ -1304,8 +1300,10 @@ fn a_vertex_on_an_arcs_axis_stays_where_it_is_and_is_reported_once() {
         assert_close(&format!("{what}: volume"), s.volume, volume, PRECISE);
         assert_eq!(s.vertices, 2, "{what}: the vertices");
         // OCCT's history, paired as the core pairs it: the vertex once, where it's first.
-        let paired = built.history.paired_path_sweep(false).unwrap();
-        assert_eq!(paired.path_sweep_fault(false), None, "{what}");
+        let paired = built
+            .history
+            .checked_path_sweep(false)
+            .unwrap_or_else(|fault| panic!("{what}: {fault}"));
         // The profile's vertex reports its start and one other vertex, never one twice.
         let vertex = &paired.inputs[0].vertices[0];
         let others: Vec<_> = vertex

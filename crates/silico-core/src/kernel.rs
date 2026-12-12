@@ -515,12 +515,11 @@ impl KernelRequest<BuiltData> {
     /// path from its first curve's start, a closed one where OCCT places each loop, which
     /// must be at `placement` (where the core finds the path crosses the profile's plane, as a
     /// distance along the path from its first point), or the worker refuses it naming the
-    /// loop. The worker reports OCCT's history; the core pairs it
-    /// ([`History::paired_path_sweep`]), and the result's history has the face as input 0 and
-    /// the path as input 1, each wall, rail, and element at a joint reported by both
-    /// ([`History::path_sweep_fault`]); a reply that can't be paired so is the worker's
-    /// fault. Values a sweep can't take are refused, naming the
-    /// parameter, before anything is sent.
+    /// loop. The worker reports OCCT's history, the face as input 0 and the path as input 1,
+    /// which the result keeps; the core pairs it and checks the pairs
+    /// ([`History::checked_path_sweep`]), and a reply that can't be paired so is the worker's
+    /// fault. Values a sweep can't take are refused, naming the parameter, before anything is
+    /// sent.
     pub fn sweep_along(
         faces: &ShapeData,
         path: &SweepPath,
@@ -1265,26 +1264,20 @@ fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<Bui
 }
 
 /// Reads a sweep along a path's result: its history, OCCT's as the worker reports it, checked
-/// as any two-input operation's ([`read_built`]), its sources paired here from it and the
-/// result's topology ([`History::paired_path_sweep`], ARCHITECTURE.md, invariant 2), and the
-/// pairs checked again and by the sweep's own rule ([`History::path_sweep_fault`]). The
-/// result's history is the paired one.
+/// as any two-input operation's ([`read_built`]), then paired here from it and the result's
+/// topology and the pairs checked ([`History::checked_path_sweep`], ARCHITECTURE.md,
+/// invariant 2). The result keeps the raw history, as the worker sent it: what the cache
+/// keeps is the worker's alone (keyed by its identity), and whatever names the sweep's
+/// elements pairs it again, as the running core pairs it.
 fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(2);
     move |name, reply| {
         let built = read(name, reply)?;
-        let paired = built
+        built
             .history
-            .paired_path_sweep(closed)
-            .and_then(|paired| paired.validate(2).map(|()| paired))
+            .checked_path_sweep(closed)
             .map_err(|problem| broken_rule(name, "a sweep along a path's", problem))?;
-        match paired.path_sweep_fault(closed) {
-            None => Ok(BuiltData {
-                shape: built.shape,
-                history: paired,
-            }),
-            Some(problem) => Err(broken_rule(name, "a sweep along a path's", problem)),
-        }
+        Ok(built)
     }
 }
 

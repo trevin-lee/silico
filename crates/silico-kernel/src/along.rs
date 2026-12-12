@@ -97,7 +97,6 @@ pub fn sweep_along(
     }
     let mut entries = Vec::new();
     let mut facts = ffi::SweepFacts {
-        moved: false,
         not_done: -1,
         status: 0,
     };
@@ -193,11 +192,8 @@ fn moved() -> Refusal {
     }
 }
 
-/// Why the bridge built nothing: a face reversed or moved, or a loop's pipe not done.
+/// Why the bridge built nothing: a loop's pipe not done.
 fn unbuilt(facts: &ffi::SweepFacts) -> Refusal {
-    if facts.moved {
-        return moved();
-    }
     if let Ok(profile_loop) = u32::try_from(facts.not_done) {
         return Refusal::SweepNotDone {
             profile_loop,
@@ -251,12 +247,16 @@ mod tests {
 
     #[test]
     fn a_misplaced_loop_is_the_first_placed_elsewhere_and_a_moved_face_comes_first() {
-        let Some(Refusal::InvalidParameter { parameter, .. }) =
+        let Some(Refusal::InvalidParameter { parameter, message }) =
             misplaced(&places(true, &[], 0.0), 1.0, false)
         else {
             panic!("a moved face wasn't refused");
         };
         assert_eq!(parameter, "faces");
+        assert_eq!(
+            message,
+            "a sweep along a path takes a profile's face as the kernel made it, not reversed or moved"
+        );
         assert_eq!(
             misplaced(&places(false, &[1.0, 1.0], 40.0), 1.0, false),
             None
@@ -286,29 +286,27 @@ mod tests {
     }
 
     #[test]
-    fn nothing_built_says_why_the_face_then_the_pipe() {
-        let facts = |moved: bool, not_done: i32| ffi::SweepFacts {
-            moved,
+    fn nothing_built_says_which_pipe_wasnt_done() {
+        let facts = |not_done: i32| ffi::SweepFacts {
             not_done,
             status: 1,
         };
-        let Refusal::InvalidParameter { parameter, message } = unbuilt(&facts(true, 0)) else {
-            panic!("a moved face wasn't refused first");
-        };
-        assert_eq!(parameter, "faces");
         assert_eq!(
-            message,
-            "a sweep along a path takes a profile's face as the kernel made it, not reversed or moved"
-        );
-        assert_eq!(
-            unbuilt(&facts(false, 0)),
+            unbuilt(&facts(0)),
             Refusal::SweepNotDone {
                 profile_loop: 0,
                 status: PipeStatus::NotDone,
             }
         );
         assert_eq!(
-            unbuilt(&facts(false, -1)),
+            unbuilt(&facts(2)),
+            Refusal::SweepNotDone {
+                profile_loop: 2,
+                status: PipeStatus::NotDone,
+            }
+        );
+        assert_eq!(
+            unbuilt(&facts(-1)),
             Refusal::NothingReturned {
                 what: Returned::Shape,
             }

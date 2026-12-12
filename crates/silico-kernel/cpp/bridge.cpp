@@ -1520,11 +1520,10 @@ std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3>
                                    rust::Slice<const FaceCurve> curves, SweepHow how,
                                    rust::Vec<HistoryEntry> &history, EndFaces &ends,
                                    SweepFacts &facts) {
+  // A face reversed or moved was refused by sweep_places, which the caller asks first; here
+  // sweep.h's place throws for it.
   SweepInput input;
-  if (!sweep_input(faces, points, curves, how, input)) {
-    facts.moved = true;
-    return nullptr;
-  }
+  sweep_input(faces, points, curves, how, input);
   silico_sweep::Swept swept =
       silico_sweep::sweep(input.face, input.path.wire, input.open, input.orientation);
   if (swept.not_done >= 0) {

@@ -369,9 +369,11 @@ pub enum Op {
     /// distance along the path from its first point, where each of the face's loops must be
     /// placed: a loop OCCT would place elsewhere is refused before anything is swept
     /// ([`Refusal::LoopMisplaced`]). The values are checked by [`check_sweep`]. Replies with
-    /// [`Reply::Built`], whose history has the face as input 0 and the path as input 1 (its
-    /// curves as edges, its points as vertices, [`SweepPath`]), each wall, rail, and element
-    /// at a joint reported by both ([`History::path_sweep_fault`]).
+    /// [`Reply::Built`], whose history is OCCT's alone, its raw form: the face as input 0 and
+    /// the path as input 1 (its curves as edges, its points as vertices, [`SweepPath`]), each
+    /// element generating what OCCT's makers say, and an open path's start and end faces as
+    /// its `ends`. The core pairs it ([`History::paired_path_sweep`]) and checks the pairs
+    /// ([`History::checked_path_sweep`]); the worker never does.
     Sweep {
         faces: ShapeData,
         path: SweepPath,

@@ -216,6 +216,21 @@ impl PipeStatus {
 }
 
 impl History {
+    /// A sweep along a path's raw history, as the worker reports it, paired
+    /// ([`History::paired_path_sweep`]), checked as any two-input history
+    /// ([`History::validate`]), and checked by the sweep's rule
+    /// ([`History::path_sweep_fault`]): the pairs, or what's wrong. The core's reader runs
+    /// this on every reply and keeps the raw history, so what's cached is the worker's and
+    /// the pairs are always the running core's; naming pairs it again.
+    pub fn checked_path_sweep(&self, closed: bool) -> Result<History, String> {
+        let paired = self.paired_path_sweep(closed)?;
+        paired.validate(2)?;
+        match paired.path_sweep_fault(closed) {
+            None => Ok(paired),
+            Some(fault) => Err(fault),
+        }
+    }
+
     /// A sweep along a path's history paired (docs/ports/sweep.md, §3), from the history the
     /// worker reports, which is OCCT's alone (its *raw* form): the profile's face as input 0
     /// and the path as input 1 (its curves as edges, its points as vertices, [`SweepPath`]),
@@ -573,7 +588,8 @@ impl History {
     ///   fewer vertices. Each vertex's rails are walked from its start, each from the vertex
     ///   before to its own, by the result's topology ([`History::vertex_chain`]).
     ///
-    /// `ends` are for M1's polygon sweeps, and are empty here.
+    /// The paired history has no `ends` (the raw history's are the profile face's start and
+    /// end here).
     pub fn path_sweep_fault(&self, closed: bool) -> Option<String> {
         let (Some(profile), Some(path)) = (self.inputs.first(), self.inputs.get(1)) else {
             return Some("the sweep's history isn't for a profile and a path".to_owned());

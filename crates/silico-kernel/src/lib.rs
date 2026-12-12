@@ -192,12 +192,10 @@ mod ffi {
         end: Vec<u32>,
     }
 
-    /// What a sweep along a path found when it built nothing: `moved` when the face isn't
-    /// as `make_faces` makes it, reversed or moved; or the first loop whose pipe wasn't done
-    /// (from 0, or -1), with OCCT's status by the bridge's number
+    /// What a sweep along a path found when it built nothing: the first loop whose pipe
+    /// wasn't done (from 0, or -1), with OCCT's status by the bridge's number
     /// (`silico_protocol::PipeStatus::from_code`).
     struct SweepFacts {
-        moved: bool,
         not_done: i32,
         status: u32,
     }
