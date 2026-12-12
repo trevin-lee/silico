@@ -20,8 +20,8 @@ the path's curves. From them alone, never from OCCT's measures, this works out:
 
 It also applies the core's rules (docs/ports/sweep.md, section 7, and decisions 4 and 6), which
 stand in for OCCT's self-interference check, too costly to run on a rebuild: a profile carried
-along an arc must not reach past the arc's axis (touching it at a point is allowed, an edge along
-it isn't); and a `fixed` path must never turn back toward the profile's plane, nor run along it
+along an arc must not reach past the arc's axis (touching it at a point is allowed where the
+profile is smooth, at a corner or along an edge it isn't); and a `fixed` path must never turn back toward the profile's plane, nor run along it
 (so a closed path, which always turns back, isn't swept `fixed`). Every case the rules take must
 be valid and not inside out, have the volume worked out here to 1e-7 of it (and, on a path of
 lines, the centre of mass), the faces a wall for each profile edge and path curve (each pairing
@@ -59,6 +59,7 @@ PROBES = {
     "S13_fixed": 320,
     "S14": 80 * PI / 3,
     "S12b": 13.5 * PI**2,
+    "S12b_split": 13.5 * PI**2,
     "S12c_away": 550 * PI,
     "S23": 4 * PI * (29 + 15 * PI),
 }
@@ -100,7 +101,7 @@ REFUSED = {
     **{f"sweep{k:03d}": "closed fixed" for k in range(9, 100, 10)},
 }
 # How many cases the rules take, each checked by hand.
-TAKEN = 103
+TAKEN = 104
 
 
 def num(h):

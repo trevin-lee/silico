@@ -10,8 +10,18 @@ import sys
 
 KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
          "revolve", "bspline prism", "loft", "pipe sweep", "mesh"]
-SWEEP = len(KINDS)  # the sweeps after the cases, keyed by name (sweep_S1, sweep000)
+HELIX = len(KINDS)  # the helices, named helix000 on, after every kind's cases
+KINDS.append("helix")
+SWEEP = len(KINDS)  # the sweeps after the helices, keyed by name (sweep_S1, sweep000)
 KINDS.append("sweep")
+
+
+def kind_of(case):
+    if case.startswith("helix"):
+        return HELIX
+    if case.startswith("sweep"):
+        return SWEEP
+    return int(case.split("kind")[1])
 
 
 def as_double(h):
@@ -24,7 +34,7 @@ def main(a_path, b_path):
     per_kind = collections.defaultdict(lambda: [0, 0, 0])  # identical, differ, errors-in-both
     worst = []
     for case, ra in a.items():
-        kind = SWEEP if case.startswith("sweep") else int(case.split("kind")[1])
+        kind = kind_of(case)
         rb = b.get(case)
         if rb is None:
             per_kind[kind][1] += 1
@@ -54,7 +64,7 @@ def main(a_path, b_path):
                         detail.append(k)
         worst.append(f"  {case}: " + ", ".join(detail))
     for case in sorted(b.keys() - a.keys()):
-        per_kind[SWEEP if case.startswith("sweep") else int(case.split("kind")[1])][1] += 1
+        per_kind[kind_of(case)][1] += 1
         worst.append(f"  {case}: missing from A")
     total_same = sum(v[0] for v in per_kind.values())
     for k in sorted(per_kind):
