@@ -1,0 +1,411 @@
+# Helix
+
+A sketch's profile swept about an axis in its plane while it advances along it: a spring, a coil, a thread, a worm. FreeCAD's PartDesign AdditiveHelix and SubtractiveHelix, Fusion's Coil, and SolidWorks' Helix/Spiral curve with a swept boss or cut. docs/roadmap/m6-features.md puts it last (place 7), with the highest kernel risk, since the stress test holds no helix; M6 holds every feature (the maintainer's decision of 2026-12-12 on its open decision 1). This note says what FreeCAD 1.1.3 does, its edge cases as probed, how deterministic it can be, the fixes in its history, the tests to port, and where SolidWorks and Fusion differ. Section 7 designs the `helix` and `helix_cut` types, the kernel request, the refusals, and the names; *Proposed steps* gives the rows for the M6 plan. **It changes the document's format** (two types, a naming form, and a naming scheme) and **the stress test's protected reference** (by addition), and **its decisions are open** (*Decisions*, at the end), each with a recommendation.
+
+## Sources
+
+- **FreeCAD 1.1.3** (tag `1.1.3`, `145529fe74`), read from the maintainer's clone. FH is `src/Mod/PartDesign/App/FeatureHelix.cpp`, TS `src/Mod/Part/App/TopoShape.cpp`, TH `src/Mod/PartDesign/PartDesignTests/TestHelix.py`; line numbers are 1.1.3's.
+- **FreeCAD's main** at `876271d660`, the history's baseline; 1.1 branched at `af2d42a4aa` (2025-11-13).
+- **The oracle, FreeCAD 1.1.3,** run headless on the CI VM (`.pixi/envs/oracle/bin/freecadcmd`) on probe scripts of 2026-12-12: additive and subtractive helices of discs, squares, rectangles, and a triangle, sketched on `XZ_Plane` about its V axis (the model's Z) unless a row says otherwise, with `Refine = False`. A claim marked *(1.1.3)* was observed there; its numbers are in section 2's table.
+- **OCCT 7.9.3,** FreeCAD 1.1.3's and Silico's (ARCHITECTURE.md), for `BRepOffsetAPI_MakePipe`, `BRepLib::BuildCurves3d`, and `ShapeFix`.
+- **The stress test,** `tests/determinism/stress.cpp` and its README, for what it covers.
+- **SolidWorks' and Fusion's help,** read on 2026-12-12 into docs/ux/solidworks.md (§5, *Helix and spiral, and swept threads*) and docs/ux/fusion.md (*Coil*).
+- docs/design/m3.6-sketch-features.md (S4's names of a sweep, S5's one solid, S6's axis, S7's change of nothing), docs/design/m2.7-naming.md (N9's sources, N12's roles), docs/ports/hole.md (a role in a name), and docs/ports/construction-planes.md (the proportion, decision 6).
+
+## 1. What FreeCAD 1.1.3 does
+
+### The feature (FH)
+
+**Properties.** `Profile` (a sketch, or a face), `ReferenceAxis` (the sketch's `H_Axis`, `V_Axis`, or `N_Axis`, a construction line, an origin axis, or an edge), `Mode`, `Pitch`, `Height`, `Turns`, `Angle`, `Growth`, `LeftHanded`, `Reversed`, `Outside` (a subtractive helix as a common), `Tolerance`, `Refine`. Defaults: pitch 10, height 30, turns 3. Turns are held to [`Precision::Confusion`, `INT_MAX`] and Angle to [−89°, 89°] (`f982112e24`, `965250246a`); Tolerance defaults to 0.1, its minimum 0.1 (`7680872e41`).
+
+**Modes** (FH:230–303): each derives the third value. `pitch-height-angle` (the default) sets Turns = H/P; `pitch-turns-angle` sets Height = T·P; `height-turns-angle` sets Pitch = H/T; `height-turns-growth` replaces the angle by a radial growth per turn (a spiral when the height is 0). In the angle modes Growth = P·tan(Angle).
+
+**Its refusals,** with the commit that added each:
+
+| Message | When | Commit |
+|---|---|---|
+| "Error: Pitch too small!" / "pitch too small!" | P < Confusion (1e-7) | `59ec3cb141`, `98b52b09d6` |
+| "height too small!" | H < Confusion, outside growth mode | `98b52b09d6` |
+| "turns too small!" | T < Confusion | `98b52b09d6` |
+| "either height or growth must not be zero!" | growth mode, both 0, turns over 1 | `1358cd021f`, `3cff3202ef` |
+| "Error: Result is self intersecting" | the profile's centre within Confusion of the axis, and the axis in the sketch's plane (otherwise the radius is taken as 1000) | `59ec3cb141`, `2ba95b3423` |
+| "Face must be planar", "No valid sketch or face", "Could not create face from sketch" | the profile | the base class |
+| "There is nothing to subtract", "Result has multiple solids", "Result is not a solid" | the boolean | the base class |
+| "Adding the helix failed", "Subtracting the helix failed", "Intersecting the helix failed" | OCCT throws in the boolean | `59ec3cb141` |
+
+No check of the result's self-intersection runs in `execute`. The task panel warns "might be self intersecting" where its bounding-box estimate, `safePitch`, exceeds the pitch (FH:648–729; the panel's :286–300), and builds anyway; `e92fbceb7e` words OCCT's "NCollection_IndexedDataMap::FindFromKey" as "Error: helix touches itself". The first edit proposes pitch = 1.1 × the profile's bounding-box diagonal and height = 3 × pitch (`1d0466d6f2`, FH:732–745).
+
+### The path (FH `generateHelixPath`, 530–645; TS `makeSpiralHelix`, 2442–2509)
+
+1. **The start direction:** `start = axis × profileNormal`, or, when that's null (the axis is the profile's normal, the "twisted extrusion" of `169c38622c`), `profileNormal × (1, 2, 3)`, then `× (3, 2, 1)`.
+2. **The profile's centre** is its face's bounding-box centre (`BRepBndLib::Add`, gap 0, FH:747–757), not its centroid.
+3. **The radius is a hundred times the real one:** `radius = |100 · (center − base) · start|`, the path flipped if it's negative. `2ba95b3423`'s comment: the factor "ensures that profile size is small compared to the curvature of the helix". `radiusTop = radius + H·tan(angle)` (or + T·growth).
+4. **The start offset:** `startOffset = 10000 · |(angle ≤ 0 ? center·axis : 0) − base·axis|` ("shift its offset back using the square of the factor", `ea81ce76b4`, #6482; `angle ≤ 0` since `c4528eb3a5`).
+5. **`makeSpiralHelix(radius, radiusTop, H, T, breakAtTurn, leftHanded)`:** a Bezier meridian from (r_b, 0, 0) to (r_t, 0, H), revolved about Z into a `Geom_SurfaceOfRevolution`; on it, one 2D line segment a break period, direction (period · 2π, 1/periods), negated in u when left-handed; a last part period only where it's more than `Precision::Confusion` (1e-7) of a period; then `BRepLib::BuildCurves3d(wire, 1e-7 · 1e-6 · (r_b + r_t), C1, max degree 14, 10000 segments)` makes each edge's 3D curve, a B-spline (`7680872e41`, "to avoid #17113"). "1000 periods is an OCCT limit; the 3D curve gets truncated".
+6. **The break period** is 1, an edge a turn, when `Angle == 0.` exactly, and 1000 otherwise (FH:361–368, `ffb2ebe4c6`): "breaking the path at each turn prevents an OCC issue", and with an angle "don't break the path or the generated solid is invalid". The path builder tests `fabs(angle) < Confusion` instead (FH:539), so an angle of 1e-9 builds one unbroken path (*(1.1.3)*, H1s below).
+7. **Placed:** translated by `startOffset` along Z, turned π about X when `Reversed`, π about Z when flipped, then onto the axis's frame, then by the feature's inverse placement.
+
+**[Inferred] What the factors do.** `MakePipe` moves the profile by the path's Frenet frame relative to its first frame. Along a helix of constant pitch that motion is a screw about the helix's axis, whatever the path's radius or axial offset, so at angle 0 the factors change only numbers: the path's tolerances, and, through the path's bounding box, the result's tolerance floor (step 8). For a cone they make the path's Frenet frame nearly cylindrical, the commit's stated aim.
+
+### The sweep (FH:373–405)
+
+8. `LimitTolerance(path, 1e-7 · 1e-6 · size)`, `size` the path's bounding-box diagonal (of the hundredfold path).
+9. `BRepOffsetAPI_MakePipe(path, face, GeomFill_IsFrenet, ForceApproxC1 = false)`, for every angle since `c7d85ff9d9` (2024-03; `MakePipeShell` with an auxiliary spine before it, `2ba95b3423` to `bf3ccbc5b6`). **There's no auxiliary spine at 1.1.3**, which the roadmap's helix row assumed.
+10. The solid is reversed if a point at infinity classifies inside it.
+11. `LimitTolerance(result, 1e-7 · size · Tolerance)`. OCCT's `ShapeFix_ShapeTolerance::LimitTolerance` with no maximum only raises tolerances below the floor; it lowers none.
+12. `ShapeFix_Solid`, its result kept where `Perform()` reports a change (`39c902c616`, "try to auto-fix any invalid generated helix").
+
+### The boolean (FH:409–498)
+
+`FCBRepAlgoAPI_Fuse`, `_Cut`, or `_Common` (`Outside`), with the automatic fuzzy value (`cf8ad66373`; 10 × the diagonal × 1e-7, as every PartDesign boolean at 1.1.3, docs/ports/booleans.md). Then `getSolid`, which **keeps only the first solid**: a helix that doesn't touch its base is dropped silently at 1.1.3 (main checks the raw result first, `357babf9f0`, #23634). Refine may fail with a warning (`142f2aff39`).
+
+## 2. Edge cases, probed
+
+FreeCAD 1.1.3, additive, no base unless a row says so. "By hand" is Pappus for a screw motion: a profile of area A whose centroid is r̄ from the axis, swept T turns at any pitch, makes A · 2πr̄ · T while the turns don't meet. It's exact (the screw moves every point of the profile along a helix of its own radius, and the volume element is A times the centroid's horizontal travel). Counts are faces/edges/vertices.
+
+| Case | Profile, pitch, height | FreeCAD 1.1.3 | By hand | Relative |
+|---|---|---|---|---|
+| H1 | Disc r 1 at 10, P 5, H 20 (4 turns) | 789.568538846, valid, 6/9/5 (2 planes, 4 B-spline faces of 6 × 12 poles, degree 6 × 11), largest tolerance 2.84e-5, centre (0.000004, 0, 10), 0.05 s | 80π² = 789.568352087 | 2.37e-7 |
+| H1s | The same, angle 1e-9: one unbroken path | 789.568570487, 3/3/2: one side face | the same | 2.77e-7 |
+| H2 | H1 left-handed | the same volume to its last bits | | |
+| H2r | H1 reversed | H1 mirrored in z | | |
+| H3 | H1 at 2.5 turns | 493.480279116, 5/7/4 | 50π² = 493.480220054 | 1.20e-7 |
+| H12 | H1 at a quarter turn | 49.348028102 | 5π² = 49.348022005 | 1.24e-7 |
+| H13 | H1 at P 3, 30 turns | 5921.764041454, 32/61/31, 0.07 s | 600π² = 5921.762640654 | 2.37e-7 |
+| H4 | Unit square centred at r 10, P 5, H 20 | 251.327471734, 18/36/20 | 80π = 251.327412287 | 2.37e-7 |
+| H4s | The same, unbroken | 251.327481889, 6/12/8 | the same | 2.77e-7 |
+| H5 | H1 at P 1.5: each turn overlaps the next | **valid**, 789.5685: the overlap counted twice | not a solid | |
+| H6 | H1 at P 2: each turn touches the next | **valid**, the same volume | not a manifold solid | |
+| H10 | Disc centred on the axis | "Helix: Error: Result is self intersecting", Invalid | | |
+| AX_touch | Rectangle x 0 to 5, z 0 to 2 (on the axis), P 5, H 20 | 628.318878421, **invalid** (`isValid()` false), 19/38/21 | 200π = 628.318530718 | 5.5e-7 |
+| AX_cross | Rectangle x −1 to 5 (across the axis), P 5, H 20 | 603.186119834, **valid**: a wrong solid | not a solid | |
+| HALF | Rectangle x 9 to 11, z 0 to 4, P 2, H 1 (half a turn, pitch below its height) | 251.327847532, valid | 80π = 251.327412287 | 1.73e-6 |
+| H7 | Subtractive: rectangle r 9 to 11, z 4.5 to 5.5, P 3, H 15, from a cylinder r 10, h 30 | 9126.328709562, 1 solid, 25/49/26 | 3000π − 95π = 2905π = 9126.326658678 | 2.25e-7 |
+| SUB | Subtractive: rectangle r 10 to 11, z 0 to 1, P 2, H 4, from a cylinder r 11, h 8 (TestHelix's giant at e = 1) | 2909.114885887, 13/24/13 | 968π − 42π = 926π = 2909.114797224 | 3.05e-8 |
+| H11 | Disc r 1 at (10, 5), P 5, H 20, fused onto a rod r 9.5, h 30 | 9151.945577095, 17/32/17, 0.28 s | 2707.5π + (160/3)π² + 22√3π = 9151.951769025 | −6.77e-7 |
+| H11u | The same, unbroken | 9151.949609167, 11/23/14 | the same | −2.36e-7 |
+| TH | A triangle cut into a rod r 5 as a thread, broken and unbroken | 2241.991358777 (35/68/35) and 2241.989118396 (17/41/26) | | 1e-6 apart |
+| H8 | H1 at angle +10°: a cone | 928.789188306, 3/3/2 | A · π · T · (r₀ + r₁) = 928.790555674, for a rigid meridian | −1.47e-6 |
+| H8n | H1 at −10° | 928.789360197, its box z −21.9 to 1.9, x up to 14.53: the +10° cone run downwards, not a cone narrowing upwards | | |
+| H8r, H8nr | +10° and −10°, reversed | H8r is H8n's box and H8's volume, bit for bit; H8nr H8's box and H8n's volume | | |
+| H9 | A 2 × 2 square on XY about its normal (`N_Axis`), P 20, H 10: a twisted extrusion | 40.000069276 | 40 | 1.73e-6 |
+
+**Many turns** (disc r 0.5 at 5, P 1.5; by hand 2.5π² · T):
+
+| Turns | Per turn (broken) | One path (unbroken) |
+|---|---|---|
+| 30 | 740.220505182, 2.37e-7, 32/61/31, 0.05 s | 740.219151669, −1.59e-6, 0.38 s |
+| 100 | 2467.401683923, 2.37e-7, 102/201/101, 0.15 to 0.28 s | 2461.245981850, **−2.49e-3** |
+| 150 | 3701.102525895, 2.37e-7, 0.21 s | |
+| 200 | 4934.801842130, −7.26e-8, **21.2 s** | |
+| 300 | 7402.202763737, −7.26e-8, **278.9 s** | **invalid**, volume −0.648, 2/2/2 |
+
+**Scale** (H1's helix scaled by s; by hand 80π² s³):
+
+| s | Per turn | One path |
+|---|---|---|
+| 0.01 | 0.000789554, −1.8e-5 | 0.000789553, −2.0e-5 |
+| 1 | 789.568538846, 2.37e-7 | 789.568570487, 2.77e-7 |
+| 1000 | −2.04e-10 | −3.58e-10 |
+| 100000 | 1.59e-10 | 1.97e-10 |
+
+What the cases show:
+
+- **Pappus holds to the B-spline's error,** about 2.4e-7 relative for a path broken at each turn, at any number of turns, and 1e-6 to 2e-6 for half a turn under its height (HALF) and the twisted extrusion; at 0.01 scale, 2e-5, where the fixed tolerances are large against the part.
+- **One unbroken path degrades with turns**: 1.6e-6 at 30, 0.25% at 100, and an invalid solid at 300. FreeCAD's rule (an edge a turn at angle 0) is the one that holds.
+- **Time has a cliff:** 0.2 s up to 150 turns, then 21 s at 200 and 279 s at 300, broken at each turn. Silico's kernel gives up a request after 60 seconds (M1's worker timeout).
+- **FreeCAD builds what isn't a solid:** turns that overlap (H5) or touch (H6) are valid to OCCT with the overlap counted twice, a profile across the axis is valid and wrong (AX_cross), and one on the axis is invalid (AX_touch). Only a profile centred on the axis is refused (H10).
+- **A negative angle** at 1.1.3 runs the positive cone the other way (H8n against H8r), so a taper's sign isn't a narrowing.
+- **Left and right** give the same volume; reversed mirrors the helix along the axis and keeps its hand.
+
+## 3. Determinism
+
+**What the stress test holds.** 605 cases, kind `i % 11`, each seeded by its index (`stress.cpp:309`). Kind 9 is 55 `BRepOffsetAPI_MakePipe` sweeps of a circle along an interpolated B-spline, with the default trihedron (`CorrectedFrenet`), all of which build; kind 8 is lofts. **No case builds a helix:** none uses a `Geom_SurfaceOfRevolution` of a Bezier, 2D curves on a surface, `BRepLib::BuildCurves3d` (OCCT's `AdvApprox`, the approximation that makes the path's B-splines), the `GeomFill_IsFrenet` trihedron, `ShapeFix_ShapeTolerance::LimitTolerance`, or `ShapeFix_Solid`. So Silico's determinism is unproven for every part of a helix but the pipe's own sweep.
+
+**Why it's a risk.** An approximation iterates until an error falls under a tolerance, so one rounding difference (a `sin` one ulp off on one platform) can change a knot count or a degree, and every byte after it. Silico's answer elsewhere holds here too: OCCT built by the deterministic recipe, single-threaded requests, and `libm` through its shim on both platforms, so every transcendental the approximation calls is the same function. What's unproven is that nothing in these paths escapes those: a parallel loop, a hash order, an uninitialised field, a timer. `ShapeFix_Solid` and `LimitTolerance` walk maps whose order is the shape's, which should be stable, but no case has exercised them.
+
+**What was seen.** On FreeCAD's own OCCT (conda's build, not Silico's recipe), H1's B-rep text was the same, byte for byte (its digest's first bytes `8c490fb41b9a4ada`), twice in one process and in three processes, and the volumes' bits were equal across reruns. That's one machine and one platform.
+
+**The plan** (decision 9): before any kernel code, a set of helices is appended to the stress test, seeded apart from the 605 (`helix000` to `helix054`, each from its own seed, built after the 605, so those entries stay byte for byte and their keys don't move), each built exactly as the kernel will build it (section 7.3): random radii (0.5 to 50), pitches above the profile's height, 1 to 30 turns, either hand, either direction, a whole or part last turn, discs, rectangles, and triangles, and half of them fused to or cut from a cylinder with the automatic fuzzy value. Ten runs on each checked platform must agree byte for byte. The reference is protected, so its new entries are the maintainer's to approve, and a run that moves one of the 605 is a failure.
+
+## 4. FreeCAD's history
+
+`git log --follow` on FH and `.h`, TS's helix builders, the task panel, and the tests, from `59ec3cb141` to main. ✓ is in 1.1.3; ✗ main only. Not behavioural, and left out: `6bcd37093c`, `ac3ce00b63`, `9f93bf3b3c`, `7dad9a908f`, `3d03f0a468`, `9b7572e9a9`, `1995d84edd`, `fa8f29aed4`, `935bdf9a0f`, `a348a1bc82`, formatting, and SPDX.
+
+| Commit | Date | What and why | 1.1.3 | What Silico takes |
+|---|---|---|---|---|
+| `59ec3cb141` | 2020-12-25 | The feature: `MakePipeShell` in Frenet mode, ends from `Simulate(2)`, caps, sewing; the radius the least distance to the axis | ✓ | |
+| `8efbe8861f` | 2021-02-05 | The radius and offset from the profile's bounding-box centre | ✓ | The kernel computes it as FreeCAD does (decision 8) |
+| `692900d085`, `3e2780a511` | 2021-02-05 | A profile on the axis: "self intersecting" | ✓ | Stricter: any point within 1e-7 of the axis (decision 7) |
+| `1d0466d6f2` | 2021-02-15 | The proposal: pitch 1.1 × the diagonal, height 3 × pitch; the old one self-intersected after an axis change | ✓ | The dialog's first values |
+| `f982112e24`, `965250246a`, `8b9afbd921` | 2021-03 to 07 | Turns in [Confusion, INT_MAX], Angle in [−89, 89] | ✓ | Turns capped at 100 (decision 10) |
+| `98b52b09d6` | 2021-03-06 | `height-turns-growth`; the path from `makeSpiralHelix` | ✓ | Not growth (*Not in the first cut*) |
+| `169c38622c` | 2021-11-24 | The profile's normal as the axis: a twisted extrusion | ✓ | Not taken: an axis lies in the sketch (decision 5) |
+| `1358cd021f`, `35683883cb`, `3cff3202ef`, `0a27540479`, `d2dc6ca7dd`, `6efd5f1bf6`, `bb3d02298d` | 2021-11 to 12 | Growth mode's checks, a negative growth, `safePitch` rewritten | ✓ | |
+| `501c3dc657` | 2021-12-02 | Any axis accepted (`ForbiddenAxis::NoCheck`) | ✓ | |
+| `2ba95b3423` | 2022-01-09 | PR #5363: an auxiliary spine for cones under Frenet; **the radius × 100**; the fallback radius 1000 | ✓ | The × 100, kept (decision 8) |
+| `ea81ce76b4` | 2022-03-23 | #6482, negative cone angles: **the start offset × 10000** | ✓ | Kept, inert at angle 0 |
+| `b2eb67e806` | 2022-10-31 | PR #7674: Frenet at angle 0, the auxiliary spine otherwise | ✓ | |
+| `d472927bba`, `94ca51b779` | 2023-11 | #9377 ("Helix insufficient precision": two solids beside a gear): one `MakePipeShell`, `MakeSolid` | ✓, superseded | |
+| `bf3ccbc5b6` | 2024-01-08 | PR #11598, "random failures at different numbers of turns": `MakePipe` in Frenet mode at angle 0; **TestHelix added** | ✓ | |
+| `c7d85ff9d9` | 2024-03-25 | PR #12977: `MakePipe` for every angle, the path unbroken; the tests' tolerances loosened | ✓ | |
+| `dcfae6a897`, `74e5c3fafb` | 2024-08-05 | #13931 (a subtractive helix that didn't work): reverted and the revert reverted the same day | ✓ | |
+| `ffb2ebe4c6` | 2024-08-22 | **An edge a turn at angle 0** ("prevents an OCC issue"), unbroken otherwise ("or the solid is invalid"); TNP's counts (6, 12, 8) → (14, 28, 16) | ✓ | An edge a turn (decision 3) |
+| `355610cfb3` | 2024-09-03 | The start offset's rule, "alternative to the legacy use of an auxiliary path" | ✓ | |
+| `cf8ad66373` | 2024-10-21 | PR #17119: booleans with the automatic fuzzy value; the FuzzyBoolean test with `helix1.brep` | ✓ | Silico's booleans already (booleans.md) |
+| `7680872e41` | 2024-11-11 | PR #17356, fixing #17113 (endless recursion around a cylinder), #9377, #11083: `Tolerance`, both `LimitTolerance` calls, `BuildCurves3d`'s tolerance scaled; the three giant tests | ✓ | Kept, `Tolerance` fixed at 0.1 (decision 8) |
+| `c4528eb3a5` | 2024-12-03 | A negative angle's start offset; testNegativeCone | ✓ | Not taper (*Not in the first cut*) |
+| `39c902c616` | 2025-07-25 | `ShapeFix_Solid` on the swept solid | ✓ | Kept, and the result checked valid after it (decision 8) |
+| `357babf9f0` | 2026-05-04 | #23634: "Result has multiple solids" checked on the raw result, before `getSolid` drops all but the first | ✗ | S5: more than one solid refused |
+| `4a71de647d`, `9d842f08a6`, `6293a0d873` | 2026-07 to 09 | An `Operation` enum for `Outside`; the boolean with history; its restore fixed | ✗ | Two types, no common (decision 2) |
+
+The task panel: `e92fbceb7e` (OCCT's map error worded "helix touches itself"), `3cef5da1ad` (no division by a zero pitch), `ffe240a539` (the status refreshed after each recompute).
+
+FreeCAD's issues on the helix: #9377, #17113, and #11083 (precision and tolerance, against booleans with exact cylinders), #13931 (subtractive), #6482 (negative cones), #17394 (an integer overflow in the giant tests on Windows), and #23634 (the multiple-solids message). PR #11598's "random failures at different numbers of turns" is the only note of anything like nondeterminism; no issue reports a run-to-run difference.
+
+## 5. FreeCAD's tests
+
+At 1.1.3. The sketch on `XZ_Plane` maps sketch x to X and y to Z, so `V_Axis` is the model's Z; on the default `XY_Plane`, `V_Axis` is Y. "Port" means a Silico test from the same setup, its value by hand.
+
+| Test | Setup and assertions | Port |
+|---|---|---|
+| TH `testHelicalTubeCase` (41–70) | Circles r 7.5 and r 10 about (−40, 0) on XY, `V_Axis`, P 35, H 100 (2.857 turns): one solid | Its volume by hand, the annulus 43.75π at r̄ 40 over 20/7 turns: 10000π² = 98696.044011 |
+| TH `testCircleQ1` (72–104) | A circle r 1 at (2, 0), P 3, mode 1 (pitch and turns), T 2: 78.957; then angle 25°: 134.17; then an annulus: 100.63 | The first, 8π² = 78.956835; the tapered two wait for taper |
+| TH `testRectangle` (106–139) | A rectangle (0, 0) to (5, 5) on XY, P 50, H 150: YMin 0, volume 375π = 1178.097245 | Refused: the rectangle lies on the axis (decision 7, AX_touch); ported moved off it, (1, 0) to (6, 5): 25 · 2π · 3.5 · 3 = 525π |
+| TH `testGiantHelix` (141–197) | A square e × e at (10e, 0) on XZ, P 2e, H 4e, for e = 10^k: valid, ZMin 0, volume 42π e³ | For k = −1 to 4, the kilometre's reach the limit (e = 10⁵ puts the square at 10⁶) |
+| TH `testGiantHelixAdditive` (199–263), `testGiantHelixSubtractive` (265–329) | The same on a cylinder r 10e (additive) or r 11e (subtractive), h 8e, T 2.5 ("full turns truncate the cylinder due to seam alignment"): the cylinder plus or minus the helix | Both, k = −1 to 4, by hand |
+| TH `testCone` (331–381), `testNegativeCone` (383–425) | Tapered, ±30° | Wait for taper |
+| TNP `testPartDesignElementMapHelix` (789–822) | A unit square about its normal (`N_Axis`): counts (14, 28, 16), map size at least 26, volume = area × height | Not ported: no twisted extrusion (decision 5). Its counts confirm an edge a turn: 4 sides × 3 turns + 2 caps |
+| TNP `testPartDesignElementMapSubHelix` (976–999) | A 10 mm box, a unit square at (5, 5) on XY, `V_Axis`, reversed, the defaults: map size 50, (10, 24, 16), volume 991.3606 | As an oracle case: the volume isn't by hand (the helix leaves the box) |
+| `tests/src/Mod/Part/App/FuzzyBoolean.cpp` (48–140) | `helix1.brep` fused with `cylinder1.brep`: faulty without a fuzzy value, clean with 1 or 10 | Not ported: a fixture, not a document; Silico's booleans are fuzzy already |
+
+## 6. SolidWorks and Fusion
+
+Written into docs/ux (solidworks.md §5, *Helix and spiral, and swept threads*; fusion.md, *Coil*). In short:
+
+- **SolidWorks** makes the helix a curve from a sketched circle ("The diameter of the circle controls the starting diameter"), *Defined By* Pitch and Revolution, Height and Revolution, or Height and Pitch (or Spiral), clockwise or counter-clockwise, *Reverse direction*, a start angle, and a taper; the solid is a swept boss or cut along it. Its sweep refuses self-intersection ("Neither the section, the path, nor the resulting solid can be self-intersecting"), and its Thread Guidelines say "The height of the pitch must be greater than the profile between the revolutions".
+- **Fusion's Coil** is a primitive: a plane, a centre, a diameter, *Type* Revolution And Height, Revolution And Pitch, Height And Pitch, or Spiral, *Rotation*, *Angle* (a taper), a *Section* chosen from four shapes, and an *Operation* (Join, Cut, Intersect, New Body). Threads are a tool of their own, cosmetic or modelled.
+- **FreeCAD** is a sketch-based feature: any profile, an axis, and its modes. Silico follows it there, with SolidWorks' behaviour on the pitch.
+
+## 7. What Silico does
+
+### 7.1 The document
+
+**Two types,** `helix`, which fuses its sweep with its `base` if it has one, and `helix_cut`, which cuts it from its `base`, as pad and pocket, revolve and groove are (decision 2). After `id`, `type`, `v`, `name`, and `suppressed` where it's true, each writes these, each required and always written (D6) but `helix`'s `base`, which is left out when it has none, then `note` and `fingerprint`:
+
+| Field | What it holds | Rule |
+|---|---|---|
+| `base` | A feature's ID | `helix_cut`: required. `helix`: optional, as a pad's. M2's base rules, consumed |
+| `sketch` | A sketch feature's ID | Before this feature, used and not consumed (S2). Its profile is one region (section 7.2) |
+| `axis` | `x_axis`, `y_axis`, or a line of the sketch by its ID | As a revolve's (S6): the sketch's x or y, or a line, construction or not, from its `from` to its `to` |
+| `extent` | `{"type": "pitch_height", "pitch": P, "height": H, "reversed": false}`, `{"type": "pitch_turns", "pitch": P, "turns": T, "reversed": false}`, or `{"type": "height_turns", "height": H, "turns": T, "reversed": false}` | SolidWorks' *Defined By* and Fusion's *Type*, FreeCAD's three angle modes at angle 0. P and H above 0 and at most a kilometre; T a proportion (docs/ports/construction-planes.md, decision 6) above 0 and at most 100 (decision 10). The given two are stored and the third derived, so an edit to one keeps the other given one. `reversed`: the helix advances against the axis's direction, or along it when `false` |
+| `hand` | `"right"` or `"left"` | A right-handed helix turns counter-clockwise about its direction of advance, as seen with that direction toward the eye: the right-hand rule, a right-hand thread's. `reversed` keeps the hand: turned end for end, a right-hand thread is still one |
+
+- **`extent` follows a pad's,** a tagged object with `reversed` in it, so an agent who knows a pad knows a helix. Its type names say which two values it holds, FreeCAD's mode names without the angle.
+- **No angle, growth, start angle, or tolerance** in the file (decisions 5 and 8).
+- **Canonical form** (D7): the feature holds an object, so its members are written one to a line.
+
+A spring, the plan's disc r 1 at 10 from the axis, four turns at pitch 5:
+
+```json
+{
+  "id": "x0000001",
+  "type": "helix",
+  "v": 1,
+  "name": "Spring",
+  "sketch": "s0000001",
+  "axis": "y_axis",
+  "extent": {"type": "pitch_turns", "pitch": 5, "turns": 4, "reversed": false},
+  "hand": "right"
+}
+```
+
+A thread cut into a rod, 30 long at pitch 1.5:
+
+```json
+{
+  "id": "x0000002",
+  "type": "helix_cut",
+  "v": 1,
+  "name": "M10 thread",
+  "base": "p0000001",
+  "sketch": "s0000002",
+  "axis": "na000001",
+  "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": false},
+  "hand": "right"
+}
+```
+
+**The turns, exactly.** The core works the number of whole turns n and the last part f (0 ≤ f < 1) out of the document's integers, never from a division in floating point: `pitch_height` from the nanometres, n = H div P and f = (H mod P)/P; the turn forms from the proportion's nine decimals, n its whole part and f the rest. So 30 at pitch 1.5 is 20 whole turns and no part, wherever FreeCAD's `H/P`, in floating point, lands. FreeCAD builds n + 1 edges where f > 1e-7 and n otherwise (TS:2466–2493): the kernel is sent n and f, and an edge for each.
+
+### 7.2 The profile and the axis
+
+The profile is the sketch's (M3.5), and the axis placed by the sketch's frame as a revolve's (`SketchPlane::place`). Checked in the core from the solved coordinates, before any kernel step, each refusal naming the feature:
+
+- **One region** (`regions`): the sweep's rule (S5), which FreeCAD's helix holds too (`TopoDS::Face` of the profile), and SolidWorks' Thread Guidelines ("more than one closed contour"). Holes in it are fine (`testHelicalTubeCase`).
+- **Off the axis** (`axis`): every point of the region more than 1e-7 from the axis's line, by S6's closed forms (a line's ends, an arc's extreme points, a circle's centre ± its radius). Stricter than a revolve's, which may touch: a helix touching the axis builds invalid (AX_touch), and one across it builds a wrong solid OCCT calls valid (AX_cross) (decision 7).
+- **An axis of no length** (`axis`), S6's rule.
+- **Turns that meet** (`extent.pitch`): with n ≥ 1, the pitch at most the region's extent along the axis plus 1e-7 is refused. After a whole turn the profile is back in its half-plane, moved one pitch along the axis, so a region as tall as the pitch touches its next turn and a taller one overlaps it, which FreeCAD builds as a valid solid of the wrong volume (H5, H6). The extent is the outer loop's span along the axis, closed-form as above. It's SolidWorks' Thread Guidelines' rule, conservative for a profile that could nest into its next turn (decision 6). With n = 0 no point is swept twice, and the pitch is free (HALF).
+- **A helix that moves nothing** (`extent`): the farthest point's travel, √((2π r_max T)² + (P T)²), at most 1e-7, as a revolve's angle that moves nothing.
+- **A sliver of a last turn** (`extent`): 0 < f with the farthest point's travel over f at most 1e-7. FreeCAD drops such a part (TS:2486); Silico refuses it, naming the whole number, so what's built is what the file says.
+- **Reach** (`extent`): the profile's farthest point from the sketch's origin, plus the height, past a kilometre.
+
+### 7.3 The kernel
+
+**One new request, `HelixSweep`** (decision 8), as dumb as `Copies`: it takes the profile's faces (the faces step's result, one face), the axis as a point and a unit direction in 3D, the pitch, n and f, the hand, and `reversed`, and builds exactly FreeCAD 1.1.3's angle-0 helix (section 1, steps 1 to 12): the profile's bounding-box centre, the path a hundred times its radius out on a `Geom_SurfaceOfRevolution` of a straight Bezier meridian, an edge a turn and one for f where f > 0, `BuildCurves3d` at 1e-13 · (r_b + r_t), the start offset, `LimitTolerance` on the path, `MakePipe` with `GeomFill_IsFrenet`, the inside-out check, `LimitTolerance` on the solid with FreeCAD's `Tolerance` of 0.1, and `ShapeFix_Solid`. It runs single-threaded.
+
+**It returns** the solid and its history, from the pipe's own maps (`BRepFill_Pipe::Face(spine edge, profile edge)` and `Edge(spine edge, profile vertex)`, its sections at the spine's vertices, and its first and last shapes), carried through `ShapeFix_Solid`'s reshape where that changes anything; and its refusals as data: OCCT's failure, an empty result, a result that isn't one valid solid (checked after `ShapeFix_Solid`, as every result is). FreeCAD keeps a fixed solid unchecked.
+
+**The boolean** with the base is a step of its own, a fuse for `helix` and a cut for `helix_cut`, as a sweep feature's is (N9), with the automatic fuzzy value; then S5's one solid and S7's change of nothing.
+
+**The fake kernel** gets a symbolic helix, its bytes saying what made it, as its other requests'.
+
+**A hang kept.** A helix step whose worker hangs is kept for the session, as a pattern's copies step and a shell's are, with the same advice (`check` with `fresh`). A hundred turns stays well inside the worker's 60 seconds (section 2: 0.15 to 0.28 s); the cap is what keeps it there (decision 10).
+
+### 7.4 Refusals
+
+No error code is added.
+
+**The gate,** `invalid_input`, naming the feature and the field:
+
+| Refusal | Parameter | Source |
+|---|---|---|
+| `helix_cut` without a `base`; a base that breaks M2's rules | `base` | S1 |
+| `sketch` not a sketch before this feature | `sketch` | S1 |
+| `axis` not `x_axis`, `y_axis`, or a line of the sketch | `axis` | S6 |
+| An `extent.type` not one of the three, or its fields not its own | `extent` | D6 |
+| A pitch or height of 0 or less, or past a kilometre | `extent.pitch`, `extent.height` | FreeCAD's "pitch too small!", "height too small!" |
+| Turns of 0 or less, over 100, or with more than nine decimals | `extent.turns` | FreeCAD's "turns too small!"; decision 10 |
+| `pitch_height` whose H/P is over 100 turns | `extent.height` | decision 10 |
+| `hand` not `right` or `left` | `hand` | |
+
+**The rebuild,** naming the feature; what uses a refused helix is blocked on it (M2.4):
+
+| Refusal | Code | Parameter | Source |
+|---|---|---|---|
+| Several regions; a point of the profile within 1e-7 of the axis; an axis of no length | `invalid_input` | `sketch`, `axis` | section 7.2 |
+| Turns that meet | `invalid_input` | `extent.pitch` | section 7.2, decision 6 |
+| A helix that moves nothing; a sliver of a last turn; past the reach | `invalid_input` | `extent` | section 7.2 |
+| OCCT can't build it; an empty result; an invalid one | `kernel_failed`, `invalid_result` | none | the request's refusals |
+| More than one solid; a change of nothing | `kernel_failed` | none | S5, S7 |
+| The sketch, or the base, failed or blocked | blocked | | M2.4 |
+
+Turns that meet:
+
+```json
+{"code": "invalid_input", "message": "helix x0000001's turns meet: its profile is 2 mm tall along the axis, and its pitch is 1.5 mm, so each turn overlaps the next", "feature": "x0000001", "elements": [], "elements_total": 0, "parameter": "extent.pitch", "cause": null, "suggestion": "make the pitch more than 2 mm, or the profile shorter along the axis", "candidates": [], "ranking": [], "advice": null}
+```
+
+A profile on its axis:
+
+```json
+{"code": "invalid_input", "message": "helix x0000001's profile reaches its axis: line na000004 lies on it, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid", "feature": "x0000001", "elements": ["na000004"], "elements_total": 1, "parameter": "axis", "cause": null, "suggestion": "move the profile off the axis, or revolve it instead", "candidates": [], "ranking": [], "advice": null}
+```
+
+A sliver of a last turn:
+
+```json
+{"code": "invalid_input", "message": "helix x0000001's last part of a turn is 0.000000001 of a turn, which moves its profile's farthest point 6.9e-8 mm, within OCCT's 1e-7 mm", "feature": "x0000001", "elements": [], "elements_total": 0, "parameter": "extent", "cause": null, "suggestion": "give a whole number of turns, 4", "candidates": [], "ranking": [], "advice": null}
+```
+
+### 7.5 Names
+
+**An edge a turn** (decision 3) makes a face for each profile curve in each turn, so a name needs the turn. **The form** (decision 9): a source may carry a turn, written as a role is (N12), between its letter and its name, under the type words `helix` and `helix_cut` only, its name a sketch's element:
+
+```text
+source = ( "M" | "G" | "I" ) [ place ] " " [ role " " ] name
+role   = … | "turn" count                 under `helix` and `helix_cut` only
+count  = a digit 1 to 9, then digits      1 to 100
+type   = … | "helix" | "helix_cut"
+```
+
+| Element of helix `x0000001` of sketch `s0000001` | Name |
+|---|---|
+| the side face swept by curve `c` in turn k | `x0000001.helix.Face(G turnk s0000001.sketch.Edge.c)` |
+| the edge swept by point `v` in turn k | `x0000001.helix.Edge(G turnk s0000001.sketch.Vertex.v)` |
+| the edge where turn k meets turn k + 1, over curve `c` | `x0000001.helix.Edge(G turnk s0000001.sketch.Edge.c)` |
+| the vertex where turn k meets turn k + 1, over point `v` | `x0000001.helix.Vertex(G turnk s0000001.sketch.Vertex.v)` |
+| the start face, its edges, its vertices | `x0000001.helix.Face(M s0000001.sketch.Face1)`, `Edge(M s0000001.sketch.Edge.c)`, `Vertex(M s0000001.sketch.Vertex.v)`, a pad's bottom's |
+| the end face, its edges, its vertices | `x0000001.helix.Face(G s0000001.sketch.Face1)`, `Edge(G s0000001.sketch.Edge.c)`, `Vertex(G s0000001.sketch.Vertex.v)`, a pad's top's, with no turn |
+
+So:
+
+- **A turn's elements keep their names** through any edit that keeps the turn: a pitch, a height that keeps the turns, the profile's size, the hand.
+- **The end face and its edges have no turn,** so a fillet on the end's edge follows the end when the turns change from 4 to 5, and the edge where turns 4 and 5 now meet, which is new, is `turn4`: no reference moves silently to it.
+- **A turn that goes is broken loudly:** turns from 4.5 to 4 remove turn 5, and a reference to it is `reference_broken` with candidates.
+- **The kind word fixes the side** (N9): a helix's own boolean bites its sweep, so no `I` appears, as in a sweep feature's names.
+- **FreeCAD's form** writes the turn as Silico's text before its source, as the hole's role, and the op code FreeCAD's helix writes, read off its element map when the oracle step compares names.
+
+**The scheme** is the next after those on main: 9 if the helix is the next feature to name, a strict superset of 8. *Alternative* (decision 9): FreeCAD's `n/m` ranks with no grammar change, every side face renamed when the number of turns changes (`G2/4` becomes `G2/5`).
+
+### 7.6 Patterns
+
+`copies.features` takes `helix` and `helix_cut`, as it takes a hole: a pattern copies the helix's sweep step, its key reused (M6.3). A helix's anchor in the `pattern` read is its profile's centre placed, as a pad's.
+
+### 7.7 Not in the first cut
+
+- **Taper** (FreeCAD's angle, Fusion's *Angle*, SolidWorks' *Taper Helix*): FreeCAD builds a cone off Pappus's rigid meridian by about 1e-4 relative (testCone, testCircleQ1's 25°, H8), and its negative angle runs the positive cone backwards (H8n). A taper waits for its own probe and port.
+- **Spiral and growth** (FreeCAD's `height-turns-growth`, SolidWorks' and Fusion's *Spiral*).
+- **The twisted extrusion** (`N_Axis`, H9): an axis lies in the sketch (decision 5).
+- **A start angle** (SolidWorks'): the profile is where it's sketched.
+- **Variable pitch** (SolidWorks').
+- **A helix curve** to sweep any profile along, and **threads** (hole's modelled threads), which build on this request.
+- **More than 100 turns**, once the kernel's time is known (decision 10).
+
+### 7.8 Tests and hand values
+
+All in mm and mm³. The kernel's volume against Pappus is held to 1e-5 relative at scale 1 and above: section 2 saw 2.4e-7 for every case at scale 1, and up to 1.7e-6 for half a turn under its height. Below it, the fixed tolerances grow against the part (2e-5 at a hundredth), and the giant tests at e = 0.1 keep their own tolerance, 2 places on the volume over e³.
+
+- **The plan's spring:** a disc r 1 at 10, 4 turns at pitch 5: 80π² = 789.568352 (FreeCAD: 789.568538846), 6 faces, 9 edges, 5 vertices; and through the document, each of the three `extent` forms giving the same solid byte for byte (P 5 and H 20, P 5 and T 4, H 20 and T 4).
+- **Turns:** 2.5 turns, 50π² = 493.480220 (5 faces); a quarter, 5π² = 49.348022; 30 at pitch 3, 600π² = 5921.762641 (32 faces); 100 at pitch 1.5 of a disc r 0.5 at 5, 250π² = 2467.401100.
+- **Shapes:** a unit square at r 10, 80π = 251.327412, 18 faces; `testHelicalTubeCase`'s annulus, 10000π² = 98696.044011; `testCircleQ1`'s 8π² = 78.956835; `testRectangle` moved off the axis, 525π = 1649.336143; the giant tests for e = 10^k, k = −1 to 4, 42π e³, on a cylinder plus and minus; a half turn under its height, 80π = 251.327412.
+- **A cut:** a rectangle r 9 to 11, 1 tall, 5 turns at pitch 3, from a cylinder r 10 h 30: 2905π = 9126.326659; a rectangle r 10 to 11, 1 tall, 2 turns at pitch 2, from a cylinder r 11 h 8: 926π = 2909.114797.
+- **A fuse:** the spring on a rod r 9.5 h 30, its disc at (10, 5): 2707.5π + (160/3)π² + 22√3π = 9151.951769 (the disc's segment inside the rod, half-angle π/3, has area π/3 − √3/4 and first moment 10π/3 − 11√3/4 about the axis).
+- **Hand and direction:** left and right are mirror images (their volumes equal by hand, their centres of mass equal, their side faces' B-spline poles mirrored); `reversed` mirrors the helix along the axis's line, the hand kept (checked by a point on turn 1's side face).
+- **The turns, exactly:** H 30 at P 1.5 is 20 edges, never 21; T 4.000000001 is refused as a sliver (at r 11, 6.9e-8 mm); T 4.5 is 5 edges.
+- **Names:** on the real kernel, each row of section 7.5's table; a chamfer on the end face's edge found again after the turns go from 4 to 5, on the edge at the new end (its centre moved one pitch along the axis); a reference to turn 5's face `reference_broken` with candidates after the turns go from 4.5 to 4; a fillet on a turn-2 edge found again after the pitch changes.
+- **Refusals:** each of section 7.4's, with its message: P 2 against a disc 2 tall (touching) and P 1.5 (overlapping) refused at 4 turns and built at 0.5; a rectangle on the axis and one across it refused; a disc centred on the axis refused (FreeCAD's H10).
+- **Patterns:** a `helix_cut` on a rod, patterned 3 about the rod's axis by 120° (a three-start thread, its pitch more than three times the profile's height), each copy its own turn names under `C1` and `C2`, the volume removed three times the one cut's.
+- **Determinism:** every case rebuilt twice, byte for byte, on two workers and the pool, and in `cross_platform_determinism`; the stress test's helix set (section 3).
+- **The oracle** (`tests/oracle/helices.silico`, protected): each case built by FreeCAD 1.1.3's `AdditiveHelix` or `SubtractiveHelix` with `Mode` the extent's (0, 1, or 2), `Angle` 0, `LeftHanded` the hand, `Reversed`, the axis the sketch's `H_Axis`, `V_Axis`, or the line's edge, and `Refine = False`.
+
+## Proposed steps
+
+For the M6 plan's table; the numbers are given when the rows are merged into docs/roadmap/m6-features.md. The helix needs no sweep: FreeCAD's 1.1.3 helix is a `MakePipe` of the profile's face along a path the feature makes itself, with no path read from a sketch and no `MakePipeShell` (decision 11). Its stress step needs nothing but this note's decisions, so it can start beside any other.
+
+| Step | Needs | Builds | Done when |
+|---|---|---|---|
+| Helix 1: the stress test's helices | This note's decisions 3 and 8 taken | **`stress.cpp`** gains a helix set built after the 605 cases, each from its own seed, by the recipe of section 7.3, written as a C++ function the kernel's request will share: radii 0.5 to 50, pitches above the profile's height, 1 to 30 turns with whole and part last turns, both hands, both directions; discs, rectangles, and triangles; half fused to or cut from a cylinder with the automatic fuzzy value (section 3). **`stress-reference.json`** gains their entries, protected, by addition with the maintainer's OK | **Ten runs** are byte-identical on each checked platform, and the two platforms agree. **The 605 entries** are unchanged, byte for byte. **Every case's volume** is within 1e-5 of Pappus |
+| Helix 2: the helix in the kernel | Helix 1 | **The request:** `HelixSweep`, section 7.3: the profile's face, the axis, the pitch, n and f, the hand, and `reversed`, the solid and its history by turn and by profile element, refusals as data, the result checked valid after `ShapeFix_Solid`. **The fake kernel's** symbolic helix. **The time:** measured from 1 to 150 turns, setting decision 10's cap | **Hand values:** section 7.8's turns and shapes, through the request. **History:** each entry checked by hand on the spring and the square (4 turns: 4 side faces a curve, the start and end faces, the edges between turns). **Refusals:** a request OCCT can't build comes back as data, never a crash. **Determinism:** two workers and the pool agree byte for byte |
+| Helix 3: the helix features | Helix 2; the proportion (Planes 1, or here if the helix comes first) | **The types:** `helix` and `helix_cut` (section 7.1), read and written in canonical form; the gate (section 7.4); the profile's and the axis's checks (section 7.2); the turns worked out in integers. **The rebuild:** the faces step, the `HelixSweep` step, and the boolean step; S5, S7. **Names:** the turn role, naming scheme 9 (or the next), its proof `naming-scheme-9.silico`. **Patterns:** `copies.features` takes both. **Protected:** `document-schema.json`, the snapshots, `tools.json`, the scheme bump's one-line edits | **Section 7.8's values** through the document, on the real kernel. **References:** the end face's edge follows the end from 4 to 5 turns; turn 5's face is `reference_broken` with candidates after 4.5 to 4. **Refusals:** each of section 7.4's. **The three extent forms** give the same bytes |
+| Helix 4: the oracle | Helix 3 | **`tests/oracle/helices.silico`,** protected, added by the maintainer with its `oracle-reference.json` entries: section 7.8's cases and TestHelix's at angle 0, TNP's `SubHelix`, and H1, H3, H4, H7, and H11; **the harness** translates each as section 7.8 says, and compares names' text where FreeCAD's form is read | **Every case** matches FreeCAD 1.1.3 in volume, area, centre of mass, box, counts, and validity, to a B-spline sweep's tolerance |
+| Helix 5: the helix dialog | Helix 3, M5.8, the prototype's Coil approved | **Fusion's Coil laid out** for a sketch's profile (docs/ux/fusion.md, *Coil*): the profile's sketch, the *Axis* (picked in the sketch or the canvas), *Type* (the three forms), *Revolutions*, *Height*, *Pitch*, *Rotation* as the hand, and *Operation* Join or Cut, with SolidWorks' behaviour; the first pitch 1.1 × the profile's diagonal and height 3 × pitch, FreeCAD's proposal, which never meets itself | **OK** writes exactly what the typed `add_feature` would. **Turns that meet** are refused in the dialog with the refusal's words. **Cancel** restores the text byte for byte |
+
+## Decisions
+
+Open, each with a recommendation.
+
+1. **A solid feature from a sketch and an axis.** **Recommended:** the helix is a solid feature that sweeps its sketch's profile, as FreeCAD's AdditiveHelix is, with the axis in the sketch as a revolve's. *Alternatives:* (b) SolidWorks' way, a helix curve then a sweep along it: needs sweep first, a curve feature with no solid, and the sweep's orientation modes to give what FreeCAD's Frenet gives for free; (c) Fusion's primitive Coil with a section of four shapes: no thread profile of your own.
+2. **Two types.** **Recommended:** `helix` and `helix_cut`, as pad and pocket and revolve and groove, a cut's `base` required. *Alternatives:* (b) one type with an operation (Fusion's *Operation*, FreeCAD main's enum): a field no other sweep has; (c) FreeCAD's `Outside`, the common: no other feature has it either.
+3. **An edge a turn.** **Recommended:** FreeCAD's angle-0 rule, one path edge a turn and one for a part turn. It holds Pappus to 2.4e-7 at any number of turns, where one unbroken path loses 0.25% at 100 turns and is invalid at 300 (section 2), and it's what FreeCAD's tests assert (TNP's 14 faces). It costs a name for each turn (decision 9). *Alternative:* one path, one face a curve and names a sweep's, for helices of a few turns only.
+4. **Three extent forms, turns a proportion.** **Recommended:** `pitch_height`, `pitch_turns`, and `height_turns`, the two given values stored, the turns a proportion with nine decimals shared with the planes' `at` (construction-planes.md, decision 6), and the whole and part turns worked out in integers. SolidWorks, Fusion, and FreeCAD all offer the three, and a spring is specified by its turns. *Alternatives:* (b) pitch and height only, the dialog converting: an edit of the pitch then moves the turns, where the designer fixed them; (c) turns as any f64: `H/P` in floating point decides the number of edges, and so the names.
+5. **Cylindrical, about an axis in the sketch.** **Recommended:** no taper, growth, start angle, variable pitch, or twisted extrusion in the first cut (*Not in the first cut*), each a field added later without changing these. *Alternative:* FreeCAD's angle from the start: its cones are 1e-4 off Pappus and its negative angle runs backwards (section 2), so a taper needs its own study.
+6. **Turns that meet are refused.** **Recommended:** with a whole turn or more, a pitch at most the profile's extent along the axis plus 1e-7 is refused (SolidWorks' Thread Guidelines). FreeCAD builds overlapping and touching turns as valid solids, the overlap counted twice (H5, H6), which no check of validity would catch. The rule is conservative for a profile that could nest into its next turn. *Alternatives:* (b) the exact test, the profile against itself moved a pitch along the axis, in 2D: nested profiles pass, at the cost of a polygon test the core doesn't have; (c) FreeCAD's warning only.
+7. **The profile wholly off the axis.** **Recommended:** every point more than 1e-7 from the axis, stricter than a revolve's: FreeCAD's helix on the axis is invalid (AX_touch, so `testRectangle` is ported moved off it) and across it valid and wrong (AX_cross). *Alternative:* a revolve's rule, touching allowed, and the invalid result refused after OCCT builds it.
+8. **FreeCAD's build, step for step.** **Recommended:** the kernel builds exactly FreeCAD 1.1.3's angle-0 helix (section 1, steps 1 to 12), the radius × 100, the offset × 10000, both `LimitTolerance`s with `Tolerance` 0.1, and `ShapeFix_Solid`, then checks the result valid as every result is. The tolerances came from bug reports against booleans with exact cylinders (#17113, #9377), and the oracle compares like with like. No `Tolerance` in the file. *Alternatives:* (b) the true radius and no fixes: cleaner, its tolerances untested against those bugs, and the oracle no longer the same build; (c) a `tolerance` field, FreeCAD's: a number no user can choose well.
+9. **Turn names, scheme 9.** **Recommended:** a turn as a role in the source (`G turn2 s.sketch.Edge.c`), the end face's edges with no turn, so the elements of a turn keep their names through every edit that keeps the turn, and no reference moves silently to the edge between the old last turn and a new one. *Alternative:* FreeCAD's `n/m` ranks, no grammar beyond the type words, every side face renamed whenever the turns change.
+10. **At most 100 turns, for now.** **Recommended:** a cap of 100 in the gate, where FreeCAD 1.1.3 builds in 0.3 s, below the cliff it shows between 150 (0.2 s) and 200 (21 s) turns, 300 taking 279 s against the worker's 60; Helix 2 measures Silico's own kernel and finds the cliff's cause, and the cap is raised to what it shows. *Alternative:* FreeCAD's `INT_MAX`: a request that holds a worker until it's killed.
+11. **The helix needs no sweep.** **Recommended:** the plan's helix row drops "Sweep" from its needs, and its stress step starts when this note's decisions are taken. FreeCAD 1.1.3 has no auxiliary spine and reads no path from a sketch (section 1); the roadmap's "swept with an auxiliary spine" is FreeCAD before `c7d85ff9d9` (2024-03). *Alternative:* keep the plan's order.
+12. **`hand` as a word.** **Recommended:** `"right"` or `"left"`, a thread's words (SolidWorks' Thread, Fusion's Thread), defined by the right-hand rule about the direction of advance. *Alternatives:* FreeCAD's `left_handed: false`; SolidWorks' helix's Clockwise and Counterclockwise, whose meaning depends on where you look from.
+
+## Protected files the implementation touches
+
+For the maintainer's approval, by addition, and the scheme bump's one-line edits; nothing else protected changes.
+
+- `tests/determinism/stress-reference.json`: the helix set's entries, the 605 unchanged (Helix 1); `tests/determinism/README.md` is not protected and says what the set covers.
+- `crates/silico-core/tests/contract/document-schema.json`: the `helix` and `helix_cut` types; `copies.features` taking them; the `ElementName` description gaining the turn; the proportion, if the planes haven't added it.
+- `crates/silico-core/tests/contract/commands/add_feature.json` and `remove_feature.json`: the two types.
+- `crates/silico-core/tests/contract/naming-scheme-9.silico`, new: a spring, a thread cut, a part turn, a pattern of a helix, and a chamfer on an end edge and on a turn's edge, saved by `silico fmt` on the real kernel.
+- **The scheme bump's one-line edits** (8 → 9): `"naming"` in the documents of `tests/golden/`, the `version` and `replace_text` examples, and the `NamingScheme` enum, as hole.md lists them for 8.
+- `crates/silico-mcp/tests/contract/tools.json`: `add_feature`'s and `remove_feature`'s schemas as the core's snapshots build them, and the `PATTERNS` tip's "`copies` names a `hole` to copy as it names a pocket" gaining the helix, every old byte kept.
+- `tests/oracle/helices.silico`, new, and `tests/determinism/oracle-reference.json`'s entries for it.
