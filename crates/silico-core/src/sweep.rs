@@ -192,7 +192,11 @@ fn on_arc(start_angle: f64, end_angle: f64, angle: f64) -> bool {
 /// the line's left), closed-form (design S6): a line's ends; an arc's ends, and its circle's
 /// two points farthest from the line where they lie on the arc; a circle's centre ± its
 /// radius.
-fn reach(edge: &crate::profile::Edge, origin: [f64; 2], direction: [f64; 2]) -> (f64, f64) {
+pub(crate) fn reach(
+    edge: &crate::profile::Edge,
+    origin: [f64; 2],
+    direction: [f64; 2],
+) -> (f64, f64) {
     let side = |p: [f64; 2]| side(origin, direction, p);
     match edge.sent {
         silico_protocol::Curve::Line { start, end } => {
@@ -663,14 +667,15 @@ pub struct Measured {
 /// profile of several is refused before any kernel step, with or without a base that would
 /// join them. `invalid_input`, naming the feature and its `sketch`, the elements the
 /// sketch's, where they're fixed: every region's outer-loop curves in region order (the
-/// first hundred, and their total). A pocket or a groove takes every region.
+/// first hundred, and their total). A pocket or a groove takes every region; a helix cut,
+/// as a helix, one (docs/ports/helix.md, 7.2).
 pub fn check_regions(
     feature: &FeatureId,
     kind: SweepFeature,
     sketch: &FeatureId,
     profile: &Profile,
 ) -> Result<(), Error> {
-    if !kind.adds() || profile.regions.len() <= 1 {
+    if !(kind.adds() || kind == SweepFeature::HelixCut) || profile.regions.len() <= 1 {
         return Ok(());
     }
     let loops: Vec<Vec<String>> = profile
@@ -720,15 +725,21 @@ pub fn check_regions(
         .with_parameter("sketch")
         .with_elements(listed)
         .with_elements_total(total as u64)
-        .with_suggestion(format!(
-            "{} each region from its own sketch, or join them into one region; a {} takes several",
-            kind.word(),
-            if kind == SweepFeature::Pad {
-                "pocket"
-            } else {
-                "groove"
-            }
-        )))
+        .with_suggestion(match kind {
+            SweepFeature::Helix | SweepFeature::HelixCut => format!(
+                "sweep each region in a {} of its own sketch, or join them into one region",
+                kind.word()
+            ),
+            _ => format!(
+                "{} each region from its own sketch, or join them into one region; a {} takes several",
+                kind.word(),
+                if kind == SweepFeature::Pad {
+                    "pocket"
+                } else {
+                    "groove"
+                }
+            ),
+        }))
 }
 
 /// `a and b`, `a; b; and c`: the loops, each its curves joined by commas.
