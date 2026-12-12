@@ -178,11 +178,12 @@ fn the_plane_file_holds_every_case_of_the_step() {
     // The sketch on the reversed three-point plane is reversed itself.
     let mut three = all[5].clone();
     assert!(sketch_attachment(&mut three).reversed);
-    // normal_to_edge's datums are at a quarter of their edges, a line's and a circle's.
-    for case in [&all[6], &all[13]] {
+    // normal_to_edge's datums: a quarter along a line, and an eighth round a circle, where
+    // walking it the other way would give another normal.
+    for (case, at) in [(&all[6], 0.25), (&all[13], 0.125)] {
         assert!(case.model.iter().any(|f| matches!(
             f,
-            PartDesignFeature::Datum(d) if d.mode == "NormalToEdge" && d.at == Some(0.25)
+            PartDesignFeature::Datum(d) if d.mode == "NormalToEdge" && d.at == Some(at)
         )));
     }
     // The sketch whose stored x lies off its plane is turned a quarter about the datum's z.

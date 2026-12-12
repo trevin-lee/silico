@@ -1675,13 +1675,13 @@
     "topology": "24e6ef92cb7923ed"
   },
   "normal_to_circle": {
-    "brep": "4693ea3b3e8f2e29",
+    "brep": "1bdc681c5b47398b",
     "cameras": "4f8e83b6716b9928",
-    "history": "bfb4e871a061811c",
-    "measures": "f8417e082b2d2a60",
-    "mesh": "a0e2f90821e26838",
-    "summary": "2e3121573dd19f3c",
-    "topology": "43e3f8dbf9b9f735"
+    "history": "ea64335446bfcfaa",
+    "measures": "97ce019336eec4cb",
+    "mesh": "5de2ee1e829060e6",
+    "summary": "7a92b439aa342df1",
+    "topology": "a1e00753fca13671"
   },
   "normal_to_edge": {
     "brep": "98bb277f3cc4a72f",

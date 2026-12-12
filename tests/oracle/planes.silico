@@ -623,21 +623,21 @@
       "type": "plane",
       "v": 1,
       "name": "normal_to_circle_plane",
-      "method": {"type": "normal_to_edge", "edge": "c0000001.cylinder.Edge3", "at": 0.25},
+      "method": {"type": "normal_to_edge", "edge": "c0000001.cylinder.Edge3", "at": 0.125},
       "reversed": false,
-      "note": "On the cylinder's top circle, Edge3, from (10, 0, 10) right-handed about +Z, at a quarter of its length: p (0, 10, 10), n -X, d 0. FreeCAD's datum NormalToEdge at 0.25: origin (0, 10, 10), z +X, x +Y; reversed, z -X, x -Y. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed true."
+      "note": "On the cylinder's top circle, Edge3, from (10, 0, 10) right-handed about +Z, an eighth of its length round: p (5 sqrt2, 5 sqrt2, 10), n (-sqrt2/2, sqrt2/2, 0), d 0 (walked the other way, n would be (-sqrt2/2, -sqrt2/2, 0)). FreeCAD's datum NormalToEdge at 0.125: origin p, z (sqrt2/2, -sqrt2/2, 0), x (sqrt2/2, sqrt2/2, 0); reversed, z n, x (-sqrt2/2, -sqrt2/2, 0). FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed true."
     },
     {
       "id": "s0000013",
       "type": "sketch",
       "v": 1,
       "name": "normal_to_circle_profile",
-      "plane": {"feature": "w0000014", "x": "-y", "reversed": false},
+      "plane": {"feature": "w0000014", "x": "+z", "reversed": false},
       "points": [
-        {"id": "pa000001", "x": -5, "y": 6, "construction": false},
-        {"id": "pa000002", "x": 1, "y": 6, "construction": false},
-        {"id": "pa000003", "x": 1, "y": 13, "construction": false},
-        {"id": "pa000004", "x": -5, "y": 13, "construction": false}
+        {"id": "pa000001", "x": 6, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 13, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 13, "y": 7, "construction": false},
+        {"id": "pa000004", "x": 6, "y": 7, "construction": false}
       ],
       "lines": [
         {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
@@ -648,7 +648,7 @@
       "circles": [],
       "arcs": [],
       "constraints": [],
-      "note": "Silico's frame: origin (0, 0, 0), x -Y, y +Z. FreeCAD's sketch FlatFace on the datum: origin (0, 10, 10), x -Y, y +Z; moved 10 along its x and -10 along its y. FreeCAD: offset 10 -10 0; axis 0 0 1; angle 0; reversed false."
+      "note": "Silico's frame: origin (0, 0, 0), x +Z, y r = (sqrt2/2, sqrt2/2, 0). FreeCAD's sketch FlatFace on the datum: origin p, x -r, y +Z; turned 90 degrees about its z, and moved 10 along its x and -10 along its y. FreeCAD: offset 10 -10 0; axis 0 0 1; angle 90; reversed false."
     },
     {
       "id": "p0000013",
@@ -658,8 +658,8 @@
       "base": "c0000001",
       "sketch": "s0000013",
       "extent": {"type": "one_side", "length": 5, "reversed": false},
-      "note": "A 6 x 7 rectangle from (-5, 6), at y -1 to 5 and z 6 to 13, padded 5 along -X: x -5 to 0, inside the cylinder (its corners at most sqrt 50 from the axis) up to its top, z = 10, and a 5 x 6 x 3 block above it. Volume 1000 pi + 90; area the cylinder's 400 pi + the block's four sides 2 (6 x 3) + 2 (5 x 3). Expected: volume 3231.592653589793; area 1322.6370614359173; faces 8; edges 15; vertices 10; box -10 -10 0 10 10 13; center -0.06962511186243113 0.055700089489944905 5.181025290842322.",
-      "fingerprint": {"volume": 3231.592654, "area": 1322.637061, "center": [-0.069625, 0.0557, 5.181025], "bbox": [-10, -10, 0, 10, 10, 13], "faces": 8, "edges": 15, "vertices": 10}
+      "note": "A 7 x 6 rectangle from (6, 1), z 6 to 13 and 1 to 7 out along r, padded 5 along n: a point u Z + v r + t n is ((v - t) sqrt2/2, (v + t) sqrt2/2, u), inside the cylinder (at most sqrt 74 from the axis) up to its top, z = 10, and a 6 x 5 x 3 block above it, its centre at v 4, t 2.5, z 11.5. Volume 1000 pi + 90; area the cylinder's 400 pi + the block's four sides 2 (6 x 3) + 2 (5 x 3). Expected: volume 3231.592653589793; area 1322.6370614359173; faces 8; edges 15; vertices 10; box -10 -10 0 10 10 13; center 0.029539433243278197 0.12800421072087217 5.181025290842322.",
+      "fingerprint": {"volume": 3231.592654, "area": 1322.637061, "center": [0.029539, 0.128004, 5.181025], "bbox": [-10, -10, 0, 10, 10, 13], "faces": 8, "edges": 15, "vertices": 10}
     }
   ]
 }
