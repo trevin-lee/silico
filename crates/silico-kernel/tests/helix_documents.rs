@@ -5,7 +5,7 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, chamfer, fillet, rod, spring};
-use super::pattern_docs::{self, failure, map, names, summary};
+use super::pattern_docs::{self, failure, map, names, of, polar, summary};
 use super::sweeps::{circles, rectangle};
 
 use std::collections::BTreeSet;
@@ -430,4 +430,40 @@ fn turns_that_meet_are_refused_and_half_a_turn_of_the_same_builds() {
         80.0 * PI * PI,
         VOLUME,
     );
+}
+
+#[test]
+fn a_three_start_thread_cut_three_times_names_each_start_by_its_copy() {
+    // Section 7.8: a `helix_cut` on a rod r 10 h 30, a rectangle r 9 to 11 and 1 tall, 5
+    // turns at pitch 4, patterned 3 about the rod's axis: each start a third of a pitch, 4/3,
+    // above the last, more than the profile's height, so none meets another. Each cut removes
+    // its inside half's sweep, 1 · 2π · 9.5 · 5 = 95π, so 3000π − 285π = 2715π; each copy's
+    // turns are named under its own `C1` and `C2`.
+    let model = built(&[
+        rod("a0000001", "10", "30"),
+        rectangle("s0000001", "xz", [9.0, 1.0], 2.0, 1.0),
+        Helix::new("4", "20").cut("a0000001").text(),
+        polar("t0000001", "x0000001", &of("x0000001"), "z", "360", 3),
+    ]);
+    assert_close(
+        "one start",
+        summary(&model, "x0000001").volume,
+        2905.0 * PI,
+        VOLUME,
+    );
+    let s = summary(&model, "t0000001");
+    assert!(s.valid);
+    assert_close("three starts", s.volume, 2715.0 * PI, VOLUME);
+    let got: BTreeSet<String> = names(&map(&model, "t0000001"))
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    for copy in 1..=2 {
+        for turn in 1..=5 {
+            let name = format!(
+                "t0000001.polar_pattern.Face(C{copy} x0000001.helix_cut.Face(G turn{turn} s0000001.sketch.Edge.na000001))"
+            );
+            assert!(got.contains(&name), "{name} isn't among {got:?}");
+        }
+    }
 }
