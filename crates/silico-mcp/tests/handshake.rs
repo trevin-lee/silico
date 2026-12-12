@@ -73,7 +73,7 @@ fn initialize_answers_with_the_pinned_revision_whatever_the_client_asks() {
         "{instructions}"
     );
     assert!(
-        instructions.contains("`plane: {\"feature\": <its ID>}`"),
+        instructions.contains("`plane: {\"feature\": <its ID>, \"reversed\": false}`"),
         "{instructions}"
     );
     assert!(

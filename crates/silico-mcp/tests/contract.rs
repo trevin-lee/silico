@@ -203,7 +203,13 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
             said(name, "To sketch or mirror on a plane that isn't"),
             "{name}"
         );
-        assert!(said(name, "`plane: {\"feature\": <its ID>}`"), "{name}");
+        assert!(
+            said(
+                name,
+                "`plane: {\"feature\": <its ID>, \"reversed\": false}`"
+            ),
+            "{name}"
+        );
     }
     for name in [
         "sketch_split",

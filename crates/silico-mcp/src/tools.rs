@@ -231,7 +231,7 @@ pub const HOLES: &str = "To drill holes, sketch a point where each goes (every p
 /// How to build on a plane of one's own (docs/ports/construction-planes.md), extending
 /// [`SKETCH_FIRST`]: said after [`HOLES`] in `initialize`'s instructions, and at the end of
 /// `add_feature`'s and `plane`'s descriptions.
-pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` by its `method`: `offset` (a `distance` from a plane), `angle` (an `angle` from a plane about a `hinge` edge), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length); `reversed` flips its normal. Sketch on it with `plane: {\"feature\": <its ID>}`, mirror about it with `plane: <its ID>`, and read where it landed with `plane`.";
+pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` with a `method` and `reversed` (which flips its normal), the `method`'s `type` one of `offset` (a `distance` `from` a plane), `angle` (an `angle` `from` a plane about a `hinge`, an edge or the axis `x`, `y`, or `z`), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length). Sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}`, its `x` left out for the plane's `default_x`; mirror about it with `plane: <its ID>`; and read where it landed with `plane`.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
