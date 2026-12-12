@@ -1,7 +1,8 @@
 //! The oracle's cases (tests/oracle/, protected) match FreeCAD; every operation has its
 //! cases; every document there is laid out in canonical form; a sample of generated cases
-//! matches too (`pixi run oracle-sweep` runs 500); and the harness sees a wrong result. Needs the FreeCAD oracle (`pixi install -e oracle`) and
-//! the kernel worker built (`cargo nextest run --workspace` builds it).
+//! matches too (`pixi run oracle-sweep` runs 500); and the harness sees a wrong result.
+//! Needs the FreeCAD oracle (`pixi install -e oracle`) and the kernel worker built (`cargo
+//! nextest run --workspace` builds it).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
