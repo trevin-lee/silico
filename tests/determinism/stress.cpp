@@ -1,7 +1,8 @@
 // Determinism stress probe: ~600 randomized OCCT operations from a seeded
 // integer generator, each written as exact bits (or its exact error), so
-// builds on different machines can be compared bit for bit.
-// Usage: stress <output.json> [cases]
+// builds on different machines can be compared bit for bit. After them come
+// the helices (docs/ports/helix.md, section 3), built by the kernel's recipe.
+// Usage: stress <output.json> [cases]   (cases: how many of the 605; the helices follow)
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -47,6 +48,10 @@
 #include <gp_Circ.hxx>
 #include <gp_Trsf.hxx>
 
+#include "silico-kernel/cpp/boolean.h"
+#include "silico-kernel/cpp/helix.h"
+
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -294,6 +299,180 @@ std::string escape(const std::string& s) {
   return out;
 }
 
+// An exception as an entry's error: its type and message as OCCT 7.9 gives them (its
+// Standard_Failure isn't a std::exception), or a standard exception's message.
+std::string failureOf(const Standard_Failure& e) {
+  const char* message = e.GetMessageString();
+  return std::string("\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
+         escape(message != nullptr ? message : "") + "\"";
+}
+std::string failureOf(const std::exception& e) { return std::string("\"error\": \"std: ") + escape(e.what()) + "\""; }
+
+// ---- Helices (docs/ports/helix.md, section 3, Helix 1) ----
+//
+// Each built by the kernel's own recipe (crates/silico-kernel/cpp/helix.h): a profile in a
+// half-plane of a random frame, swept about the frame's z, then for half of them a
+// rectangle straddling a coaxial cylinder's radius, fused with it or cut from it as the
+// kernel's booleans are. Each entry writes its case's numbers as exact bits besides its
+// summary, and check-helix-hand.py works each volume out from them by Pappus. Seeded apart
+// from every case before them, and written after them, so they move no earlier entry.
+
+constexpr int kHelices = 60;  // helix000 to helix059: the last five, 45 to 100 turns
+// Rng{n}'s stream is Rng{n - 1}'s a step on, so each helix's seed is a million past the
+// last, every stream its own, and past every earlier case's.
+constexpr uint64_t kHelixSeed = 1000000;
+
+enum HelixProfile { kDisc, kRectangle, kTriangle };
+enum HelixOp { kAlone, kFuse, kCut };
+
+struct HelixCase {
+  HelixProfile profile;
+  HelixOp op;
+  gp_Ax2 frame;     // the axis is its z, through its origin; the profile in its x, z half-plane
+  double base;      // the axis point the kernel is given, this far along z from the origin
+  std::vector<double> points;  // the profile in (x, z): a disc's centre then its radius, or
+                               // a polygon's corners in turn
+  double pitch;
+  uint32_t whole;
+  double part;
+  bool left;
+  bool reversed;
+  double cylinder[3];  // the cylinder's radius, and where it starts and ends along z
+  gp_Dir seam;         // the cylinder's x, where its seam lies
+};
+
+gp_Pnt inFrame(const gp_Ax2& f, double x, double z) {
+  return f.Location().Translated(gp_Vec(f.XDirection()) * x + gp_Vec(f.Direction()) * z);
+}
+
+// A direction perpendicular to `n`, at random.
+gp_Dir perpendicular(const gp_Dir& n, Rng& r) {
+  for (;;) {
+    gp_Vec v(r.dir());
+    v -= gp_Vec(n) * v.Dot(gp_Vec(n));
+    if (v.SquareMagnitude() > 0.05) return gp_Dir(v);
+  }
+}
+
+HelixCase helixCase(int k, Rng& r) {
+  HelixCase c{};
+  c.frame = r.ax2(20);
+  c.base = r.uni(-30, 30);
+  // The profile's distance from the axis, 1 to 50, in two decades, and the profile at
+  // least 0.5 across the axis and along it. Nearer the axis or thinner, the sweep's error,
+  // its surfaces up to about 3e-6 off their own, passes 1e-5 of the volume, on FreeCAD
+  // 1.1.3 as here (README.md, Helices).
+  double at = (r.pick(2) ? 1 : 5) * r.uni(1, 10);
+  double w = 0.25 + (0.5 * at - 0.25) * r.uni(0, 1);  // half its width, across the axis
+  double z0 = r.uni(-10, 10);
+  double extent;  // its span along the axis
+  c.op = k % 2 == 0 ? kAlone : k % 4 == 1 ? kFuse : kCut;
+  // Three lone helices of less than a turn, one of each profile.
+  int under = k == 14 ? kDisc : k == 34 ? kTriangle : k == 54 ? kRectangle : -1;
+  c.profile = c.op != kAlone ? kRectangle : under >= 0 ? HelixProfile(under) : HelixProfile(r.pick(3));
+  if (c.profile == kDisc) {
+    c.points = {at, z0, w};
+    extent = 2 * w;
+  } else if (c.profile == kRectangle) {
+    extent = 0.5 + at * r.uni(0, 0.75);
+    c.points = {at - w, z0, at + w, z0, at + w, z0 + extent, at - w, z0 + extent};
+  } else {
+    extent = 0.5 + at * r.uni(0, 0.75);
+    c.points = {at - w, z0, at + w, z0 + extent * r.uni(0, 0.6), at + w * r.uni(-1, 1), z0 + extent};
+  }
+  // 0 to 30 turns, then 45 to 100 for the last five; whole, or with a part turn.
+  static const uint32_t many[5] = {45, 64, 80, 99, 100};
+  c.whole = under >= 0 ? 0 : k < kHelices - 5 ? uint32_t(r.pick(31)) : many[k - (kHelices - 5)];
+  c.part = c.whole == 0 ? r.uni(0.1, 0.95) : (r.pick(2) || c.whole == 100) ? 0 : r.uni(0.05, 0.95);
+  // Above the profile's span, so no turn meets the next; under a turn, any pitch.
+  c.pitch = extent * (c.whole == 0 ? r.uni(0.3, 3) : r.uni(1.1, 3));
+  c.left = r.pick(2);
+  c.reversed = r.pick(2);
+  if (c.op != kAlone) {
+    double a = c.points[0], b = c.points[2];
+    double advance = c.pitch * (double(c.whole) + c.part);
+    double lo = c.reversed ? z0 - advance : z0, hi = c.reversed ? z0 + extent : z0 + extent + advance;
+    double margin = c.pitch * r.uni(0.5, 1.5);
+    c.cylinder[0] = a + (b - a) * r.uni(0.25, 0.75);
+    c.cylinder[1] = lo - margin;
+    c.cylinder[2] = hi + margin;
+    c.seam = r.pick(2) ? c.frame.XDirection() : perpendicular(c.frame.Direction(), r);
+  }
+  return c;
+}
+
+TopoDS_Face helixProfile(const HelixCase& c) {
+  if (c.profile == kDisc) {
+    gp_Circ circle(gp_Ax2(inFrame(c.frame, c.points[0], c.points[1]), c.frame.YDirection(), c.frame.XDirection()),
+                   c.points[2]);
+    return BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle)));
+  }
+  BRepBuilderAPI_MakePolygon polygon;
+  for (size_t i = 0; i < c.points.size(); i += 2) polygon.Add(inFrame(c.frame, c.points[i], c.points[i + 1]));
+  polygon.Close();
+  return BRepBuilderAPI_MakeFace(polygon.Wire());
+}
+
+// A boolean set up as the kernel sets one up (boolean.h, which bridge.cpp's run_boolean
+// shares): FreeCAD 1.1.3's automatic fuzzy value, non-destructive, single-threaded.
+TopoDS_Shape helixBoolean(BRepAlgoAPI_BooleanOperation& maker, const TopoDS_Shape& base, const TopoDS_Shape& tool) {
+  TopTools_ListOfShape arguments, tools;
+  arguments.Append(base);
+  tools.Append(tool);
+  silico_boolean::set_up(maker, arguments, tools);
+  maker.Build();
+  if (maker.HasErrors() || !maker.IsDone()) throw Standard_Failure("the boolean couldn't be built");
+  return maker.Shape();
+}
+
+TopoDS_Shape helix(const HelixCase& c) {
+  silico_helix::HelixInput input{helixProfile(c),
+                                 c.frame.Location().Translated(gp_Vec(c.frame.Direction()) * c.base),
+                                 c.frame.Direction(),
+                                 c.pitch,
+                                 c.whole,
+                                 c.part,
+                                 c.left,
+                                 c.reversed};
+  TopoDS_Shape swept = silico_helix::build_helix(input).solid;
+  if (c.op == kAlone) return swept;
+  gp_Ax2 at(c.frame.Location().Translated(gp_Vec(c.frame.Direction()) * c.cylinder[1]), c.frame.Direction(), c.seam);
+  TopoDS_Shape cylinder = BRepPrimAPI_MakeCylinder(at, c.cylinder[0], c.cylinder[2] - c.cylinder[1]).Shape();
+  if (c.op == kFuse) {
+    BRepAlgoAPI_Fuse fuse;
+    return helixBoolean(fuse, cylinder, swept);
+  }
+  BRepAlgoAPI_Cut cut;
+  return helixBoolean(cut, cylinder, swept);
+}
+
+std::string hexList(const double* v, size_t n) {
+  std::string s = "[";
+  for (size_t i = 0; i < n; ++i) s += std::string(i ? ", " : "") + "\"" + hexd(v[i]) + "\"";
+  return s + "]";
+}
+
+// The case's numbers, each double as its bits.
+std::string helixNumbers(const HelixCase& c) {
+  static const char* profiles[3] = {"disc", "rectangle", "triangle"};
+  static const char* ops[3] = {"alone", "fuse", "cut"};
+  const gp_Ax2& f = c.frame;
+  double frame[9] = {f.Location().X(),   f.Location().Y(),   f.Location().Z(),   f.Direction().X(), f.Direction().Y(),
+                     f.Direction().Z(),  f.XDirection().X(), f.XDirection().Y(), f.XDirection().Z()};
+  std::ostringstream o;
+  o << "\"helix\": {\"profile\": \"" << profiles[c.profile] << "\", \"op\": \"" << ops[c.op]
+    << "\", \"frame\": " << hexList(frame, 9) << ", \"base\": \"" << hexd(c.base)
+    << "\", \"points\": " << hexList(c.points.data(), c.points.size()) << ", \"pitch\": \"" << hexd(c.pitch)
+    << "\", \"whole\": " << c.whole << ", \"part\": \"" << hexd(c.part) << "\", \"hand\": \""
+    << (c.left ? "left" : "right") << "\", \"reversed\": " << (c.reversed ? 1 : 0);
+  if (c.op != kAlone) {
+    double seam[3] = {c.seam.X(), c.seam.Y(), c.seam.Z()};
+    o << ", \"cylinder\": " << hexList(c.cylinder, 3) << ", \"seam\": " << hexList(seam, 3);
+  }
+  o << "}";
+  return o.str();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -313,15 +492,35 @@ int main(int argc, char** argv) {
     try {
       body = summarize(makeCase(kind, r), kind == 10);
     } catch (const Standard_Failure& e) {
-      // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
-      // std::exception).
-      const char* message = e.GetMessageString();
-      body = std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
-             escape(message != nullptr ? message : "") + "\"}";
+      body = "{" + failureOf(e) + "}";
     } catch (const std::exception& e) {
-      body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\"}";
+      body = "{" + failureOf(e) + "}";
     }
     std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(), i + 1 == cases ? "" : ",");
+  }
+  // The helices, after every case: added after the reference's earlier entries, which stay
+  // byte for byte as they were, so each leads with its comma, except the first, when there are no cases.
+  for (int k = 0; k < kHelices; ++k) {
+    Rng r{kHelixSeed * static_cast<uint64_t>(k + 1)};
+    HelixCase c = helixCase(k, r);
+    std::string body;
+    try {
+      TopoDS_Shape result = helix(c);
+      TopTools_IndexedMapOfShape solids;
+      TopExp::MapShapes(result, TopAbs_SOLID, solids);
+      if (result.IsNull()) {
+        body = "{\"null\": 1";
+      } else {
+        body = summarize(result, false);
+        body.pop_back();  // the closing brace
+      }
+      body += ", \"solids\": " + std::to_string(solids.Extent()) + ", " + helixNumbers(c) + "}";
+    } catch (const Standard_Failure& e) {
+      body = "{" + failureOf(e) + ", " + helixNumbers(c) + "}";
+    } catch (const std::exception& e) {
+      body = "{" + failureOf(e) + ", " + helixNumbers(c) + "}";
+    }
+    std::fprintf(out, "  %s\"helix%03d\": %s\n", cases > 0 || k > 0 ? "," : "", k, body.c_str());
   }
   std::fprintf(out, "}\n");
   std::fclose(out);

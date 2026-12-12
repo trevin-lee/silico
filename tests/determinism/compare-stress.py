@@ -10,6 +10,8 @@ import sys
 
 KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
          "revolve", "bspline prism", "loft", "pipe sweep", "mesh"]
+HELIX = len(KINDS)  # the helices, named helix000 on, after every kind's cases
+KINDS.append("helix")
 
 
 def as_double(h):
@@ -22,7 +24,7 @@ def main(a_path, b_path):
     per_kind = collections.defaultdict(lambda: [0, 0, 0])  # identical, differ, errors-in-both
     worst = []
     for case, ra in a.items():
-        kind = int(case.split("kind")[1])
+        kind = HELIX if case.startswith("helix") else int(case.split("kind")[1])
         rb = b[case]
         if ra == rb:
             per_kind[kind][0] += 1
