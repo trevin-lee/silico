@@ -272,7 +272,8 @@ pub fn check(
         };
         // A larger pitch or fewer turns is offered only where the gate takes one that parts
         // them: a pitch past the profile's extent and the tolerance keeps `pitch_turns`'
-        // height within a kilometre; and `height_turns`' fewer turns, strictly under the
+        // height, with the profile's reach, within a kilometre (the reach check's own sum,
+        // which a height within a kilometre alone can still pass); and `height_turns`' fewer turns, strictly under the
         // height over that extent, in billionths of a turn, aren't a sliver.
         let clear = tall + tolerance;
         let (parameter, larger) = match extent {
@@ -287,7 +288,7 @@ pub fn check(
             }
             HelixExtent::PitchTurns { .. } => (
                 "extent.pitch",
-                (clear * all < MAX_LENGTH).then_some("make the pitch"),
+                (turning_reach + clear * all <= MAX_LENGTH).then_some("make the pitch"),
             ),
             HelixExtent::PitchHeight { .. } => ("extent.pitch", Some("make the pitch")),
         };

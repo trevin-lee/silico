@@ -836,6 +836,46 @@ fn the_turn_forms_are_refused_in_their_own_words() {
         "make the profile shorter along the axis",
         &[],
     );
+    // The offer counts the reach too: a strip 10000 tall 100000 out reaches 100125.9 from
+    // the origin, so a pitch past 10000 in 95 turns, rising past 950000, is past a
+    // kilometre with it, though its height alone isn't. In 89 turns it isn't, and the pitch
+    // offered, 10000.001, builds: 890000.089 high, 990126.0 with the reach.
+    let strip = || rectangle("s0000001", "xz", [100000.0, -5000.0], 1.0, 10000.0);
+    assert_refused(
+        &[strip(), Helix::pitch_turns("9000", "95").text()],
+        "extent.pitch",
+        "helix x0000001's turns meet: its profile is 10000 mm tall along the axis, and its pitch is 9000 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
+    );
+    assert_refused(
+        &[strip(), Helix::pitch_turns("9000", "89").text()],
+        "extent.pitch",
+        "helix x0000001's turns meet: its profile is 10000 mm tall along the axis, and its pitch is 9000 mm, so each turn overlaps the next",
+        "make the pitch more than 10000 mm, or the profile shorter along the axis",
+        &[],
+    );
+    let rebuild = engine();
+    summary(
+        &published(
+            &rebuild,
+            &[strip(), Helix::pitch_turns("10000.001", "89").text()],
+        ),
+        "x0000001",
+    );
+    // And height_turns' fewer turns, followed, build: 0.000021 in 0.00001 of a turn is a
+    // pitch of 2.1 against the disc's 2.
+    let rebuild = engine();
+    summary(
+        &published(
+            &rebuild,
+            &[
+                disc_at([10.0, 0.0]),
+                Helix::height_turns("0.000021", "0.00001").text(),
+            ],
+        ),
+        "x0000001",
+    );
     // At the boundary: 0.00002 against the disc's 2 is 0.00001 of a turn's pitch exactly,
     // the fewest turns the gate takes, and that pitch is 2, touching, so no fewer turns part
     // them. 0.000021 can: 0.000010499 of a turn is a pitch of 2.0002.
