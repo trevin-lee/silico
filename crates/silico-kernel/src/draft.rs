@@ -164,3 +164,43 @@ fn refusal_of(report: &ffi::DraftReport, tips: &BTreeMap<u32, u32>) -> Refusal {
         _ => Refusal::DraftBuildRefused { status, problem },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn built_refused(problem_kind: ffi::Kind, problem_index: u32) -> Refusal {
+        let report = ffi::DraftReport {
+            stage: ffi::DraftStage::Build,
+            face: 0,
+            status: 3,
+            problem_kind,
+            problem_index,
+            reached: Vec::new(),
+        };
+        refusal_of(&report, &BTreeMap::new())
+    }
+
+    #[test]
+    fn a_problem_numbered_zero_names_no_element_whatever_its_kind() {
+        // Elements are numbered from 1: a kind with the number 0 is no element, so the
+        // refusal names none rather than a Face0.
+        assert_eq!(
+            built_refused(ffi::Kind::Face, 0),
+            Refusal::DraftBuildRefused {
+                status: DraftStatus::from_code(3),
+                problem: None,
+            }
+        );
+        assert_eq!(
+            built_refused(ffi::Kind::Face, 1),
+            Refusal::DraftBuildRefused {
+                status: DraftStatus::from_code(3),
+                problem: Some(ElementRef {
+                    kind: silico_protocol::ElementKind::Face,
+                    index: 1,
+                }),
+            }
+        );
+    }
+}

@@ -24,17 +24,19 @@ use super::kernel::kernel;
 use super::numbers::relative_error;
 use crate::wait::WAIT;
 use silico_core::ErrorCode;
-use silico_core::kernel::{Blob, Generation, Primitive, ShapeData, Surface};
+use silico_core::kernel::{Blob, Generation, KernelWorker, Primitive, ShapeData, Surface};
 use silico_core::worker::Worker;
 use silico_kernel::{
     BooleanOp, Drafted, KernelError, KernelErrorKind, MAX_LENGTH, Shape, boolean, describe_whole,
     draft, fillet, from_brep, from_text_brep, make, summarize, to_brep, translate,
 };
 use silico_protocol::{
-    DRAFT_ANGLE_FLOOR, ElementRef, LooseElements, Op, Operation, Refusal, Reply,
+    DRAFT_ANGLE_FLOOR, DebugOp, ElementRef, LooseElements, Misbehavior, Op, Operation, Refusal,
+    Reply,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
+const TEST_WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-test-worker");
 
 /// The relative precision a volume by hand is held to: the summary integrates to 1e-9.
 const PRECISE: f64 = 1e-8;
@@ -828,6 +830,29 @@ fn angle() -> impl Strategy<Value = f64> {
 /// anywhere from two heights below to two above.
 fn height() -> impl Strategy<Value = f64> {
     prop_oneof![Just(0.0), Just(0.5), Just(1.0), -2.0..3.0f64]
+}
+
+#[test]
+fn a_worker_whose_draft_history_is_bad_is_refused_and_stopped() {
+    // The test worker misnumbers a draft's history, or gives it none of its input: the core
+    // refuses the draft as a protocol error and stops the worker, as it does a build's.
+    for how in [Misbehavior::BadHistory, Misbehavior::HistoryForNoInputs] {
+        let mut w = Worker::spawn(Path::new(TEST_WORKER)).unwrap();
+        w.call(Generation(0), Op::Debug(DebugOp::Misbehave(how)), WAIT)
+            .unwrap();
+        let mut k = KernelWorker::from_worker(w);
+        let c = k
+            .make(Primitive::Box {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            })
+            .unwrap();
+        let e = k.draft(&c, &[1], radians(5.0), ORIGIN, UP, UP).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::ProtocolError, "{how:?}: {e:?}");
+        let after = k.summarize(&c).unwrap_err();
+        assert_eq!(after.code(), ErrorCode::WorkerCrashed, "{how:?}: {after}");
+    }
 }
 
 proptest! {
