@@ -728,6 +728,28 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             head: silico_core::document::HoleHead::None,
             extent: silico_core::document::HoleExtent::ThroughAll { reversed: false },
         },
+        Operation::Helix {
+            base: None,
+            sketch: id("00000000"),
+            axis: silico_core::document::Axis::YAxis,
+            extent: silico_core::document::HelixExtent::PitchHeight {
+                pitch: Length::from_nm(5_000_000),
+                height: Length::from_nm(20_000_000),
+                reversed: false,
+            },
+            hand: silico_core::document::HelixHand::Right,
+        },
+        Operation::HelixCut {
+            base: id("00000000"),
+            sketch: id("00000000"),
+            axis: silico_core::document::Axis::XAxis,
+            extent: silico_core::document::HelixExtent::PitchHeight {
+                pitch: Length::from_nm(1_500_000),
+                height: Length::from_nm(30_000_000),
+                reversed: true,
+            },
+            hand: silico_core::document::HelixHand::Left,
+        },
     ];
     let names: Vec<&str> = samples.iter().map(Operation::type_name).collect();
     assert_eq!(names, FEATURE_TYPES);

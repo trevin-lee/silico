@@ -23,7 +23,8 @@ use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset
 use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
-    Axis, Document, ExtentValue, Feature, FeatureId, ID_LENGTH, NameField, NamingScheme, Operation,
+    Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, ID_LENGTH, NameField,
+    NamingScheme, Operation,
 };
 use super::quantity::Length;
 use super::sketch::ElementKind as SketchElement;
@@ -37,6 +38,16 @@ pub const PROBLEMS_LISTED: usize = 100;
 /// nanometres: [`MAX_LENGTH`], a kilometre, each length and a two-sided prism's whole length
 /// alike.
 const MAX_SWEEP_NM: i64 = (MAX_LENGTH * 1e6) as i64;
+
+/// The most turns a helix may make (docs/ports/helix.md, decision 10): fewer than the
+/// kernel's [`silico_protocol::MAX_HELIX_TURNS`], which can be raised to it once new stress
+/// entries hold it.
+pub const MAX_HELIX_TURNS: i64 = 100;
+
+/// A helix's last part turn is at least one of this many parts of a turn
+/// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
+/// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
+pub const HELIX_PARTS: i64 = 100_000;
 
 /// Why a document isn't valid: its problems, in timeline order, as `invalid_input` errors
 /// naming the feature and the field.
@@ -285,6 +296,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             // Two sides, each valid alone: the prism is as long as both.
             if let [length, length2] = lengths[..]
+                && !matches!(extent, Extent::Helix(_))
                 && length + length2 > MAX_SWEEP_NM
             {
                 problems.add(|| {
@@ -296,6 +308,53 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                             Length::from_nm(length + length2)
                         ),
                         "shorten extent.length or extent.length2".to_owned(),
+                    )
+                });
+            }
+        }
+        // A helix's turns, worked out from its pitch and height in nanometres, each valid
+        // alone: at most 100, and a last part turn none or at least 1e-5 of a turn, never
+        // snapped (docs/ports/helix.md, section 7.4).
+        if let Some(Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. })) =
+            feature.operation.extent()
+            && (1..=MAX_SWEEP_NM).contains(&pitch.nm())
+            && (1..=MAX_SWEEP_NM).contains(&height.nm())
+        {
+            let (p, h) = (pitch.nm(), height.nm());
+            let (whole, rest) = (h / p, h % p);
+            if h > MAX_HELIX_TURNS * p {
+                problems.add(|| {
+                    refuse(
+                        "extent.height",
+                        format!(
+                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_HELIX_TURNS} turns, the most a helix may make"
+                        ),
+                        format!(
+                            "make the height at most {} mm, or the pitch larger",
+                            Length::from_nm(MAX_HELIX_TURNS * p)
+                        ),
+                    )
+                });
+            } else if rest > 0 && rest * HELIX_PARTS < p {
+                let least = whole * p + (p + HELIX_PARTS - 1) / HELIX_PARTS;
+                problems.add(|| {
+                    refuse(
+                        "extent.height",
+                        format!(
+                            "{what} {}'s last part turn is {} of a turn, {} mm of its {pitch} mm pitch; a part turn must be at least 0.00001",
+                            feature.id,
+                            part_of_turn(rest, p),
+                            Length::from_nm(rest)
+                        ),
+                        if whole == 0 {
+                            format!("make the height at least {} mm", Length::from_nm(least))
+                        } else {
+                            format!(
+                                "a height of {} mm ({whole} turns), or at least {} mm",
+                                Length::from_nm(whole * p),
+                                Length::from_nm(least)
+                            )
+                        },
                     )
                 });
             }
@@ -1005,4 +1064,24 @@ impl Problems {
             })
         }
     }
+}
+
+/// `rest` nanometres of a `pitch`-nanometre turn, `0 < rest < pitch`, as a decimal fraction
+/// of a turn for a message, by long division in integers to its third significant digit,
+/// cut there, its trailing zeros dropped: 1 of 1000000 is `0.000001`.
+fn part_of_turn(rest: i64, pitch: i64) -> String {
+    let mut digits = String::from("0.");
+    let (mut remainder, mut significant) = (rest, 0);
+    while remainder > 0 && significant < 3 {
+        remainder *= 10;
+        let digit = remainder / pitch;
+        remainder %= pitch;
+        if digit > 0 || significant > 0 {
+            significant += 1;
+        }
+        digits.push(char::from(b'0' + digit as u8));
+    }
+    let kept = digits.trim_end_matches('0').len();
+    digits.truncate(kept);
+    digits
 }
