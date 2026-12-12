@@ -371,9 +371,10 @@ fn loops_of_two_edges_short_of_whole_turns_by_hand() {
         },
     ]);
     // The half disc's volume errs by 1.14e-5 of Pappus's at a quarter turn, either hand,
-    // either way, and FreeCAD 1.1.3's PartDesign Helix by the same, to 1e-14 (25.72150132302444
-    // against 25.721208553919993; −7.2e-6 at half a turn on both): OCCT's sweep of its line, not
-    // the history, which the others, within 1e-5, share. So its bound is 2e-5.
+    // either way, and FreeCAD 1.1.3's PartDesign Helix by the same, to 1e-14 (left and
+    // reversed, 25.721501323018465 against 25.721208553919993; −7.2e-6 at half a turn on both):
+    // OCCT's sweep of its line, not the history, which the others, within 1e-5, share. So its
+    // bound is 2e-5, and that case is pinned to FreeCAD's.
     for (what, regions, moment, (e, v), bound) in [
         (
             "the half disc",
@@ -403,7 +404,7 @@ fn loops_of_two_edges_short_of_whole_turns_by_hand() {
             let s = summarize(&swept.built.shape).unwrap();
             assert!(s.valid, "{name}");
             if what == "the half disc" && (whole, hand) == (0, Hand::Left) {
-                assert_close(&name, s.volume, 25.721_501_323_024_44, 1e-9);
+                assert_close(&name, s.volume, 25.721_501_323_018_465, 1e-9);
             }
             assert_close(
                 &name,

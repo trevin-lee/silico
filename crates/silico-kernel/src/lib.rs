@@ -1752,17 +1752,24 @@ pub fn helix(
     // ShapeFix_Solid's reshape dropped, 990 m from the axis, the bridge refuses alike.)
     if let Some(fault) = built.history.helix_fault(turns) {
         tracing::warn!(%fault, "the helix's result isn't a helix turn by turn");
-        return Err(KernelError::caused(
-            Refusal::Occt {
-                operation: Operation::Helix,
-                edges: Vec::new(),
-            },
-            Some(format!(
-                "the swept solid isn't a helix turn by turn: {fault}"
-            )),
-        ));
+        return Err(helix_fault_refusal(&fault));
     }
     Ok(built)
+}
+
+/// A helix whose result breaks its history's rule, `fault`: OCCT's failure to sweep it, its
+/// cause the rule it breaks. No input known reaches it since the bridge reads its history
+/// through `ShapeFix_Solid`'s reshape by `Apply` (docs/ports/helix.md, section 7.3).
+fn helix_fault_refusal(fault: &str) -> KernelError {
+    KernelError::caused(
+        Refusal::Occt {
+            operation: Operation::Helix,
+            edges: Vec::new(),
+        },
+        Some(format!(
+            "the swept solid isn't a helix turn by turn: {fault}"
+        )),
+    )
 }
 
 /// A face for each of `regions`' regions, on its sketch's plane (an origin plane, or a
@@ -2853,7 +2860,29 @@ mod imports;
 
 #[cfg(test)]
 mod tests {
-    use super::{boolean_input, copies_input, copies_with_tool_input, ffi, skipped_words};
+    use super::{
+        Operation, Refusal, boolean_input, copies_input, copies_with_tool_input, ffi,
+        helix_fault_refusal, skipped_words,
+    };
+
+    #[test]
+    fn a_helix_that_breaks_its_rule_is_occts_failure_its_cause_the_rule() {
+        let error = helix_fault_refusal("Edge1 has turns' ends at turns [4], not [1, 2, 3, 4]");
+        assert_eq!(
+            error.refusal(),
+            &Refusal::Occt {
+                operation: Operation::Helix,
+                edges: Vec::new(),
+            }
+        );
+        assert_eq!(
+            error.cause(),
+            Some(
+                "the swept solid isn't a helix turn by turn: \
+                 Edge1 has turns' ends at turns [4], not [1, 2, 3, 4]"
+            )
+        );
+    }
 
     /// An element of the bridge's: its kind, its input (0 the base, 1 the tool), its number
     /// there (0 for no input's).
