@@ -68,6 +68,7 @@ fn two_elements_that_come_about_alike_are_numbered_and_marked() {
             edge_vertices: vec![vec![1, 2], vec![2, 1]],
             solid_faces: Vec::new(),
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -118,6 +119,7 @@ fn three_elements_that_come_about_alike_are_each_numbered_on_the_one_name() {
             edge_vertices: vec![vec![1, 2], vec![2, 1], vec![1, 2]],
             solid_faces: Vec::new(),
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -179,6 +181,7 @@ fn one_input(
             edge_vertices: vec![vec![]; result.1 as usize],
             solid_faces: vec![(1..=result.0).collect()],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     history
@@ -384,6 +387,7 @@ fn a_face_kept_and_modified_too_is_a_duplicate_and_both_are_marked() {
             edge_vertices: vec![],
             solid_faces: vec![vec![1, 2]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -435,6 +439,7 @@ fn an_element_named_from_above_is_named_by_every_named_element_it_bounds() {
             edge_vertices: vec![vec![], vec![], vec![]],
             solid_faces: vec![vec![1, 2]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -478,6 +483,7 @@ fn an_element_with_no_name_from_history_or_neighbours_is_named_by_its_number() {
             edge_vertices: vec![],
             solid_faces: vec![vec![1]],
         },
+        cells: Vec::new(),
     };
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
     let map = ElementMap::operation(id("rrrrrrrr"), OpCode::Cut, &[&input], &history);
@@ -672,6 +678,7 @@ fn a_name_lists_at_most_five_sources() {
             edge_vertices: vec![],
             solid_faces: vec![vec![1]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -705,6 +712,7 @@ fn a_face_named_from_below_lists_at_most_five_edges() {
             edge_vertices: vec![vec![]; 6],
             solid_faces: vec![vec![1]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -740,6 +748,7 @@ fn a_name_derived_from_an_ambiguous_name_is_ambiguous() {
         result: counts,
         ends: Default::default(),
         topology: topology.clone(),
+        cells: Vec::new(),
     };
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
     let first = ElementMap::operation(id("pppppppp"), OpCode::Fuse, &[&input], &first_history);
@@ -763,6 +772,7 @@ fn a_name_derived_from_an_ambiguous_name_is_ambiguous() {
         result: counts,
         ends: Default::default(),
         topology,
+        cells: Vec::new(),
     };
     next_history.validate(1).unwrap();
     let next = ElementMap::operation(id("nnnnnnnn"), OpCode::Fillet, &[&first], &next_history);
@@ -1088,6 +1098,7 @@ fn edges_or_vertices_bounding_the_same_named_elements_are_ranked_by_freecads_cou
             edge_vertices: vec![vec![1, 2], vec![1, 2], vec![]],
             solid_faces: vec![vec![1, 2]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let cube = ElementMap::primitive(
@@ -1162,6 +1173,7 @@ fn a_vertex_ending_six_named_edges_is_named_by_the_first_five() {
             edge_vertices: vec![vec![1]; 6],
             solid_faces: vec![vec![]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let cube = ElementMap::primitive(
@@ -1224,6 +1236,7 @@ fn a_names_hash_is_its_identitys() {
             edge_vertices: vec![vec![], vec![]],
             solid_faces: vec![vec![]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let cube = ElementMap::primitive(
@@ -1282,6 +1295,7 @@ fn a_modified_names_hash_is_its_sources() {
             edge_vertices: vec![],
             solid_faces: vec![vec![1]],
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let cube = ElementMap::primitive(
@@ -1408,6 +1422,7 @@ fn an_element_modified_one_from_one_keeps_its_name_only_where_it_is_bitten() {
                 edge_vertices: vec![],
                 solid_faces: vec![vec![1]],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         let base = ElementMap::by_number(id("pppppppp"), OpCode::Fuse, BOX);
@@ -1471,6 +1486,7 @@ fn an_element_kept_whole_keeps_its_name_only_where_it_is_bitten() {
                 edge_vertices: vec![],
                 solid_faces: vec![vec![1]],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         let base = ElementMap::by_number(id("pppppppp"), OpCode::Fuse, BOX);
@@ -1534,6 +1550,7 @@ fn a_source_the_operation_keeps_inside_is_written_i_beside_one_it_generated_from
                 edge_vertices: vec![vec![]],
                 solid_faces: vec![vec![]],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         let base = ElementMap::by_number(id("pppppppp"), OpCode::Fuse, BOX);
@@ -1584,6 +1601,7 @@ fn an_edge_modified_from_both_operands_says_m_for_a_bitten_one_and_i_for_the_oth
                 edge_vertices: vec![vec![]],
                 solid_faces: vec![vec![]],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         let base = ElementMap::by_number(id("pppppppp"), OpCode::Fuse, BOX);

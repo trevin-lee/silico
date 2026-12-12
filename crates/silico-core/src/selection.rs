@@ -762,6 +762,7 @@ mod tests {
                 edge_vertices: vec![vec![]; 12],
                 solid_faces: vec![(1..=6).collect()],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         history
@@ -883,6 +884,7 @@ mod tests {
                 edge_vertices: vec![vec![]; 12],
                 solid_faces: vec![(1..=6).collect()],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         history
@@ -989,6 +991,7 @@ mod tests {
                 edge_vertices: vec![vec![]; 12],
                 solid_faces: vec![(1..=6).collect()],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         history

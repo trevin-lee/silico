@@ -1313,6 +1313,7 @@ fn an_element_nothing_names_is_unstable_and_stable_filters_on_it() {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     let engine = Recompute::new(FakeKernel::new(2).unwrap());

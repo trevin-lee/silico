@@ -876,6 +876,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                 result: counts,
                 ends: Ends::default(),
                 topology: made.topology(),
+                cells: Vec::new(),
             };
             let shape = made.moved(*offset).shape();
             Ok(Reply::Built(BuiltData { shape, history }))
@@ -889,6 +890,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                 result: boolean_counts(*op, a, b),
                 ends: Ends::default(),
                 topology: made.topology(),
+                cells: Vec::new(),
             };
             let shape = made.shape();
             Ok(Reply::Built(BuiltData { shape, history }))
@@ -948,6 +950,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                 result: layout.counts,
                 ends: Ends::default(),
                 topology: layout.topology,
+                cells: Vec::new(),
             };
             let shape = Symbolic::faces(regions).shape();
             Ok(Reply::Built(BuiltData { shape, history }))
@@ -1357,6 +1360,7 @@ fn swept(faces: &ShapeData, sweep: Sweep) -> Result<Reply, Error> {
         result: numbers.counts,
         ends: Ends::default(),
         topology: numbers.topology(&layout),
+        cells: Vec::new(),
     };
     let Symbolic(mut steps) = made;
     steps.push(Step::Sweep { input: 0, sweep });
@@ -1655,11 +1659,21 @@ fn copies(
         before = sum(before, b);
     }
     let made = Symbolic::copies(op, base, tool, placements, with_tool);
+    // Every copy kept whole, each its own cell: a cut's each a piece of the base it alone
+    // holds, a fuse's each beside the base; and the base's own.
+    let copies = 1..u32::try_from(inputs.len()).unwrap_or(u32::MAX);
+    let mut cells: Vec<Vec<u32>> = vec![vec![0]];
+    cells.extend(copies.map(|k| match op {
+        CopiesOp::Cut => vec![0, k],
+        CopiesOp::Fuse => vec![k],
+    }));
+    cells.sort();
     let history = History {
         inputs,
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
+        cells,
     };
     Ok(Reply::Built(BuiltData {
         shape: made.shape(),
@@ -1687,6 +1701,7 @@ fn dressed(shape: &ShapeData, edges: &[u32], size: f64, chamfer: bool) -> Result
         result: counts,
         ends: Ends::default(),
         topology: made.topology(),
+        cells: Vec::new(),
     };
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
@@ -1747,6 +1762,7 @@ fn thick(
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
+        cells: Vec::new(),
     };
     Ok(Reply::Built(BuiltData {
         shape: made.shape(),
