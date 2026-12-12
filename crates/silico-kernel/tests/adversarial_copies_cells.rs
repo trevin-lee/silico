@@ -18,6 +18,7 @@ use silico_core::kernel::{
     Axis, BooleanOp, BuiltData, CopiesOp, History, InputHistory, KernelWorker, Placement,
     Primitive, ShapeData,
 };
+use silico_core::pattern::changes_by_cells;
 use silico_protocol::Rigid;
 
 const Z: Axis = Axis {
@@ -67,25 +68,6 @@ fn turn(angle: f64) -> Placement {
     Placement::Rotation { axis: Z, angle }
 }
 
-/// The port note's rule (docs/ports/boolean-cells.md, *The rule*), from the cells alone:
-/// which inputs cut (a cell of the base whose first holder after it is the input) or add
-/// (a cell not the base's whose first holder is the input).
-fn changes(cells: &[Vec<u32>], op: CopiesOp, inputs: usize) -> Vec<bool> {
-    let mut out = vec![false; inputs];
-    for cell in cells {
-        let base = cell.first() == Some(&0);
-        let first = match (op, base) {
-            (CopiesOp::Cut, true) => cell.get(1),
-            (CopiesOp::Fuse, false) => cell.first(),
-            _ => None,
-        };
-        if let Some(&k) = first {
-            out[k as usize] = true;
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------------------
 // Tools and bases of several solids, and a hollow tool.
 // ---------------------------------------------------------------------------------------
@@ -114,7 +96,7 @@ fn a_tool_of_two_solids_turned_half_round_lands_each_on_the_other_and_changes_no
             "{op:?}"
         );
         assert_eq!(
-            changes(&built.history.cells, op, 3),
+            changes_by_cells(&built.history, op),
             [false, true, false],
             "{op:?}"
         );
@@ -154,7 +136,7 @@ fn a_tool_whose_small_solid_lands_inside_its_big_one_still_changes_by_its_big_on
             "{op:?}"
         );
         assert_eq!(
-            changes(&built.history.cells, op, 3),
+            changes_by_cells(&built.history, op),
             [false, true, true],
             "{op:?}"
         );
@@ -184,7 +166,7 @@ fn a_base_of_two_solids_holds_each_of_its_pieces_as_input_zero() {
         [vec![0], vec![0, 1], vec![0, 2], vec![1], vec![2]]
     );
     assert_eq!(
-        changes(&built.history.cells, CopiesOp::Cut, 3),
+        changes_by_cells(&built.history, CopiesOp::Cut),
         [false, true, true]
     );
 }
@@ -217,7 +199,7 @@ fn a_hollow_tools_void_is_a_piece_the_base_alone_holds() {
             "{op:?}"
         );
         assert_eq!(
-            changes(&built.history.cells, op, 3),
+            changes_by_cells(&built.history, op),
             [false, true, true],
             "{op:?}"
         );
@@ -263,7 +245,7 @@ fn copies_that_coincide_off_the_base_share_one_cell_and_the_later_adds_nothing()
         );
         assert_eq!(built.history.cells, [vec![0], vec![1, 2]], "{placement:?}");
         assert_eq!(
-            changes(&built.history.cells, CopiesOp::Fuse, 3),
+            changes_by_cells(&built.history, CopiesOp::Fuse),
             [false, true, false]
         );
     }
@@ -297,7 +279,7 @@ fn a_copy_whose_moves_cancel_is_the_tool_itself_and_cuts_nothing_more() {
         [vec![0], vec![0, 1, 2, 3], vec![1, 2, 3]]
     );
     assert_eq!(
-        changes(&built.history.cells, CopiesOp::Cut, 4),
+        changes_by_cells(&built.history, CopiesOp::Cut),
         [false, true, false, false]
     );
 }
@@ -344,7 +326,7 @@ fn through_holes_turned_about_their_own_axis_are_one_hole_and_only_the_first_cut
         [vec![0], vec![0, 1, 2, 3, 4], vec![1, 2, 3, 4]]
     );
     assert_eq!(
-        changes(&built.history.cells, CopiesOp::Cut, 5),
+        changes_by_cells(&built.history, CopiesOp::Cut),
         [false, true, false, false, false]
     );
 }
@@ -395,7 +377,7 @@ fn tangent_holes_each_hold_their_own_core() {
         ]
     );
     assert_eq!(
-        changes(&built.history.cells, CopiesOp::Cut, 3),
+        changes_by_cells(&built.history, CopiesOp::Cut),
         [false, true, true]
     );
 }
@@ -553,7 +535,8 @@ fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_
             return Ok(());
         };
         let inputs = volumes.len();
-        let by_cells = changes(&full.history.cells, op, inputs);
+        let by_cells = changes_by_cells(&full.history, op);
+        prop_assert_eq!(by_cells.len(), inputs, "the history's inputs");
         if by_cells[1..].contains(&false) {
             idle.set(idle.get() + 1);
         }
@@ -656,7 +639,8 @@ fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_o
             return Ok(());
         };
         let inputs = volumes.len();
-        let by_cells = changes(&full.history.cells, op, inputs);
+        let by_cells = changes_by_cells(&full.history, op);
+        prop_assert_eq!(by_cells.len(), inputs, "the history's inputs");
         if by_cells[1..].contains(&false) {
             idle.set(idle.get() + 1);
         }

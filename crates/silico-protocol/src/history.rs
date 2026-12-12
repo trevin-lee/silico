@@ -280,13 +280,13 @@ impl History {
         if !self.cells.windows(2).all(|w| w[0] < w[1]) {
             return Err("the cells aren't sorted, or repeat a set of holders".to_owned());
         }
-        for cell in &self.cells {
+        for (n, cell) in self.cells.iter().enumerate() {
             if cell.is_empty() {
                 return Err("a cell has no input holding it".to_owned());
             }
             if !cell.windows(2).all(|w| w[0] < w[1]) {
                 return Err(format!(
-                    "the cell held by {cell:?} isn't sorted, or repeats one"
+                    "cell {n}'s holders aren't sorted, or repeat an input"
                 ));
             }
             if let Some(&input) = cell.iter().find(|&&i| i as usize >= inputs) {

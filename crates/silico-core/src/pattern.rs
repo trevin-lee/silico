@@ -712,8 +712,9 @@ pub enum Nothing {
 /// (docs/ports/boolean-cells.md): a cut's input that holds a cell of the base no earlier
 /// input holds, which it alone of them removes; a fuse's that holds a cell neither the base
 /// nor an earlier input holds, which it alone of them adds. Indexed by input, the base's
-/// `false`.
-fn changes_by_cells(history: &History, op: CopiesOp) -> Vec<bool> {
+/// `false`. Public so the kernel's tests can check this very rule against what the real
+/// boolean removes or adds.
+pub fn changes_by_cells(history: &History, op: CopiesOp) -> Vec<bool> {
     let mut changes = vec![false; history.inputs.len()];
     for cell in &history.cells {
         let base = cell.first() == Some(&0);

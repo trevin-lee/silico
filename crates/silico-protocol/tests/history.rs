@@ -383,11 +383,12 @@ fn a_copies_booleans_cells_name_only_its_inputs_each_set_once_in_order() {
     );
     assert_eq!(
         with(vec![vec![1, 0]]).validate(3),
-        Err("the cell held by [1, 0] isn't sorted, or repeats one".to_owned())
+        Err("cell 0's holders aren't sorted, or repeat an input".to_owned())
     );
+    // Named by its place in the list, however many inputs hold it.
     assert_eq!(
-        with(vec![vec![1, 1]]).validate(3),
-        Err("the cell held by [1, 1] isn't sorted, or repeats one".to_owned())
+        with(vec![vec![0], vec![1, 1]]).validate(3),
+        Err("cell 1's holders aren't sorted, or repeat an input".to_owned())
     );
     // Input 3 is the fourth, of an operation of three.
     assert_eq!(
