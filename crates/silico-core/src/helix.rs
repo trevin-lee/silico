@@ -237,27 +237,34 @@ pub fn check(
     // travel over 1 − f, which section 7.2 first gave, measures the end against the start
     // moved a pitch, and misses a profile taller than its height, whose start is beside its
     // end; and the end face alone misses the turn's side, which passes nearer the start
-    // than its end does where the profile is a little shorter than its height.)
+    // than its end does where the profile is a little shorter than its height.) Past 1e-7
+    // and within the built solid's own tolerance, OCCT builds such a solid valid too, and
+    // only a boolean check finds it touching itself, as FreeCAD builds it (section 7.2).
     if whole == 0 && rest > 0 {
         let nearest = if low > tolerance { low } else { -high };
         let short_of_whole = (p - rest) as f64 / p as f64;
         if short_turns_gap(nearest, pitch.mm(), tall, short_of_whole) <= tolerance {
             let tall_text = nanometres(tall);
+            // Where the end starts above the start's top, it's the turn's side, just before
+            // the end, that passes the start.
             let meets = if height.mm() < tall - tolerance {
-                "overlaps"
+                "its end overlaps its start"
+            } else if height.mm() <= tall + tolerance {
+                "its end touches its start"
             } else {
-                "touches"
+                "its side passes its start just before its end"
             };
+            // A smaller height only widens the gap (it starts the end farther back, and
+            // leaves less of the turn beside the start), and so does a profile farther out;
+            // a larger pitch needn't.
             return Err(refused(
                 "extent.pitch",
                 format!(
-                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so the last of its turn comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so its end {meets} its start",
+                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so the last of its turn comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so {meets}",
                     nanometres((p - rest) as f64 / 1e6),
                     silico_protocol::format_number(tolerance)
                 ),
-                format!(
-                    "make the pitch more than {tall_text} mm, or the height smaller, so its end stops short of its start"
-                ),
+                "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start".to_owned(),
             ));
         }
     }
@@ -308,23 +315,27 @@ pub fn check(
 /// start face than the chord 2 r sin(φ/2) at the nearest point, combined with how far its
 /// bottom is above the start's top, P(1 − φ/2π) − tall, where that's positive. The chord is
 /// at least its slope from 0 to the last φ taken, times φ (sin x / x falls on [0, π/2]), so
-/// the bound is the least distance from the origin of a segment, closed-form.
+/// the bound is the least distance from the origin of a segment, closed-form. A turn of at
+/// most a half (the end at least half a turn back) has no gap to bound: infinity.
 fn short_turns_gap(nearest: f64, pitch: f64, tall: f64, short_of_whole: f64) -> f64 {
     use std::f64::consts::{PI, TAU};
     let chord = |angle: f64| 2.0 * nearest * libm::sin(angle / 2.0);
     // The end's angle back from the start, and where the body's bottom passes the start's
     // top: past it, the two overlap in height, and only the chord parts them.
     let end = TAU * short_of_whole;
+    // Under half a turn, every part of the body is less than half a turn from the start,
+    // joined to it through the body: nothing passes it.
+    if end >= PI {
+        return f64::INFINITY;
+    }
     let level = TAU * (1.0 - tall / pitch);
     if level <= end {
         return chord(end);
     }
-    // The rise a radian, and the last angle taken.
+    // The rise a radian, and the last angle taken, past the end (end < π < level, or
+    // end < level).
     let rise = pitch / TAU;
     let last = level.min(PI);
-    if end >= last {
-        return libm::hypot(chord(end), rise * (level - end));
-    }
     let slope = chord(last) / last;
     let nearest_angle = (rise * rise * level / (slope * slope + rise * rise)).clamp(end, last);
     libm::hypot(slope * nearest_angle, rise * (level - nearest_angle))

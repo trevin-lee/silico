@@ -235,9 +235,9 @@ fn each_value_a_helixs_sweep_is_keyed_by_sweeps_again_once_changed() {
             .text(),
         ]
     };
-    let rebuild = engine();
+    // Each edit on an engine of its own, after the first: an engine keeps its last two
+    // models, so an edit after another would differ from both in more than its value.
     let first = helix(0.0, false, "5", "20", "right", false);
-    published(&rebuild, &first);
     let edits: [Edit; 7] = [
         // The axis's point: the line from (0, 1).
         (helix(1.0, false, "5", "20", "right", false), |s| {
@@ -247,9 +247,9 @@ fn each_value_a_helixs_sweep_is_keyed_by_sweeps_again_once_changed() {
         (helix(0.0, true, "5", "20", "right", false), |s| {
             s.0 == [0.0, 0.0, 0.0] && s.1 == [1.0, 0.0, 0.0]
         }),
-        // The pitch: 4, for 5 turns.
-        (helix(0.0, false, "4", "20", "right", false), |s| {
-            s.2 == 4.0 && s.3 == 5
+        // The pitch alone: 4, for the same 4 turns.
+        (helix(0.0, false, "4", "16", "right", false), |s| {
+            s.2 == 4.0 && s.3 == 4 && s.4 == 0.0
         }),
         // The whole turns: 5 at 5.
         (helix(0.0, false, "5", "25", "right", false), |s| s.3 == 5),
@@ -265,10 +265,12 @@ fn each_value_a_helixs_sweep_is_keyed_by_sweeps_again_once_changed() {
         (helix(0.0, false, "5", "20", "right", true), |s| s.6),
     ];
     for (k, (features, holds)) in edits.iter().enumerate() {
+        let rebuild = engine();
+        published(&rebuild, &first);
         published(&rebuild, features);
         let sent = helices(rebuild.kernel());
-        assert_eq!(sent.len(), k + 2, "edit {k}: {sent:?}");
-        assert!(holds(&sent[k + 1]), "edit {k}: {:?}", sent[k + 1]);
+        assert_eq!(sent.len(), 2, "edit {k}: {sent:?}");
+        assert!(holds(&sent[1]), "edit {k}: {:?}", sent[1]);
     }
 }
 
@@ -376,7 +378,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
     // Less than a turn sweeps nothing twice, but its end face is its start face turned
     // 2π(1 − f) back and raised H. A strip x 1.75 to 2.25, 151 tall, at pitch 150 and height
     // 149.999999: its end lies beside its start's top millimetre, the chord at the nearest
-    // radius 2 · 1.75 · sin(π/150000000) = 3.7e-8 from it, within 1e-7: refused, overlapping.
+    // radius 2 · 1.75 · sin(π/150000000) = 7.3e-8 from it, within 1e-7: refused, overlapping.
     assert_refused(
         &[
             rectangle("s0000001", "xz", [1.75, 0.0], 0.5, 151.0),
@@ -384,7 +386,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
         ],
         "extent.pitch",
         "helix x0000001's turns meet: its height, 149.999999 mm, is all but 1e-6 mm of a turn of its pitch, 150 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 151 mm tall along the axis, so its end overlaps its start",
-        "make the pitch more than 151 mm, or the height smaller, so its end stops short of its start",
+        "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start",
         &[],
     );
     // A strip as tall as the height: its end starts level with its start's top, touching.
@@ -395,7 +397,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
         ],
         "extent.pitch",
         "helix x0000001's turns meet: its height, 150 mm, is all but 1e-6 mm of a turn of its pitch, 150.000001 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 150 mm tall along the axis, so its end touches its start",
-        "make the pitch more than 150 mm, or the height smaller, so its end stops short of its start",
+        "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start",
         &[],
     );
     // The gap is the chord at the profile's nearest point to the axis: a strip from 1.75 to
@@ -424,9 +426,8 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
     // 99.9999 tall, at pitch 100 and height 99.99999 ends 9e-5 above the start's top, but a
     // millionth of a turn back from the start (2π · 1e-6) its bottom passes the start's top,
     // 6.3e-8 from it at 0.01 (FreeCAD 1.1.3 builds it valid, its boolean check finding it
-    // self-intersecting); a strip from 1 to 2, 99.99999 tall, at height 99.999999, 6.3e-7
-    // from it at 1 (an invalid solid on FreeCAD), passes the rule, and is the result check's.
-    // Refused, as turns that meet: half a turn of the first builds.
+    // self-intersecting). Refused, as turns that meet, its side named: half a turn of it
+    // builds.
     let rebuild = engine();
     let model = published(
         &rebuild,
@@ -438,7 +439,9 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
     let error = failure(&model, "x0000001");
     assert_eq!(error.parameter(), Some("extent.pitch"), "{error:?}");
     assert!(
-        error.message().ends_with("so its end touches its start"),
+        error
+            .message()
+            .ends_with("so its side passes its start just before its end"),
         "{error:?}"
     );
     assert!(helices(rebuild.kernel()).is_empty());
@@ -453,6 +456,29 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
         ),
         "x0000001",
     );
+    // Past the rule's 1e-7, each passes it, as section 7.2 has it: a strip from 1 to 2,
+    // 99.99999 tall, at height 99.999999, 6.3e-7 from its start at 1 (FreeCAD builds it
+    // invalid, which the result check refuses). And a turn of at most a half has nothing to
+    // pass: a strip from 1e-6 to 3, 1 tall, at height 1, its end face 2 · 1e-6 · sin(0.99π)
+    // = 6.3e-8 from its start face across the axis, joined to it through the body; a strip
+    // from 1.75 to 2.25, 2 tall, at height 30, 0.3 of a turn.
+    for (at, width, tall, height) in [
+        (1.0, 1.0, 99.99999, "99.999999"),
+        (0.000001, 2.999999, 1.0, "1"),
+        (1.75, 0.5, 2.0, "30"),
+    ] {
+        let rebuild = engine();
+        summary(
+            &published(
+                &rebuild,
+                &[
+                    rectangle("s0000001", "xz", [at, 0.0], width, tall),
+                    spring("100", height),
+                ],
+            ),
+            "x0000001",
+        );
+    }
     // A micrometre under the height, its end starts a micrometre above its start's top, and
     // a tenth of a millimetre short of the pitch, 7.3e-3 beside it: each builds.
     for (tall, pitch, height) in [(149.999, "150.000001", "150"), (151.0, "150", "149.9")] {
