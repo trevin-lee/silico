@@ -48,6 +48,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Trsf.hxx>
 
+#include "silico-kernel/cpp/boolean.h"
 #include "silico-kernel/cpp/helix.h"
 
 #include <cmath>
@@ -298,6 +299,15 @@ std::string escape(const std::string& s) {
   return out;
 }
 
+// An exception as an entry's error: its type and message as OCCT 7.9 gives them (its
+// Standard_Failure isn't a std::exception), or a standard exception's message.
+std::string failureOf(const Standard_Failure& e) {
+  const char* message = e.GetMessageString();
+  return std::string("\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
+         escape(message != nullptr ? message : "") + "\"";
+}
+std::string failureOf(const std::exception& e) { return std::string("\"error\": \"std: ") + escape(e.what()) + "\""; }
+
 // ---- Helices (docs/ports/helix.md, section 3, Helix 1) ----
 //
 // Each built by the kernel's own recipe (crates/silico-kernel/cpp/helix.h): a profile in a
@@ -335,8 +345,8 @@ gp_Pnt inFrame(const gp_Ax2& f, double x, double z) {
   return f.Location().Translated(gp_Vec(f.XDirection()) * x + gp_Vec(f.Direction()) * z);
 }
 
-// A direction square to `n`, at random.
-gp_Dir square(const gp_Dir& n, Rng& r) {
+// A direction perpendicular to `n`, at random.
+gp_Dir perpendicular(const gp_Dir& n, Rng& r) {
   for (;;) {
     gp_Vec v(r.dir());
     v -= gp_Vec(n) * v.Dot(gp_Vec(n));
@@ -357,7 +367,9 @@ HelixCase helixCase(int k, Rng& r) {
   double z0 = r.uni(-10, 10);
   double extent;  // its span along the axis
   c.op = k % 2 == 0 ? kAlone : k % 4 == 1 ? kFuse : kCut;
-  c.profile = c.op != kAlone ? kRectangle : HelixProfile(r.pick(3));
+  // Three lone helices of less than a turn, one of each profile.
+  int under = k == 14 ? kDisc : k == 34 ? kTriangle : k == 54 ? kRectangle : -1;
+  c.profile = c.op != kAlone ? kRectangle : under >= 0 ? HelixProfile(under) : HelixProfile(r.pick(3));
   if (c.profile == kDisc) {
     c.points = {at, z0, w};
     extent = 2 * w;
@@ -370,7 +382,7 @@ HelixCase helixCase(int k, Rng& r) {
   }
   // 0 to 30 turns, then 45 to 100 for the last five; whole, or with a part turn.
   static const uint32_t many[5] = {45, 64, 80, 99, 100};
-  c.whole = k < kHelices - 5 ? uint32_t(r.pick(31)) : many[k - (kHelices - 5)];
+  c.whole = under >= 0 ? 0 : k < kHelices - 5 ? uint32_t(r.pick(31)) : many[k - (kHelices - 5)];
   c.part = c.whole == 0 ? r.uni(0.1, 0.95) : (r.pick(2) || c.whole == 100) ? 0 : r.uni(0.05, 0.95);
   // Above the profile's span, so no turn meets the next; under a turn, any pitch.
   c.pitch = extent * (c.whole == 0 ? r.uni(0.3, 3) : r.uni(1.1, 3));
@@ -384,7 +396,7 @@ HelixCase helixCase(int k, Rng& r) {
     c.cylinder[0] = a + (b - a) * r.uni(0.25, 0.75);
     c.cylinder[1] = lo - margin;
     c.cylinder[2] = hi + margin;
-    c.seam = r.pick(2) ? c.frame.XDirection() : square(c.frame.Direction(), r);
+    c.seam = r.pick(2) ? c.frame.XDirection() : perpendicular(c.frame.Direction(), r);
   }
   return c;
 }
@@ -401,20 +413,13 @@ TopoDS_Face helixProfile(const HelixCase& c) {
   return BRepBuilderAPI_MakeFace(polygon.Wire());
 }
 
-// A boolean as the kernel runs one (bridge.cpp's run_boolean): FreeCAD 1.1.3's automatic
-// fuzzy value, non-destructive, single-threaded.
+// A boolean set up as the kernel sets one up (boolean.h, which bridge.cpp's run_boolean
+// shares): FreeCAD 1.1.3's automatic fuzzy value, non-destructive, single-threaded.
 TopoDS_Shape helixBoolean(BRepAlgoAPI_BooleanOperation& maker, const TopoDS_Shape& base, const TopoDS_Shape& tool) {
   TopTools_ListOfShape arguments, tools;
   arguments.Append(base);
   tools.Append(tool);
-  maker.SetArguments(arguments);
-  maker.SetTools(tools);
-  Bnd_Box box;
-  BRepBndLib::Add(base, box, false);
-  BRepBndLib::Add(tool, box, false);
-  maker.SetFuzzyValue(10.0 * std::sqrt(box.SquareExtent()) * Precision::Confusion());
-  maker.SetNonDestructive(true);
-  maker.SetRunParallel(false);
+  silico_boolean::set_up(maker, arguments, tools);
   maker.Build();
   if (maker.HasErrors() || !maker.IsDone()) throw Standard_Failure("the boolean couldn't be built");
   return maker.Shape();
@@ -487,34 +492,35 @@ int main(int argc, char** argv) {
     try {
       body = summarize(makeCase(kind, r), kind == 10);
     } catch (const Standard_Failure& e) {
-      // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
-      // std::exception).
-      const char* message = e.GetMessageString();
-      body = std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
-             escape(message != nullptr ? message : "") + "\"}";
+      body = "{" + failureOf(e) + "}";
     } catch (const std::exception& e) {
-      body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\"}";
+      body = "{" + failureOf(e) + "}";
     }
     std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(), i + 1 == cases ? "" : ",");
   }
   // The helices, after every case: added after the reference's earlier entries, which stay
-  // byte for byte as they were, so each leads with its comma.
+  // byte for byte as they were, so each leads with its comma (but a first entry).
   for (int k = 0; k < kHelices; ++k) {
     Rng r{kHelixSeed * static_cast<uint64_t>(k + 1)};
     HelixCase c = helixCase(k, r);
     std::string body;
     try {
-      body = summarize(helix(c), false);
-      body.pop_back();  // the closing brace
-      body += ", " + helixNumbers(c) + "}";
+      TopoDS_Shape result = helix(c);
+      TopTools_IndexedMapOfShape solids;
+      TopExp::MapShapes(result, TopAbs_SOLID, solids);
+      body = summarize(result, false);
+      if (body == "\"null\"") {
+        body = "{\"null\": 1";
+      } else {
+        body.pop_back();  // the closing brace
+      }
+      body += ", \"solids\": " + std::to_string(solids.Extent()) + ", " + helixNumbers(c) + "}";
     } catch (const Standard_Failure& e) {
-      const char* message = e.GetMessageString();
-      body = std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
-             escape(message != nullptr ? message : "") + "\", " + helixNumbers(c) + "}";
+      body = "{" + failureOf(e) + ", " + helixNumbers(c) + "}";
     } catch (const std::exception& e) {
-      body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\", " + helixNumbers(c) + "}";
+      body = "{" + failureOf(e) + ", " + helixNumbers(c) + "}";
     }
-    std::fprintf(out, "  ,\"helix%03d\": %s\n", k, body.c_str());
+    std::fprintf(out, "  %s\"helix%03d\": %s\n", cases > 0 || k > 0 ? "," : "", k, body.c_str());
   }
   std::fprintf(out, "}\n");
   std::fclose(out);

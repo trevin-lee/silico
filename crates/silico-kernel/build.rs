@@ -156,6 +156,8 @@ fn main() -> BuildResult<()> {
         "src/bin/silico-step-worker.rs",
         "cpp/bridge.h",
         "cpp/bridge.cpp",
+        "cpp/boolean.h",
+        "cpp/helix.h",
         "cpp/step.h",
         "cpp/step.cpp",
         "cxx_env.rs",

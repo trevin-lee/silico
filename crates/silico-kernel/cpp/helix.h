@@ -3,8 +3,8 @@
 // the axis's point is moved along the axis to the profile's height, so FreeCAD's start
 // offset, 10000 times the profile's height above the axis's point, is 0 and costs no
 // digits (docs/ports/helix.md, section 7.3, decision 8). The stress test's helices
-// (tests/determinism/stress.cpp) build through this, and so will the kernel's request, so
-// the stress test proves the kernel's own recipe.
+// (tests/determinism/stress.cpp) build through this, and the kernel's request (Helix 2) will
+// too, so the stress test proves the kernel's own recipe.
 //
 // Header only, so the stress harness compiles it without the bridge. It calls no
 // platform math function but the exact ones (sqrt, fabs): OCCT's own calls go through the
@@ -64,9 +64,13 @@ constexpr double FusionTolerance = 0.1;
 // `part` of one (0 <= part < 1), each turn advancing `pitch` along the axis, against its
 // direction when `reversed`. Right-handed (`left` false) turns counter-clockwise about the
 // direction it advances in, seen with that direction toward the eye, as FreeCAD's
-// `LeftHanded = False` does. The core works `whole` and `part` out of the document's
-// integers, and every value here is checked there; what's checked again below is only
-// what would make OCCT's calls meaningless.
+// `LeftHanded = False` does. The core will work `whole` and `part` out of the document's
+// integers and check every value before it asks (docs/ports/helix.md, section 7.2): the cap
+// on turns, a profile wholly off its axis, turns that meet, and a sliver of a last turn
+// (FreeCAD drops a part of 1e-7 of a turn or less; this builds any part above 0, so the
+// caller refuses one). What build_helix refuses itself is only what would make OCCT's
+// calls meaningless: values not finite, no turn, a face not planar, an axis leaning out of
+// the face's plane, and a profile centred on its axis.
 struct HelixInput {
   TopoDS_Face face;
   gp_Pnt axis_point;
@@ -131,6 +135,8 @@ inline TopoDS_Wire spiral_path(double radius, double height, uint32_t whole, dou
     wire.Add(BRepBuilderAPI_MakeEdge(segment, surface));
     begin = end;
   }
+  // FreeCAD builds the part turn's edge only where it's more than Precision::Confusion() of
+  // a turn; the caller refuses such a sliver (HelixInput), so any part above 0 is built.
   if (part > 0) {
     step.Scale(part);
     end = begin.Translated(step);
@@ -144,11 +150,16 @@ inline TopoDS_Wire spiral_path(double radius, double height, uint32_t whole, dou
 }
 
 // Builds the helix. Throws Standard_Failure where OCCT does, and where the input can't make
-// one (a face not planar, an axis not in its plane, a profile centred on its axis, no turn).
+// one (see HelixInput). It doesn't check the result: the caller checks it valid, as every
+// result is.
 inline HelixBuild build_helix(const HelixInput &input) {
-  if (!(input.pitch > 0) || !(input.part >= 0 && input.part < 1) ||
+  if (!(std::isfinite(input.pitch) && input.pitch > 0) || !(input.part >= 0 && input.part < 1) ||
       (input.whole == 0 && !(input.part > 0))) {
-    throw Standard_Failure("a helix needs a pitch above 0 and turns above 0");
+    throw Standard_Failure("a helix needs a finite pitch above 0 and turns above 0");
+  }
+  const gp_XYZ point = input.axis_point.XYZ();
+  if (!(std::isfinite(point.X()) && std::isfinite(point.Y()) && std::isfinite(point.Z()))) {
+    throw Standard_Failure("the helix's axis point isn't finite");
   }
   BRepAdaptor_Surface plane(input.face);
   if (plane.GetType() != GeomAbs_Plane) {
@@ -159,12 +170,14 @@ inline HelixBuild build_helix(const HelixInput &input) {
     normal.Reverse();
   }
   const gp_Dir &dir = input.axis_direction;
-  // FreeCAD's `start = axis x normal`: toward where the helix starts, square to the axis in
-  // the profile's plane. It's never null here: the axis lies in the profile's plane.
-  const gp_Vec start = gp_Vec(dir).Crossed(gp_Vec(normal));
-  if (start.Magnitude() < Precision::Confusion()) {
+  // The axis lies in the profile's plane (FreeCAD's twisted extrusion, an axis along the
+  // normal, and any axis between, are out: docs/ports/helix.md, decision 5).
+  if (!(std::fabs(gp_Vec(dir).Dot(gp_Vec(normal))) <= Precision::Angular())) {
     throw Standard_Failure("the helix's axis doesn't lie in its profile's plane");
   }
+  // FreeCAD's `start = axis x normal`: toward where the helix starts, square to the axis in
+  // the profile's plane.
+  const gp_Vec start = gp_Vec(dir).Crossed(gp_Vec(normal));
   const gp_Dir start_dir(start);
 
   const gp_Pnt centre = profile_centre(input.face);
@@ -180,7 +193,7 @@ inline HelixBuild build_helix(const HelixInput &input) {
   const double axis_offset = 100.0 * (c.Dot(start) - b.Dot(start));
   const double radius = std::fabs(axis_offset);
   const bool turned = axis_offset < 0;
-  if (radius < Precision::Confusion()) {
+  if (!(radius >= Precision::Confusion())) {
     throw Standard_Failure("Error: Result is self intersecting");
   }
   const double height = input.pitch * (double(input.whole) + input.part);
@@ -206,8 +219,9 @@ inline HelixBuild build_helix(const HelixInput &input) {
   path.Move(TopLoc_Location(move).Inverted());
   build.path = TopoDS::Wire(path);
 
-  // The path's tolerances held down for very big parts (FreeCAD's "OCCT has a bug where the
-  // side-walls of the Pipe disappear with very large (km range) pieces").
+  // A tiny floor under the path's tolerances, raising any below it, for very big parts
+  // (FreeCAD's "OCCT has a bug where the side-walls of the Pipe disappear with very large
+  // (km range) pieces increasing a tiny bit of extra tolerance to the path fixes this").
   Bnd_Box bounds;
   BRepBndLib::Add(build.path, bounds);
   const double size = std::sqrt(bounds.SquareExtent());

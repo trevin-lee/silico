@@ -4,9 +4,12 @@
 # holds (docs/ports/helix.md, section 3).
 #
 # Each case in its own frame: a sketch placed with its x the frame's x and its y the axis,
-# its origin on the axis at the profile's height (so FreeCAD's start offset is 0, as the
-# kernel's is), the helix about its V_Axis in pitch-and-turns mode, angle 0, Refine off;
-# a fused or cut case's cylinder a PartDesign AdditiveCylinder placed as the run's.
+# its origin on the axis at the height of the profile's centre as FreeCAD takes it (its
+# face's box's centre, in the model's axes, so FreeCAD's start offset is 0, as the kernel's
+# is), the helix about its V_Axis in pitch-and-turns mode, angle 0, Refine off; a fused or
+# cut case's cylinder a PartDesign AdditiveCylinder placed as the run's. Each is compared
+# with the run's volume and centre of mass, so FreeCAD's LeftHanded and Reversed are seen
+# to mean what the kernel's hand and direction do.
 #
 # Run on a checkout with the oracle environment, after a stress run:
 #   HELIX_RUN=target/occt/stress/run1.json HELIX_DIR=tests/determinism \
@@ -14,7 +17,6 @@
 import importlib.util
 import json
 import os
-import sys
 import time
 
 import FreeCAD as App
@@ -49,20 +51,24 @@ def build(name, n):
         cyl.Refine = False
         y = axis.cross(seam)
         cyl.Placement = placement(o + axis * start, seam, y, axis)
+    def at(u, w):
+        return o + x * u + axis * w
+
     if n["profile"] == "disc":
-        zc = pts[1]
+        face = Part.Face(Part.Wire(Part.Circle(at(pts[0], pts[1]), x.cross(axis), pts[2]).toShape()))
     else:
-        zs = pts[1::2]
-        zc = 0.5 * (min(zs) + max(zs))
+        corners = [at(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)]
+        face = Part.Face(Part.makePolygon(corners + corners[:1]))
+    zc = (face.BoundBox.Center - o).dot(axis)
     sk = body.newObject("Sketcher::SketchObject", "Profile")
     sk.MapMode = "Deactivated"
     sk.Placement = placement(o + axis * zc, x, axis, x.cross(axis))
     if n["profile"] == "disc":
         sk.addGeometry(Part.Circle(V(pts[0], pts[1] - zc, 0), V(0, 0, 1), pts[2]))
     else:
-        corners = [V(pts[i], pts[i + 1] - zc, 0) for i in range(0, len(pts), 2)]
-        for i in range(len(corners)):
-            sk.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % len(corners)]))
+        local = [V(pts[i], pts[i + 1] - zc, 0) for i in range(0, len(pts), 2)]
+        for i in range(len(local)):
+            sk.addGeometry(Part.LineSegment(local[i], local[(i + 1) % len(local)]))
     h = body.newObject("PartDesign::SubtractiveHelix" if n["op"] == "cut" else "PartDesign::AdditiveHelix", "Helix")
     h.Profile = sk
     h.ReferenceAxis = (sk, ["V_Axis"])
@@ -95,12 +101,17 @@ for name, entry in sorted(run.items()):
     error = (s.Volume - want) / helix
     bound = check.ALONE if n["op"] == "alone" else check.BOOLEAN
     ours = (bits(entry["volume"][0]) - want) / helix if "volume" in entry else float("nan")
+    diagonal = s.BoundBox.DiagonalLength
+    theirs = s.Solids[0].CenterOfMass if len(s.Solids) == 1 else V(float("nan"), 0, 0)
+    centre = V(*[bits(entry[k][0]) for k in ("cx", "cy", "cz")]) if "cx" in entry else V(float("nan"), 0, 0)
+    apart = (theirs - centre).Length / diagonal
     worst[n["op"]] = max(worst[n["op"]], abs(error))
-    flag = "" if abs(error) <= bound and s.isValid() and len(s.Solids) == 1 else "  OVER"
+    flag = "" if abs(error) <= bound and s.isValid() and len(s.Solids) == 1 and apart <= 1e-5 else "  OVER"
     over += flag != ""
-    print("## %s %-9s %-5s turns %3d+%.3f FreeCAD %+.2e valid %s solids %d counts %d/%d/%d (Silico %+.2e, %s) %.2fs%s" % (
-        name, n["profile"], n["op"], n["whole"], bits(n["part"]), error, s.isValid(), len(s.Solids),
-        len(s.Faces), len(s.Edges), len(s.Vertexes), ours, entry.get("counts"), t, flag))
+    print("## %s %-9s %-5s turns %3d+%.3f FreeCAD %+.2e valid %s solids %d counts %d/%d/%d (Silico %+.2e, %s) "
+          "centres %.1e of the diagonal apart %.2fs%s" % (
+              name, n["profile"], n["op"], n["whole"], bits(n["part"]), error, s.isValid(), len(s.Solids),
+              len(s.Faces), len(s.Edges), len(s.Vertexes), ours, entry.get("counts"), apart, t, flag))
     App.closeDocument(doc.Name)
 print("## worst of its helix's volume, FreeCAD: alone %.2g, fused %.2g, cut %.2g; %d over their bounds" % (
     worst["alone"], worst["fuse"], worst["cut"], over))
