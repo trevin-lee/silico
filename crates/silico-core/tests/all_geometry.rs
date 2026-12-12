@@ -21,6 +21,8 @@ mod hostile;
 mod model;
 #[path = "common/sweeps.rs"]
 mod sweeps;
+#[path = "common/within.rs"]
+mod within;
 
 #[path = "adversarial_axis_regions.rs"]
 mod adversarial_axis_regions;

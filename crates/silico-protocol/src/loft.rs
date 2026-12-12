@@ -18,6 +18,13 @@ use crate::primitive::{InvalidParameter, MAX_LENGTH};
 /// probe); a sketch for each is far past any part's.
 pub const MAX_LOFT_SECTIONS: usize = 1000;
 
+/// The most edges a loft's sections may have in all, every section's outer loop and hole: as
+/// many as one face may have (`MAX_FACE_CURVES`), so the core's matching, which cuts every
+/// section into as many edges as there are columns, stops before its work grows with the
+/// square of the sections, and OCCT is never asked for a loft of more walls than a face's
+/// curves.
+pub const MAX_LOFT_EDGES: usize = crate::MAX_FACE_CURVES;
+
 /// One of a loft's sections, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum LoftSection {
@@ -40,8 +47,9 @@ impl LoftSection {
 /// than [`MAX_LOFT_SECTIONS`]; a closed loft of fewer than three, or not ruled (OCCT smooths a
 /// closed loft with a surface that isn't periodic, creased where it closes: decision 6); a
 /// point anywhere but first or last, in a closed loft, or not finite and within a kilometre of
-/// the origin; and every section a point. The words are the stress test's
-/// (tests/determinism/stress.cpp, its lofts' `malformed`), which stands in for this check.
+/// the origin; and every section a point. The words are the stress test's, whose harness keeps
+/// its own copy of these rules (tests/determinism/stress.cpp, `loftMalformed`) so its rows are
+/// written as before; nothing holds the two copies to each other but this note.
 pub fn check_loft(
     sections: &[LoftSection],
     ruled: bool,
@@ -155,8 +163,8 @@ pub struct FaceFacts {
 /// sections (`None` for a point), if it's refused before OCCT: a section that isn't one face
 /// of one outer loop and at most one hole (decision 4), each one closed loop of its edges each
 /// once; sections whose outer loops differ in edges, or whose holes differ in number or edges;
-/// and a point with sections that have a hole. The kernel and the fake kernel both refuse by
-/// it; its words, the stress test's.
+/// a point with sections that have a hole; and more than [`MAX_LOFT_EDGES`] edges in all. The
+/// kernel and the fake kernel both refuse by it; its words, but the last's, the stress test's.
 pub fn loft_sections_refusal(sections: &[Option<FaceFacts>]) -> Option<InvalidParameter> {
     let refuse = |message: String| {
         Some(InvalidParameter {
@@ -217,6 +225,17 @@ pub fn loft_sections_refusal(sections: &[Option<FaceFacts>]) -> Option<InvalidPa
     if holes == Some(1) && sections.iter().any(Option::is_none) {
         return refuse("a point section with sections that have a hole".to_owned());
     }
+    let all: u64 = sections
+        .iter()
+        .flatten()
+        .flat_map(|facts| &facts.loops)
+        .map(|l| u64::from(l.edges))
+        .sum();
+    if all > MAX_LOFT_EDGES as u64 {
+        return refuse(format!(
+            "the sections have {all} edges in all; a loft takes at most {MAX_LOFT_EDGES}"
+        ));
+    }
     None
 }
 
@@ -226,36 +245,26 @@ pub enum LoftStatus {
     /// Done, though not done: OCCT caught its own throw inside the build and only cleared its
     /// done flag (`BRepOffsetAPI_ThruSections.cxx:497-500`; a point on a section's corner).
     Done,
+    /// Not done: OCCT sets it only before a build, so a build never ends with it.
+    NotDone,
     NotSameTopology,
     ProfilesInconsistent,
     WrongUsage,
     Null3DCurve,
     Failed,
-    /// A status Silico's bridge doesn't know: OCCT's own number for it.
+    /// A status Silico's bridge doesn't know (`BRepFill_ThruSectionErrorStatus` names each
+    /// it does): OCCT's own number for it.
     Other {
         code: u32,
     },
 }
 
 impl LoftStatus {
-    /// The status from OCCT's number for it, in `BRepFill_ThruSectionErrorStatus`'s order in
-    /// 7.9.3.
-    pub fn from_code(code: u32) -> Self {
-        match code {
-            0 => LoftStatus::Done,
-            1 => LoftStatus::NotSameTopology,
-            2 => LoftStatus::ProfilesInconsistent,
-            3 => LoftStatus::WrongUsage,
-            4 => LoftStatus::Null3DCurve,
-            5 => LoftStatus::Failed,
-            code => LoftStatus::Other { code },
-        }
-    }
-
     /// What it means, for a message.
     pub fn words(self) -> String {
         match self {
             LoftStatus::Done => "OCCT failed inside the loft and caught its own error".to_owned(),
+            LoftStatus::NotDone => "OCCT's NotDone".to_owned(),
             LoftStatus::NotSameTopology => "OCCT's NotSameTopology".to_owned(),
             LoftStatus::ProfilesInconsistent => "OCCT's ProfilesInconsistent".to_owned(),
             LoftStatus::WrongUsage => "OCCT's WrongUsage".to_owned(),
@@ -510,6 +519,31 @@ mod tests {
     }
 
     #[test]
+    fn ten_thousand_edges_in_all_pass_and_one_more_is_refused() {
+        // 1,250 sections of a square with a square hole, 8 edges each: 10,000, the cap; one
+        // more, 10,008.
+        let holed = facts(&[(4, None), (4, None)]);
+        assert!(loft_sections_refusal(&vec![holed.clone(); 1250]).is_none());
+        assert_eq!(
+            refused(&vec![holed.clone(); 1251]),
+            "the sections have 10008 edges in all; a loft takes at most 10000"
+        );
+        // Two loops of 5,000 edges pass; three, 15,000, don't.
+        let mut one = vec![facts(&[(5000, None)]); 2];
+        assert!(loft_sections_refusal(&one).is_none());
+        one.push(facts(&[(5000, None)]));
+        assert_eq!(
+            refused(&one),
+            "the sections have 15000 edges in all; a loft takes at most 10000"
+        );
+        // Counts past u32 in all don't wrap.
+        assert_eq!(
+            refused(&[facts(&[(u32::MAX, None)]), facts(&[(u32::MAX, None)])]),
+            "the sections have 8589934590 edges in all; a loft takes at most 10000"
+        );
+    }
+
+    #[test]
     fn the_first_faces_counts_set_the_rule_past_a_leading_point() {
         // A point first: section 1's counts are the ones the rest are held to.
         assert_eq!(
@@ -519,22 +553,28 @@ mod tests {
     }
 
     #[test]
-    fn every_status_by_its_number() {
-        let named = [
-            LoftStatus::Done,
-            LoftStatus::NotSameTopology,
-            LoftStatus::ProfilesInconsistent,
-            LoftStatus::WrongUsage,
-            LoftStatus::Null3DCurve,
-            LoftStatus::Failed,
-        ];
-        for (code, status) in named.into_iter().enumerate() {
-            assert_eq!(LoftStatus::from_code(code as u32), status);
+    fn every_status_in_words() {
+        // Each named as OCCT's `BRepFill_ThruSectionErrorStatus` names it (the bridge maps
+        // them by name, silico-kernel's `each_status_the_bridge_reports_is_its_status`).
+        for (status, words) in [
+            (LoftStatus::NotDone, "OCCT's NotDone"),
+            (LoftStatus::NotSameTopology, "OCCT's NotSameTopology"),
+            (
+                LoftStatus::ProfilesInconsistent,
+                "OCCT's ProfilesInconsistent",
+            ),
+            (LoftStatus::WrongUsage, "OCCT's WrongUsage"),
+            (
+                LoftStatus::Null3DCurve,
+                "OCCT's Null3DCurve: an edge without a 3D curve",
+            ),
+            (LoftStatus::Failed, "OCCT's Failed"),
+        ] {
+            assert_eq!(status.words(), words);
         }
-        assert_eq!(LoftStatus::from_code(6), LoftStatus::Other { code: 6 });
         assert_eq!(
-            LoftStatus::from_code(6).words(),
-            "OCCT's status 6, unknown to Silico"
+            LoftStatus::Other { code: 9 }.words(),
+            "OCCT's status 9, unknown to Silico"
         );
         assert_eq!(
             LoftStatus::Done.words(),

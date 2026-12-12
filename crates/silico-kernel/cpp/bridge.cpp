@@ -2104,6 +2104,44 @@ std::unique_ptr<Loft> new_loft(bool ruled, bool closed) {
   return std::make_unique<Loft>(ruled, closed);
 }
 
+namespace {
+// A loop's fault as the bridge reports it, by name.
+LoftLoopFault loft_loop_fault(silico_loft::detail::LoopFault fault) {
+  switch (fault) {
+  case silico_loft::detail::LoopFault::None:
+    return LoftLoopFault::None;
+  case silico_loft::detail::LoopFault::NotClosed:
+    return LoftLoopFault::NotClosed;
+  case silico_loft::detail::LoopFault::EdgeTwice:
+    return LoftLoopFault::EdgeTwice;
+  case silico_loft::detail::LoopFault::NotOneLoop:
+    return LoftLoopFault::NotOneLoop;
+  }
+  return LoftLoopFault::NotOneLoop;
+}
+
+// OCCT's status by its name, or Other.
+LoftStatusKind loft_status(int status) {
+  switch (static_cast<BRepFill_ThruSectionErrorStatus>(status)) {
+  case BRepFill_ThruSectionErrorStatus_Done:
+    return LoftStatusKind::Done;
+  case BRepFill_ThruSectionErrorStatus_NotDone:
+    return LoftStatusKind::NotDone;
+  case BRepFill_ThruSectionErrorStatus_NotSameTopology:
+    return LoftStatusKind::NotSameTopology;
+  case BRepFill_ThruSectionErrorStatus_ProfilesInconsistent:
+    return LoftStatusKind::ProfilesInconsistent;
+  case BRepFill_ThruSectionErrorStatus_WrongUsage:
+    return LoftStatusKind::WrongUsage;
+  case BRepFill_ThruSectionErrorStatus_Null3DCurve:
+    return LoftStatusKind::Null3DCurve;
+  case BRepFill_ThruSectionErrorStatus_Failed:
+    return LoftStatusKind::Failed;
+  }
+  return LoftStatusKind::Other;
+}
+} // namespace
+
 LoftFace Loft::add_face(const Shape &face) {
   LoftFace facts{};
   ShapeMap faces;
@@ -2120,11 +2158,10 @@ LoftFace Loft::add_face(const Shape &face) {
         continue;
       }
       const TopoDS_Wire wire = TopoDS::Wire(at.Value());
-      // LoopFault's order, then 4: the same wire as an earlier loop of the face.
-      uint8_t fault = static_cast<uint8_t>(silico_loft::detail::loop_fault(wire));
+      LoftLoopFault fault = loft_loop_fault(silico_loft::detail::loop_fault(wire));
       for (const TopoDS_Wire &earlier : wires) {
         if (earlier.IsSame(wire)) {
-          fault = 4;
+          fault = LoftLoopFault::Shared;
         }
       }
       facts.loops.push_back(
@@ -2281,18 +2318,19 @@ void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> 
 std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &end) {
   const silico_loft::LoftBuild built = silico_loft::build_loft(impl_->input);
   end.chain = static_cast<uint32_t>(built.chain);
-  end.status = static_cast<uint32_t>(built.status);
+  end.status = loft_status(built.status);
+  end.code = static_cast<uint32_t>(built.status);
   switch (built.outcome) {
   case silico_loft::LoftOutcome::NotDone:
-    end.outcome = 1;
+    end.kind = LoftEndKind::NotDone;
     return nullptr;
   case silico_loft::LoftOutcome::NoEndFace:
-    end.outcome = 2;
+    end.kind = LoftEndKind::NoEndFace;
     return nullptr;
   case silico_loft::LoftOutcome::Built:
     break;
   }
-  end.outcome = 0;
+  end.kind = LoftEndKind::Built;
   loft_history(impl_->input, impl_->sections, built, history);
   return std::make_unique<Shape>(Shape{built.solid});
 }

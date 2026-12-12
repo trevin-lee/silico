@@ -7,8 +7,7 @@
 //! couldn't make.
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use silico_core::ErrorCode;
@@ -21,6 +20,8 @@ use silico_core::kernel::{
 use silico_core::loft::{LoopCurve, Matched, Problem, Refused, Section, match_sections};
 use silico_core::pool::Outcome;
 use silico_protocol::{FaceFrame, loop_area};
+
+use super::within::within;
 
 fn id(prefix: char, n: usize) -> ElementId {
     ElementId::new(&format!("{prefix}{n:07}")).unwrap()
@@ -441,15 +442,6 @@ fn no_sections_one_section_and_numbers_not_finite_never_panic() {
     }
 }
 
-/// `sections` matched on a thread of its own, within `limit`, or `None`.
-fn within(sections: Vec<Section>, limit: Duration) -> Option<Result<Vec<Matched>, Refused>> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(match_sections(&sections));
-    });
-    rx.recv_timeout(limit).ok()
-}
-
 /// The regular polygon of `m` corners on the circle `r` about the origin, the first at `turn`.
 fn regular(m: usize, r: f64, turn: f64) -> Vec<[f64; 2]> {
     (0..m)
@@ -478,11 +470,11 @@ fn squares_and_triangles(count: usize) -> Vec<Section> {
 }
 
 #[test]
-fn a_cut_of_fifty_sections_has_a_column_for_each_corner() {
-    // 25 triangles' 75 corners, each a column, and the squares' four, on every loop.
-    let matched = within(squares_and_triangles(50), Duration::from_secs(60))
-        .expect("50 sections not matched within a minute")
-        .unwrap();
+fn a_cut_of_fifty_sections_has_a_column_for_each_corner_promptly() {
+    // 25 triangles' 75 corners, each a column, and the squares' four, on every loop: 3,950
+    // edges in all.
+    let sections = squares_and_triangles(50);
+    let matched = within(Duration::from_secs(5), move || match_sections(&sections)).unwrap();
     let counts: Vec<usize> = sent_loops(&matched).iter().map(|l| l.0.len()).collect();
     assert_eq!(counts.len(), 50);
     assert!(counts.iter().all(|&c| c == 79), "{counts:?}");
@@ -494,21 +486,68 @@ fn a_cut_of_fifty_sections_has_a_column_for_each_corner() {
 }
 
 #[test]
-fn a_cut_at_the_section_cap_is_matched_in_seconds() {
-    // Broke (break-it): the cut merges one pair of neighbouring columns a pass, each pass starting over
-    // from the first column and asking every loop for its point on both (each a ray's hits on
-    // the whole loop), so merging the squares' 2,000 corners into four columns behind the
-    // triangles' 1,500 takes thousands of passes of millions of rays. At the cap (1,000
-    // sections, which `check_loft` takes) the core's matching runs for minutes, uncancellable
-    // (on the CI VM's debug build 200 of these sections took 22.6 s; 50, a third of a second).
-    // Now one sweep, skipping each loop that keeps two columns apart: 2.5 s there.
+fn a_cut_at_the_section_cap_is_refused_promptly() {
+    // Broke (break-it): the cut merged one pair of neighbouring columns a pass, each pass
+    // starting over from the first column and asking every loop for its point on both (each a
+    // ray's hits on the whole loop), so merging the squares' 2,000 corners into four columns
+    // behind the triangles' 1,500 took thousands of passes of millions of rays. At the cap
+    // (1,000 sections, which `check_loft` takes) the core's matching ran for minutes,
+    // uncancellable (on the CI VM's debug build 200 of these sections took 22.6 s; 50, a third
+    // of a second). Now one sweep, skipping each loop that keeps two columns apart; and its
+    // 1,504 columns (the 500 triangles' corners and the squares' four) on 1,000 loops,
+    // 1,504,000 edges, are past the cap of 10,000, refused before the rays of the star-shaped
+    // check and the walks.
     let sections = squares_and_triangles(1000);
-    let start = Instant::now();
-    let matched = within(sections, Duration::from_secs(10));
-    assert!(
-        matched.is_some(),
-        "1,000 sections not matched within 10 s (still running after {:?})",
-        start.elapsed()
+    let refused = within(Duration::from_secs(5), move || match_sections(&sections)).unwrap_err();
+    assert_eq!(
+        refused,
+        Refused {
+            section: None,
+            problem: Problem::TooManyEdges { edges: 1_504_000 }
+        }
+    );
+    assert_eq!(
+        refused.message(),
+        "the sections cut where each other's vertices fall would have 1504000 edges in all; a loft takes at most 10000"
+    );
+}
+
+#[test]
+fn edges_in_all_past_the_cap_are_refused_before_the_cut() {
+    // 1,001 squares 1 apart: 4,004 edges, the same count everywhere, so walked, not cut:
+    // taken. 2,501 squares: 10,004, past the cap, refused by their vertices alone, the
+    // count a walk sends exactly.
+    let squares = |count: usize| -> Vec<Section> {
+        (0..count)
+            .map(|k| face(level(k as f64), polygon(&regular(4, 10.0, 0.3), k * 10 + 1)))
+            .collect()
+    };
+    assert!(match_sections(&squares(1001)).is_ok());
+    assert_eq!(
+        match_sections(&squares(2501)),
+        Err(Refused {
+            section: None,
+            problem: Problem::TooManyEdges { edges: 10_004 }
+        })
+    );
+    // A square with a square hole, 2 sections of 8: 16. 1,250 of them: 10,000, taken; 1,251
+    // refused, the holes counted with the outer loops.
+    let holed = |count: usize| -> Vec<Section> {
+        (0..count)
+            .map(|k| Section::Face {
+                plane: level(k as f64),
+                outer: polygon(&regular(4, 10.0, 0.3), k * 10 + 1),
+                hole: Some(hole_loop(true, [0.0, 0.0], 2.0, k * 10 + 5)),
+            })
+            .collect()
+    };
+    assert!(match_sections(&holed(1250)).is_ok());
+    assert_eq!(
+        match_sections(&holed(1251)),
+        Err(Refused {
+            section: None,
+            problem: Problem::TooManyEdges { edges: 10_008 }
+        })
     );
 }
 
@@ -532,7 +571,7 @@ fn each_refusal_names_a_section_that_is_there_and_its_message_names_it() {
         (
             vec![square(0.0, 1), square(10.0, 11), square(10.0, 21)],
             2,
-            Problem::CentredOnNeighbour,
+            Problem::CentredOnNeighbour { hole: false },
         ),
         (
             vec![
@@ -549,12 +588,12 @@ fn each_refusal_names_a_section_that_is_there_and_its_message_names_it() {
         (
             vec![Section::Point([0.0, 0.0, 10.0]), square(10.0, 1)],
             1,
-            Problem::CentredOnNeighbour,
+            Problem::CentredOnNeighbour { hole: false },
         ),
     ];
     for (sections, section, problem) in cases {
         let refused = match_sections(&sections).unwrap_err();
-        assert_eq!((refused.section, refused.problem), (section, problem));
+        assert_eq!((refused.section, refused.problem), (Some(section), problem));
         assert!(
             refused.message().contains(&format!("section {section}")),
             "{}",
@@ -857,7 +896,15 @@ proptest! {
         let matched = match first {
             Ok(m) => m,
             Err(refused) => {
-                prop_assert!(refused.section < sections.len(), "{:?}", refused);
+                // A section in range, or none only for the loft's edges in all.
+                match refused.section {
+                    Some(k) => prop_assert!(k < sections.len(), "{:?}", refused),
+                    None => prop_assert!(
+                        matches!(refused.problem, Problem::TooManyEdges { .. }),
+                        "{:?}",
+                        refused
+                    ),
+                }
                 let _ = refused.message();
                 return Ok(());
             }

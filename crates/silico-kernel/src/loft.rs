@@ -47,7 +47,7 @@ pub fn loft(sections: &[LoftPart], ruled: bool, closed: bool) -> Result<Built, K
         match part {
             LoftPart::Face(face) => {
                 let measured = maker.pin_mut().add_face(face.get()?)?;
-                facts.push(Some(face_facts(&measured)));
+                facts.push(Some(face_facts(&measured)?));
             }
             LoftPart::Point(point) => {
                 maker.pin_mut().add_point(&point3(*point))?;
@@ -61,20 +61,22 @@ pub fn loft(sections: &[LoftPart], ruled: bool, closed: bool) -> Result<Built, K
     let operation = Operation::Loft;
     let mut entries = Vec::new();
     let mut end = ffi::LoftEnd {
-        outcome: 0,
+        kind: ffi::LoftEndKind::Built,
         chain: 0,
-        status: 0,
+        status: ffi::LoftStatusKind::Done,
+        code: 0,
     };
     let built = maker
         .pin_mut()
         .build(&mut entries, &mut end)
         .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     let Some(result) = built.as_ref() else {
-        return Err(KernelError::new(match end.outcome {
-            2 => Refusal::LoftNoEndFace { chain: end.chain },
+        return Err(KernelError::new(match end.kind {
+            ffi::LoftEndKind::NoEndFace => Refusal::LoftNoEndFace { chain: end.chain },
+            // Not done, or (the bridge's bug) built with no shape: OCCT's word for it.
             _ => Refusal::LoftNotDone {
                 chain: end.chain,
-                status: LoftStatus::from_code(end.status),
+                status: status(end.status, end.code),
             },
         }));
     };
@@ -98,26 +100,51 @@ pub fn loft(sections: &[LoftPart], ruled: bool, closed: bool) -> Result<Built, K
     })
 }
 
+/// OCCT's status as the bridge named it, or by its number.
+fn status(kind: ffi::LoftStatusKind, code: u32) -> LoftStatus {
+    match kind {
+        ffi::LoftStatusKind::Done => LoftStatus::Done,
+        ffi::LoftStatusKind::NotDone => LoftStatus::NotDone,
+        ffi::LoftStatusKind::NotSameTopology => LoftStatus::NotSameTopology,
+        ffi::LoftStatusKind::ProfilesInconsistent => LoftStatus::ProfilesInconsistent,
+        ffi::LoftStatusKind::WrongUsage => LoftStatus::WrongUsage,
+        ffi::LoftStatusKind::Null3DCurve => LoftStatus::Null3DCurve,
+        ffi::LoftStatusKind::Failed => LoftStatus::Failed,
+        _ => LoftStatus::Other { code },
+    }
+}
+
 /// The bridge's measures of a section as the protocol's.
-fn face_facts(measured: &ffi::LoftFace) -> FaceFacts {
-    FaceFacts {
+fn face_facts(measured: &ffi::LoftFace) -> Result<FaceFacts, KernelError> {
+    let mut loops = Vec::with_capacity(measured.loops.len());
+    for l in &measured.loops {
+        let problem = match l.fault {
+            ffi::LoftLoopFault::None => None,
+            ffi::LoftLoopFault::NotClosed => Some(LoopProblem::NotClosed),
+            ffi::LoftLoopFault::EdgeTwice => Some(LoopProblem::EdgeTwice),
+            ffi::LoftLoopFault::NotOneLoop => Some(LoopProblem::NotOneLoop),
+            ffi::LoftLoopFault::Shared => Some(LoopProblem::Shared),
+            // The bridge names only these; any other value is the bridge's bug.
+            other => {
+                return Err(KernelError::new(Refusal::InvalidParameter {
+                    parameter: "sections".to_owned(),
+                    message: format!(
+                        "the bridge gave a section's loop a fault Silico doesn't know ({})",
+                        other.repr
+                    ),
+                }));
+            }
+        };
+        loops.push(LoopFacts {
+            edges: l.edges,
+            problem,
+        });
+    }
+    Ok(FaceFacts {
         faces: measured.faces,
         other: measured.other,
-        loops: measured
-            .loops
-            .iter()
-            .map(|l| LoopFacts {
-                edges: l.edges,
-                problem: match l.fault {
-                    0 => None,
-                    1 => Some(LoopProblem::NotClosed),
-                    2 => Some(LoopProblem::EdgeTwice),
-                    3 => Some(LoopProblem::NotOneLoop),
-                    _ => Some(LoopProblem::Shared),
-                },
-            })
-            .collect(),
-    }
+        loops,
+    })
 }
 
 #[cfg(test)]
@@ -126,15 +153,23 @@ mod tests {
 
     #[test]
     fn each_fault_the_bridge_reports_is_its_problem() {
-        let measured = ffi::LoftFace {
+        let faults = [
+            ffi::LoftLoopFault::None,
+            ffi::LoftLoopFault::NotClosed,
+            ffi::LoftLoopFault::EdgeTwice,
+            ffi::LoftLoopFault::NotOneLoop,
+            ffi::LoftLoopFault::Shared,
+        ];
+        let measured = |faults: &[ffi::LoftLoopFault]| ffi::LoftFace {
             faces: 1,
             other: false,
-            loops: [0u8, 1, 2, 3, 4]
-                .into_iter()
-                .map(|fault| ffi::LoftLoop { edges: 4, fault })
+            loops: faults
+                .iter()
+                .map(|&fault| ffi::LoftLoop { edges: 4, fault })
                 .collect(),
         };
-        let problems: Vec<Option<LoopProblem>> = face_facts(&measured)
+        let problems: Vec<Option<LoopProblem>> = face_facts(&measured(&faults))
+            .unwrap()
             .loops
             .iter()
             .map(|l| l.problem)
@@ -149,5 +184,34 @@ mod tests {
                 Some(LoopProblem::Shared)
             ]
         );
+        let unknown = ffi::LoftLoopFault { repr: 9 };
+        let error = face_facts(&measured(&[unknown])).unwrap_err();
+        assert!(error.message().contains("(9)"), "{}", error.message());
+    }
+
+    #[test]
+    fn each_status_the_bridge_reports_is_its_status() {
+        for (kind, want) in [
+            (ffi::LoftStatusKind::Done, LoftStatus::Done),
+            (ffi::LoftStatusKind::NotDone, LoftStatus::NotDone),
+            (
+                ffi::LoftStatusKind::NotSameTopology,
+                LoftStatus::NotSameTopology,
+            ),
+            (
+                ffi::LoftStatusKind::ProfilesInconsistent,
+                LoftStatus::ProfilesInconsistent,
+            ),
+            (ffi::LoftStatusKind::WrongUsage, LoftStatus::WrongUsage),
+            (ffi::LoftStatusKind::Null3DCurve, LoftStatus::Null3DCurve),
+            (ffi::LoftStatusKind::Failed, LoftStatus::Failed),
+            (ffi::LoftStatusKind::Other, LoftStatus::Other { code: 7 }),
+            (
+                ffi::LoftStatusKind { repr: 200 },
+                LoftStatus::Other { code: 7 },
+            ),
+        ] {
+            assert_eq!(status(kind, 7), want);
+        }
     }
 }

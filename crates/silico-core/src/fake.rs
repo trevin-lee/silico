@@ -2496,16 +2496,7 @@ impl Symbolic {
 
     /// A loft's `count` sections from step `first`, as [`loft::Section`]s.
     fn sections(&self, first: usize, count: usize) -> Vec<loft::Section<'_>> {
-        self.0
-            .iter()
-            .skip(first)
-            .take(count)
-            .filter_map(|step| match step {
-                Step::Faces(regions) => Some(loft::Section::Face(regions)),
-                Step::Point(p) => Some(loft::Section::Point(*p)),
-                _ => None,
-            })
-            .collect()
+        loft_sections(&self.0, first, count)
     }
 
     fn counts(&self) -> ElementCounts {
@@ -2822,6 +2813,20 @@ fn thick_counts(before: ElementCounts, faces: &[u32]) -> ElementCounts {
     }
 }
 
+/// A loft's `count` sections from step `first` of `steps`, as [`loft::Section`]s.
+fn loft_sections(steps: &[Step], first: usize, count: usize) -> Vec<loft::Section<'_>> {
+    steps
+        .iter()
+        .skip(first)
+        .take(count)
+        .filter_map(|step| match step {
+            Step::Faces(regions) => Some(loft::Section::Face(regions)),
+            Step::Point(p) => Some(loft::Section::Point(*p)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The counts of `step`'s shape, from those of the steps before it (`of`), in `steps`.
 fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts) -> ElementCounts {
     match step {
@@ -2838,19 +2843,7 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
             count,
             ruled,
             closed,
-        } => {
-            let sections: Vec<loft::Section> = steps
-                .iter()
-                .skip(*first)
-                .take(*count)
-                .filter_map(|step| match step {
-                    Step::Faces(regions) => Some(loft::Section::Face(regions)),
-                    Step::Point(p) => Some(loft::Section::Point(*p)),
-                    _ => None,
-                })
-                .collect();
-            loft::lofted(&sections, *ruled, *closed).counts
-        }
+        } => loft::lofted(&loft_sections(steps, *first, *count), *ruled, *closed).counts,
         Step::Boolean { op, base, tool } => boolean_counts(*op, of(*base), of(*tool)),
         Step::Copies {
             op,

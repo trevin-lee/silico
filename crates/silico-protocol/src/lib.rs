@@ -62,8 +62,8 @@ pub use history::{
     Topology,
 };
 pub use loft::{
-    FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_SECTIONS, check_loft,
-    check_loft_points, loft_sections_refusal,
+    FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_EDGES, MAX_LOFT_SECTIONS,
+    check_loft, check_loft_points, loft_sections_refusal,
 };
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,

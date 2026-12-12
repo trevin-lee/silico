@@ -1041,7 +1041,6 @@ fn sweep_advice(operation: &Operation) -> Option<String> {
     }
 }
 
-/// What to try when OCCT's offset for a thick solid stopped with `status`.
 /// What to try when OCCT can't loft the sections.
 const LOFT_ADVICE: &str = "check that no section sits on a corner or another section, and that each section's loops are as the others'";
 
@@ -1057,6 +1056,7 @@ fn loft_chain(chain: u32) -> String {
     }
 }
 
+/// What to try when OCCT's offset for a thick solid stopped with `status`.
 fn offset_advice(status: OffsetStatus) -> &'static str {
     match status {
         OffsetStatus::NotConnectedShell => {

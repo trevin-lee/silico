@@ -1322,3 +1322,35 @@ fn holes_and_reversed_planes_through_the_cores_matching() {
         );
     }
 }
+
+#[test]
+fn square_holes_drawn_from_another_corner_loft_to_a_prism() {
+    // A square 20 with a square hole of side 4, to the same 20 above, its hole drawn from
+    // each corner in turn (both clockwise): matched corner to corner, the prism 20 (400 − 16)
+    // = 7,680, 10/24/16. Sent as drawn, the hole twists a quarter turn, its volume
+    // (20/6)(16 + 4 · 8 + 16) = 213.33 for 320, the solid 7,786.67.
+    let hole = [[2.0, 2.0], [2.0, -2.0], [-2.0, -2.0], [-2.0, 2.0]];
+    let outer = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]];
+    for j in 0..4 {
+        let sections = [
+            Section::Face {
+                plane: level(0.0),
+                outer: drawn(&outer, 1, 0),
+                hole: Some(drawn(&hole, 11, 0)),
+            },
+            Section::Face {
+                plane: level(20.0),
+                outer: drawn(&outer, 21, 0),
+                hole: Some(drawn(&hole, 31, j)),
+            },
+        ];
+        let built = matched_loft(&sections, true, false);
+        assert_loft(
+            &format!("hole from {j}"),
+            &built,
+            7680.0,
+            1e-9,
+            (10, 24, 16),
+        );
+    }
+}

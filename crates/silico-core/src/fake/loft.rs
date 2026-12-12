@@ -453,3 +453,169 @@ pub(super) fn measured(sections: &[Section], closed: bool) -> Measured {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use silico_protocol::{Curve, FaceFrame, Region, SketchPlane};
+
+    fn square(h: f64, clockwise: bool) -> Vec<Curve> {
+        let mut p = [[-h, -h], [h, -h], [h, h], [-h, h]];
+        if clockwise {
+            p.reverse();
+        }
+        (0..4)
+            .map(|i| Curve::Line {
+                start: p[i],
+                end: p[(i + 1) % 4],
+            })
+            .collect()
+    }
+
+    fn at(z: f64, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> FaceRegions {
+        FaceRegions {
+            plane: SketchPlane::Face(FaceFrame {
+                origin: [0.0, 0.0, z],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+            }),
+            regions: vec![Region { outer, holes }],
+        }
+    }
+
+    /// The faces whose edges hold `edge`, and the edges whose vertices hold `vertex`.
+    fn faces_of(topology: &Topology, edge: u32) -> Vec<u32> {
+        (1u32..)
+            .zip(&topology.face_edges)
+            .filter(|(_, edges)| edges.contains(&edge))
+            .map(|(face, _)| face)
+            .collect()
+    }
+
+    fn edges_of(topology: &Topology, vertex: u32) -> Vec<u32> {
+        (1u32..)
+            .zip(&topology.edge_vertices)
+            .filter(|(_, vertices)| vertices.contains(&vertex))
+            .map(|(edge, _)| edge)
+            .collect()
+    }
+
+    fn indices(reported: &[Reported]) -> Vec<u32> {
+        reported.iter().map(|r| r.element.index).collect()
+    }
+
+    #[test]
+    fn each_section_names_the_walls_and_side_edges_its_elements_bound() {
+        // Every kept edge generates exactly the walls the result's faces say it bounds (its
+        // end face aside, which its face names), every generated wall holds it, and every
+        // kept vertex generates exactly the edges that end at it but its loop's own: ruled,
+        // smoothed, holed, a point at each end, and closed.
+        let plain = |z| at(z, square(5.0, false), vec![]);
+        let holed = |z| at(z, square(5.0, false), vec![square(1.0, true)]);
+        // Each case: its faces, a point 10 below the first and 10 above the last or not,
+        // ruled, closed.
+        let cases = [
+            (
+                "ruled",
+                [plain(0.0), plain(10.0), plain(20.0)],
+                false,
+                true,
+                false,
+            ),
+            (
+                "smoothed",
+                [plain(0.0), plain(10.0), plain(20.0)],
+                false,
+                false,
+                false,
+            ),
+            (
+                "holed",
+                [holed(0.0), holed(10.0), holed(20.0)],
+                false,
+                true,
+                false,
+            ),
+            (
+                "closed",
+                [plain(0.0), plain(10.0), plain(20.0)],
+                false,
+                true,
+                true,
+            ),
+            (
+                "pointed",
+                [plain(0.0), plain(10.0), plain(20.0)],
+                true,
+                true,
+                false,
+            ),
+            (
+                "pointed smoothed",
+                [plain(0.0), plain(10.0), plain(20.0)],
+                true,
+                false,
+                false,
+            ),
+        ];
+        for (what, faces, pointed, ruled, closed) in &cases {
+            let (ruled, closed) = (*ruled, *closed);
+            let mut sections: Vec<Section> = faces.iter().map(Section::Face).collect();
+            if *pointed {
+                sections.insert(0, Section::Point([0.0, 0.0, -10.0]));
+                sections.push(Section::Point([0.0, 0.0, 30.0]));
+            }
+            let made = lofted(&sections, ruled, closed);
+            let topology = &made.topology;
+            for (k, input) in made.inputs.iter().enumerate() {
+                let ends: Vec<u32> = input
+                    .faces
+                    .iter()
+                    .flat_map(|f| {
+                        indices(&f.modified)
+                            .into_iter()
+                            .chain(indices(&f.generated))
+                    })
+                    .collect();
+                for (c, fate) in input.edges.iter().enumerate() {
+                    let walls = indices(&fate.generated);
+                    assert!(
+                        !walls.is_empty(),
+                        "{what}: section {k} edge {c} generates nothing"
+                    );
+                    if let Some(edge) = fate.kept {
+                        let mut bounded: Vec<u32> = faces_of(topology, edge)
+                            .into_iter()
+                            .filter(|f| !ends.contains(f))
+                            .collect();
+                        bounded.sort_unstable();
+                        assert_eq!(bounded, walls, "{what}: section {k} edge {c} ({edge})");
+                    }
+                }
+                for (c, fate) in input.vertices.iter().enumerate() {
+                    let Some(vertex) = fate.kept else { continue };
+                    let loops: Vec<u32> = input.edges.iter().filter_map(|e| e.kept).collect();
+                    let mut sides: Vec<u32> = edges_of(topology, vertex)
+                        .into_iter()
+                        .filter(|e| !loops.contains(e))
+                        .collect();
+                    sides.sort_unstable();
+                    let mut generated = indices(&fate.generated);
+                    generated.sort_unstable();
+                    if ruled || input.faces.is_empty() {
+                        assert_eq!(
+                            sides, generated,
+                            "{what}: section {k} vertex {c} ({vertex})"
+                        );
+                    } else {
+                        // Smoothed, an end section's edges aren't kept: the vertex's side
+                        // edges are among the edges at it.
+                        for side in &generated {
+                            assert!(sides.contains(side), "{what}: section {k} vertex {c}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

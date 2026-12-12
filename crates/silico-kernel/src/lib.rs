@@ -113,12 +113,25 @@ mod ffi {
         position: u32,
     }
 
+    /// What's wrong with one loop of a loft's section face, as the bridge measured it.
+    #[repr(u8)]
+    enum LoftLoopFault {
+        None,
+        /// Not a closed wire.
+        NotClosed,
+        /// An edge in it twice.
+        EdgeTwice,
+        /// Its edges not one loop.
+        NotOneLoop,
+        /// The face's earlier loop again.
+        Shared,
+    }
+
     /// One loop of a loft's section face, as the bridge measured it: its edges as they occur
-    /// in it (as OCCT counts them), and its fault: 0 none, 1 not closed, 2 an edge twice, 3
-    /// not one loop, 4 the face's earlier loop again.
+    /// in it (as OCCT counts them), and its fault.
     struct LoftLoop {
         edges: u32,
-        fault: u8,
+        fault: LoftLoopFault,
     }
 
     /// A loft's section, as the bridge measured it: how many faces it holds, whether it's
@@ -130,13 +143,37 @@ mod ffi {
         loops: Vec<LoftLoop>,
     }
 
-    /// How a loft's build ended: `outcome` 0 built, 1 not done (`chain` the loops it was
-    /// lofting, 0 the outer, 1 the holes; `status`, OCCT's), 2 an end without its face
-    /// (`chain`).
+    /// How a loft's build ended.
+    #[repr(u8)]
+    enum LoftEndKind {
+        Built,
+        /// OCCT's loft not done.
+        NotDone,
+        /// An end that isn't a point left without its face.
+        NoEndFace,
+    }
+
+    /// OCCT's `BRepFill_ThruSectionErrorStatus`, each by its name; `Other` a status the
+    /// bridge doesn't name.
+    #[repr(u8)]
+    enum LoftStatusKind {
+        Done,
+        NotDone,
+        NotSameTopology,
+        ProfilesInconsistent,
+        WrongUsage,
+        Null3DCurve,
+        Failed,
+        Other,
+    }
+
+    /// How a loft's build ended: `chain` the loops it was lofting when it stopped (0 the
+    /// outer, 1 the holes), and, not done, OCCT's status and its number.
     struct LoftEnd {
-        outcome: u8,
+        kind: LoftEndKind,
         chain: u32,
-        status: u32,
+        status: LoftStatusKind,
+        code: u32,
     }
 
     /// One of a pair of elements a boolean's OCCT skipped intersecting

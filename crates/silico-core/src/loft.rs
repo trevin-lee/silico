@@ -31,7 +31,7 @@
 //! its centre), and a merge that puts two vertices of one loop in one column.
 
 use silico_protocol::vec3::{cross, dot, norm, sub};
-use silico_protocol::{Curve, FaceFrame, FaceRegions, Region, SketchPlane};
+use silico_protocol::{Curve, FaceFrame, FaceRegions, MAX_LOFT_EDGES, Region, SketchPlane};
 
 use crate::document::ElementId;
 
@@ -118,10 +118,11 @@ pub enum Matched {
     Point(Xyz),
 }
 
-/// Why sections can't be matched, naming the section at fault (from 0).
+/// Why sections can't be matched, naming the section at fault (from 0), or none where the
+/// loft as a whole is at fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused {
-    pub section: usize,
+    pub section: Option<usize>,
     pub problem: Problem,
 }
 
@@ -129,26 +130,40 @@ pub struct Refused {
 pub enum Problem {
     /// Its plane holds the loft's direction (its normal square to it).
     PlaneHoldsDirection,
-    /// Its centre is within 1e-7 mm of its neighbour's: the loft has no direction there.
-    CentredOnNeighbour,
+    /// Its centre (or its hole's, `hole`) is within 1e-7 mm of the section's before it: the
+    /// loft has no direction there. FreeCAD refuses each wire's loft alike, holes included
+    /// (TopoShapeExpansion.cpp 1.1.3:4376-4384, `FeatureLoft.cpp`'s loft of each wire).
+    CentredOnNeighbour { hole: bool },
     /// A ray from the loop's centre meets it other than once (`hole`: the hole's).
     NotStarShaped { hole: bool },
     /// Two of the loop's vertices fall in one column.
     VerticesInOneColumn { hole: bool },
+    /// Every section cut into as many edges as there are columns would make `edges` in all,
+    /// more than [`MAX_LOFT_EDGES`] (the loft as a whole).
+    TooManyEdges { edges: usize },
 }
 
 impl Refused {
     /// In words, naming the section as the document's `sections` list numbers it.
     pub fn message(&self) -> String {
         let loop_ = |hole: bool| if hole { "hole" } else { "outer loop" };
-        let k = self.section;
+        let k = match self.section {
+            Some(k) => k.to_string(),
+            None => "?".to_owned(),
+        };
         match self.problem {
             Problem::PlaneHoldsDirection => {
                 format!("section {k}'s plane holds the loft's direction from the section beside it")
             }
-            Problem::CentredOnNeighbour => {
+            Problem::CentredOnNeighbour { hole: false } => {
                 format!("section {k} is centred where the section before it is")
             }
+            Problem::CentredOnNeighbour { hole: true } => {
+                format!("section {k}'s hole is centred where the section before it's hole is")
+            }
+            Problem::TooManyEdges { edges } => format!(
+                "the sections cut where each other's vertices fall would have {edges} edges in all; a loft takes at most {MAX_LOFT_EDGES}"
+            ),
             Problem::NotStarShaped { hole } => format!(
                 "section {k}'s {} isn't star-shaped about its centre: a ray from its centre meets it more than once, or not at all",
                 loop_(hole)
@@ -246,6 +261,15 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
             Section::Point(p) => *p,
         })
         .collect();
+    // Each section against the one before it, points too: FreeCAD's rule (#5855).
+    for k in 1..n {
+        if norm(sub(centres[k], centres[k - 1])) <= SAME_CENTRE {
+            return Err(Refused {
+                section: Some(k),
+                problem: Problem::CentredOnNeighbour { hole: false },
+            });
+        }
+    }
     let faces: Vec<usize> = (0..n)
         .filter(|&k| matches!(sections[k], Section::Face { .. }))
         .collect();
@@ -264,18 +288,11 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
             // One section alone: no direction, and nothing to match.
             plane.normal()
         };
-        let length = norm(along);
-        if length <= SAME_CENTRE {
-            return Err(Refused {
-                section: if k + 1 < n { k + 1 } else { k },
-                problem: Problem::CentredOnNeighbour,
-            });
-        }
         let normal = plane.normal();
-        let component = dot(normal, along) / length;
+        let component = dot(normal, along) / norm(along);
         if component.abs() <= SQUARE {
             return Err(Refused {
-                section: k,
+                section: Some(k),
                 problem: Problem::PlaneHoldsDirection,
             });
         }
@@ -290,12 +307,13 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
             flipped: component < 0.0,
         });
     }
-    let outer = chain(sections, &frames, &centres, false)?;
+    let outer = chain(sections, &frames, &centres, false, 0)?;
     let every_hole = sections
         .iter()
         .all(|s| matches!(s, Section::Point(_) | Section::Face { hole: Some(_), .. }));
     let hole = if every_hole && !faces.is_empty() {
-        Some(chain(sections, &frames, &centres, true)?)
+        let spent = outer.iter().flatten().map(|(_, w)| w.points.len()).sum();
+        Some(chain(sections, &frames, &centres, true, spent)?)
     } else {
         None
     };
@@ -303,14 +321,14 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
     for k in 0..n {
         match (&sections[k], frames[k]) {
             (Section::Face { hole: given, .. }, Some(frame)) => {
-                let (outer_curves, outer_from) = sent(&outer[k], false);
+                let (outer_curves, outer_from) = sent(outer[k].as_ref(), false);
                 let (hole_curves, hole_from) = match (&hole, given) {
-                    (Some(walks), _) => sent(&walks[k], true),
+                    (Some(walks), _) => sent(walks[k].as_ref(), true),
                     // Holes not every section has: sent as drawn, for the kernel's rule to
                     // refuse.
                     (None, Some(curves)) => {
                         let looped = oriented(curves, frame, true);
-                        sent(&identity_walk(&looped), true)
+                        sent(Some(&identity_walk(&looped)), true)
                     }
                     (None, None) => (Vec::new(), Vec::new()),
                 };
@@ -342,13 +360,15 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
 }
 
 /// One chain's loops (the outer loops, or the holes) matched: for each face section, its
-/// loop on its frame and its walk; a point section's entry empty.
+/// loop on its frame and its walk; a point section's none. `spent`: the edges the loft
+/// already sends, which this chain's count with against [`MAX_LOFT_EDGES`].
 fn chain(
     sections: &[Section],
     frames: &[Option<Frame>],
     centres: &[Xyz],
     hole: bool,
-) -> Result<Vec<(Loop, Walk)>, Refused> {
+    spent: usize,
+) -> Result<Vec<Option<(Loop, Walk)>>, Refused> {
     let n = sections.len();
     let mut loops: Vec<Option<Loop>> = vec![None; n];
     for k in 0..n {
@@ -376,6 +396,32 @@ fn chain(
     let loop_of = |k: usize| loops[k].as_ref();
     // Each loop's centre in model space.
     let centre3 = |k: usize| loop_of(k).map_or(centres[k], |l| frame(k).place(l.center));
+    // A hole centred on the hole before it, as a section on the section before it (the outer
+    // loops' centres are the sections', judged already).
+    if hole {
+        for pair in looped.windows(2) {
+            if norm(sub(centre3(pair[1]), centre3(pair[0]))) <= SAME_CENTRE {
+                return Err(Refused {
+                    section: Some(pair[1]),
+                    problem: Problem::CentredOnNeighbour { hole },
+                });
+            }
+        }
+    }
+    // Every loop is cut at least at its own vertices, into at least as many edges as the
+    // most any loop has, so the loft sends at least as many edges as they have in all.
+    let vertices: usize = looped
+        .iter()
+        .filter_map(|&k| loop_of(k).map(|l| l.segs.len()))
+        .sum();
+    if spent + vertices > MAX_LOFT_EDGES {
+        return Err(Refused {
+            section: None,
+            problem: Problem::TooManyEdges {
+                edges: spent + vertices,
+            },
+        });
+    }
     // The carry from each loop section to the next, and from each back to the first.
     let mut to_first: Vec<Rotation> = Vec::with_capacity(looped.len());
     let mut steps: Vec<Rotation> = Vec::with_capacity(looped.len());
@@ -454,39 +500,39 @@ fn chain(
             walks[b] = pick.map(|(_, w)| w);
         }
     } else {
-        cut(
-            &looped, &loops, &frame, &to_first, &centre3, hole, &mut walks,
-        )?;
+        let cut = cut(&looped, &loops, &frame, &to_first, &centre3, hole, spent)?;
+        for (&k, walk) in looped.iter().zip(cut) {
+            walks[k] = Some(walk);
+        }
     }
     Ok((0..n)
-        .map(|k| match (loops[k].take(), walks[k].take()) {
-            (Some(l), Some(w)) => (l, w),
-            _ => (
-                Loop {
-                    segs: Vec::new(),
-                    center: [0.0; 2],
-                },
-                Walk {
-                    points: Vec::new(),
-                    along: Vec::new(),
-                },
-            ),
-        })
+        .map(|k| loops[k].take().zip(walks[k].take()))
         .collect())
 }
 
-/// A column of the cut: its ray's angle about the first loop's centre, and each loop's vertex
-/// on it, if it has one there.
+/// A column of the cut: its ray's angle about the first loop's centre, and the vertices of
+/// the loops that have one on it, by each loop's place in the chain, in its order.
 #[derive(Debug, Clone)]
 struct Column {
     angle: f64,
-    vertex: Vec<Option<usize>>,
+    vertices: Vec<(usize, usize)>,
     /// The least and greatest angles of the columns merged into it: every point it has on a
     /// loop lies on a ray between them.
     reach: [f64; 2],
 }
 
-/// The cut (the loops' edge counts differ, or every loop is smooth): `walks` for every loop.
+impl Column {
+    /// Loop `i`'s vertex on it, if it has one.
+    fn vertex(&self, i: usize) -> Option<usize> {
+        self.vertices
+            .binary_search_by_key(&i, |&(loop_, _)| loop_)
+            .ok()
+            .map(|at| self.vertices[at].1)
+    }
+}
+
+/// The cut (the loops' edge counts differ, or every loop is smooth): the walk of each loop of
+/// `looped`, in its order.
 fn cut(
     looped: &[usize],
     loops: &[Option<Loop>],
@@ -494,8 +540,8 @@ fn cut(
     to_first: &[Rotation],
     centre3: &dyn Fn(usize) -> Xyz,
     hole: bool,
-    walks: &mut [Option<Walk>],
-) -> Result<(), Refused> {
+    spent: usize,
+) -> Result<Vec<Walk>, Refused> {
     let first = looped[0];
     let origin = centre3(first);
     let (big_x, big_y) = (frame(first).x, frame(first).y);
@@ -535,20 +581,9 @@ fn cut(
         let length = libm::hypot(d[0], d[1]);
         hits(&l.segs, l.center, [d[0] / length, d[1] / length])
     };
-    let columns: Vec<Column> = vertices
-        .iter()
-        .map(|&(angle, i, s)| {
-            let mut vertex = vec![None; looped.len()];
-            vertex[i] = Some(s);
-            Column {
-                angle,
-                vertex,
-                reach: [angle, angle],
-            }
-        })
-        .collect();
+    // A column's point on loop `i`: its vertex there, or where its ray meets it first.
     let point_on = |column: &Column, i: usize| -> Option<Xy> {
-        match column.vertex[i] {
+        match column.vertex(i) {
             Some(s) => loop_at(i).map(|l| l.segs[s].start),
             None => ray(i, column.angle).first().map(|h| h.0),
         }
@@ -558,39 +593,44 @@ fn cut(
     // keeping its angle, and taking the vertices it lacks), and then the last the first.
     // Each loop's least distance from its centre: two of its points on rays `gap` radians
     // apart lie at least this times sin(gap) apart (for a gap below a quarter turn), so a loop
-    // that keeps them farther than twice MERGE_DISTANCE needs no ray.
+    // that keeps them farther than twice MERGE_DISTANCE needs no ray, nor does any loop
+    // farther out: the loops are asked nearest first.
     let inner: Vec<f64> = (0..looped.len())
         .map(|i| loop_at(i).map_or(0.0, |l| least_reach(&l.segs, l.center)))
         .collect();
+    let mut nearest: Vec<usize> = (0..looped.len()).collect();
+    nearest.sort_by(|&a, &b| inner[a].total_cmp(&inner[b]).then(a.cmp(&b)));
     // `b` after `a`, `turn` (0 or a turn) added to `b`'s angles.
     let near = |a: &Column, b: &Column, turn: f64| {
         let gap = (b.reach[0] + turn - a.reach[1]).clamp(0.0, std::f64::consts::FRAC_PI_2);
         let apart = libm::sin(gap);
-        (0..looped.len()).any(|i| {
-            if inner[i] * apart > 2.0 * MERGE_DISTANCE {
-                return false;
-            }
-            match (point_on(a, i), point_on(b, i)) {
+        nearest
+            .iter()
+            .take_while(|&&i| {
+                // A bound that isn't a number keeps no loop apart.
+                let bound = inner[i] * apart;
+                bound.is_nan() || bound <= 2.0 * MERGE_DISTANCE
+            })
+            .any(|&i| match (point_on(a, i), point_on(b, i)) {
                 (Some(p), Some(q)) => libm::hypot(p[0] - q[0], p[1] - q[1]) <= MERGE_DISTANCE,
                 _ => false,
-            }
-        })
+            })
     };
     let join = |keep: &mut Column, gone: Column, turn: f64| -> Result<(), Refused> {
         keep.reach = [
             keep.reach[0].min(gone.reach[0] + turn),
             keep.reach[1].max(gone.reach[1] + turn),
         ];
-        for (i, &k) in looped.iter().enumerate() {
-            match (keep.vertex[i], gone.vertex[i]) {
-                (Some(s), Some(t)) if s != t => {
+        for (i, t) in gone.vertices {
+            match keep.vertices.binary_search_by_key(&i, |&(loop_, _)| loop_) {
+                Ok(at) if keep.vertices[at].1 != t => {
                     return Err(Refused {
-                        section: k,
+                        section: Some(looped[i]),
                         problem: Problem::VerticesInOneColumn { hole },
                     });
                 }
-                (None, Some(t)) => keep.vertex[i] = Some(t),
-                _ => {}
+                Ok(_) => {}
+                Err(at) => keep.vertices.insert(at, (i, t)),
             }
         }
         Ok(())
@@ -609,9 +649,13 @@ fn cut(
         }
         Ok(())
     };
-    let mut merged: Vec<Column> = Vec::with_capacity(columns.len());
-    for column in columns {
-        merged.push(column);
+    let mut merged: Vec<Column> = Vec::with_capacity(vertices.len());
+    for &(angle, i, s) in &vertices {
+        merged.push(Column {
+            angle,
+            vertices: vec![(i, s)],
+            reach: [angle, angle],
+        });
         settle(&mut merged)?;
     }
     let turn = std::f64::consts::TAU;
@@ -623,12 +667,19 @@ fn cut(
         settle(&mut merged)?;
     }
     let columns = merged;
+    let edges = spent + columns.len() * looped.len();
+    if edges > MAX_LOFT_EDGES {
+        return Err(Refused {
+            section: None,
+            problem: Problem::TooManyEdges { edges },
+        });
+    }
     // Star-shaped: every column's ray meets every loop once.
     for column in &columns {
         for (i, &k) in looped.iter().enumerate() {
             if ray(i, column.angle).len() != 1 {
                 return Err(Refused {
-                    section: k,
+                    section: Some(k),
                     problem: Problem::NotStarShaped { hole },
                 });
             }
@@ -637,20 +688,17 @@ fn cut(
     // The start: the column of the first loop's least start ID.
     let l0 = loop_at(0).map(|l| l.segs.as_slice()).unwrap_or_default();
     let start = (0..columns.len())
-        .filter_map(|c| columns[c].vertex[0].map(|s| (c, &l0[s].start_id)))
+        .filter_map(|c| columns[c].vertex(0).map(|s| (c, &l0[s].start_id)))
         .min_by(|a, b| a.1.cmp(b.1))
         .map_or(0, |(c, _)| c);
     let count = columns.len();
     let order: Vec<&Column> = (0..count).map(|c| &columns[(start + c) % count]).collect();
-    for (i, &k) in looped.iter().enumerate() {
+    let mut walks = Vec::with_capacity(looped.len());
+    for i in 0..looped.len() {
         let mut points = Vec::with_capacity(count);
         let mut along = Vec::with_capacity(count);
         for (c, column) in order.iter().enumerate() {
-            let point = match column.vertex[i] {
-                Some(s) => loop_at(i).map(|l| l.segs[s].start),
-                None => ray(i, column.angle).first().map(|h| h.0),
-            };
-            points.push(point.unwrap_or_default());
+            points.push(point_on(column, i).unwrap_or_default());
             // The curve from this column's point to the next: the one the ray halfway
             // between them meets.
             let a0 = column.angle;
@@ -663,9 +711,9 @@ fn cut(
             }
             along.push(ray(i, (a0 + a1) / 2.0).first().map_or(0, |h| h.1));
         }
-        walks[k] = Some(Walk { points, along });
+        walks.push(Walk { points, along });
     }
-    Ok(())
+    Ok(walks)
 }
 
 /// Where the ray from `o` along the unit `d` meets `segs`: each hit and its curve, a hit at a
@@ -937,7 +985,10 @@ fn rotated(walk: &Walk, j: usize) -> Walk {
 /// next's along its curve, the way the curve turns (the walk counter-clockwise on the frame; a
 /// hole's reversed, clockwise, from the same first point), and the given curve each piece is
 /// of.
-fn sent((l, walk): &(Loop, Walk), hole: bool) -> (Vec<Curve>, Vec<usize>) {
+fn sent(looped: Option<&(Loop, Walk)>, hole: bool) -> (Vec<Curve>, Vec<usize>) {
+    let Some((l, walk)) = looped else {
+        return (Vec::new(), Vec::new());
+    };
     let m = walk.points.len();
     let mut curves = Vec::with_capacity(m);
     let mut from = Vec::with_capacity(m);
@@ -1328,7 +1379,7 @@ mod tests {
         assert_eq!(
             match_sections(&[square_at(level(0.0)), square_at(upright)]),
             Err(Refused {
-                section: 1,
+                section: Some(1),
                 problem: Problem::PlaneHoldsDirection
             })
         );
@@ -1339,8 +1390,8 @@ mod tests {
                 face(level(0.0), circle([0.0; 2], 2.0, 9))
             ]),
             Err(Refused {
-                section: 1,
-                problem: Problem::CentredOnNeighbour
+                section: Some(1),
+                problem: Problem::CentredOnNeighbour { hole: false }
             })
         );
         // A U 10 wide and 10 high, its walls 2 thick and its base 6, to the circle r 10: its
@@ -1366,7 +1417,7 @@ mod tests {
         assert_eq!(
             refused,
             Err(Refused {
-                section: 0,
+                section: Some(0),
                 problem: Problem::NotStarShaped { hole: false }
             })
         );
@@ -1394,7 +1445,7 @@ mod tests {
         assert_eq!(
             refused,
             Err(Refused {
-                section: 0,
+                section: Some(0),
                 problem: Problem::VerticesInOneColumn { hole: false }
             })
         );
@@ -1423,6 +1474,307 @@ mod tests {
             least_rotation([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
             IDENTITY
         );
+    }
+
+    #[test]
+    fn holes_and_points_centred_on_their_neighbours_are_refused() {
+        // FreeCAD refuses each wire's loft whose neighbouring centres lie within 1e-7, holes
+        // too: squares centred (0, −3, 0) on XY and (0, 0, 3) on XZ, each with a hole r 1 at
+        // the origin.
+        let upright = SketchPlane::Face(FaceFrame {
+            origin: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 0.0, 1.0],
+        });
+        let holed = |plane, outer: &[Xy], first| Section::Face {
+            plane,
+            outer: polygon(outer, first),
+            hole: Some(circle([0.0, 0.0], 1.0, first + 8)),
+        };
+        let a = holed(
+            level(0.0),
+            &[[-5.0, -8.0], [5.0, -8.0], [5.0, 2.0], [-5.0, 2.0]],
+            1,
+        );
+        let b = holed(
+            upright,
+            &[[-5.0, -2.0], [5.0, -2.0], [5.0, 8.0], [-5.0, 8.0]],
+            11,
+        );
+        let refused = match_sections(&[a.clone(), b]).unwrap_err();
+        assert_eq!(
+            refused,
+            Refused {
+                section: Some(1),
+                problem: Problem::CentredOnNeighbour { hole: true }
+            }
+        );
+        assert_eq!(
+            refused.message(),
+            "section 1's hole is centred where the section before it's hole is"
+        );
+        // The same hole 1e-7 off in y on XZ is z 1e-7 off: still refused; 2e-7, taken.
+        for (off, taken) in [(1e-7, false), (2e-7, true)] {
+            let b = Section::Face {
+                plane: upright,
+                outer: polygon(&[[-5.0, -2.0], [5.0, -2.0], [5.0, 8.0], [-5.0, 8.0]], 11),
+                hole: Some(circle([0.0, off], 1.0, 19)),
+            };
+            assert_eq!(match_sections(&[a.clone(), b]).is_ok(), taken, "{off}");
+        }
+        // A point first, centred on the face after it, of three: refused as of two.
+        let square = |z: f64, first| {
+            face(
+                level(z),
+                polygon(&[[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]], first),
+            )
+        };
+        assert_eq!(
+            match_sections(&[
+                Section::Point([0.0, 0.0, 10.0]),
+                square(10.0, 1),
+                square(20.0, 11)
+            ]),
+            Err(Refused {
+                section: Some(1),
+                problem: Problem::CentredOnNeighbour { hole: false }
+            })
+        );
+        // And a point last centred on the face before it, of three.
+        assert_eq!(
+            match_sections(&[
+                square(0.0, 1),
+                square(10.0, 11),
+                Section::Point([0.0, 0.0, 10.0])
+            ]),
+            Err(Refused {
+                section: Some(2),
+                problem: Problem::CentredOnNeighbour { hole: false }
+            })
+        );
+    }
+
+    /// `p` in `plane`'s sketch coordinates, from the model.
+    fn in_sketch(plane: &SketchPlane, p: Xyz) -> Xy {
+        let v = sub(p, plane.origin());
+        [dot(v, plane.x_axis()), dot(v, plane.y_axis())]
+    }
+
+    /// Whether `p` lies on `curve`, to 1e-9.
+    fn on_curve(p: Xy, curve: &Curve) -> bool {
+        match *curve {
+            Curve::Line { start, end } => {
+                let e = [end[0] - start[0], end[1] - start[1]];
+                let w = [p[0] - start[0], p[1] - start[1]];
+                let t = (w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]);
+                let off = libm::hypot(w[0] - e[0] * t, w[1] - e[1] * t);
+                off < 1e-9 && (-1e-9..=1.0 + 1e-9).contains(&t)
+            }
+            Curve::Circle { center, radius } => {
+                (libm::hypot(p[0] - center[0], p[1] - center[1]) - radius).abs() < 1e-9
+            }
+            Curve::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => {
+                let at = libm::atan2(p[1] - center[1], p[0] - center[0]);
+                let (low, high) = if start_angle < end_angle {
+                    (start_angle, end_angle)
+                } else {
+                    (end_angle, start_angle)
+                };
+                let within = (-2..=2).any(|k| {
+                    let a = at + std::f64::consts::TAU * f64::from(k);
+                    a >= low - 1e-9 && a <= high + 1e-9
+                });
+                (libm::hypot(p[0] - center[0], p[1] - center[1]) - radius).abs() < 1e-9 && within
+            }
+        }
+    }
+
+    /// Each piece sent of `matched`'s face sections lies, both ends and its middle, on the
+    /// drawn curve its `outer_from` or `hole_from` names.
+    fn each_piece_on_its_curve(what: &str, sections: &[Section], matched: &[Matched]) {
+        for (k, (section, m)) in sections.iter().zip(matched).enumerate() {
+            let (
+                Section::Face { plane, outer, hole },
+                Matched::Face {
+                    regions,
+                    outer_from,
+                    hole_from,
+                },
+            ) = (section, m)
+            else {
+                continue;
+            };
+            let region = &regions.regions[0];
+            let mut pairs = vec![(&region.outer, outer_from, outer)];
+            if let (Some(sent), Some(drawn)) = (region.holes.first(), hole) {
+                pairs.push((sent, hole_from, drawn));
+            }
+            for (sent, from, drawn) in pairs {
+                assert_eq!(sent.len(), from.len(), "{what}: section {k}");
+                for (i, piece) in sent.iter().enumerate() {
+                    let curve = &drawn[from[i]].sent;
+                    let points: Vec<Xy> = match *piece {
+                        Curve::Line { start, end } => vec![
+                            start,
+                            end,
+                            [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0],
+                        ],
+                        Curve::Arc {
+                            center,
+                            start,
+                            end,
+                            radius,
+                            start_angle,
+                            end_angle,
+                        } => {
+                            let middle = (start_angle + end_angle) / 2.0;
+                            vec![
+                                start,
+                                end,
+                                [
+                                    center[0] + radius * libm::cos(middle),
+                                    center[1] + radius * libm::sin(middle),
+                                ],
+                            ]
+                        }
+                        Curve::Circle { center, radius } => {
+                            vec![[center[0] + radius, center[1]]]
+                        }
+                    };
+                    for p in points {
+                        let at = in_sketch(plane, regions.plane.place(p));
+                        assert!(
+                            on_curve(at, curve),
+                            "{what}: section {k} piece {i} {piece:?} named as from {curve:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_piece_sent_lies_on_the_drawn_curve_it_names() {
+        let r = 5.0 * 2f64.sqrt();
+        let hexagon: Vec<Xy> = (0..6)
+            .map(|k| {
+                let a = PI / 3.0 * f64::from(k);
+                [6.0 * libm::cos(a), 6.0 * libm::sin(a)]
+            })
+            .collect();
+        let down = SketchPlane::Face(FaceFrame {
+            origin: [0.0, 0.0, 20.0],
+            x: [-1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+        });
+        // A clockwise hole: a square of side 4 about the origin.
+        let hole = |first| polygon(&[[2.0, 2.0], [2.0, -2.0], [-2.0, -2.0], [-2.0, 2.0]], first);
+        let cases: Vec<(&str, Vec<Section>)> = vec![
+            (
+                "a triangle to a hexagon",
+                vec![
+                    face(
+                        level(0.0),
+                        polygon(&[[-5.0, -4.0], [5.0, -4.0], [0.0, 6.0]], 1),
+                    ),
+                    face(level(20.0), polygon(&hexagon, 11)),
+                ],
+            ),
+            (
+                "squares walked",
+                vec![
+                    face(level(0.0), polygon(&square(r, 0.0), 1)),
+                    face(level(20.0), polygon(&square(r, 0.4), 5)),
+                ],
+            ),
+            (
+                "a square to a circle on a reversed plane",
+                vec![
+                    face(level(0.0), polygon(&square(r, 10f64.to_radians()), 1)),
+                    face(down, circle([0.0; 2], 5.0, 9)),
+                ],
+            ),
+            (
+                "holes, square to circle",
+                vec![
+                    Section::Face {
+                        plane: level(0.0),
+                        outer: polygon(&square(2.0 * r, 0.0), 1),
+                        hole: Some(hole(5)),
+                    },
+                    Section::Face {
+                        plane: down,
+                        outer: polygon(&square(2.0 * r, 0.0), 11),
+                        hole: Some(circle([0.0; 2], 2.0, 19)),
+                    },
+                ],
+            ),
+        ];
+        for (what, sections) in cases {
+            let matched = match_sections(&sections).unwrap();
+            each_piece_on_its_curve(what, &sections, &matched);
+        }
+    }
+
+    #[test]
+    fn holes_drawn_from_another_corner_are_sent_from_the_same_corner() {
+        // A square 20 with a square hole of side 4, to the same 20 above, the second's hole
+        // (and then its outer loop) drawn from each corner: every walk sent starts at the same
+        // corner as the first section's, in model space, but 20 above.
+        let outer = [[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]];
+        let hole = [[2.0, 2.0], [2.0, -2.0], [-2.0, -2.0], [-2.0, 2.0]];
+        let from = |points: &[Xy], first: usize, start: usize| {
+            let mut curves = polygon(points, first);
+            curves.rotate_left(start);
+            curves
+        };
+        let first_point = |m: &Matched, hole: bool| -> Xyz {
+            let Matched::Face { regions, .. } = m else {
+                panic!("a point")
+            };
+            let region = &regions.regions[0];
+            let curves = if hole {
+                &region.holes[0]
+            } else {
+                &region.outer
+            };
+            regions.plane.place(start(&curves[0]))
+        };
+        for j in 0..4 {
+            for (outer_start, hole_start) in [(0, j), (j, 0)] {
+                let sections = [
+                    Section::Face {
+                        plane: level(0.0),
+                        outer: from(&outer, 1, 0),
+                        hole: Some(from(&hole, 11, 0)),
+                    },
+                    Section::Face {
+                        plane: level(20.0),
+                        outer: from(&outer, 21, outer_start),
+                        hole: Some(from(&hole, 31, hole_start)),
+                    },
+                ];
+                let matched = match_sections(&sections).unwrap();
+                for hole in [false, true] {
+                    let (a, b) = (
+                        first_point(&matched[0], hole),
+                        first_point(&matched[1], hole),
+                    );
+                    assert_eq!(
+                        [b[0], b[1], b[2] - 20.0],
+                        a,
+                        "outer from {outer_start}, hole from {hole_start}, hole {hole}"
+                    );
+                }
+                each_piece_on_its_curve("holes", &sections, &matched);
+            }
+        }
     }
 
     #[test]
