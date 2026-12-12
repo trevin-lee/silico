@@ -824,6 +824,41 @@ fn the_turn_forms_are_refused_in_their_own_words() {
         "make the profile shorter along the axis",
         &[],
     );
+    // A part turn counts: 99.995 turns at a pitch past 10001 rise past a kilometre, though
+    // 99 whole turns wouldn't.
+    assert_refused(
+        &[
+            rectangle("s0000001", "xz", [100.0, -5000.5], 1.0, 10001.0),
+            Helix::pitch_turns("9949.98", "99.995").text(),
+        ],
+        "extent.pitch",
+        "helix x0000001's turns meet: its profile is 10001 mm tall along the axis, and its pitch is 9949.98 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
+    );
+    // At the boundary: 0.00002 against the disc's 2 is 0.00001 of a turn's pitch exactly,
+    // the fewest turns the gate takes, and that pitch is 2, touching, so no fewer turns part
+    // them. 0.000021 can: 0.000010499 of a turn is a pitch of 2.0002.
+    assert_refused(
+        &[
+            disc_at([10.0, 0.0]),
+            Helix::height_turns("0.00002", "1").text(),
+        ],
+        "extent.turns",
+        "helix x0000001's turns meet: its profile is 2 mm tall along the axis, and its pitch is 0.00002 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
+    );
+    assert_refused(
+        &[
+            disc_at([10.0, 0.0]),
+            Helix::height_turns("0.000021", "1").text(),
+        ],
+        "extent.turns",
+        "helix x0000001's turns meet: its profile is 2 mm tall along the axis, and its pitch is 0.000021 mm, so each turn overlaps the next",
+        "make the turns fewer, so the pitch is more than 2 mm, or the profile shorter along the axis",
+        &[],
+    );
     assert_refused(
         &[
             disc_at([10.0, 0.0]),

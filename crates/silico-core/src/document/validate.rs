@@ -1553,6 +1553,28 @@ mod tests {
             }
         }
 
+        /// `takeable_pitch` names the largest pitch the gate takes, every one between it and
+        /// the steepest refused, by brute force over small heights (a steepest of at least
+        /// 10^5 nm, where a sliver can be a whole nanometre).
+        #[test]
+        fn takeable_pitch_is_the_largest(
+            (s, n, rest) in (
+                100_000i64..200_000,
+                0i64..=30,
+                prop_oneof![Just(0i64), 1i64..3, 0i64..100_000],
+            )
+        ) {
+            // `n` turns of the steepest and a rest: none, a sliver, or any.
+            let h = (n * s + rest).max(1);
+            if let Some(p) = super::takeable_pitch(h, s) {
+                let (h, p, s) = (i128::from(h), i128::from(p), i128::from(s));
+                prop_assert!(
+                    ((p + 1)..=s).all(|q| !takes_pitch(h, q)),
+                    "{h} {s} -> {p}"
+                );
+            }
+        }
+
         /// `takeable_pitch` names a pitch the gate takes, at most the steepest; and where it
         /// names none, no pitch at most the steepest could do (over 100 turns).
         #[test]
