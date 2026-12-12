@@ -69,8 +69,8 @@ fn placed(placed: &Placed) -> Json<'_> {
     let drawn = placed.sketch_plane();
     Json::object([
         ("normal", Json::direction(placed.at.normal)),
-        // Plus 0, so an offset of −0 is written 0, as a direction's components are.
-        ("offset", Json::coordinate(placed.at.offset + 0.0)),
+        // Never −0: the rebuild adds 0 to each plane it places (`PlaneAt::plus_zero`).
+        ("offset", Json::coordinate(placed.at.offset)),
         ("origin", Json::direction(drawn.origin())),
         ("default_x", Json::str(placed.default_x.word())),
         ("x", Json::direction(drawn.x_axis())),
