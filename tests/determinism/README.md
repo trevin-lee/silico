@@ -5,7 +5,9 @@ Can OCCT produce bit-identical results on every machine? Silico stores models as
 ## What it measures
 
 - `probe.cpp` (removed; in git history up to c8afc82): 12 fixed operations plus direct tests of 10 math library functions. It gave the early "probe" results below; the stress test superseded it.
-- `stress.cpp`: 605 randomized operations across 11 kinds: booleans of curved and rotated primitives, fillets, chamfers, shells, offsets, revolves, B-spline prisms, lofts, pipe sweeps, and meshes. Inputs come from an integer-only seeded generator, so they're identical everywhere without touching a math library.
+- `stress.cpp`: 605 randomized operations across 11 kinds: booleans of curved and rotated primitives, fillets, chamfers, shells, offsets, revolves, B-spline prisms, lofts, pipe sweeps, and meshes. Inputs come from an integer-only seeded generator, so they're identical everywhere without touching a math library. Then 60 helices, `helix000` to `helix059` (below).
+- `check-helix-hand.py`: the helices' volumes by hand, from each case's own numbers. `pixi run stress` runs it on the first run's output.
+- `freecad-helix-probe.py`: the helices built by FreeCAD 1.1.3's PartDesign, for the generator's sizes.
 
 Every result is written as exact bits: volume, area, centre of mass, bounding box, topology counts, validity, a hash of all vertex coordinates, and a hash of the `BinTools` dump. Failures are compared by exception type and message. `compare-stress.py` compares two outputs case by case.
 
@@ -42,6 +44,24 @@ What caused each difference:
 
 The recipe's cost against stock OCCT on the stress test is recorded in ARCHITECTURE.md (about 6% after the M0.2 review; the first version of the recipe cost about 15%).
 
+## Helices
+
+A helix (docs/ports/helix.md) runs code no other case does: a surface of revolution of a Bezier, 2D curves on it, `BRepLib::BuildCurves3d`'s approximation, `MakePipe` with the `GeomFill_IsFrenet` trihedron, `ShapeFix_ShapeTolerance::LimitTolerance`, and `ShapeFix_Solid`. So 60 are built after the 605 cases, by the kernel's own recipe, `crates/silico-kernel/cpp/helix.h`, which the kernel's request includes too (FreeCAD 1.1.3's angle-0 helix, the axis's point moved to the profile's height).
+
+- **What they are.** Each has its own seed, a million past the last, since `Rng{n}`'s stream is `Rng{n - 1}`'s a step on. A profile lies in a half-plane of a random frame, 1 to 50 from its axis and at least 0.5 across the axis and along it: a disc, a rectangle, or a triangle. It's swept 0 to 30 turns, the last five cases 45, 64, 80, 99, and 100 (the gate's cap), a whole or part last turn, either hand, either direction, the pitch above the profile's span (or anything under one turn), the kernel's axis point up to 30 off the profile's height. Half are rectangles straddling a coaxial cylinder's radius, fused with it or cut from it as the kernel's booleans are (FreeCAD's automatic fuzzy value, single-threaded), the cylinder's seam in the profile's half-plane or anywhere about the axis.
+- **What's written.** Each entry is the usual summary and its case's numbers as exact bits. Each line leads with its comma, so adding them left every earlier line of the reference byte for byte as it was.
+- **What's checked by hand.** `check-helix-hand.py` works each volume out by Pappus from the case's numbers, never from OCCT's measures. A helix alone must come within 1e-5 of its volume, and have the faces, edges, and vertices of an edge a turn. A fused or cut one must come within 1e-4 of its helix's own volume: the cylinder plus or less the helix's sweep of the part inside it, a sixteenth of the helix at least, so a boolean that does nothing fails. Each must be one valid solid.
+- **The sizes, probed on FreeCAD 1.1.3** (2026-12-12, the CI VM). `freecad-helix-probe.py` builds each case with PartDesign's AdditiveHelix or SubtractiveHelix, in pitch-and-turns mode, its sketch's origin at the profile's height. All 60 are valid single solids with Silico's counts, within their bounds:
+
+  | | Silico, worst | FreeCAD, worst |
+  |---|---|---|
+  | Alone, of the volume | 8.0e-7 | 5.8e-6 |
+  | Fused, of the helix's volume | 1.2e-5 | 2.2e-5 |
+  | Cut, of the helix's volume | 2.6e-6 | 2.6e-6 |
+
+  The floors come from that probe and from 800 more lone helices of Silico's. The sweep's surfaces lie up to about 3e-6 off their own, which is more than 1e-5 of a profile nearer the axis than 1 or thinner than 0.5. FreeCAD erred the same way: 1.8e-5 for a triangle 0.4 across at radius 0.7, on both. Within the floors, the worst of 400 was 4.4e-6.
+- **The time.** On the CI VM a run takes 50 s, 34 s of it the helices, most of that the fused and cut ones (FreeCAD takes 4.3 s for the cut of 100 turns alone).
+
 ## Diagnostics
 
 `diagnostics/occt-serial-hash.patch` hashes every handle and shape by a creation-order serial number instead of an address. It's written against OCCT 8.0.1's source layout (`src/FoundationClasses/TKernel/...`); rebase it onto 7.9.3's (`src/Standard/...`) before the sweep. It was the experiment's first fix for finding 3 and isn't used in builds. It's kept for a planned *scrambled hash* sweep: build OCCT with a deliberately different hash and rerun the stress test, so any other algorithm that depends on hash order shows up.
@@ -60,7 +80,7 @@ The experiment's original one-off scripts (macOS x86 builds under Rosetta, a sel
 
 ## Not covered
 
-- The corpus is 605 cases, not all of OCCT. The math-import check covers code paths it doesn't reach.
+- The corpus is 605 cases and 60 helices, not all of OCCT. The math-import check covers code paths it doesn't reach.
 - PlaneGCS, OndselSolver and the `cxx` shim get the same treatment and their own stress tests when they're built (M3 and later).
 - Windows is untested.
 
