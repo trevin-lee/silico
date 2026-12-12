@@ -1052,7 +1052,7 @@ fn the_document_saved_under_naming_scheme_9_rebuilds_with_every_name_finding_its
         );
     }
     let chamfered = volume("x0000001") - volume("c0000001");
-    let along = 4.0 * ((41.0 * pi).powi(2) + 25.0).sqrt() + 1.0;
+    let along = 4.0 * libm::hypot(41.0 * pi, 5.0) + 1.0;
     assert!(
         (chamfered - 0.005 * along).abs() <= 0.01,
         "{chamfered} against {}",

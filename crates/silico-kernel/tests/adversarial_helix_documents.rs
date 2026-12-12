@@ -6,7 +6,7 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, spring};
-use super::pattern_docs::{self, map, names, summary};
+use super::pattern_docs::{self, map, names};
 use super::sweeps::{box_at, circles, polygon, rectangle, sketch_of};
 
 use std::f64::consts::PI;
@@ -138,20 +138,15 @@ fn triangle_on_the_corner(face: &str, pitch: &str) -> Vec<String> {
 
 #[test]
 fn a_helix_the_core_sends_from_a_tilted_face_is_never_refused_by_the_kernel() {
-    // BREAKS: the core measures the steepness's radius as the distance of the profile's
-    // box's centre in the sketch's own axes (section 7.2): the triangle's box is
-    // [−9, 9] × [1, 7], its centre (0, 4), 4 from the x axis, so it lets a pitch of 400
-    // through. The kernel measures it as OCCT's box in the model's axes, as FreeCAD does
-    // (helix.h, `profile_centre`): on a face square to (1, 1, 1) whose x is the model's x
-    // projected, the triangle's corners are at (−7.348, 4.381, 2.967), (0, 4.950, −4.950),
-    // and (7.348, −2.967, −4.381), the box's centre (0, 0.9915, −0.9915), whose dot with
-    // the sketch's y, (0, 1, −1)/√2, is 1.4019. 1.4019 × 150 = 210.3, so the kernel refuses
-    // a pitch of 300 as too steep, which the core sent (300 ≤ 400): the margin between 100
-    // and 150 covers last bits, not two different boxes. Section 7.3 says a helix the core
-    // sends is never refused there; this one is, in the kernel's words, `pitch`, not the
-    // document's `extent.pitch` (on the CI VM, 2026-12-12: "the helix's pitch must be at
-    // most 150 times its profile's distance from the axis (1.4019237886466984 mm)", its
-    // suggestion "change the value the message names").
+    // The core measures the steepness's radius as the kernel does (helix.h,
+    // `profile_centre`), and FreeCAD: from the profile's box in the model's axes, not the
+    // sketch's. On a face square to (1, 1, 1) whose x is the model's x projected, the
+    // triangle's corners are at (−7.348, 4.381, 2.967), (0, 4.950, −4.950), and
+    // (7.348, −2.967, −4.381), the box's centre (0, 0.9915, −0.9915), whose dot with the
+    // sketch's y, (0, 1, −1)/√2, is 1.4019 (its box in the sketch's axes, [−9, 9] × [1, 7],
+    // would give 4, and a pitch of 400, which the kernel, at 150 times 1.4019, 210.3,
+    // refused in its own words). So the core refuses a pitch of 300, and the kernel never
+    // sees it.
     let model = built(&chamfered_corner());
     let face = corner_face(&model);
     // A pitch of 100 builds: the triangle, area 54, its centroid (0, 3) 3 from the axis,
@@ -160,22 +155,22 @@ fn a_helix_the_core_sends_from_a_tilted_face_is_never_refused_by_the_kernel() {
     assert_pappus_or_refused("a pitch of 100", &model, "x0000001", 324.0 * PI);
     let model = built(&triangle_on_the_corner(&face, "300"));
     match model.outcome(&id("x0000001")) {
-        Some(FeatureOutcome::Built { built, .. }) => {
-            let s = built.summary().unwrap();
-            assert!(s.valid, "{s:?}");
-            assert_close("a pitch of 300", s.volume, 324.0 * PI, VOLUME);
-        }
         Some(FeatureOutcome::Failed(error)) => {
             assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
             assert_eq!(error.parameter(), Some("extent.pitch"), "{error:?}");
-            assert!(
-                error
-                    .message()
-                    .starts_with("helix x0000001's pitch, 300 mm"),
+            assert_eq!(
+                error.message(),
+                "helix x0000001's pitch, 300 mm, is more than 100 times its profile's radius, 1.401924 mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
                 "the kernel's refusal reached the user: {error:?}"
             );
+            assert_eq!(
+                error.suggestion(),
+                Some(
+                    "make the pitch at most 140.192378 mm, or move the profile farther from the axis"
+                )
+            );
         }
-        other => panic!("{other:?}"),
+        other => panic!("a pitch of 300 wasn't refused by the core: {other:?}"),
     }
 }
 
@@ -190,18 +185,14 @@ fn tall_strip(height: &str) -> Vec<String> {
 
 #[test]
 fn a_turn_a_nanometre_short_of_whole_whose_end_lies_on_its_start_is_refused() {
-    // BREAKS: section 7.2 refuses turns that meet "with n = 0 and the turn short of whole by
-    // a sliver ... so its end face lies within OCCT's tolerance of its start". With a pitch
-    // of 150 and a height of 149.999999, the strip turns 1 − 1/150000000 of a turn: its end
-    // face, at heights 149.999999 to 300.999999, lies over its start face's top millimetre
-    // (150 to 151) at an angle 2π/150000000 short of it, so no point of the end is more than
-    // 2π · 2.25 / 150000000 = 9.4e-8 from the start face: within OCCT's 1e-7. The core
-    // (helix.rs) skips the check for `pitch_height`, reasoning that a turn short of whole
-    // travels P − H = 1 nm along the axis, but that is its distance from the start moved a
-    // pitch, not from the start: the strip is taller than the pitch, so the start face is
-    // there too. The rule's own travel, √((2π r (1 − f))² + (P (1 − f))²), has the same
-    // flaw. Expected: `turns meet` on `extent.pitch`, as the note's T 0.999999999 case. On
-    // the CI VM (2026-12-12) the kernel builds it, and `BRepCheck` calls it valid.
+    // With a pitch of 150 and a height of 149.999999, the strip turns 1 − 1/150000000 of a
+    // turn: its end face, at heights 149.999999 to 300.999999, lies over its start face's
+    // top millimetre (150 to 151) at an angle 2π/150000000 short of it, so no point of the
+    // end is more than 2π · 2.25 / 150000000 = 9.4e-8 from the start face: within OCCT's
+    // 1e-7, which the kernel builds and `BRepCheck` calls valid (on the CI VM, 2026-12-12).
+    // Its travel P − H, 1 nm, is its distance from the start moved a pitch, not from the
+    // start, which a strip taller than the pitch has beside its end. Refused as `turns
+    // meet`, on `extent.pitch`, as the note's T 0.999999999 case.
     let model = built(&tall_strip("149.999999"));
     let error = match model.outcome(&id("x0000001")) {
         Some(FeatureOutcome::Failed(error)) => error.clone(),
@@ -270,13 +261,13 @@ fn a_ribbon_a_micrometre_thick_swept_a_hundred_turns_builds_by_pappus_or_is_refu
 
 #[test]
 fn a_disc_swept_about_an_axis_six_hundred_metres_away_is_refused_as_past_a_kilometre() {
-    // BREAKS: the disc r 1 at the sketch's origin, swept one turn at 5 about the line
-    // x = −600000: half a turn on it is 1.2 km from the model's origin. The core's reach
-    // (section 7.2) measures 1 + 5 from the sketch's origin and sends it; the kernel's path
-    // is a hundred times 600 m out (60 km). On the CI VM (2026-12-12) it comes back as
-    // `kernel_failed` ("an element of the helix's pipe isn't in its fixed solid") with no
-    // parameter, advising another pitch or a profile further from the axis, neither of which
-    // is the fault: the document's own reach refusal, on `extent`, never comes.
+    // The disc r 1 at the sketch's origin, swept one turn at 5 about the line x = −600000:
+    // half a turn on it is 1.2 km from the model's origin. Measured from the sketch's origin
+    // alone, 1 + 5, the core would send it, and the kernel's path, a hundred times 600 m
+    // out, came back as `kernel_failed` ("an element of the helix's pipe isn't in its fixed
+    // solid") with no parameter (on the CI VM, 2026-12-12). The core's reach takes the
+    // axis's foot's distance from the origin and the profile's farthest from the foot, and
+    // refuses it on `extent`.
     let sketch = sketch_of(
         "s0000001",
         "xz",

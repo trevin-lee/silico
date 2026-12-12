@@ -6,7 +6,9 @@
 //! The kernel refuses the same helices before OCCT sees them, by its own looser bounds
 //! (section 7.3): this is where the document's limits are, worded as the helix's.
 
-use silico_protocol::{LENGTH_TOLERANCE, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_LENGTH};
+use silico_protocol::{
+    LENGTH_TOLERANCE, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_LENGTH, SketchPlane,
+};
 
 use crate::document::{Checked, FeatureId, HelixExtent, HelixHand, Operation, PROBLEMS_LISTED};
 use crate::profile::{Edge, Profile};
@@ -37,13 +39,16 @@ pub struct Helix {
 /// the feature, in section 7.2's order: an axis of no length (`axis`); a profile that
 /// reaches its axis (`axis`, its curves that do); more curves than a helix sweeps
 /// (`sketch`); more side faces than it makes (`extent`); a profile past the kilometre with
-/// its height (`extent`); turns that meet (`extent.pitch`); and a pitch too steep for its
-/// radius (`extent.pitch`). (Several regions are refused before this, as every sweep's.)
+/// its height (`extent`); turns that meet, a turn short of whole's end meeting its start
+/// among them (`extent.pitch`); and a pitch too steep for its radius (`extent.pitch`), the radius
+/// measured as the kernel measures it, from the profile's box in model space on `plane`.
+/// (Several regions are refused before this, as every sweep's.)
 pub fn check(
     document: &Checked,
     feature: &FeatureId,
     solution: &SketchSolution,
     profile: &Profile,
+    plane: SketchPlane,
 ) -> Result<Helix, Error> {
     let _span = tracing::debug_span!("check_helix", feature = feature.as_str()).entered();
     let found = document.feature(feature)?;
@@ -160,29 +165,40 @@ pub fn check(
         ));
     }
 
-    // Reach: the profile's farthest point from the sketch's origin, and its height.
-    let origin_reach = edges
-        .iter()
-        .map(|edge| farthest_from_origin(edge))
-        .fold(0.0, f64::max);
-    if origin_reach + height.mm() > MAX_LENGTH {
+    // Reach: as the profile turns about its axis, no point of it is farther from the axis's
+    // foot (the point of the axis nearest the sketch's origin) than it starts, so it reaches
+    // at most the foot's distance from the origin and its farthest point's from the foot;
+    // and it advances its height along the axis. On an axis through the origin, that's its
+    // farthest point from the origin.
+    let toward = [-axis.origin[0], -axis.origin[1]];
+    let along_axis = toward[0] * axis.direction[0] + toward[1] * axis.direction[1];
+    let foot = [
+        axis.origin[0] + along_axis * axis.direction[0],
+        axis.origin[1] + along_axis * axis.direction[1],
+    ];
+    let turning_reach = silico_protocol::distance(foot, [0.0, 0.0])
+        + edges
+            .iter()
+            .map(|edge| farthest_from(edge, foot))
+            .fold(0.0, f64::max);
+    if turning_reach + height.mm() > MAX_LENGTH {
         return Err(refused(
             "extent",
             format!(
-                "{word} {feature}'s profile reaches {} mm from its sketch's origin, and its height is {height} mm: together past the {} mm (a kilometre) a model may reach",
-                silico_protocol::format_number(origin_reach),
+                "{word} {feature}'s profile reaches up to {} mm from its sketch's origin as it turns about its axis, and its height is {height} mm: together past the {} mm (a kilometre) a model may reach",
+                silico_protocol::format_number(turning_reach),
                 silico_protocol::format_number(MAX_LENGTH)
             ),
-            "make the height smaller, or move the profile nearer the origin".to_owned(),
+            "make the height smaller, or move the profile and its axis nearer the origin"
+                .to_owned(),
         ));
     }
 
-    // Section 7.2's checks of a helix that moves nothing, a last part of a turn that moves
-    // its farthest point no more than OCCT's 1e-7, and a turn a sliver short of whole can't
-    // fail for `pitch_height`: its point's travel along the axis alone is its height, the
-    // part's is its height's rest (H mod P), and a turn short of whole's is P − H, each a
-    // whole number of nanometres, at least 1 nm, ten times 1e-7 mm. They come with the turn
-    // forms, whose proportion's nine decimals can say less.
+    // Section 7.2's checks of a helix that moves nothing, and of a last part of a turn that
+    // moves its farthest point no more than OCCT's 1e-7, can't fail for `pitch_height`: its
+    // point's travel along the axis alone is its height, and the part's is its height's
+    // rest (H mod P), each a whole number of nanometres, at least 1 nm, ten times 1e-7 mm.
+    // They come with the turn forms, whose proportion's nine decimals can say less.
 
     // Turns that meet: a whole turn or more, with a pitch no more than the profile's extent
     // along the axis (and OCCT's tolerance).
@@ -197,7 +213,7 @@ pub fn check(
         });
     let tall = top - bottom;
     if whole >= 1 && pitch.mm() <= tall + tolerance {
-        let tall_text = silico_protocol::format_number(tall);
+        let tall_text = nanometres(tall);
         let meets = if pitch.mm() < tall - tolerance {
             "overlaps"
         } else {
@@ -214,18 +230,46 @@ pub fn check(
         ));
     }
 
-    // Steepness: the pitch against the profile's box's centre's distance from the axis.
-    let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for edge in &edges {
-        // The signed distance to the left of a line through the origin along −y is x, and
-        // along +x is y: each curve's extent along each sketch axis, closed-form.
-        for (k, direction) in [[0.0, -1.0], [1.0, 0.0]].into_iter().enumerate() {
-            let (l, h) = crate::sweep::reach(edge, [0.0, 0.0], direction);
-            min[k] = min[k].min(l);
-            max[k] = max[k].max(h);
+    // A turn short of whole whose end meets its start: its end face is its start face turned
+    // 2π(1 − f) back about the axis and raised its height, H. No two points of the turn
+    // share the start's angle, but within 1e-7 its end lies on its start (section 7.2),
+    // which OCCT builds as a solid that touches itself and calls valid. Its end is no nearer
+    // its start than the chord the turn leaves at the profile's nearest point to the axis,
+    // combined with how far above the profile's top the end starts, if it does; that bound,
+    // at most 1e-7, is refused. (The farthest point's travel over 1 − f, which section 7.2
+    // first gave, measures the end against the start moved a pitch, and misses a profile
+    // taller than its height, whose start is beside its end.)
+    if whole == 0 && rest > 0 {
+        let nearest = if low > tolerance { low } else { -high };
+        let short_of_whole = (p - rest) as f64 / p as f64;
+        let chord = 2.0 * nearest * libm::sin(std::f64::consts::PI * short_of_whole);
+        let above = (height.mm() - tall).max(0.0);
+        if libm::hypot(chord, above) <= tolerance {
+            let tall_text = nanometres(tall);
+            let meets = if height.mm() < tall - tolerance {
+                "overlaps"
+            } else {
+                "touches"
+            };
+            return Err(refused(
+                "extent.pitch",
+                format!(
+                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so its end comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so its end {meets} its start",
+                    nanometres((p - rest) as f64 / 1e6),
+                    silico_protocol::format_number(tolerance)
+                ),
+                format!(
+                    "make the pitch more than {tall_text} mm, or the height smaller, so its end stops short of its start"
+                ),
+            ));
         }
     }
-    let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+
+    // Steepness: the pitch against the profile's box's centre's distance from the axis, the
+    // box the kernel takes (and FreeCAD's getProfileCenterPoint): the profile's, square to
+    // the model's axes, on the sketch's plane. Its centre is taken back into the sketch's
+    // plane, where the kernel measures it, along the direction the helix starts in.
+    let centre = box_centre(&edges, plane);
     let radius = (axis.direction[0] * (centre[1] - axis.origin[1])
         - axis.direction[1] * (centre[0] - axis.origin[0]))
         .abs();
@@ -235,11 +279,12 @@ pub fn check(
             format!(
                 "{word} {feature}'s pitch, {pitch} mm, is more than {} times its profile's radius, {} mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
                 silico_protocol::format_number(MAX_STEEPNESS),
-                silico_protocol::format_number(radius)
+                nanometres(radius)
             ),
             format!(
                 "make the pitch at most {} mm, or move the profile farther from the axis",
-                silico_protocol::format_number(MAX_STEEPNESS * radius)
+                // The steepest pitch a document can hold: whole nanometres, rounded down.
+                silico_protocol::format_number((MAX_STEEPNESS * radius * 1e6).floor() / 1e6)
             ),
         ));
     }
@@ -258,27 +303,68 @@ pub fn check(
     })
 }
 
-/// A curve's farthest point from the sketch's origin, closed-form: a line's ends; a
-/// circle's centre's distance and its radius; an arc's ends, or its circle's farthest
-/// point where that lies on it (the farthest along the centre's direction, as
-/// [`crate::sweep::reach`] finds it: nearer than that on the arc, the farthest is an end).
-fn farthest_from_origin(edge: &Edge) -> f64 {
-    let norm = |p: [f64; 2]| (p[0] * p[0] + p[1] * p[1]).sqrt();
+/// A curve's farthest point from `from`, closed-form: a line's ends; a circle's centre's
+/// distance and its radius; an arc's ends, or its circle's farthest point where that lies
+/// on it (the farthest along the centre's direction, as [`crate::sweep::reach`] finds it:
+/// nearer than that on the arc, the farthest is an end).
+fn farthest_from(edge: &Edge, from: [f64; 2]) -> f64 {
+    let away = |p: [f64; 2]| silico_protocol::distance(p, from);
     match edge.sent {
-        silico_protocol::Curve::Line { start, end } => norm(start).max(norm(end)),
-        silico_protocol::Curve::Circle { center, radius } => norm(center) + radius,
+        silico_protocol::Curve::Line { start, end } => away(start).max(away(end)),
+        silico_protocol::Curve::Circle { center, radius } => away(center) + radius,
         silico_protocol::Curve::Arc {
             center, start, end, ..
         } => {
-            let ends = norm(start).max(norm(end));
-            let c = norm(center);
+            let ends = away(start).max(away(end));
+            let c = away(center);
             if c == 0.0 {
                 return ends;
             }
-            // A line through the origin whose left is the centre's direction.
-            let toward = [center[1] / c, -center[0] / c];
-            let (_, along) = crate::sweep::reach(edge, [0.0, 0.0], toward);
+            // A line through `from` whose left is the centre's direction from it.
+            let toward = [(center[1] - from[1]) / c, -(center[0] - from[0]) / c];
+            let (_, along) = crate::sweep::reach(edge, from, toward);
             ends.max(along)
         }
     }
+}
+
+/// The centre of the box square to the model's axes round the profile's `edges` drawn on
+/// `plane`, taken back into the sketch's plane (the sketch's x and y components of its
+/// offset from the sketch's origin): along each model axis, each curve's extent is its
+/// extent along that axis's shadow in the sketch's plane, closed-form, as
+/// [`crate::sweep::reach`] gives it. On an origin plane, that's the box's centre in the
+/// sketch's own axes.
+fn box_centre(edges: &[&Edge], plane: SketchPlane) -> [f64; 2] {
+    let (origin, x, y) = (plane.origin(), plane.x_axis(), plane.y_axis());
+    let mut centre = [0.0; 3];
+    for (k, middle) in centre.iter_mut().enumerate() {
+        // Model axis k in the sketch's coordinates: the gradient of a point's k-th model
+        // coordinate across the sketch's plane.
+        let shadow = [x[k], y[k]];
+        let length = libm::hypot(shadow[0], shadow[1]);
+        if length == 0.0 {
+            *middle = origin[k];
+            continue;
+        }
+        // The signed distance to the left of a line along (s_y, −s_x) is the distance along s.
+        let direction = [shadow[1] / length, -shadow[0] / length];
+        let (low, high) = edges
+            .iter()
+            .map(|edge| crate::sweep::reach(edge, [0.0, 0.0], direction))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), (a, b)| {
+                (l.min(a), h.max(b))
+            });
+        *middle = origin[k] + length * (low + high) / 2.0;
+    }
+    let offset = silico_protocol::vec3::sub(centre, origin);
+    [
+        silico_protocol::vec3::dot(offset, x),
+        silico_protocol::vec3::dot(offset, y),
+    ]
+}
+
+/// A length in mm as the document would write it: rounded to whole nanometres, so a
+/// message's value or suggestion is one a file can hold.
+fn nanometres(mm: f64) -> String {
+    silico_protocol::format_number((mm * 1e6).round() / 1e6)
 }

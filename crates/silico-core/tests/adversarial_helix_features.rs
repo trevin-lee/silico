@@ -191,14 +191,12 @@ fn disc_about_a_far_axis(axis_x: f64) -> Vec<String> {
 
 #[test]
 fn a_profile_swept_about_an_axis_six_hundred_metres_away_is_held_to_a_kilometre() {
-    // BREAKS: the reach check (section 7.2, "Reach") measures the profile's farthest point
-    // from the sketch's origin, 1 mm here, plus the height, 5: 6 mm. But the helix turns the
+    // The reach check (section 7.2, "Reach") from the sketch's origin alone would see the
+    // profile's farthest point, 1 mm, plus the height, 5: 6 mm. But the helix turns the
     // disc about the line x = −600000: half a turn on, it is at x = −1200000 ± 1, 1.2 km from
-    // the model's origin, past the kilometre the refusal says a model may reach. The core
-    // sends it (the fake kernel builds it), where the swept solid's reach, the axis's
-    // distance from the origin plus the profile's from the axis, is past a kilometre. Every
-    // point the solid sweeps is at most |axis foot| + r_max from the axis's foot in the plane
-    // of the turn, and the disc's far side half a turn on is exactly that.
+    // the model's origin. Every point the solid sweeps is at most |axis foot| + r_max from
+    // the axis's foot in the plane of the turn, and the disc's far side half a turn on is
+    // exactly that, so it's refused on `extent`.
     let error = assert_refused_on(&disc_about_a_far_axis(-600_000.0), "extent");
     assert!(error.message().contains("kilometre"), "{error:?}");
 }
@@ -310,12 +308,9 @@ fn a_pitch_at_exactly_a_hundred_times_a_slanted_axis_radius_sends_and_a_nanometr
     };
     assert_sent(&diamond("820"));
     let error = assert_refused_on(&diamond("820.000001"), "extent.pitch");
-    // BREAKS (a bad error): the radius is 41/5 worked out in floating point,
-    // 8.200000000000001, and the refusal shows it as that, and suggests "make the pitch at
-    // most 820.0000000000001 mm": a value past the document's nanometre, which the reader
-    // refuses, so the suggestion can't be taken as written. Expected: the radius as the
-    // document's millimetres can say it, and the most pitch a nanometre number at most
-    // 100 times it (820).
+    // The radius, 41/5 in floating point, is 8.200000000000001: the refusal shows it as the
+    // document's millimetres can say it, 8.2, and suggests the most pitch a document can
+    // hold at most 100 times it, 820, not 820.0000000000001, which the reader refuses.
     let suggestion = error.suggestion().unwrap_or_default().to_owned();
     let most = suggestion
         .strip_prefix("make the pitch at most ")

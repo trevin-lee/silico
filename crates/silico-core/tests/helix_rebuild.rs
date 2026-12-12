@@ -278,6 +278,50 @@ fn turns_that_meet_are_refused_and_half_a_turn_builds() {
 }
 
 #[test]
+fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
+    // Less than a turn sweeps nothing twice, but its end face is its start face turned
+    // 2π(1 − f) back and raised H. A strip x 1.75 to 2.25, 151 tall, at pitch 150 and height
+    // 149.999999: its end lies beside its start's top millimetre, the chord at the nearest
+    // radius 2 · 1.75 · sin(π/150000000) = 3.7e-8 from it, within 1e-7: refused, overlapping.
+    assert_refused(
+        &[
+            rectangle("s0000001", "xz", [1.75, 0.0], 0.5, 151.0),
+            spring("150", "149.999999"),
+        ],
+        "extent.pitch",
+        "helix x0000001's turns meet: its height, 149.999999 mm, is all but 1e-6 mm of a turn of its pitch, 150 mm, so its end comes within 1e-7 mm of its start, and its profile is 151 mm tall along the axis, so its end overlaps its start",
+        "make the pitch more than 151 mm, or the height smaller, so its end stops short of its start",
+        &[],
+    );
+    // A strip as tall as the height: its end starts level with its start's top, touching.
+    assert_refused(
+        &[
+            rectangle("s0000001", "xz", [1.75, 0.0], 0.5, 150.0),
+            spring("150.000001", "150"),
+        ],
+        "extent.pitch",
+        "helix x0000001's turns meet: its height, 150 mm, is all but 1e-6 mm of a turn of its pitch, 150.000001 mm, so its end comes within 1e-7 mm of its start, and its profile is 150 mm tall along the axis, so its end touches its start",
+        "make the pitch more than 150 mm, or the height smaller, so its end stops short of its start",
+        &[],
+    );
+    // A micrometre under the height, its end starts a micrometre above its start's top, and
+    // a tenth of a millimetre short of the pitch, 7.3e-3 beside it: each builds.
+    for (tall, pitch, height) in [(149.999, "150.000001", "150"), (151.0, "150", "149.9")] {
+        let rebuild = engine();
+        summary(
+            &published(
+                &rebuild,
+                &[
+                    rectangle("s0000001", "xz", [1.75, 0.0], 0.5, tall),
+                    spring(pitch, height),
+                ],
+            ),
+            "x0000001",
+        );
+    }
+}
+
+#[test]
 fn a_pitch_past_a_hundred_times_the_profiles_radius_is_refused() {
     // A disc r 0.25 at 1: its box's centre is 1 from the axis, so a pitch of 100 builds and
     // 100.000001 is refused.
@@ -368,8 +412,8 @@ fn a_profile_whose_reach_and_height_pass_a_kilometre_is_refused() {
     assert_refused(
         &[far(), spring("5", "20")],
         "extent",
-        "helix x0000001's profile reaches 999991 mm from its sketch's origin, and its height is 20 mm: together past the 1000000 mm (a kilometre) a model may reach",
-        "make the height smaller, or move the profile nearer the origin",
+        "helix x0000001's profile reaches up to 999991 mm from its sketch's origin as it turns about its axis, and its height is 20 mm: together past the 1000000 mm (a kilometre) a model may reach",
+        "make the height smaller, or move the profile and its axis nearer the origin",
         &[],
     );
     let rebuild = engine();

@@ -4112,7 +4112,6 @@ impl Plan {
             return SweepPlan::Refused(error);
         }
         let mut axis = None;
-        let mut helix = None;
         if matches!(kind, SweepFeature::Revolve | SweepFeature::Groove) {
             let checked =
                 crate::sweep::check_axis(document, &feature.id, &solved.solution, profile);
@@ -4121,8 +4120,19 @@ impl Plan {
                 Err(error) => return SweepPlan::Refused(error),
             }
         }
+        // The sketch's plane as resolved: an origin plane's, or its face's frame. A sketch on
+        // a face not resolved yet, or whose face couldn't be, makes it wait or blocks it.
+        let Some(plane) = document
+            .place(sketch)
+            .and_then(|at| self.features.get(at))
+            .and_then(|planned| planned.plane(&profile.plane))
+        else {
+            return SweepPlan::Waits;
+        };
+        // A helix is checked on its plane, which its steepness's box is taken in.
+        let mut helix = None;
         if matches!(kind, SweepFeature::Helix | SweepFeature::HelixCut) {
-            match crate::helix::check(document, &feature.id, &solved.solution, profile) {
+            match crate::helix::check(document, &feature.id, &solved.solution, profile, plane) {
                 Ok(checked) => helix = Some(checked),
                 Err(error) => return SweepPlan::Refused(error),
             }
@@ -4135,15 +4145,6 @@ impl Plan {
                 None => return SweepPlan::Waits,
             },
             None => None,
-        };
-        // The sketch's plane as resolved: an origin plane's, or its face's frame. A sketch on
-        // a face not resolved yet, or whose face couldn't be, makes it wait or blocks it.
-        let Some(plane) = document
-            .place(sketch)
-            .and_then(|at| self.features.get(at))
-            .and_then(|planned| planned.plane(&profile.plane))
-        else {
-            return SweepPlan::Waits;
         };
         let faces = self.add(Step::Faces(Arc::new(profile.faces(plane))), &feature.id);
         let step = match helix {
