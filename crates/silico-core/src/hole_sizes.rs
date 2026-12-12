@@ -1,12 +1,14 @@
 //! The standard sizes a hole is filled from (docs/ports/hole.md, section 3, decision 4):
-//! ISO 273's clearance holes and ISO 2306's tap drills, as data the `hole_sizes` read gives
-//! the hole dialog and agents. A rebuild never reads them: a hole holds its numbers, and no
-//! standard, size, or fit is stored in the file. Each table is FreeCAD 1.1.3's
-//! (`src/Mod/PartDesign/App/FeatureHole.cpp`), its rows cross-checked against a published
-//! reproduction of the standard (hole.md, sections 3.1 and 3.2); a row that couldn't be is
+//! ISO 273's clearance holes and ISO 2306's tap drills, which fill a hole's `diameter`, and
+//! the head cuts for ISO 4762's and ISO 10642's socket screws, which fill its `head`, as data
+//! the `hole_sizes` read gives the hole dialog and agents. A rebuild never reads them: a hole
+//! holds its numbers, and no standard, size, or fit is stored in the file. Each table is
+//! FreeCAD 1.1.3's (`src/Mod/PartDesign/App/FeatureHole.cpp`, and the head cuts'
+//! `src/Mod/PartDesign/Resources/Hole/*.json`), its rows cross-checked against a published
+//! reproduction of the standard (hole.md, sections 3.1 to 3.3); a row that couldn't be is
 //! left out.
 
-use crate::document::Length;
+use crate::document::{Angle, Length};
 
 /// `n` hundredths of a millimetre: every value in the tables is one, written `6_40` for
 /// 6.40 mm (and `75` for 0.75 mm).
@@ -15,20 +17,22 @@ const fn mm100(n: i64) -> Length {
 }
 
 /// What a table's values fill in a hole, as `hole_sizes` says so a reader needn't infer it:
-/// both tables today fill its `diameter`; the head-cut tables M6.13 adds fill its `head`.
+/// the clearance and tap-drill tables fill its `diameter`, the head-cut tables its `head`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fills {
     Diameter,
+    Head,
 }
 
 impl Fills {
     /// Every value, so the schema's words are every word written.
-    pub const ALL: [Fills; 1] = [Fills::Diameter];
+    pub const ALL: [Fills; 2] = [Fills::Diameter, Fills::Head];
 
     /// The word `hole_sizes` writes.
     pub const fn word(self) -> &'static str {
         match self {
             Fills::Diameter => "diameter",
+            Fills::Head => "head",
         }
     }
 }
@@ -54,6 +58,29 @@ pub struct TapDrill {
     pub thread: Length,
     pub pitch: Length,
     pub tap_drill: Length,
+}
+
+/// A counterbore for an ISO 4762 socket head cap screw of `size` (its nominal `thread`
+/// diameter), as a hole's `head` of type `counterbore` takes it: its `diameter`, DIN 974-1's
+/// series 1, and its `depth`, FreeCAD's: the head's greatest height (the thread's diameter)
+/// and an allowance, so the head sits below the face (DIN 974-1 fixes no depth).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counterbore {
+    pub size: &'static str,
+    pub thread: Length,
+    pub diameter: Length,
+    pub depth: Length,
+}
+
+/// A countersink for an ISO 10642 countersunk socket screw of `size` (its nominal `thread`
+/// diameter), as a hole's `head` of type `countersink` takes it: its `diameter`, ISO 10642's
+/// theoretical greatest head diameter (dk) to a tenth of a millimetre, the screw's own head
+/// and not a countersink standard's size, at [`COUNTERSINK_ANGLE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Countersink {
+    pub size: &'static str,
+    pub thread: Length,
+    pub diameter: Length,
 }
 
 /// What a table is, for the read to say: what its values fill in a hole, and where they
@@ -85,6 +112,34 @@ pub const TAP_DRILL_SOURCE: Source = Source {
     taken_from: "FreeCAD 1.1.3, src/Mod/PartDesign/App/FeatureHole.cpp, Hole::threadDescription, ISO metric regular",
     checked_against: "https://drillsandcutters.com/metric-tap-and-drill-chart/ (Drills and Cutters), read 2026-12-03",
 };
+
+/// The counterbores' source (hole.md, section 3.3): DIN 974-1's for ISO 4762, the depths
+/// FreeCAD's.
+pub const COUNTERBORE_SOURCE: Source = Source {
+    fills: Fills::Head,
+    standard: "DIN 974-1:2008-02",
+    title: "Diameters of counterbores - Manufacturing dimensions - Part 1: Hexagon socket head cap screws and screws with cheese head or pan head",
+    taken_from: "FreeCAD 1.1.3, src/Mod/PartDesign/Resources/Hole/iso4762.json; M3's diameter is DIN 974-1's 6.5, where FreeCAD's is 6",
+    checked_against: "https://api.pageplace.de/preview/DT0400.9783410231622_A34075842/preview-9783410231622_A34075842.pdf (DIN Media's table book of screws, nuts, and accessories, reproducing DIN 974-1:2008-02, table 1, series 1), for the diameter; https://schraube-mutter.de/bohrtabelle-fuer-zylinderschrauben/ (Schraube & Mutter, DIN 974-1's counterbore depths for ISO 4762), for the depth, and https://neue-physik.de/353.9_Senkungen.php (DIN 974-1's counterbores for ISO 4762: M3's 6.5 by 3.4), for M3's; read 2026-12-12",
+};
+
+/// The screw the counterbores are for.
+pub const COUNTERBORE_SCREW: &str = "ISO 4762, hexagon socket head cap screws";
+
+/// ISO 10642's countersinks (hole.md, section 3.3).
+pub const COUNTERSINK_SOURCE: Source = Source {
+    fills: Fills::Head,
+    standard: "ISO 10642",
+    title: "Hexagon socket countersunk head screws",
+    taken_from: "FreeCAD 1.1.3, src/Mod/PartDesign/Resources/Hole/iso10642.json",
+    checked_against: "https://www.westfieldfasteners.co.uk/Standards/ScrewBolt_SHCsk_M.html (Westfield Fasteners, ISO 10642's dimensions, M2 to M20: the head's theoretical greatest diameter), read 2026-12-12",
+};
+
+/// The screw the countersinks are for.
+pub const COUNTERSINK_SCREW: &str = "ISO 10642, hexagon socket countersunk head screws";
+
+/// Every countersink's included angle: ISO 10642's head is a 90° cone.
+pub const COUNTERSINK_ANGLE: Angle = Angle::from_ndeg(90_000_000_000);
 
 /// ISO 273's clearance holes, M1 to M64, by size: FreeCAD 1.1.3's rows that the
 /// reproduction lists (it lists neither M1.8 nor M4.5, which are left out).
@@ -498,5 +553,170 @@ pub const TAP_DRILL: [TapDrill; 29] = [
         thread: mm100(30_00),
         pitch: mm100(3_50),
         tap_drill: mm100(26_50),
+    },
+];
+
+/// The counterbores for ISO 4762's socket head cap screws, by size: each diameter DIN
+/// 974-1:2008's series 1, as DIN Media's table book prints it, and each depth FreeCAD
+/// 1.1.3's, where a published table prints it beside that diameter. FreeCAD's M3 is 6 across,
+/// so M3's diameter is DIN 974-1's 6.5. Its M1.6, M42, and M48 (no depth published), M2,
+/// M2.5, M56, and M64 (no depth published beside DIN 974-1's diameter), and M30 and M33
+/// (the published depth not FreeCAD's) are left out (hole.md, section 3.3).
+pub const COUNTERBORE: [Counterbore; 15] = [
+    Counterbore {
+        size: "M3",
+        thread: mm100(3_00),
+        diameter: mm100(6_50),
+        depth: mm100(3_40),
+    },
+    Counterbore {
+        size: "M3.5",
+        thread: mm100(3_50),
+        diameter: mm100(6_50),
+        depth: mm100(3_90),
+    },
+    Counterbore {
+        size: "M4",
+        thread: mm100(4_00),
+        diameter: mm100(8_00),
+        depth: mm100(4_40),
+    },
+    Counterbore {
+        size: "M5",
+        thread: mm100(5_00),
+        diameter: mm100(10_00),
+        depth: mm100(5_40),
+    },
+    Counterbore {
+        size: "M6",
+        thread: mm100(6_00),
+        diameter: mm100(11_00),
+        depth: mm100(6_40),
+    },
+    Counterbore {
+        size: "M8",
+        thread: mm100(8_00),
+        diameter: mm100(15_00),
+        depth: mm100(8_60),
+    },
+    Counterbore {
+        size: "M10",
+        thread: mm100(10_00),
+        diameter: mm100(18_00),
+        depth: mm100(10_60),
+    },
+    Counterbore {
+        size: "M12",
+        thread: mm100(12_00),
+        diameter: mm100(20_00),
+        depth: mm100(12_60),
+    },
+    Counterbore {
+        size: "M14",
+        thread: mm100(14_00),
+        diameter: mm100(24_00),
+        depth: mm100(14_60),
+    },
+    Counterbore {
+        size: "M16",
+        thread: mm100(16_00),
+        diameter: mm100(26_00),
+        depth: mm100(16_60),
+    },
+    Counterbore {
+        size: "M18",
+        thread: mm100(18_00),
+        diameter: mm100(30_00),
+        depth: mm100(18_60),
+    },
+    Counterbore {
+        size: "M20",
+        thread: mm100(20_00),
+        diameter: mm100(33_00),
+        depth: mm100(20_60),
+    },
+    Counterbore {
+        size: "M22",
+        thread: mm100(22_00),
+        diameter: mm100(36_00),
+        depth: mm100(22_80),
+    },
+    Counterbore {
+        size: "M24",
+        thread: mm100(24_00),
+        diameter: mm100(40_00),
+        depth: mm100(24_80),
+    },
+    Counterbore {
+        size: "M36",
+        thread: mm100(36_00),
+        diameter: mm100(58_00),
+        depth: mm100(37_00),
+    },
+];
+
+/// The 90° countersinks for ISO 10642's countersunk socket screws, M2 to M20, by size:
+/// FreeCAD 1.1.3's rows, each ISO 10642's theoretical greatest head diameter to a tenth of a
+/// millimetre (its M5 corrected from 12.2 to 11.2 by FreeCAD's `22a107b775`).
+pub const COUNTERSINK: [Countersink; 12] = [
+    Countersink {
+        size: "M2",
+        thread: mm100(2_00),
+        diameter: mm100(4_70),
+    },
+    Countersink {
+        size: "M2.5",
+        thread: mm100(2_50),
+        diameter: mm100(5_90),
+    },
+    Countersink {
+        size: "M3",
+        thread: mm100(3_00),
+        diameter: mm100(6_70),
+    },
+    Countersink {
+        size: "M4",
+        thread: mm100(4_00),
+        diameter: mm100(9_00),
+    },
+    Countersink {
+        size: "M5",
+        thread: mm100(5_00),
+        diameter: mm100(11_20),
+    },
+    Countersink {
+        size: "M6",
+        thread: mm100(6_00),
+        diameter: mm100(13_40),
+    },
+    Countersink {
+        size: "M8",
+        thread: mm100(8_00),
+        diameter: mm100(17_90),
+    },
+    Countersink {
+        size: "M10",
+        thread: mm100(10_00),
+        diameter: mm100(22_40),
+    },
+    Countersink {
+        size: "M12",
+        thread: mm100(12_00),
+        diameter: mm100(26_90),
+    },
+    Countersink {
+        size: "M14",
+        thread: mm100(14_00),
+        diameter: mm100(30_80),
+    },
+    Countersink {
+        size: "M16",
+        thread: mm100(16_00),
+        diameter: mm100(33_60),
+    },
+    Countersink {
+        size: "M20",
+        thread: mm100(20_00),
+        diameter: mm100(40_30),
     },
 ];
