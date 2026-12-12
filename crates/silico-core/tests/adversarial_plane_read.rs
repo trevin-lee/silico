@@ -29,7 +29,7 @@ use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::Op;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::sketch::SketchSolver;
-use silico_protocol::{Description, MAX_FRAME_ORIGIN, Reply, Surface};
+use silico_protocol::{Description, Reply, Surface};
 
 // ---------------------------------------------------------------------------------------
 // Documents.
@@ -227,50 +227,43 @@ const ON_IT: [f64; 3] = [
 ];
 
 #[test]
-fn a_plane_the_rebuild_placed_at_exactly_its_reach_is_read_and_takes_a_sketch() {
+fn a_plane_whose_origin_lands_an_ulp_past_the_reach_is_refused_by_the_rebuild_never_read_as_a_bug()
+{
     // Broke before its fix: the rebuild's reach (`within_reach`: |d| at most
-    // MAX_FRAME_ORIGIN) and the frame's (`FaceFrame::check`: |n · d| at most the same) are
+    // MAX_FRAME_ORIGIN) and the frame's (`FaceFrame::check`: |n · d| at most the same) were
     // two rules on one bound, and n's length is 1 only to rounding. A plane 1e6 from a face
     // whose n · p is MAX_FRAME_ORIGIN − 1e6 has d = MAX_FRAME_ORIGIN exactly (1732050.8075688833),
-    // which the rebuild places; its frame's origin n · d is 1732050.8075688835 long, an ulp
+    // which the rebuild placed; its frame's origin n · d is 1732050.8075688835 long, an ulp
     // past, so the read refused it whole as `internal`, "the plane w0000001 is placed, but
     // its default frame can't be made", a bug in Silico, and a sketch on it failed "plane
-    // w0000001's frame can't place a sketch" though the plane stands placed. One rule or
-    // the other must give way: a plane placed is one a frame can be made on.
+    // w0000001's frame can't place a sketch" though the plane stood placed. The fix: the
+    // rebuild measures the reach as the frame does, the length of n · d, so it refuses the
+    // plane with its own words; the read gives that refusal as `plane_problem`, and the
+    // sketch is blocked on the plane.
     let features = [
         boxed("b0000001", 7.0),
         offset("w0000001", "b0000001.box.Face6", "1000000", false),
         sketch_on("s0000001", "w0000001", "+x"),
     ];
     let model = published(forged_face(7.0, TILTED, ON_IT), &features);
-    // The setup, as the rebuild placed it: d is the bound's own value.
-    let at = model
-        .plane(&id("w0000001"))
-        .unwrap_or_else(|| panic!("{:?}", model.outcome(&id("w0000001"))));
-    assert_eq!(at.offset, MAX_FRAME_ORIGIN);
-    assert_eq!(at.normal, TILTED);
-    // The read answers it, never as a bug; and a sketch on a plane the model placed isn't
-    // refused for the plane's frame. Both seen before either is held to.
-    let read_bug = match read(&model, &id("w0000001")) {
-        Ok(read) => read
-            .placed
-            .err()
-            .filter(|problem| problem.code() == ErrorCode::Internal)
-            .map(|problem| format!("{problem:?}")),
-        Err(problems) => Some(format!("refused: {:?}", problems.errors())),
+    let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("w0000001")) else {
+        panic!("{:?}", model.outcome(&id("w0000001")));
     };
-    let sketch_refused = match model.outcome(&id("s0000001")) {
-        Some(FeatureOutcome::Failed(error))
-            if error.message().contains("frame can't place a sketch") =>
-        {
-            Some(format!("{error:?}"))
-        }
-        _ => None,
-    };
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("method"));
+    assert!(
+        error.message().starts_with("plane w0000001 is 1732050.80756888")
+            && error.message().ends_with(
+                " mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be"
+            ),
+        "{}",
+        error.message()
+    );
+    let read = read(&model, &id("w0000001")).unwrap();
+    assert_eq!(read.placed.unwrap_err(), *error);
     assert_eq!(
-        (read_bug, sketch_refused),
-        (None, None),
-        "the read as a bug, and the sketch on the plane placed refused"
+        model.outcome(&id("s0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("w0000001") })
     );
 }
 

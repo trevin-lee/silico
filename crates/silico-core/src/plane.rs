@@ -375,9 +375,11 @@ fn square_to(
     })
 }
 
-/// `placed`, if it's a plane a sketch can be placed on: finite, and within √3 · 1e6 mm of
-/// the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`); else refused, naming the
-/// plane and its `method`.
+/// `placed`, if it's a plane a sketch can be placed on: finite, and its origin n·d within
+/// √3 · 1e6 mm of the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`), measured
+/// as a frame on it measures its origin ([`FaceFrame::check`]: the length of n·d, which a
+/// unit n only to rounding makes an ulp longer or shorter than |d|), so a plane placed is
+/// one a frame can be made on; else refused, naming the plane and its `method`.
 fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
     let finite = placed.offset.is_finite() && placed.normal.iter().all(|c| c.is_finite());
     if !finite {
@@ -386,13 +388,14 @@ fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
             id,
         )));
     }
-    if placed.offset.abs() > MAX_FRAME_ORIGIN {
+    let reach = vec3::norm(placed.origin());
+    if reach > MAX_FRAME_ORIGIN {
         return Err(refused(
             Error::new(
                 ErrorCode::InvalidInput,
                 format!(
                     "plane {id} is {} mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be",
-                    silico_protocol::format_number(placed.offset.abs())
+                    silico_protocol::format_number(reach)
                 ),
             )
             .with_feature(id.as_str())
