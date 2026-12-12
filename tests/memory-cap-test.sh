@@ -2,8 +2,9 @@
 # .github/memory-cap.sh's report (`end`), which a mutants shard runs even when its run is
 # cancelled: from the peaks its sampler wrote, in MiB, with the processes it names; and with
 # none written (`start` failed, or never ran), that nothing was capped, and success either
-# way, since a report must never fail a shard. (`start` needs root and a cgroup v2 machine:
-# it's proved on a hosted runner, PR #658's runs.) Needs bash and awk; no network, no root.
+# way, since a report must never fail a shard. And its `test`, which starts each test as the
+# OOM killer's first choice. (`start` needs root and a cgroup v2 machine: it's proved on a
+# hosted runner, PR #658's runs.) Needs bash and awk; no network, no root.
 #
 #   pixi run test-ci-decisions   (or bash tests/memory-cap-test.sh)
 set -euo pipefail
@@ -66,7 +67,20 @@ said=$(RUNNER_TEMP=$tmp/bare bash "$cap" end 2>&1) || fail "with a bare process,
   fail "with a bare process, it said: $said"
 pass
 
-# Neither start nor end: a usage error, not a report.
+# `test` runs its command as the OOM killer's first choice, its arguments as given, and its
+# status passed on. (Where there's a /proc: Linux's, as on CI.)
+if [ -w /proc/self/oom_score_adj ]; then
+  said=$(bash "$cap" test sh -c 'cat /proc/self/oom_score_adj; echo "$1"' sh "an argument") ||
+    fail "test failed: $said"
+  [ "$said" = "1000
+an argument" ] || fail "test ran its command as: $said"
+  status=0
+  bash "$cap" test sh -c 'exit 7' || status=$?
+  [ "$status" -eq 7 ] || fail "test passed on $status, not its command's 7"
+  pass
+fi
+
+# None of start, test, or end: a usage error, not a report.
 status=0
 bash "$cap" >/dev/null 2>&1 || status=$?
 [ "$status" -eq 2 ] || fail "with no command, it exited $status, not 2"

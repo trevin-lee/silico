@@ -329,11 +329,15 @@ jobs:
           # over a caller's, so it isn't set here. New seeds are explored apart
           # (proptest-explore.yml).
           args+=(--jobserver-tasks "$share")
-          # This shell, and so the run, capped at the runner's memory but a reserve: a mutant
-          # whose test allocates without end then fails that test, which catches it, instead of
-          # taking the runner down with the shard's outcomes (.github/memory-cap.sh).
-          bash .github/memory-cap.sh start $$ ||
+          # This shell, and so the run, capped at the runner's memory but a reserve, and each
+          # test started as the OOM killer's first choice: a mutant whose test allocates without
+          # end then fails that test, which catches it, instead of taking the runner down with
+          # the shard's outcomes (.github/memory-cap.sh).
+          if bash .github/memory-cap.sh start $$; then
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="bash $PWD/.github/memory-cap.sh test"
+          else
             echo "::warning::.github/memory-cap.sh failed: memory isn't capped, and a test that allocates without end can take the runner down"
+          fi
           # 2: mutants missed; 3: mutants timed out. The summary reports both.
           status=0
           pixi run mutants -- "${args[@]}" || status=$?

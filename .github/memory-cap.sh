@@ -6,8 +6,14 @@
 # once fill a hosted runner's 16 GB in about ten seconds. Uncapped, that took the runner
 # down ("The runner has received a shutdown signal") and the shard reported nothing: one
 # such mutant in each of the 3 shards of run 47433101228 and in 4 of the 11 of run
-# 47384861088 (2026-12-04). Capped, the kernel's OOM killer ends the largest process in the
-# cgroup, which is the runaway test. Its failure catches the mutant, and the runner lives.
+# 47384861088 (2026-12-04). Capped, the kernel's OOM killer ends a test, the runaway, whose
+# failure catches the mutant, and the runner lives.
+#
+# A test, never the run around it: each test binary is started through `test` below (cargo's
+# target runner, which nextest takes), which makes it, and the workers it starts, the OOM
+# killer's first choice (oom_score_adj 1000), so among them the largest goes. Without it, the
+# killer took pixi itself once the runaway tests it had ended were being torn down, and the
+# shard failed with its mutant caught (run 48978822074, exit 137).
 #
 # The cap is on the step's whole tree (cargo-mutants, its builds, nextest, and every test,
 # with the test scratch they write to /dev/shm, .github/scratch.sh), not on each test: a
@@ -21,6 +27,8 @@
 # Usage: bash .github/memory-cap.sh start PID   PID (the step's shell, and so everything it
 #                                                starts after) moved into the cgroup, capped,
 #                                                and sampled every 2 s until `end`
+#        bash .github/memory-cap.sh test CMD...  CMD run as the OOM killer's first choice
+#                                                (CARGO_TARGET_<triple>_RUNNER, mutants.yml)
 #        bash .github/memory-cap.sh end          the peaks sampled, and how many processes the
 #                                                cap ended, written to the step summary (or
 #                                                that nothing was capped); the cgroup removed
@@ -69,6 +77,12 @@ case "${1-}" in
     disown
     echo "Memory capped at $((limit / 1024 / 1024)) MiB of the runner's $((total_kib / 1024)) MiB, no swap ($cgroup)"
     ;;
+  test)
+    shift
+    # Raising one's own score needs no privilege.
+    echo 1000 >/proc/self/oom_score_adj
+    exec "$@"
+    ;;
   end)
     mib() { echo "$((${1:-0} / 1024 / 1024)) MiB"; }
     if [ -f "$peaks" ]; then
@@ -87,7 +101,7 @@ case "${1-}" in
     sudo -n rmdir "$cgroup" 2>/dev/null || true
     ;;
   *)
-    echo "usage: $0 start PID | end" >&2
+    echo "usage: $0 start PID | test CMD... | end" >&2
     exit 2
     ;;
 esac
