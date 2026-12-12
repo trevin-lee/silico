@@ -58,6 +58,17 @@ impl Tolerance {
         center: 1e-5,
     };
 
+    /// A helix, or anything made from one (Helix 4): its sides are B-spline sweeps along an
+    /// approximated path, which Pappus's volume holds to 2.4e-7 relative at scale 1 and up
+    /// to 1.7e-6 (docs/ports/helix.md, section 2), so its volume and area are held to 1e-5
+    /// relative, and its centre and box absolutely, to 1e-5 of its size, as section 7.8
+    /// holds them: a centre on the axis is 0, where a relative bound means nothing.
+    pub const HELIX: Tolerance = Tolerance {
+        relative: 1e-5,
+        bounds: 1e-5,
+        center: 1e-5,
+    };
+
     /// A boolean with a torus operand, or anything made from one: its volume, area, and
     /// center are each side's measured by OCCT's default, fixed-order integration (FreeCAD's
     /// way), which on faces trimmed by a torus's intersection curves is off the right value by
