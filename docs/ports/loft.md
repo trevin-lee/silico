@@ -6,7 +6,7 @@ The port note for loft (docs/roadmap/m6-features.md, place 6, after sweep), writ
 
 - **FreeCAD 1.1.3** (tag `1.1.3`, `145529fe74`): `src/Mod/PartDesign/App/FeatureLoft.cpp` (418 lines; "FL:n" below is its line n), `src/Mod/Part/App/TopoShapeExpansion.cpp` (`makeElementLoft`, `prepareProfiles`, `MapperThruSections`; "TSE:n"), and their tests (§5). Main (`876271d660` and later) only where it moved on, chiefly `fceab772d2` (issue #6130).
 - **OCCT 7.9.3** with Silico's patches: `BRepOffsetAPI_ThruSections`, `BRepFill_CompatibleWires`, `BRepFill_Generator`.
-- **Probes,** on the CI VM, x86-64 Linux, 2026-12-12, by the programs docs/ports/sweep.md names: FreeCAD 1.1.3's PartDesign Loft headless (`fcprobe.py`, `fcprobe2.py`), its sketches attached to the body's origin planes, offset along their normals by `AttachmentOffset`; and `sweepprobe` on Silico's OCCT, each case 50 times in each of three processes.
+- **Probes,** on the CI VM, x86-64 Linux, 2026-12-12, by the programs docs/ports/sweep.md names and `matchprobe` (decision 3's matching on Silico's OCCT, its source in this note's pull request beside theirs): FreeCAD 1.1.3's PartDesign Loft headless (`fcprobe.py`, `fcprobe2.py`), its sketches attached to the body's origin planes, offset along their normals by `AttachmentOffset`; and `sweepprobe` on Silico's OCCT, each case 50 times in each of three processes.
 - **The stress test's** kind 8 (§7, *The stress test*).
 - **SolidWorks' Loft and Fusion's Loft,** from their published help, in docs/ux/solidworks.md (§5, *Loft*) and docs/ux/fusion.md (*Loft*), with their reference and offset planes.
 
@@ -98,6 +98,7 @@ PartDesign Loft, `Refine` false, sketches on the body's origin planes, a section
 | two squares, or two circles, centred alike on XY and XZ (by the port review) | each "valid", volume about 0 (−0.000000 to 0.000002), **overlaps**; none hangs | | | |
 | circles r 10 at 30, then r 5 at 0 (the profile on top) | valid, 5,497.787144 | | | 1,750π |
 | an octagon r 3 to a circle r 2, 4 apart, smooth (the stress test's kind) | valid, 74.563373, 10/24/16 | 2 planes, 8 B-splines | 8 | |
+| **Decision 3(a)'s matching** (`matchprobe`: each later section's walk chosen by the rule, `CheckCompatibility(false)`): L1 with the profile walked each of its eight ways, ruled and smooth; L3 (the 20 square drawn clockwise from another corner); L16; L19; L7 | **L1 valid, 1, check clean all sixteen times,** the chosen walk's sum 0 and the next best 4; L3 7,000 (sum 200, next 1,000); L16 2,000 (0, next 400); L19 7,000; L7 1,804.737854, its two candidates tied at 117.157 | | | 1; 7,000; 2,000; 7,000; (1,000/3)(4 + √2) |
 
 What it shows:
 
