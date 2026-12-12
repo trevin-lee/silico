@@ -105,7 +105,8 @@ fn every_countersink_at_every_fit_and_drill_of_its_size_makes_a_hole_the_gate_ta
 #[test]
 fn every_number_in_the_answer_reads_back_as_its_tables_exactly() {
     let written = write(&HoleSizes.to_wire(), Layout::Canonical).unwrap();
-    // Read by Silico's own reader, not as floats: each number is the table's nanometres.
+    // Each number goes through serde_json's f64 and back to its shortest decimal, which is
+    // what was written, then through Silico's length reader: the table's nanometres exactly.
     let value: serde_json::Value = serde_json::from_str(&written).unwrap();
     let length = |v: &serde_json::Value| Length::parse(&v.to_string()).unwrap();
     let rows = value["counterbore"]["rows"].as_array().unwrap();
