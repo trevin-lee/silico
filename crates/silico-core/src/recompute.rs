@@ -8081,8 +8081,10 @@ fn ahead_faces(
 ) -> Vec<(FeatureId, Look)> {
     use crate::face_plane::Resolved;
     let maker = |f: &FeatureId| plan.maker(f);
-    // The planes placed so far in this look, for a plane built on one placed before it here.
+    // The planes placed so far in this look, for a plane built on one placed before it here;
+    // and those not settled yet, with what each waits to settle, for a plane built on one.
     let mut planes: BTreeMap<FeatureId, Placed> = BTreeMap::new();
+    let mut unsettled: BTreeMap<FeatureId, BTreeSet<usize>> = BTreeMap::new();
     let found = faces_at(
         document,
         model,
@@ -8108,6 +8110,13 @@ fn ahead_faces(
                         }
                         Look::Placed(placed)
                     }
+                    // On a plane not settled yet in this look: unsettled as it is, so it's
+                    // looked at again once that plane is placed, not left for the round's end.
+                    Resolved::Waits(on) if unsettled.contains_key(&on) => {
+                        let features = unsettled.get(&on).cloned().unwrap_or_default();
+                        unsettled.insert(feature.id.clone(), features.clone());
+                        Look::Unsettled(features)
+                    }
                     Resolved::Placed(_) | Resolved::Waits(_) => Look::Left,
                 };
             }
@@ -8118,6 +8127,9 @@ fn ahead_faces(
             {
                 Look::Left
             } else {
+                if let Operation::Plane { .. } = feature.operation {
+                    unsettled.insert(feature.id.clone(), features.clone());
+                }
                 Look::Unsettled(features)
             }
         },
@@ -8202,7 +8214,7 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
 /// hold it, so only they're `resolve`'s `related` solids, waited for, or block it; the
 /// rest, `others`, are read for a broken name's candidates, and the related solids' places
 /// are `resolve`'s last argument. A feature in `waits` (by place) isn't built yet, so its
-/// solid waits. By sketch, in order; a place that isn't a sketch on a face is passed over.
+/// solid waits. By sketch, in order; a place that isn't a sketch on a face or a plane is passed over, and a plane that names no element is given no solids.
 ///
 /// Linear in the timeline each round, however many sketches wait: each solid has at most
 /// one consumer (the gate's consumed-solid rule), so what's made from a maker is one chain
@@ -8323,7 +8335,9 @@ fn faces_at<'m, R>(
             continue;
         };
         let names = looked_for(sketch);
-        if names.is_empty() {
+        // A plane that names no element, on a plane that waits, is looked at too, with no
+        // solids: placed in the same look as the plane it's on (section 7.4).
+        if names.is_empty() && !matches!(sketch.operation, Operation::Plane { .. }) {
             continue;
         }
         face_walked(1);
@@ -8408,8 +8422,9 @@ fn faces_at<'m, R>(
 /// The names of elements of the model that `feature` is placed by, looked for in the solids
 /// live at its place: a sketch on a face's face; a construction plane's references that are
 /// names (its `from` face, its hinge, its points, its edge), in the order it stores them.
-/// None for any other feature, and for a plane that names no element (it's placed as it's
-/// planned, from the origin's planes and other planes).
+/// None for any other feature, and for a plane that names no element (it's placed from the
+/// origin's planes and other planes: as it's planned, or in the look that places the plane
+/// it's on).
 fn looked_for(feature: &crate::document::Feature) -> Vec<&str> {
     match &feature.operation {
         Operation::Sketch(drawn) => drawn

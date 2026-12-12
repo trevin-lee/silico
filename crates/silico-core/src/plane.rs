@@ -350,7 +350,11 @@ fn square_to(
         EdgeCurve::Circle { axis, radius } => {
             let c = axis.origin;
             let a = vec3::normalize(axis.direction);
-            let whole = vec3::norm(vec3::sub(e, s)) <= LENGTH_TOLERANCE;
+            // Ends that meet, within the tolerance, are a whole turn's, or a sliver's of an
+            // arc shorter than the tolerance: its length says which, more than half a turn
+            // or less.
+            let whole = vec3::norm(vec3::sub(e, s)) <= LENGTH_TOLERANCE
+                && edge.length > std::f64::consts::PI * radius;
             let sweep = if whole {
                 std::f64::consts::TAU
             } else {
