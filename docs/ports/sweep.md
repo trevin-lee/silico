@@ -1,0 +1,355 @@
+# Sweep
+
+The port note for sweep (docs/roadmap/m6-features.md, place 5, after draft), written before its steps as CLAUDE.md's *Port behavior, not lines* and the plan's *Study* require. FreeCAD calls it Pipe (`AdditivePipe`, `SubtractivePipe`); SolidWorks calls it Swept Boss/Base and Swept Cut, Fusion Sweep. Silico's word is the maintainer's (decision 1). The loft (docs/ports/loft.md) shares this note's end caps, its cut, and its naming questions, and refers to them here.
+
+## Sources
+
+- **FreeCAD 1.1.3** (tag `1.1.3`, `145529fe74`, the oracle's): `src/Mod/PartDesign/App/FeaturePipe.cpp` (810 lines; "FP:n" below is its line n), `src/Mod/Part/App/TopoShapeExpansion.cpp` (`makeElementPipeShell`, `prepareProfiles`), `src/Mod/PartDesign/App/FeatureSketchBased.cpp`, and their tests (§5). Main (`876271d660` and later) is cited only where it moved on.
+- **OCCT 7.9.3** (pinned), with Silico's patches 0001 to 0006: `BRepOffsetAPI_MakePipeShell`, `BRepFill_PipeShell`, `BRepFill_SectionPlacement`, `GeomFill_CorrectedFrenet`, and `BRepOffsetAPI_MakePipe`.
+- **Probes,** on the CI VM, x86-64 Linux, 2026-12-12: `fcprobe.py` and `fcprobe2.py`, every case of §2 built by FreeCAD 1.1.3's PartDesign Pipe headless (`freecadcmd` from the oracle's pixi environment), its sketches attached to the body's origin planes; and `sweepprobe`, a program that links Silico's deterministic OCCT alone (the recipe's build, 7.9.3 with patches 0001 to 0006), building each case 50 times from fresh input in each of three processes. The three programs' source is in this note's pull request.
+- **The stress test** (`tests/determinism/stress.cpp`, its reference `tests/determinism/stress-reference.json`), for what it proves of OCCT's sweeps today (§7, *The stress test*).
+- **SolidWorks' Sweep and Fusion's Sweep,** from their published help, written into docs/ux/solidworks.md (§5, *Sweep*) and docs/ux/fusion.md (*Sweep*) with each source.
+
+## 1. What FreeCAD 1.1.3 does
+
+### `PartDesign::Pipe` (FeaturePipe.cpp)
+
+`AdditivePipe` and `SubtractivePipe` are one class, `Pipe`, a `ProfileBased` feature: a `Profile`, the base feature before it, `Refine`, and these of its own (FP:67–101):
+
+- `Spine`, the path: a feature and its sub-elements. `SpineTangent` ("Include tangent edges into path") is declared and unused: the code that would read it is commented out (FP:659–708, `getContinuousEdges`).
+- `Mode`, the profile's orientation along the path: `Standard`, `Fixed`, `Frenet`, `Auxiliary`, `Binormal` (FP:60), with `AuxiliarySpine`, `AuxiliarySpineTangent` (unused), `AuxiliaryCurvilinear` (true), and `Binormal` (a vector) for the last two.
+- `Transition`, what happens at a corner of the path: `Transformed`, `Right corner`, `Round corner` (FP:59), `Transformed` by default.
+- `Transformation`, `Constant` or `Multisection`, with `Sections`, more profiles along the path. `Linear`, `S-shape`, and `Interpolation` are listed (FP:61–62) and do nothing: their laws were removed in 2015 (`45861b4f92`) and the code is commented out (FP:317–337).
+
+**`execute`** (FP:120–615), in order:
+
+1. **The profile** (`getSectionShape`, FP:126–147): a sketch whole (unless a vertex of it is picked), or a feature's picked sub-element (a face, or a vertex). Its wires each start a *wire section* (FP:152–175); a profile with no wire may be one vertex (FP:245–259), and then it needs a `Multisection` section (FP:261–266).
+2. **The path** (`buildPipePath`, FP:710–765): the picked edges, or the whole sketch, joined by `makeElementWires`. Nothing checks that they make one chain: the wire builder joins what it can (docs/ports/profile.md, §1), and `BRepOffsetAPI_MakePipeShell` is given `TopoDS::Wire(path)`, which throws when the edges made a compound of several wires, with the bare message "TopoDS::Wire" (§2, S16). "Path must not be a null shape" (FP:339–344, `4df6373457`) when it gives nothing. A branch isn't a compound: the wire builder keeps one chain through it and drops the rest, silently (§2, S20).
+3. **Sections** (FP:274–316): each section's wires are added to the wire sections in order, so a section must have as many wires as the profile ("Multisections need to have the same amount of inner wires as the base section"), or be one vertex, the last.
+4. **One shell per wire section** (FP:355–420): `BRepOffsetAPI_MakePipeShell(path)`, set up by `setupAlgorithm` (FP:617–656): `SetTolerance(Precision::Confusion())`, so 1e-7 in 3D and OCCT's defaults for the rest (a boundary tolerance of 1e-4, an angular one of 1e-2); the transition; the mode (`Standard` sets nothing, which is OCCT's corrected Frenet; `Fixed` is `SetMode(gp_Ax2(origin, +z, +x))`, the global axes whatever the sketches; `Frenet` is `SetMode(true)`; `Binormal` is `SetMode(gp_Dir)`; `Auxiliary` is `SetMode(wire, curvilinear)`). Each wire is `Add`ed with OCCT's defaults, `WithContact` and `WithCorrection` false: the profile is swept where it lies, neither moved onto the path nor turned square to it. "Pipe could not be built" when the maker isn't done. The shell's names come from the maker's history, its sources the profile's wires alone, not the path (`makeElementShape(mkPS, wires, PSH)`, FP:386–388).
+5. **The ends** (FP:390–494): a shell that isn't closed (an open path) gets its end wires from `Simulate(2)`, the sections at the path's two ends, **not the profile**: "the shell begins always at the spine and not the profile" (FP:177–182). Each end is a planar face (`makeElementFace`), or, if the end wires aren't in a plane, a B-spline or filled face (#23265). The shells and the ends are sewn at 1e-7 (`BRepBuilderAPI_Sewing`), and each shell of the sewn result made a solid, **turned outward** if the classifier finds infinity inside it (FP:503–512, `a727a9b93d`). Several solids are fused (FP:520–525).
+6. **The boolean** (FP:527–605): with no base, the solid itself, or for a subtractive pipe "Pipe: There is nothing to subtract from" (`cdfe908c52`); with a base, a fuse or a cut with the body's fuzzy value, then the one-solid rule ("Result has multiple solids", `4ac7f57ac4`), refine, and `getSolid`.
+
+**What it doesn't check:**
+
+- That the path starts on the profile's plane, or anywhere near the profile: OCCT places the profile at the point of the path it finds for it (below) and sweeps the whole path, both ways from there.
+- That the path is smooth: a corner is handled by `Transition`, and the default, `Transformed`, gives a shell that crosses itself (OCCT's own words, below), valid and of the wrong volume (§2, S6).
+- That the swept solid doesn't cross itself: a profile wider than the path's radius of curvature, or a path that comes back on itself, gives whatever OCCT's shell gives, sewn and solidified: inside out (S12), invalid (S12c), or valid with its overlap counted twice (S23).
+- That the result is valid: no `BRepCheck`, no volume check, only the classifier's orientation and `getSolid`. The feature's status is `Valid` in every one of those cases.
+
+### OCCT's `BRepOffsetAPI_MakePipeShell` (7.9.3)
+
+`BRepFill_PipeShell` sweeps each section along the spine by a *location law* (the spine and a trihedron mode) and a *section law*, and builds the faces with `BRepFill_Sweep` (BRepFill_PipeShell.cxx:620–800).
+
+- **Modes** (the header): the corrected Frenet trihedron by default ("If no mode are set, the mode use in MakePipe is used"); `SetMode(true)` Frenet; `SetMode(gp_Ax2)` fixed, "all sections will be parallel"; `SetMode(gp_Dir)` a fixed binormal, "Angular relations between the section(s) and <BiNormal> will be constant"; a support shape; an auxiliary spine; `SetDiscreteMode`. `GeomFill_CorrectedFrenet` finds a planar curve's plane (`FindPlane`) and holds its correction constant on it, and `BRepFill_LocationLaw` joins each edge's law to the one before; on a path in one plane, `Standard`, `Frenet`, and the plane's normal as `Binormal` swept alike in every probe, with no flip at an inflection (§2, S13 and S14).
+- **Where a section sits** (`Add(Profile, WithContact, WithCorrection)`): "Correspondent point on spine is computed automatically" (`BRepFill_SectionPlacement`): the point of the spine nearest the section, or where the section's plane meets it. The section keeps its place and angle relative to the trihedron there; `WithContact` would move it onto the spine, `WithCorrection` turn it square. The sweep covers the whole spine, carrying the section's offset from it (S7b, S7c).
+- **Corners** (`SetTransitionMode`): "Transformed: discontinuities are treated by modification of the sweeping mode … This mode assumes building a self-intersected shell"; "RightCorner: … Two pieces of the pipe … are extended and intersected at a fracture of the spine", valid "if intersection of two pieces of the pipe … is connected and planar"; "RoundCorner: … the corner is treated as rotation of the profile around an axis which passes through the point of the spine's fracture", which "will assuredly provide a good result only if a profile was set with option WithCorrection = True", which FreeCAD never sets.
+- **Status** (`GetStatus`): `PipeDone`, `PipeNotDone`, `PlaneNotIntersectGuide`, `ImpossibleContact`. The last two are for guides and contact; a failed sweep along a spine is `PipeNotDone`, naming nothing.
+- **History** (`BuildHistory`, BRepFill_PipeShell.cxx:1231–1500): `Generated(profile edge)` is the edge's *tape*, every face it sweeps along the whole spine, one per spine edge; `Generated(profile vertex)` the rail of edges its vertex sweeps; `Generated(spine edge)` the faces swept along that edge, one per profile edge; `Generated(spine vertex)` the section edges at that vertex (or, with a round corner, faces). So every wall face is generated twice, once from its profile edge and once from its spine edge. `FirstShape` and `LastShape` are the end wires. `ErrorOnSurface` is the approximation's error.
+- **`MakeSolid`** closes a shell whose end wires are closed with planar faces (`PerformPlan`), or fails; FreeCAD doesn't call it, building its end faces itself (step 5).
+
+`BRepOffsetAPI_MakePipe(spine, face, mode)`, the older call, sweeps a whole face, holes and all, into a solid with its caps, its history the face's, its trihedron one of `GeomFill_Trihedron`'s (corrected Frenet by default), with no transitions. The stress test's kind 9 builds it (§7, *The stress test*); FreeCAD's PartDesign doesn't call it.
+
+## 2. Edge cases, probed
+
+### FreeCAD 1.1.3
+
+PartDesign Pipe, `Refine` false, every profile and path a sketch on an origin plane of the body: the profile on XY at the origin, the path on XZ (its sketch x is global x, its y global z). Each row is the feature's status, BRepCheck's verdict of its shape, the volume, and the face, edge, and vertex counts. "By hand" is the volume the sweep should have. Every row whose status is `Valid` is a solid FreeCAD hands on as the body's.
+
+| Case | FreeCAD 1.1.3 | By hand | What Silico must do |
+|---|---|---|---|
+| S1, TestPipe: circle r 1 along a line 1 | valid, 3.141593, 3/3/2 | π | Build it |
+| S2, TestPipe's subtractive: the same through a 10 × 10 × 1 pad | valid, 96.858407, 7/15/10 | 100 − π | Build it |
+| S3: circle r 2 along a line 50 | valid, 628.318531 | 200π | Build it |
+| S4: circle r 2 along a quarter arc r 20 | valid, 394.784176, 3/3/2 | 40π² by Pappus (4π × 10π) | Build it |
+| S4b: the same arc drawn from its other end | the same, to the last digit | 40π² | Build it, whichever way the path's curve runs |
+| S5: line 30, tangent quarter arc r 10, line 20 | valid, 825.710619, 5/7/4 | 4π(50 + 5π) | Build it |
+| S9: oblique, the path at 45° to the profile's plane, 10√2 long | valid, 125.663706 | 40π by Cavalieri: the profile kept at its angle, its height 10 | Build it |
+| S10: rectangle 4 × 2 along the quarter arc r 20 | valid, 251.327412, 6/12/8 | 8 × 10π | Build it |
+| S11: annulus r 2 and r 1 along a line 10 | valid, 94.247780, 4/6/4 | 30π | Build it: a tube |
+| S8: closed path, a circle R 20 on XZ, the profile r 2 at (20, 0, 0) | valid, 1,579.136704, 1/2/1 | 160π², a torus | Build it |
+| S8b: closed path, a 40 × 40 rounded rectangle, corners r 10 | valid, 1,794.878001, 8/16/8 | 4π(80 + 20π) | Build it |
+| S8c: S8 with the profile at (−20, 0, 0), away from the circle's seam | the same as S8 | 160π² | Build it |
+| S13: square 4 offset 5 from the path, along the quarter arc r 20, `Standard` | valid, 376.991118 | 120π, by Pappus about the arc's axis | Build it (`follow`) |
+| S13, `Frenet`; S13b, `Binormal` (0, 1, 0), the path's plane's normal | the same as `Standard` | 120π | One orientation, `follow` |
+| S13, `Fixed` | valid, 320, box x to 27 | 16 × 20 by Cavalieri: the square translated, never turned | Build it (`fixed`, decision 4) |
+| S14: an S-curve, two tangent 30° arcs r 20 curving opposite ways, a square 2 offset 2, `Standard` and `Frenet` | both valid, 83.775804 | 80π/3: the square inside the first arc's turn and outside the second's, no flip (flipped, it would be 24π or 88π/3) | Build it, with no flip at the inflection |
+| S7: profile mid-path, a line from z −10 to 20 | valid, 376.991118, z from −10 | 120π: the whole path, both ways from the profile | Refuse: the path starts at the profile (decision 3) |
+| S7b: path off the profile, z 5 to 25 | valid, 251.327412, **z 0 to 20** | 80π, the path's shape carried to the profile | Refuse, as S7 |
+| S7c: path beside the profile, x = 10 | valid, 251.327412, at x = 0 | 80π | Refuse, as S7 |
+| **S6: a 90° corner,** lines 30 and 20, `Transformed` (the default) | **valid, 376.991118** = 120π, 4/5/3 | 200π (mitred), or 200π + 8π/3 − 32/3 (rounded) | Never build it: valid and wrong (decision 5) |
+| S6c: the same with a square 4, `Transformed` | **valid, 480** = 16 × 30; its tool shape invalid | 800 | As S6 |
+| S6, `Right corner` | valid, 628.318531, 4/8/6 | 200π: each leg mitred at the bisecting plane, so each is its profile times its axis | Refuse now; a mitre later (decision 5) |
+| S6b: square 4, `Right corner` | valid, 800, 8/18/12 | 16 × 50 | As S6 |
+| S6d: a 120° corner, `Right corner` | valid, 628.318531 | 200π | As S6 |
+| S17: a closed square path 20 × 20, circle r 1 at a side's middle, `Right corner` | valid, 251.327412, 4/16/12 | 80π | As S6 |
+| S6, `Round corner` | valid, 626.029444, 5/10/5 | 200π + 8π/3 − 32/3: the two cylinders, less their overlap inside the corner (a quarter of a Steinmetz solid, 32/3), and a quarter ball r 2 outside it | As S6 |
+| **S12: too tight,** circle r 5 along a quarter arc r 3 | status `Valid`, BRepCheck valid, **volume −370.110165**: inside out | (by Pappus, 37.5π² if it didn't cross itself) | Refuse before the kernel: the profile reaches past the arc's axis (decision 6) |
+| S12b: exactly tight, circle r 3 along the arc r 3 | valid, 133.239659, 3/3/1 | 13.5π², the arc's axis touching the profile's edge | Build it: a profile may touch the axis, as a revolve's may (M3.6) |
+| S12c: too tight, a square 10 reaching 1 past the centre of an arc r 5 | status `Valid`, **BRepCheck invalid,** 157.079633 | | Refuse, as S12 |
+| **S23: a path that comes back past its start,** line 20, an arc r 10 through 270°, a line 9 ending 1 from the first line | **valid, 956.601012** | 4π(29 + 15π) = 956.601012: the profile times the path's length, the overlap counted twice | Refuse: the solid overlaps itself (decision 6) |
+| S15: an open profile, a line | "Geom_RectangularTrimmedSurface::V1==V2" | | Refuse, as a pad's profile is (M3.5) |
+| S16: a path of two disjoint lines | "TopoDS::Wire" | | Refuse, naming the ends that don't meet |
+| S20: a path branching in a T | valid, 62.831853 = 20π: **one chain kept, the branch dropped** | | Refuse, naming the point where three curves meet |
+| S18: subtractive, no base | "Pipe: There is nothing to subtract from" | | Refuse at the gate: a cut needs a base |
+| S19: a profile of two separate circles | valid, **two solids,** 20π | | Refuse, as a pad of two regions (M3.6, decision 3) |
+| S21, S22: `Multisection`, a square to a square turned 45°, and circle r 2 to r 4 along a line 20 | valid, 288.758057; valid, 586.430629 = 560π/3 | the frustum's 560π/3 | Not in the first sweep: a loft along a path is a later field |
+
+### Silico's OCCT
+
+`sweepprobe`, on Silico's OCCT, each case built 50 times from fresh input in each of three processes. **Every case gave the same bytes 50 times in 50, and the three processes the same output,** including the wrong ones. Two calls: `MakePipeShell` as FreeCAD sets it up (tolerance 1e-7, the transition, the mode), one for each of the profile's wires, each closed by `MakeSolid`, a hole's solid taken from the outer's; and `MakePipe` of the profile's face (§1). After BRepCheck, each result was put to `BRepAlgoAPI_Check`'s self-interference test ("overlaps" where it fails).
+
+| Case | `MakePipeShell` | Its faces | `MakePipe` of the face | By hand |
+|---|---|---|---|---|
+| circle r 2 along a line 50 | valid, 628.318531 | 2 planes, a cylinder | the same | 200π |
+| circle r 2 along a quarter arc r 20 | valid, 394.784176 | 2 planes, a torus | the same | 40π² |
+| circle r 2 along line 30, arc r 10, line 20 | valid, 825.710619, 5/7/4 | 2 planes, 2 cylinders, a torus | the same | 4π(50 + 5π) |
+| square 4 along the same | valid, 1,051.327412, 14/28/16 | 12 planes, 2 cylinders (the arc's inner and outer walls; its top and bottom are planes) | the same | 16(50 + 5π) |
+| annulus r 2 and r 1 along the same | valid, 619.282964 | as the circle's, twice | valid, 619.282964, one solid, 8/14/8 | 3π(50 + 5π) |
+| closed circle R 20 (torus) | valid, 1,579.136704, 1/2/1 | a torus | the same | 160π² |
+| the S-curve, square 2 offset 2: standard, Frenet, binormal +y | each valid, 83.775804; standard's and Frenet's bytes identical | 6 planes, 4 cylinders | the same | 80π/3 |
+| square 4 offset 5 along the arc r 20, fixed | valid, 320 | 4 planes, 2 B-splines | **valid, 376.991118 = 120π: `GeomFill_IsFixed` isn't FreeCAD's `Fixed`** | 320 |
+| 90° corner: transformed | valid, 376.991118, **overlaps** | one face a surface of extrusion | as transformed, whatever the mode asked | 200π |
+| 90° corner: right corner; 120°; a closed square path | valid, 628.318531; 628.318531; 251.327412 | planes and cylinders | **wrong and overlapping** (120π, 80π, 0): `MakePipe` has no corners | 200π; 200π; 80π |
+| 90° corner: round corner | valid, 626.029444 | 2 planes, 2 cylinders, a surface of revolution | as transformed | 200π + 8π/3 − 32/3 |
+| square 4, 90° corner: right corner; transformed | valid, 800; **invalid, 384, overlaps** | 10 planes | invalid, 480, overlaps | 800 |
+| S23, the path back past its start | **valid, 956.601012, overlaps** | | the same | 4π(29 + 15π), the overlap counted twice |
+| too tight, circle r 5 along an arc r 3 | **valid, +370.110165, overlaps** (`MakeSolid` orients it; FreeCAD's sewing left it inside out, −370.11) | | the same | |
+
+What it shows:
+
+- **The sweep of a profile along lines and arcs is exact:** its walls are planes, cylinders, and tori, so its volumes are Pappus's and Cavalieri's to 1e-6, and the same as FreeCAD's to the digits printed. Only `fixed` along an arc approximates (two B-spline walls), and its volume is still exact.
+- **`BRepAlgoAPI_Check`'s self-interference test caught every crossing case** (transformed corners, S23, too tight) and passed every right one, so it is the result check decision 6 asks for.
+- **`MakePipe` isn't FreeCAD's construction:** its fixed mode isn't FreeCAD's `Fixed`, and it has no corners. `MakePipeShell` is (decision 7).
+- **History:** `MakePipeShell`'s `Generated` gives each profile edge one face for each path curve (3 along line, arc, line; for the square, each of 4 edges 3 faces), each path curve one face for each profile edge, and each path joint one section edge for each profile edge (§3). At a corner the joint generates more: 4 for a circle's one edge with a right corner, 3 with a round one, so a corner's names need more than §3's table, one more reason corners wait (decision 5). A closed path has no `FirstShape` or `LastShape`.
+
+## 3. Topological naming
+
+### What FreeCAD does
+
+`makeElementShape(mkPS, wires, PSH)` (FP:386–388) names each shell's elements from `BRepOffsetAPI_MakePipeShell`'s history, its sources the profile's wires: a wall face is generated from its profile edge (`Edge1;:G;PSH`), a rail edge from its profile vertex (TopoShapeExpansion's test, `Vertex1;:G;PSH;:H2:7,E`, `tests/src/Mod/Part/App/TopoShapeExpansion.cpp:1822`). The path isn't a source, so the faces one profile edge sweeps along a path of several curves share that one source, told apart only by their order in OCCT's list. The ends are named from their faces after sewing (#23265), and the boolean names as a pad's does, with `FUS` or `CUT`. `testPartDesignElementMapPipe` counts a unit square swept along a unit line: 26 names, 6 faces, 12 edges, 8 vertices; `testPartDesignElementMapSubPipe` 44 names on the cut box; `testPD_TNPSketchPipeSketchMove` is `pass # TODO`.
+
+### What Silico names
+
+OCCT's history gives each wall face two sources, its profile edge and its path curve, and Silico's grammar already writes an element with two sources (N1's `c.Edge(G a, G b)`). So, proposed (the step's naming scheme, decision 8):
+
+| Element | Its sources | Its name |
+|---|---|---|
+| a wall face | the profile edge it sweeps, along the path curve it follows | `w0000001.sweep.Face(G s0000001.sketch.Edge.<profile curve>, G s0000002.sketch.Edge.<path curve>)` |
+| a rail edge | the profile point it sweeps, along the path curve | `…Edge(G s0000001.sketch.Vertex.<point>, G s0000002.sketch.Edge.<path curve>)` |
+| a section edge at a joint of the path | the profile edge, at the path's point | `…Edge(G s0000001.sketch.Edge.<profile curve>, G s0000002.sketch.Vertex.<path point>)` |
+| a vertex at a joint | the profile point, at the path's point | `…Vertex(G s0000001.sketch.Vertex.<point>, G s0000002.sketch.Vertex.<path point>)` |
+| the start face | the profile's face, swept from | as a pad's start: the profile's region, `modified` (M3.6, S4) |
+| the end face, its edges and vertices | the profile's, at the path's end (`LastShape`) | as a pad's top: `G` from the profile's region, its edges and vertices from above |
+| a closed path's seam | the profile's edges and points at the path's start (`FirstShape`) | as a section edge, at the path's first point; a circle path has no point, so its seam is named from the faces it bounds (N7's `U` form) |
+
+A wall face's name then survives what a sweep is for: a path's later curve lengthened, a curve added before or after it, a fillet added to the path at a joint (which adds an arc and leaves every other curve's ID), the profile resized. A face named by its profile edge alone would be renamed, its rank among that edge's faces changing, whenever a curve is added to the path before it. The kernel must report both sources for each element, since OCCT's `Generated` answers one source at a time: the kernel pairs them (the face in `Generated(profile edge)` and in `Generated(path curve)`), and a pair it can't make is a history fault, as `History::sweep_fault` is for a pad's.
+
+**FreeCAD's form** writes the op code `PSH` and the profile source alone, as FreeCAD's own names do; it orders sources and isn't stored (as N12's hole roles do).
+
+## 4. FreeCAD's history
+
+`git log --follow 1.1.3 -- src/Mod/PartDesign/App/FeaturePipe.cpp` has 72 commits, 24 with "fix" in their subject (76 on main at `876271d660`). These change behavior:
+
+| Commit | What | In Silico |
+|---|---|---|
+| `e7803eca61` (2015) | PartDesign's pipe: profile, spine, mode, transition | The feature (§7) |
+| `0db83e816a`, `68d172687b` (2015) | A profile with inner wires, one shell per wire | A profile's holes make a tube (S11); the kernel sweeps each loop and faces the ends on them together (§7, decision 7) |
+| `a727a9b93d` (2015) | Inverted pipes: the classifier turns an inside-out solid outward | The kernel refuses an inside-out result, never turns it (`checked_result`): S12's inside-out solid is a crossing, not an orientation |
+| `ef11b75c79` (2015) | The tool's orientation and placement | The sweep is built in the profile's sketch's place, as a pad's |
+| `45861b4f92` (2015) | `Linear` and `S-shape` scaling removed | No scaling |
+| `2b750c2acf` (2017) | A closed path | A closed path (S8) |
+| `47cd41f25c` (2017, #3146) | A crash in the sweep; an auxiliary spine shadowed | Refusals are data; no auxiliary spine |
+| `4df6373457` (2020, #4158) | A crash on a deleted path: "Path must not be a null shape" | The gate refuses a path that isn't a sketch before it (§7) |
+| `cdfe908c52` (2021) | A subtractive pipe with no base made a solid; now an error | `sweep_cut` needs a base, at the gate |
+| `03a8ff7841` (2021) | A solid's face as a section | Not in the first sweep: the profile is a sketch's |
+| `6d0c6b4119` (2021) | A point as a section | Not in the first sweep (a loft's point, docs/ports/loft.md) |
+| `4ac7f57ac4` (2025) | The one-solid rule | As every sketch feature (M3.6, S5) |
+| `a2c5788a98` (2025, #18003) | A subtractive pipe failed: names carried through sewing | Silico sews nothing it names (§7, decision 7) |
+| `94f4cb77f6` (1.1.3's pick of `4f3a74835e`, #23265) | "Fix both Pipes": names from the maker (`PSH`), and end faces that aren't planar made as B-spline or filled faces | Names from the maker, with both sources (§3); a planar profile's ends are planar |
+| `01178dfd04` (1.1.3's pick of `73f848a3d5`) | The body's fuzzy value in the boolean | Silico's booleans already take FreeCAD 1.1.3's automatic value |
+| `acdce56122`, `4a71de647d` (main, 2026) | The profile's face verified as a pad's; a common for subtractive features | Not 1.1.3's |
+
+None of them checks the path's smoothness, the profile's place on the path, or the solid's crossing itself: §2's wrong results are 1.1.3's own.
+
+## 5. FreeCAD's tests
+
+| Test (1.1.3) | What | Port |
+|---|---|---|
+| `TestPipe.testSimpleAdditivePipeCase` | A circle r 1 on XY, swept along a line 1 up z on XZ: π | The oracle (S1), and the rebuild's first test |
+| `TestPipe.testSimpleSubtractivePipeCase` | The same cut from a 10 × 10 × 1 pad: 100 − π | The oracle (S2) |
+| `TestTopologicalNamingProblem.testPartDesignElementMapPipe` | A unit square swept along a unit line: volume 1, its box the unit cube, 26 names, 6/12/8 | The rebuild, on the real kernel's recorded history: every name of §3's table, and the counts |
+| `…testPartDesignElementMapSubPipe` | The same cut from a 10 mm box: 999, 9/21/14, 44 names | The oracle, the box a sketched pad |
+| `…testPD_TNPSketchPipeSketchMove` | `pass # TODO` | Silico's own: the path's sketch moved, the sweep's names kept (§3) |
+| `TopoShapeExpansionTest.makeElementPipeShell` (Part, C++) | A vertex's rail named `Vertex1;:G;PSH;:H2:7,E` | The FreeCAD form's renderer, on the recorded history |
+| `TopoShapeTest.testAppPartMakeSweepSurface` (Part, Python) | `makeSweepSurface` of an edge along a path | Not ported: a surface, not a solid |
+
+## 6. SolidWorks and Fusion
+
+docs/ux/solidworks.md (§5, *Sweep*) and docs/ux/fusion.md (*Sweep*) have them, each line with its source. What they settle here:
+
+- **Behavior (SolidWorks):** a closed profile for a boss, open or closed paths, a path of sketched curves in one sketch, "The start point of the path must lie on the plane of the profile", and "Neither the section, the path, nor the resulting solid can be self-intersecting". Its orientations: *Follow Path* ("Section remains at same angle with respect to path at all times") and *Keep Normal Constant* ("Section remains parallel to the beginning section"); its twist options, guide curves, and *Bidirectional* are later fields.
+- **The dialog (Fusion):** *Type* Single Path, *Profile*, *Path*, *Chain Selection*, *Distance*, *Taper Angle*, *Twist Angle*, *Orientation* (*Perpendicular* and *Parallel*), and *Operation*.
+
+## 7. What Silico does
+
+Proposed, for the maintainer (decisions below): the document shape changes the format, so it is his to approve, as every type has been.
+
+### The path
+
+A path is read from a sketch as a profile is (M3.5, `profile`), by a new reader beside it (`path`): every curve of the sketch that isn't construction, solved, as one chain:
+
+- **One chain:** its curves joined end to end by the points they share, as the profile finds its loops, each point on at most two of them. Open, with two ends, or closed, a loop. A sketch with no curve, curves that don't meet (S16), a point where three meet (S20), or a chain that crosses itself (as the profile's crossing check finds it) is refused, naming the points and curves.
+- **Tangent where it bends:** where two curves meet, their tangents agree to the sketch's angular tolerance; a corner is refused, naming its point (decision 5). A sketch's fillet makes one.
+- **Planar, by construction:** a sketch's curves are lines, arcs, and circles in its plane, so a path is too. Its plane's normal is the binormal every orientation of §2 agrees on (S13, S14).
+- **Where it starts:** an open path starts at the end that lies on the profile's plane, inside the profile's outer loop (decision 3), and leaves the plane there (its tangent not in the plane). A closed path meets the profile's plane at a point inside the profile's outer loop. A path that doesn't (S7, S7b, S7c) is refused, saying how far each end lies from the plane.
+- **Not too tight:** for each arc of the path, the profile, carried along it, stays on the far side of the arc's axis (the line through its centre square to the path's plane): its reach toward the centre, measured in the profile's plane from the path, is at most the arc's radius, touching allowed as a revolve's profile may touch its axis (M3.6), and past it refused (decision 6). The core checks it on the solved numbers before the kernel is asked, exactly, since a path's curves are lines and arcs, and names the arc, its radius, and the profile's reach.
+- **The profile's sketch and the path's are two sketches** (SolidWorks'), neither of them the other.
+
+### The kernel request
+
+`Op::Sweep { faces, spine, orientation }`, as dumb as `Prism`: the profile's face (from `MakeFaces`), the path's curves in 3D in their order from the start (lines and arcs, or one circle, each with its sketch ID's place in the history), and `Follow` or `Fixed`. It sweeps each of the face's wires along the spine with `MakePipeShell` set up as FreeCAD sets it (decision 7), faces the ends on the shells' end wires, and makes the solid, single-threaded, at FreeCAD's tolerance, and replies `Built` with the history of §3, both sources paired. Its refusals are data: OCCT's throw in its words (`Occt`), a sweep not done (`SweepNotDone`, OCCT's status by name), and Silico's checks of the result: invalid or inside out (`checked_result`), and **a solid that overlaps itself** (`SelfIntersecting`: `BRepAlgoAPI_Check`'s self-interference test on the swept solid, decision 6), which is S23's case and any the core's arc rule can't see. The fake kernel gets a symbolic sweep: bytes that say what made it, a history of faces (each profile edge and path curve generating one face, each pair named), and the core's refusals before it.
+
+### The `sweep` and `sweep_cut` types: **proposed, for the maintainer**
+
+```json
+{
+  "id": "w0000001", "type": "sweep", "v": 1, "name": "Sweep", "base": "p0000001",
+  "sketch": "s0000001",
+  "path": "s0000002",
+  "orientation": "follow"
+}
+```
+
+- **`base`:** optional for `sweep` (a first solid, as a pad's), required for `sweep_cut` (a pocket's rule, M3.6), consumed as a pad's is.
+- **`sketch`:** the profile, a sketch before this feature, one region, as a pad's (M3.5, M3.6: open, crossing, and several regions refused).
+- **`path`:** a sketch before this feature, not `sketch`, read as above.
+- **`orientation`:** `follow` (SolidWorks' *Follow Path*, Fusion's *Perpendicular*, FreeCAD's `Standard`) or `fixed` (SolidWorks' *Keep Normal Constant*, Fusion's *Parallel*, FreeCAD's `Fixed`). Every field is written, as every type's are (D6).
+- **No twist, scaling, taper, guide curves, sections, or bidirectional:** later fields, each added without renaming anything.
+
+**The gate's refusals** (`invalid_input`, from the text alone, every one at once):
+
+| Refusal | Parameter |
+|---|---|
+| `sketch` or `path` not a sketch before this feature | `sketch`, `path` |
+| `path` the same sketch as `sketch` | `path` |
+| A path sketch with no curve but construction | `path` |
+| A path whose curves, by the points they share, aren't one chain: a point on three curves, or curves in two pieces | `path`, with the points |
+| `orientation` not one of its words | `orientation` |
+| `sweep_cut` with no `base`; a `base` that isn't a feature with a solid before this one, or one another feature consumes | `base` |
+
+```json
+{"code": "invalid_input", "message": "sweep w0000001's path, s0000002, branches at point 4f2kq9xa, where three curves meet: a path is one chain of curves", "feature": "w0000001", "elements": ["s0000002.sketch.Vertex.4f2kq9xa"], "elements_total": 1, "parameter": "path", "cause": null, "suggestion": "remove or make construction the curves that aren't the path, so one chain is left", "candidates": [], "ranking": [], "advice": null}
+```
+
+**The rebuild's refusals:**
+
+| Refusal | Code | Parameter | Elements |
+|---|---|---|---|
+| The profile's (open, crossing, several regions), as a pad's | as M3.5's and M3.6's | `sketch` | the profile's curves |
+| The path crosses itself | `invalid_input` | `path` | the crossing curves |
+| A corner in the path | `invalid_input` | `path` | the point, and its angle in the message |
+| The path doesn't start at the profile, or lies in its plane where it starts | `invalid_input` | `path` | the path's ends |
+| Too tight: the profile reaches past an arc's axis | `invalid_input` | `path` | the arc, its radius and the reach in the message |
+| OCCT threw, or the sweep isn't done | `kernel_failed` | none | none |
+| The swept solid overlaps itself | `kernel_failed` | `path` | none (OCCT's check names faces of the tool, which have names; the step may name them) |
+| The result invalid, or inside out | `invalid_result` | none | none |
+| More than one solid, or nothing changed | as M3.6's S5 and S7 | | |
+
+```json
+{"code": "invalid_input", "message": "sweep w0000001 can't follow arc 7c1d0e2f of its path: the arc's radius is 3 mm, and the profile reaches 5 mm toward its centre, so the solid would cross itself", "feature": "w0000001", "elements": ["s0000002.sketch.Edge.7c1d0e2f"], "elements_total": 1, "parameter": "path", "cause": null, "suggestion": "make the arc's radius more than 5 mm, or the profile smaller on that side", "candidates": [], "ranking": [], "advice": null}
+```
+
+```json
+{"code": "invalid_input", "message": "sweep w0000001's path has a corner at point 9b0c3d4e (the curves meet at 90°): a sweep follows a smooth path", "feature": "w0000001", "elements": ["s0000002.sketch.Vertex.9b0c3d4e"], "elements_total": 1, "parameter": "path", "cause": null, "suggestion": "round the corner with a sketch fillet, so the path turns along an arc", "candidates": [], "ranking": [], "advice": null}
+```
+
+```json
+{"code": "invalid_input", "message": "sweep w0000001's path doesn't start at its profile: neither end of s0000002 lies on the profile's plane inside its outer loop (they lie 5 mm and 25 mm from the plane)", "feature": "w0000001", "elements": [], "elements_total": 0, "parameter": "path", "cause": null, "suggestion": "move the path so one end lies on the profile's plane, inside the profile (a coincidence with the profile's centre, say)", "candidates": [], "ranking": [], "advice": null}
+```
+
+The messages are drafts; the codes, parameters, and elements are the design.
+
+**Names:** §3. The step's key holds the profile's and the path's solved geometry and `orientation`, as a pad's holds its sketch's and its extent.
+
+**Patterns, timeline, suppression:** `copies.features` takes a sweep and a sweep cut, as it takes a pad and a pocket (N10's "a sweep's word" grows by the two, which is a grammar change of the step's scheme). A sweep is a child of both its sketches, as a pad of its one.
+
+### The stress test
+
+The stress test builds two kinds of sweep today, and neither is the call a sweep feature makes:
+
+- **Kind 9** (55 cases in the reference): `BRepOffsetAPI_MakePipe` of a circle's face along a five-point B-spline. All 55 are done, none invalid, and their bytes the reference's on both platforms; but two are **inside out, with negative volumes** (cases 9 and 339, −3.98646 and −1.84067), valid to BRepCheck. OCCT's sweeps can turn a solid inside out without saying so, so a sweep's result needs the volume's sign checked, as `checked_result` does.
+- **Kind 8**, the loft's (docs/ports/loft.md).
+
+`BRepOffsetAPI_MakePipeShell`, its transitions, and its modes have never run in it. **So the stress test comes first** (as helix's row has it): sweeps of lines and arcs, open and closed, profiles with holes, the call the kernel will make, added to `tests/determinism/stress.cpp` and its reference (protected: the maintainer's OK, each entry listed), byte for byte on both platforms, before the request is built.
+
+### Protected files the steps touch
+
+- `tests/determinism/stress.cpp`'s reference, `tests/determinism/stress-reference.json`, the sweep's new kind, by addition.
+- `crates/silico-core/tests/contract/document-schema.json`: the two types, the `SweepOrientation` enum, and `NamingScheme`'s new scheme; `commands/add_feature.json` and `commands/remove_feature.json`; `crates/silico-mcp/tests/contract/tools.json`.
+- A new `naming-scheme-N.silico` (a sweep along a line, an arc, and a line; a sweep cut; a closed path; a fillet on a wall's edge by its two-source name), and the earlier schemes' files as they are; `commands/examples/version/result.json` and `replace_text/refused-no-naming.json`, their scheme; the `tests/golden/*.silico` documents' `naming` line.
+- A new `tests/oracle/sweeps.silico` (TestPipe's two cases, the TNP pipe cases as sketched pads, and §2's built rows), and `tests/determinism/oracle-reference.json`'s entries for them, by addition. The harness learns PartDesign Pipe, `Mode` `Standard` or `Fixed`, `Transition` irrelevant on a smooth path.
+
+## 8. Proposed steps
+
+For docs/roadmap/m6-features.md, after draft's (a later pull request merges every feature's rows into the plan). "M6.S" numbers them in this note only.
+
+| Step | Needs | Builds | Done when |
+|---|---|---|---|
+| M6.S1 Sweeps in the stress test | This note | **The stress test** gains a kind for `MakePipeShell` (decision 7) of a profile with and without a hole along a path of lines and tangent arcs, open and closed, each orientation; its reference grows by the kind's entries alone, with the maintainer's OK (protected) | **Both platforms** give the reference's bytes for every entry, ten runs; **the kind's verdicts** are recorded in this note (how many done, invalid, or inside out) |
+| M6.S2 The sweep in the kernel | M6.S1 | **The request:** `Op::Sweep`, the profile's face along a spine of lines and arcs, or one circle, `Follow` or `Fixed`, single-threaded. **Its history:** each wall face, rail, section edge, and vertex with both its sources (§3), and the ends from `FirstShape` and `LastShape`. **Its refusals as data:** OCCT's throw, not done, invalid, inside out, and a self-overlapping solid (`BRepAlgoAPI_Check`). The fake kernel's symbolic sweep | **Hand values,** on the kernel: §2's S1 to S5, S8 to S11, and S13 (π; 200π; 40π²; 4π(50 + 5π); 160π²; 4π(80 + 20π); 40π; 80π; 30π; 120π and, fixed, 320), each volume to 1e-7 of its value and valid. **Refused as data:** S12 (inside out), S12c (invalid), S23 (overlapping). **History:** every entry of a square along line, arc, line by hand (12 wall faces from 4 edges × 3 curves, each with both sources). **Determinism:** two workers and the pool give the same bytes |
+| M6.S3 The path | M6.S2 | **The reader** (`path`): one chain from a sketch's curves, open or closed, in order from its start; its refusals: no curve, two pieces, a branch, a crossing, a corner, a start off the profile or in its plane, an arc too tight (exact on lines and arcs) | **Each refusal** names its points or curves, on sketches by hand: S16's two lines, S20's T, a figure eight, a 90° corner and a 1e-3° one refused, a tangent joint built; S7, S7b, S7c refused with their distances; S12's arc refused naming its radius 3 and reach 5, and S12b's, touching, built (13.5π²); a closed path started anywhere on its loop gives the same solid |
+| M6.S4 The sweep feature | M6.S3; the scheme before it on main | **The types:** `sweep` and `sweep_cut`, as §7 designs them and the maintainer approves (a schema change). **The gate's** and **the rebuild's refusals** of §7. **Names** (§3), and the naming scheme that adds the two words. **Patterns:** `copies.features` takes them. **The oracle:** `tests/oracle/sweeps.silico`, and the harness learns PartDesign Pipe | **FreeCAD:** TestPipe's two cases and the TNP pipe cases match, and every built row of §2. **Through the document:** a tube (S11's annulus) along a line, an arc, and a line, its volume 3π(50 + 5π); a sweep cut through a pad; a fillet on a wall's edge surviving a change of the path's last length, and of its arc's radius; every gate and rebuild refusal with its code, parameter, and elements. **Determinism:** each rebuild twice, byte for byte |
+| M6.S5 The sweep dialog | M6.S4, the prototype's Sweep approved | **Fusion's Sweep**, Single Path: *Profile*, *Path*, *Orientation*, and *Operation* (join or cut) | **OK** writes what the typed `add_feature` would; a path refused is refused in the dialog, naming its point; **Cancel** restores the text byte for byte |
+
+## Decisions
+
+Each has a recommendation, for the maintainer, or for Fable under his standing brief.
+
+1. **The type words.** Silico's code and naming design already say "sweep" for pad, pocket, revolve, and groove together (`SweepFeature`, `sweep.rs`, N9's "a sweep's profile", N10's "a sweep's word").
+   - Options:
+     - (a) `sweep` and `sweep_cut`, SolidWorks' Sweep and Swept Cut, Fusion's Sweep; the code's family is renamed in the step (`SketchFeature`, as the docs already call pad, pocket, revolve, and groove "sketch features").
+     - (b) `pipe` and `pipe_cut`, FreeCAD's words, leaving the code's "sweep" alone.
+     - (c) One type, `sweep`, with an `operation` field, as Fusion's dialog has it.
+   - **Recommended: (a).** The words users and agents know are SolidWorks' and Fusion's, and a pad's pair is two types (`pad`, `pocket`), so a sweep's is too; the clash is in the code's names, not the format, and the rename is mechanical. (b) reads as a tube; (c) breaks the pad and pocket pattern every other feature follows.
+2. **The path's source.**
+   - Options:
+     - (a) A sketch, every curve of it that isn't construction, one chain.
+     - (b) A sketch's chosen curves (FreeCAD's sub-elements).
+     - (c) Model edges besides (SolidWorks', FreeCAD's).
+   - **Recommended: (a) now.** It's SolidWorks' "a set of sketched curves contained in one sketch", and it needs no reference into a sketch's elements, which the document doesn't have yet. Construction geometry keeps helpers out of the path. (c) needs edges by stable name and a 3D spine, after the 3D sketch Silico hasn't got.
+3. **Where the path starts.**
+   - Options:
+     - (a) An open path's start is the end on the profile's plane inside its outer loop; a closed path meets the plane inside the loop. Any other placement refused.
+     - (b) SolidWorks' rule as written: an end on the profile's plane, anywhere on it.
+     - (c) FreeCAD's: anywhere; OCCT finds the nearest point and sweeps the whole path both ways (S7), carrying the profile's offset from the path (S7b, S7c).
+   - **Recommended: (a).** The solid then starts at the profile and runs along the path, as a user drawing a pierce sees it; (c)'s results surprise (S7b's solid isn't where the path is), and (b) leaves S7c's sideways offset in. A U-shaped path from a face back to it (a handle) has one end inside the profile and one outside, so (a) finds its start; two ends inside the profile are refused as ambiguous.
+4. **Orientations.**
+   - Options:
+     - (a) `follow` and `fixed`.
+     - (b) `follow` alone.
+     - (c) FreeCAD's five.
+   - **Recommended: (a).** On a planar path of lines and arcs, `Standard`, `Frenet`, and the plane's normal as binormal give the same solid (S13, S14, no flip at an inflection), so one word covers them, and the kernel builds it by whichever mode the stress test proves; `fixed` is SolidWorks' *Keep Normal Constant* and Fusion's *Parallel*, and is exact by Cavalieri (S13, 320). `Auxiliary` and a chosen binormal need a 3D path to differ. Untested: `fixed` along a closed path, or wherever the path runs parallel to the profile's plane, where a translated profile sweeps no thickness and folds back on itself; M6.S2 probes it, and the self-overlap check refuses what crosses.
+5. **Corners.**
+   - Options:
+     - (a) Refuse a corner, naming its point, with the advice to fillet it in the sketch, as the plan drafted.
+     - (b) Mitre it: OCCT's `RightCorner`, FreeCAD's *Right corner*.
+     - (c) Round it: `RoundCorner`.
+     - (d) FreeCAD's default, `Transformed`.
+   - **Recommended: (a) now, (b) as a later step.** (d) is never right: valid and wrong (S6, 120π for 200π; S6c, 480 for 800). (b) was exact in every probe (90° and 120° corners, a square profile, a closed square path) and is what SolidWorks builds for frames; but every probe's corner joined two lines, and a corner beside an arc, or one turned past 90° with a wide profile, is untested and can cross itself. Since corners need no field (a later Silico would build what this one refuses), (b) can come later with its own probes without changing the format.
+6. **A solid that crosses itself.**
+   - Options:
+     - (a) The core's exact rule on the arcs before the kernel (§7, *Not too tight*), and the kernel's self-interference check on the result for what the rule can't see (a path that comes back on itself, S23).
+     - (b) The kernel's check alone.
+     - (c) Neither: build what OCCT builds, as FreeCAD does.
+   - **Recommended: (a).** (c) hands on an inside-out solid (S12), an invalid one (S12c), and a valid one whose volume counts its overlap twice (S23). The core's rule names the arc and says by how much, which the kernel's check can't. The rule's equality, a profile touching the arc's axis (S12b, which OCCT builds valid with a degenerate apex, 13.5π²), is built, as a revolve's profile may touch its axis (M3.6): the arc's part of the sweep is a revolve about that axis, so one rule serves both.
+7. **The kernel call.**
+   - Options:
+     - (a) `BRepOffsetAPI_MakePipe` of the profile's face: one call, caps and holes made by OCCT, in the stress test already (kind 9).
+     - (b) FreeCAD's: one `MakePipeShell` per wire, the ends faced from `Simulate`, sewn, solidified, and turned outward.
+   - **Recommended: (b),** `MakePipeShell`, the probes decide it (§2, *Silico's OCCT*): `MakePipe`'s fixed mode gives 120π where FreeCAD's `Fixed` gives 320, and it has no corners for decision 5's later mitre; `MakePipeShell` matched FreeCAD in every case. The kernel need not sew: each wire's shell ends on the wires `FirstShape` and `LastShape` give, so the end faces are made on those wires (the outer and its holes as one face), sharing their edges, and the solid assembled from the faces, as `MakeSolid` does for one wire; no step renames through sewing (#18003, #23265), and no orientation is guessed: an inside-out result is refused (`checked_result`).
+8. **The naming scheme.** `sweep` and `sweep_cut` are new type words, and the two-source wall names are a new shape of history, which a reader of the scheme before refuses.
+   - Options:
+     - (a) A scheme of its own, a strict superset of the one before (draft's, if it lands first), as shell's 7 and hole's 8 were.
+     - (b) One scheme for sweep and loft together, if they land in one milestone.
+   - **Recommended: (a),** as every feature has taken one: a scheme names the words it reads, and the oracle and golden files move one scheme at a time.
