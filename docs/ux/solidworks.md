@@ -342,6 +342,37 @@ Read from the 2026 help on 2026-12-12 for docs/ports/draft.md. The pages render 
 - **What Silico takes** (docs/ports/draft.md, section 7): a neutral plane draft only, its pull the neutral plane's normal, one positive angle, and *Reverse direction* as `reversed`. OCCT's draft always extends a face's draft to the faces tangent to it, so Silico's propagation is *Along Tangent*, whatever the dialog shows; *None* can't be built, and *All Faces*, *Inner Faces*, and *Outer Faces* wait (draft.md, decision 4). Parting line and step drafts, DraftXpert, and the analysis wait.
 - **The help doesn't say** whether the angle may be negative or its largest value, which kinds of face may be drafted, what a draft does to a face already tilted from the pull, or what happens when a face can't be drafted.
 
+### Sweep
+
+Read from the 2026 help on 2026-12-12 for docs/ports/sweep.md, as a browser loads the pages.
+
+- **What it needs:** "The profile must be closed for a base or boss sweep feature"; "The path may be open or closed"; "The path may be a set of sketched curves contained in one sketch, a curve, or a set of model edges"; "The path must intersect the plane of the profile"; and "Neither the section, the path, nor the resulting solid can be self-intersecting" ([Sweeps](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_sweep_rules.htm)). A basic sweep starts from "a closed, non-intersecting profile on a plane or a face" ([Creating a Basic Sweep](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Creating_a_Sweep.htm)).
+- **Where the path starts:** "The start point of the path must lie on the plane of the profile" ([Swept Boss/Base PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_swept_boss_base_property_manager.htm)).
+- **Profile orientation:** *Follow Path*, "Section remains at same angle with respect to path at all times", and *Keep Normal Constant*, "Section remains parallel to the beginning section" (the same page).
+- **Profile twist:** *None*, "(For 2D paths only.) Aligns the profile normal to the path. No correction is applied"; *Minimum Twist*, for 3D paths; *Specify Twist Angle*, "For closed paths, twist values must be equivalent to a multiple of a complete revolution"; *Specify Direction Vector*, *Tangent to Adjacent Faces*, and *Natural* (the same page).
+- **Its other options:** *Bidirectional* (the sweep both ways from the profile), *Merge tangent faces*, start and end tangency (*None*, *Path Tangent*), *Circular Profile* with a diameter, guide curves, and a thin feature (the same page).
+- **Sweep with a solid body as the tool:** "the path must be tangent within itself (no sharp corners)" ([Sweeps](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_sweep_rules.htm)); the swept cut has the boss's options and *Feature Scope* ([Swept Cut PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_swept_cut_property_manager.htm)).
+
+**What Silico takes** (docs/ports/sweep.md, §7): a closed profile and a path that's one chain of one sketch's curves, open or closed, its start on the profile's plane (inside the profile, decision 3), never self-intersecting, the core and the kernel checking both (decision 6); *Follow Path* and *Keep Normal Constant* as `follow` and `fixed`; twist, guide curves, bidirectional, and model edges as later fields. A path's corner is refused for now, as SolidWorks refuses one for a solid tool (decision 5).
+
+The help doesn't say what a profile sweep does at a sharp corner of its path, what the default orientation is, or what a sweep whose profile is wider than the path's radius of curvature reports.
+
+### Loft
+
+Read from the 2026 help on 2026-12-12 for docs/ports/loft.md.
+
+- **The order:** "Lofts are created based on the order of profile selection. For each profile, select the point from which you want the path of the loft to travel" ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Points:** "Only the first, last, or first and last profiles can be points" ([Lofts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Lofts_top.htm)).
+- **Closed:** *Close loft* "connects the last sketch and the first sketch automatically" ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Start and end constraints:** *Default* (with three profiles or more), *None*, *Direction Vector*, *Normal to Profile*, *Tangency to Face*, *Curvature to Face* (the same page).
+- **Matching:** connectors show which points of each profile join; they can be added and dragged to change the twist ([Loft Synchronization](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Loft_Synchronization_Overview.htm), [Adding Connectors to Lofts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Adding_Connectors_to_Lofts.htm), [Controlling Connectors](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Controlling_Connectors_Loft.htm)).
+- **Its other options:** guide curves, a centerline, *Merge tangent faces*, *Micro tolerance*, and a thin feature ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Planes for profiles:** the Plane PropertyManager's *Offset distance* "Creates a plane parallel to a plane or face, offset by a specified distance", with *Flip Normal* ([Plane PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/hidd_dve_create_plane.htm)).
+
+**What Silico takes** (docs/ports/loft.md, §7): sections in order, a point only first or last, *Close loft* as `closed`; the start points the core sets by geometry rather than by where the user clicked (decision 3), a section's own start a later field; end constraints, guide curves, and connectors later. Its sections' planes wait for an offset plane (open decision 9).
+
+The help doesn't say what a loft does with profiles of different edge counts, how it pairs a profile's inner loops, or what happens when profiles lie out of order.
+
 ## 6. Undo, saving, and changes on disk
 
 - Ctrl+Z undoes the last action "when possible"; the Undo List undoes a chosen action and every one after it; Ctrl+Y redoes, when the undo can be reversed ([Basic Commands](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_basic_commands.htm)).
@@ -391,6 +422,8 @@ What this note looked for and couldn't source from the help:
 - Reference planes: which way a plane's normal points before Flip Normal, which side a positive offset goes, and what a plane does when its own reference is deleted (§5, *Reference planes*).
 - Helices: the defaults, the start angle's zero, value limits, and errors (§5, *Helix and spiral, and swept threads*).
 - Draft: a negative angle and the largest angle, which faces may be drafted, a face already tilted from the pull, and a face that can't be drafted (§5, *Draft*).
+- Sweep: a profile sweep's sharp corner, its default orientation, and a sweep too tight for its profile (§5, *Sweep*).
+- Loft: profiles of different edge counts, inner loops' pairing, and profiles out of order (§5, *Loft*).
 - What a feature downstream of a failed one is built on.
 - What is undoable, and whether undo crosses a save, a rebuild, leaving a sketch, or a feature's OK.
 - What happens when a document open for writing changes on disk, beyond SolidWorks' own one-writer locking.
