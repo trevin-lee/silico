@@ -5,9 +5,11 @@ Can OCCT produce bit-identical results on every machine? Silico stores models as
 ## What it measures
 
 - `probe.cpp` (removed; in git history up to c8afc82): 12 fixed operations plus direct tests of 10 math library functions. It gave the early "probe" results below; the stress test superseded it.
-- `stress.cpp`: 605 randomized operations across 11 kinds: booleans of curved and rotated primitives, fillets, chamfers, shells, offsets, revolves, B-spline prisms, lofts, pipe sweeps, and meshes. Inputs come from an integer-only seeded generator, so they're identical everywhere without touching a math library.
+- `stress.cpp`: 605 randomized operations across 11 kinds: booleans of curved and rotated primitives, fillets, chamfers, shells, offsets, revolves, B-spline prisms, lofts, pipe sweeps, and meshes. Inputs come from an integer-only seeded generator, so they're identical everywhere without touching a math library. Then 60 helices, `helix000` to `helix059` (below).
+- `check-helix-hand.py`: the helices' volumes by hand, from each case's own numbers. `pixi run stress` runs it on the first run's output.
+- `freecad-helix-probe.py`: the helices built by FreeCAD 1.1.3's PartDesign, for the generator's sizes.
 
-- `stress.cpp`'s lofts, after the 605 (M6.L1, docs/ports/loft.md): the loft as Silico's kernel builds it (`crates/silico-kernel/cpp/loft.h`, which the stress test includes: `BRepOffsetAPI_ThruSections` with maximum degree 5 and OCCT's matching off, a hole lofted on its own and joined by new end faces), on wires cut as the core's matching cuts them. Fixed lofts (`loft_<row>`: frusta, a square to a circle at several turns, a point first or last, holes, closed rings, TestLoft's cases) and 60 random ones (`loft000` to `loft059`, seeded apart from the 605: parallel planes, tilted planes, points, closed rings, holes; ruled or smoothed). Each leads its line with its comma, so the 605's lines stay byte for byte as they were. `check-loft-hand.py` holds each fixed loft to its volume worked by hand (or refused, a smoothed closed loft), and every random loft to a valid solid.
+- `stress.cpp`'s lofts, after the helices (M6.L1, docs/ports/loft.md): the loft as Silico's kernel builds it (`crates/silico-kernel/cpp/loft.h`, which the stress test includes: `BRepOffsetAPI_ThruSections` with maximum degree 5 and OCCT's matching off, a hole lofted on its own and joined by new end faces, or as a cavity in a closed loft), on wires cut as the core's matching cuts them. Fixed lofts (`loft_<row>`: frusta, a square to a circle at several turns, a point first or last, holes, closed rings with and without holes, TestLoft's cases, seven and eight smoothed sections, and one row for each input the recipe refuses) and 60 random ones (`loft000` to `loft059`, seeded apart from the 605: parallel planes, tilted planes, points, closed rings, holes; ruled or smoothed). Each leads its line with its comma, so the earlier lines stay byte for byte as they were. `check-loft-hand.py` holds each fixed loft to its volume worked by hand (FreeCAD's for three smoothed lofts that have no closed form), its end faces to their centres, and each refused one to its words; and every random loft to a valid solid.
 
 Every result is written as exact bits: volume, area, centre of mass, bounding box, topology counts, validity, a hash of all vertex coordinates, and a hash of the `BinTools` dump. Failures are compared by exception type and message. `compare-stress.py` compares two outputs case by case.
 
@@ -44,9 +46,27 @@ What caused each difference:
 
 ### Lofts (M6.L1)
 
-The 87 lofts appended in M6.L1 (27 fixed, 60 random) gave the same bytes in 10 of 10 runs on Linux x86 (the CI VM) and in 10 of 10 on macOS ARM, and the two platforms the same bytes; the 605's lines are unchanged. None fails but the two smoothed closed lofts the recipe refuses; every fixed loft is at its volume worked by hand (`check-loft-hand.py`). The lofts take about 3 s of a run.
+The 107 lofts appended in M6.L1 (47 fixed, 60 random) gave the same bytes in 10 of 10 runs on Linux x86 (the CI VM) and in 10 of 10 on macOS ARM, and the two platforms the same bytes; every earlier line is unchanged. None fails but the 17 rows the recipe refuses (the two smoothed closed lofts and one row for each of its checks), each in its own words; every other fixed loft is at its volume worked by hand, or FreeCAD's for three smoothed lofts (`check-loft-hand.py`). The lofts take about 3 s of a run.
 
 The recipe's cost against stock OCCT on the stress test is recorded in ARCHITECTURE.md (about 6% after the M0.2 review; the first version of the recipe cost about 15%).
+
+## Helices
+
+A helix (docs/ports/helix.md) runs code no other case does: a surface of revolution of a Bezier, 2D curves on it, `BRepLib::BuildCurves3d`'s approximation, `MakePipe` with the `GeomFill_IsFrenet` trihedron, `ShapeFix_ShapeTolerance::LimitTolerance`, and `ShapeFix_Solid`. So 60 are built after the 605 cases, by the kernel's own recipe, `crates/silico-kernel/cpp/helix.h`, which the kernel's request (Helix 2) will include (FreeCAD 1.1.3's angle-0 helix, the axis's point moved to the profile's height).
+
+- **What they are.** Each has its own seed, a million past the last, since `Rng{n}`'s stream is `Rng{n - 1}`'s a step on. A profile lies in a half-plane of a random frame, 1 to 50 from its axis and at least 0.5 across the axis and along it: a disc, a rectangle, or a triangle. It's swept 0 to 30 turns (three lone ones, a disc, a triangle, and a rectangle, under one turn), the last five cases 45, 64, 80, 99, and 100 (the gate's cap), a whole or part last turn, either hand, either direction, the pitch above the profile's span (or anything under one turn), the kernel's axis point up to 30 off the profile's height. Half are rectangles straddling a coaxial cylinder's radius, fused with it or cut from it, set up by the kernel's own `crates/silico-kernel/cpp/boolean.h` (FreeCAD's automatic fuzzy value, single-threaded), the cylinder's seam in the profile's half-plane or anywhere about the axis.
+- **What's written.** Each entry is the usual summary, the result's number of solids, and its case's numbers as exact bits. Each line leads with its comma, so adding them left every earlier line of the reference byte for byte as it was.
+- **What's checked by hand.** `check-helix-hand.py` works each volume out by Pappus from the case's numbers, never from OCCT's measures. A helix alone must come within 1e-5 of its volume, and have the faces, edges, and vertices of an edge a turn. A volume can't tell the hand, the direction, or the pitch, so a helix alone must also have its centre of mass by hand, within 1e-5 of its box's diagonal. A fused or cut one must come within 1e-4 of its helix's own volume: the cylinder plus or less the helix's sweep of the part inside it, a sixteenth of the helix at least, so a boolean that does nothing fails. Each must be one valid solid.
+- **The sizes, probed on FreeCAD 1.1.3** (2026-12-12, the CI VM). `freecad-helix-probe.py` builds each case with PartDesign's AdditiveHelix or SubtractiveHelix, in pitch-and-turns mode, its sketch's origin at the profile's height. All 60 are valid single solids with Silico's counts, within their bounds, and FreeCAD's centre of mass lies within 4e-6 of the diagonal of Silico's (7e-7 for every helix alone), so FreeCAD's `LeftHanded` and `Reversed` mean what the kernel's hand and direction do:
+
+  | | Silico, worst | FreeCAD, worst |
+  |---|---|---|
+  | Alone, of the volume | 8.0e-7 | 5.8e-6 |
+  | Fused, of the helix's volume | 1.2e-5 | 1.5e-5 |
+  | Cut, of the helix's volume | 2.6e-6 | 2.6e-6 |
+
+  The floors come from that probe and from 800 more lone helices of Silico's. The sweep's surfaces lie up to about 3e-6 off their own, which is more than 1e-5 of a profile nearer the axis than 1 or thinner than 0.5. FreeCAD erred the same way: 1.8e-5 for a triangle 0.4 across at radius 0.7, on both. Within the floors, the worst of 400 was 4.4e-6.
+- **The time.** On the CI VM a run takes 50 s, 34 s of it the helices, most of that the fused and cut ones (FreeCAD takes 4.3 s for the cut of 100 turns alone).
 
 ## Diagnostics
 
@@ -66,7 +86,7 @@ The experiment's original one-off scripts (macOS x86 builds under Rosetta, a sel
 
 ## Not covered
 
-- The corpus is 605 cases and 87 lofts, not all of OCCT. The math-import check covers code paths it doesn't reach.
+- The corpus is 605 cases, 60 helices, and the lofts, not all of OCCT. The math-import check covers code paths it doesn't reach.
 - PlaneGCS, OndselSolver and the `cxx` shim get the same treatment and their own stress tests when they're built (M3 and later).
 - Windows is untested.
 

@@ -7,8 +7,11 @@ kernel's recipe (crates/silico-kernel/cpp/loft.h); its volume is checked here ag
 value worked out without OCCT: a closed form, or for a ruled loft between parallel
 sections the mixed-area rule below, integrated in this file. A smoothed loft of two
 sections is the ruled one (OCCT rules a two-section loft), so it is held to the same value.
-Every fixed row must be valid but those the recipe refuses, and every random loft must be
-built and valid.
+Three smoothed lofts have no closed form and are held to FreeCAD 1.1.3's volumes instead
+(`FREECAD`). Each built row's end faces are held to their centres by hand, and every face
+of its solid must be one of the makers' or an end face, as the kernel names them. Every
+fixed row must be valid but those the recipe refuses, each by its own words, and every
+random loft must be built and valid.
 
 The mixed-area rule: a ruled loft between parallel sections a and b, h apart, matched point
 for point, has at height t h the section (1 - t) a + t b, whose area is
@@ -141,10 +144,53 @@ HAND = {
     # 40 out, its section at each height (1/2)(rho_max^2 - rho_min^2), so the span is the
     # circle's integral of rho, 100 pi x 40; four spans.
     "L10r": (16000 * PI, 1e-6),
+    # Closed with a hole: the same bands less the hole's, k R (s^2 - h^2) sin(360 / k) for
+    # squares 10 with holes 5, and 16,000 pi less the bore r 5's 4,000 pi.
+    "R4h": (6000, 1e-12),
+    "R3h": (2250 * math.sqrt(3), 1e-12),
+    "L10rh": (12000 * PI, 1e-6),
 }
-# Not by hand: FreeCAD 1.1.3's PartDesign Loft of the same circles, smoothed.
-FREECAD = {"L5s": 4502.949484}
-REFUSED = {"R4s": CLOSED_MUST_BE_RULED, "L10": CLOSED_MUST_BE_RULED}
+# Not by hand: FreeCAD 1.1.3's PartDesign Loft of the same circles, smoothed (S7s and S8s
+# pin the maximum degree, 5: OCCT's default, 8, gives other volumes).
+FREECAD = {"L5s": 4502.949484, "S7s": 4412.654897, "S8s": 5300.060161}
+# Refused before OCCT, each by the recipe's own words.
+REFUSED = {
+    "R4s": CLOSED_MUST_BE_RULED,
+    "L10": CLOSED_MUST_BE_RULED,
+    "M1": "a loft takes two sections or more",
+    "M2": "a closed loft takes three sections or more",
+    "M3": "section 0 is a point with no vertex",
+    "M4": "section 1 is a point between two others",
+    "M5": "section 0 is a point in a closed loft",
+    "M6": "section 0 is a point with a hole",
+    "M7": "section 0's outer loop isn't a closed wire",
+    "M8": "section 1's outer loop has 1 edges, not 4",
+    "M9": "section 1 has 0 holes, not 1",
+    "M10": "section 0's hole isn't a closed wire",
+    "M11": "section 1's hole has 1 edges, not 4",
+    "M12": "every section is a point",
+    "M13": "a point section with sections that have a hole",
+    "M14": "section 2 has a loop of section 0's",
+    "M15": "section 0's hole is its outer loop",
+}
+
+# Each built row's end faces' centres of mass, first and last (None where the loft has no
+# face there: a point, or a closed loft), by symmetry or the area's moment.
+ORIGIN = (0, 0, 0)
+H2_X = -5 * 4 * PI / (400 - 4 * PI)  # the square 20 less the bore r 2 at x = 5
+ENDS = {
+    "L3r": (ORIGIN, (0, 0, 30)), "L3s": (ORIGIN, (0, 0, 30)), "L4s": (ORIGIN, (0, 0, 30)),
+    "L5r": (ORIGIN, (0, 0, 20)), "L5s": (ORIGIN, (0, 0, 20)),
+    "L6r": (ORIGIN, (0, 0, 20)), "L6s": (ORIGIN, (0, 0, 20)), "L6t39": (ORIGIN, (0, 0, 20)),
+    "L6t40": (ORIGIN, (0, 0, 20)), "L6t45": (ORIGIN, (0, 0, 20)), "L7r": (ORIGIN, (0, 0, 20)),
+    "L8r": (ORIGIN, None), "L8s": (ORIGIN, None), "P1": (None, ORIGIN), "P2": (ORIGIN, None),
+    "L9r": (ORIGIN, (0, 0, 20)), "L9s": (ORIGIN, (0, 0, 20)), "H1": (ORIGIN, (0, 0, 30)),
+    "H2": ((H2_X, 0, 0), (H2_X, 0, 40)), "L16": (ORIGIN, (30, 0, 20)),
+    "L1r": ((0.5, 0.5, 0), (0.5, 0, 1.5)), "L1s": ((0.5, 0.5, 0), (0.5, 0, 1.5)),
+    "R4r": (None, None), "R3r": (None, None), "L10r": (None, None),
+    "R4h": (None, None), "R3h": (None, None), "L10rh": (None, None),
+    "S7s": (ORIGIN, (0, 0, 30)), "S8s": (ORIGIN, (0, 0, 35)),
+}
 
 
 def main(path):
@@ -153,6 +199,8 @@ def main(path):
     rows = {k[len("loft_"):]: v for k, v in run.items() if k.startswith("loft_")}
     randoms = {k: v for k, v in run.items() if k.startswith("loft") and not k.startswith("loft_")}
     expected = set(HAND) | set(FREECAD) | set(REFUSED)
+    if set(ENDS) != set(HAND) | set(FREECAD):
+        failures.append("every built row needs its ends")
     if set(rows) != expected:
         failures.append(f"fixed lofts {sorted(rows)} aren't the rows checked here, {sorted(expected)}")
     for name, entry in sorted(rows.items()):
@@ -172,13 +220,21 @@ def main(path):
             want, tolerance = FREECAD[name], 1e-9
         if abs(volume - want) > tolerance * abs(want):
             failures.append(f"loft_{name}: volume {volume!r}, by hand {want!r}")
+        for which, want_end in zip(("first_end", "last_end"), ENDS[name]):
+            got = entry[which]
+            if (got is None) != (want_end is None) or (
+                    got is not None and any(abs(as_double(g) - w) > 1e-9 for g, w in zip(got, want_end))):
+                failures.append(f"loft_{name}: {which} {got}, by hand {want_end}")
+        if entry["foreign_faces"] != 0:
+            failures.append(f"loft_{name}: {entry['foreign_faces']} faces from neither a maker nor an end")
     if {k: v for k, v in rows.get("L3r", {}).items() if k != "ruled"} != {
             k: v for k, v in rows.get("L3s", {}).items() if k != "ruled"}:
         failures.append("loft_L3r and loft_L3s differ: a two-section loft is ruled however it's asked for")
     if not randoms:
         failures.append("no random lofts")
     for name, entry in sorted(randoms.items()):
-        if "error" in entry or entry.get("valid") != 1 or as_double(entry["volume"][0]) <= 0:
+        if ("error" in entry or entry.get("valid") != 1 or as_double(entry["volume"][0]) <= 0
+                or entry.get("foreign_faces") != 0):
             failures.append(f"{name}: not a valid solid: {entry}")
     if failures:
         print("lofts by hand: " + str(len(failures)) + " failed", file=sys.stderr)

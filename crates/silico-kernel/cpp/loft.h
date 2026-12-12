@@ -11,7 +11,9 @@
 // with a hole is assembled from the two without sewing or a boolean: the outer solid's
 // walls, the hole solid's walls turned to face into the hole, and each end a face of the
 // outer solid's end face's plane bounded by both solids' end wires, so every edge is shared
-// as each maker built it and no element is renamed through a sewing.
+// as each maker built it and no element is renamed through a sewing. A closed loft with a
+// hole has no ends: its solid is the outer ring's shell with the hole's ring's turned
+// inside out as its cavity.
 //
 // Header only, so the stress harness compiles it without the bridge. It calls no platform
 // math function: OCCT's own calls go through the libm shim, and the harness's are checked by
@@ -57,6 +59,25 @@ struct LoftSection {
   TopoDS_Wire hole;      // when `has_hole`
 };
 
+inline LoftSection wire_section(const TopoDS_Wire& outer) {
+  LoftSection s;
+  s.outer = outer;
+  return s;
+}
+inline LoftSection holed_section(const TopoDS_Wire& outer, const TopoDS_Wire& hole) {
+  LoftSection s;
+  s.outer = outer;
+  s.has_hole = true;
+  s.hole = hole;
+  return s;
+}
+inline LoftSection point_section(const TopoDS_Vertex& vertex) {
+  LoftSection s;
+  s.point = true;
+  s.vertex = vertex;
+  return s;
+}
+
 struct LoftInput {
   std::vector<LoftSection> sections;
   bool ruled = false;
@@ -67,9 +88,11 @@ struct LoftInput {
 // Why a loft wasn't built. `Malformed` is the request's own check, before OCCT: what would
 // make OCCT read past a wire or build from nonsense (OCCT's ThruSections with matching off
 // reads every section as the first's edge count). `NotDone` is OCCT's: `status` is its
-// BRepFill_ThruSectionErrorStatus, and `chain` the loft it was (0 the outer loops, 1 the
-// holes).
-enum class LoftOutcome { Built, Malformed, NotDone };
+// BRepFill_ThruSectionErrorStatus (left `Done` where OCCT caught its own throw inside the
+// build), and `chain` the loft it was (0 the outer loops, 1 the holes). `NoEndFace`: OCCT
+// built a loft but left an end that isn't a point without its face (it does where it finds
+// no plane for the end's wire), so its shell is open; `chain` as for `NotDone`.
+enum class LoftOutcome { Built, Malformed, NotDone, NoEndFace };
 
 struct LoftBuild {
   LoftOutcome outcome = LoftOutcome::Malformed;
@@ -81,7 +104,8 @@ struct LoftBuild {
   // LastShape): every wall face of `solid` is one of theirs.
   std::vector<std::unique_ptr<BRepOffsetAPI_ThruSections>> makers;
   // With a hole, the end faces made here: the first section's and the last's (null where
-  // that end is a point or the loft is closed); without one, the outer maker's own.
+  // that end is a point or the loft is closed, never otherwise: that's `NoEndFace`);
+  // without one, the outer maker's own.
   TopoDS_Shape first_face;
   TopoDS_Shape last_face;
 };
@@ -163,6 +187,22 @@ inline std::string malformed(const LoftInput& in) {
   if (edges < 0) {
     return "every section is a point";
   }
+  // OCCT reads a wire that is an earlier one (the same TShape) as the loft closing on it,
+  // so no loop may be another's: a closed loft adds its first wire again itself.
+  for (size_t i = 0; i < n; ++i) {
+    const LoftSection& s = in.sections[i];
+    if (s.point) continue;
+    for (size_t j = 0; j < i; ++j) {
+      const LoftSection& t = in.sections[j];
+      if (t.point) continue;
+      if (s.outer.IsSame(t.outer) || (s.has_hole && (s.hole.IsSame(t.hole) || s.hole.IsSame(t.outer) || s.outer.IsSame(t.hole)))) {
+        return "section " + std::to_string(i) + " has a loop of section " + std::to_string(j) + "'s";
+      }
+    }
+    if (s.has_hole && s.hole.IsSame(s.outer)) {
+      return "section " + std::to_string(i) + "'s hole is its outer loop";
+    }
+  }
   if (holes == 1 && any_point) {
     return "a point section with sections that have a hole";
   }
@@ -237,6 +277,18 @@ inline LoftBuild build_loft(const LoftInput& in) {
     }
     out.makers.push_back(std::move(maker));
   }
+  // Every end that isn't a point has its face, in every chain: OCCT leaves one null (and its
+  // shell open) where it finds no plane for the end's wire.
+  if (!in.closed) {
+    for (size_t chain = 0; chain < out.makers.size(); ++chain) {
+      BRepOffsetAPI_ThruSections& m = *out.makers[chain];
+      if ((!in.sections.front().point && m.FirstShape().IsNull()) || (!in.sections.back().point && m.LastShape().IsNull())) {
+        out.outcome = LoftOutcome::NoEndFace;
+        out.chain = int(chain);
+        return out;
+      }
+    }
+  }
   BRepOffsetAPI_ThruSections& outer = *out.makers.front();
   if (!hole) {
     out.solid = outer.Shape();
@@ -247,6 +299,23 @@ inline LoftBuild build_loft(const LoftInput& in) {
   }
   BRepOffsetAPI_ThruSections& inner = *out.makers.back();
   BRep_Builder b;
+  TopoDS_Solid solid;
+  b.MakeSolid(solid);
+  if (in.closed) {
+    // A closed loft has no ends: the outer loops' ring and the holes' ring are two closed
+    // shells that share nothing, so the solid is the outer one's shell with the hole's
+    // turned inside out as its cavity.
+    for (TopoDS_Iterator s(outer.Shape()); s.More(); s.Next()) {
+      b.Add(solid, s.Value());
+    }
+    for (TopoDS_Iterator s(inner.Shape()); s.More(); s.Next()) {
+      b.Add(solid, s.Value().Reversed());
+    }
+    solid.Closed(true);
+    out.solid = solid;
+    out.outcome = LoftOutcome::Built;
+    return out;
+  }
   TopoDS_Shell shell;
   b.MakeShell(shell);
   const TopoDS_Shape ends[2][2] = {{outer.FirstShape(), outer.LastShape()}, {inner.FirstShape(), inner.LastShape()}};
@@ -262,11 +331,9 @@ inline LoftBuild build_loft(const LoftInput& in) {
     }
     b.Add(shell, f.Reversed());
   }
-  // Each end face as it lies in its solid, so the two face the same way.
+  // Each end face as it lies in its solid, so the two face the same way. (A point section
+  // never has a hole, so both ends of a holed loft are wires, each with its face.)
   for (int end = 0; end < 2; ++end) {
-    if (ends[0][end].IsNull() || ends[1][end].IsNull()) {
-      continue;  // a closed loft has no ends
-    }
     TopoDS_Face o, h;
     for (const TopoDS_Face& f : detail::faces_of(outer.Shape())) {
       if (f.IsSame(ends[0][end])) o = f;
@@ -275,9 +342,8 @@ inline LoftBuild build_loft(const LoftInput& in) {
       if (f.IsSame(ends[1][end])) h = f;
     }
     if (o.IsNull() || h.IsNull()) {
-      out.outcome = LoftOutcome::NotDone;
+      out.outcome = LoftOutcome::NoEndFace;
       out.chain = o.IsNull() ? 0 : 1;
-      out.status = -1;
       return out;
     }
     TopoDS_Face face = detail::end_face(o, h);
@@ -285,8 +351,6 @@ inline LoftBuild build_loft(const LoftInput& in) {
     (end == 0 ? out.first_face : out.last_face) = face;
   }
   shell.Closed(true);
-  TopoDS_Solid solid;
-  b.MakeSolid(solid);
   b.Add(solid, shell);
   solid.Closed(true);
   out.solid = solid;
