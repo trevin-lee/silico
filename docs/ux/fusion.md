@@ -186,6 +186,36 @@ Read on 2026-12-12 from [modify], [draft], and [draftref], for docs/ports/draft.
 - **What Silico takes:** the layout and labels are Fusion's: *Pull Direction* as the neutral plane (one plane gives the pull and the line each face turns about, as Fusion's Fixed Plane and SolidWorks' neutral plane both do), *Faces*, *Flip Pull Direction* as `reversed`, and *Angle*. *Tangent Chain* picks faces in the dialog; OCCT drafts a face's tangent faces with it whatever is picked (docs/ports/draft.md, decision 4). The behaviour is SolidWorks' (docs/ux/solidworks.md, §5, *Draft*), with one difference from Fusion's default: OCCT's draft is *Absolute*, every face set at the angle from the pull whatever its tilt before, and Silico takes it so (draft.md, decision 3). *Parting Line*, *Two Side* and *Symmetric*, and the manipulators wait.
 - **The help doesn't say** the default angle, its limits, what *Relative* does to a face already square to the pull (where the two modes agree), or what happens when a face can't be drafted. Its "rotate planar faces" [modify] says nothing of curved faces, which a tangent chain can hold.
 
+## Sweep
+
+Read on 2026-12-12 from [sweepref] and [sweephow], for docs/ports/sweep.md.
+
+- **What it makes:** "The Sweep tool creates a solid body from a profile, planar face, or body swept along a path", from "Solid > Create > Sweep" [sweepref] [sweephow].
+- **The dialog's inputs,** in order [sweepref]:
+  - *Type*: "Single Path : Sweeps the selected profile along the path", *Path + Guide Rail*, *Path + Guide Surface*, or *Solid Sweep*;
+  - *Profile*, *Path*, and *Chain Selection*, "Check to automatically select tangentially connected geometry";
+  - *Distance*, "measured in percentage of the total distance. Range: 0.00-1.00";
+  - *Taper Angle* and *Twist Angle*;
+  - *Orientation*: "Perpendicular : Orients the swept body perpendicular to the path", or "Parallel : Orients the swept body parallel to the path";
+  - *Operation*: Join, Cut, Intersect, New Body, New Component.
+- **The help doesn't say** what the defaults are, what a path with a sharp corner does, or how a failed sweep reports.
+- **What Silico takes:** the dialog's layout and words for Single Path: *Profile*, *Path*, *Orientation* (Perpendicular is `follow`, Parallel `fixed`), and *Operation* as Join or Cut (`sweep`, `sweep_cut`). *Distance*, taper, twist, guide rails, and solid sweeps wait (docs/ports/sweep.md, §7).
+
+## Loft
+
+Read on 2026-12-12 from [loftref] and [lofthow], with [offplane] and [construct], for docs/ports/loft.md.
+
+- **What it makes:** "The Loft tool creates a smooth solid body that transitions between two or more sketch profiles or planar faces", from "Solid > Create > Loft" [loftref] [lofthow].
+- **Profiles:** "Select the sketch, edge, or face for the profile", in a table, and "Reorder Click to change the order of the profiles in the Loft" [loftref].
+- **End conditions** for the first and last profiles: Free ("No end condition applied"), Direction ("an angle measured off the sketch plane"), Tangent, Smooth, and for a point, "Sharp Transitions to a sharp point" or Point Tangent [loftref]. The how-to page names them otherwise: Connected, Direction, Connected (G0), Tangent (G1), Curvature (G2) [lofthow].
+- **Rails and a centerline:** "Rails must intersect each section, and must terminate on or beyond the first and last sections"; "A centerline is a type of rail to which the Loft sections are held normal" [loftref].
+- **Closed:** "Check to connect the first and last profiles to each other and create a closed loop Loft" [loftref].
+- **Matching corners:** "When you loft between closed profile sections with matchable corner geometry, Fusion maps the matching corners between sections in a predictable, repeatable way. Section orientation is determined automatically based on corner geometry. This behavior applies to closed sections with matching numbers of corners" [loftref].
+- **Tangent Edges:** Merge or Keep [loftref]. **Operation:** as the sweep's [lofthow].
+- **Offset Plane,** where sections usually sit: "Construct > Offset Plane"; "select a face or plane to offset from"; *Distance*, "Offsets the face or plane to a distance that you specify", or *To Object*; "The Offset value is saved with the feature" [offplane]. It "Creates a construction plane at a specified distance from an existing face or plane" [construct].
+- **The help doesn't say** how profiles with different numbers of corners are matched, how inner loops pair, or the defaults.
+- **What Silico takes:** the profile table with Reorder, *Closed*, and *Operation* as Join or Cut (`loft`, `loft_cut`); ruled as a row of its own, since Fusion has no ruled loft; corners matched by geometry, never by drawing order, as Fusion's "predictable, repeatable way" (docs/ports/loft.md, decision 3). End conditions, rails, and the centerline wait. The Offset Plane is open decision 9's.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -370,3 +400,7 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [fpos]: https://forums.autodesk.com/t5/fusion-api-and-scripts-forum/the-way-to-control-command-dialog-positioning/m-p/12956032
 [fside]: https://forums.autodesk.com/t5/fusion-design-validate-document/how-to-pin-menus-to-a-new-location/td-p/13152904
 [camforum]: https://forums.autodesk.com/t5/fusion-design-validate-document/default-camera-view-keeps-switching-to-quot-perspective-quot/m-p/12740420
+[sweepref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-SWEEP.htm
+[sweephow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SWEEP-SOLID.htm
+[loftref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-EC6CECCD-55C1-4B08-95E4-5B1EEDE78D07.htm
+[lofthow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-LOFT-SOLID.htm
