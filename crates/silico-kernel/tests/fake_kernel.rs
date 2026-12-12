@@ -354,3 +354,239 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
         }
     }
 }
+
+/// The square of half side `h` about the origin, counter-clockwise from (−h, −h).
+fn square_loop(h: f64) -> Vec<Curve> {
+    let p = [[-h, -h], [h, -h], [h, h], [-h, h]];
+    (0..4)
+        .map(|i| Curve::Line {
+            start: p[i],
+            end: p[(i + 1) % 4],
+        })
+        .collect()
+}
+
+/// The circle `r` about `c`, a loop of its own.
+fn circle_loop(c: [f64; 2], r: f64) -> Vec<Curve> {
+    vec![Curve::Circle {
+        center: c,
+        radius: r,
+    }]
+}
+
+/// The plane z = `z`.
+fn at(z: f64) -> SketchPlane {
+    SketchPlane::Face(silico_protocol::FaceFrame {
+        origin: [0.0, 0.0, z],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.0],
+    })
+}
+
+/// How a history relates each input element: whether it's kept, and how many result
+/// elements it's modified into and generates: what the fake's numbering can't change.
+fn relations(history: &silico_core::kernel::History) -> Vec<Vec<(bool, usize, usize)>> {
+    history
+        .inputs
+        .iter()
+        .map(|input| {
+            [&input.faces, &input.edges, &input.vertices]
+                .into_iter()
+                .flatten()
+                .map(|f| (f.kept.is_some(), f.modified.len(), f.generated.len()))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_loft_has_the_real_kernels_counts_and_relations() {
+    // The fake numbers a loft its own way, but its counts are the kernel's, and each section's
+    // elements are kept, modified, and generate as many as the kernel's do; for a frustum of
+    // squares its measures are the kernel's too.
+    use silico_core::kernel::LoftSection;
+    let real = pool();
+    let fake = FakeKernel::new(2).unwrap();
+    // Each case: its sections (faces, or a point), ruled, closed.
+    type Sent = Option<(SketchPlane, Vec<Curve>, Vec<Vec<Curve>>)>;
+    let face = |plane, outer, holes| -> Sent { Some((plane, outer, holes)) };
+    let squares = |hs: &[(f64, f64)]| -> Vec<(Sent, [f64; 3])> {
+        hs.iter()
+            .map(|&(z, h)| (face(at(z), square_loop(h), vec![]), [0.0; 3]))
+            .collect()
+    };
+    let bored = |z: f64| {
+        (
+            face(at(z), square_loop(10.0), vec![circle_loop([5.0, 0.0], 2.0)]),
+            [0.0; 3],
+        )
+    };
+    let ring: Vec<(Sent, [f64; 3])> = [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+    ]
+    .into_iter()
+    .map(|out: [f64; 3]| {
+        let plane = SketchPlane::Face(silico_protocol::FaceFrame {
+            origin: out.map(|c| 20.0 * c),
+            x: [0.0, 0.0, 1.0],
+            y: out,
+        });
+        let hole: Vec<Curve> = square_loop(2.5)
+            .into_iter()
+            .rev()
+            .map(|c| match c {
+                Curve::Line { start, end } => Curve::Line {
+                    start: end,
+                    end: start,
+                },
+                other => other,
+            })
+            .collect();
+        (face(plane, square_loop(5.0), vec![hole]), [0.0; 3])
+    })
+    .collect();
+    type Case = (&'static str, Vec<(Sent, [f64; 3])>, bool, bool);
+    let cases: Vec<Case> = vec![
+        (
+            "L3 ruled",
+            squares(&[(0.0, 5.0), (30.0, 10.0)]),
+            true,
+            false,
+        ),
+        (
+            "L3 smooth",
+            squares(&[(0.0, 5.0), (30.0, 10.0)]),
+            false,
+            false,
+        ),
+        (
+            "L19 ruled",
+            squares(&[(0.0, 5.0), (15.0, 10.0), (30.0, 5.0)]),
+            true,
+            false,
+        ),
+        (
+            "L19 smooth",
+            squares(&[(0.0, 5.0), (15.0, 10.0), (30.0, 5.0)]),
+            false,
+            false,
+        ),
+        (
+            "H2",
+            vec![bored(0.0), bored(20.0), bored(40.0)],
+            true,
+            false,
+        ),
+        (
+            "H2 smooth",
+            vec![bored(0.0), bored(20.0), bored(40.0)],
+            false,
+            false,
+        ),
+        (
+            "L8",
+            vec![
+                (face(at(0.0), circle_loop([0.0; 2], 5.0), vec![]), [0.0; 3]),
+                (None, [0.0, 0.0, 15.0]),
+            ],
+            true,
+            false,
+        ),
+        (
+            "P1",
+            vec![
+                (None, [0.0; 3]),
+                (face(at(15.0), square_loop(5.0), vec![]), [0.0; 3]),
+            ],
+            true,
+            false,
+        ),
+        (
+            "L5 smooth",
+            [(0.0, 5.0), (10.0, 10.0), (20.0, 5.0)]
+                .into_iter()
+                .map(|(z, r)| (face(at(z), circle_loop([0.0; 2], r), vec![]), [0.0; 3]))
+                .collect(),
+            false,
+            false,
+        ),
+        ("R4h", ring, true, true),
+    ];
+    for (what, sections, ruled, closed) in cases {
+        let mut made = Vec::new();
+        for kernel in [&real as &dyn KernelLoft, &fake as &dyn KernelLoft] {
+            let sent: Vec<LoftSection> = sections
+                .iter()
+                .map(|(sent, point)| match sent {
+                    Some((plane, outer, holes)) => LoftSection::Face(
+                        kernel
+                            .built(
+                                KernelRequest::make_faces(&FaceRegions {
+                                    plane: *plane,
+                                    regions: vec![Region {
+                                        outer: outer.clone(),
+                                        holes: holes.clone(),
+                                    }],
+                                })
+                                .unwrap(),
+                            )
+                            .shape,
+                    ),
+                    None => LoftSection::Point(*point),
+                })
+                .collect();
+            made.push(kernel.built(KernelRequest::loft(&sent, ruled, closed).unwrap()));
+        }
+        let (real_made, fake_made) = (&made[0], &made[1]);
+        if what == "L3 ruled" {
+            let volume = |kernel: &dyn KernelSummary, shape: &ShapeData| kernel.volume(shape);
+            assert_eq!(volume(&fake, &fake_made.shape), 7000.0);
+            assert!((volume(&real, &real_made.shape) - 7000.0).abs() < 1e-9);
+        }
+        assert_eq!(fake_made.history.result, real_made.history.result, "{what}");
+        assert_eq!(
+            relations(&fake_made.history),
+            relations(&real_made.history),
+            "{what}"
+        );
+        let sizes = |t: &silico_core::kernel::Topology| {
+            let mut faces: Vec<usize> = t.face_edges.iter().map(Vec::len).collect();
+            let mut edges: Vec<usize> = t.edge_vertices.iter().map(Vec::len).collect();
+            faces.sort_unstable();
+            edges.sort_unstable();
+            (faces, edges, t.solid_faces.len())
+        };
+        assert_eq!(
+            sizes(&fake_made.history.topology),
+            sizes(&real_made.history.topology),
+            "{what}: each face's edges and each edge's vertices"
+        );
+    }
+}
+
+/// A kernel run to its built result, real or fake.
+trait KernelLoft {
+    fn built(&self, request: KernelRequest<BuiltData>) -> BuiltData;
+}
+
+impl<K: Kernel> KernelLoft for K {
+    fn built(&self, request: KernelRequest<BuiltData>) -> BuiltData {
+        done(self.submit(self.generation(), request))
+    }
+}
+
+/// A kernel's volume of a shape, real or fake.
+trait KernelSummary {
+    fn volume(&self, shape: &ShapeData) -> f64;
+}
+
+impl<K: Kernel> KernelSummary for K {
+    fn volume(&self, shape: &ShapeData) -> f64 {
+        let summary: ShapeSummary =
+            done(self.submit(self.generation(), KernelRequest::summarize(shape)));
+        summary.volume
+    }
+}

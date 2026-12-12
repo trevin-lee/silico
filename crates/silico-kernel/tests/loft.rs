@@ -1,0 +1,1013 @@
+//! M6.L2: the loft in the kernel (docs/ports/loft.md, §7 and §8). Its sections are made as
+//! the core makes them, each one region by `make_faces`, its loops walked as the core matched
+//! them, then lofted by `silico_kernel::loft`; checked against volumes by hand, counts by §2's
+//! rule (`check-loft-hand.py`'s `hand_counts`), each section's history by where its elements
+//! are, and every refusal as data.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use super::close::assert_close;
+use super::face_where::face_where;
+
+use std::f64::consts::{PI, SQRT_2};
+
+use silico_kernel::{
+    Built, ElementKind, LoftPart, Refusal, Shape, describe, loft, make_box, make_faces, summarize,
+};
+use silico_protocol::{
+    Curve, EdgeDescription, FaceFrame, FaceRegions, LoftStatus, Operation, Region, SketchPlane,
+};
+
+const X: [f64; 3] = [1.0, 0.0, 0.0];
+const Y: [f64; 3] = [0.0, 1.0, 0.0];
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+
+fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> SketchPlane {
+    SketchPlane::Face(FaceFrame { origin, x, y })
+}
+
+/// The plane z = `z`, its axes the model's.
+fn level(z: f64) -> SketchPlane {
+    frame([0.0, 0.0, z], X, Y)
+}
+
+/// One region on `plane`, made as the core sends a section: its outer loop, then its holes.
+fn face(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> Shape {
+    let regions = FaceRegions {
+        plane,
+        regions: vec![Region { outer, holes }],
+    };
+    make_faces(&regions).unwrap().shape
+}
+
+/// The loop of lines through `points`, in order, closed.
+fn polygon(points: &[[f64; 2]]) -> Vec<Curve> {
+    (0..points.len())
+        .map(|i| Curve::Line {
+            start: points[i],
+            end: points[(i + 1) % points.len()],
+        })
+        .collect()
+}
+
+/// The square of side `2 h` centred at `c`, counter-clockwise from its corner `c − (h, h)`.
+fn square_points(c: [f64; 2], h: f64) -> Vec<[f64; 2]> {
+    vec![
+        [c[0] - h, c[1] - h],
+        [c[0] + h, c[1] - h],
+        [c[0] + h, c[1] + h],
+        [c[0] - h, c[1] + h],
+    ]
+}
+
+fn square(c: [f64; 2], h: f64) -> Vec<Curve> {
+    polygon(&square_points(c, h))
+}
+
+/// The same square walked clockwise, as a hole.
+fn square_hole(c: [f64; 2], h: f64) -> Vec<Curve> {
+    let mut points = square_points(c, h);
+    points.reverse();
+    polygon(&points)
+}
+
+/// The point at `degrees` on the circle `r` about `c`.
+fn on_circle(c: [f64; 2], r: f64, degrees: f64) -> [f64; 2] {
+    // A turn on is the same point exactly, as the core's cuts give it.
+    let a = degrees.rem_euclid(360.0).to_radians();
+    [c[0] + r * libm::cos(a), c[1] + r * libm::sin(a)]
+}
+
+/// The circle `r` about `c` cut at `degrees` (rising, within a turn of the first), its arcs
+/// counter-clockwise from the first cut.
+fn arcs(c: [f64; 2], r: f64, degrees: &[f64]) -> Vec<Curve> {
+    (0..degrees.len())
+        .map(|i| {
+            let a = degrees[i];
+            let b = degrees.get(i + 1).copied().unwrap_or(degrees[0] + 360.0);
+            Curve::Arc {
+                center: c,
+                start: on_circle(c, r, a),
+                end: on_circle(c, r, b),
+                radius: r,
+                start_angle: a.to_radians(),
+                end_angle: b.to_radians(),
+            }
+        })
+        .collect()
+}
+
+fn circle(c: [f64; 2], r: f64) -> Vec<Curve> {
+    vec![Curve::Circle {
+        center: c,
+        radius: r,
+    }]
+}
+
+fn lofted(sections: &[LoftPart], ruled: bool, closed: bool) -> Built {
+    loft(sections, ruled, closed).unwrap()
+}
+
+fn faces(shapes: &[Shape]) -> Vec<LoftPart<'_>> {
+    shapes.iter().map(LoftPart::Face).collect()
+}
+
+/// `built`'s volume, to `tolerance` of `want`, and its faces, edges, and vertices; valid.
+fn assert_loft(what: &str, built: &Built, want: f64, tolerance: f64, counts: (u32, u32, u32)) {
+    let s = summarize(&built.shape).unwrap();
+    assert_close(what, s.volume, want, tolerance);
+    assert_eq!((s.faces, s.edges, s.vertices), counts, "{what}: counts");
+    assert!(s.valid, "{what}: valid");
+}
+
+/// The volume of a ruled loft between two parallel sections `h` apart whose matched vertices
+/// are joined by straight lines: each wall a bilinear patch, so the area at each height is
+/// quadratic and Simpson's rule exact, (h / 6)(A₀ + 4 Aₘ + A₁), Aₘ the polygon through the
+/// midpoints. For polygons only.
+fn prismatoid(h: f64, bottom: &[[f64; 2]], top: &[[f64; 2]]) -> f64 {
+    let area = |p: &[[f64; 2]]| {
+        (0..p.len())
+            .map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>()
+            / 2.0
+    };
+    let middle: Vec<[f64; 2]> = bottom
+        .iter()
+        .zip(top)
+        .map(|(a, b)| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0])
+        .collect();
+    h / 6.0 * (area(bottom) + 4.0 * area(&middle) + area(top))
+}
+
+#[test]
+fn partfeaturestest_s_loft_is_its_prism() {
+    // FreeCAD's PartFeaturesTest.testLoft: two 4 × 4 squares 2 apart, 32, area
+    // 2 · 16 + 4 · 8 = 64, the box (0, 0, 0) to (4, 4, 2).
+    let shapes = [
+        face(level(0.0), square([2.0, 2.0], 2.0), vec![]),
+        face(level(2.0), square([2.0, 2.0], 2.0), vec![]),
+    ];
+    for ruled in [true, false] {
+        let built = lofted(&faces(&shapes), ruled, false);
+        assert_loft("testLoft", &built, 32.0, 1e-12, (6, 12, 8));
+        let s = summarize(&built.shape).unwrap();
+        assert_close("area", s.area, 64.0, 1e-12);
+        let bounds = s.bounds.unwrap();
+        for (got, want) in bounds.iter().flatten().zip([0.0, 0.0, 0.0, 4.0, 4.0, 2.0]) {
+            assert!((got - want).abs() < 1e-6, "box {:?}", s.bounds);
+        }
+    }
+}
+
+#[test]
+fn squares_and_circles_loft_to_their_frusta() {
+    // L3: squares 10 and 20, 30 apart: (h / 3)(A + B + √(AB)) = 10 (100 + 400 + 200).
+    let squares = [
+        face(level(0.0), square([0.0; 2], 5.0), vec![]),
+        face(level(30.0), square([0.0; 2], 10.0), vec![]),
+    ];
+    // L4: circles r 5 and r 10, 30 apart: 10 (25 + 100 + 50) π.
+    let circles = [
+        face(level(0.0), circle([0.0; 2], 5.0), vec![]),
+        face(level(30.0), circle([0.0; 2], 10.0), vec![]),
+    ];
+    for ruled in [true, false] {
+        assert_loft(
+            "L3",
+            &lofted(&faces(&squares), ruled, false),
+            7000.0,
+            1e-12,
+            (6, 12, 8),
+        );
+        assert_loft(
+            "L4",
+            &lofted(&faces(&circles), ruled, false),
+            1750.0 * PI,
+            1e-6,
+            (3, 3, 2),
+        );
+    }
+    // L16: two squares 10, the second 30 to the side and 20 up: 2,000 by Cavalieri.
+    let sideways = [
+        face(level(0.0), square([0.0; 2], 5.0), vec![]),
+        face(level(20.0), square([30.0, 0.0], 5.0), vec![]),
+    ];
+    assert_loft(
+        "L16",
+        &lofted(&faces(&sideways), true, false),
+        2000.0,
+        1e-12,
+        (6, 12, 8),
+    );
+}
+
+#[test]
+fn three_circles_ruled_are_two_frusta_and_smoothed_are_freecads() {
+    // L5: circles r 5, 10, 5 at 0, 10, 20. Ruled, two frusta, (10/3)(25 + 100 + 50) π each:
+    // 4/5/3. Smoothed, one B-spline wall: FreeCAD 1.1.3's 4,502.949484, 3/3/2, to the 1e-6
+    // a curved wall's measure is held to (from `make_faces`'s circles, 4,502.949470).
+    let shapes = [
+        face(level(0.0), circle([0.0; 2], 5.0), vec![]),
+        face(level(10.0), circle([0.0; 2], 10.0), vec![]),
+        face(level(20.0), circle([0.0; 2], 5.0), vec![]),
+    ];
+    assert_loft(
+        "L5 ruled",
+        &lofted(&faces(&shapes), true, false),
+        3500.0 * PI / 3.0,
+        1e-6,
+        (4, 5, 3),
+    );
+    assert_loft(
+        "L5 smooth",
+        &lofted(&faces(&shapes), false, false),
+        4502.949484,
+        1e-6,
+        (3, 3, 2),
+    );
+}
+
+#[test]
+fn a_square_to_a_circle_cut_at_its_corners_and_vertex() {
+    // L6: the square 10 to the circle r 5, 20 apart, as the core cuts them: the square's
+    // side x = 5 at (5, 0), where the circle's vertex's ray meets it, and the circle at its
+    // vertex and the corners' angles. Each side ruled to its arc by parameter, the cut at the
+    // arc's middle, so the walls are those of the four uncut sides:
+    // (20/3)(100 + 25π + 200√2/π), five walls, 7/15/10, ruled or smoothed (two sections).
+    let square_cut = polygon(&[
+        [5.0, 0.0],
+        [5.0, 5.0],
+        [-5.0, 5.0],
+        [-5.0, -5.0],
+        [5.0, -5.0],
+    ]);
+    let shapes = [
+        face(level(0.0), square_cut, vec![]),
+        face(
+            level(20.0),
+            arcs([0.0; 2], 5.0, &[0.0, 45.0, 135.0, 225.0, 315.0]),
+            vec![],
+        ),
+    ];
+    let want = (20.0 / 3.0) * (100.0 + 25.0 * PI + 200.0 * SQRT_2 / PI);
+    for ruled in [true, false] {
+        assert_loft(
+            "L6",
+            &lofted(&faces(&shapes), ruled, false),
+            want,
+            1e-6,
+            (7, 15, 10),
+        );
+    }
+}
+
+#[test]
+fn a_triangle_cut_to_a_hexagons_columns() {
+    // L17: a triangle and a hexagon, each of circumradius 5, 10 apart: the triangle's corners
+    // at 90°, 210°, 330°, its sides cut at their middles (30°, 150°, 270°, 2.5 out) where the
+    // hexagon's corners' rays meet them. 1,125√3/4, six walls, 8/18/12.
+    let mut triangle = Vec::new();
+    let mut hexagon = Vec::new();
+    for k in 0..6 {
+        let degrees = 30.0 + 60.0 * f64::from(k);
+        let r = if k % 2 == 0 { 2.5 } else { 5.0 };
+        triangle.push(on_circle([0.0; 2], r, degrees));
+        hexagon.push(on_circle([0.0; 2], 5.0, degrees));
+    }
+    let shapes = [
+        face(level(0.0), polygon(&triangle), vec![]),
+        face(level(10.0), polygon(&hexagon), vec![]),
+    ];
+    let want = 1125.0 * 3f64.sqrt() / 4.0;
+    assert_close(
+        "Simpson",
+        prismatoid(10.0, &triangle, &hexagon),
+        want,
+        1e-12,
+    );
+    assert_loft(
+        "L17",
+        &lofted(&faces(&shapes), true, false),
+        want,
+        1e-9,
+        (8, 18, 12),
+    );
+}
+
+#[test]
+fn the_walk_sent_is_the_twist_built() {
+    // L7: the square 10 to the same square turned 45°, 20 apart, its corner (−5, −5) matched
+    // to (0, −5√2): (1,000/3)(4 + √2). The same top walked from the next corner on, (5√2, 0),
+    // twists 135°: (20/6)(200 + 400 cos² 67.5°). The kernel lofts the walks it's sent.
+    let bottom = square_points([0.0; 2], 5.0);
+    let turned: Vec<[f64; 2]> = (0..4)
+        .map(|k| on_circle([0.0; 2], 5.0 * SQRT_2, 270.0 + 90.0 * f64::from(k)))
+        .collect();
+    let mut later = turned.clone();
+    later.rotate_left(1);
+    let first = face(level(0.0), polygon(&bottom), vec![]);
+    for (top, want) in [
+        (&turned, (1000.0 / 3.0) * (4.0 + SQRT_2)),
+        (
+            &later,
+            (20.0 / 6.0)
+                * (200.0
+                    + 400.0 * libm::cos(67.5f64.to_radians()) * libm::cos(67.5f64.to_radians())),
+        ),
+    ] {
+        assert_close("Simpson", prismatoid(20.0, &bottom, top), want, 1e-12);
+        let second = face(level(20.0), polygon(top), vec![]);
+        assert_loft(
+            "L7",
+            &lofted(
+                &[LoftPart::Face(&first), LoftPart::Face(&second)],
+                true,
+                false,
+            ),
+            want,
+            1e-9,
+            (6, 12, 8),
+        );
+    }
+}
+
+#[test]
+fn testlofts_unit_squares_matched_are_one() {
+    // L1: TestLoft's unit squares, one on XY from (0, 0), one on XZ from (0, 1) to (1, 2) in
+    // its sketch, each corner (x, y) of the first matched to (x, 1 + y) in the second, as
+    // decision 3 carries it: each (x, y, 0) ruled to (x, 0, 1 + y), the Jacobian 1 + y − t,
+    // whose integral is 1, ruled or smoothed.
+    let shapes = [
+        face(SketchPlane::Xy, square([0.5, 0.5], 0.5), vec![]),
+        face(SketchPlane::Xz, square([0.5, 1.5], 0.5), vec![]),
+    ];
+    for ruled in [true, false] {
+        assert_loft(
+            "L1",
+            &lofted(&faces(&shapes), ruled, false),
+            1.0,
+            1e-12,
+            (6, 12, 8),
+        );
+    }
+}
+
+#[test]
+fn a_point_ends_a_cone_or_a_pyramid() {
+    // L8: the circle r 5 to a point 15 above, a cone, 125π: 2/3/2, its apex a degenerate edge.
+    let base = face(level(0.0), circle([0.0; 2], 5.0), vec![]);
+    for ruled in [true, false] {
+        let cone = lofted(
+            &[LoftPart::Face(&base), LoftPart::Point([0.0, 0.0, 15.0])],
+            ruled,
+            false,
+        );
+        assert_loft("L8", &cone, 125.0 * PI, 1e-6, (2, 3, 2));
+    }
+    // P1: a point, then the square 10 15 above it: a pyramid, 500, 5/8/5.
+    let top = face(level(15.0), square([0.0; 2], 5.0), vec![]);
+    let pyramid = lofted(
+        &[LoftPart::Point([0.0; 3]), LoftPart::Face(&top)],
+        true,
+        false,
+    );
+    assert_loft("P1", &pyramid, 500.0, 1e-12, (5, 8, 5));
+    // P2: the square, the square turned 45° 20 above, and a point 10 above that, ruled: L7
+    // and a pyramid of the turned square, (1,000/3)(4 + √2) + 1,000/3, 9/16/9.
+    let turned: Vec<[f64; 2]> = (0..4)
+        .map(|k| on_circle([0.0; 2], 5.0 * SQRT_2, 270.0 + 90.0 * f64::from(k)))
+        .collect();
+    let bottom = face(level(0.0), square([0.0; 2], 5.0), vec![]);
+    let middle = face(level(20.0), polygon(&turned), vec![]);
+    let p2 = lofted(
+        &[
+            LoftPart::Face(&bottom),
+            LoftPart::Face(&middle),
+            LoftPart::Point([0.0, 0.0, 30.0]),
+        ],
+        true,
+        false,
+    );
+    assert_loft(
+        "P2",
+        &p2,
+        (1000.0 / 3.0) * (4.0 + SQRT_2) + 1000.0 / 3.0,
+        1e-12,
+        (9, 16, 9),
+    );
+}
+
+#[test]
+fn a_hole_is_lofted_to_the_next_sections_hole() {
+    // L9: TestLoft's cones, the annulus r 20 and 12.5 to r 7.5 and 4, 20 apart:
+    // (20/3)(400 + 56.25 + 150 − 156.25 − 16 − 50) π = 2,560π, 4/6/4.
+    let annuli = [
+        face(
+            level(0.0),
+            circle([0.0; 2], 20.0),
+            vec![circle([0.0; 2], 12.5)],
+        ),
+        face(
+            level(20.0),
+            circle([0.0; 2], 7.5),
+            vec![circle([0.0; 2], 4.0)],
+        ),
+    ];
+    for ruled in [true, false] {
+        assert_loft(
+            "L9",
+            &lofted(&faces(&annuli), ruled, false),
+            2560.0 * PI,
+            1e-6,
+            (4, 6, 4),
+        );
+    }
+    // H1: the square 20 with a square hole 10, to the square 10 with a hole 4, 30 apart:
+    // 7,000 less the hole's frustum, 10 (100 + 16 + 40): 5,440, 10/24/16.
+    let squares = [
+        face(
+            level(0.0),
+            square([0.0; 2], 10.0),
+            vec![square_hole([0.0; 2], 5.0)],
+        ),
+        face(
+            level(30.0),
+            square([0.0; 2], 5.0),
+            vec![square_hole([0.0; 2], 2.0)],
+        ),
+    ];
+    assert_loft(
+        "H1",
+        &lofted(&faces(&squares), true, false),
+        5440.0,
+        1e-12,
+        (10, 24, 16),
+    );
+    // H2: three squares 20 at 0, 20, 40, each with the bore r 2 at (5, 0): a prism less a
+    // cylinder, 16,000 − 160π, 12/25/15.
+    let bored: Vec<Shape> = [0.0, 20.0, 40.0]
+        .into_iter()
+        .map(|z| {
+            face(
+                level(z),
+                square([0.0; 2], 10.0),
+                vec![circle([5.0, 0.0], 2.0)],
+            )
+        })
+        .collect();
+    assert_loft(
+        "H2",
+        &lofted(&faces(&bored), true, false),
+        16000.0 - 160.0 * PI,
+        1e-6,
+        (12, 25, 15),
+    );
+}
+
+/// A ring of four squares of side 10 (with square holes of side `hole`, if any), centred 20
+/// from z on the vertical planes at 0°, 90°, 180°, 270°, each walked counter-clockwise about
+/// the way round the ring (its x up z, its y outward).
+fn ring(hole: Option<f64>) -> Vec<Shape> {
+    [X, Y, X.map(|c| -c), Y.map(|c| -c)]
+        .into_iter()
+        .map(|out| {
+            let plane = frame(out.map(|c| 20.0 * c), Z, out);
+            let holes = hole
+                .map(|h| square_hole([0.0; 2], h / 2.0))
+                .into_iter()
+                .collect();
+            face(plane, square([0.0; 2], 5.0), holes)
+        })
+        .collect()
+}
+
+#[test]
+fn a_closed_ruled_ring_is_k_r_s_squared_sin() {
+    // R4r: each span's section at each height the band between the chords of radius 15 and
+    // 25, of area R s sin 90°, so the ring is k R s² sin(360°/k) = 4 · 20 · 100 = 8,000,
+    // 16/32/16, no end faces. R4h: with holes 5, k R (s² − h²) sin 90° = 6,000, 32/64/32.
+    assert_loft(
+        "R4r",
+        &lofted(&faces(&ring(None)), true, true),
+        8000.0,
+        1e-12,
+        (16, 32, 16),
+    );
+    assert_loft(
+        "R4h",
+        &lofted(&faces(&ring(Some(5.0))), true, true),
+        6000.0,
+        1e-12,
+        (32, 64, 32),
+    );
+}
+
+#[test]
+fn sections_out_of_order_are_built_as_occt_builds_them() {
+    // L18: squares at 0, 20, then 10, ruled: OCCT's valid 1,000, the loft doubling back over
+    // 10 to 20 (2,000 − 1,000). The core refuses it before the kernel (M6.L3's neighbour rule);
+    // the kernel builds what it's sent.
+    let shapes: Vec<Shape> = [0.0, 20.0, 10.0]
+        .into_iter()
+        .map(|z| face(level(z), square([0.0; 2], 5.0), vec![]))
+        .collect();
+    assert_loft(
+        "L18",
+        &lofted(&faces(&shapes), true, false),
+        1000.0,
+        1e-12,
+        (10, 20, 12),
+    );
+}
+
+fn refusal(sections: &[LoftPart], ruled: bool, closed: bool) -> Refusal {
+    match loft(sections, ruled, closed) {
+        Ok(_) => panic!("built"),
+        Err(e) => e.refusal().clone(),
+    }
+}
+
+fn invalid(message: &str) -> Refusal {
+    Refusal::InvalidParameter {
+        parameter: "sections".to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+#[test]
+fn each_value_the_request_refuses_is_refused_before_occt() {
+    let shapes: Vec<Shape> = [0.0, 10.0, 20.0]
+        .into_iter()
+        .map(|z| face(level(z), square([0.0; 2], 5.0), vec![]))
+        .collect();
+    let [a, b, c] = [0, 1, 2].map(|k| LoftPart::Face(&shapes[k]));
+    let p = |z: f64| LoftPart::Point([0.0, 0.0, z]);
+    let said = |r: Refusal| match r {
+        Refusal::InvalidParameter { parameter, message } => (parameter, message),
+        other => panic!("{other:?}"),
+    };
+    let cases: [(Vec<LoftPart>, bool, bool, &str, &str); 6] = [
+        (
+            vec![a],
+            true,
+            false,
+            "sections",
+            "a loft takes two sections or more",
+        ),
+        (
+            vec![a, b],
+            true,
+            true,
+            "closed",
+            "a closed loft takes three sections or more",
+        ),
+        (
+            vec![a, b, c],
+            false,
+            true,
+            "ruled",
+            "a closed loft must be ruled",
+        ),
+        (
+            vec![a, p(5.0), b],
+            true,
+            false,
+            "sections",
+            "section 1 is a point between two others",
+        ),
+        (
+            vec![p(-5.0), a, b],
+            true,
+            true,
+            "sections",
+            "section 0 is a point in a closed loft",
+        ),
+        (
+            vec![p(0.0), p(1.0)],
+            true,
+            false,
+            "sections",
+            "every section is a point",
+        ),
+    ];
+    for (sections, ruled, closed, parameter, message) in cases {
+        let (got_parameter, got_message) = said(refusal(&sections, ruled, closed));
+        assert_eq!(
+            (got_parameter.as_str(), got_message.as_str()),
+            (parameter, message)
+        );
+    }
+    // A coordinate not finite hangs OCCT's loft (M6.L1's break-it probe): refused first, as
+    // is one past a kilometre.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e7] {
+        let (parameter, message) = said(refusal(
+            &[a, LoftPart::Point([0.0, bad, 10.0])],
+            true,
+            false,
+        ));
+        assert_eq!(parameter, "sections");
+        assert!(message.starts_with("section 1's point"), "{message}");
+    }
+}
+
+#[test]
+fn sections_that_dont_match_are_refused_by_what_the_bridge_measured() {
+    let square_at = |z: f64| face(level(z), square([0.0; 2], 5.0), vec![]);
+    let (s0, s1) = (square_at(0.0), square_at(10.0));
+    let triangle = face(
+        level(10.0),
+        polygon(&[[-5.0, -5.0], [5.0, -5.0], [0.0, 5.0]]),
+        vec![],
+    );
+    let holed = face(
+        level(10.0),
+        square([0.0; 2], 5.0),
+        vec![square_hole([0.0; 2], 2.0)],
+    );
+    let two_holes = face(
+        level(0.0),
+        square([0.0; 2], 5.0),
+        vec![circle([-2.5, 0.0], 1.0), circle([2.5, 0.0], 1.0)],
+    );
+    let two_regions = make_faces(&FaceRegions {
+        plane: level(10.0),
+        regions: vec![
+            Region {
+                outer: square([0.0; 2], 2.0),
+                holes: vec![],
+            },
+            Region {
+                outer: square([10.0, 0.0], 2.0),
+                holes: vec![],
+            },
+        ],
+    })
+    .unwrap()
+    .shape;
+    let solid = make_box(10.0, 10.0, 10.0).unwrap();
+    let f = LoftPart::Face;
+    let cases = [
+        (
+            vec![f(&s0), f(&triangle)],
+            "section 1's outer loop has 3 edges, not 4",
+        ),
+        (vec![f(&s0), f(&holed)], "section 1 has 1 holes, not 0"),
+        (vec![f(&holed), f(&s0)], "section 1 has 0 holes, not 1"),
+        (
+            vec![f(&two_holes), f(&s1)],
+            "section 0 has 2 holes; a loft takes at most one",
+        ),
+        (vec![f(&s0), f(&two_regions)], "section 1 isn't one face"),
+        (vec![f(&solid), f(&s1)], "section 0 isn't one face"),
+        (
+            vec![f(&holed), LoftPart::Point([0.0, 0.0, 30.0])],
+            "a point section with sections that have a hole",
+        ),
+    ];
+    for (sections, message) in cases {
+        assert_eq!(refusal(&sections, true, false), invalid(message));
+    }
+}
+
+#[test]
+fn what_occt_fails_comes_back_as_data() {
+    // The stress test's D1 and D2: a point on the square's corner, and the square twice, each
+    // not done, OCCT's flag cleared after its own caught error (status Done).
+    let s0 = face(level(0.0), square([0.0; 2], 5.0), vec![]);
+    let again = face(level(0.0), square([0.0; 2], 5.0), vec![]);
+    let not_done = Refusal::LoftNotDone {
+        chain: 0,
+        status: LoftStatus::Done,
+    };
+    assert_eq!(
+        refusal(
+            &[LoftPart::Face(&s0), LoftPart::Point([5.0, -5.0, 0.0])],
+            true,
+            false
+        ),
+        not_done
+    );
+    assert_eq!(
+        refusal(&[LoftPart::Face(&s0), LoftPart::Face(&again)], true, false),
+        not_done
+    );
+    // Two sections on one plane, the square 10 inside the square 20: valid, of no volume,
+    // refused as invalid.
+    let wider = face(level(0.0), square([0.0; 2], 10.0), vec![]);
+    assert_eq!(
+        refusal(&[LoftPart::Face(&s0), LoftPart::Face(&wider)], true, false),
+        Refusal::ResultInvalid {
+            operation: Operation::Loft,
+            edges: Vec::new(),
+        }
+    );
+}
+
+fn edges_of(shape: &Shape) -> Vec<EdgeDescription> {
+    describe(shape, ElementKind::Edge, 1, u32::MAX)
+        .unwrap()
+        .1
+        .edges
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1e-7)
+}
+
+/// Whether `edge` runs between `a` and `b`, either way.
+fn joins(edge: &EdgeDescription, a: [f64; 3], b: [f64; 3]) -> bool {
+    (near(edge.start, a) && near(edge.end, b)) || (near(edge.start, b) && near(edge.end, a))
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The face of `shape` on the plane through `a`, `b`, and `c`.
+fn face_on(shape: &Shape, a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> u32 {
+    let n = cross(sub(b, a), sub(c, a));
+    let n = n.map(|v| v / dot(n, n).sqrt());
+    face_where(shape, |p| dot(sub(p, a), n).abs() < 1e-6)
+}
+
+/// The generated elements of `kind` in a fate, by number.
+fn generated(fate: &silico_kernel::ElementFate, kind: ElementKind) -> Vec<u32> {
+    fate.generated
+        .iter()
+        .filter(|r| r.element.kind == kind)
+        .map(|r| r.element.index)
+        .collect()
+}
+
+#[test]
+fn a_ruled_lofts_sections_name_the_walls_they_bound() {
+    // Squares 10, 20, 10 at 0, 15, 30 (L19), ruled: each section's edge generates the walls it
+    // bounds, one for an end section's, two for the middle's (not the whole column, which
+    // OCCT's Generated gives); each vertex the side edges from it; each section's edge kept,
+    // shared with its walls; the first face modified into the first end face, and the last
+    // generating the last.
+    let halves = [5.0, 10.0, 5.0];
+    let heights = [0.0, 15.0, 30.0];
+    let shapes: Vec<Shape> = (0..3)
+        .map(|k| face(level(heights[k]), square([0.0; 2], halves[k]), vec![]))
+        .collect();
+    let built = lofted(&faces(&shapes), true, false);
+    assert_loft("L19", &built, 7000.0, 1e-12, (10, 20, 12));
+    let corner = |k: usize, i: usize| {
+        let p = square_points([0.0; 2], halves[k])[i];
+        [p[0], p[1], heights[k]]
+    };
+    let result_edges = edges_of(&built.shape);
+    // The wall of side i (from corner i to i + 1) between sections k and k + 1.
+    let wall = |k: usize, i: usize| {
+        face_on(
+            &built.shape,
+            corner(k, i),
+            corner(k, (i + 1) % 4),
+            corner(k + 1, i),
+        )
+    };
+    for (k, input) in built.history.inputs.iter().enumerate() {
+        let section_edges = edges_of(&shapes[k]);
+        assert_eq!(input.edges.len(), 4);
+        for (e, fate) in input.edges.iter().enumerate() {
+            let side = (0..4)
+                .find(|&i| joins(&section_edges[e], corner(k, i), corner(k, (i + 1) % 4)))
+                .unwrap();
+            let kept = fate.kept.expect("a ruled section's edge is kept") as usize;
+            assert!(joins(
+                &result_edges[kept - 1],
+                corner(k, side),
+                corner(k, (side + 1) % 4)
+            ));
+            let mut want: Vec<u32> = [k.checked_sub(1), (k < 2).then_some(k)]
+                .into_iter()
+                .flatten()
+                .map(|span| wall(span, side))
+                .collect();
+            want.sort_unstable();
+            assert_eq!(
+                generated(fate, ElementKind::Face),
+                want,
+                "section {k} edge {e}"
+            );
+        }
+        let section_vertices = describe(&shapes[k], ElementKind::Vertex, 1, u32::MAX)
+            .unwrap()
+            .1
+            .vertices;
+        for (v, fate) in input.vertices.iter().enumerate() {
+            let i = (0..4)
+                .find(|&i| near(section_vertices[v], corner(k, i)))
+                .unwrap();
+            let mut ends: Vec<[f64; 3]> = generated(fate, ElementKind::Edge)
+                .iter()
+                .map(|&e| {
+                    let edge = &result_edges[e as usize - 1];
+                    if near(edge.start, corner(k, i)) {
+                        edge.end
+                    } else {
+                        edge.start
+                    }
+                })
+                .collect();
+            ends.sort_by(|a, b| a[2].total_cmp(&b[2]));
+            let want: Vec<[f64; 3]> = [k.checked_sub(1), (k < 2).then_some(k + 1)]
+                .into_iter()
+                .flatten()
+                .map(|j| corner(j, i))
+                .collect();
+            assert_eq!(ends.len(), want.len(), "section {k} vertex {v}");
+            assert!(
+                ends.iter().zip(&want).all(|(a, b)| near(*a, *b)),
+                "{ends:?} {want:?}"
+            );
+        }
+        let face_fate = &input.faces[0];
+        let bottom = face_where(&built.shape, |p| p[2].abs() < 1e-9);
+        let top = face_where(&built.shape, |p| (p[2] - 30.0).abs() < 1e-9);
+        let modified: Vec<u32> = face_fate.modified.iter().map(|r| r.element.index).collect();
+        match k {
+            0 => assert_eq!(
+                (modified, generated(face_fate, ElementKind::Face)),
+                (vec![bottom], vec![])
+            ),
+            1 => assert_eq!(
+                (modified, generated(face_fate, ElementKind::Face)),
+                (vec![], vec![])
+            ),
+            _ => assert_eq!(
+                (modified, generated(face_fate, ElementKind::Face)),
+                (vec![], vec![top])
+            ),
+        }
+    }
+}
+
+#[test]
+fn a_smoothed_lofts_end_sections_name_its_one_wall() {
+    // L5 smoothed: one B-spline wall through three circles. Every circle generates it and their vertices the one side edge; the first face is modified into the
+    // first end face and the last generates the last.
+    let shapes: Vec<Shape> = [(0.0, 5.0), (10.0, 10.0), (20.0, 5.0)]
+        .into_iter()
+        .map(|(z, r)| face(level(z), circle([0.0; 2], r), vec![]))
+        .collect();
+    let built = lofted(&faces(&shapes), false, false);
+    let bottom = face_where(&built.shape, |p| p[2].abs() < 1e-9);
+    let top = face_where(&built.shape, |p| (p[2] - 20.0).abs() < 1e-9);
+    // Three faces: the wall is the one that's neither end.
+    let wall = 1 + 2 + 3 - bottom - top;
+    let seam = edges_of(&built.shape)
+        .iter()
+        .position(|e| joins(e, [5.0, 0.0, 0.0], [5.0, 0.0, 20.0]))
+        .map(|i| i as u32 + 1)
+        .unwrap();
+    for k in [0, 2] {
+        let input = &built.history.inputs[k];
+        assert_eq!(
+            generated(&input.edges[0], ElementKind::Face),
+            vec![wall],
+            "section {k}"
+        );
+        assert_eq!(
+            generated(&input.vertices[0], ElementKind::Edge),
+            vec![seam],
+            "section {k}"
+        );
+    }
+    // The middle circle is no element of the result, but OCCT's Generated has it generate
+    // the wall and its vertex the side edge, as the ends' do.
+    let middle = &built.history.inputs[1];
+    assert_eq!(generated(&middle.edges[0], ElementKind::Face), vec![wall]);
+    assert_eq!(
+        generated(&middle.vertices[0], ElementKind::Edge),
+        vec![seam]
+    );
+    assert!(middle.faces[0].modified.is_empty() && middle.faces[0].generated.is_empty());
+    let first = &built.history.inputs[0].faces[0];
+    let last = &built.history.inputs[2].faces[0];
+    let modified: Vec<u32> = first.modified.iter().map(|r| r.element.index).collect();
+    assert_eq!(modified, vec![bottom]);
+    assert_eq!(generated(last, ElementKind::Face), vec![top]);
+}
+
+/// The core's request for the faces of `outer` and `holes` on `plane`.
+fn faces_request(
+    plane: SketchPlane,
+    outer: Vec<Curve>,
+    holes: Vec<Vec<Curve>>,
+) -> silico_core::kernel::KernelRequest<silico_core::kernel::BuiltData> {
+    silico_core::kernel::KernelRequest::make_faces(&FaceRegions {
+        plane,
+        regions: vec![Region { outer, holes }],
+    })
+    .unwrap()
+}
+
+#[test]
+fn through_the_worker_the_bytes_are_the_same_everywhere_and_refusals_are_data() {
+    use silico_core::ErrorCode;
+    use silico_core::kernel::{KernelRequest, LoftSection};
+    use silico_core::pool::{KernelPool, Outcome};
+    use silico_protocol::Generation;
+    use std::time::Duration;
+    let mut k = super::kernel::kernel();
+    // H2's bored squares at 0, 20, and 40, smoothed and ruled, and L8's cone.
+    let bored: Vec<LoftSection> = [0.0, 20.0, 40.0]
+        .into_iter()
+        .map(|z| {
+            let made = k
+                .run(faces_request(
+                    level(z),
+                    square([0.0; 2], 10.0),
+                    vec![circle([5.0, 0.0], 2.0)],
+                ))
+                .unwrap();
+            LoftSection::Face(made.shape)
+        })
+        .collect();
+    let base = k
+        .run(faces_request(level(0.0), circle([0.0; 2], 5.0), vec![]))
+        .unwrap();
+    let cone = vec![
+        LoftSection::Face(base.shape.clone()),
+        LoftSection::Point([0.0, 0.0, 15.0]),
+    ];
+    let pool = KernelPool::start_workers(
+        std::path::Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker")),
+        1,
+    )
+    .unwrap();
+    let mut other = super::kernel::kernel();
+    for (sections, ruled) in [(&bored, false), (&bored, true), (&cone, true)] {
+        let request = || KernelRequest::loft(sections, ruled, false).unwrap();
+        let first = k.run(request()).unwrap();
+        let again = k.run(request()).unwrap();
+        let elsewhere = other.run(request()).unwrap();
+        let pooled = match pool
+            .submit(Generation(0), request())
+            .wait_timeout(Duration::from_secs(60))
+        {
+            Ok(Outcome::Done(result)) => result.unwrap(),
+            Ok(Outcome::Superseded) => panic!("superseded"),
+            Err(_) => panic!("no outcome within a minute"),
+        };
+        for (what, made) in [
+            ("again", &again),
+            ("on another worker", &elsewhere),
+            ("in the pool", &pooled),
+        ] {
+            assert_eq!(made.shape, first.shape, "{what}: the B-rep");
+            assert_eq!(made.history, first.history, "{what}: the history");
+        }
+        assert_eq!(first.history.inputs.len(), sections.len());
+    }
+    // The core refuses what the request's rules refuse of its values before sending.
+    let sent = k.requests_sent();
+    let three = [bored[0].clone(), bored[1].clone(), bored[2].clone()];
+    for (sections, ruled, closed, parameter) in [
+        (&three[..1], true, false, "sections"),
+        (&three[..], false, true, "ruled"),
+        (&three[..2], true, true, "closed"),
+    ] {
+        let Err(error) = KernelRequest::loft(sections, ruled, closed) else {
+            panic!("sent");
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput);
+        assert_eq!(error.parameter(), Some(parameter));
+    }
+    for bad in [f64::NAN, f64::INFINITY] {
+        let sections = [cone[0].clone(), LoftSection::Point([0.0, 0.0, bad])];
+        let Err(error) = KernelRequest::loft(&sections, true, false) else {
+            panic!("sent");
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput);
+    }
+    assert_eq!(k.requests_sent(), sent);
+    // What the worker refuses of the sections comes back as data, and the worker stays.
+    let error = k
+        .loft(&[cone[0].clone(), bored[0].clone()], true, false)
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("sections"));
+    assert!(
+        error.message().contains("section 1's outer loop has 4 edges, not 1"),
+        "{}",
+        error.message()
+    );
+    assert!(k.loft(&cone, true, false).is_ok());
+}

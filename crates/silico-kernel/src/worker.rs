@@ -9,8 +9,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use silico_protocol::{
-    Blob, BuiltData, Description, Failure, FreecadMeasures, Generation, Op, Refusal, Reply,
-    RequestId, ShapeData, ShapeSummary,
+    Blob, BuiltData, Description, Failure, FreecadMeasures, Generation, LoftSection, Op, Refusal,
+    Reply, RequestId, ShapeData, ShapeSummary,
 };
 
 use crate::KernelError;
@@ -165,6 +165,34 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
         } => {
             let shape = shape_of(&shape)?;
             built_reply(crate::thick_solid(&shape, &faces, thickness, join).map_err(failure)?)
+        }
+        Op::Loft {
+            sections,
+            ruled,
+            closed,
+        } => {
+            // The values first, before any face is decoded.
+            silico_protocol::check_loft(&sections, ruled, closed)
+                .map_err(|invalid| failure(crate::refused(None, invalid)))?;
+            enum Decoded {
+                Face(crate::Shape),
+                Point([f64; 3]),
+            }
+            let mut decoded = Vec::with_capacity(sections.len());
+            for section in &sections {
+                decoded.push(match section {
+                    LoftSection::Face(data) => Decoded::Face(shape_of(data)?),
+                    LoftSection::Point(point) => Decoded::Point(*point),
+                });
+            }
+            let parts: Vec<crate::LoftPart> = decoded
+                .iter()
+                .map(|d| match d {
+                    Decoded::Face(face) => crate::LoftPart::Face(face),
+                    Decoded::Point(point) => crate::LoftPart::Point(*point),
+                })
+                .collect();
+            built_reply(crate::loft(&parts, ruled, closed).map_err(failure)?)
         }
         Op::Tessellate {
             shape,

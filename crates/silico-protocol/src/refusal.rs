@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, LooseElements,
-    OFFSET_FIELD, OffsetStatus, format_number,
+    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, LoftStatus,
+    LooseElements, OFFSET_FIELD, OffsetStatus, format_number,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -198,6 +198,12 @@ pub enum Refusal {
         offsets: Vec<FaceOffset>,
         thickness: f64,
     },
+    /// OCCT's loft isn't done: `chain`, the loops it was lofting (0 the outer loops, 1 the
+    /// hole's), and `status`, OCCT's status for it.
+    LoftNotDone { chain: u32, status: LoftStatus },
+    /// OCCT lofted `chain`'s loops (0 the outer loops, 1 the hole's) but left an end that
+    /// isn't a point without its face: it found no plane for that end's loop.
+    LoftNoEndFace { chain: u32 },
 }
 
 /// What OCCT gave back nothing of.
@@ -232,6 +238,8 @@ pub enum Operation {
     MakeFaces,
     /// A solid hollowed into a wall (a shell's).
     ThickSolid,
+    /// A solid through sections (a loft's).
+    Loft,
 }
 
 /// A boolean's input.
@@ -377,7 +385,9 @@ impl Refusal {
             | Refusal::DistanceNotDone
             | Refusal::OffsetNotDone { .. }
             | Refusal::NothingOffset
-            | Refusal::OffsetsOff { .. } => FailureKind::KernelFailed,
+            | Refusal::OffsetsOff { .. }
+            | Refusal::LoftNotDone { .. }
+            | Refusal::LoftNoEndFace { .. } => FailureKind::KernelFailed,
             Refusal::NoAdapter { .. } => FailureKind::Unavailable,
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
                 FailureKind::UnknownOp
@@ -826,6 +836,21 @@ impl Refusal {
                 "the thick solid offset no face: OCCT gave the solid back unchanged".to_owned(),
                 Some("make the wall thinner than half the solid's least width".to_owned()),
             ),
+            Refusal::LoftNotDone { chain, status } => (
+                format!(
+                    "OCCT couldn't loft the sections' {}: {}",
+                    loft_chain(*chain),
+                    status.words()
+                ),
+                Some(LOFT_ADVICE.to_owned()),
+            ),
+            Refusal::LoftNoEndFace { chain } => (
+                format!(
+                    "OCCT lofted the sections' {} but couldn't close an end: it found no plane for that end's loop",
+                    loft_chain(*chain)
+                ),
+                Some("make each end section flat, on its sketch's plane".to_owned()),
+            ),
             Refusal::OffsetsOff { offsets, thickness } => {
                 let off: Vec<String> = offsets
                     .iter()
@@ -895,6 +920,7 @@ impl Operation {
             Operation::Other => "do it".to_owned(),
             Operation::MakeFaces => "make the profile's faces".to_owned(),
             Operation::ThickSolid => "build the thick solid".to_owned(),
+            Operation::Loft => "loft the sections".to_owned(),
         }
     }
 
@@ -911,6 +937,7 @@ impl Operation {
             Operation::Other => "operation".to_owned(),
             Operation::MakeFaces => "profile's faces".to_owned(),
             Operation::ThickSolid => "thick solid".to_owned(),
+            Operation::Loft => "loft".to_owned(),
         }
     }
 }
@@ -975,6 +1002,7 @@ fn occt_advice(
         Operation::Tessellate => Some(UNUSABLE_GEOMETRY.to_owned()),
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
+        Operation::Loft => Some(LOFT_ADVICE.to_owned()),
         Operation::Primitive { .. } | Operation::Translate | Operation::Other => None,
     }
 }
@@ -994,6 +1022,7 @@ fn invalid_result_advice(
         Operation::Dressing { dressing } => Some(blame(*dressing, edges, false, edge)),
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
+        Operation::Loft => Some(LOFT_INVALID.to_owned()),
         Operation::Translate | Operation::Tessellate | Operation::Other => None,
     }
 }
@@ -1013,6 +1042,21 @@ fn sweep_advice(operation: &Operation) -> Option<String> {
 }
 
 /// What to try when OCCT's offset for a thick solid stopped with `status`.
+/// What to try when OCCT can't loft the sections.
+const LOFT_ADVICE: &str = "check that no section sits on a corner or another section, and that each section's loops are as the others'";
+
+/// What to try when a loft's result is refused as invalid or empty.
+const LOFT_INVALID: &str = "move or turn the sections so the loft doesn't pass through itself: a hole that leaves its outer loop, or sections that fold back, make no solid";
+
+/// The loops a loft's chain lofts, in words: 0 the outer loops, 1 the holes.
+fn loft_chain(chain: u32) -> String {
+    match chain {
+        0 => "outer loops".to_owned(),
+        1 => "holes".to_owned(),
+        chain => format!("loops {chain}"),
+    }
+}
+
 fn offset_advice(status: OffsetStatus) -> &'static str {
     match status {
         OffsetStatus::NotConnectedShell => {
@@ -1303,7 +1347,48 @@ mod tests {
                 }],
                 thickness: 6.0,
             },
+            Refusal::LoftNotDone {
+                chain: 0,
+                status: LoftStatus::Done,
+            },
+            Refusal::LoftNoEndFace { chain: 1 },
         ]
+    }
+
+    #[test]
+    fn a_lofts_refusals_name_its_chain_and_say_what_to_do() {
+        let said = |refusal: Refusal| {
+            let d = refusal.describe(None, &|e| e.to_string());
+            (d.message, d.suggestion)
+        };
+        assert_eq!(
+            said(Refusal::LoftNotDone {
+                chain: 0,
+                status: LoftStatus::Done
+            }),
+            (
+                "OCCT couldn't loft the sections' outer loops: OCCT failed inside the loft and caught its own error".to_owned(),
+                Some(LOFT_ADVICE.to_owned())
+            )
+        );
+        assert_eq!(
+            said(Refusal::LoftNotDone {
+                chain: 1,
+                status: LoftStatus::WrongUsage
+            })
+            .0,
+            "OCCT couldn't loft the sections' holes: OCCT's WrongUsage"
+        );
+        assert_eq!(
+            said(Refusal::LoftNoEndFace { chain: 1 }),
+            (
+                "OCCT lofted the sections' holes but couldn't close an end: it found no plane for that end's loop".to_owned(),
+                Some("make each end section flat, on its sketch's plane".to_owned())
+            )
+        );
+        assert_eq!(loft_chain(0), "outer loops");
+        assert_eq!(loft_chain(1), "holes");
+        assert_eq!(loft_chain(2), "loops 2");
     }
 
     #[test]
@@ -1651,6 +1736,8 @@ mod tests {
             KernelFailed,      // OffsetNotDone
             KernelFailed,      // NothingOffset
             KernelFailed,      // OffsetsOff
+            KernelFailed,      // LoftNotDone (new with M6.L2)
+            KernelFailed,      // LoftNoEndFace (new with M6.L2)
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -1711,6 +1798,8 @@ mod tests {
             None,               // OffsetNotDone
             Some("thickness"),  // NothingOffset
             Some("thickness"),  // OffsetsOff
+            None,               // LoftNotDone
+            None,               // LoftNoEndFace
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

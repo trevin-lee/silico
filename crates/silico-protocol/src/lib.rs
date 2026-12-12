@@ -16,6 +16,7 @@ mod export;
 mod faces;
 pub mod frame;
 mod history;
+mod loft;
 mod primitive;
 mod profile;
 mod refusal;
@@ -59,6 +60,10 @@ pub use frame::{
 pub use history::{
     ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported,
     Topology,
+};
+pub use loft::{
+    FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_SECTIONS, check_loft,
+    check_loft_points, loft_sections_refusal,
 };
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
@@ -358,6 +363,20 @@ pub enum Op {
         thickness: f64,
         join: ThickJoin,
     },
+    /// A solid through `sections` in order (docs/ports/loft.md, §7, *The kernel request*):
+    /// OCCT's `BRepOffsetAPI_ThruSections`, ruled or smoothed, at most degree 5, its matching
+    /// off, on one thread, one loft of the outer loops and one of the holes, a closed loft
+    /// through the first section again. The values are checked by [`check_loft`] and the
+    /// sections' faces by [`loft_sections_refusal`]. Replies with [`Reply::Built`], whose
+    /// history has section k as input k (a point a vertex): each loop's edge generating the
+    /// walls it bounds (ruled) or the wall through its column (smoothed), each vertex its side
+    /// edges, the first section's face modified into the first end face, and the last
+    /// generating the last.
+    Loft {
+        sections: Vec<LoftSection>,
+        ruled: bool,
+        closed: bool,
+    },
 }
 
 impl Op {
@@ -396,6 +415,7 @@ impl Op {
             },
             Op::Revolution { .. } => "Revolution",
             Op::ThickSolid { .. } => "ThickSolid",
+            Op::Loft { .. } => "Loft",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }

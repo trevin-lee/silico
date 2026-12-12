@@ -113,6 +113,32 @@ mod ffi {
         position: u32,
     }
 
+    /// One loop of a loft's section face, as the bridge measured it: its edges as they occur
+    /// in it (as OCCT counts them), and its fault: 0 none, 1 not closed, 2 an edge twice, 3
+    /// not one loop, 4 the face's earlier loop again.
+    struct LoftLoop {
+        edges: u32,
+        fault: u8,
+    }
+
+    /// A loft's section, as the bridge measured it: how many faces it holds, whether it's
+    /// anything but one bare face (a compound, a shell, a face holding an edge loose), and
+    /// its face's loops, the outer first.
+    struct LoftFace {
+        faces: u32,
+        other: bool,
+        loops: Vec<LoftLoop>,
+    }
+
+    /// How a loft's build ended: `outcome` 0 built, 1 not done (`chain` the loops it was
+    /// lofting, 0 the outer, 1 the holes; `status`, OCCT's), 2 an end without its face
+    /// (`chain`).
+    struct LoftEnd {
+        outcome: u8,
+        chain: u32,
+        status: u32,
+    }
+
     /// One of a pair of elements a boolean's OCCT skipped intersecting
     /// (`BOPAlgo_AlertIntersectionOfPairOfShapesFailed`): its kind, the input it's of (0
     /// the base, then the tool, or each copy in turn), and its number there; or, numbered 0,
@@ -407,6 +433,17 @@ mod ffi {
         fn flat_normal(shape: &Shape) -> Result<Flat>;
         fn edge_facts(shape: &Shape) -> Result<EdgeFacts>;
 
+        type Loft;
+        fn new_loft(ruled: bool, closed: bool) -> Result<UniquePtr<Loft>>;
+        fn add_face(self: Pin<&mut Loft>, face: &Shape) -> Result<LoftFace>;
+        fn add_point(self: Pin<&mut Loft>, point: &Point3) -> Result<()>;
+        fn section(self: &Loft, k: u32) -> Result<&Shape>;
+        fn build(
+            self: Pin<&mut Loft>,
+            history: &mut Vec<HistoryEntry>,
+            end: &mut LoftEnd,
+        ) -> Result<UniquePtr<Shape>>;
+
         type Dressing;
         fn new_fillet(shape: &Shape) -> Result<UniquePtr<Dressing>>;
         fn new_chamfer(shape: &Shape) -> Result<UniquePtr<Dressing>>;
@@ -631,10 +668,12 @@ use silico_protocol::{
 };
 
 mod dressing;
+mod loft;
 mod thick;
 pub mod worker;
 
 pub use dressing::{chamfer, fillet};
+pub use loft::{LoftPart, loft};
 pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own

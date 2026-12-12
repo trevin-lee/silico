@@ -40,7 +40,6 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 
 #include <memory>
-#include <string>
 #include <vector>
 
 namespace silico_loft {
@@ -86,18 +85,15 @@ struct LoftInput {
   bool closed = false;
 };
 
-// Why a loft wasn't built. `Malformed` is the request's own check, before OCCT: what would
-// make OCCT read past a wire or build from nonsense (OCCT's ThruSections with matching off
-// reads every section as the first's edge count). `NotDone` is OCCT's: `status` is its
+// Why a loft wasn't built. `NotDone` is OCCT's: `status` is its
 // BRepFill_ThruSectionErrorStatus (left `Done` where OCCT caught its own throw inside the
 // build), and `chain` the loft it was (0 the outer loops, 1 the holes). `NoEndFace`: OCCT
 // built a loft but left an end that isn't a point without its face (it does where it finds
 // no plane for the end's wire), so its shell is open; `chain` as for `NotDone`.
-enum class LoftOutcome { Built, Malformed, NotDone, NoEndFace };
+enum class LoftOutcome { Built, NotDone, NoEndFace };
 
 struct LoftBuild {
-  LoftOutcome outcome = LoftOutcome::Malformed;
-  std::string problem;  // what was malformed
+  LoftOutcome outcome = LoftOutcome::NotDone;
   int chain = 0;
   int status = 0;
   TopoDS_Shape solid;
@@ -121,115 +117,34 @@ inline int edge_count(const TopoDS_Wire& wire) {
   return n;
 }
 
-// What keeps `wire` from being one closed loop with each edge once, or "" if nothing does:
-// not closed, an edge used twice, or edges the walk from its first edge doesn't reach (an
-// edge out and back, and two loops in one wire, both read as closed to TopExp::Vertices).
-inline std::string loop_problem(const TopoDS_Wire& wire) {
+// What keeps `wire` from being one closed loop with each edge once: not closed, an edge used
+// twice, or edges the walk from its first edge doesn't reach (an edge out and back, and two
+// loops in one wire, both read as closed to TopExp::Vertices). OCCT, with matching off,
+// counts a section's edges as they occur and sizes its arrays by the first's, so a loop
+// with any of these mustn't reach it.
+enum class LoopFault { None, NotClosed, EdgeTwice, NotOneLoop };
+
+inline LoopFault loop_fault(const TopoDS_Wire& wire) {
   if (wire.IsNull()) {
-    return "isn't a closed wire";
+    return LoopFault::NotClosed;
   }
   TopoDS_Vertex first, last;
   TopExp::Vertices(wire, first, last);
   if (first.IsNull() || !first.IsSame(last)) {
-    return "isn't a closed wire";
+    return LoopFault::NotClosed;
   }
   TopTools_IndexedMapOfShape edges;
   TopExp::MapShapes(wire, TopAbs_EDGE, edges);
   const int n = edge_count(wire);
   if (edges.Extent() != n) {
-    return "uses an edge twice";
+    return LoopFault::EdgeTwice;
   }
   int walked = 0;
   for (BRepTools_WireExplorer at(wire); at.More(); at.Next()) ++walked;
   if (walked != n) {
-    return "isn't one loop";
+    return LoopFault::NotOneLoop;
   }
-  return "";
-}
-
-// Checks what OCCT, with matching off, takes on trust. Empty when the input is well formed.
-inline std::string malformed(const LoftInput& in) {
-  const size_t n = in.sections.size();
-  if (n < 2) {
-    return "a loft takes two sections or more";
-  }
-  if (in.closed && n < 3) {
-    return "a closed loft takes three sections or more";
-  }
-  if (in.closed && !in.ruled) {
-    // OCCT smooths a closed loft with a surface that isn't periodic, creased where it closes
-    // (docs/ports/loft.md, section 2, M6.L1's probes; decision 6): only a ruled one is built.
-    return "a closed loft must be ruled";
-  }
-  int edges = -1, hole_edges = -1, holes = -1;
-  bool any_point = false;
-  for (size_t i = 0; i < n; ++i) {
-    const LoftSection& s = in.sections[i];
-    if (s.point) {
-      if (s.vertex.IsNull()) {
-        return "section " + std::to_string(i) + " is a point with no vertex";
-      }
-      if (i != 0 && i + 1 != n) {
-        return "section " + std::to_string(i) + " is a point between two others";
-      }
-      if (in.closed) {
-        return "section " + std::to_string(i) + " is a point in a closed loft";
-      }
-      if (s.has_hole) {
-        return "section " + std::to_string(i) + " is a point with a hole";
-      }
-      any_point = true;
-      continue;
-    }
-    if (const std::string problem = loop_problem(s.outer); !problem.empty()) {
-      return "section " + std::to_string(i) + "'s outer loop " + problem;
-    }
-    const int e = edge_count(s.outer);
-    if (edges >= 0 && e != edges) {
-      return "section " + std::to_string(i) + "'s outer loop has " + std::to_string(e) + " edges, not " +
-             std::to_string(edges);
-    }
-    edges = e;
-    const int h = s.has_hole ? 1 : 0;
-    if (holes >= 0 && h != holes) {
-      return "section " + std::to_string(i) + " has " + std::to_string(h) + " holes, not " + std::to_string(holes);
-    }
-    holes = h;
-    if (s.has_hole) {
-      if (const std::string problem = loop_problem(s.hole); !problem.empty()) {
-        return "section " + std::to_string(i) + "'s hole " + problem;
-      }
-      const int he = edge_count(s.hole);
-      if (hole_edges >= 0 && he != hole_edges) {
-        return "section " + std::to_string(i) + "'s hole has " + std::to_string(he) + " edges, not " +
-               std::to_string(hole_edges);
-      }
-      hole_edges = he;
-    }
-  }
-  if (edges < 0) {
-    return "every section is a point";
-  }
-  // OCCT reads a wire that is an earlier one (the same TShape) as the loft closing on it,
-  // so no loop may be another's: a closed loft adds its first wire again itself.
-  for (size_t i = 0; i < n; ++i) {
-    const LoftSection& s = in.sections[i];
-    if (s.point) continue;
-    for (size_t j = 0; j < i; ++j) {
-      const LoftSection& t = in.sections[j];
-      if (t.point) continue;
-      if (s.outer.IsSame(t.outer) || (s.has_hole && (s.hole.IsSame(t.hole) || s.hole.IsSame(t.outer) || s.outer.IsSame(t.hole)))) {
-        return "section " + std::to_string(i) + " has a loop of section " + std::to_string(j) + "'s";
-      }
-    }
-    if (s.has_hole && s.hole.IsSame(s.outer)) {
-      return "section " + std::to_string(i) + "'s hole is its outer loop";
-    }
-  }
-  if (holes == 1 && any_point) {
-    return "a point section with sections that have a hole";
-  }
-  return "";
+  return LoopFault::None;
 }
 
 // The faces of `solid` with their orientations in it.
@@ -262,13 +177,14 @@ inline TopoDS_Face end_face(const TopoDS_Face& face, const TopoDS_Face& hole) {
 
 }  // namespace detail
 
+// The loft of `in`, which its caller has checked: the kernel by the request's own rules
+// (silico_protocol's `check_loft` and `loft_sections_refusal`), the stress harness by its copy
+// of them. Unchecked, OCCT with matching off reads past a section's wire or builds nonsense:
+// fewer than two sections, a point but first or last, loops of unequal edge counts or not
+// one loop each, a hole in some sections and not others, or a wire that is another's (which
+// OCCT reads as the loft closing on it).
 inline LoftBuild build_loft(const LoftInput& in) {
   LoftBuild out;
-  out.problem = detail::malformed(in);
-  if (!out.problem.empty()) {
-    out.outcome = LoftOutcome::Malformed;
-    return out;
-  }
   const bool hole = [&] {
     for (const LoftSection& s : in.sections) {
       if (!s.point) return s.has_hole;

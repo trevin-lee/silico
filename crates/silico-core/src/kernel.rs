@@ -15,8 +15,8 @@ pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
     Distance, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind, ElementRef,
     Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, History,
-    InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region, Reported,
-    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
+    InputHistory, LoftSection, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region,
+    Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
 
@@ -507,6 +507,25 @@ impl KernelRequest<BuiltData> {
             join,
         };
         Ok(Self::new(op, read_built(1)))
+    }
+
+    /// The solid through `sections` in order (docs/ports/loft.md, §7): each a face as
+    /// [`make_faces`](Self::make_faces) makes one region, its loops walked as the core matched
+    /// and cut them, or a point; ruled or smoothed, and closed through the first section again.
+    /// Values the request refuses ([`silico_protocol::check_loft`]: the count, a closed loft
+    /// not ruled or of fewer than three, a point not first or last, a point's coordinates not
+    /// finite or past a kilometre) are refused here, before a worker, by the rule the worker
+    /// checks again. The history has section k as input k.
+    pub fn loft(sections: &[LoftSection], ruled: bool, closed: bool) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_loft(sections, ruled, closed) {
+            return Err(refused("loft", None, invalid));
+        }
+        let op = Op::Loft {
+            sections: sections.to_vec(),
+            ruled,
+            closed,
+        };
+        Ok(Self::new(op, read_built(sections.len())))
     }
 
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
@@ -1477,6 +1496,16 @@ impl KernelWorker {
         join: ThickJoin,
     ) -> Result<BuiltData, Error> {
         self.run(KernelRequest::thick_solid(shape, faces, thickness, join)?)
+    }
+
+    /// A loft ([`KernelRequest::loft`]).
+    pub fn loft(
+        &mut self,
+        sections: &[LoftSection],
+        ruled: bool,
+        closed: bool,
+    ) -> Result<BuiltData, Error> {
+        self.run(KernelRequest::loft(sections, ruled, closed)?)
     }
 
     /// A move ([`KernelRequest::translate`]).

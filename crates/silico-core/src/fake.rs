@@ -86,6 +86,8 @@ use crate::worker::lock;
 use crate::worker::thread_error;
 use crate::{Error, ErrorCode};
 
+mod loft;
+
 /// What the fake calls itself in its errors: a [`Pending`] stopped early, a thread that
 /// couldn't start.
 pub(crate) const KERNEL: &str = "fake kernel";
@@ -913,6 +915,11 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             thickness,
             join,
         } => thick(shape, faces, *thickness, *join),
+        Op::Loft {
+            sections,
+            ruled,
+            closed,
+        } => lofted(sections, *ruled, *closed),
         Op::Chamfer {
             shape, edges, size, ..
         } => match size {
@@ -1770,6 +1777,93 @@ fn thick(
     }))
 }
 
+/// Whether the request's rules accept a loft of `sections` (values, then what the bridge would
+/// measure of each section's faces).
+fn loft_accepted(sections: &[loft::Section], ruled: bool, closed: bool) -> bool {
+    let points: Vec<Option<[f64; 3]>> = sections
+        .iter()
+        .map(|s| match s {
+            loft::Section::Point(p) => Some(*p),
+            loft::Section::Face(_) => None,
+        })
+        .collect();
+    let facts: Vec<Option<silico_protocol::FaceFacts>> = sections
+        .iter()
+        .map(|s| match s {
+            loft::Section::Face(regions) => Some(loft::facts(regions)),
+            loft::Section::Point(_) => None,
+        })
+        .collect();
+    silico_protocol::check_loft_points(&points, ruled, closed).is_ok()
+        && silico_protocol::loft_sections_refusal(&facts).is_none()
+}
+
+/// The fake's loft of `sections` ([`loft`]): refused as the kernel refuses one before OCCT
+/// (values the request's check refuses, sections its rules refuse by what the bridge
+/// measures), worded as the core words a worker's refusal. The fake lofts faces only as
+/// `make_faces` makes them, unmoved: any other shape is no one face to it.
+fn lofted(
+    sections: &[silico_protocol::LoftSection],
+    ruled: bool,
+    closed: bool,
+) -> Result<Reply, Error> {
+    let refused = |invalid: silico_protocol::InvalidParameter| {
+        crate::worker::failure_error(
+            "Loft",
+            silico_protocol::Failure::new(silico_protocol::Refusal::InvalidParameter {
+                parameter: invalid.name(None),
+                message: invalid.message,
+            }),
+        )
+    };
+    silico_protocol::check_loft(sections, ruled, closed).map_err(refused)?;
+    let mut made = Vec::with_capacity(sections.len());
+    let mut facts = Vec::with_capacity(sections.len());
+    for section in sections {
+        match section {
+            silico_protocol::LoftSection::Face(shape) => {
+                let read = Symbolic::read(shape)?;
+                facts.push(Some(match read.0.as_slice() {
+                    [Step::Faces(regions)] => loft::facts(regions),
+                    _ => silico_protocol::FaceFacts {
+                        faces: read.counts().faces,
+                        other: true,
+                        loops: Vec::new(),
+                    },
+                }));
+                made.extend(read.0);
+            }
+            silico_protocol::LoftSection::Point(p) => {
+                facts.push(None);
+                made.push(Step::Point(*p));
+            }
+        }
+    }
+    if let Some(invalid) = silico_protocol::loft_sections_refusal(&facts) {
+        return Err(refused(invalid));
+    }
+    made.push(Step::Loft {
+        first: 0,
+        count: sections.len(),
+        ruled,
+        closed,
+    });
+    let made = Symbolic(made);
+    let result = made.sections(0, sections.len());
+    let lofted = loft::lofted(&result, ruled, closed);
+    let history = History {
+        inputs: lofted.inputs,
+        result: lofted.counts,
+        ends: Ends::default(),
+        topology: lofted.topology,
+        cells: Vec::new(),
+    };
+    Ok(Reply::Built(BuiltData {
+        shape: made.shape(),
+        history,
+    }))
+}
+
 /// A thick solid's input history (the fake's, [`thick`]): each removed face modified into
 /// the result's face of its own number, each other face kept as itself and generating its
 /// offset, numbered after the input's faces in turn; every edge and vertex kept.
@@ -2021,6 +2115,16 @@ enum Step {
         thickness: f64,
         join: ThickJoin,
     },
+    /// A point, as a loft's section is one: only ever one of a loft's sections.
+    Point([f64; 3]),
+    /// The fake's loft ([`loft`]) of the `count` steps from `first`, which come just before
+    /// it, each faces of one region or a point, in order.
+    Loft {
+        first: usize,
+        count: usize,
+        ruled: bool,
+        closed: bool,
+    },
 }
 
 /// A fake shape: the steps that made it, the shape the last, in canonical order. Each
@@ -2097,7 +2201,18 @@ impl Symbolic {
         let Symbolic(mut steps) = base;
         let shift = steps.len();
         steps.extend(tool.0.into_iter().map(|step| match step {
-            Step::Primitive(_) | Step::Faces(_) => step,
+            Step::Primitive(_) | Step::Faces(_) | Step::Point(_) => step,
+            Step::Loft {
+                first,
+                count,
+                ruled,
+                closed,
+            } => Step::Loft {
+                first: first + shift,
+                count,
+                ruled,
+                closed,
+            },
             Step::Translate { input, offset } => Step::Translate {
                 input: input + shift,
                 offset,
@@ -2218,6 +2333,17 @@ impl Symbolic {
                         faces.join(",")
                     ));
                 }
+                Step::Point([x, y, z]) => text.push_str(&format!("point {x} {y} {z}")),
+                Step::Loft {
+                    first,
+                    count,
+                    ruled,
+                    closed,
+                } => text.push_str(&format!(
+                    "loft {first} {count} {} {}",
+                    if *ruled { "ruled" } else { "smooth" },
+                    if *closed { "closed" } else { "open" }
+                )),
             }
             text.push('\n');
         }
@@ -2249,7 +2375,13 @@ impl Symbolic {
             let index = steps.len();
             let step = parse_step(line).ok_or_else(refused)?;
             let size = match &step {
-                Step::Primitive(_) | Step::Faces(_) => Some(1),
+                Step::Primitive(_) | Step::Faces(_) | Step::Point(_) => Some(1),
+                // Its sections just before it, each faces or a point, a step of its own.
+                Step::Loft { first, count, .. } => (first.checked_add(*count) == Some(index)
+                    && steps[*first..index]
+                        .iter()
+                        .all(|s| matches!(s, Step::Faces(_) | Step::Point(_))))
+                .then_some(count + 1),
                 Step::Translate { input, offset } => (index > 0
                     && *input == index - 1
                     && !nothing(offset)
@@ -2329,13 +2461,50 @@ impl Symbolic {
             {
                 return Err(refused());
             }
+            // A loft only as a request could have asked: values and sections the request's
+            // rules accept.
+            if let Step::Loft {
+                first,
+                count,
+                ruled,
+                closed,
+            } = step
+            {
+                let sections = made.sections(*first, *count);
+                if !loft_accepted(&sections, *ruled, *closed) {
+                    return Err(refused());
+                }
+            }
             counts.push(step_counts(&made.0, step, of));
         }
+        // A point only as one of a loft's sections.
+        let mut sections = vec![false; made.0.len()];
+        for step in &made.0 {
+            if let Step::Loft { first, count, .. } = step {
+                sections[*first..first + count].fill(true);
+            }
+        }
+        let stray =
+            (made.0.iter().zip(&sections)).any(|(s, &used)| matches!(s, Step::Point(_)) && !used);
         // One shape, every step part of it, and every number as `text` writes it.
-        if sizes.last() != Some(&made.0.len()) || made.text().as_bytes() != bytes {
+        if stray || sizes.last() != Some(&made.0.len()) || made.text().as_bytes() != bytes {
             return Err(refused());
         }
         Ok(made)
+    }
+
+    /// A loft's `count` sections from step `first`, as [`loft::Section`]s.
+    fn sections(&self, first: usize, count: usize) -> Vec<loft::Section<'_>> {
+        self.0
+            .iter()
+            .skip(first)
+            .take(count)
+            .filter_map(|step| match step {
+                Step::Faces(regions) => Some(loft::Section::Face(regions)),
+                Step::Point(p) => Some(loft::Section::Point(*p)),
+                _ => None,
+            })
+            .collect()
     }
 
     fn counts(&self) -> ElementCounts {
@@ -2366,6 +2535,22 @@ impl Symbolic {
                     (layout.topology, layout.counts)
                 }
                 Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
+                Step::Point(_) => (
+                    Topology::default(),
+                    ElementCounts {
+                        vertices: 1,
+                        ..ElementCounts::default()
+                    },
+                ),
+                Step::Loft {
+                    first,
+                    count,
+                    ruled,
+                    closed,
+                } => {
+                    let lofted = loft::lofted(&self.sections(*first, *count), *ruled, *closed);
+                    (lofted.topology, lofted.counts)
+                }
                 // Each offset face, numbered after the input's, has no edges of its own, and
                 // every face is the one solid's.
                 Step::Thick { input, faces, .. } => {
@@ -2480,6 +2665,16 @@ impl Symbolic {
                     })
                 }
                 Step::Dress { input, .. } | Step::Thick { input, .. } => of(*input),
+                Step::Point(p) => Measured {
+                    bounds: [*p, *p],
+                    ..Measured::default()
+                },
+                Step::Loft {
+                    first,
+                    count,
+                    closed,
+                    ..
+                } => loft::measured(&self.sections(*first, *count), *closed),
                 Step::Sweep { input, sweep } => match self.0.get(*input) {
                     Some(Step::Faces(regions)) => Measured::swept(regions, sweep),
                     _ => Measured::default(),
@@ -2588,6 +2783,26 @@ impl Symbolic {
                         )));
                         parts.push(Part::Step(*input));
                     }
+                    Some(Step::Point([x, y, z])) => out.push_str(&format!("point({x}, {y}, {z})")),
+                    Some(Step::Loft {
+                        first,
+                        count,
+                        ruled,
+                        closed,
+                    }) => {
+                        out.push_str(&format!(
+                            "loft({}, {}, [",
+                            if *ruled { "ruled" } else { "smooth" },
+                            if *closed { "closed" } else { "open" }
+                        ));
+                        parts.push(Part::Text("])".to_owned()));
+                        for k in (0..*count).rev() {
+                            parts.push(Part::Step(first + k));
+                            if k > 0 {
+                                parts.push(Part::Text(", ".to_owned()));
+                            }
+                        }
+                    }
                     None => {}
                 },
             }
@@ -2613,6 +2828,28 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
         Step::Faces(regions) => FacesLayout::of(regions).counts,
         Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
         Step::Thick { input, faces, .. } => thick_counts(of(*input), faces),
+        Step::Point(_) => ElementCounts {
+            vertices: 1,
+            ..ElementCounts::default()
+        },
+        Step::Loft {
+            first,
+            count,
+            ruled,
+            closed,
+        } => {
+            let sections: Vec<loft::Section> = steps
+                .iter()
+                .skip(*first)
+                .take(*count)
+                .filter_map(|step| match step {
+                    Step::Faces(regions) => Some(loft::Section::Face(regions)),
+                    Step::Point(p) => Some(loft::Section::Point(*p)),
+                    _ => None,
+                })
+                .collect();
+            loft::lofted(&sections, *ruled, *closed).counts
+        }
         Step::Boolean { op, base, tool } => boolean_counts(*op, of(*base), of(*tool)),
         Step::Copies {
             op,
@@ -3134,6 +3371,21 @@ fn parse_step(line: &str) -> Option<Step> {
                     .map(|w| number(w))
                     .collect::<Option<Vec<_>>>()?,
             )?,
+        },
+        ("point", [x, y, z]) => Step::Point([number(x)?, number(y)?, number(z)?]),
+        ("loft", [first, count, ruled, closed]) => Step::Loft {
+            first: index(first)?,
+            count: index(count)?,
+            ruled: match *ruled {
+                "ruled" => true,
+                "smooth" => false,
+                _ => return None,
+            },
+            closed: match *closed {
+                "closed" => true,
+                "open" => false,
+                _ => return None,
+            },
         },
         ("thick", [input, thickness, join, faces]) => Step::Thick {
             input: index(input)?,

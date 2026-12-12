@@ -1659,6 +1659,111 @@ constexpr int kRandomLofts = 60;  // loft000 to loft059
 // last, past every earlier case's and every helix's.
 constexpr uint64_t kLoftSeed = 4294967296ULL;
 
+// What keeps `wire` from being one closed loop with each edge once, in words, or "".
+std::string loopProblem(const TopoDS_Wire& wire) {
+  switch (silico_loft::detail::loop_fault(wire)) {
+    case silico_loft::detail::LoopFault::NotClosed:
+      return "isn't a closed wire";
+    case silico_loft::detail::LoopFault::EdgeTwice:
+      return "uses an edge twice";
+    case silico_loft::detail::LoopFault::NotOneLoop:
+      return "isn't one loop";
+    case silico_loft::detail::LoopFault::None:
+      break;
+  }
+  return "";
+}
+
+// The kernel's request refuses a loft by its own rules before OCCT (silico_protocol's
+// `check_loft` and `loft_sections_refusal`, in these words where they overlap); the harness,
+// which builds through the recipe directly, refuses by this copy of them, so each refused row
+// is written as it always was. Empty when the input is well formed.
+std::string loftMalformed(const silico_loft::LoftInput& in) {
+  using silico_loft::LoftSection;
+  using silico_loft::detail::edge_count;
+  const size_t n = in.sections.size();
+  if (n < 2) {
+    return "a loft takes two sections or more";
+  }
+  if (in.closed && n < 3) {
+    return "a closed loft takes three sections or more";
+  }
+  if (in.closed && !in.ruled) {
+    // OCCT smooths a closed loft with a surface that isn't periodic, creased where it closes
+    // (docs/ports/loft.md, section 2, M6.L1's probes; decision 6): only a ruled one is built.
+    return "a closed loft must be ruled";
+  }
+  int edges = -1, hole_edges = -1, holes = -1;
+  bool any_point = false;
+  for (size_t i = 0; i < n; ++i) {
+    const LoftSection& s = in.sections[i];
+    if (s.point) {
+      if (s.vertex.IsNull()) {
+        return "section " + std::to_string(i) + " is a point with no vertex";
+      }
+      if (i != 0 && i + 1 != n) {
+        return "section " + std::to_string(i) + " is a point between two others";
+      }
+      if (in.closed) {
+        return "section " + std::to_string(i) + " is a point in a closed loft";
+      }
+      if (s.has_hole) {
+        return "section " + std::to_string(i) + " is a point with a hole";
+      }
+      any_point = true;
+      continue;
+    }
+    if (const std::string problem = loopProblem(s.outer); !problem.empty()) {
+      return "section " + std::to_string(i) + "'s outer loop " + problem;
+    }
+    const int e = edge_count(s.outer);
+    if (edges >= 0 && e != edges) {
+      return "section " + std::to_string(i) + "'s outer loop has " + std::to_string(e) + " edges, not " +
+             std::to_string(edges);
+    }
+    edges = e;
+    const int h = s.has_hole ? 1 : 0;
+    if (holes >= 0 && h != holes) {
+      return "section " + std::to_string(i) + " has " + std::to_string(h) + " holes, not " + std::to_string(holes);
+    }
+    holes = h;
+    if (s.has_hole) {
+      if (const std::string problem = loopProblem(s.hole); !problem.empty()) {
+        return "section " + std::to_string(i) + "'s hole " + problem;
+      }
+      const int he = edge_count(s.hole);
+      if (hole_edges >= 0 && he != hole_edges) {
+        return "section " + std::to_string(i) + "'s hole has " + std::to_string(he) + " edges, not " +
+               std::to_string(hole_edges);
+      }
+      hole_edges = he;
+    }
+  }
+  if (edges < 0) {
+    return "every section is a point";
+  }
+  // OCCT reads a wire that is an earlier one (the same TShape) as the loft closing on it,
+  // so no loop may be another's: a closed loft adds its first wire again itself.
+  for (size_t i = 0; i < n; ++i) {
+    const LoftSection& s = in.sections[i];
+    if (s.point) continue;
+    for (size_t j = 0; j < i; ++j) {
+      const LoftSection& t = in.sections[j];
+      if (t.point) continue;
+      if (s.outer.IsSame(t.outer) || (s.has_hole && (s.hole.IsSame(t.hole) || s.hole.IsSame(t.outer) || s.outer.IsSame(t.hole)))) {
+        return "section " + std::to_string(i) + " has a loop of section " + std::to_string(j) + "'s";
+      }
+    }
+    if (s.has_hole && s.hole.IsSame(s.outer)) {
+      return "section " + std::to_string(i) + "'s hole is its outer loop";
+    }
+  }
+  if (holes == 1 && any_point) {
+    return "a point section with sections that have a hole";
+  }
+  return "";
+}
+
 // A loft's entry: its summary, or why it wasn't built;
 // and its shape: how many sections, ruled, closed, points, a hole.
 std::string loftEntry(const silico_loft::LoftInput& in) {
@@ -1671,11 +1776,11 @@ std::string loftEntry(const silico_loft::LoftInput& in) {
   std::string shape = "\"sections\": " + std::to_string(in.sections.size()) + ", \"ruled\": " + (in.ruled ? "1" : "0") +
                       ", \"closed\": " + (in.closed ? "1" : "0") + ", \"points\": " + std::to_string(points) +
                       ", \"hole\": " + (hole ? "1" : "0");
+  if (const std::string problem = loftMalformed(in); !problem.empty()) {
+    return "{\"error\": \"loft: malformed: " + escape(problem) + "\", " + shape + "}";
+  }
   try {
     silico_loft::LoftBuild b = silico_loft::build_loft(in);
-    if (b.outcome == silico_loft::LoftOutcome::Malformed) {
-      return "{\"error\": \"loft: malformed: " + escape(b.problem) + "\", " + shape + "}";
-    }
     if (b.outcome == silico_loft::LoftOutcome::NotDone) {
       return "{\"error\": \"loft: not done, chain " + std::to_string(b.chain) + ", status " + std::to_string(b.status) +
              "\", " + shape + "}";
