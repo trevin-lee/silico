@@ -435,6 +435,22 @@ fn each_row_of_the_notes_table_on_origin_planes_reads_as_the_note_writes_it() {
 }
 
 #[test]
+fn a_reversed_plane_through_the_origin_writes_its_offset_0_not_minus_0() {
+    // `yz` offset 0, reversed: n −X, d = −(0) = −0, which a coordinate would write `-0`.
+    // The rebuild adds 0 to each plane it places, so the model keeps 0 and the read writes
+    // it 0, as a direction's components are written.
+    let dir = tempfile::tempdir().unwrap();
+    let plane = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "offset", "from": "yz", "distance": 0}, "reversed": true}"#;
+    let (sessions, session) = opened(dir.path(), &document(&[plane]));
+    let read = plane_read(&sessions, &session, "w0000001").result.unwrap();
+    let placed = read.placed.as_ref().unwrap();
+    assert!(placed.at.offset == 0.0 && placed.at.offset.is_sign_positive());
+    let text = written(&read);
+    assert!(text.contains(r#""offset": 0,"#), "{text}");
+    assert!(!text.contains("-0"), "{text}");
+}
+
+#[test]
 fn an_angled_plane_reads_as_section_7_3_works_it() {
     // 30° from `xy` about the origin axis `x`, which lies in it: n = cos 30° · Z + sin 30° ·
     // (X × Z) = (0, −1/2, √3/2), d = 0 (the hinge holds the origin). n is nearest Z, so the
