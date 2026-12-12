@@ -56,13 +56,13 @@ fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
 }
 
 fn sketch_attachment(case: &mut FeatureCase) -> &mut Attachment {
-    case.model
-        .iter_mut()
-        .find_map(|f| match f {
-            PartDesignFeature::SketchOnDatum { attachment, .. } => Some(attachment),
-            _ => None,
-        })
-        .unwrap()
+    let mut found = case.model.iter_mut().filter_map(|f| match f {
+        PartDesignFeature::SketchOnDatum { attachment, .. } => Some(attachment),
+        _ => None,
+    });
+    let attachment = found.next().unwrap();
+    assert!(found.next().is_none(), "{}", case.name);
+    attachment
 }
 
 fn datum_attachment<'c>(case: &'c mut FeatureCase, id: &str) -> &'c mut Attachment {
@@ -148,7 +148,8 @@ fn an_axis_freecad_cannot_normalize_is_refused() {
     // its Length, sqrt(x² + y² + z²): for (1e-320, 0, 0) the square underflows to 0, for
     // (1e200, 0, 0) it overflows to inf and the axis divides to (0, 0, 0). Either way l < 0.5,
     // and FreeCAD keeps its default axis, +z, without a word. The note says "turn 30 about x"
-    // and FreeCAD's datum turns 30 about z. Parse accepts both, its only check `axis == 0`.
+    // and FreeCAD's datum turns 30 about z. Parse accepted both, its only check `axis == 0`;
+    // it now refuses an axis whose length squared isn't a normal number.
     for text in [
         "offset 0 0 0; axis 1e-320 0 0; angle 30; reversed false.",
         "offset 0 0 0; axis 1e200 0 0; angle 30; reversed false.",
@@ -171,7 +172,7 @@ fn a_whole_number_of_turns_freecad_cannot_make_exactly_is_not_in_plane() {
     // (Rotation.cpp:257): 4.4e12 rad leaves about 1e-3 rad, so the sketch is tilted about x
     // by that much. FreeCAD's own check
     // (oracle.py, on_datum) catches it; the Rust one, which claims to refuse anything that
-    // leaves the plane, doesn't.
+    // leaves the plane, didn't. It now takes no turn about any axis but z as none.
     let turns = 360.0 * 7e11;
     assert_eq!(turns % 360.0, 0.0);
     // FreeCAD's arithmetic, Rotation::setValue's reduction into [0, 2 pi).
@@ -354,9 +355,9 @@ fn a_plane_case_must_give_its_centre() {
     // the_harness_catches_an_attachment_or_a_reversal_done_wrong) is volume 90, area 126,
     // 6/12/8, all as expected; only its centre (-5, 2.5, 7.5) and box differ. Run against
     // FreeCAD with `expected.center` and `expected.bounds` set to None, against_expected
-    // calls that build right. The harness takes such a case without a word; it should
-    // refuse a plane case (a pad of a sketch on a plane, or a mirror about one) whose note
-    // doesn't give its centre.
+    // calls that build right. The harness took such a case without a word; it now refuses
+    // a plane case (a pad of a sketch on a plane, or a mirror about one) whose note doesn't
+    // give its centre.
     let loaded = loaded_document(|d| {
         let f = feature(d, "plane_on_reversed_plane");
         let note = f["note"].as_str().unwrap();
@@ -368,5 +369,16 @@ fn a_plane_case_must_give_its_centre() {
     assert!(
         loaded.is_err(),
         "a plane case that can't tell where its frame is was taken"
+    );
+    // And a mirror about a plane, whose copy's side only its centre and box pin.
+    let loaded = loaded_document(|d| {
+        let f = feature(d, "mirror_about_plane");
+        let note = f["note"].as_str().unwrap();
+        let (before, _) = note.split_once("Expected: ").unwrap();
+        f["note"] = Value::String(format!("{before}Expected: volume 6000; area 2200."));
+    });
+    assert!(
+        loaded.is_err(),
+        "a mirror about a plane that can't tell where its copy is was taken"
     );
 }

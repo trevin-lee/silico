@@ -198,6 +198,14 @@ fn an_attachment_is_read_from_its_note_and_refused_when_malformed() {
             "offset takes 3 numbers, not 2",
         ),
         (
+            "offset 0 0 0 0; axis 0 0 1; angle 0; reversed false.",
+            "offset takes 3 numbers, not 4",
+        ),
+        (
+            "offset 0 0 0; axis 0 0 1; angle 0 0; reversed false.",
+            "angle takes 1 numbers, not 2",
+        ),
+        (
             "offset 0 0 0; axis 0 0 0; angle 0; reversed false.",
             "axis is no direction",
         ),

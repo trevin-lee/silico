@@ -428,8 +428,10 @@ pub(crate) fn part_design_model(
 }
 
 /// The features `id` is built from, and it, in timeline order: its bases, back to a
-/// primitive or a sweep with none, and the sketches each sweep uses. A case's bases are one
-/// line, as a PartDesign body's features are.
+/// primitive or a sweep with none, the sketches each sweep uses, and the construction
+/// planes its sketches lie on and its mirrors mirror about, with the planes those are
+/// built on. A case's bases are one line, as a PartDesign body's features are; a plane on
+/// a solid off that line is refused, since FreeCAD would fuse that solid into the body.
 fn chain<'a>(
     features: &'a [Feature],
     index: &BTreeMap<&FeatureId, usize>,
@@ -477,46 +479,41 @@ fn chain<'a>(
     }
     // The construction planes its sketches lie on and its mirrors mirror about, and those
     // they're built from, each built before what uses it: FreeCAD's datums, in the body.
-    let mut planes: Vec<&FeatureId> = wanted
+    let mut planes: Vec<FeatureId> = wanted
         .iter()
         .filter_map(|&i| match &features[i].operation {
             Operation::Sketch(sketch) => match &sketch.plane {
-                Plane::Feature(on) => Some(&on.feature),
+                Plane::Feature(on) => Some(on.feature.clone()),
                 Plane::Origin(_) | Plane::Face(_) => None,
             },
             Operation::Mirror {
                 plane: PlaneReference::Feature(plane),
                 ..
-            } => Some(plane),
+            } => Some(plane.clone()),
             _ => None,
         })
         .collect();
     let mut solids = BTreeSet::new();
     while let Some(plane) = planes.pop() {
-        let i = place(plane)?;
+        let i = place(&plane)?;
         if !wanted.insert(i) {
             continue;
         }
         let Operation::Plane { method, .. } = &features[i].operation else {
             return Err(format!("{plane} isn't a plane"));
         };
-        if let Some(PlaneReference::Feature(from)) = method.from() {
-            planes.push(from);
-        }
-        let names: Vec<&str> = match method {
-            PlaneMethod::Offset { from, .. } | PlaneMethod::Angle { from, .. } => match from {
-                PlaneReference::Face(name) => vec![name.as_str()],
-                PlaneReference::Origin(_) | PlaneReference::Feature(_) => Vec::new(),
-            },
-            PlaneMethod::ThreePoints { points } => points.iter().map(|p| p.as_str()).collect(),
-            PlaneMethod::NormalToEdge { edge, .. } => vec![edge.as_str()],
-        };
-        for name in names {
-            let of = name
-                .split_once('.')
-                .and_then(|(id, _)| FeatureId::new(id))
-                .ok_or_else(|| format!("{name} doesn't begin with a feature's ID"))?;
-            solids.insert((plane.clone(), place(&of)?, of));
+        // Each support by the feature it's of: a plane's datum, or the solid an element is of.
+        let id_of =
+            |of: &str| FeatureId::new(of).ok_or_else(|| format!("{of} isn't a feature's ID"));
+        for support in DatumAttacher::of(method)?.support {
+            match support {
+                Reference::Datum { of } => planes.push(id_of(&of)?),
+                Reference::Element { of, .. } => {
+                    let of = id_of(&of)?;
+                    solids.insert((plane.clone(), place(&of)?, of));
+                }
+                Reference::Origin { .. } => {}
+            }
         }
     }
     // A plane's datum is attached to an element of a solid FreeCAD has built in the body,
@@ -1187,24 +1184,7 @@ fn part_design(
             }))
         }
         Operation::Plane { method, .. } => {
-            let (mode, support, at) = match method {
-                PlaneMethod::Offset { from, .. } | PlaneMethod::Angle { from, .. } => {
-                    ("FlatFace", vec![plane_reference(from)?], None)
-                }
-                PlaneMethod::ThreePoints { points } => (
-                    "ThreePointsPlane",
-                    points
-                        .iter()
-                        .map(|p| named(p.as_str()))
-                        .collect::<Result<_, _>>()?,
-                    None,
-                ),
-                PlaneMethod::NormalToEdge { edge, at } => (
-                    "NormalToEdge",
-                    vec![named(edge.as_str())?],
-                    Some(at.fraction()),
-                ),
-            };
+            let DatumAttacher { mode, support, at } = DatumAttacher::of(method)?;
             Ok(PartDesignFeature::Datum(Datum {
                 id,
                 mode,
@@ -1342,6 +1322,42 @@ fn named(name: &str) -> Result<Reference, String> {
         .and_then(|(id, _)| FeatureId::new(id))
         .ok_or_else(|| format!("{name} doesn't begin with a feature's ID"))?;
     Ok(element(&of, name))
+}
+
+/// How FreeCAD attaches a construction plane's datum: its map mode, what it's attached to,
+/// and, square to an edge, where along it. The one place a plane's supports are read, by
+/// the datum [`part_design`] builds and by [`chain`], which checks each is built in the
+/// case's body. An angled plane's `hinge` is no support: FreeCAD's datum is `FlatFace` on
+/// `from`, and the turn about the hinge is the case's hand-written `AttachmentOffset`.
+struct DatumAttacher {
+    mode: &'static str,
+    support: Vec<Reference>,
+    at: Option<f64>,
+}
+
+impl DatumAttacher {
+    fn of(method: &PlaneMethod) -> Result<Self, String> {
+        Ok(match method {
+            PlaneMethod::Offset { from, .. } | PlaneMethod::Angle { from, .. } => Self {
+                mode: "FlatFace",
+                support: vec![plane_reference(from)?],
+                at: None,
+            },
+            PlaneMethod::ThreePoints { points } => Self {
+                mode: "ThreePointsPlane",
+                support: points
+                    .iter()
+                    .map(|p| named(p.as_str()))
+                    .collect::<Result<_, _>>()?,
+                at: None,
+            },
+            PlaneMethod::NormalToEdge { edge, at } => Self {
+                mode: "NormalToEdge",
+                support: vec![named(edge.as_str())?],
+                at: Some(at.fraction()),
+            },
+        })
+    }
 }
 
 /// The element `name` of `base`'s solid, not yet described.

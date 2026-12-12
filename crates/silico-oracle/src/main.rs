@@ -7,9 +7,8 @@
 //!   mirrors), shell cases (`shells.silico`), hole cases (`holes.silico`: holes,
 //!   and patterns and mirrors of them), and plane cases (`planes.silico`: pads of
 //!   sketches on construction planes, and mirrors about them), each document rebuilt by
-//!   Silico's
-//!   recompute and each case built by FreeCAD's PartDesign, compared with each other and
-//!   with the case's expected values; and its
+//!   Silico's recompute and each case built by FreeCAD's PartDesign, compared with each
+//!   other and with the case's expected values; and its
 //!   measure cases (`measures/`), pairs of elements of a document's solids measured by the
 //!   core's `distance` and `angle` and by FreeCAD's Measure, compared by the decision's
 //!   rules and with the case's values.
