@@ -138,6 +138,16 @@ mod ffi {
         tolerance: f64,
     }
 
+    /// A helix's turns and hand: `whole` turns and then `part` of one, each advancing `pitch`
+    /// along the axis, against it when `reversed`, left-handed when `left`.
+    struct HelixHow {
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        left: bool,
+        reversed: bool,
+    }
+
     /// An offset face of a thick solid, and, of its points sampled, the distance to the
     /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
     /// from the thickness, NaN where OCCT's projection found no point.
@@ -473,6 +483,14 @@ mod ffi {
             angle: f64,
             history: &mut Vec<HistoryEntry>,
         ) -> Result<UniquePtr<Shape>>;
+        fn sweep_helix(
+            faces: &Shape,
+            origin: Point3,
+            direction: Point3,
+            how: HelixHow,
+            history: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn helix_reach(faces: &Shape, origin: Point3, direction: Point3) -> Result<f64>;
         fn boolean(
             op: BooleanOp,
             base: &Shape,
@@ -1654,6 +1672,65 @@ pub fn revolution(
     )
     .map_err(|e| KernelError::from(e).during(Operation::Revolve))?;
     swept(faces, solid, Operation::Revolve, &entries)
+}
+
+/// `faces`, one face (a profile's region, [`make_faces`]), swept along a helix about `axis`
+/// (its direction a unit vector, in the face's plane): `whole` turns and then `part` of one,
+/// each advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
+/// about the direction it advances in (docs/ports/helix.md, section 7.3). FreeCAD 1.1.3's
+/// angle-0 helix, the axis's point moved along the axis to the face's centre. The face is
+/// left as it was. The history has the face as its one input, numbered by turn
+/// (`History::helix_fault`).
+///
+/// Refused before OCCT: values [`silico_protocol::check_helix`] refuses, a shape that isn't
+/// one face, an axis out of the face's plane, and a helix steeper than OCCT can sweep
+/// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
+/// Refused after: OCCT's failure, and a result
+/// that's empty, inside out, or invalid, as every operation's is checked (OCCT builds a helix
+/// whose turns nearly meet, or whose last turn is a sliver, as an invalid solid). Whether
+/// the profile is off the axis and its turns apart is the core's to check, from the sketch.
+pub fn helix(
+    faces: &Shape,
+    axis: &Axis,
+    pitch: f64,
+    whole: u32,
+    part: f64,
+    hand: silico_protocol::Hand,
+    reversed: bool,
+) -> Result<Built, KernelError> {
+    silico_protocol::check_helix(axis.origin, axis.direction, pitch, whole, part)
+        .map_err(|invalid| refused(None, invalid))?;
+    let _span = tracing::debug_span!("helix", pitch, whole, part).entered();
+    let normal = sweepable(faces)?;
+    let faces_count = ffi::count_elements(faces.get()?)?.faces;
+    if faces_count != 1 {
+        return Err(KernelError::new(Refusal::InvalidParameter {
+            parameter: "faces".to_owned(),
+            message: format!("a helix sweeps one face, got {faces_count}"),
+        }));
+    }
+    silico_protocol::check_helix_axis_in_plane(normal, axis.direction)
+        .map_err(|invalid| refused(None, invalid))?;
+    let reach = ffi::helix_reach(faces.get()?, point3(axis.origin), point3(axis.direction))?;
+    silico_protocol::check_helix_steepness(pitch, reach)
+        .map_err(|invalid| refused(None, invalid))?;
+    let how = ffi::HelixHow {
+        pitch,
+        whole,
+        part,
+        left: hand == silico_protocol::Hand::Left,
+        reversed,
+    };
+    let mut entries = Vec::new();
+    let solid = ffi::sweep_helix(
+        faces.get()?,
+        point3(axis.origin),
+        point3(axis.direction),
+        how,
+        &mut entries,
+    )
+    .map_err(|e| KernelError::from(e).during(Operation::Helix))?;
+    swept(faces, solid, Operation::Helix, &entries)
 }
 
 /// A face for each of `regions`' regions, on its sketch's plane (an origin plane, or a

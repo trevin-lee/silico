@@ -57,6 +57,7 @@ fn main() -> std::process::ExitCode {
         | Op::Prism { .. }
         | Op::PrismThroughAll { .. }
         | Op::Revolution { .. }
+        | Op::HelixSweep { .. }
             if matches!(
                 misbehavior,
                 Some(Misbehavior::BadHistory | Misbehavior::HistoryForNoInputs)

@@ -232,6 +232,8 @@ pub enum Operation {
     MakeFaces,
     /// A solid hollowed into a wall (a shell's).
     ThickSolid,
+    /// A profile swept along a helix.
+    Helix,
 }
 
 /// A boolean's input.
@@ -334,6 +336,10 @@ const FACES_INVALID: &str = "OCCT finds the profile's curves crossing or touchin
 const OFFSET: &str = "move the shape by a finite offset, no more than a kilometre each way";
 /// What to try when OCCT couldn't build a thick solid.
 const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
+/// What to try when OCCT couldn't sweep a helix.
+const HELIX: &str = "try another pitch, or a profile further from the axis: OCCT sweeps a helix's profile along a path a hundred times as far out, and a helix very fine against its size, or very steep, is past what it can build";
+/// What to try when a helix was refused as invalid.
+const HELIX_INVALID: &str = "try a larger pitch, or other turns: a helix whose turns nearly meet, or whose last turn is a sliver, isn't a valid solid";
 /// What to try when a thick solid was refused as invalid.
 const THICK_SOLID_INVALID: &str = "try another thickness: a wall as thick as half the solid's width, or as thin as OCCT's tolerance, isn't a solid";
 
@@ -895,6 +901,7 @@ impl Operation {
             Operation::Other => "do it".to_owned(),
             Operation::MakeFaces => "make the profile's faces".to_owned(),
             Operation::ThickSolid => "build the thick solid".to_owned(),
+            Operation::Helix => "sweep the helix".to_owned(),
         }
     }
 
@@ -911,6 +918,7 @@ impl Operation {
             Operation::Other => "operation".to_owned(),
             Operation::MakeFaces => "profile's faces".to_owned(),
             Operation::ThickSolid => "thick solid".to_owned(),
+            Operation::Helix => "helix".to_owned(),
         }
     }
 }
@@ -975,6 +983,7 @@ fn occt_advice(
         Operation::Tessellate => Some(UNUSABLE_GEOMETRY.to_owned()),
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
+        Operation::Helix => Some(HELIX.to_owned()),
         Operation::Primitive { .. } | Operation::Translate | Operation::Other => None,
     }
 }
@@ -994,6 +1003,7 @@ fn invalid_result_advice(
         Operation::Dressing { dressing } => Some(blame(*dressing, edges, false, edge)),
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
+        Operation::Helix => Some(HELIX_INVALID.to_owned()),
         Operation::Translate | Operation::Tessellate | Operation::Other => None,
     }
 }

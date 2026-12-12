@@ -141,6 +141,20 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             let faces = shape_of(&faces)?;
             built_reply(crate::revolution(&faces, &axis, start, angle).map_err(failure)?)
         }
+        Op::HelixSweep {
+            faces,
+            axis,
+            pitch,
+            whole,
+            part,
+            hand,
+            reversed,
+        } => {
+            let faces = shape_of(&faces)?;
+            built_reply(
+                crate::helix(&faces, &axis, pitch, whole, part, hand, reversed).map_err(failure)?,
+            )
+        }
         Op::Boolean { op, base, tool } => {
             let base = shape_of(&base)?;
             let tool = shape_of(&tool)?;

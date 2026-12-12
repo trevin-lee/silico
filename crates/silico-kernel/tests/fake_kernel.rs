@@ -354,3 +354,144 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
         }
     }
 }
+
+#[test]
+fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
+    // The fake numbers a helix its own way (OCCT's start face is its first, the fake's after
+    // the sides), but its counts are the kernel's, both keep the helix's rule, and, for a
+    // profile symmetric about its centre's height, its volume is the kernel's.
+    use silico_core::kernel::{Axis, Hand};
+    let real = pool();
+    let fake = FakeKernel::new(2).unwrap();
+    let z = Axis {
+        origin: [0.0, 0.0, -3.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let line = |start, end| Curve::Line { start, end };
+    let on_xz = |outer: Vec<Curve>| FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer,
+            holes: vec![],
+        }],
+    };
+    let disc = on_xz(vec![Curve::Circle {
+        center: [10.0, 0.0],
+        radius: 1.0,
+    }]);
+    let square = on_xz(vec![
+        line([9.5, -0.5], [10.5, -0.5]),
+        line([10.5, -0.5], [10.5, 0.5]),
+        line([10.5, 0.5], [9.5, 0.5]),
+        line([9.5, 0.5], [9.5, -0.5]),
+    ]);
+    let triangle = on_xz(vec![
+        line([10.0, 0.0], [11.0, 0.0]),
+        line([11.0, 0.0], [10.0, 1.0]),
+        line([10.0, 1.0], [10.0, 0.0]),
+    ]);
+    let volume = |kernel: &dyn Fn(KernelRequest<ShapeSummary>) -> ShapeSummary,
+                  shape: &ShapeData| {
+        kernel(KernelRequest::summarize(shape)).volume
+    };
+    for (what, sent, symmetric) in [
+        ("disc", &disc, true),
+        ("square", &square, true),
+        ("triangle", &triangle, false),
+    ] {
+        for (whole, part, hand, reversed) in [
+            (4, 0.0, Hand::Right, false),
+            (2, 0.5, Hand::Left, true),
+            (0, 0.25, Hand::Right, true),
+        ] {
+            let helix = |faces: &ShapeData| {
+                KernelRequest::helix(faces, z, 5.0, whole, part, hand, reversed).unwrap()
+            };
+            let real_faces =
+                done(real.submit(real.generation(), KernelRequest::make_faces(sent).unwrap()));
+            let fake_faces =
+                done(fake.submit(fake.generation(), KernelRequest::make_faces(sent).unwrap()));
+            let real_swept = done(real.submit(real.generation(), helix(&real_faces.shape)));
+            let fake_swept = done(fake.submit(fake.generation(), helix(&fake_faces.shape)));
+            let turns = silico_protocol::helix_turns(whole, part);
+            let name = format!("{what}, {whole} and {part} turns");
+            assert_eq!(
+                fake_swept.history.result, real_swept.history.result,
+                "{name}"
+            );
+            assert_eq!(real_swept.history.helix_fault(turns), None, "{name}");
+            assert_eq!(fake_swept.history.helix_fault(turns), None, "{name}");
+            if symmetric {
+                let real_volume = volume(
+                    &|r| done(real.submit(real.generation(), r)),
+                    &real_swept.shape,
+                );
+                let fake_volume = volume(
+                    &|r| done(fake.submit(fake.generation(), r)),
+                    &fake_swept.shape,
+                );
+                assert!(
+                    (fake_volume - real_volume).abs() <= 1e-5 * real_volume,
+                    "{name}: the fake's {fake_volume}, the kernel's {real_volume}"
+                );
+            }
+        }
+    }
+    // What the kernel refuses of a helix, the fake refuses the same way: too steep, an axis
+    // out of the plane, two faces, a sliver.
+    let near = on_xz(vec![Curve::Circle {
+        center: [1.0, 0.0],
+        radius: 0.25,
+    }]);
+    let two = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![disc.regions[0].clone(), square.regions[0].clone()],
+    };
+    let along_normal = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 1.0, 0.0],
+    };
+    for (what, sent, axis, pitch) in [
+        ("too steep", &near, z, 200.0),
+        ("an axis along the normal", &disc, along_normal, 5.0),
+        ("two faces", &two, z, 5.0),
+    ] {
+        assert_eq!(
+            helix_refusal(&fake, sent, axis, pitch),
+            helix_refusal(&real, sent, axis, pitch),
+            "{what}"
+        );
+    }
+}
+
+/// What `kernel` refuses of 4 turns at `pitch` of `sent`'s faces about `axis`: its code and
+/// parameter.
+fn helix_refusal<K: Kernel>(
+    kernel: &K,
+    sent: &FaceRegions,
+    axis: silico_core::kernel::Axis,
+    pitch: f64,
+) -> (silico_core::ErrorCode, Option<String>) {
+    let faces = done(kernel.submit(
+        kernel.generation(),
+        KernelRequest::make_faces(sent).unwrap(),
+    ));
+    let request = KernelRequest::helix(
+        &faces.shape,
+        axis,
+        pitch,
+        4,
+        0.0,
+        silico_core::kernel::Hand::Right,
+        false,
+    )
+    .unwrap();
+    let error = kernel
+        .submit(kernel.generation(), request)
+        .wait_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("no outcome within a minute"))
+        .done()
+        .expect("superseded")
+        .unwrap_err();
+    (error.code(), error.parameter().map(str::to_owned))
+}

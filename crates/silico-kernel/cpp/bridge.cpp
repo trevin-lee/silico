@@ -1,5 +1,6 @@
 #include "silico-kernel/cpp/bridge.h"
 #include "silico-kernel/cpp/boolean.h"
+#include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -40,6 +41,7 @@
 #include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -139,6 +141,7 @@
 
 #if defined(__linux__)
 #include <fenv.h>
+#include <vector>
 #endif
 
 namespace silico {
@@ -1605,6 +1608,125 @@ std::unique_ptr<Shape> sweep_revolution(const Shape &faces, Point3 origin, Point
   const TopoDS_Shape result = revolution.Shape();
   capture_sweep(revolution, faces.shape, moved, result, history);
   return std::make_unique<Shape>(Shape{result});
+}
+
+namespace {
+// The one element of `type` that `a` and `b` share: where a helix's sides of two turns meet,
+// or a side meets the first or the last face. Throws if they share none, or several.
+TopoDS_Shape shared(const TopoDS_Shape &a, const TopoDS_Shape &b, TopAbs_ShapeEnum type) {
+  ShapeMap of_a, of_b;
+  TopExp::MapShapes(a, type, of_a);
+  TopExp::MapShapes(b, type, of_b);
+  TopoDS_Shape found;
+  for (int i = 1; i <= of_a.Extent(); ++i) {
+    if (of_b.Contains(of_a(i))) {
+      if (!found.IsNull()) {
+        throw Standard_Failure("the helix's turns meet in more than one element");
+      }
+      found = of_a(i);
+    }
+  }
+  if (found.IsNull()) {
+    throw Standard_Failure("the helix's turns don't meet");
+  }
+  return found;
+}
+
+// The history of a helix swept from `profile` (the face given the pipe), as sweep_helix
+// says.
+void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
+                   rust::Vec<HistoryEntry> &history) {
+  ShapeMap results[4];
+  TopExp::MapShapes(build.solid, TopAbs_VERTEX, results[0]);
+  TopExp::MapShapes(build.solid, TopAbs_EDGE, results[1]);
+  TopExp::MapShapes(build.solid, TopAbs_FACE, results[2]);
+  TopExp::MapShapes(build.solid, TopAbs_SOLID, results[3]);
+  auto record = [&](Kind input_kind, int input, Relation relation, const TopoDS_Shape &output,
+                    uint32_t position) {
+    if (output.IsNull()) {
+      throw Standard_Failure("the helix's pipe made nothing of a profile element");
+    }
+    const TopoDS_Shape fixed = build.fixed.IsNull() ? output : build.fixed->Value(output);
+    const Kind kind = fixed.IsNull() ? Kind::Other : kind_of(fixed.ShapeType());
+    const int index =
+        kind == Kind::Other ? 0 : results[static_cast<uint8_t>(kind)].FindIndex(fixed);
+    history.push_back(HistoryEntry{0, input_kind, static_cast<uint32_t>(input), relation, kind,
+                                   static_cast<uint32_t>(index), position});
+  };
+  // The path's edges in order, one a turn: as BRepFill_Pipe explores them.
+  std::vector<TopoDS_Edge> spine;
+  for (BRepTools_WireExplorer path(build.path); path.More(); path.Next()) {
+    spine.push_back(path.Current());
+  }
+  const uint32_t turns = static_cast<uint32_t>(spine.size());
+  if (turns == 0) {
+    throw Standard_Failure("the helix's path has no edge");
+  }
+  const TopoDS_Shape first = build.pipe->FirstShape();
+  const TopoDS_Shape last = build.pipe->LastShape();
+  record(Kind::Face, 1, Relation::Modified, first, 1);
+  record(Kind::Face, 1, Relation::Generated, last, turns);
+  record(Kind::Face, 1, Relation::Generated, build.solid, 1);
+  for (TopAbs_ShapeEnum type : {TopAbs_EDGE, TopAbs_VERTEX}) {
+    const Kind input_kind = kind_of(type);
+    ShapeMap elements;
+    TopExp::MapShapes(profile, type, elements);
+    for (int i = 1; i <= elements.Extent(); ++i) {
+      std::vector<TopoDS_Shape> sides;
+      for (const TopoDS_Edge &edge : spine) {
+        sides.push_back(build.pipe->Generated(edge, elements(i)));
+      }
+      record(input_kind, i, Relation::Modified, shared(sides.front(), first, type), 1);
+      for (uint32_t turn = 1; turn <= turns; ++turn) {
+        const TopoDS_Shape &side = sides[turn - 1];
+        record(input_kind, i, Relation::Generated, side, turn);
+        const TopoDS_Shape &next = turn < turns ? sides[turn] : last;
+        record(input_kind, i, Relation::Generated, shared(side, next, type), turn);
+      }
+    }
+  }
+}
+} // namespace
+
+std::unique_ptr<Shape> sweep_helix(const Shape &faces, Point3 origin, Point3 direction,
+                                   HelixHow how, rust::Vec<HistoryEntry> &history) {
+  TopoDS_Face face;
+  for (TopExp_Explorer explorer(faces.shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+    if (!face.IsNull()) {
+      throw Standard_Failure("a helix sweeps one face");
+    }
+    face = TopoDS::Face(explorer.Current());
+  }
+  if (face.IsNull()) {
+    throw Standard_Failure("a helix sweeps one face");
+  }
+  // A copy, as sweep_prism's Copy: the pipe builds on its profile's edges and vertices, and
+  // the tolerances raised after it would raise theirs. Its elements are the face's, in order.
+  const TopoDS_Face copy = TopoDS::Face(BRepBuilderAPI_Copy(face).Shape());
+  const silico_helix::HelixInput input{copy,
+                                       gp_Pnt(origin.x, origin.y, origin.z),
+                                       gp_Dir(direction.x, direction.y, direction.z),
+                                       how.pitch,
+                                       how.whole,
+                                       how.part,
+                                       how.left,
+                                       how.reversed};
+  silico_helix::HelixBuild build = silico_helix::build_helix(input);
+  capture_helix(build, copy, history);
+  return std::make_unique<Shape>(Shape{build.solid});
+}
+
+double helix_reach(const Shape &faces, Point3 origin, Point3 direction) {
+  TopoDS_Face face;
+  for (TopExp_Explorer explorer(faces.shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+    face = TopoDS::Face(explorer.Current());
+  }
+  if (face.IsNull()) {
+    throw Standard_Failure("a helix sweeps one face");
+  }
+  const gp_Vec from(gp_Pnt(origin.x, origin.y, origin.z), silico_helix::profile_centre(face));
+  const gp_Vec along(direction.x, direction.y, direction.z);
+  return (from - along * from.Dot(along)).Magnitude();
 }
 
 // `shape`'s shapes, a compound's every child's that isn't a compound itself, in order:

@@ -71,14 +71,14 @@ use silico_protocol::vec3::{dot, sub};
 use silico_protocol::{
     Algorithm, DESCRIBE_BATCH, Description, DragBegin, EdgeCurve, EdgeDescription, FaceDescription,
     FaceFrame, Moved, PointPlace, Reply, ShapeSummary, SketchSystem, SolveStatus, Solved, Surface,
-    Tag, area_and_perimeter, loop_area,
+    Tag, area_and_perimeter, helix_turns, loop_area,
 };
 
 use crate::kernel::{
     Axis, Blob, BooleanOp, BuiltData, ClientId, Clients, CopiesOp, Curve, ElementCounts,
-    ElementFate, ElementKind, ElementRef, Ends, FaceRegions, Generation, History, InputHistory,
-    Kernel, KernelRequest, Op, Placement, Primitive, Region, Reported, ShapeData, SketchPlane,
-    SweepKind, ThickJoin, Topology, cone_caps, primitive_counts,
+    ElementFate, ElementKind, ElementRef, Ends, FaceRegions, Generation, Hand, History,
+    InputHistory, Kernel, KernelRequest, Op, Placement, Primitive, Region, Reported, ShapeData,
+    SketchPlane, SweepKind, ThickJoin, Topology, cone_caps, primitive_counts,
 };
 use crate::pool::{ClientQueues, ClientTask, MAX_WORKERS, Outcome, Pending, deliver};
 use crate::sketch::{DragStarted, SketchSolver, SolveStopper};
@@ -1021,6 +1021,30 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                 angle: *angle,
             },
         ),
+        Op::HelixSweep {
+            faces,
+            axis,
+            pitch,
+            whole,
+            part,
+            hand,
+            reversed,
+        } => {
+            // The values checked again, as the worker does.
+            silico_protocol::check_helix(axis.origin, axis.direction, *pitch, *whole, *part)
+                .map_err(|invalid| crate::kernel::refused("helix", None, invalid))?;
+            swept(
+                faces,
+                Sweep::Helix {
+                    axis: *axis,
+                    pitch: *pitch,
+                    whole: *whole,
+                    part: *part,
+                    left: *hand == Hand::Left,
+                    reversed: *reversed,
+                },
+            )
+        }
         Op::Summarize { shape } => Ok(Reply::Summary(Symbolic::read(shape)?.summary())),
         Op::Tessellate {
             shape,
@@ -1348,13 +1372,42 @@ fn swept(faces: &ShapeData, sweep: Sweep) -> Result<Reply, Error> {
             silico_protocol::check_axis_in_plane(normal, axis.direction),
             "axis",
         )?,
+        // The kernel refuses a helix of several faces, or about an axis out of their plane,
+        // as a value it can't take.
+        Sweep::Helix { axis, pitch, .. } => {
+            let refused = |parameter: &str, message: String| {
+                crate::worker::failure_error(
+                    "HelixSweep",
+                    silico_protocol::Failure::new(silico_protocol::Refusal::InvalidParameter {
+                        parameter: parameter.to_owned(),
+                        message,
+                    }),
+                )
+            };
+            if regions.regions.len() != 1 {
+                return Err(refused(
+                    "faces",
+                    format!("a helix sweeps one face, got {}", regions.regions.len()),
+                ));
+            }
+            silico_protocol::check_helix_axis_in_plane(normal, axis.direction)
+                .map_err(|invalid| refused("axis", invalid.message))?;
+            // The distance from the axis of the faces' box centre, as the kernel measures it.
+            let [low, high] = Measured::faces(&regions).bounds;
+            let from = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0 - axis.origin[k]);
+            let along = dot(from, axis.direction);
+            let off = [0, 1, 2].map(|k| from[k] - along * axis.direction[k]);
+            let reach = dot(off, off).sqrt();
+            silico_protocol::check_helix_steepness(pitch, reach)
+                .map_err(|invalid| refused(invalid.parameter, invalid.message))?;
+        }
     }
     let made = Symbolic::read(faces)?;
     let layout = FacesLayout::of(&regions);
-    let numbers = SweepNumbers::of(&layout, sweep.kind());
+    let numbers = sweep.numbering(&layout);
     let history = History {
         inputs: vec![numbers.fates()],
-        result: numbers.counts,
+        result: numbers.counts(),
         ends: Ends::default(),
         topology: numbers.topology(&layout),
     };
@@ -1403,15 +1456,36 @@ fn flat_check(
 /// A sweep of faces, as the fake keeps it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sweep {
-    Prism { start: [f64; 3], vector: [f64; 3] },
-    Revolution { axis: Axis, start: f64, angle: f64 },
+    Prism {
+        start: [f64; 3],
+        vector: [f64; 3],
+    },
+    Revolution {
+        axis: Axis,
+        start: f64,
+        angle: f64,
+    },
+    Helix {
+        axis: Axis,
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        left: bool,
+        reversed: bool,
+    },
 }
 
 impl Sweep {
-    fn kind(&self) -> SweepKind {
+    /// How it numbers its result, from its faces' layout.
+    fn numbering(&self, layout: &FacesLayout) -> Numbering {
         match *self {
-            Sweep::Prism { .. } => SweepKind::Prism,
-            Sweep::Revolution { angle, .. } => SweepKind::of_turn(angle),
+            Sweep::Prism { .. } => Numbering::Sweep(SweepNumbers::of(layout, SweepKind::Prism)),
+            Sweep::Revolution { angle, .. } => {
+                Numbering::Sweep(SweepNumbers::of(layout, SweepKind::of_turn(angle)))
+            }
+            Sweep::Helix { whole, part, .. } => {
+                Numbering::Helix(HelixNumbers::of(layout, helix_turns(whole, part)))
+            }
         }
     }
 
@@ -1422,6 +1496,14 @@ impl Sweep {
             Sweep::Revolution { axis, start, angle } => {
                 silico_protocol::check_revolution(axis.origin, axis.direction, start, angle).is_ok()
             }
+            Sweep::Helix {
+                axis,
+                pitch,
+                whole,
+                part,
+                ..
+            } => silico_protocol::check_helix(axis.origin, axis.direction, pitch, whole, part)
+                .is_ok(),
         }
     }
 
@@ -1436,7 +1518,17 @@ impl Sweep {
             Sweep::Revolution { axis, .. } => {
                 silico_protocol::check_axis_in_plane(normal, axis.direction).is_ok()
             }
+            Sweep::Helix { axis, .. } => {
+                silico_protocol::check_helix_axis_in_plane(normal, axis.direction).is_ok()
+            }
         }
+    }
+
+    /// Whether it sweeps `regions`' faces, as the kernel's checks have it: out of their plane
+    /// ([`Sweep::leaves`]), and a helix one face only.
+    fn sweeps(&self, regions: &FaceRegions) -> bool {
+        self.leaves(regions.plane.normal())
+            && (!matches!(self, Sweep::Helix { .. }) || regions.regions.len() == 1)
     }
 
     /// Its values, in the order a shape's bytes write them.
@@ -1449,6 +1541,25 @@ impl Sweep {
                 .chain(axis.direction)
                 .chain([start, angle])
                 .collect(),
+            Sweep::Helix {
+                axis,
+                pitch,
+                whole,
+                part,
+                left,
+                reversed,
+            } => axis
+                .origin
+                .into_iter()
+                .chain(axis.direction)
+                .chain([
+                    pitch,
+                    f64::from(whole),
+                    part,
+                    f64::from(u8::from(left)),
+                    f64::from(u8::from(reversed)),
+                ])
+                .collect(),
         }
     }
 
@@ -1456,6 +1567,7 @@ impl Sweep {
         match self {
             Sweep::Prism { .. } => "prism",
             Sweep::Revolution { .. } => "revolution",
+            Sweep::Helix { .. } => "helix",
         }
     }
 
@@ -1473,9 +1585,219 @@ impl Sweep {
                 start,
                 angle,
             },
+            ("helix", &[ox, oy, oz, dx, dy, dz, pitch, whole, part, left, reversed]) => {
+                Sweep::Helix {
+                    axis: Axis {
+                        origin: [ox, oy, oz],
+                        direction: [dx, dy, dz],
+                    },
+                    pitch,
+                    whole: exact_u32(whole)?,
+                    part,
+                    left: flag(left)?,
+                    reversed: flag(reversed)?,
+                }
+            }
             _ => return None,
         };
         sweep.checked().then_some(sweep)
+    }
+}
+
+/// A whole number written as a shape's value, as a `u32`: none for one that isn't exactly
+/// one.
+fn exact_u32(value: f64) -> Option<u32> {
+    let whole = value as u32;
+    (f64::from(whole) == value).then_some(whole)
+}
+
+/// A flag written as a shape's value, 0 or 1.
+fn flag(value: f64) -> Option<bool> {
+    if value == 0.0 {
+        Some(false)
+    } else if value == 1.0 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// How a sweep's result is numbered: a prism's or a revolution's, or a helix's.
+enum Numbering {
+    Sweep(SweepNumbers),
+    Helix(HelixNumbers),
+}
+
+impl Numbering {
+    fn counts(&self) -> ElementCounts {
+        match self {
+            Numbering::Sweep(numbers) => numbers.counts,
+            Numbering::Helix(numbers) => numbers.counts(),
+        }
+    }
+
+    fn fates(&self) -> InputHistory {
+        match self {
+            Numbering::Sweep(numbers) => numbers.fates(),
+            Numbering::Helix(numbers) => numbers.fates(),
+        }
+    }
+
+    fn topology(&self, layout: &FacesLayout) -> Topology {
+        match self {
+            Numbering::Sweep(numbers) => numbers.topology(layout),
+            Numbering::Helix(numbers) => numbers.topology(layout),
+        }
+    }
+}
+
+/// How the fake numbers a helix's result, of T turns, from its one face's E edges and V
+/// vertices, as `History::helix_fault` has its history. Edge i's side face in turn t is face
+/// (t − 1)·E + i, then the start face E·T + 1 and the end face E·T + 2; edge i where turn b
+/// ends (b from 0, the start) is edge b·E + i, and vertex j's side edge in turn t is edge
+/// E·(T + 1) + (t − 1)·V + j; vertex j where turn b ends is vertex b·V + j; the one solid 1.
+struct HelixNumbers {
+    turns: u32,
+    edges: u32,
+    vertices: u32,
+}
+
+impl HelixNumbers {
+    fn of(layout: &FacesLayout, turns: u32) -> Self {
+        Self {
+            turns,
+            edges: layout.counts.edges,
+            vertices: layout.counts.vertices,
+        }
+    }
+
+    fn counts(&self) -> ElementCounts {
+        let (e, v, t) = (self.edges, self.vertices, self.turns);
+        ElementCounts {
+            faces: e.saturating_mul(t).saturating_add(2),
+            edges: e
+                .saturating_mul(t.saturating_add(1))
+                .saturating_add(v.saturating_mul(t)),
+            vertices: v.saturating_mul(t.saturating_add(1)),
+            solids: 1,
+        }
+    }
+
+    /// Edge i where turn b ends, vertex j's side edge in turn t, and vertex j where turn b
+    /// ends.
+    fn bound(&self, b: u32, i: u32) -> u32 {
+        b * self.edges + i
+    }
+
+    fn side_edge(&self, t: u32, j: u32) -> u32 {
+        self.edges * (self.turns + 1) + (t - 1) * self.vertices + j
+    }
+
+    fn vertex(&self, b: u32, j: u32) -> u32 {
+        b * self.vertices + j
+    }
+
+    fn fates(&self) -> InputHistory {
+        let (e, t) = (self.edges, self.turns);
+        let r = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        let fate = |start: Reported, mut generated: Vec<Reported>| {
+            generated.sort();
+            ElementFate {
+                kept: None,
+                modified: vec![start],
+                generated,
+            }
+        };
+        use ElementKind::{Edge, Face, Solid, Vertex};
+        InputHistory {
+            faces: vec![fate(
+                r(Face, e * t + 1, 1),
+                vec![r(Face, e * t + 2, t), r(Solid, 1, 1)],
+            )],
+            edges: (1..=e)
+                .map(|i| {
+                    fate(
+                        r(Edge, i, 1),
+                        (1..=t)
+                            .flat_map(|turn| {
+                                [
+                                    r(Edge, self.bound(turn, i), turn),
+                                    r(Face, (turn - 1) * e + i, turn),
+                                ]
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+            vertices: (1..=self.vertices)
+                .map(|j| {
+                    fate(
+                        r(Vertex, j, 1),
+                        (1..=t)
+                            .flat_map(|turn| {
+                                [
+                                    r(Vertex, self.vertex(turn, j), turn),
+                                    r(Edge, self.side_edge(turn, j), turn),
+                                ]
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// How the result's elements bound each other, by the numbering above, from the face's.
+    fn topology(&self, layout: &FacesLayout) -> Topology {
+        let (e, t) = (self.edges, self.turns);
+        let sorted = |mut list: Vec<u32>| {
+            list.sort_unstable();
+            list
+        };
+        let input = &layout.topology;
+        let mut topology = Topology::default();
+        // Edge i's side face in turn t: its edge where the turn before ends and where this
+        // one does, and its vertices' side edges in the turn.
+        for turn in 1..=t {
+            for (i, ends) in (1u32..).zip(&input.edge_vertices) {
+                let edges: Vec<u32> = [self.bound(turn - 1, i), self.bound(turn, i)]
+                    .into_iter()
+                    .chain(ends.iter().map(|&j| self.side_edge(turn, j)))
+                    .collect();
+                topology.outer_edges.push(sorted(edges.clone()));
+                topology.face_edges.push(edges);
+            }
+        }
+        // The start face and the end face: the face's own edges where the helix starts and
+        // where it ends.
+        for b in [0, t] {
+            for (all, outer) in input.face_edges.iter().zip(&input.outer_edges) {
+                topology
+                    .face_edges
+                    .push(all.iter().map(|&i| self.bound(b, i)).collect());
+                topology
+                    .outer_edges
+                    .push(sorted(outer.iter().map(|&i| self.bound(b, i)).collect()));
+            }
+        }
+        for b in 0..=t {
+            topology.edge_vertices.extend(
+                input
+                    .edge_vertices
+                    .iter()
+                    .map(|ends| ends.iter().map(|&j| self.vertex(b, j)).collect()),
+            );
+        }
+        for turn in 1..=t {
+            topology.edge_vertices.extend(
+                (1..=self.vertices).map(|j| vec![self.vertex(turn - 1, j), self.vertex(turn, j)]),
+            );
+        }
+        topology.solid_faces = vec![(1..=e * t + 2).collect()];
+        topology
     }
 }
 
@@ -2258,7 +2580,7 @@ impl Symbolic {
                     && *input == index - 1
                     && matches!(
                         steps.get(*input),
-                        Some(Step::Faces(regions)) if sweep.leaves(regions.plane.normal())
+                        Some(Step::Faces(regions)) if sweep.sweeps(regions)
                     ))
                 .then_some(2),
             };
@@ -2368,8 +2690,8 @@ impl Symbolic {
                 Step::Sweep { input, sweep } => match self.0.get(*input) {
                     Some(Step::Faces(regions)) => {
                         let layout = FacesLayout::of(regions);
-                        let numbers = SweepNumbers::of(&layout, sweep.kind());
-                        (numbers.topology(&layout), numbers.counts)
+                        let numbers = sweep.numbering(&layout);
+                        (numbers.topology(&layout), numbers.counts())
                     }
                     _ => Default::default(),
                 },
@@ -2611,9 +2933,7 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
             usize::from(*with_tool) + placements.len(),
         ),
         Step::Sweep { input, sweep } => match steps.get(*input) {
-            Some(Step::Faces(regions)) => {
-                SweepNumbers::of(&FacesLayout::of(regions), sweep.kind()).counts
-            }
+            Some(Step::Faces(regions)) => sweep.numbering(&FacesLayout::of(regions)).counts(),
             _ => ElementCounts::default(),
         },
     }
@@ -2730,7 +3050,11 @@ impl Measured {
     /// that box (exact for a rectangle swept square). A revolution, by Pappus's theorems with
     /// the faces' box centre at distance r̄ from the axis: A·r̄·θ, P·r̄·θ (and 2A, short of a
     /// whole turn), the centre where the axis's point is, and a cube about it reaching as far
-    /// as the faces' box's farthest corner.
+    /// as the faces' box's farthest corner. A helix of T turns at pitch p, by the same
+    /// theorems with the box centre at r̄ from the axis: A·2π·r̄·T, P·T·√((2π·r̄)² + p²) + 2A,
+    /// the centre on the axis halfway along the helix's height p·T from the box centre's
+    /// (back along the axis when reversed), and a cube about it reaching as far as the faces'
+    /// box's farthest corner from the axis's point, and half the height further.
     fn swept(regions: &FaceRegions, sweep: &Sweep) -> Self {
         let faces = Measured::faces(regions);
         let mut perimeter = 0.0;
@@ -2783,6 +3107,38 @@ impl Measured {
                         axis.origin.map(|c| c - reach),
                         axis.origin.map(|c| c + reach),
                     ],
+                )
+            }
+            Sweep::Helix {
+                axis,
+                pitch,
+                whole,
+                part,
+                reversed,
+                ..
+            } => {
+                let turns = f64::from(whole) + part;
+                let w = [0, 1, 2].map(|k| middle[k] - axis.origin[k]);
+                let along = dot(w, axis.direction);
+                let radius = size([0, 1, 2].map(|k| w[k] - along * axis.direction[k]));
+                let height = pitch * turns;
+                let rise = if reversed { -height } else { height } / 2.0;
+                let center = [0, 1, 2].map(|k| axis.origin[k] + (along + rise) * axis.direction[k]);
+                let reach = (0..8)
+                    .map(|c: usize| {
+                        let corner =
+                            [0, 1, 2].map(|k| if c >> k & 1 == 1 { high[k] } else { low[k] });
+                        size([0, 1, 2].map(|k| corner[k] - axis.origin[k]))
+                    })
+                    .fold(0.0, f64::max)
+                    + height / 2.0;
+                let tau = std::f64::consts::TAU;
+                (
+                    faces.area * tau * radius * turns,
+                    perimeter * turns * ((tau * radius) * (tau * radius) + pitch * pitch).sqrt()
+                        + 2.0 * faces.area,
+                    center,
+                    [center.map(|c| c - reach), center.map(|c| c + reach)],
                 )
             }
         };
@@ -3109,7 +3465,7 @@ fn parse_step(line: &str) -> Option<Step> {
             input: index(input)?,
             offset: [number(x)?, number(y)?, number(z)?],
         },
-        ("prism" | "revolution", [input, values @ ..]) => Step::Sweep {
+        ("prism" | "revolution" | "helix", [input, values @ ..]) => Step::Sweep {
             input: index(input)?,
             sweep: Sweep::parse(
                 name,

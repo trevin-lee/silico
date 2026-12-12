@@ -69,6 +69,7 @@ struct CopyPlacement;
 enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
+struct HelixHow;
 enum class PlacementKind : uint8_t;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
@@ -368,6 +369,26 @@ std::unique_ptr<Shape> sweep_prism(const Shape &faces, Point3 start, Point3 vect
 std::unique_ptr<Shape> sweep_revolution(const Shape &faces, Point3 origin, Point3 direction,
                                         double start, double angle,
                                         rust::Vec<HistoryEntry> &history);
+
+// `faces`' one face swept along a helix about the axis through `origin` along `direction`,
+// in the face's plane: `how.whole` turns and then `how.part` of one, each advancing
+// `how.pitch`, left-handed or reversed as `how` says, by silico_helix::build_helix (FreeCAD
+// 1.1.3's angle-0 helix, the axis's point moved to the profile's height). The pipe is given a
+// copy of the face, so the faces given are left as they were. Appends the face's history as
+// input 0, numbered by turn (the path's edges in order, from 1): each element's start (on the
+// pipe's first face) Modified at 1; its side in each turn (BRepFill_Pipe's face of a profile
+// edge and a path edge, or edge of a profile vertex and a path edge) Generated at the turn's
+// number; and, for an edge or a vertex, its counterpart where each turn ends (the one its
+// sides there share, or its side and the last face share) Generated at the turn's number;
+// the face's end (the pipe's last face) at the last turn's, and the solid at 1; each through
+// ShapeFix_Solid's reshape. Throws where build_helix does, and where an element's counterpart
+// isn't one element.
+std::unique_ptr<Shape> sweep_helix(const Shape &faces, Point3 origin, Point3 direction,
+                                   HelixHow how, rust::Vec<HistoryEntry> &history);
+
+// How far the centre of `faces`' box (as silico_helix::profile_centre takes it) lies from
+// the axis through `origin` along `direction`, a unit vector.
+double helix_reach(const Shape &faces, Point3 origin, Point3 direction);
 
 // Fuses, cuts, or intersects `base` and `tool` with OCCT's Boolean Operations, as FreeCAD
 // 1.1.3 does (non-destructive, its automatic fuzzy value: 1e-6 of the diagonal of the box

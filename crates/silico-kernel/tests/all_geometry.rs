@@ -131,6 +131,8 @@ mod faces;
 mod fillet;
 #[path = "finite.rs"]
 mod finite;
+#[path = "helix.rs"]
+mod helix;
 #[path = "mesh.rs"]
 mod mesh;
 #[path = "mesh_floor.rs"]
