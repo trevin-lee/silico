@@ -221,7 +221,8 @@ impl History {
     /// ([`History::validate`]), and checked by the sweep's rule
     /// ([`History::path_sweep_fault`]): the pairs, or what's wrong. The core's reader runs
     /// this on every reply and keeps the raw history, so what's cached is the worker's and
-    /// the pairs are always the running core's; naming pairs it again.
+    /// the pairs are always the running core's; whatever names a sweep's elements must pair
+    /// it again (M6.S4).
     pub fn checked_path_sweep(&self, closed: bool) -> Result<History, String> {
         let paired = self.paired_path_sweep(closed)?;
         paired.validate(2)?;

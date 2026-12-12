@@ -4287,8 +4287,10 @@ mod tests {
         }
     }
 
-    /// The fake's sweep along `path`, checked as the core reads the kernel's: a history
-    /// for the face and the path, its topology sound, and the sweep's rule kept.
+    /// The fake's sweep along `path`, checked as the core reads the kernel's (a history for
+    /// the face and the path, its topology sound, and the sweep's rule kept), with its
+    /// history paired: unlike the core's reader, which keeps the raw history, this returns
+    /// the pairs, as whatever names a sweep's elements will read them.
     fn swept_along(
         faces: ShapeData,
         path: SweepPath,

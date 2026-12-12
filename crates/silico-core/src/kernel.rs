@@ -1268,7 +1268,7 @@ fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<Bui
 /// topology and the pairs checked ([`History::checked_path_sweep`], ARCHITECTURE.md,
 /// invariant 2). The result keeps the raw history, as the worker sent it: what the cache
 /// keeps is the worker's alone (keyed by its identity), and whatever names the sweep's
-/// elements pairs it again, as the running core pairs it.
+/// elements must pair it again, as the running core pairs it (M6.S4).
 fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(2);
     move |name, reply| {

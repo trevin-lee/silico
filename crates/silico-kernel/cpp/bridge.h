@@ -442,12 +442,12 @@ SweepPlaces sweep_places(const Shape &faces, rust::Slice<const Point3> points,
 // takes a profile's: each point a vertex, each curve an edge, an arc's and a circle's frame x
 // the plane's), closed or open as `how` says, each loop by OCCT's MakePipeShell as sweep.h
 // sets it up (docs/ports/sweep.md, section 7), placed where OCCT places it (the caller has
-// compared sweep_places's placements with the core's first, which refuses a face reversed
-// or moved). Returns null with `facts.not_done` and `facts.status` when a loop's pipe isn't
-// done. Otherwise appends the
-// history as OCCT gives it, the face as input 0 and the path as input 1, and an open path's
-// start and end faces to `ends` (capture_path_sweep), and returns the solid. Throws for a path
-// or face sweep.h refuses.
+// compared sweep_places's placements with the core's first, and refused a face sweep_places
+// found reversed or moved). Returns null with `facts.not_done` and `facts.status` when a
+// loop's pipe isn't done. Otherwise appends the history as OCCT gives it, the face as input 0
+// and the path as input 1, and an open path's start and end faces to `ends`
+// (capture_path_sweep), and returns the solid. Throws for a path or face sweep.h refuses, and
+// for a face reversed or moved.
 std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
                                    rust::Slice<const FaceCurve> curves, SweepHow how,
                                    rust::Vec<HistoryEntry> &history, EndFaces &ends,

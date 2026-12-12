@@ -2,9 +2,10 @@
 //! degenerate requests to the protocol's checks (`check_sweep`, `SweepPath::check`), the
 //! kernel's `sweep_along`, and the core's reader of its reply (`KernelRequest::sweep_along`,
 //! whose history check, `History::checked_path_sweep`, pairs OCCT's history and turns any
-//! reply off the sweep's rule into a worker's protocol error). Every volume and area is worked by hand (Pappus's
-//! theorems and Cavalieri's principle); a case the code may refuse is held to a refusal as
-//! data, never a crash, a protocol error, or a message that contradicts itself.
+//! reply off the sweep's rule into a worker's protocol error). Every volume and area is
+//! worked by hand (Pappus's theorems and Cavalieri's principle); a case the code may refuse
+//! is held to a refusal as data, never a crash, a protocol error, or a message that
+//! contradicts itself.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -352,7 +353,9 @@ fn two_half_circles_joined_on_an_arcs_axis_build_as_the_disc_does() {
     match through_core(&mut k, &halves, &quarter(3.0), Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("two halves", &s, 13.5 * PI * PI);
-            assert!(built.history.checked_path_sweep(false).is_ok());
+            if let Err(fault) = built.history.checked_path_sweep(false) {
+                panic!("off the sweep's rule: {fault}");
+            }
         }
         Err(e) => {
             assert_refused_as_data("two halves", &e);
@@ -471,7 +474,9 @@ fn an_arc_just_short_of_a_whole_turn_sweeps_an_open_ring() {
     match through_core(&mut k, &disc_regions(2.0), &along, Follow, 0.0) {
         Ok((built, s)) => {
             assert_valid_volume("open ring", &s, 80.0 * PI * theta);
-            assert!(built.history.checked_path_sweep(false).is_ok());
+            if let Err(fault) = built.history.checked_path_sweep(false) {
+                panic!("off the sweep's rule: {fault}");
+            }
         }
         Err(e) => {
             assert_refused_as_data("open ring", &e);
@@ -724,7 +729,9 @@ fn a_square_whose_corner_is_the_paths_start_builds_through_the_core() {
             "unit square: box {low:?} to {high:?}"
         );
     }
-    assert!(built.history.checked_path_sweep(false).is_ok());
+    if let Err(fault) = built.history.checked_path_sweep(false) {
+        panic!("off the sweep's rule: {fault}");
+    }
 }
 
 /// The fake kernel's answer to `request`.
