@@ -379,26 +379,27 @@ fn a_copies_booleans_cells_name_only_its_inputs_each_set_once_in_order() {
     );
     assert_eq!(
         with(vec![vec![]]).validate(3),
-        Err("a cell has no input holding it".to_owned())
+        Err("cell 1 has no input holding it".to_owned())
     );
     assert_eq!(
         with(vec![vec![1, 0]]).validate(3),
-        Err("cell 0's holders aren't sorted, or repeat an input".to_owned())
+        Err("cell 1's holders aren't sorted, or repeat an input".to_owned())
     );
-    // Named by its place in the list, however many inputs hold it.
+    // Named by its place in the list, counted from 1 as the inputs are, however many
+    // inputs hold it.
     assert_eq!(
         with(vec![vec![0], vec![1, 1]]).validate(3),
-        Err("cell 1's holders aren't sorted, or repeat an input".to_owned())
+        Err("cell 2's holders aren't sorted, or repeat an input".to_owned())
     );
     // Input 3 is the fourth, of an operation of three.
     assert_eq!(
         with(vec![vec![0, 3]]).validate(3),
-        Err("a cell is held by input 4, but the operation had 3".to_owned())
+        Err("cell 1 is held by input 4, but the operation had 3".to_owned())
     );
     assert_eq!(with(vec![vec![0, 2]]).validate(3), Ok(()));
     // The last input a cell could name, worded without overflowing.
     assert_eq!(
         with(vec![vec![0, u32::MAX]]).validate(3),
-        Err("a cell is held by input 4294967296, but the operation had 3".to_owned())
+        Err("cell 1 is held by input 4294967296, but the operation had 3".to_owned())
     );
 }

@@ -432,7 +432,7 @@ fn a_history_whose_cell_names_the_last_input_there_could_be_is_refused_in_words(
     // build, "input 0" in a release one); worded in u64, it's the input past the last.
     assert_eq!(
         history.validate(3),
-        Err("a cell is held by input 4294967296, but the operation had 3".to_owned())
+        Err("cell 2 is held by input 4294967296, but the operation had 3".to_owned())
     );
 }
 

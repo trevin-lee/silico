@@ -280,9 +280,9 @@ impl History {
         if !self.cells.windows(2).all(|w| w[0] < w[1]) {
             return Err("the cells aren't sorted, or repeat a set of holders".to_owned());
         }
-        for (n, cell) in self.cells.iter().enumerate() {
+        for (n, cell) in (1_u64..).zip(&self.cells) {
             if cell.is_empty() {
-                return Err("a cell has no input holding it".to_owned());
+                return Err(format!("cell {n} has no input holding it"));
             }
             if !cell.windows(2).all(|w| w[0] < w[1]) {
                 return Err(format!(
@@ -291,7 +291,7 @@ impl History {
             }
             if let Some(&input) = cell.iter().find(|&&i| i as usize >= inputs) {
                 return Err(format!(
-                    "a cell is held by input {}, but the operation had {inputs}",
+                    "cell {n} is held by input {}, but the operation had {inputs}",
                     u64::from(input) + 1
                 ));
             }
