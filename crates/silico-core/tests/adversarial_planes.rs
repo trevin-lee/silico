@@ -577,7 +577,6 @@ fn three_points_naming_one_point_says_one_point() {
     );
 }
 
-/// How long `validate` takes on `text`'s document, or `None` past `limit` (left running).
 /// The CPU time the gate takes on `text`'s document, its thread's alone (so a loaded
 /// machine doesn't change it), failing if it hasn't finished within `hang` of wall time.
 fn gate_spends(text: String, hang: Duration) -> Duration {
