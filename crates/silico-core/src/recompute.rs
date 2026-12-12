@@ -11480,7 +11480,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 8`, M6.12's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 9`, the helix's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -11503,7 +11503,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "6647233bd81924259d72c4ec20c141070f5137f9a127eb895357da27d0dcef52"
+            "5b025cafad4b00bbdd6c6c49f9ede59d942df7e8875fb41b11a69da0241c130b"
         );
         let cut = naming_key(
             made,
@@ -11513,7 +11513,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "6b2b085feb85f72cf82da3ccb0259732f5dff392ba538e7c6b5e10bacc35098e"
+            "58adefb0cb4bd766f87c0ccffba6c008ce82539a1ff2f448be6184dc796d809e"
         );
         let shell = naming_key(
             made,
@@ -11523,7 +11523,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "ceed3fec7898f9835a66925ad00ffb6d288635950b8ef6e915b2879e1831f4dd"
+            "e5aa0951adc9d7d97627ece2332bdadfe5cd57c40d74ce68ba833e160325ca07"
         );
     }
 
@@ -11576,8 +11576,30 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "2f303e22ab17fda24385191e5445249532f8b91e3c892e63e0b310a28d6383fe"
+            "c2185f08d818be6a785d106505a9d21be72b10be792664824359e55ca7198531"
         );
+        // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
+        for (operation, want) in [
+            (
+                OpCode::Helix,
+                "d18b4c4f454d5ddb777f1d1e6d594d449a450ff50bdc19538a5122705aa27a76",
+            ),
+            (
+                OpCode::HelixCut,
+                "7dc2f9c154ba62fb0829538158981264761b4d16e7ae92466a0fff17ae3f0f02",
+            ),
+        ] {
+            let helix = Naming::Sweep(Arc::new(SweepNaming {
+                operation,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
     }
 
     /// A pattern's naming key, pinned as a sweep's is (M6.3's mutants: no test held its
@@ -11606,7 +11628,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "2c3a1052f05ec9dc6d7add0ef2b3e14a0efd81c19b66ce3daf10981d43772bc6"
+            "e1a0a9f3b01b9212ae34bdc632b48808c6002ab91eca1a5d93584c8aaa695f4f"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -11634,7 +11656,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "e04e8bd32574fd2f2887c3ab75bdd8b80139628fdf2c7a88243947d1b1dbc4f1"
+            "236b7a7fa2cb90532c409cbacb5f10b384c39453aabcd03c084b8de2794aebd8"
         );
     }
 
@@ -11661,7 +11683,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "260c31a173275da5fb1f6f193116ea9856a4e59643a1d4c42bd7b9785d7e799c"
+            "977b8d1a233b5141c00c9b58ef3ea782fcdb79cb3df48731f98ee6f3a6fc82a4"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -12191,7 +12213,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 9, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

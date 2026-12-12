@@ -1,0 +1,394 @@
+//! The helix on the fake kernel: what its rebuild sends (docs/ports/helix.md, section 7.3),
+//! each value by hand from the document's numbers: the axis placed by the sketch's plane,
+//! the pitch, and the whole turns and the part of one worked out in nanometres; which edits
+//! sweep again (the keys); and the rebuild's refusals in section 7.4's words. The geometry is
+//! the real kernel's (silico-kernel's `helix_documents.rs`); the fake builds symbols, so only
+//! requests and outcomes are read.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use silico_core::ErrorCode;
+use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::kernel::Op;
+use silico_core::recompute::{Model, Recompute};
+use silico_protocol::Hand;
+
+use super::helices::{Helix, spring};
+use super::pattern_docs::{failure, summary};
+use super::sweeps::{box_at, circles, rectangle, sketch_of};
+
+fn engine() -> Recompute<FakeKernel> {
+    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
+}
+
+fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
+    super::pattern_docs::published(engine, features, Duration::from_secs(60))
+}
+
+/// What one helix request held: its axis's point and direction, pitch, whole turns, part
+/// turn, hand, and way.
+type Sent = ([f64; 3], [f64; 3], f64, u32, f64, Hand, bool);
+
+/// Every helix request sent, in order.
+fn helices(kernel: &FakeKernel) -> Vec<Sent> {
+    kernel
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::HelixSweep {
+                axis,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+                ..
+            } => Some((
+                axis.origin,
+                axis.direction,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The one helix request `features` sends, on a fresh rebuild.
+fn sent(features: &[String]) -> Sent {
+    let rebuild = engine();
+    published(&rebuild, features);
+    let sent = helices(rebuild.kernel());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    sent[0]
+}
+
+/// The plan's disc, r 1 at `[x, y]` on the xz sketch `s0000001`.
+fn disc_at(at: [f64; 2]) -> String {
+    circles("s0000001", "xz", &[(at, 1.0)])
+}
+
+const UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+#[test]
+fn a_helixs_request_holds_its_axis_placed_its_pitch_and_its_turns_in_integers() {
+    // The spring: about the xz sketch's y axis, the model's +z through the origin; 20 at
+    // pitch 5 is 4 whole turns and no part.
+    assert_eq!(
+        sent(&[disc_at([10.0, 0.0]), spring("5", "20")]),
+        ([0.0; 3], UP, 5.0, 4, 0.0, Hand::Right, false)
+    );
+    // 22.5 at 5: 4 turns and a half.
+    let (_, _, _, whole, part, ..) = sent(&[disc_at([10.0, 0.0]), spring("5", "22.5")]);
+    assert_eq!((whole, part), (4, 0.5));
+    // Section 7.8: 2.1 at 0.7 is 3 turns and no part (2.1/0.7 is 3.0000000000000004 in
+    // floating point), and 0.3 at 0.1 is 3 and no part (2.9999999999999996).
+    for (pitch, height, radius) in [("0.7", "2.1", 0.25), ("0.1", "0.3", 0.04)] {
+        let (_, _, p, whole, part, ..) = sent(&[
+            circles("s0000001", "xz", &[([5.0, 0.0], radius)]),
+            spring(pitch, height),
+        ]);
+        assert_eq!((whole, part), (3, 0.0), "{height} at {pitch}");
+        assert_eq!(p, if pitch == "0.7" { 0.7 } else { 0.1 });
+    }
+    // The least part a helix takes, 1e-5 of a turn: 50 nm of a 5 mm pitch.
+    let (_, _, _, whole, part, ..) = sent(&[disc_at([10.0, 0.0]), spring("5", "20.00005")]);
+    assert_eq!((whole, part), (4, 50.0 / 5_000_000.0));
+    // A left hand, reversed: both sent as they are.
+    let left = Helix {
+        hand: "left",
+        reversed: true,
+        ..Helix::new("5", "20")
+    };
+    assert_eq!(
+        sent(&[disc_at([10.0, 0.0]), left.text()]),
+        ([0.0; 3], UP, 5.0, 4, 0.0, Hand::Left, true)
+    );
+    // The xz sketch's x axis: the model's +x.
+    let along_x = Helix {
+        axis: "x_axis",
+        ..Helix::new("5", "20")
+    };
+    assert_eq!(
+        sent(&[disc_at([0.0, 10.0]), along_x.text()]).1,
+        [1.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_line_of_the_sketch_is_an_axis_from_its_from_towards_its_to() {
+    // On xy, a construction line from (0, 3) to (0, 5): the axis through (0, 3, 0) along
+    // +y, its direction the line's divided by its length 2.
+    let sketch = sketch_of(
+        "s0000001",
+        "xy",
+        &[
+            r#"{"id": "pc000001", "x": 10, "y": 0, "construction": false}"#.to_owned(),
+            r#"{"id": "pa000001", "x": 0, "y": 3, "construction": true}"#.to_owned(),
+            r#"{"id": "pa000002", "x": 0, "y": 5, "construction": true}"#.to_owned(),
+        ],
+        &[
+            r#"{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}"#
+                .to_owned(),
+        ],
+        &[
+            r#"{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}"#
+                .to_owned(),
+        ],
+        &[],
+    );
+    let helix = Helix {
+        axis: "na000001",
+        ..Helix::new("5", "20")
+    };
+    assert_eq!(
+        sent(&[sketch, helix.text()]),
+        (
+            [0.0, 3.0, 0.0],
+            [0.0, 1.0, 0.0],
+            5.0,
+            4,
+            0.0,
+            Hand::Right,
+            false
+        )
+    );
+}
+
+#[test]
+fn a_cuts_base_changed_sweeps_nothing_again_and_a_hand_changed_does() {
+    // The sweep's step is keyed by its faces, axis, pitch, turns, hand, and way, never its
+    // base: a taller block cuts again with the helix it had.
+    let thread = |height: f64, hand: &'static str| {
+        vec![
+            box_at("k0000001", [-15.0, -15.0, 0.0], 30.0, 30.0, height),
+            rectangle("s0000001", "xz", [9.0, 1.0], 2.0, 1.0),
+            Helix {
+                hand,
+                ..Helix::new("3", "6").cut("k0000001")
+            }
+            .text(),
+        ]
+    };
+    let rebuild = engine();
+    published(&rebuild, &thread(20.0, "right"));
+    published(&rebuild, &thread(25.0, "right"));
+    assert_eq!(helices(rebuild.kernel()).len(), 1);
+    published(&rebuild, &thread(25.0, "left"));
+    let sent = helices(rebuild.kernel());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].5, Hand::Left);
+}
+
+#[track_caller]
+fn assert_refused(
+    features: &[String],
+    parameter: &str,
+    message: &str,
+    suggestion: &str,
+    elements: &[&str],
+) {
+    let rebuild = engine();
+    let model = published(&rebuild, features);
+    let error = failure(&model, "x0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+    assert_eq!(error.feature(), Some("x0000001"), "{error:?}");
+    assert_eq!(error.parameter(), Some(parameter), "{error:?}");
+    assert_eq!(error.message(), message);
+    assert_eq!(error.suggestion(), Some(suggestion));
+    assert_eq!(error.elements(), elements, "{error:?}");
+    assert_eq!(error.elements_total(), elements.len() as u64, "{error:?}");
+    // Refused before the kernel sees it.
+    assert!(helices(rebuild.kernel()).is_empty());
+}
+
+#[test]
+fn a_profile_that_reaches_its_axis_is_refused_naming_each_curve_that_does() {
+    // Decision 7: a disc centred on the axis crosses it (FreeCAD's H10), one touching it
+    // touches it, and a rectangle with a side on it lies on it, its two sides from it
+    // touching it.
+    for (at, how) in [([0.0, 0.0], "crosses it"), ([1.0, 0.0], "touches it")] {
+        assert_refused(
+            &[disc_at(at), spring("5", "20")],
+            "axis",
+            &format!(
+                "helix x0000001's profile reaches its axis: circle ca000001 {how}, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid"
+            ),
+            "move the profile off the axis, or revolve it instead",
+            &["ca000001"],
+        );
+    }
+    let rebuild = engine();
+    let model = published(
+        &rebuild,
+        &[
+            rectangle("s0000001", "xz", [0.0, 0.0], 5.0, 2.0),
+            spring("5", "20"),
+        ],
+    );
+    let error = failure(&model, "x0000001");
+    assert_eq!(error.parameter(), Some("axis"));
+    let mut elements = error.elements().to_vec();
+    elements.sort();
+    assert_eq!(elements, ["na000001", "na000003", "na000004"]);
+    // The message names the first curve of the profile's loop that reaches the axis.
+    assert_eq!(
+        error.message(),
+        "helix x0000001's profile reaches its axis: line na000001 touches it, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid"
+    );
+    // 1e-7 off it is on it; a nanometre off it is off it.
+    let rebuild = engine();
+    let model = published(
+        &rebuild,
+        &[
+            rectangle("s0000001", "xz", [0.000001, 0.0], 5.0, 2.0),
+            spring("5", "20"),
+        ],
+    );
+    summary(&model, "x0000001");
+}
+
+#[test]
+fn turns_that_meet_are_refused_and_half_a_turn_builds() {
+    // Decision 6: a disc 2 tall at pitch 2 touches its next turn, at 1.5 overlaps it.
+    for (pitch, height, meets) in [("2", "8", "touches"), ("1.5", "6", "overlaps")] {
+        assert_refused(
+            &[disc_at([10.0, 0.0]), spring(pitch, height)],
+            "extent.pitch",
+            &format!(
+                "helix x0000001's turns meet: its profile is 2 mm tall along the axis, and its pitch is {pitch} mm, so each turn {meets} the next"
+            ),
+            "make the pitch more than 2 mm, or the profile shorter along the axis",
+            &[],
+        );
+    }
+    // Half a turn sweeps nothing twice, whatever the pitch; a nanometre over the profile's
+    // height clears its next turn.
+    for (pitch, height) in [("1.5", "0.75"), ("2.000001", "8.000004")] {
+        let rebuild = engine();
+        summary(
+            &published(&rebuild, &[disc_at([10.0, 0.0]), spring(pitch, height)]),
+            "x0000001",
+        );
+    }
+}
+
+#[test]
+fn a_pitch_past_a_hundred_times_the_profiles_radius_is_refused() {
+    // A disc r 0.25 at 1: its box's centre is 1 from the axis, so a pitch of 100 builds and
+    // 100.000001 is refused.
+    let disc = || circles("s0000001", "xz", &[([1.0, 0.0], 0.25)]);
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[disc(), spring("100", "100")]),
+        "x0000001",
+    );
+    assert_refused(
+        &[disc(), spring("100.000001", "100.000001")],
+        "extent.pitch",
+        "helix x0000001's pitch, 100.000001 mm, is more than 100 times its profile's radius, 1 mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
+        "make the pitch at most 100 mm, or move the profile farther from the axis",
+        &[],
+    );
+}
+
+/// A sketch `s0000001` on xz of one polygon of `corners` corners: the bottom from (10, 0)
+/// along x in steps of 0.002, then up to (x, 1) above its last point, and back.
+fn comb(corners: usize) -> String {
+    let bottom = corners - 1;
+    let x = |i: usize| format!("{}.{:03}", 10 + (2 * i) / 1000, (2 * i) % 1000);
+    let mut points: Vec<String> = (0..bottom)
+        .map(|i| {
+            format!(
+                r#"{{"id": "p{:07}", "x": {}, "y": 0, "construction": false}}"#,
+                i + 1,
+                x(i)
+            )
+        })
+        .collect();
+    points.push(format!(
+        r#"{{"id": "p{corners:07}", "x": {}, "y": 1, "construction": false}}"#,
+        x(bottom - 1)
+    ));
+    let lines: Vec<String> = (0..corners)
+        .map(|i| {
+            format!(
+                r#"{{"id": "n{:07}", "from": "p{:07}", "to": "p{:07}", "construction": false}}"#,
+                i + 1,
+                i + 1,
+                (i + 1) % corners + 1
+            )
+        })
+        .collect();
+    sketch_of("s0000001", "xz", &points, &lines, &[], &[])
+}
+
+#[test]
+fn more_curves_or_side_faces_than_a_helix_makes_are_refused() {
+    // 501 curves are refused whatever the turns; 500 sweep.
+    assert_refused(
+        &[comb(501), spring("5", "5")],
+        "sketch",
+        "helix x0000001's profile has 501 curves, more than the 500 a helix sweeps",
+        "draw the profile with at most 500 curves",
+        &[],
+    );
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[comb(500), spring("5", "5")]),
+        "x0000001",
+    );
+    // 23 curves: 86 turns make 1978 side faces and build; 87, or 86 and a half (a part turn
+    // is a turn of faces), make 2001, past 2000.
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[comb(23), spring("5", "430")]),
+        "x0000001",
+    );
+    for height in ["435", "432.5"] {
+        assert_refused(
+            &[comb(23), spring("5", height)],
+            "extent",
+            "helix x0000001 would make 2001 side faces, its profile's 23 curves in each of its 87 turns, more than the 2000 a helix makes",
+            "make fewer turns, or draw the profile with fewer curves",
+            &[],
+        );
+    }
+}
+
+#[test]
+fn a_profile_whose_reach_and_height_pass_a_kilometre_is_refused() {
+    // A disc r 1 at 999990 reaches 999991 from the origin; 20 up is past 1000000, and 9 up
+    // is at it.
+    let far = || disc_at([999_990.0, 0.0]);
+    assert_refused(
+        &[far(), spring("5", "20")],
+        "extent",
+        "helix x0000001's profile reaches 999991 mm from its sketch's origin, and its height is 20 mm: together past the 1000000 mm (a kilometre) a model may reach",
+        "make the height smaller, or move the profile nearer the origin",
+        &[],
+    );
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[far(), spring("4.5", "9")]),
+        "x0000001",
+    );
+}
+
+#[test]
+fn several_regions_are_refused_in_a_helixs_words() {
+    assert_refused(
+        &[
+            circles("s0000001", "xz", &[([10.0, 0.0], 1.0), ([20.0, 0.0], 1.0)]),
+            spring("5", "20"),
+        ],
+        "sketch",
+        "sketch s0000001 makes 2 separate regions (inside loops ca000001 and ca000002), and helix x0000001 makes one solid of one region",
+        "sweep each region in a helix of its own sketch, or join them into one region",
+        &["ca000001", "ca000002"],
+    );
+}

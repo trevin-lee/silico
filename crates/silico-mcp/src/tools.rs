@@ -218,7 +218,7 @@ pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in 
 /// How to repeat or mirror what's built (docs/design/m6.0-patterns.md, section 8), extending
 /// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
 /// `pattern`'s descriptions.
-pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket.";
+pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. It names a `helix` or `helix_cut` as it names a pad or a pocket.";
 /// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
 /// said after [`PATTERNS`] in `initialize`'s instructions.
 pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
@@ -226,6 +226,10 @@ pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it who
 /// How to drill holes (docs/ports/hole.md, M6.12), extending [`SKETCH_FIRST`]: said after
 /// [`PATTERNS`] in `initialize`'s instructions.
 pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from, and a pattern or mirror copies a hole as it copies a pocket. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
+
+/// How to sweep a coil, a spring, or a thread (docs/ports/helix.md), extending
+/// [`SKETCH_FIRST`]: said after [`HOLES`] in `initialize`'s instructions.
+pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {

@@ -15,6 +15,8 @@ mod cpu_work;
 mod describing;
 #[path = "common/example.rs"]
 mod example;
+#[path = "common/helices.rs"]
+mod helices;
 #[path = "common/holes.rs"]
 mod holes;
 #[path = "common/lateness.rs"]
@@ -64,6 +66,8 @@ mod adversarial_validate;
 mod described;
 #[path = "entries.rs"]
 mod entries;
+#[path = "helix_rebuild.rs"]
+mod helix_rebuild;
 #[path = "hole_rebuild.rs"]
 mod hole_rebuild;
 #[path = "measure_refusal.rs"]

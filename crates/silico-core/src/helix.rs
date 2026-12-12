@@ -6,13 +6,9 @@
 //! The kernel refuses the same helices before OCCT sees them, by its own looser bounds
 //! (section 7.3): this is where the document's limits are, worded as the helix's.
 
-use std::f64::consts::TAU;
-
 use silico_protocol::{LENGTH_TOLERANCE, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_LENGTH};
 
-use crate::document::{
-    Checked, FeatureId, HelixExtent, HelixHand, Length, Operation, PROBLEMS_LISTED,
-};
+use crate::document::{Checked, FeatureId, HelixExtent, HelixHand, Operation, PROBLEMS_LISTED};
 use crate::profile::{Edge, Profile};
 use crate::sketch::SketchSolution;
 use crate::{Error, ErrorCode};
@@ -41,8 +37,7 @@ pub struct Helix {
 /// the feature, in section 7.2's order: an axis of no length (`axis`); a profile that
 /// reaches its axis (`axis`, its curves that do); more curves than a helix sweeps
 /// (`sketch`); more side faces than it makes (`extent`); a profile past the kilometre with
-/// its height (`extent`); a helix that moves nothing, or whose last part of a turn moves
-/// nothing (`extent`); turns that meet (`extent.pitch`); and a pitch too steep for its
+/// its height (`extent`); turns that meet (`extent.pitch`); and a pitch too steep for its
 /// radius (`extent.pitch`). (Several regions are refused before this, as every sweep's.)
 pub fn check(
     document: &Checked,
@@ -182,39 +177,15 @@ pub fn check(
         ));
     }
 
-    // How far the farthest point travels over a number of turns.
-    let farthest = (-low).max(high);
-    let travel = |turns: f64| {
-        let around = TAU * farthest * turns;
-        let along = pitch.mm() * turns;
-        (around * around + along * along).sqrt()
-    };
-    let all = f64::from(whole) + part;
-    if travel(all) <= tolerance {
-        return Err(refused(
-            "extent",
-            format!(
-                "{word} {feature}'s height, {height} mm, moves its profile's farthest point, {} mm from the axis, by at most 1e-7 mm: it would make no solid",
-                silico_protocol::format_number(farthest)
-            ),
-            "make the height larger".to_owned(),
-        ));
-    }
-    if rest > 0 && whole > 0 && travel(part) <= tolerance {
-        let at = Length::from_nm(i64::from(whole) * p);
-        return Err(refused(
-            "extent",
-            format!(
-                "{word} {feature}'s last part of a turn, {} mm of its height, moves its profile's farthest point {} mm, within OCCT's 1e-7 mm",
-                Length::from_nm(rest),
-                silico_protocol::format_number(travel(part))
-            ),
-            format!("make the height {at} mm, a whole number of turns, {whole}"),
-        ));
-    }
+    // Section 7.2's checks of a helix that moves nothing, a last part of a turn that moves
+    // its farthest point no more than OCCT's 1e-7, and a turn a sliver short of whole can't
+    // fail for `pitch_height`: its point's travel along the axis alone is its height, the
+    // part's is its height's rest (H mod P), and a turn short of whole's is P − H, each a
+    // whole number of nanometres, at least 1 nm, ten times 1e-7 mm. They come with the turn
+    // forms, whose proportion's nine decimals can say less.
 
-    // Turns that meet: a whole turn or more, or one a sliver short of whole, with a pitch
-    // no more than the profile's extent along the axis (and OCCT's tolerance).
+    // Turns that meet: a whole turn or more, with a pitch no more than the profile's extent
+    // along the axis (and OCCT's tolerance).
     let along = [axis.direction[1], -axis.direction[0]];
     let (bottom, top) = profile
         .regions
@@ -225,35 +196,22 @@ pub fn check(
             (b.min(l), t.max(h))
         });
     let tall = top - bottom;
-    let short_by_a_sliver = whole == 0 && travel(1.0 - part) <= tolerance;
-    if (whole >= 1 || short_by_a_sliver) && pitch.mm() <= tall + tolerance {
+    if whole >= 1 && pitch.mm() <= tall + tolerance {
         let tall_text = silico_protocol::format_number(tall);
         let meets = if pitch.mm() < tall - tolerance {
             "overlaps"
         } else {
             "touches"
         };
-        return Err(if short_by_a_sliver {
-            refused(
-                "extent.pitch",
-                format!(
-                    "{word} {feature}'s turns meet: its turn ends within 1e-7 mm of where it starts, and its profile is {tall_text} mm tall along the axis against a pitch of {pitch} mm, so its end {meets} its start"
-                ),
-                format!(
-                    "make the pitch more than {tall_text} mm, or the height less, so its end stops short of its start"
-                ),
-            )
-        } else {
-            refused(
-                "extent.pitch",
-                format!(
-                    "{word} {feature}'s turns meet: its profile is {tall_text} mm tall along the axis, and its pitch is {pitch} mm, so each turn {meets} the next"
-                ),
-                format!(
-                    "make the pitch more than {tall_text} mm, or the profile shorter along the axis"
-                ),
-            )
-        });
+        return Err(refused(
+            "extent.pitch",
+            format!(
+                "{word} {feature}'s turns meet: its profile is {tall_text} mm tall along the axis, and its pitch is {pitch} mm, so each turn {meets} the next"
+            ),
+            format!(
+                "make the pitch more than {tall_text} mm, or the profile shorter along the axis"
+            ),
+        ));
     }
 
     // Steepness: the pitch against the profile's box's centre's distance from the axis.

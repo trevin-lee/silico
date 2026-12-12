@@ -69,6 +69,16 @@ const DOCUMENTS: &[&str] = &[
 {"id": "h0000002", "type": "hole", "v": 1, "name": "Countersink", "base": "h0000001", "sketch": "s0000003", "diameter": 6, "head": {"type": "countersink", "diameter": 12, "angle": 90}, "extent": {"type": "blind", "depth": 8, "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"}, "reversed": false}},
 {"id": "s0000004", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pd000001", "x": 30, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
 {"id": "h0000003", "type": "hole", "v": 1, "name": "Flat", "base": "h0000002", "sketch": "s0000004", "diameter": 6, "head": {"type": "none"}, "extent": {"type": "blind", "depth": 5, "drill_point": {"type": "flat"}, "reversed": false}}]}"#,
+    // The helix's (docs/ports/helix.md, 7.5): a disc swept 2.5 turns about its sketch's y
+    // axis, alone, and a rectangle cut from a block 2 turns left-handed, a turn's edge of it
+    // chamfered by its name (N13's turns).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 9, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Disc", "plane": "xz", "points": [{"id": "pc000001", "x": 10, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}], "arcs": [], "constraints": []},
+{"id": "x0000001", "type": "helix", "v": 1, "name": "Spring", "sketch": "s0000001", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 12.5, "reversed": false}, "hand": "right"},
+{"id": "k0000001", "type": "box", "v": 1, "name": "Block", "position": [-15, -15, 0], "length": 30, "width": 30, "height": 20},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Thread", "plane": "xz", "points": [{"id": "pb000001", "x": 9, "y": 1, "construction": false}, {"id": "pb000002", "x": 11, "y": 1, "construction": false}, {"id": "pb000003", "x": 11, "y": 2, "construction": false}, {"id": "pb000004", "x": 9, "y": 2, "construction": false}], "lines": [{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}, {"id": "nb000002", "from": "pb000002", "to": "pb000003", "construction": false}, {"id": "nb000003", "from": "pb000003", "to": "pb000004", "construction": false}, {"id": "nb000004", "from": "pb000004", "to": "pb000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "y0000001", "type": "helix_cut", "v": 1, "name": "Thread", "base": "k0000001", "sketch": "s0000002", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 3, "height": 6, "reversed": false}, "hand": "left"},
+{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "y0000001", "edges": ["y0000001.helix_cut.Edge(G turn1 s0000002.sketch.Vertex.pb000002)"], "size": {"distance": 0.1}}]}"#,
 ];
 
 /// Every element name of every feature of every document, in timeline and element order.
@@ -392,6 +402,12 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
         "f0000001 ElementRef { kind: Edge",
         // The shell's offset of the pad's side (M6.10, docs/ports/shell.md, §3).
         "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001))",
+        // The helix's side faces and edges by turn, and its end with none (N13).
+        "x0000001.helix.Face(G turn3 s0000001.sketch.Edge.ca000001)",
+        "x0000001.helix.Edge(G turn2 s0000001.sketch.Edge.ca000001)",
+        "x0000001.helix.Vertex(G turn1 s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001))",
+        "x0000001.helix.Face(G s0000001.sketch.Face1)",
+        "y0000001.helix_cut.Edge(G turn2 s0000002.sketch.Vertex.pb000003)",
     ] {
         assert!(names.contains(needle), "no {needle} in:\n{names}");
     }
@@ -406,22 +422,38 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
     assert_eq!(
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
-            "silico naming 8\n",
-            "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
+            "silico naming 9\n",
+            "fbf52991770e3446093cd649bcc1eee24cfe5516ba90924accf42ebea4bb3b0f"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
     );
 }
 
 #[test]
-fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
-    // Scheme 8 is a strict superset of 7 (N12): without the hole's document, the digest is
-    // scheme 7's, as M6.10 pinned it, so no older name moved.
+fn scheme_9_names_every_older_documents_elements_as_scheme_8_did() {
+    // Scheme 9 is a strict superset of 8 (N13): without the helix's document, the digest is
+    // scheme 8's, as M6.12 pinned it, so no older name moved.
     let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
+    assert!(older.iter().all(|text| !text.contains("\"type\": \"helix")));
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
+    );
+}
+
+#[test]
+fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's and the helix's
+    // documents, the digest is scheme 7's, as M6.10 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 2];
     assert!(
         older
             .iter()
-            .all(|text| !text.contains("\"type\": \"hole\""))
+            .all(|text| !text.contains("\"type\": \"hole\"") && !text.contains("\"type\": \"helix"))
     );
     let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
         .iter()
