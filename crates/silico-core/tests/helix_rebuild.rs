@@ -216,13 +216,13 @@ fn disc_and_line(x0: f64, across: bool) -> String {
     )
 }
 
-/// A document, and what its helix request holds that the one before it didn't.
+/// A document, and what its helix request holds that the first's didn't.
 type Edit = (Vec<String>, fn(&Sent) -> bool);
 
 #[test]
 fn each_value_a_helixs_sweep_is_keyed_by_sweeps_again_once_changed() {
-    // On one engine, each edit changes one value the kernel's request holds, and sends one
-    // more request with it.
+    // Each edit changes one value the kernel's request holds from the first's, and sends
+    // one more request with it.
     let helix = |line: f64, across: bool, pitch: &str, height: &str, hand, reversed| {
         vec![
             disc_and_line(line, across),
@@ -460,8 +460,8 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
     // 99.99999 tall, at height 99.999999, 6.3e-7 from its start at 1 (FreeCAD builds it
     // invalid, which the result check refuses). And a turn of at most a half has nothing to
     // pass: a strip from 1e-6 to 3, 1 tall, at height 1, its end face 2 · 1e-6 · sin(0.99π)
-    // = 6.3e-8 from its start face across the axis, joined to it through the body; a strip
-    // from 1.75 to 2.25, 2 tall, at height 30, 0.3 of a turn.
+    // = 6.3e-8 from its start face, the body's own thickness there, joined to it through
+    // it; a strip from 1.75 to 2.25, 2 tall, at height 30, 0.3 of a turn.
     for (at, width, tall, height) in [
         (1.0, 1.0, 99.99999, "99.999999"),
         (0.000001, 2.999999, 1.0, "1"),

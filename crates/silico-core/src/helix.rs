@@ -255,8 +255,7 @@ pub fn check(
                 "its side passes its start just before its end"
             };
             // A smaller height only widens the gap (it starts the end farther back, and
-            // leaves less of the turn beside the start), and so does a profile farther out;
-            // a larger pitch needn't.
+            // leaves less of the turn beside the start), and so does a profile farther out.
             return Err(refused(
                 "extent.pitch",
                 format!(
@@ -320,20 +319,21 @@ pub fn check(
 fn short_turns_gap(nearest: f64, pitch: f64, tall: f64, short_of_whole: f64) -> f64 {
     use std::f64::consts::{PI, TAU};
     let chord = |angle: f64| 2.0 * nearest * libm::sin(angle / 2.0);
-    // The end's angle back from the start, and where the body's bottom passes the start's
-    // top: past it, the two overlap in height, and only the chord parts them.
+    // The end's angle back from the start.
     let end = TAU * short_of_whole;
-    // Under half a turn, every part of the body is less than half a turn from the start,
-    // joined to it through the body: nothing passes it.
+    // A turn of at most a half: every part of the body is at most half a turn from the
+    // start, joined to it through the body, so nothing passes it.
     if end >= PI {
         return f64::INFINITY;
     }
+    // Where the body's bottom passes the start's top: past it, the two overlap in height,
+    // and only the chord parts them.
     let level = TAU * (1.0 - tall / pitch);
     if level <= end {
         return chord(end);
     }
-    // The rise a radian, and the last angle taken, past the end (end < π < level, or
-    // end < level).
+    // The rise a radian, and the last angle taken (end is under both π and level, so under
+    // last).
     let rise = pitch / TAU;
     let last = level.min(PI);
     let slope = chord(last) / last;
