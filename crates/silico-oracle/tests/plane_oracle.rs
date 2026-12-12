@@ -407,3 +407,21 @@ fn the_harness_catches_an_attachment_or_a_reversal_done_wrong() {
         assert!((got - want).abs() < 1e-9, "{unturned:?}");
     }
 }
+
+#[test]
+fn a_datums_support_left_undescribed_is_refused_before_freecad_runs() {
+    // A datum's support is found in FreeCAD's build by its geometry, as Silico's rebuild
+    // describes it; one not yet described (a case as loaded, before `described`) is refused
+    // by name before FreeCAD is asked, as a pattern's reference is.
+    let cases = cases();
+    let case = cases
+        .cases
+        .iter()
+        .find(|c| c.name == "angle_about_edge")
+        .unwrap();
+    let refused = features::freecad(std::slice::from_ref(case)).unwrap_err();
+    assert_eq!(
+        refused,
+        "angle_about_edge's reference b0000001.box.Face6 isn't described: FreeCAD finds it by its geometry as Silico's rebuild describes it (`describe`)"
+    );
+}
