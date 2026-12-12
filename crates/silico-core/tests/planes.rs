@@ -1185,6 +1185,56 @@ fn what_uses_a_plane_that_didnt_place_is_blocked_on_it_down_the_chain() {
 }
 
 #[test]
+fn a_plane_blocked_through_the_solid_its_face_was_looked_in_is_an_error_and_so_is_what_uses_it() {
+    // Found by the PR's review (round 2): the box builds, and the fillet that consumes it is
+    // broken (its edge isn't the box's). A plane offset from the box's top is looked for
+    // only in the fillet, so it's blocked on the fillet, and so are the sketch on it and
+    // that sketch's pad. The plane names no feature, only a face: its error comes through
+    // the fillet it was looked in (`Model::blocked_through`), as a sketch on a face's does.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "F", "base": "b0000001", "edges": ["b0000001.box.Edge40"], "radius": 1}"#;
+    let features = [
+        box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        fillet.to_owned(),
+        offset("w0000001", "b0000001.box.Face6", "2"),
+        sketch_on("s0000001", &on_plane("w0000001", "+x", false)),
+        pad("p0000001", None, "s0000001", TEN),
+    ];
+    let model = published(&engine, &strs(&features));
+    assert!(matches!(
+        model.outcome(&id("b0000001")),
+        Some(FeatureOutcome::Built { .. })
+    ));
+    assert!(matches!(
+        model.outcome(&id("f0000001")),
+        Some(FeatureOutcome::Broken { .. })
+    ));
+    for blocked in ["w0000001", "s0000001", "p0000001"] {
+        assert_eq!(
+            model.outcome(&id(blocked)),
+            Some(&FeatureOutcome::Blocked { on: id("f0000001") }),
+            "{blocked}"
+        );
+    }
+    let drawn = timeline(
+        checked_document(&strs(&features)).document(),
+        Some(&model),
+        &Excepted::default(),
+    );
+    let health = |feature: &str| {
+        drawn
+            .features
+            .iter()
+            .find(|entry| entry.id == id(feature))
+            .map(|entry| (entry.health, entry.problems))
+    };
+    assert_eq!(health("f0000001"), Some((Health::Error, 1)));
+    for blocked in ["w0000001", "s0000001", "p0000001"] {
+        assert_eq!(health(blocked), Some((Health::Error, 0)), "{blocked}");
+    }
+}
+
+#[test]
 fn the_schemas_plane_descriptions_keep_their_old_words_and_name_a_plane_feature() {
     // A protected description may gain sentences, its old text a byte-for-byte prefix
     // (Fable's ruling for the maintainer, 2026-12-12).
@@ -1278,8 +1328,8 @@ fn a_sketch_on_a_plane_whose_profile_lands_past_a_kilometre_is_refused_and_its_p
     // A plane at 45° to xy about the x axis, n = (0, −√2/2, √2/2), d 0; one offset 999000
     // from it: its origin n·d = (0, −706399.67…, 706399.67…), and a sketch on it with x
     // +X has y = n × x = (0, √2/2, √2/2). A 2 × 1 rectangle from (0, 999998), each point
-    // within the gate's kilometre of the sketch's origin, lands from (0, 706.4…,
-    // 1413505.7…): past 1e6 mm on z, as far as a sketch's points may be
+    // within the gate's kilometre of the sketch's origin, lands from (0, 705.69…,
+    // 1413505.04…): past 1e6 mm on z, as far as a sketch's points may be
     // (`face_plane::beyond_reach`), so the sketch fails and its pad is blocked on it. The
     // same rectangle from (0, 0) lands within, and builds.
     let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());

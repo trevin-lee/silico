@@ -252,10 +252,10 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
         .collect();
     // What each feature uses as it builds: what stands for each of its inputs, a suppressed
     // one's base passed through (`document::suppression`), the sketch it sweeps, the
-    // construction plane it's on, from, or about, and, for a
-    // sketch on a face, the solids that blocked it, which its face was looked for in (the
-    // face's own feature, or what consumes it). A feature blocked through a suppressed one
-    // is blocked by what that one passes through.
+    // construction plane it's on, from, or about, and, for a sketch on a face or a
+    // construction plane, the solids that blocked it, which its face or references were
+    // looked for in (their own feature, or what consumes it). A feature blocked through a
+    // suppressed one is blocked by what that one passes through.
     let features = &model.document().features;
     let links = crate::document::suppression::Links::of(features);
     let place = |id: &FeatureId| links.place(id);

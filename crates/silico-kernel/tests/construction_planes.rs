@@ -509,7 +509,8 @@ fn a_plane_on_a_plane_on_a_face_of_a_pad_on_a_face_rebuilds_in_rounds_to_the_sam
 
 #[test]
 fn a_sketch_on_a_plane_offset_0_from_xy_pads_to_the_solid_on_xy_byte_for_byte() {
-    // FreeCAD's TestPad.testSketchOnDatumPlane (section 7.8): a plane offset 0 from xy is
+    // Adapted from FreeCAD's TestPad.testSketchOnDatumPlane (section 7.8), a rectangle for
+    // its slot plate (whose 6 faces a rectangle's match): a plane offset 0 from xy is
     // n +Z, d 0, and a sketch on it with x +X takes xy's frame, (0, 0, 0), +X, +Y; so a
     // 20 × 7 rectangle from (1, 2) padded 10 is the same solid as on xy, byte for byte:
     // 1400 mm³, 6 faces, from (1, 2, 0) to (21, 9, 10).

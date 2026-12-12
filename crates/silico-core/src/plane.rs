@@ -1028,6 +1028,11 @@ mod tests {
             error.message(),
             "method.hinge, \"quarter\", is a circle: a hinge is a straight edge"
         );
+        assert_eq!(
+            error.suggestion(),
+            Some("name a straight edge, or give x, y, or z")
+        );
+        assert_eq!(error.elements(), ["quarter"]);
         found.edges.insert(
             "spline".into(),
             EdgeDescription {

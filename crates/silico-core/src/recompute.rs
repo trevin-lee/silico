@@ -363,8 +363,8 @@ pub struct Model {
     /// Each sketch on a face whose face was resolved, by its ID: its frame
     /// ([`Model::frame`]).
     frames: Arc<BTreeMap<FeatureId, silico_protocol::FaceFrame>>,
-    /// Each sketch on a face blocked by the solids its face was looked for in, by its ID:
-    /// their features ([`Model::blocked_through`]).
+    /// Each sketch on a face, and each construction plane, blocked by the solids its face or
+    /// references were looked for in, by its ID: their features ([`Model::blocked_through`]).
     blocked_through: Arc<BTreeMap<FeatureId, Vec<FeatureId>>>,
     /// What each pattern's steps' histories say of its copies, by its ID, each step that
     /// built in order ([`Model::pattern_verdicts`]).
@@ -810,10 +810,11 @@ impl Model {
         }
     }
 
-    /// For the sketch on a face `id`, blocked by the solids live at its place that its face
-    /// could be in (each failed or blocked), their features, in the order they were looked
-    /// in: what it was blocked through, as a feature is through what it uses. Its outcome's
-    /// `on` is the first one's root alone. None for any other feature.
+    /// For the sketch on a face, or the construction plane, `id`, blocked by the solids live
+    /// at its place that its face or references could be in (each failed or blocked), their
+    /// features, in the order they were looked in: what it was blocked through, as a feature
+    /// is through what it uses. Its outcome's `on` is the first one's root alone. None for any
+    /// other feature.
     pub(crate) fn blocked_through(&self, id: &FeatureId) -> &[FeatureId] {
         self.blocked_through.get(id).map_or(&[], Vec::as_slice)
     }
@@ -8068,9 +8069,10 @@ impl crate::plane::References for LivePlanes<'_, '_> {
 /// placed as a sketch's face is, by `plane::place`), in `model`, the model of `plan` as far
 /// as the round has built it (`done`, with the measures still to come `measuring`), looked
 /// for as the round's end looks for it ([`faces_at`]): on a frame, if every solid its face
-/// may be in is built and described in `model`, and `face_plane::place` finds a frame there; settled on none, if those solids are
-/// all built and described but it finds none, or if every feature they're made from has
-/// settled ([`settled_feature`]); or else the features to wait for. A built and described
+/// may be in is built and described in `model`, and `face_plane::place` finds a frame there;
+/// settled on none, if those solids are all built and described but it finds none, or if
+/// every feature they're made from has settled ([`settled_feature`]); or else the features
+/// to wait for. A built and described
 /// solid there is one the round's end finds the same (its outcome follows from what it's
 /// made from, settled too, or it wouldn't read built), and a frame is found from those
 /// solids alone, so a frame found here is the round's end's. A sketch whose name's makers'
@@ -8212,16 +8214,17 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
 }
 
 /// What `resolve` makes of the face of each sketch on a face, or the references of each
-/// construction plane, at the places `sketches` (in
-/// timeline order) of `document`, each looked for in the solids live at its place in the
-/// timeline (docs/ports/attacher.md, *Where the face is looked for*), as `model` has them:
-/// those made by features before it, unsuppressed, and consumed by none before it (a
-/// suppressed feature's base passed through, `document::suppression::consumed`): M4.1
-/// section 5's rule for `add_feature`. Only those built from one of its name's makers can
+/// construction plane, at the places `sketches` (in timeline order) of `document`, each
+/// looked for in the solids live at its place in the timeline (docs/ports/attacher.md,
+/// *Where the face is looked for*), as `model` has them: those made by features before it,
+/// unsuppressed, and consumed by none before it (a suppressed feature's base passed
+/// through, `document::suppression::consumed`): M4.1 section 5's rule for `add_feature`.
+/// Only those built from one of its name's makers can
 /// hold it, so only they're `resolve`'s `related` solids, waited for, or block it; the
 /// rest, `others`, are read for a broken name's candidates, and the related solids' places
 /// are `resolve`'s last argument. A feature in `waits` (by place) isn't built yet, so its
-/// solid waits. By sketch, in order; a place that isn't a sketch on a face or a plane is passed over, and a plane that names no element is given no solids.
+/// solid waits. By sketch, in order; a place that isn't a sketch on a face or a plane is
+/// passed over, and a plane that names no element is given no solids.
 ///
 /// Linear in the timeline each round, however many sketches wait: each solid has at most
 /// one consumer (the gate's consumed-solid rule), so what's made from a maker is one chain
