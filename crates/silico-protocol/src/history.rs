@@ -179,13 +179,19 @@ pub struct Topology {
 
 /// An operation's history: one [`InputHistory`] per input shape, in the operation's order,
 /// the result's element counts, so every reference can be checked against them, a sweep's
-/// [`Ends`], and the result's [`Topology`].
+/// [`Ends`], the result's [`Topology`], and a copies boolean's cells.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct History {
     pub inputs: Vec<InputHistory>,
     pub result: ElementCounts,
     pub ends: Ends,
     pub topology: Topology,
+    /// A copies boolean's cells (`Op::Copies`, docs/ports/boolean-cells.md): the pieces OCCT
+    /// split its inputs' solids into, a piece two inputs share being one, each given as the
+    /// inputs that hold it (0 the base, then the tool, or each copy in turn), sorted. Each
+    /// set of holders once, the sets sorted, so neither OCCT's order nor how many cells have
+    /// the same holders shows. Empty for every other operation.
+    pub cells: Vec<Vec<u32>>,
 }
 
 impl History {
@@ -271,6 +277,25 @@ impl History {
             }
         }
         self.topology.validate(counts)?;
+        if !self.cells.windows(2).all(|w| w[0] < w[1]) {
+            return Err("the cells aren't sorted, or repeat a set of holders".to_owned());
+        }
+        for cell in &self.cells {
+            if cell.is_empty() {
+                return Err("a cell has no input holding it".to_owned());
+            }
+            if !cell.windows(2).all(|w| w[0] < w[1]) {
+                return Err(format!(
+                    "the cell held by {cell:?} isn't sorted, or repeats one"
+                ));
+            }
+            if let Some(&input) = cell.iter().find(|&&i| i as usize >= inputs) {
+                return Err(format!(
+                    "a cell is held by input {}, but the operation had {inputs}",
+                    input + 1
+                ));
+            }
+        }
         for (list, name) in [(&self.ends.start, "start"), (&self.ends.end, "end")] {
             if !list.windows(2).all(|w| w[0] < w[1]) {
                 return Err(format!("the {name} faces aren't sorted, or repeat one"));

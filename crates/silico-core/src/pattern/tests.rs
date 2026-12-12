@@ -1131,8 +1131,77 @@ fn a_copy_whose_every_face_in_the_result_is_an_earlier_inputs_changed_nothing() 
     assert_eq!(judge(&pieces), (vec![], vec![]));
     // The inputs' verdicts themselves, the base's none.
     assert_eq!(
-        nothing_changed(&both),
+        nothing_changed(&both, CopiesOp::Cut),
         [None, Some(Nothing::Missed), Some(Nothing::Landed)]
+    );
+}
+
+/// `history` with the boolean's `cells`, each the inputs holding it.
+fn celled(mut history: History, cells: &[&[u32]]) -> History {
+    history.cells = cells.iter().map(|c| c.to_vec()).collect();
+    history
+}
+
+#[test]
+fn a_copy_the_cells_show_cutting_is_never_named_though_none_of_its_faces_is_left() {
+    // docs/ports/boolean-cells.md: two copies of a cut, by their faces both missed (none of
+    // their faces in the result), the base of 6 faces. The cells say which cut: a cell of
+    // the base (held by 0) whose first holder after the base is the copy.
+    let missed: &[&[Option<u32>]] = &[&[None, None], &[None]];
+    let m = Some(Nothing::Missed);
+    let judged =
+        |cells: &[&[u32]]| nothing_changed(&celled(shared(6, missed), cells), CopiesOp::Cut);
+    // No cells (a history no copies boolean made): the faces alone, both named.
+    assert_eq!(judged(&[]), [None, m, m]);
+    // The grid's centre: copy 1 alone holds a core of the base, so it cuts.
+    assert_eq!(judged(&[&[0], &[0, 1]]), [None, None, m]);
+    // A core both hold: the first cuts it, the second changes nothing.
+    assert_eq!(judged(&[&[0], &[0, 1, 2]]), [None, None, m]);
+    // Each its own core, and a core both hold: both cut.
+    assert_eq!(
+        judged(&[&[0], &[0, 1], &[0, 1, 2], &[0, 2]]),
+        [None, None, None]
+    );
+    // Copy 2's core alone: copy 1, which holds only cells off the base, is named.
+    assert_eq!(judged(&[&[0], &[0, 2], &[1], &[1, 2]]), [None, m, None]);
+    // Cells off the base, or the base's alone, cut nothing: both named.
+    assert_eq!(judged(&[&[0], &[1], &[1, 2], &[2]]), [None, m, m]);
+    // A fuse's cells read the other way: a cell of the base adds nothing, one apart from it
+    // adds what its first holder holds.
+    let fused =
+        |cells: &[&[u32]]| nothing_changed(&celled(shared(6, missed), cells), CopiesOp::Fuse);
+    assert_eq!(fused(&[&[0], &[0, 1], &[0, 1, 2]]), [None, m, m]);
+    assert_eq!(fused(&[&[0], &[1, 2]]), [None, None, m]);
+    assert_eq!(fused(&[&[0], &[0, 1], &[2]]), [None, m, None]);
+    // A cell naming no input of the step is read as no input's.
+    assert_eq!(judged(&[&[0], &[0, 9]]), [None, m, m]);
+}
+
+#[test]
+fn the_cells_never_name_a_copy_whose_faces_show_it_changing_something() {
+    // A copy whose face 7 is in the result, its own, isn't named whatever the cells say:
+    // the warning names only where the faces and the cells agree, and the faces say how.
+    let own = shared(6, &[&[Some(7)]]);
+    for op in [CopiesOp::Cut, CopiesOp::Fuse] {
+        assert_eq!(
+            nothing_changed(&celled(own.clone(), &[&[0]]), op),
+            [None, None]
+        );
+        assert_eq!(
+            nothing_changed(&celled(own.clone(), &[&[0], &[1]]), op),
+            [None, None]
+        );
+    }
+    // Landed on the base's face 3, and the cells agreeing (a copy holding no cell of the
+    // base): named as landed. Holding a core of the base, it isn't.
+    let landed = shared(6, &[&[Some(3)]]);
+    assert_eq!(
+        nothing_changed(&celled(landed.clone(), &[&[0], &[1]]), CopiesOp::Cut),
+        [None, Some(Nothing::Landed)]
+    );
+    assert_eq!(
+        nothing_changed(&celled(landed, &[&[0], &[0, 1]]), CopiesOp::Cut),
+        [None, None]
     );
 }
 

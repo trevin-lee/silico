@@ -113,6 +113,8 @@ mod chamfer;
 mod classify;
 #[path = "copies.rs"]
 mod copies;
+#[path = "copies_cells.rs"]
+mod copies_cells;
 #[path = "describe.rs"]
 mod describe;
 #[path = "distance.rs"]

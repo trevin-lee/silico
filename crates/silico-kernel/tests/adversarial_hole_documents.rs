@@ -412,8 +412,8 @@ fn the_first_point_off_the_base_is_the_one_the_warning_names() {
 fn a_hole_inside_the_others_union_is_or_isnt_warned_of() {
     // Six ⌀6 holes on a circle of radius 2 round a seventh at its centre, through: the
     // seventh's wall lies wholly inside the others' union (each point of it within 1.61 of
-    // a neighbour's centre), so none of its faces is in the result. The design's rule
-    // ("no face of it is in the result") names it, though its point is on the plate.
+    // a neighbour's centre), so none of its faces is in the result. The faces' rule alone
+    // named it; the boolean's cells don't (docs/ports/boolean-cells.md).
     let mut at_points = vec![("c0000000", [0.0, 0.0], false)];
     let ids = [
         "c0000001", "c0000002", "c0000003", "c0000004", "c0000005", "c0000006",
@@ -436,12 +436,29 @@ fn a_hole_inside_the_others_union_is_or_isnt_warned_of() {
             ),
         ],
     ));
-    assert!(removed(&model).is_ok());
+    // The seven holes' union, by hand: the centre disc lies inside the six (each point of
+    // it within 3 of a neighbour), whose outline is six arcs of radius r = 3 about centres
+    // R = 2 out, meeting at d = R cos 30° + √(r² − (R/2)²) = √3 + 2√2 from the axis; each
+    // arc spans 2φ about its centre, φ = atan2(d sin 30°, d cos 30° − R), so by Green's
+    // theorem the area is 6 (r² φ + r R sin φ) = 73.988394586721 mm² (a 3000 × 3000
+    // midpoint grid gives 73.98867), through the plate's 10.
+    let (r, big_r) = (3.0_f64, 2.0_f64);
+    let d = libm::sqrt(3.0) + 2.0 * libm::sqrt(2.0);
+    let phi = libm::atan2(d * 0.5, d * libm::sqrt(3.0) / 2.0 - big_r);
+    let area = 6.0 * (r * r * phi + r * big_r * libm::sin(phi));
+    assert_close(
+        "the seven holes' union",
+        removed(&model).unwrap(),
+        10.0 * area,
+        1e-9,
+    );
+    // M6.0 section 4.3's ordered reading (Fable, 2026-12-12): the earlier inputs are the
+    // base and the holes before it, in their points' ID order. The centre's point,
+    // c0000000, is first: it cuts its whole disc, 90π, from the base; each of the six
+    // after it cuts its crescent outside what is already cut. So no hole removes nothing,
+    // and nothing is said, though the six together cover the centre's disc.
     let said = warnings(&model);
-    // Spec question: is a hole whose point is on the base, but whose every face another
-    // hole took, one that "removes nothing"? Today it's named (recorded here, not judged).
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert_eq!(said[0].elements(), ["c0000000"]);
+    assert!(said.is_empty(), "{said:?}");
 }
 
 // ---------------------------------------------------------------------------------------
