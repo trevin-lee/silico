@@ -9,7 +9,7 @@ Can OCCT produce bit-identical results on every machine? Silico stores models as
 - `check-helix-hand.py`: the helices' volumes by hand, from each case's own numbers. `pixi run stress` runs it on the first run's output.
 - `freecad-helix-probe.py`: the helices built by FreeCAD 1.1.3's PartDesign, for the generator's sizes.
 
-- `stress.cpp`'s lofts, after the helices (M6.L1, docs/ports/loft.md): the loft as Silico's kernel builds it (`crates/silico-kernel/cpp/loft.h`, which the stress test includes: `BRepOffsetAPI_ThruSections` with maximum degree 5 and OCCT's matching off, a hole lofted on its own and joined by new end faces, or as a cavity in a closed loft), on wires cut as the core's matching cuts them. Fixed lofts (`loft_<row>`: frusta, a square to a circle at several turns, a point first or last, holes, closed rings with and without holes, TestLoft's cases, seven and eight smoothed sections, and one row for each input the recipe refuses) and 60 random ones (`loft000` to `loft059`, seeded apart from the 605: parallel planes, tilted planes, points, closed rings, holes; ruled or smoothed). Each leads its line with its comma, so the earlier lines stay byte for byte as they were. `check-loft-hand.py` holds each fixed loft to its volume worked by hand (FreeCAD's for three smoothed lofts that have no closed form), its end faces to their centres, and each refused one to its words; and every random loft to a valid solid.
+- `stress.cpp`'s lofts, after the helices (M6.L1, docs/ports/loft.md): the loft as Silico's kernel builds it (`crates/silico-kernel/cpp/loft.h`, which the stress test includes: `BRepOffsetAPI_ThruSections` with maximum degree 5 and OCCT's matching off, a hole lofted on its own and joined by new end faces, or as a cavity in a closed loft), on wires cut as the core's matching cuts them. Fixed lofts (`loft_<row>`: frusta, a square to a circle at several turns, a point first or last, holes, closed rings with and without holes, TestLoft's cases, seven and eight smoothed sections, one row for each input the recipe refuses, and five that OCCT fails past its checks) and 60 random ones (`loft000` to `loft059`, seeded apart from the 605: parallel planes, tilted planes, points, closed rings, holes; ruled or smoothed). Each leads its line with its comma, so the earlier lines stay byte for byte as they were. `check-loft-hand.py` holds each fixed loft to its volume worked by hand (FreeCAD's for three smoothed lofts that have no closed form), its faces, edges, and vertices, its end faces to their centres, and each refused one to its whole words; and every random loft to a valid solid.
 
 Every result is written as exact bits: volume, area, centre of mass, bounding box, topology counts, validity, a hash of all vertex coordinates, and a hash of the `BinTools` dump. Failures are compared by exception type and message. `compare-stress.py` compares two outputs case by case.
 
@@ -44,10 +44,6 @@ What caused each difference:
 3. **Address-dependent iteration.** `BRepOffset_MakeOffset::BuildOffsetByArc` iterated a map hashed by `TShape` address, so arc-join offsets changed from run to run even on one machine. Upstream PR #1600 fixes it, and Silico carries it as `third_party/occt/patches/0001`.
 4. **Build-time folding**, found in the M0.2 review. When a math call's argument is constant, clang computes the result while compiling, using the build machine's own math library: the shim is bypassed and no import is left for the check to see. A reviewer showed `pow(10, -20)` giving different bits folded and at run time. `-fmath-errno` with `-fno-builtin-<fn>` for each inexact function stops it (the exact recipe is in ARCHITECTURE.md), and `third_party/occt/scripts/fold-canary.sh` fails the build if folding ever returns. No OCCT call site was diverging yet.
 
-### Lofts (M6.L1)
-
-The 107 lofts appended in M6.L1 (47 fixed, 60 random) gave the same bytes in 10 of 10 runs on Linux x86 (the CI VM) and in 10 of 10 on macOS ARM, and the two platforms the same bytes; every earlier line is unchanged. None fails but the 17 rows the recipe refuses (the two smoothed closed lofts and one row for each of its checks), each in its own words; every other fixed loft is at its volume worked by hand, or FreeCAD's for three smoothed lofts (`check-loft-hand.py`). The lofts take about 3 s of a run.
-
 The recipe's cost against stock OCCT on the stress test is recorded in ARCHITECTURE.md (about 6% after the M0.2 review; the first version of the recipe cost about 15%).
 
 ## Helices
@@ -67,6 +63,14 @@ A helix (docs/ports/helix.md) runs code no other case does: a surface of revolut
 
   The floors come from that probe and from 800 more lone helices of Silico's. The sweep's surfaces lie up to about 3e-6 off their own, which is more than 1e-5 of a profile nearer the axis than 1 or thinner than 0.5. FreeCAD erred the same way: 1.8e-5 for a triangle 0.4 across at radius 0.7, on both. Within the floors, the worst of 400 was 4.4e-6.
 - **The time.** On the CI VM a run takes 50 s, 34 s of it the helices, most of that the fused and cut ones (FreeCAD takes 4.3 s for the cut of 100 turns alone).
+
+## Lofts
+
+The kernel's loft (docs/ports/loft.md) is built after the helices by its own recipe, `crates/silico-kernel/cpp/loft.h`, which the kernel's request (M6.L2) will include.
+
+- **What they are.** 57 fixed lofts and 60 random ones, seeded apart from the helices. The fixed ones: lofts with values worked by hand (squares, circles, a square to a circle and turned through OCCT's snap, points first and last, holes, closed ruled rings with and without holes, TestLoft's cases), three smoothed ones at FreeCAD's volumes (S7s and S8s pin the maximum degree, 5), and 27 refused: the two smoothed closed lofts, one for each of the recipe's checks, and five OCCT fails past them (two not done, three ends without their faces). The random ones: two to four sections, parallel or tilted, a point first or last, closed and ruled rings, a hole, on wires cut as the core's matching cuts them.
+- **What's checked by hand.** `check-loft-hand.py`: every built fixed loft at its volume (by hand, or FreeCAD's), its faces, edges, and vertices, and its end faces' centres, every end face one of the solid's; every refusal by its whole words; every random loft a valid solid of positive volume.
+- **The bytes.** The 117 lofts gave the same bytes in 10 of 10 runs on Linux x86 (the CI VM) and in 10 of 10 on macOS ARM, and the two platforms the same bytes; every earlier line is unchanged. They take about 3 s of a run.
 
 ## Diagnostics
 

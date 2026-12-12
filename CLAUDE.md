@@ -72,7 +72,7 @@ pixi run test      # OCCT, then the libm shim tests, the OCCT guard and cache te
                    # decisions (test-ci-decisions), and cargo nextest
 pixi run lint      # fmt and clippy, including the libm shim crate
 pixi run stress    # 605-case stress test, 60 helices, and the kernel's lofts, 10 runs, byte-identical
-                   # to the committed reference, each helix and loft worked by hand at its value
+                   # to the committed reference, each helix and fixed loft worked by hand, each random loft valid
 pixi run gate      # every check on the committed tree: workspace lints, cargo-deny, lint, test, one stress run
                    # (CI runs its parts side by side: bash tests/gate.sh lint | test count:K/N | stress)
 pixi run app       # build everything in release and open the app

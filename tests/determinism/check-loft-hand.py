@@ -154,7 +154,7 @@ HAND = {
 # pin the maximum degree, 5: OCCT's default, 8, gives other volumes).
 FREECAD = {"L5s": 4502.949484, "S7s": 4412.654897, "S8s": 5300.060161}
 # Refused before OCCT, each by the recipe's own words.
-REFUSED = {
+MALFORMED = {
     "R4s": CLOSED_MUST_BE_RULED,
     "L10": CLOSED_MUST_BE_RULED,
     "M1": "a loft takes two sections or more",
@@ -172,7 +172,21 @@ REFUSED = {
     "M13": "a point section with sections that have a hole",
     "M14": "section 2 has a loop of section 0's",
     "M15": "section 0's hole is its outer loop",
+    "M16": "section 0's outer loop uses an edge twice",
+    "M17": "section 0's outer loop isn't one loop",
+    "M18": "section 1 has a loop of section 0's",
+    "M19": "section 1 has a loop of section 0's",
+    "M20": "section 1 has a loop of section 0's",
 }
+# Each refusal's error, whole: the recipe's, then OCCT's own, not done or without an end face.
+REFUSED = {name: "loft: malformed: " + words for name, words in MALFORMED.items()}
+REFUSED.update({
+    "D1": "loft: not done, chain 0, status 0",
+    "D2": "loft: not done, chain 0, status 0",
+    "E1": "loft: an end without its face, chain 0",
+    "E2": "loft: an end without its face, chain 0",
+    "E3": "loft: an end without its face, chain 1",
+})
 
 # Each built row's end faces' centres of mass, first and last (None where the loft has no
 # face there: a point, or a closed loft), by symmetry or the area's moment.
@@ -193,19 +207,62 @@ ENDS = {
 }
 
 
+
+def hand_counts(sections, edges, ruled, hole_edges=0, points=0, closed=False, apex_edges=0):
+    """Faces, edges, and vertices of a loft of `sections` (`points` of them points) whose
+    loops have `edges` edges and holes `hole_edges`: OCCT rules two sections however it's
+    asked, so each span is a wall for each edge and each section a loop; a smoothed one has
+    a wall for each edge and only its end loops. Each column is an edge, each wire end a
+    face, and each point a vertex; `apex_edges`, OCCT's degenerate edge at a cone's apex."""
+    ruled = ruled or sections == 2
+    spans = sections if closed else sections - 1
+    wires = sections - points
+    loops = wires if ruled else min(wires, 2)
+    faces = 0 if closed else 2 - points
+    edge_total, vertices = apex_edges, points
+    for e in (edges, hole_edges):
+        faces += spans * e if ruled else e
+        edge_total += loops * e + (spans * e if ruled else e)
+        vertices += loops * e
+    return f"{faces}/{edge_total}/{vertices}"
+
+
+# Each built row's counts: the arguments to hand_counts.
+COUNTS = {
+    "L3r": (2, 4, True), "L3s": (2, 4, False),
+    "L4s": (2, 1, False),
+    "L5r": (3, 1, True), "L5s": (3, 1, False),
+    # L6: five columns, the square's corners and the circle's vertex; turned 45, four.
+    "L6r": (2, 5, True), "L6s": (2, 5, False), "L6t39": (2, 5, True), "L6t40": (2, 5, True),
+    "L6t45": (2, 4, True),
+    "L7r": (2, 4, True),
+    # The cone's apex is a degenerate edge, as OCCT's own cones have; the pyramids' flat
+    # triangles meet theirs at a vertex.
+    "L8r": (2, 1, True, 0, 1, False, 1), "L8s": (2, 1, False, 0, 1, False, 1),
+    "P1": (2, 4, True, 0, 1), "P2": (3, 4, True, 0, 1),
+    "L9r": (2, 1, True, 1), "L9s": (2, 1, False, 1),
+    "H1": (2, 4, True, 4), "H2": (3, 4, True, 1),
+    "L16": (2, 4, True), "L1r": (2, 4, True), "L1s": (2, 4, False),
+    "R4r": (4, 4, True, 0, 0, True), "R3r": (3, 4, True, 0, 0, True),
+    "L10r": (4, 2, True, 0, 0, True),
+    "R4h": (4, 4, True, 4, 0, True), "R3h": (3, 4, True, 4, 0, True),
+    "L10rh": (4, 2, True, 2, 0, True),
+    "S7s": (7, 1, False), "S8s": (8, 1, False),
+}
+
 def main(path):
     run = json.load(open(path))
     failures = []
     rows = {k[len("loft_"):]: v for k, v in run.items() if k.startswith("loft_")}
     randoms = {k: v for k, v in run.items() if k.startswith("loft") and not k.startswith("loft_")}
     expected = set(HAND) | set(FREECAD) | set(REFUSED)
-    if set(ENDS) != set(HAND) | set(FREECAD):
-        failures.append("every built row needs its ends")
+    if set(ENDS) != set(HAND) | set(FREECAD) or set(COUNTS) != set(ENDS):
+        failures.append("every built row needs its ends and its counts")
     if set(rows) != expected:
         failures.append(f"fixed lofts {sorted(rows)} aren't the rows checked here, {sorted(expected)}")
     for name, entry in sorted(rows.items()):
         if name in REFUSED:
-            if REFUSED[name] not in entry.get("error", ""):
+            if entry.get("error") != REFUSED[name]:
                 failures.append(f"loft_{name}: expected refused ({REFUSED[name]}), got {entry}")
             continue
         if "error" in entry:
@@ -225,6 +282,8 @@ def main(path):
             if (got is None) != (want_end is None) or (
                     got is not None and any(abs(as_double(g) - w) > 1e-9 for g, w in zip(got, want_end))):
                 failures.append(f"loft_{name}: {which} {got}, by hand {want_end}")
+        if entry["counts"] != hand_counts(*COUNTS[name]):
+            failures.append(f"loft_{name}: counts {entry['counts']}, by hand {hand_counts(*COUNTS[name])}")
         if entry["foreign_faces"] != 0:
             failures.append(f"loft_{name}: {entry['foreign_faces']} faces from neither a maker nor an end")
     if {k: v for k, v in rows.get("L3r", {}).items() if k != "ruled"} != {

@@ -23,6 +23,7 @@
 
 #include <BRepLib.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <TopExp.hxx>
@@ -112,16 +113,38 @@ struct LoftBuild {
 
 namespace detail {
 
+// Each edge of `wire` as it occurs in it: OCCT, with matching off, counts a section's edges
+// so (TopExp_Explorer) and sizes its arrays by the count, checking no index.
 inline int edge_count(const TopoDS_Wire& wire) {
-  TopTools_IndexedMapOfShape edges;
-  TopExp::MapShapes(wire, TopAbs_EDGE, edges);
-  return edges.Extent();
+  int n = 0;
+  for (TopoDS_Iterator at(wire); at.More(); at.Next()) ++n;
+  return n;
 }
 
-inline bool closed_wire(const TopoDS_Wire& wire) {
+// What keeps `wire` from being one closed loop with each edge once, or "" if nothing does:
+// not closed, an edge used twice, or edges the walk from its first edge doesn't reach (an
+// edge out and back, and two loops in one wire, both read as closed to TopExp::Vertices).
+inline std::string loop_problem(const TopoDS_Wire& wire) {
+  if (wire.IsNull()) {
+    return "isn't a closed wire";
+  }
   TopoDS_Vertex first, last;
   TopExp::Vertices(wire, first, last);
-  return !first.IsNull() && first.IsSame(last);
+  if (first.IsNull() || !first.IsSame(last)) {
+    return "isn't a closed wire";
+  }
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(wire, TopAbs_EDGE, edges);
+  const int n = edge_count(wire);
+  if (edges.Extent() != n) {
+    return "uses an edge twice";
+  }
+  int walked = 0;
+  for (BRepTools_WireExplorer at(wire); at.More(); at.Next()) ++walked;
+  if (walked != n) {
+    return "isn't one loop";
+  }
+  return "";
 }
 
 // Checks what OCCT, with matching off, takes on trust. Empty when the input is well formed.
@@ -158,8 +181,8 @@ inline std::string malformed(const LoftInput& in) {
       any_point = true;
       continue;
     }
-    if (s.outer.IsNull() || !closed_wire(s.outer)) {
-      return "section " + std::to_string(i) + "'s outer loop isn't a closed wire";
+    if (const std::string problem = loop_problem(s.outer); !problem.empty()) {
+      return "section " + std::to_string(i) + "'s outer loop " + problem;
     }
     const int e = edge_count(s.outer);
     if (edges >= 0 && e != edges) {
@@ -173,8 +196,8 @@ inline std::string malformed(const LoftInput& in) {
     }
     holes = h;
     if (s.has_hole) {
-      if (s.hole.IsNull() || !closed_wire(s.hole)) {
-        return "section " + std::to_string(i) + "'s hole isn't a closed wire";
+      if (const std::string problem = loop_problem(s.hole); !problem.empty()) {
+        return "section " + std::to_string(i) + "'s hole " + problem;
       }
       const int he = edge_count(s.hole);
       if (hole_edges >= 0 && he != hole_edges) {

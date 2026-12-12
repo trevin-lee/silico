@@ -594,16 +594,15 @@ silico_loft::LoftSection pointSection(const gp_Pnt& p) {
   return silico_loft::point_section(BRepBuilderAPI_MakeVertex(p).Vertex());
 }
 
-std::vector<gp_Pnt> square(double h, double z) {
-  return {gp_Pnt(h, -h, z), gp_Pnt(h, h, z), gp_Pnt(-h, h, z), gp_Pnt(-h, -h, z)};
-}
-
 // A square of side 2h on the plane through `centre` spanned by `x` and `y`, counter-clockwise
 // about x × y from its corner at 315 degrees, then 45, 135, 225.
 std::vector<gp_Pnt> squareOn(const gp_Pnt& centre, const gp_Dir& x, const gp_Dir& y, double h) {
   auto at = [&](double u, double v) { return centre.Translated(gp_Vec(x) * u + gp_Vec(y) * v); };
   return {at(h, -h), at(h, h), at(-h, h), at(-h, -h)};
 }
+
+// The square of side 2h about z at height z.
+std::vector<gp_Pnt> square(double h, double z) { return squareOn(gp_Pnt(0, 0, z), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0), h); }
 
 silico_loft::LoftInput loftOf(std::vector<silico_loft::LoftSection> sections, bool ruled, bool closed = false) {
   silico_loft::LoftInput in;
@@ -822,6 +821,57 @@ const LoftRow kLoftRows[] = {
     {"M15", [] {
        TopoDS_Wire w = polyWire(square(5, 0));
        return loftOf({holedSection(w, w), holedSection(polyWire(square(5, 10)), polyWire(square(2, 10)))}, true);
+     }},
+    // An edge out and back, which reads as closed (each vertex met twice), and two loops in
+    // one wire: OCCT counts each edge as it occurs, so neither may reach it.
+    {"M16", [] {
+       TopoDS_Edge e = BRepBuilderAPI_MakeEdge(gp_Pnt(-5, 0, 0), gp_Pnt(5, 0, 0)).Edge();
+       TopoDS_Wire w;
+       BRep_Builder b;
+       b.MakeWire(w);
+       b.Add(w, e);
+       b.Add(w, e.Reversed());
+       return loftOf({wireSection(w), wireSection(arcWire(gp_Pnt(0, 0, 10), kZ, kX, 5, {0, 180}))}, true);
+     }},
+    {"M17", [] {
+       TopoDS_Wire w;
+       BRep_Builder b;
+       b.MakeWire(w);
+       for (const TopoDS_Wire& loop : {polyWire(square(5, 0)), polyWire(square(2, 0))}) {
+         for (TopoDS_Iterator at(loop); at.More(); at.Next()) b.Add(w, at.Value());
+       }
+       return loftOf({wireSection(w), wireSection(polyWire(square(5, 10)))}, true);
+     }},
+    // A loop shared between sections, each pairing that M14 and M15 don't: hole and hole,
+    // a hole that is an earlier outer loop, and an outer loop that is an earlier hole.
+    {"M18", [] {
+       TopoDS_Wire h = polyWire(square(2, 0));
+       return loftOf({holedSection(polyWire(square(5, 0)), h), holedSection(polyWire(square(5, 10)), h)}, true);
+     }},
+    {"M19", [] {
+       TopoDS_Wire w = polyWire(square(5, 0));
+       return loftOf({holedSection(w, polyWire(square(2, 0))), holedSection(polyWire(square(5, 10)), w)}, true);
+     }},
+    {"M20", [] {
+       TopoDS_Wire h = polyWire(square(2, 0));
+       return loftOf({holedSection(polyWire(square(5, 0)), h), holedSection(h, polyWire(square(1, 10)))}, true);
+     }},
+    // What OCCT itself fails, past the checks: a point on the square's corner, and the same
+    // square twice (two wires), not done; an end loop that isn't planar, first, last, and a
+    // hole's, built without its end face.
+    {"D1", [] { return loftOf({wireSection(polyWire(square(5, 0))), pointSection(gp_Pnt(5, -5, 0))}, true); }},
+    {"D2", [] { return loftOf({wireSection(polyWire(square(5, 0))), wireSection(polyWire(square(5, 0)))}, true); }},
+    {"E1", [] {
+       return loftOf({wireSection(polyWire({gp_Pnt(5, -5, 0), gp_Pnt(5, 5, 2), gp_Pnt(-5, 5, 0), gp_Pnt(-5, -5, 2)})),
+                      wireSection(polyWire(square(5, 10)))}, true);
+     }},
+    {"E2", [] {
+       return loftOf({wireSection(polyWire(square(5, 0))),
+                      wireSection(polyWire({gp_Pnt(5, -5, 10), gp_Pnt(5, 5, 12), gp_Pnt(-5, 5, 10), gp_Pnt(-5, -5, 12)}))}, true);
+     }},
+    {"E3", [] {
+       return loftOf({holedSection(polyWire(square(5, 0)), polyWire({gp_Pnt(2, -2, 0), gp_Pnt(2, 2, 1), gp_Pnt(-2, 2, 0), gp_Pnt(-2, -2, 1)})),
+                      holedSection(polyWire(square(5, 10)), polyWire(square(2, 10)))}, true);
      }},
 };
 
