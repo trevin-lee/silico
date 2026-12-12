@@ -493,23 +493,40 @@ fn a_cut_at_the_section_cap_is_refused_promptly() {
     // behind the triangles' 1,500 took thousands of passes of millions of rays. At the cap
     // (1,000 sections, which `check_loft` takes) the core's matching ran for minutes,
     // uncancellable (on the CI VM's debug build 200 of these sections took 22.6 s; 50, a third
-    // of a second). Now one sweep, skipping each loop that keeps two columns apart; and its
-    // 1,504 columns (the 500 triangles' corners and the squares' four) on 1,000 loops,
-    // 1,504,000 edges, are past the cap of 10,000, refused before the rays of the star-shaped
-    // check and the walks.
+    // of a second). Now one sweep, skipping each loop that keeps two columns apart, and its
+    // 1,504 columns (the 500 triangles' corners and the squares' four) on 1,000 loops are past
+    // the cap of 10,000 edges: refused as soon as the sweep has made 12 columns, the 11 behind
+    // it apart for good, at least 11,000 edges.
     let sections = squares_and_triangles(1000);
     let refused = within(Duration::from_secs(5), move || match_sections(&sections)).unwrap_err();
-    assert_eq!(
-        refused,
-        Refused {
-            section: None,
-            problem: Problem::TooManyEdges { edges: 1_504_000 }
-        }
-    );
+    assert_eq!(refused, Refused::TooManyEdges { edges: 11_000 });
     assert_eq!(
         refused.message(),
-        "the sections cut where each other's vertices fall would have 1504000 edges in all; a loft takes at most 10000"
+        "the sections cut where each other's vertices fall would have at least 11000 edges in all; a loft takes at most 10000"
     );
+}
+
+#[test]
+fn a_cut_whose_every_loop_is_asked_at_every_column_is_refused_promptly() {
+    // Broke (review, round 2): 999 decagons of circumradius 2.5e-4 mm, each turned
+    // 2πk/10,000, and a nonagon, so their corners tile 10,000 rays a hair more than 1e-7 mm
+    // apart on every loop: none joined, and every loop's bound too near to skip a ray at any
+    // column. 9,999 corners, 10 on the most, 10,000 edges at least before the cut, so taken
+    // there; the cap was judged only after the sweep, 19.2 s of CPU later on the CI VM's debug
+    // build. Now the sweep refuses once 12 columns are made, the 11 behind it apart for good:
+    // at least 11,000 edges.
+    let sections: Vec<Section> = (0..1000)
+        .map(|k| {
+            let points = if k == 999 {
+                regular(9, 2.5e-4, 0.123)
+            } else {
+                regular(10, 2.5e-4, TAU * k as f64 / 10_000.0)
+            };
+            face(level(k as f64), polygon(&points, k * 20 + 1))
+        })
+        .collect();
+    let refused = within(Duration::from_secs(5), move || match_sections(&sections)).unwrap_err();
+    assert_eq!(refused, Refused::TooManyEdges { edges: 11_000 });
 }
 
 #[test]
@@ -525,10 +542,7 @@ fn edges_in_all_past_the_cap_are_refused_before_the_cut() {
     assert!(match_sections(&squares(1001)).is_ok());
     assert_eq!(
         match_sections(&squares(2501)),
-        Err(Refused {
-            section: None,
-            problem: Problem::TooManyEdges { edges: 10_004 }
-        })
+        Err(Refused::TooManyEdges { edges: 10_004 })
     );
     // A square with a square hole, 2 sections of 8: 16. 1,250 of them: 10,000, taken; 1,251
     // refused, the holes counted with the outer loops.
@@ -544,10 +558,7 @@ fn edges_in_all_past_the_cap_are_refused_before_the_cut() {
     assert!(match_sections(&holed(1250)).is_ok());
     assert_eq!(
         match_sections(&holed(1251)),
-        Err(Refused {
-            section: None,
-            problem: Problem::TooManyEdges { edges: 10_008 }
-        })
+        Err(Refused::TooManyEdges { edges: 10_008 })
     );
 }
 
@@ -593,7 +604,7 @@ fn each_refusal_names_a_section_that_is_there_and_its_message_names_it() {
     ];
     for (sections, section, problem) in cases {
         let refused = match_sections(&sections).unwrap_err();
-        assert_eq!((refused.section, refused.problem), (Some(section), problem));
+        assert_eq!(refused, Refused::Section { section, problem });
         assert!(
             refused.message().contains(&format!("section {section}")),
             "{}",
@@ -896,14 +907,9 @@ proptest! {
         let matched = match first {
             Ok(m) => m,
             Err(refused) => {
-                // A section in range, or none only for the loft's edges in all.
-                match refused.section {
-                    Some(k) => prop_assert!(k < sections.len(), "{:?}", refused),
-                    None => prop_assert!(
-                        matches!(refused.problem, Problem::TooManyEdges { .. }),
-                        "{:?}",
-                        refused
-                    ),
+                // A section in range, if it names one.
+                if let Refused::Section { section, .. } = refused {
+                    prop_assert!(section < sections.len(), "{:?}", refused);
                 }
                 let _ = refused.message();
                 return Ok(());

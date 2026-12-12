@@ -483,7 +483,7 @@ mod tests {
         }
     }
 
-    /// The faces whose edges hold `edge`, and the edges whose vertices hold `vertex`.
+    /// The faces whose edges hold `edge`.
     fn faces_of(topology: &Topology, edge: u32) -> Vec<u32> {
         (1u32..)
             .zip(&topology.face_edges)
@@ -492,6 +492,7 @@ mod tests {
             .collect()
     }
 
+    /// The edges whose vertices hold `vertex`.
     fn edges_of(topology: &Topology, vertex: u32) -> Vec<u32> {
         (1u32..)
             .zip(&topology.edge_vertices)

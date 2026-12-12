@@ -26,9 +26,11 @@
 //! loop's vertex there), and each walked from the column of the first loop's least start ID. A
 //! line is cut from its end with the lesser ID. A point section joins every column.
 //!
-//! Refused, naming the section: a section whose plane holds the loft's direction, one centred
-//! on its neighbour, a loop some column's ray meets other than once (one not star-shaped about
-//! its centre), and a merge that puts two vertices of one loop in one column.
+//! Refused, naming the section: a section whose plane holds the loft's direction, one (a point
+//! too) centred within 1e-7 of the one before it, a hole centred so on the hole before it, a
+//! loop some column's ray meets other than once (one not star-shaped about its centre), and a
+//! merge that puts two vertices of one loop in one column. Refused as a whole: a loft that
+//! would send more than `MAX_LOFT_EDGES` edges in all, judged before the cut and as it runs.
 
 use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{Curve, FaceFrame, FaceRegions, MAX_LOFT_EDGES, Region, SketchPlane};
@@ -118,12 +120,14 @@ pub enum Matched {
     Point(Xyz),
 }
 
-/// Why sections can't be matched, naming the section at fault (from 0), or none where the
-/// loft as a whole is at fault.
+/// Why sections can't be matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Refused {
-    pub section: Option<usize>,
-    pub problem: Problem,
+pub enum Refused {
+    /// The section at fault (from 0), and why.
+    Section { section: usize, problem: Problem },
+    /// Every section cut into as many edges as there are columns would make at least `edges`
+    /// in all, more than [`MAX_LOFT_EDGES`]: the loft as a whole.
+    TooManyEdges { edges: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,20 +142,21 @@ pub enum Problem {
     NotStarShaped { hole: bool },
     /// Two of the loop's vertices fall in one column.
     VerticesInOneColumn { hole: bool },
-    /// Every section cut into as many edges as there are columns would make `edges` in all,
-    /// more than [`MAX_LOFT_EDGES`] (the loft as a whole).
-    TooManyEdges { edges: usize },
 }
 
 impl Refused {
     /// In words, naming the section as the document's `sections` list numbers it.
     pub fn message(&self) -> String {
         let loop_ = |hole: bool| if hole { "hole" } else { "outer loop" };
-        let k = match self.section {
-            Some(k) => k.to_string(),
-            None => "?".to_owned(),
+        let (k, problem) = match *self {
+            Refused::Section { section, problem } => (section, problem),
+            Refused::TooManyEdges { edges } => {
+                return format!(
+                    "the sections cut where each other's vertices fall would have at least {edges} edges in all; a loft takes at most {MAX_LOFT_EDGES}"
+                );
+            }
         };
-        match self.problem {
+        match problem {
             Problem::PlaneHoldsDirection => {
                 format!("section {k}'s plane holds the loft's direction from the section beside it")
             }
@@ -161,9 +166,6 @@ impl Refused {
             Problem::CentredOnNeighbour { hole: true } => {
                 format!("section {k}'s hole is centred where the section before it's hole is")
             }
-            Problem::TooManyEdges { edges } => format!(
-                "the sections cut where each other's vertices fall would have {edges} edges in all; a loft takes at most {MAX_LOFT_EDGES}"
-            ),
             Problem::NotStarShaped { hole } => format!(
                 "section {k}'s {} isn't star-shaped about its centre: a ray from its centre meets it more than once, or not at all",
                 loop_(hole)
@@ -264,8 +266,8 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
     // Each section against the one before it, points too: FreeCAD's rule (#5855).
     for k in 1..n {
         if norm(sub(centres[k], centres[k - 1])) <= SAME_CENTRE {
-            return Err(Refused {
-                section: Some(k),
+            return Err(Refused::Section {
+                section: k,
                 problem: Problem::CentredOnNeighbour { hole: false },
             });
         }
@@ -291,8 +293,8 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
         let normal = plane.normal();
         let component = dot(normal, along) / norm(along);
         if component.abs() <= SQUARE {
-            return Err(Refused {
-                section: Some(k),
+            return Err(Refused::Section {
+                section: k,
                 problem: Problem::PlaneHoldsDirection,
             });
         }
@@ -401,26 +403,24 @@ fn chain(
     if hole {
         for pair in looped.windows(2) {
             if norm(sub(centre3(pair[1]), centre3(pair[0]))) <= SAME_CENTRE {
-                return Err(Refused {
-                    section: Some(pair[1]),
+                return Err(Refused::Section {
+                    section: pair[1],
                     problem: Problem::CentredOnNeighbour { hole },
                 });
             }
         }
     }
-    // Every loop is cut at least at its own vertices, into at least as many edges as the
-    // most any loop has, so the loft sends at least as many edges as they have in all.
-    let vertices: usize = looped
+    // Every loop is cut at least at its own vertices, each in a column of its own, so into
+    // at least as many edges as the most any loop has: the loft sends at least that many on
+    // every loop (exactly that many where the loops are walked, not cut).
+    let most = looped
         .iter()
         .filter_map(|&k| loop_of(k).map(|l| l.segs.len()))
-        .sum();
-    if spent + vertices > MAX_LOFT_EDGES {
-        return Err(Refused {
-            section: None,
-            problem: Problem::TooManyEdges {
-                edges: spent + vertices,
-            },
-        });
+        .max()
+        .unwrap_or(0);
+    let least = spent + most * looped.len();
+    if least > MAX_LOFT_EDGES {
+        return Err(Refused::TooManyEdges { edges: least });
     }
     // The carry from each loop section to the next, and from each back to the first.
     let mut to_first: Vec<Rotation> = Vec::with_capacity(looped.len());
@@ -516,9 +516,6 @@ fn chain(
 struct Column {
     angle: f64,
     vertices: Vec<(usize, usize)>,
-    /// The least and greatest angles of the columns merged into it: every point it has on a
-    /// loop lies on a ray between them.
-    reach: [f64; 2],
 }
 
 impl Column {
@@ -568,29 +565,42 @@ fn cut(
         }
     }
     vertices.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    // A loop's hits on the ray at `angle`, in its own frame.
-    let ray = |i: usize, angle: f64| -> Vec<(Xy, usize)> {
-        let k = looped[i];
-        let Some(l) = loop_at(i) else {
-            return Vec::new();
-        };
-        let direction3 =
-            std::array::from_fn(|c| big_x[c] * libm::cos(angle) + big_y[c] * libm::sin(angle));
-        let back = apply(transpose(to_first[i]), direction3);
-        let d = frame(k).direction(back);
+    // The first plane's x and y carried back onto each loop's frame: the ray at angle a there
+    // runs along cos a times the one plus sin a times the other.
+    let axes: Vec<[Xy; 2]> = looped
+        .iter()
+        .enumerate()
+        .map(|(i, &k)| {
+            let back = transpose(to_first[i]);
+            [
+                frame(k).direction(apply(back, big_x)),
+                frame(k).direction(apply(back, big_y)),
+            ]
+        })
+        .collect();
+    let direction = |i: usize, angle: f64| -> Xy {
+        let ([ux, uy], [vx, vy]) = (axes[i][0], axes[i][1]);
+        let (c, s) = (libm::cos(angle), libm::sin(angle));
+        let d = [c * ux + s * vx, c * uy + s * vy];
         let length = libm::hypot(d[0], d[1]);
-        hits(&l.segs, l.center, [d[0] / length, d[1] / length])
+        [d[0] / length, d[1] / length]
     };
-    // A column's point on loop `i`: its vertex there, or where its ray meets it first.
-    let point_on = |column: &Column, i: usize| -> Option<Xy> {
-        match column.vertex(i) {
-            Some(s) => loop_at(i).map(|l| l.segs[s].start),
-            None => ray(i, column.angle).first().map(|h| h.0),
+    // A loop's hits on the ray at `angle`, in its own frame, and the first of them.
+    let ray = |i: usize, angle: f64| -> Vec<(Xy, usize)> {
+        loop_at(i).map_or_else(Vec::new, |l| hits(&l.segs, l.center, direction(i, angle)))
+    };
+    let first_on = |i: usize, angle: f64| -> Option<(Xy, usize)> {
+        loop_at(i).and_then(|l| first_hit(&l.segs, l.center, direction(i, angle)))
+    };
+    // A vertex's column's point on loop `i`: the vertex, on its own loop, or where its ray
+    // meets the loop first.
+    let point_of = |&(angle, own, s): &(f64, usize, usize), i: usize| -> Option<Xy> {
+        if i == own {
+            loop_at(i).map(|l| l.segs[s].start)
+        } else {
+            first_on(i, angle).map(|h| h.0)
         }
     };
-    // Merge neighbouring columns whose points lie within MERGE_DISTANCE on any loop, in one
-    // sweep round: each column joins the one before it while they're near (the one before
-    // keeping its angle, and taking the vertices it lacks), and then the last the first.
     // Each loop's least distance from its centre: two of its points on rays `gap` radians
     // apart lie at least this times sin(gap) apart (for a gap below a quarter turn), so a loop
     // that keeps them farther than twice MERGE_DISTANCE needs no ray, nor does any loop
@@ -600,9 +610,10 @@ fn cut(
         .collect();
     let mut nearest: Vec<usize> = (0..looped.len()).collect();
     nearest.sort_by(|&a, &b| inner[a].total_cmp(&inner[b]).then(a.cmp(&b)));
-    // `b` after `a`, `turn` (0 or a turn) added to `b`'s angles.
-    let near = |a: &Column, b: &Column, turn: f64| {
-        let gap = (b.reach[0] + turn - a.reach[1]).clamp(0.0, std::f64::consts::FRAC_PI_2);
+    // Two neighbouring vertices' columns are joined where their points lie within
+    // MERGE_DISTANCE on any loop: `b` after `a`, `turn` (0 or a turn) added to `b`'s angle.
+    let near = |a: &(f64, usize, usize), b: &(f64, usize, usize), turn: f64| {
+        let gap = (b.0 + turn - a.0).clamp(0.0, std::f64::consts::FRAC_PI_2);
         let apart = libm::sin(gap);
         nearest
             .iter()
@@ -611,80 +622,86 @@ fn cut(
                 let bound = inner[i] * apart;
                 bound.is_nan() || bound <= 2.0 * MERGE_DISTANCE
             })
-            .any(|&i| match (point_on(a, i), point_on(b, i)) {
+            .any(|&i| match (point_of(a, i), point_of(b, i)) {
                 (Some(p), Some(q)) => libm::hypot(p[0] - q[0], p[1] - q[1]) <= MERGE_DISTANCE,
                 _ => false,
             })
     };
-    let join = |keep: &mut Column, gone: Column, turn: f64| -> Result<(), Refused> {
-        keep.reach = [
-            keep.reach[0].min(gone.reach[0] + turn),
-            keep.reach[1].max(gone.reach[1] + turn),
-        ];
-        for (i, t) in gone.vertices {
-            match keep.vertices.binary_search_by_key(&i, |&(loop_, _)| loop_) {
-                Ok(at) if keep.vertices[at].1 != t => {
-                    return Err(Refused {
-                        section: Some(looped[i]),
-                        problem: Problem::VerticesInOneColumn { hole },
-                    });
-                }
-                Ok(_) => {}
-                Err(at) => keep.vertices.insert(at, (i, t)),
-            }
-        }
-        Ok(())
-    };
-    // The last two joined while they're near.
-    let settle = |merged: &mut Vec<Column>| -> Result<(), Refused> {
-        while let [.., before, last] = merged.as_slice()
-            && near(before, last, 0.0)
+    // The vertex `(i, s)` joined to `column`: a loop's two vertices in one column refused.
+    let join = |column: &mut Column, (i, s): (usize, usize)| -> Result<(), Refused> {
+        match column
+            .vertices
+            .binary_search_by_key(&i, |&(loop_, _)| loop_)
         {
-            let Some(gone) = merged.pop() else {
-                break;
-            };
-            if let Some(before) = merged.last_mut() {
-                join(before, gone, 0.0)?;
+            Ok(at) if column.vertices[at].1 != s => Err(Refused::Section {
+                section: looped[i],
+                problem: Problem::VerticesInOneColumn { hole },
+            }),
+            Ok(_) => Ok(()),
+            Err(at) => {
+                column.vertices.insert(at, (i, s));
+                Ok(())
             }
         }
-        Ok(())
     };
-    let mut merged: Vec<Column> = Vec::with_capacity(vertices.len());
-    for &(angle, i, s) in &vertices {
-        merged.push(Column {
-            angle,
-            vertices: vec![(i, s)],
-            reach: [angle, angle],
-        });
-        settle(&mut merged)?;
-    }
-    let turn = std::f64::consts::TAU;
-    while merged.len() >= 2 && near(&merged[merged.len() - 1], &merged[0], turn) {
-        let gone = merged.remove(0);
-        if let Some(last) = merged.last_mut() {
-            join(last, gone, turn)?;
+    let too_many = |columns: usize| {
+        let edges = spent + columns * looped.len();
+        (edges > MAX_LOFT_EDGES).then_some(Refused::TooManyEdges { edges })
+    };
+    // The columns: each vertex's, joined to the one before it where they're near, in one
+    // sweep round (each column taking the angle of its first vertex), then the last to the
+    // first where they're near. Every column but the first is apart from the one before it
+    // for good, so the columns can only be more: past the cap, refused at once.
+    let mut columns: Vec<Column> = Vec::new();
+    for (j, vertex) in vertices.iter().enumerate() {
+        match columns.last_mut() {
+            Some(last) if j > 0 && near(&vertices[j - 1], vertex, 0.0) => {
+                join(last, (vertex.1, vertex.2))?;
+            }
+            _ => {
+                columns.push(Column {
+                    angle: vertex.0,
+                    vertices: vec![(vertex.1, vertex.2)],
+                });
+                // The columns so far, but the first, which the last may yet take in.
+                if let Some(refused) = too_many(columns.len().saturating_sub(1)) {
+                    return Err(refused);
+                }
+            }
         }
-        settle(&mut merged)?;
     }
-    let columns = merged;
-    let edges = spent + columns.len() * looped.len();
-    if edges > MAX_LOFT_EDGES {
-        return Err(Refused {
-            section: None,
-            problem: Problem::TooManyEdges { edges },
-        });
+    if let (Some(last), Some(first_vertex)) = (vertices.last(), vertices.first())
+        && columns.len() > 1
+        && near(last, first_vertex, std::f64::consts::TAU)
+    {
+        let taken = columns.remove(0);
+        if let Some(last) = columns.last_mut() {
+            for vertex in taken.vertices {
+                join(last, vertex)?;
+            }
+        }
+    }
+    if let Some(refused) = too_many(columns.len()) {
+        return Err(refused);
     }
     // Star-shaped: every column's ray meets every loop once.
     for column in &columns {
         for (i, &k) in looped.iter().enumerate() {
             if ray(i, column.angle).len() != 1 {
-                return Err(Refused {
-                    section: Some(k),
+                return Err(Refused::Section {
+                    section: k,
                     problem: Problem::NotStarShaped { hole },
                 });
             }
         }
     }
+    // A column's point on loop `i`: its vertex there, or where its ray meets it.
+    let point_on = |column: &Column, i: usize| -> Option<Xy> {
+        match column.vertex(i) {
+            Some(s) => loop_at(i).map(|l| l.segs[s].start),
+            None => first_on(i, column.angle).map(|h| h.0),
+        }
+    };
     // The start: the column of the first loop's least start ID.
     let l0 = loop_at(0).map(|l| l.segs.as_slice()).unwrap_or_default();
     let start = (0..columns.len())
@@ -709,7 +726,7 @@ fn cut(
             if count == 1 {
                 a1 = a0 + std::f64::consts::TAU;
             }
-            along.push(ray(i, (a0 + a1) / 2.0).first().map_or(0, |h| h.1));
+            along.push(first_on(i, (a0 + a1) / 2.0).map_or(0, |h| h.1));
         }
         walks.push(Walk { points, along });
     }
@@ -720,14 +737,31 @@ fn cut(
 /// vertex once.
 fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
     let mut out: Vec<(Xy, usize)> = Vec::new();
-    let mut push = |p: Xy, s: usize| {
+    each_hit(segs, o, d, |p, s| {
         if !out
             .iter()
             .any(|(q, _)| libm::hypot(p[0] - q[0], p[1] - q[1]) < SAME_HIT)
         {
             out.push((p, s));
         }
-    };
+        true
+    });
+    out
+}
+
+/// [`hits`]'s first, found without the rest.
+fn first_hit(segs: &[Seg], o: Xy, d: Xy) -> Option<(Xy, usize)> {
+    let mut first = None;
+    each_hit(segs, o, d, |p, s| {
+        first = Some((p, s));
+        false
+    });
+    first
+}
+
+/// Each place the ray from `o` along the unit `d` meets `segs`, in their order (an arc's
+/// nearer first), told to `found` until it answers false.
+fn each_hit(segs: &[Seg], o: Xy, d: Xy, mut found: impl FnMut(Xy, usize) -> bool) {
     for (s, seg) in segs.iter().enumerate() {
         match seg.shape {
             Shape::Line { from, to } => {
@@ -739,8 +773,11 @@ fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
                 let ao = [from[0] - o[0], from[1] - o[1]];
                 let along = cross2(ao, d) / den;
                 let t = cross2(ao, e) / den;
-                if (-ON_CURVE..=1.0 + ON_CURVE).contains(&along) && t > 0.0 {
-                    push([from[0] + e[0] * along, from[1] + e[1] * along], s);
+                if (-ON_CURVE..=1.0 + ON_CURVE).contains(&along)
+                    && t > 0.0
+                    && !found([from[0] + e[0] * along, from[1] + e[1] * along], s)
+                {
+                    return;
                 }
             }
             Shape::Arc {
@@ -774,17 +811,17 @@ fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
                         a -= std::f64::consts::TAU;
                     }
                     let reach = span.abs();
-                    if a <= reach + ON_CURVE
+                    if (a <= reach + ON_CURVE
                         || a >= std::f64::consts::TAU - ON_CURVE
-                        || reach >= std::f64::consts::TAU
+                        || reach >= std::f64::consts::TAU)
+                        && !found(p, s)
                     {
-                        push(p, s);
+                        return;
                     }
                 }
             }
         }
     }
-    out
 }
 
 /// The least distance from `o` to `segs`, or less: a line's exactly, an arc's its circle's.
@@ -1378,8 +1415,8 @@ mod tests {
         });
         assert_eq!(
             match_sections(&[square_at(level(0.0)), square_at(upright)]),
-            Err(Refused {
-                section: Some(1),
+            Err(Refused::Section {
+                section: 1,
                 problem: Problem::PlaneHoldsDirection
             })
         );
@@ -1389,8 +1426,8 @@ mod tests {
                 square_at(level(0.0)),
                 face(level(0.0), circle([0.0; 2], 2.0, 9))
             ]),
-            Err(Refused {
-                section: Some(1),
+            Err(Refused::Section {
+                section: 1,
                 problem: Problem::CentredOnNeighbour { hole: false }
             })
         );
@@ -1416,8 +1453,8 @@ mod tests {
         ]);
         assert_eq!(
             refused,
-            Err(Refused {
-                section: Some(0),
+            Err(Refused::Section {
+                section: 0,
                 problem: Problem::NotStarShaped { hole: false }
             })
         );
@@ -1444,8 +1481,8 @@ mod tests {
         ]);
         assert_eq!(
             refused,
-            Err(Refused {
-                section: Some(0),
+            Err(Refused::Section {
+                section: 0,
                 problem: Problem::VerticesInOneColumn { hole: false }
             })
         );
@@ -1504,8 +1541,8 @@ mod tests {
         let refused = match_sections(&[a.clone(), b]).unwrap_err();
         assert_eq!(
             refused,
-            Refused {
-                section: Some(1),
+            Refused::Section {
+                section: 1,
                 problem: Problem::CentredOnNeighbour { hole: true }
             }
         );
@@ -1535,8 +1572,8 @@ mod tests {
                 square(10.0, 1),
                 square(20.0, 11)
             ]),
-            Err(Refused {
-                section: Some(1),
+            Err(Refused::Section {
+                section: 1,
                 problem: Problem::CentredOnNeighbour { hole: false }
             })
         );
@@ -1547,8 +1584,8 @@ mod tests {
                 square(10.0, 11),
                 Section::Point([0.0, 0.0, 10.0])
             ]),
-            Err(Refused {
-                section: Some(2),
+            Err(Refused::Section {
+                section: 2,
                 problem: Problem::CentredOnNeighbour { hole: false }
             })
         );
@@ -1773,6 +1810,119 @@ mod tests {
                     );
                 }
                 each_piece_on_its_curve("holes", &sections, &matched);
+            }
+        }
+    }
+
+    /// The regular polygon of `m` corners on the circle `r` about the origin, the first at
+    /// `turn`, counter-clockwise.
+    fn regular(m: usize, r: f64, turn: f64) -> Vec<Xy> {
+        (0..m)
+            .map(|j| {
+                let a = turn + std::f64::consts::TAU * j as f64 / m as f64;
+                [r * libm::cos(a), r * libm::sin(a)]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_loops_two_vertices_in_one_column_are_refused_across_the_wrap_and_in_the_sweep() {
+        // A notch whose two vertices (5, ±5e-9) lie about 1e-9 rad either side of angle 0,
+        // to a diamond with a corner at 0: the vertex at −1e-9 rad sorts last, the one at
+        // +1e-9 rad just after the diamond's corner, so the column the sweep ends on takes in
+        // the first column, and the notch's two vertices meet in it.
+        let diamond = polygon(&[[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]], 1);
+        let notch = polygon(
+            &[
+                [5.0, 5e-9],
+                [0.0, 5.0],
+                [-5.0, 0.0],
+                [0.0, -5.0],
+                [5.0, -5e-9],
+            ],
+            11,
+        );
+        let refused = Err(Refused::Section {
+            section: 1,
+            problem: Problem::VerticesInOneColumn { hole: false },
+        });
+        assert_eq!(
+            match_sections(&[face(level(0.0), diamond.clone()), face(level(20.0), notch)]),
+            refused
+        );
+        // The same notch turned a quarter turn, its vertices either side of 90°, and the
+        // diamond's corner there: the three in one column in the sweep, the notch's second
+        // joined to a column the diamond's corner began.
+        let turned = polygon(
+            &[
+                [-5e-9, 5.0],
+                [-5.0, 0.0],
+                [0.0, -5.0],
+                [5.0, 0.0],
+                [5e-9, 5.0],
+            ],
+            11,
+        );
+        assert_eq!(
+            match_sections(&[face(level(0.0), diamond), face(level(20.0), turned)]),
+            refused
+        );
+    }
+
+    #[test]
+    fn the_outer_loops_edges_count_against_the_holes_cut() {
+        // Polygons of 4,000 sides r 10, walked: 8,000 edges. Their holes a 1,000-gon turned
+        // 0.1 rad and a 999-gon turned 0.7 rad, r 2, clockwise, cut: at least 1,000 edges on
+        // each before the cut, 10,000 in all, taken there; their 1,999 corners at least
+        // 5.9e-6 mm apart, so each its own column, and the sweep refuses as soon as its
+        // columns but the first pass 1,000: at least 8,000 + 1,001 · 2 = 10,002.
+        let hole = |m: usize, turn: f64, first: usize| {
+            let mut points = regular(m, 2.0, turn);
+            points.reverse();
+            polygon(&points, first)
+        };
+        let sections = [
+            Section::Face {
+                plane: level(0.0),
+                outer: polygon(&regular(4000, 10.0, 0.0), 1),
+                hole: Some(hole(1000, 0.1, 10_001)),
+            },
+            Section::Face {
+                plane: level(20.0),
+                outer: polygon(&regular(4000, 10.0, 0.0), 20_001),
+                hole: Some(hole(999, 0.7, 30_001)),
+            },
+        ];
+        assert_eq!(
+            match_sections(&sections),
+            Err(Refused::TooManyEdges { edges: 10_002 })
+        );
+    }
+
+    #[test]
+    fn a_cut_of_ten_thousand_edges_is_taken_and_one_of_more_refused() {
+        // Two polygons r 10, one with a corner at 0 and one turned 0.3 rad, their corners at
+        // least 1.1e-6 mm apart: each corner a column, two loops. 2,500 and 2,499 sides,
+        // 4,999 columns, 9,998 edges; 2,501 and 2,499, 10,000, the cap, taken; 2,501 and
+        // 2,500, 10,002, refused once the sweep is done.
+        for (m, n, edges) in [
+            (2500, 2499, 9998),
+            (2501, 2499, 10_000),
+            (2501, 2500, 10_002),
+        ] {
+            let sections = [
+                face(level(0.0), polygon(&regular(m, 10.0, 0.0), 1)),
+                face(level(20.0), polygon(&regular(n, 10.0, 0.3), 10_001)),
+            ];
+            match match_sections(&sections) {
+                Ok(matched) => {
+                    assert!(edges <= MAX_LOFT_EDGES, "{m}, {n}");
+                    let sent: usize = outers(&matched).iter().map(Vec::len).sum();
+                    assert_eq!(sent, edges, "{m}, {n}");
+                }
+                Err(refused) => {
+                    assert_eq!(refused, Refused::TooManyEdges { edges }, "{m}, {n}");
+                }
             }
         }
     }
