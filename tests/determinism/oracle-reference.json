@@ -5,6 +5,15 @@
   "adjacent_faces_touch": {
     "answer": "9b5356d56eaa88fe"
   },
+  "angle_about_back_edge": {
+    "brep": "23cac312f97b8da6",
+    "cameras": "b11bf0e033eafcf8",
+    "history": "89b37b5bf433976b",
+    "measures": "d482b08eb8fcb0c9",
+    "mesh": "89139120604237e6",
+    "summary": "ef2221e36d701682",
+    "topology": "d8b09f7c0443ce37"
+  },
   "angle_about_edge": {
     "brep": "ce5f097565a055e5",
     "cameras": "66d30dbfabe5c338",
@@ -1665,6 +1674,15 @@
     "summary": "5be4ac7bd73afccd",
     "topology": "24e6ef92cb7923ed"
   },
+  "normal_to_circle": {
+    "brep": "4693ea3b3e8f2e29",
+    "cameras": "4f8e83b6716b9928",
+    "history": "bfb4e871a061811c",
+    "measures": "f8417e082b2d2a60",
+    "mesh": "a0e2f90821e26838",
+    "summary": "2e3121573dd19f3c",
+    "topology": "43e3f8dbf9b9f735"
+  },
   "normal_to_edge": {
     "brep": "98bb277f3cc4a72f",
     "cameras": "3c085e691b17cccd",
@@ -1673,6 +1691,24 @@
     "mesh": "1fd3809838a7988d",
     "summary": "183f2a2b8e74c9ac",
     "topology": "06f673a79982a397"
+  },
+  "oblique_x_on_angled_plane": {
+    "brep": "3f4ff4520a27bb15",
+    "cameras": "9c4219709896951e",
+    "history": "f8233f40d30f41a9",
+    "measures": "41128dc68ac27948",
+    "mesh": "57fec3cba00b4553",
+    "summary": "b056d9f555398a63",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "offset_reversed_face": {
+    "brep": "a9cd12fefe0db1a2",
+    "cameras": "7c8e08c9b59cb086",
+    "history": "c56b58840531b54b",
+    "measures": "d5a7c1e0c1ec3375",
+    "mesh": "04c086a36a2114ad",
+    "summary": "3cef90c918c8065f",
+    "topology": "77fde60f94291d63"
   },
   "offset_top_reversed_pad": {
     "brep": "417bbe01d85a6517",

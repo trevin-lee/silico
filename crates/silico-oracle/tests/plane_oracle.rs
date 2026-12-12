@@ -27,7 +27,7 @@ use silico_oracle::features::{
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
 /// The plane cases, by name, in the file's order.
-const PLANES: [&str; 10] = [
+const PLANES: [&str; 14] = [
     "offset_yz",
     "offset_yz_reversed",
     "plane_on_reversed_plane",
@@ -38,6 +38,10 @@ const PLANES: [&str; 10] = [
     "offset_top_reversed_pad",
     "mirror_about_plane",
     "mirror_about_reversed_plane",
+    "angle_about_back_edge",
+    "oblique_x_on_angled_plane",
+    "offset_reversed_face",
+    "normal_to_circle",
 ];
 
 fn cases() -> Cases {
@@ -123,7 +127,9 @@ fn reattached(note: &Value, attachment: &str) -> Value {
 #[test]
 fn the_plane_file_holds_every_case_of_the_step() {
     // Every method with a pad sketched on it, `reversed` both ways (a plane, and a sketch on
-    // one), a plane on a plane, and a mirror about a plane and about it reversed.
+    // one), a plane on a plane, and a mirror about a plane and about it reversed; an angled
+    // plane off the origin, a sketch's x projected onto its plane, a plane on a face OCCT
+    // holds reversed, and a plane square to a circle.
     let cases = cases();
     let names: Vec<&str> = cases.cases.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, PLANES);
@@ -147,6 +153,10 @@ fn the_plane_file_holds_every_case_of_the_step() {
     assert_eq!(datums(&all[7]), [("FlatFace", false)]);
     assert_eq!(datums(&all[8]), [("FlatFace", false)]);
     assert_eq!(datums(&all[9]), [("FlatFace", true)]);
+    assert_eq!(datums(&all[10]), [("FlatFace", false)]);
+    assert_eq!(datums(&all[11]), [("FlatFace", false)]);
+    assert_eq!(datums(&all[12]), [("FlatFace", false)]);
+    assert_eq!(datums(&all[13]), [("NormalToEdge", true)]);
     // The plane on a plane is attached to the other's datum; the mirrors mirror about theirs.
     let on_plane = &all[2].model;
     assert!(on_plane.iter().any(|f| matches!(
@@ -168,11 +178,16 @@ fn the_plane_file_holds_every_case_of_the_step() {
     // The sketch on the reversed three-point plane is reversed itself.
     let mut three = all[5].clone();
     assert!(sketch_attachment(&mut three).reversed);
-    // normal_to_edge's datum is at a quarter of its edge.
-    assert!(all[6].model.iter().any(|f| matches!(
-        f,
-        PartDesignFeature::Datum(d) if d.mode == "NormalToEdge" && d.at == Some(0.25)
-    )));
+    // normal_to_edge's datums are at a quarter of their edges, a line's and a circle's.
+    for case in [&all[6], &all[13]] {
+        assert!(case.model.iter().any(|f| matches!(
+            f,
+            PartDesignFeature::Datum(d) if d.mode == "NormalToEdge" && d.at == Some(0.25)
+        )));
+    }
+    // The sketch whose stored x lies off its plane is turned a quarter about the datum's z.
+    let mut oblique = all[11].clone();
+    assert_eq!(sketch_attachment(&mut oblique).angle, 90.0);
 }
 
 #[test]

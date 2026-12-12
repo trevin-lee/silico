@@ -463,6 +463,203 @@
       "plane": "w0000011",
       "note": "The cube mirrored whole about x = 15 reversed: as about it, since a mirror has no side. Expected: volume 6000; area 2200; box 0 0 0 30 20 10; center 15 10 5.",
       "fingerprint": {"volume": 6000, "area": 2200, "center": [15, 10, 5], "bbox": [0, 0, 0, 30, 20, 10], "faces": 14, "edges": 28, "vertices": 16}
+    },
+    {
+      "id": "b0000007",
+      "type": "box",
+      "v": 1,
+      "name": "angle_about_back_edge_box",
+      "position": [0, 0, 0],
+      "length": 20,
+      "width": 20,
+      "height": 10,
+      "note": "A 20 x 20 x 10 box from the origin, for the plane on its elements.",
+      "fingerprint": {"volume": 4000, "area": 1600, "center": [10, 10, 5], "bbox": [0, 0, 0, 20, 20, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "w0000012",
+      "type": "plane",
+      "v": 1,
+      "name": "angle_about_back_edge_plane",
+      "method": {"type": "angle", "from": "b0000007.box.Face6", "hinge": "b0000007.box.Edge12", "angle": 90},
+      "reversed": false,
+      "note": "n -Y, d -20: the box's back face's plane, turned down from the top about the back top edge, Edge12, (0, 20, 10) to (20, 20, 10). FreeCAD's datum FlatFace on the top (x +X, origin (0, 0, 10)) moved 20 along its y to the hinge and turned 90 degrees about its x. FreeCAD: offset 0 20 0; axis 1 0 0; angle 90; reversed false."
+    },
+    {
+      "id": "s0000010",
+      "type": "sketch",
+      "v": 1,
+      "name": "angle_about_back_edge_profile",
+      "plane": {"feature": "w0000012", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 2, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 8, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 8, "y": 4, "construction": false},
+        {"id": "pa000004", "x": 2, "y": 4, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 20, 0), x +X, y +Z. FreeCAD's sketch FlatFace on the datum: origin (0, 20, 10), x +X, y +Z; moved -10 along its y. FreeCAD: offset 0 -10 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "p0000010",
+      "type": "pad",
+      "v": 1,
+      "name": "angle_about_back_edge",
+      "base": "b0000007",
+      "sketch": "s0000010",
+      "extent": {"type": "one_side", "length": 5, "reversed": true},
+      "note": "The rectangle on the back face's plane, x 2 to 8 and z 1 to 4, padded 5 reversed, along +Y out of the box: y 20 to 25. Area 1600 + its four sides 2 (6 x 5) + 2 (3 x 5). Expected: volume 4090; area 1690; faces 11; edges 24; vertices 16; box 0 0 0 20 25 10; center 9.88997555012225 10.275061124694377 4.944987775061125.",
+      "fingerprint": {"volume": 4090, "area": 1690, "center": [9.889976, 10.275061, 4.944988], "bbox": [0, 0, 0, 20, 25, 10], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "oblique_x_profile",
+      "plane": {"feature": "w0000005", "x": "+y", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 2, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 8, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 8, "y": 4, "construction": false},
+        {"id": "pa000004", "x": 2, "y": 4, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 0), x the stored +Y projected onto the plane and made a unit, (0, sqrt3/2, 1/2), y (-1, 0, 0). FreeCAD's sketch FlatFace on the datum, turned 90 degrees about its z. FreeCAD: offset 0 0 0; axis 0 0 1; angle 90; reversed false."
+    },
+    {
+      "id": "p0000011",
+      "type": "pad",
+      "v": 1,
+      "name": "oblique_x_on_angled_plane",
+      "sketch": "s0000011",
+      "extent": {"type": "one_side", "length": 5, "reversed": false},
+      "note": "The rectangle u 2 to 8, v 1 to 4 on the plane at 30 degrees with x (0, sqrt3/2, 1/2) and y -X, padded 5 along n (0, -1/2, sqrt3/2): a point u x + v y + t n is (-v, u sqrt3/2 - t/2, u/2 + t sqrt3/2), its centre at u 5, v 2.5, t 2.5. Expected: volume 90; area 126; faces 6; edges 12; vertices 8; box -4 -0.7679491924311228 1 -1 6.928203230275509 8.330127018922193; center -2.5 3.0801270189221928 4.665063509461096.",
+      "fingerprint": {"volume": 90, "area": 126, "center": [-2.5, 3.080127, 4.665064], "bbox": [-4, -0.767949, 1, -1, 6.928203, 8.330127], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "b0000008",
+      "type": "box",
+      "v": 1,
+      "name": "offset_reversed_face_box",
+      "position": [0, 0, 0],
+      "length": 20,
+      "width": 20,
+      "height": 10,
+      "note": "A 20 x 20 x 10 box from the origin, for the plane on its elements.",
+      "fingerprint": {"volume": 4000, "area": 1600, "center": [10, 10, 5], "bbox": [0, 0, 0, 20, 20, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "w0000013",
+      "type": "plane",
+      "v": 1,
+      "name": "offset_reversed_face_plane",
+      "method": {"type": "offset", "from": "b0000008.box.Face5", "distance": 5},
+      "reversed": false,
+      "note": "n -Z, d 5, the plane z = -5: 5 out from the box's bottom, Face5, which OCCT holds reversed. FreeCAD's datum FlatFace on the bottom, its z -Z (the face's normal turned round), x +X, origin (0, 0, 0), moved 5 along z. FreeCAD: offset 0 0 5; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "offset_reversed_face_profile",
+      "plane": {"feature": "w0000013", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 2, "y": -14, "construction": false},
+        {"id": "pa000002", "x": 8, "y": -14, "construction": false},
+        {"id": "pa000003", "x": 8, "y": -11, "construction": false},
+        {"id": "pa000004", "x": 2, "y": -11, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, -5), x +X, y -Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "p0000012",
+      "type": "pad",
+      "v": 1,
+      "name": "offset_reversed_face",
+      "base": "b0000008",
+      "sketch": "s0000012",
+      "extent": {"type": "one_side", "length": 5, "reversed": true},
+      "note": "A 6 x 3 rectangle from (2, -14), at x 2 to 8 and y 11 to 14, on z = -5, padded 5 reversed, along +Z up to the bottom: z -5 to 0. Area 1600 + its four sides 2 (6 x 5) + 2 (3 x 5). Expected: volume 4090; area 1690; faces 11; edges 24; vertices 16; box 0 0 -5 20 20 10; center 9.88997555012225 10.055012224938876 4.834963325183374.",
+      "fingerprint": {"volume": 4090, "area": 1690, "center": [9.889976, 10.055012, 4.834963], "bbox": [0, 0, -5, 20, 20, 10], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "c0000001",
+      "type": "cylinder",
+      "v": 1,
+      "name": "normal_to_circle_cylinder",
+      "position": [0, 0, 0],
+      "radius": 10,
+      "height": 10,
+      "note": "A radius 10 cylinder 10 high about +Z, for the plane square to its top circle.",
+      "fingerprint": {"volume": 3141.592654, "area": 1256.637061, "center": [0, 0, 5], "bbox": [-10, -10, 0, 10, 10, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "w0000014",
+      "type": "plane",
+      "v": 1,
+      "name": "normal_to_circle_plane",
+      "method": {"type": "normal_to_edge", "edge": "c0000001.cylinder.Edge3", "at": 0.25},
+      "reversed": false,
+      "note": "On the cylinder's top circle, Edge3, from (10, 0, 10) right-handed about +Z, at a quarter of its length: p (0, 10, 10), n -X, d 0. FreeCAD's datum NormalToEdge at 0.25: origin (0, 10, 10), z +X, x +Y; reversed, z -X, x -Y. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed true."
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "normal_to_circle_profile",
+      "plane": {"feature": "w0000014", "x": "-y", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -5, "y": 6, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 6, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 13, "construction": false},
+        {"id": "pa000004", "x": -5, "y": 13, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 0), x -Y, y +Z. FreeCAD's sketch FlatFace on the datum: origin (0, 10, 10), x -Y, y +Z; moved 10 along its x and -10 along its y. FreeCAD: offset 10 -10 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "p0000013",
+      "type": "pad",
+      "v": 1,
+      "name": "normal_to_circle",
+      "base": "c0000001",
+      "sketch": "s0000013",
+      "extent": {"type": "one_side", "length": 5, "reversed": false},
+      "note": "A 6 x 7 rectangle from (-5, 6), at y -1 to 5 and z 6 to 13, padded 5 along -X: x -5 to 0, inside the cylinder (its corners at most sqrt 50 from the axis) up to its top, z = 10, and a 5 x 6 x 3 block above it. Volume 1000 pi + 90; area the cylinder's 400 pi + the block's four sides 2 (6 x 3) + 2 (5 x 3). Expected: volume 3231.592653589793; area 1322.6370614359173; faces 8; edges 15; vertices 10; box -10 -10 0 10 10 13; center -0.06962511186243113 0.055700089489944905 5.181025290842322.",
+      "fingerprint": {"volume": 3231.592654, "area": 1322.637061, "center": [-0.069625, 0.0557, 5.181025], "bbox": [-10, -10, 0, 10, 10, 13], "faces": 8, "edges": 15, "vertices": 10}
     }
   ]
 }
