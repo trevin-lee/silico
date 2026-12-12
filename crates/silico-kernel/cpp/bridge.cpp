@@ -1667,14 +1667,60 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
   record(Kind::Face, 1, Relation::Modified, first, 1);
   record(Kind::Face, 1, Relation::Generated, last, turns);
   record(Kind::Face, 1, Relation::Generated, build.solid, 1);
+  // Each profile edge's side face in each turn, from the pipe.
+  ShapeMap edges;
+  TopExp::MapShapes(profile, TopAbs_EDGE, edges);
+  std::vector<std::vector<TopoDS_Shape>> faces(edges.Extent() + 1);
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    for (const TopoDS_Edge &edge : spine) {
+      faces[i].push_back(build.pipe->Generated(edge, edges(i)));
+    }
+  }
+  // Each profile vertex's side edge in turn t, found from the faces, not from the pipe:
+  // BRepFill_Pipe::Edge finds no vertex of a profile's second wire (its FindVertex numbers a
+  // hole's vertices across both wires but looks each up in the hole's own), so a profile
+  // with a hole would have none. The edge the side faces of its two edges share there, or,
+  // where one closed edge is its only one (a circle's), that face's seam.
+  TopTools_IndexedDataMapOfShapeListOfShape vertex_edges;
+  TopExp::MapShapesAndUniqueAncestors(profile, TopAbs_VERTEX, TopAbs_EDGE, vertex_edges);
+  auto vertex_side = [&](const TopoDS_Shape &vertex, uint32_t turn) -> TopoDS_Shape {
+    const TopTools_ListOfShape &around = vertex_edges.FindFromKey(vertex);
+    std::vector<int> numbers;
+    for (const TopoDS_Shape &edge : around) {
+      numbers.push_back(edges.FindIndex(edge));
+    }
+    if (numbers.size() == 2) {
+      return shared(faces[numbers[0]][turn - 1], faces[numbers[1]][turn - 1], TopAbs_EDGE);
+    }
+    if (numbers.size() != 1 || numbers[0] == 0) {
+      throw Standard_Failure("a profile vertex isn't where one or two of its edges meet");
+    }
+    const TopoDS_Face side = TopoDS::Face(faces[numbers[0]][turn - 1]);
+    TopoDS_Shape seam;
+    ShapeMap side_edges;
+    TopExp::MapShapes(side, TopAbs_EDGE, side_edges);
+    for (int k = 1; k <= side_edges.Extent(); ++k) {
+      if (BRep_Tool::IsClosed(TopoDS::Edge(side_edges(k)), side)) {
+        if (!seam.IsNull()) {
+          throw Standard_Failure("a closed profile edge's side has more than one seam");
+        }
+        seam = side_edges(k);
+      }
+    }
+    if (seam.IsNull()) {
+      throw Standard_Failure("a closed profile edge's side has no seam");
+    }
+    return seam;
+  };
   for (TopAbs_ShapeEnum type : {TopAbs_EDGE, TopAbs_VERTEX}) {
     const Kind input_kind = kind_of(type);
     ShapeMap elements;
     TopExp::MapShapes(profile, type, elements);
     for (int i = 1; i <= elements.Extent(); ++i) {
       std::vector<TopoDS_Shape> sides;
-      for (const TopoDS_Edge &edge : spine) {
-        sides.push_back(build.pipe->Generated(edge, elements(i)));
+      for (uint32_t turn = 1; turn <= turns; ++turn) {
+        sides.push_back(type == TopAbs_EDGE ? faces[i][turn - 1]
+                                            : vertex_side(elements(i), turn));
       }
       record(input_kind, i, Relation::Modified, shared(sides.front(), first, type), 1);
       for (uint32_t turn = 1; turn <= turns; ++turn) {
@@ -1716,7 +1762,7 @@ std::unique_ptr<Shape> sweep_helix(const Shape &faces, Point3 origin, Point3 dir
   return std::make_unique<Shape>(Shape{build.solid});
 }
 
-double helix_reach(const Shape &faces, Point3 origin, Point3 direction) {
+HelixPlace helix_place(const Shape &faces, Point3 origin, Point3 direction) {
   TopoDS_Face face;
   for (TopExp_Explorer explorer(faces.shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
     face = TopoDS::Face(explorer.Current());
@@ -1724,9 +1770,18 @@ double helix_reach(const Shape &faces, Point3 origin, Point3 direction) {
   if (face.IsNull()) {
     throw Standard_Failure("a helix sweeps one face");
   }
-  const gp_Vec from(gp_Pnt(origin.x, origin.y, origin.z), silico_helix::profile_centre(face));
-  const gp_Vec along(direction.x, direction.y, direction.z);
-  return (from - along * from.Dot(along)).Magnitude();
+  BRepAdaptor_Surface surface(face);
+  if (surface.GetType() != GeomAbs_Plane) {
+    throw Standard_Failure("Face must be planar");
+  }
+  const gp_Pln plane = surface.Plane();
+  const gp_Vec normal(plane.Axis().Direction());
+  const gp_Pnt point(origin.x, origin.y, origin.z);
+  // The build's start direction, axis x normal; its sign doesn't change the distance.
+  const gp_Vec start = gp_Vec(direction.x, direction.y, direction.z).Crossed(normal);
+  const gp_Vec from(point, silico_helix::profile_centre(face));
+  return HelixPlace{std::fabs(from.Dot(start)),
+                    std::fabs(gp_Vec(plane.Location(), point).Dot(normal))};
 }
 
 // `shape`'s shapes, a compound's every child's that isn't a compound itself, in order:

@@ -148,6 +148,14 @@ mod ffi {
         reversed: bool,
     }
 
+    /// Where a helix's axis lies against its face: how far the face's box centre is from it
+    /// along the direction the helix starts in, and how far its point is from the face's
+    /// plane.
+    struct HelixPlace {
+        reach: f64,
+        off_plane: f64,
+    }
+
     /// An offset face of a thick solid, and, of its points sampled, the distance to the
     /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
     /// from the thickness, NaN where OCCT's projection found no point.
@@ -490,7 +498,7 @@ mod ffi {
             how: HelixHow,
             history: &mut Vec<HistoryEntry>,
         ) -> Result<UniquePtr<Shape>>;
-        fn helix_reach(faces: &Shape, origin: Point3, direction: Point3) -> Result<f64>;
+        fn helix_place(faces: &Shape, origin: Point3, direction: Point3) -> Result<HelixPlace>;
         fn boolean(
             op: BooleanOp,
             base: &Shape,
@@ -1683,11 +1691,13 @@ pub fn revolution(
 /// (`History::helix_fault`).
 ///
 /// Refused before OCCT: values [`silico_protocol::check_helix`] refuses, a shape that isn't
-/// one face, an axis out of the face's plane, and a helix steeper than OCCT can sweep
+/// one face, more side faces than the kernel builds in its time
+/// ([`silico_protocol::check_helix_sides`]), an axis out of the face's plane (its direction or
+/// its point), and a helix steeper than OCCT can sweep
 /// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
-/// Refused after: OCCT's failure, and a result
-/// that's empty, inside out, or invalid, as every operation's is checked (OCCT builds a helix
-/// whose turns nearly meet, or whose last turn is a sliver, as an invalid solid). Whether
+/// Refused after: OCCT's failure; a result that's empty, inside out, or invalid, as every
+/// operation's is checked (OCCT builds a helix whose turns nearly meet as an invalid solid);
+/// and one whose history isn't a helix's (`History::helix_fault`). Whether
 /// the profile is off the axis and its turns apart is the core's to check, from the sketch.
 pub fn helix(
     faces: &Shape,
@@ -1702,17 +1712,22 @@ pub fn helix(
         .map_err(|invalid| refused(None, invalid))?;
     let _span = tracing::debug_span!("helix", pitch, whole, part).entered();
     let normal = sweepable(faces)?;
-    let faces_count = ffi::count_elements(faces.get()?)?.faces;
-    if faces_count != 1 {
+    let counts = ffi::count_elements(faces.get()?)?;
+    if counts.faces != 1 {
         return Err(KernelError::new(Refusal::InvalidParameter {
             parameter: "faces".to_owned(),
-            message: format!("a helix sweeps one face, got {faces_count}"),
+            message: format!("a helix sweeps one face, got {}", counts.faces),
         }));
     }
+    let turns = silico_protocol::helix_turns(whole, part);
+    silico_protocol::check_helix_sides(counts.edges, turns)
+        .map_err(|invalid| refused(None, invalid))?;
     silico_protocol::check_helix_axis_in_plane(normal, axis.direction)
         .map_err(|invalid| refused(None, invalid))?;
-    let reach = ffi::helix_reach(faces.get()?, point3(axis.origin), point3(axis.direction))?;
-    silico_protocol::check_helix_steepness(pitch, reach)
+    let place = ffi::helix_place(faces.get()?, point3(axis.origin), point3(axis.direction))?;
+    silico_protocol::check_helix_axis_point(place.off_plane)
+        .map_err(|invalid| refused(None, invalid))?;
+    silico_protocol::check_helix_steepness(pitch, place.reach)
         .map_err(|invalid| refused(None, invalid))?;
     let how = ffi::HelixHow {
         pitch,
@@ -1730,7 +1745,16 @@ pub fn helix(
         &mut entries,
     )
     .map_err(|e| KernelError::from(e).during(Operation::Helix))?;
-    swept(faces, solid, Operation::Helix, &entries)
+    let built = swept(faces, solid, Operation::Helix, &entries)?;
+    // A result whose elements aren't a helix's, turn by turn (a profile across the axis, or
+    // so far from it that ShapeFix_Solid's reshape loses the solid), isn't the helix.
+    if built.history.helix_fault(turns).is_some() {
+        return Err(KernelError::new(Refusal::ResultInvalid {
+            operation: Operation::Helix,
+            edges: Vec::new(),
+        }));
+    }
+    Ok(built)
 }
 
 /// A face for each of `regions`' regions, on its sketch's plane (an origin plane, or a

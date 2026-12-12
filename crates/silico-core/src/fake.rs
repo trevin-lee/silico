@@ -1374,32 +1374,18 @@ fn swept(faces: &ShapeData, sweep: Sweep) -> Result<Reply, Error> {
         )?,
         // The kernel refuses a helix of several faces, or about an axis out of their plane,
         // as a value it can't take.
-        Sweep::Helix { axis, pitch, .. } => {
-            let refused = |parameter: &str, message: String| {
-                crate::worker::failure_error(
+        // The kernel refuses a helix it can't build (several faces, too many side faces, an
+        // axis out of their plane, too steep) as a value it can't take.
+        Sweep::Helix { .. } => {
+            if let Some(invalid) = helix_refused(&regions, &sweep) {
+                return Err(crate::worker::failure_error(
                     "HelixSweep",
                     silico_protocol::Failure::new(silico_protocol::Refusal::InvalidParameter {
-                        parameter: parameter.to_owned(),
-                        message,
+                        parameter: invalid.parameter.to_owned(),
+                        message: invalid.message,
                     }),
-                )
-            };
-            if regions.regions.len() != 1 {
-                return Err(refused(
-                    "faces",
-                    format!("a helix sweeps one face, got {}", regions.regions.len()),
                 ));
             }
-            silico_protocol::check_helix_axis_in_plane(normal, axis.direction)
-                .map_err(|invalid| refused("axis", invalid.message))?;
-            // The distance from the axis of the faces' box centre, as the kernel measures it.
-            let [low, high] = Measured::faces(&regions).bounds;
-            let from = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0 - axis.origin[k]);
-            let along = dot(from, axis.direction);
-            let off = [0, 1, 2].map(|k| from[k] - along * axis.direction[k]);
-            let reach = dot(off, off).sqrt();
-            silico_protocol::check_helix_steepness(pitch, reach)
-                .map_err(|invalid| refused(invalid.parameter, invalid.message))?;
         }
     }
     let made = Symbolic::read(faces)?;
@@ -1451,6 +1437,49 @@ fn flat_check(
             }),
         )
     })
+}
+
+/// What the kernel refuses of `sweep`, if it's a helix, of `regions`' faces, as the kernel
+/// checks it before OCCT: one face, at most `MAX_HELIX_SIDES` side faces, an axis in their
+/// plane, and no steeper than `MAX_HELIX_STEEPNESS`, the reach measured from the faces' box
+/// centre along the direction the helix starts in, as the kernel measures it.
+fn helix_refused(
+    regions: &FaceRegions,
+    sweep: &Sweep,
+) -> Option<silico_protocol::InvalidParameter> {
+    let Sweep::Helix {
+        axis,
+        pitch,
+        whole,
+        part,
+        ..
+    } = *sweep
+    else {
+        return None;
+    };
+    if regions.regions.len() != 1 {
+        return Some(silico_protocol::InvalidParameter {
+            parameter: "faces",
+            message: format!("a helix sweeps one face, got {}", regions.regions.len()),
+        });
+    }
+    let normal = regions.plane.normal();
+    let edges = FacesLayout::of(regions).counts.edges;
+    let [low, high] = Measured::faces(regions).bounds;
+    let from = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0 - axis.origin[k]);
+    let d = axis.direction;
+    let start = [
+        d[1] * normal[2] - d[2] * normal[1],
+        d[2] * normal[0] - d[0] * normal[2],
+        d[0] * normal[1] - d[1] * normal[0],
+    ];
+    let plane = regions.plane.origin();
+    let off_plane = dot(sub(axis.origin, plane), normal).abs();
+    silico_protocol::check_helix_sides(edges, helix_turns(whole, part))
+        .and_then(|()| silico_protocol::check_helix_axis_in_plane(normal, d))
+        .and_then(|()| silico_protocol::check_helix_axis_point(off_plane))
+        .and_then(|()| silico_protocol::check_helix_steepness(pitch, dot(from, start).abs()))
+        .err()
 }
 
 /// A sweep of faces, as the fake keeps it.
@@ -1527,8 +1556,7 @@ impl Sweep {
     /// Whether it sweeps `regions`' faces, as the kernel's checks have it: out of their plane
     /// ([`Sweep::leaves`]), and a helix one face only.
     fn sweeps(&self, regions: &FaceRegions) -> bool {
-        self.leaves(regions.plane.normal())
-            && (!matches!(self, Sweep::Helix { .. }) || regions.regions.len() == 1)
+        self.leaves(regions.plane.normal()) && helix_refused(regions, self).is_none()
     }
 
     /// Its values, in the order a shape's bytes write them.
@@ -1555,7 +1583,8 @@ impl Sweep {
                 .chain([
                     pitch,
                     f64::from(whole),
-                    part,
+                    // A part of −0 is no part, as the kernel builds it: the same bytes as 0.
+                    part + 0.0,
                     f64::from(u8::from(left)),
                     f64::from(u8::from(reversed)),
                 ])

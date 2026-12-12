@@ -70,6 +70,7 @@ enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
 struct HelixHow;
+struct HelixPlace;
 enum class PlacementKind : uint8_t;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
@@ -386,9 +387,12 @@ std::unique_ptr<Shape> sweep_revolution(const Shape &faces, Point3 origin, Point
 std::unique_ptr<Shape> sweep_helix(const Shape &faces, Point3 origin, Point3 direction,
                                    HelixHow how, rust::Vec<HistoryEntry> &history);
 
-// How far the centre of `faces`' box (as silico_helix::profile_centre takes it) lies from
-// the axis through `origin` along `direction`, a unit vector.
-double helix_reach(const Shape &faces, Point3 origin, Point3 direction);
+// Where the axis through `origin` along `direction` (a unit vector) lies against `faces`' one
+// face, as silico_helix::build_helix reads it: `reach`, how far the centre of the face's box
+// (silico_helix::profile_centre) lies from the axis along the direction the helix starts in,
+// direction x the face's normal (the path's radius over 100); and `off_plane`, how far
+// `origin` lies from the face's plane.
+HelixPlace helix_place(const Shape &faces, Point3 origin, Point3 direction);
 
 // Fuses, cuts, or intersects `base` and `tool` with OCCT's Boolean Operations, as FreeCAD
 // 1.1.3 does (non-destructive, its automatic fuzzy value: 1e-6 of the diagonal of the box

@@ -171,6 +171,10 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A gate that checks one of a feature's paths against the kernel's own rules (a blind hole's profile through `Profile::check`) and not another (through all, whose length is only known at the rebuild): give the unchecked path nanometre values (⌀1 nm under a near-flat countersink) and see whose words the refusal comes in
 - Two tools a hair apart in one boolean (hole points 1e-6 and 1e-4 apart): FreeCAD's automatic fuzzy value (1e-6 of the box round every argument, a through-all tool's length included) merges them, far above a core's own 1e-7 "one place" rule; compare the removed volume with the union, and the names with one element each
 - Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
+- Axes checked by direction alone ("in the profile's plane"): keep the direction in the plane and move the point off it along the normal; a guard that measures the profile's distance in 3D (a helix's steepness) is fooled, and OCCT's pipe crashes or hangs on what it admits
+- Guards that read a planar face's bounding-box centre as if it lay in the face's plane: on a face frame tilted about no model axis, a thin triangle's box centre leaves the plane by 8 times its in-plane distance from an axis (search it numerically), so any in-plane vs 3D distance rule disagrees
+- History capture that asks OCCT per profile vertex on a face with a hole (`BRepFill_Pipe::Edge(spine, vertex)`): OCCT numbers a second wire's vertices globally and finds none ("Vertex not in the Profile"); sweep an annulus whenever a sweep's history is read element by element
+- A time cap measured on simple profiles only (a helix's turns on a disc and a square): the time grows with the profile's edges too; time a 100- or 200-gon at the cap
 
 ## Feature tree and naming
 
@@ -375,6 +379,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fake's refusal built by hand where the worker client words the real one (`failure_error` adds a suggestion to every refusal): send the same bad request to both and compare every field of the error, not only code, parameter, and message
 - A fake's measure that's exact only for frames whose axes each lie along one model axis (a box of a sketch's box's corners placed): a circle on a frame tilted about X matches the kernel, one tilted about (1, 1, 0) doesn't; test fakes on frames tilted about a diagonal
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
+- A fake's bytes read back checking the request's value rules but not the operation's own refusals that depend on the input (a helix's steepness from its faces' reach): forge a line `answer` would refuse and see the fake take it
 
 ## Caches and files the core writes
 

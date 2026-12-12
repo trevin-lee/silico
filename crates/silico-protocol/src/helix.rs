@@ -37,6 +37,12 @@ pub const MAX_HELIX_STEEPNESS: f64 = 100.0;
 /// 1e-7 or less (`Precision::Confusion()`), so between 1e-7 and this it builds them.
 pub const MIN_HELIX_PART: f64 = 1e-5;
 
+/// The most side faces a helix may have, its profile's edges times its turns: what the
+/// kernel builds well inside the worker's minute. On the CI VM (2026-12-12) its build took
+/// about 1.1 ms a side face, 4.4 s for 4000, and a 100-gon swept 150 turns (15000) took the
+/// worker 58.7 s in all.
+pub const MAX_HELIX_SIDES: u64 = 4000;
+
 /// Which way a helix turns: by the right-hand rule about the direction it advances in, a
 /// thread's words (SolidWorks' and Fusion's Thread; docs/ports/helix.md, decision 12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,7 +156,9 @@ pub fn check_helix_axis_in_plane(
     }
 }
 
-/// Whether a helix of `pitch` can sweep a profile whose centre lies `reach` from the axis:
+/// Whether a helix of `pitch` can sweep a profile whose centre lies `reach` from the axis
+/// (along the direction the helix starts in, in the profile's plane, as the kernel's build
+/// measures its path's radius):
 /// off the axis by more than OCCT's tolerance, and the pitch at most [`MAX_HELIX_STEEPNESS`]
 /// times the reach. Whether every point of the profile is off the axis is the core's to
 /// check, from the sketch.
@@ -177,6 +185,38 @@ pub fn check_helix_steepness(pitch: f64, reach: f64) -> Result<(), InvalidParame
         ));
     }
     Ok(())
+}
+
+/// Whether a profile of `edges` edges can be swept `turns` turns: at most [`MAX_HELIX_SIDES`]
+/// side faces.
+pub fn check_helix_sides(edges: u32, turns: u32) -> Result<(), InvalidParameter> {
+    let sides = u64::from(edges) * u64::from(turns);
+    if sides <= MAX_HELIX_SIDES {
+        Ok(())
+    } else {
+        Err(invalid(
+            "turns",
+            format!(
+                "the helix's {turns} turns of a profile of {edges} edges make {sides} side faces, and the kernel builds at most {MAX_HELIX_SIDES} in its time: use fewer turns or a simpler profile"
+            ),
+        ))
+    }
+}
+
+/// Whether a helix's axis point, `off_plane` from its profile's plane, lies in it: within
+/// OCCT's tolerance. (Its direction is checked by [`check_helix_axis_in_plane`].)
+pub fn check_helix_axis_point(off_plane: f64) -> Result<(), InvalidParameter> {
+    if off_plane <= LENGTH_TOLERANCE {
+        Ok(())
+    } else {
+        Err(invalid(
+            "axis",
+            format!(
+                "the helix's axis must lie in its profile's plane, and its point lies {} mm from it",
+                format_number(off_plane)
+            ),
+        ))
+    }
 }
 
 /// The kind of element a profile element of `kind` generates as its side in each turn: an
@@ -409,6 +449,18 @@ mod tests {
         assert_eq!(check(5.0, 1e-7), "axis");
         assert_eq!(check(1e-5, 1.0000001e-7), "accepted");
         assert_eq!(check(f64::NAN, 1.0), "pitch");
+    }
+
+    #[test]
+    fn a_helix_has_at_most_its_cap_of_side_faces_and_its_axis_point_in_its_plane() {
+        assert_eq!(refused(check_helix_sides(40, 100)), "accepted");
+        assert_eq!(refused(check_helix_sides(4000, 1)), "accepted");
+        assert_eq!(refused(check_helix_sides(40, 101)), "turns");
+        assert_eq!(refused(check_helix_sides(u32::MAX, u32::MAX)), "turns");
+        assert_eq!(refused(check_helix_axis_point(0.0)), "accepted");
+        assert_eq!(refused(check_helix_axis_point(1e-7)), "accepted");
+        assert_eq!(refused(check_helix_axis_point(1.0000001e-7)), "axis");
+        assert_eq!(refused(check_helix_axis_point(f64::NAN)), "axis");
     }
 
     #[test]
