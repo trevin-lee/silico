@@ -281,9 +281,11 @@ pub enum FeatureOutcome {
     Broken { errors: Vec<Error>, total: u64 },
     /// Not built, since it uses a feature that failed: the feature whose failure is at the
     /// root of the first that failed or was blocked along its base, then its tool (or a
-    /// pattern's originals), then the sketch it sweeps; for a sketch on a face, of the first
-    /// solid its face was looked for in that failed or was blocked (each such solid's
-    /// feature [`Model::blocked_through`]). One root only: what it uses may come to others.
+    /// pattern's originals), then the sketch it sweeps, then the construction planes it
+    /// names (the plane a sketch is on, a plane is from, or a mirror is about); for a sketch
+    /// on a face, or a construction plane, of the first solid its face or references were
+    /// looked for in that failed or was blocked (each such solid's feature
+    /// [`Model::blocked_through`]). One root only: what it uses may come to others.
     Blocked { on: FeatureId },
     /// A sketch, solved: it makes no solid. One that didn't solve is `Failed`, with why.
     Sketch(Arc<SketchSolution>),
@@ -8072,12 +8074,11 @@ impl crate::plane::References for LivePlanes<'_, '_> {
 /// may be in is built and described in `model`, and `face_plane::place` finds a frame there;
 /// settled on none, if those solids are all built and described but it finds none, or if
 /// every feature they're made from has settled ([`settled_feature`]); or else the features
-/// to wait for. A built and described
-/// solid there is one the round's end finds the same (its outcome follows from what it's
-/// made from, settled too, or it wouldn't read built), and a frame is found from those
-/// solids alone, so a frame found here is the round's end's. A sketch whose name's makers'
-/// chains wait on a face not placed yet, or whose solid couldn't be named, isn't looked at:
-/// the plan that places those, or the round's end, does.
+/// to wait for. A built and described solid there is one the round's end finds the same
+/// (its outcome follows from what it's made from, settled too, or it wouldn't read built),
+/// and a frame is found from those solids alone, so a frame found here is the round's
+/// end's. A sketch whose name's makers' chains wait on a face not placed yet, or whose solid
+/// couldn't be named, isn't looked at: the plan that places those, or the round's end, does.
 fn ahead_faces(
     document: &Checked,
     plan: &Plan,
@@ -8219,12 +8220,12 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
 /// *Where the face is looked for*), as `model` has them: those made by features before it,
 /// unsuppressed, and consumed by none before it (a suppressed feature's base passed
 /// through, `document::suppression::consumed`): M4.1 section 5's rule for `add_feature`.
-/// Only those built from one of its name's makers can
-/// hold it, so only they're `resolve`'s `related` solids, waited for, or block it; the
-/// rest, `others`, are read for a broken name's candidates, and the related solids' places
-/// are `resolve`'s last argument. A feature in `waits` (by place) isn't built yet, so its
-/// solid waits. By sketch, in order; a place that isn't a sketch on a face or a plane is
-/// passed over, and a plane that names no element is given no solids.
+/// Only those built from one of its name's makers can hold it, so only they're `resolve`'s
+/// `related` solids, waited for, or block it; the rest, `others`, are read for a broken
+/// name's candidates, and the related solids' places are `resolve`'s last argument. A
+/// feature in `waits` (by place) isn't built yet, so its solid waits. By sketch, in order; a
+/// place that isn't a sketch on a face or a plane is passed over, and a plane that names no
+/// element is given no solids.
 ///
 /// Linear in the timeline each round, however many sketches wait: each solid has at most
 /// one consumer (the gate's consumed-solid rule), so what's made from a maker is one chain
