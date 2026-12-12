@@ -639,32 +639,61 @@ fn the_gate_refuses_a_planes_names_of_the_wrong_kind_and_any_name_of_a_planes_el
     let [sketch, padded] = pad_of_rectangle();
     let with = |method: &str| vec![sketch.clone(), padded.clone(), plane("w0000001", method)];
     // An edge as `from`, a face as `hinge` and as `edge`, a face among `points`: each refused
-    // by M2.8's kinds, naming its field.
-    for (method, parameter) in [
+    // by M2.8's kinds, naming its field; a point and a square-to edge each with its own
+    // advice.
+    for (method, parameter, advice) in [
         (
             format!(r#"{{"type": "offset", "from": "{FRONT}", "distance": 1}}"#),
             "method.from",
+            None,
         ),
         (
             format!(r#"{{"type": "angle", "from": "xy", "hinge": "{TOP}", "angle": 30}}"#),
             "method.hinge",
+            None,
         ),
         (
             format!(r#"{{"type": "normal_to_edge", "edge": "{TOP}", "at": 0.5}}"#),
             "method.edge",
+            Some(
+                "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it",
+            ),
         ),
         (
             format!(
                 r#"{{"type": "three_points", "points": ["p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000001)", "{TOP}", "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000004)"]}}"#
             ),
             "method.points.1",
+            Some(
+                "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it",
+            ),
         ),
     ] {
         let error = problem(&strs(&with(&method)));
         assert_eq!(error.code(), ErrorCode::InvalidInput, "{method}");
         assert_eq!(error.feature(), Some("w0000001"), "{method}");
         assert_eq!(error.parameter(), Some(parameter), "{method}: {error:?}");
+        if let Some(advice) = advice {
+            assert_eq!(error.suggestion(), Some(advice), "{method}");
+        }
     }
+    // A plane naming an element of itself: no feature before it makes one, so the name is
+    // refused as a name of nothing before it, not as a plane's element (that refusal is for
+    // a plane before it).
+    let own = with(
+        r#"{"type": "three_points", "points": ["w0000001.plane.Vertex1", "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000002)", "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000004)"]}"#,
+    );
+    let error = problem(&strs(&own));
+    assert_eq!(error.parameter(), Some("method.points.0"), "{error:?}");
+    assert!(
+        !error.message().contains("which has none"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        error.message(),
+        r#"method.points.0, "w0000001.plane.Vertex1", isn't a vertex's name: no feature w0000001 before this one, at column 1"#
+    );
     // An origin axis as `from`, an origin plane as `hinge`: each its kind's words.
     refused_as(
         &with(r#"{"type": "offset", "from": "z", "distance": 1}"#),
