@@ -16,6 +16,8 @@ mod chamfer_sizes;
 mod close;
 #[path = "common/cube_elements.rs"]
 mod cube_elements;
+#[path = "common/drafting.rs"]
+mod drafting;
 #[path = "../../silico-core/tests/common/profile.rs"]
 mod draw;
 #[path = "common/exported.rs"]

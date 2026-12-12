@@ -912,7 +912,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         })),
         Err(Failure::new(Refusal::DraftFaceComesToAPoint {
             face: 1,
-            tip: Some(ElementRef::edge(3)),
+            tip: 3,
         })),
         Err(Failure::new(Refusal::HistoryNotOneToOne {
             fault: ImageFault::Shared {

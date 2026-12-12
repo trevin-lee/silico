@@ -10,6 +10,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use std::time::Duration;
 
 use super::close::assert_close;
+use super::cube_elements::cube;
+use super::drafting::{ALONG_X, ORIGIN, UP, block, integral, radians, t5};
 use super::face_where::face_where;
 use super::kernel::kernel;
 use silico_core::ErrorCode;
@@ -30,26 +32,6 @@ const PRECISE: f64 = 1e-9;
 
 /// How far a point worked out by hand may be from where OCCT puts it, in millimetres.
 const NEAR: f64 = 1e-9;
-
-pub const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
-pub const UP: [f64; 3] = [0.0, 0.0, 1.0];
-pub const ALONG_X: [f64; 3] = [1.0, 0.0, 0.0];
-
-pub fn radians(degrees: f64) -> f64 {
-    degrees.to_radians()
-}
-
-pub fn t5() -> f64 {
-    libm::tan(radians(5.0))
-}
-
-pub fn block(dx: f64, dy: f64, dz: f64) -> Shape {
-    make(&Primitive::Box { dx, dy, dz }).unwrap()
-}
-
-pub fn cube(side: f64) -> Shape {
-    block(side, side, side)
-}
 
 /// `faces` of `shape` drafted by `degrees` about the plane through `point` square to
 /// `normal`, pulled along `normal`.
@@ -96,18 +78,6 @@ fn assert_solid(what: &str, made: &Drafted, volume: f64, centre: [f64; 3], count
     );
     assert_eq!([s.faces, s.edges, s.vertices], counts, "{what}: the counts");
     assert_eq!(made.built.history.result.solids, 1, "{what}: one solid");
-}
-
-/// The integral from `lo` to `hi` of the polynomial `poly` (coefficients from the constant).
-pub fn integral(poly: &[f64], lo: f64, hi: f64) -> f64 {
-    // Each term's powers by multiplication: `powi` isn't bit-identical across platforms.
-    let (mut h, mut l, mut sum) = (hi, lo, 0.0);
-    for (k, c) in (1u32..).zip(poly) {
-        sum += c * (h - l) / f64::from(k);
-        h *= hi;
-        l *= lo;
-    }
-    sum
 }
 
 /// A 10 square section centred at (5, 5) whose sides lean in by `lean` per unit z above

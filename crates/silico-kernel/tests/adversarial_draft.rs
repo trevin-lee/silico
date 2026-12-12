@@ -16,8 +16,9 @@ use std::path::Path;
 
 use proptest::prelude::*;
 
-use super::brep_fixture::fixture;
-use super::draft::{ALONG_X, ORIGIN, UP, block, cube, integral, radians, t5};
+use super::brep_fixture::{fixture, text};
+use super::cube_elements::cube;
+use super::drafting::{ALONG_X, ORIGIN, UP, block, integral, radians, t5};
 use super::face_where::face_where;
 use super::kernel::kernel;
 use super::numbers::relative_error;
@@ -30,7 +31,7 @@ use silico_kernel::{
     draft, fillet, from_brep, from_text_brep, make, summarize, to_brep, translate,
 };
 use silico_protocol::{
-    DRAFT_ANGLE_FLOOR, ElementKind, ElementRef, LooseElements, Op, Operation, Refusal, Reply,
+    DRAFT_ANGLE_FLOOR, ElementRef, LooseElements, Op, Operation, Refusal, Reply,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
@@ -212,7 +213,7 @@ fn a_mirrored_box_and_one_with_an_odd_faces_orientation_are_drafted_as_boxes() {
     let (volume, moment) = section(10.0, 20.0, -2.0 * t, 0.0, 30.0);
     let cz = moment / volume;
     let mut problems = Vec::new();
-    let mirrored = from_text_brep(&fixture_text("mirrored_box.brep")).unwrap();
+    let mirrored = from_text_brep(&text("mirrored_box.brep")).unwrap();
     let sides: Vec<u32> = [
         face_at(&mirrored, 0, -10.0),
         face_at(&mirrored, 0, 0.0),
@@ -257,16 +258,6 @@ fn a_mirrored_box_and_one_with_an_odd_faces_orientation_are_drafted_as_boxes() {
         });
     }
     assert_none(problems);
-}
-
-/// A text fixture from tests/fixtures/brep, as it's stored.
-fn fixture_text(name: &str) -> Vec<u8> {
-    std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/brep")
-            .join(name),
-    )
-    .unwrap()
 }
 
 // A pointed cone's side, a face that comes to a point at its tip (a degenerated edge).
@@ -330,15 +321,11 @@ fn a_pointed_cones_side_is_refused_naming_its_tip_never_crashing() {
         let e = draft(&up, &[side], radians(degrees), ORIGIN, UP, UP)
             .err()
             .unwrap_or_else(|| panic!("apex up at {degrees}° was built"));
-        let Refusal::DraftFaceComesToAPoint {
-            face,
-            tip: Some(tip),
-        } = e.refusal().clone()
-        else {
+        let Refusal::DraftFaceComesToAPoint { face, tip } = e.refusal().clone() else {
             panic!("apex up at {degrees}°: {:?}", e.refusal());
         };
-        assert_eq!((face, tip.kind), (side, ElementKind::Edge), "{degrees}°");
-        let edge = &edges[tip.index as usize - 1];
+        assert_eq!(face, side, "{degrees}°");
+        let edge = &edges[tip as usize - 1];
         assert_eq!(edge.length, 0.0, "the tip has no length");
         for end in [edge.start, edge.end] {
             let off = (0..3)

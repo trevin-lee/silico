@@ -141,13 +141,13 @@ pub fn check_thick_solid(faces: &[u32], thickness: f64) -> Result<(), InvalidPar
     )
 }
 
-/// That `faces` names at least one face (else `none`'s words) and none twice: an operation's
-/// faces, a set, as a thick solid's and a draft's are.
-pub(crate) fn check_face_set(faces: &[u32], none: &str) -> Result<(), InvalidParameter> {
+/// That `faces` names at least one face (else refused in `empty_message`'s words) and none
+/// twice: an operation's faces, a set, as a thick solid's and a draft's are.
+pub(crate) fn check_face_set(faces: &[u32], empty_message: &str) -> Result<(), InvalidParameter> {
     if faces.is_empty() {
         return Err(InvalidParameter {
             parameter: "faces",
-            message: none.to_owned(),
+            message: empty_message.to_owned(),
         });
     }
     let mut seen = BTreeSet::new();

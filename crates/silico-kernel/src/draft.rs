@@ -159,10 +159,7 @@ fn refusal_of(report: &ffi::DraftReport, tips: &BTreeMap<u32, u32>) -> Refusal {
                 || Refusal::Internal {
                     what: "the bridge stopped a draft for a face that comes to a point, but reached none".to_owned(),
                 },
-                |(face, edge)| Refusal::DraftFaceComesToAPoint {
-                    face,
-                    tip: Some(ElementRef::edge(edge)),
-                },
+                |(face, tip)| Refusal::DraftFaceComesToAPoint { face, tip },
             ),
         _ => Refusal::DraftBuildRefused { status, problem },
     }

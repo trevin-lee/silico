@@ -219,9 +219,9 @@ pub enum Refusal {
         problem: Option<ElementRef>,
     },
     /// A face OCCT's draft would draft (numbered from 1 in the input, listed or reached by
-    /// tangency) comes to a point, `tip`, a degenerated edge (a cone's tip): its build would
-    /// crash, as FreeCAD 1.1.3's does, so it's refused before it's built.
-    DraftFaceComesToAPoint { face: u32, tip: Option<ElementRef> },
+    /// tangency) comes to a point at edge `tip`, a degenerated edge (a cone's tip): its build
+    /// would crash, as FreeCAD 1.1.3's does, so it's refused before it's built.
+    DraftFaceComesToAPoint { face: u32, tip: u32 },
     /// A result whose history doesn't map its input's faces, edges, and vertices one for one
     /// onto its own (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
     HistoryNotOneToOne { fault: ImageFault },
@@ -473,9 +473,7 @@ impl Refusal {
             }
             Refusal::DraftBuildRefused { problem, .. } => problem.iter().copied().collect(),
             Refusal::DraftFaceComesToAPoint { face, tip } => {
-                std::iter::once(ElementRef::face(*face))
-                    .chain(*tip)
-                    .collect()
+                vec![ElementRef::face(*face), ElementRef::edge(*tip)]
             }
             Refusal::HistoryNotOneToOne { fault } => fault.input_elements(),
             _ => Vec::new(),
@@ -966,15 +964,10 @@ impl Refusal {
             Refusal::DraftFaceComesToAPoint { face, tip } => {
                 let face = name(ElementRef::face(*face));
                 (
-                    match tip {
-                        Some(tip) => format!(
-                            "OCCT can't draft {face}: it comes to a point at {}, as a cone's tip does, where OCCT's draft fails",
-                            name(*tip)
-                        ),
-                        None => format!(
-                            "OCCT can't draft {face}: it comes to a point, as a cone's tip does, where OCCT's draft fails"
-                        ),
-                    },
+                    format!(
+                        "OCCT can't draft {face}: it comes to a point at {}, as a cone's tip does, where OCCT's draft fails",
+                        name(ElementRef::edge(*tip))
+                    ),
                     Some(format!(
                         "leave {face} out, and any face that joins it smoothly, or end it short of its point with a face across it"
                     )),
@@ -1460,10 +1453,7 @@ mod tests {
                 status: DraftStatus::EdgeRecomputation,
                 problem: Some(ElementRef::edge(2)),
             },
-            Refusal::DraftFaceComesToAPoint {
-                face: 1,
-                tip: Some(ElementRef::edge(3)),
-            },
+            Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 },
             Refusal::HistoryNotOneToOne {
                 fault: ImageFault::NotOneImage {
                     element: ElementRef::edge(4),
@@ -1660,10 +1650,7 @@ mod tests {
             "OCCT couldn't build the draft (error 7, unknown to Silico)"
         );
         // A face that comes to a point: refused before its build, which crashes.
-        let tip = Refusal::DraftFaceComesToAPoint {
-            face: 1,
-            tip: Some(ElementRef::edge(3)),
-        };
+        let tip = Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 };
         assert_eq!(
             said(tip.clone()),
             (
@@ -1692,10 +1679,6 @@ mod tests {
             }
             .elements(),
             [ElementRef::face(1), ElementRef::face(2)]
-        );
-        assert_eq!(
-            said(Refusal::DraftFaceComesToAPoint { face: 2, tip: None }).0,
-            "OCCT can't draft Face2: it comes to a point, as a cone's tip does, where OCCT's draft fails"
         );
         assert_eq!(
             said(Refusal::HistoryNotOneToOne {
