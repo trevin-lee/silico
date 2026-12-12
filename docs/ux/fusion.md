@@ -131,6 +131,27 @@ Read on 2026-12-03 from [holeref], [holecreate], and [holes], with two support a
 
 The help doesn't give the drill point's default angle, whether the depth runs to the shoulder or the tip, whether a whole sketch can be picked or which of its points count, or what happens to a point off the body.
 
+## Draft
+
+Read on 2026-12-12 from [modify], [draft], and [draftref], for docs/ports/draft.md.
+
+- **What it does:** "The Draft tool applies a fixed or parting line draft angle to rotate planar faces on a solid body", "to create parts that are manufactured using an injection molding or metal casting process", and "When you add a draft, a Draft feature appears in the Timeline" [modify]. It's opened from "Design workspace, Solid tab, select Modify > Draft" [draft].
+- **The dialog's inputs,** in the reference's order [draftref]:
+  - *Type*: "Fixed Plane: Select a fixed plane to draft from", or "Parting Line: Select a parting tool to define a line to draft from";
+  - *Pull Direction*: "Select a plane or face to define the pull direction";
+  - *Angle Mode* (Fixed Plane only): "Relative: Apply the draft angle relative to the angle of the selected faces. This is the default", or "Absolute: Apply the draft angle from the Pull Direction, regardless of any existing draft on the selected faces";
+  - *Parting Tool* (Parting Line only);
+  - *Faces*: "Select faces to draft";
+  - *Tangent Chain*: "Check to automatically select tangentially connected geometry";
+  - *Flip Pull Direction*: "Click to flip the pull direction of the draft, or click the pull direction manipulator in the canvas";
+  - *Angle*: "Specify the draft angle, or adjust the angle manipulator in the canvas";
+  - *Draft Sides* (Fixed Plane): One Side, Two Side ("a different angle for each side"), or Symmetric ("a single angle for both sides").
+- **The steps** give the same rows in the order Type, *Pull Direction* ("To flip the pull direction, click the pull direction manipulator in the canvas"), the faces, *Draft Sides*, *Angle Mode*, then the angle, and "Click OK. The draft angle displays on the solid body in the canvas" [draft].
+- **Editing:** "In the Timeline or Browser, double-click the draft feature, or right-click it and select Edit Feature. The Draft dialog displays with Faces active so you can change the face selection" [draft].
+- **Tips:** "Hold Ctrl (Windows) or Command (MacOS) to modify the selection set once the Draft tool preview displays on the body in the canvas", and "You can uncheck Tangent Chain if you do not want to include tangentially connected geometry when you select faces" [draft].
+- **What Silico takes:** the layout and labels are Fusion's: *Pull Direction* as the neutral plane (one plane gives the pull and the line each face turns about, as Fusion's Fixed Plane and SolidWorks' neutral plane both do), *Faces*, *Flip Pull Direction* as `reversed`, and *Angle*. *Tangent Chain* picks faces in the dialog; OCCT drafts a face's tangent faces with it whatever is picked (docs/ports/draft.md, decision 4). The behaviour is SolidWorks' (docs/ux/solidworks.md, §5, *Draft*), with one difference from Fusion's default: OCCT's draft is *Absolute*, every face set at the angle from the pull whatever its tilt before, and Silico takes it so (draft.md, decision 3). *Parting Line*, *Two Side* and *Symmetric*, and the manipulators wait.
+- **The help doesn't say** the default angle, its limits, what *Relative* does to a face already square to the pull (where the two modes agree), or what happens when a face can't be drafted. Its "rotate planar faces" [modify] says nothing of curved faces, which a tangent chain can hold.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -262,6 +283,8 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [mirror]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-77CE43FF-47C6-429A-B872-BA80B348CCC3.htm
 [patterns]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-PATTERNS.htm
 [shell]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83A14252-0009-42AA-AE7E-435F595DE41B.htm
+[draft]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83C650C2-E602-4BBC-AC9A-AB9A96F07B72.htm
+[draftref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-DRAFT.htm
 [holeref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-3A76B269-8C8D-437B-8F4A-85D0B2BBA492.htm
 [holecreate]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-0DFCBD4F-5130-4CC9-B1A7-23C88147752A.htm
 [holes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-HOLE-THREAD.htm

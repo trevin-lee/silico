@@ -289,6 +289,25 @@ Read from the 2026 help on 2026-12-03 for docs/ports/hole.md (M6.12, M6.13), wit
 
 The help doesn't say which of Depth to Shoulder and Depth to Tip is the default, whether a circle's or an arc's centre is a position, what happens to a hole that falls off the part or cuts nothing, or that Edit Feature reopens on the stored standard and size.
 
+### Draft
+
+Read from the 2026 help on 2026-12-12 for docs/ports/draft.md. The pages render their text in JavaScript, so they were read as a browser loads them.
+
+- **What it does:** "Draft tapers faces using a specified angle to selected faces in the model. One application is to make a molded part easier to remove from the mold" ([Drafts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_drafts_overview.htm)). Its types are Neutral plane, Parting line, and Step draft (the same page).
+- **The PropertyManager** is opened by "Draft (Features toolbar) or Insert > Features > Draft", and it "remembers its last used state". For a neutral plane draft its rows are ([Draft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT.htm)):
+  - *Type of Draft*: "Neutral plane, Parting line, or Step draft";
+  - *Draft Angle*: "Sets the draft angle, measured perpendicular to the neutral plane";
+  - *Neutral Plane*: "Select a planar face or a plane feature. If necessary, select Reverse direction to slant the draft in the opposite direction";
+  - *Faces to Draft*: "Select the faces to draft in the graphics area";
+  - *Face Propagation*: *None*, "Drafts only the selected faces"; *Along Tangent*, "Extends the draft to all faces that are tangent to the selected face"; *All Faces*; *Inner Faces*, "Drafts all inner faces extruded from the neutral plane"; *Outer Faces*, "Drafts all outer faces next to the neutral plane".
+
+  *Direction of Pull* is a row of the parting line and step drafts only: "Select an edge or face in the graphics area" (the same page). A neutral plane draft has no pull of its own.
+- **The pull is the neutral plane's:** "The Neutral Plane is the plane or face that you choose to determine the pull direction when creating a mold. The Z axis direction of this chosen plane is the direction in which the part ejects from the mold. Reverse direction changes the direction of the draft, not the direction of the pull" ([Example: Face Propagation Using Neutral Plane as Type of Draft](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_example_face_propagation_neutral_plane.htm)). The same page's *Along Tangent* example is faces "that meet with filleted corners", and *All Faces* drafts "all faces next to the neutral plane and extruded from the neutral plane".
+- **The steps,** in order: the type, "Under Draft Angle, set a value for the number of degrees", "Select a face or a plane for Neutral plane. If necessary, select Reverse direction to slant the draft in the opposite direction", the faces, then "Select an item in Face Propagation if you want to propagate the draft across additional faces" ([Neutral Plane Draft](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_neutral_plane_draft.htm)).
+- **DraftXpert,** for neutral plane drafts only, manages "the structure of the underlying features" ([Draft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT.htm)): its Add tab takes the same *Draft Angle*, *Neutral Plane*, and *Faces to Draft*, and its *Draft Analysis* colours faces by "positive draft, requiring draft, and with negative draft" ([DraftXpert PropertyManager - Add](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT_MGR_ADD.htm)).
+- **What Silico takes** (docs/ports/draft.md, section 7): a neutral plane draft only, its pull the neutral plane's normal, one positive angle, and *Reverse direction* as `reversed`. OCCT's draft always extends a face's draft to the faces tangent to it, so Silico's propagation is *Along Tangent*, whatever the dialog shows; *None* can't be built, and *All Faces*, *Inner Faces*, and *Outer Faces* wait (draft.md, decision 4). Parting line and step drafts, DraftXpert, and the analysis wait.
+- **The help doesn't say** whether the angle may be negative or its largest value, which kinds of face may be drafted, what a draft does to a face already tilted from the pull, or what happens when a face can't be drafted.
+
 ## 6. Undo, saving, and changes on disk
 
 - Ctrl+Z undoes the last action "when possible"; the Undo List undoes a chosen action and every one after it; Ctrl+Y redoes, when the undo can be reversed ([Basic Commands](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_basic_commands.htm)).
@@ -335,6 +354,7 @@ What this note looked for and couldn't source from the help:
 - Combine: whether a selection made before it fills its boxes, whether its boxes hand the focus on, and what a click on a body's face puts in one (§5, *Combine*).
 - Patterns: which way a planar face or a circular edge sets a direction, what a skipped instance's coordinates become when a count changes, and what a boss instance off the body does (§5, *Patterns and mirror*).
 - The Hole Wizard: the default of Depth to Shoulder and Depth to Tip, whether a circle's or an arc's centre is a position, a hole off the part or one that cuts nothing, and what Edit Feature reopens on (§5, *Hole Wizard*).
+- Draft: a negative angle and the largest angle, which faces may be drafted, a face already tilted from the pull, and a face that can't be drafted (§5, *Draft*).
 - What a feature downstream of a failed one is built on.
 - What is undoable, and whether undo crosses a save, a rebuild, leaving a sketch, or a feature's OK.
 - What happens when a document open for writing changes on disk, beyond SolidWorks' own one-writer locking.
