@@ -1215,9 +1215,8 @@ fn no_default(placed: Placed, model: &Model, sketch: &FeatureId, face: &str) -> 
             ))
             .into()
         }
-        Placed::Frame(_) | Placed::Plane(_) => {
-            bug("a face's default x was refused with a frame").into()
-        }
+        Placed::Frame(_) => bug("a face's default x was refused with a frame").into(),
+        Placed::Plane(_) => bug("a face's default x was refused with a plane").into(),
     }
 }
 

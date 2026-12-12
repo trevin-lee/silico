@@ -506,3 +506,57 @@ fn a_plane_on_a_plane_on_a_face_of_a_pad_on_a_face_rebuilds_in_rounds_to_the_sam
         assert_eq!(tower_bits(&rebuild(workers)), want, "{workers} workers");
     }
 }
+
+#[test]
+fn a_sketch_on_a_plane_offset_0_from_xy_pads_to_the_solid_on_xy_byte_for_byte() {
+    // FreeCAD's TestPad.testSketchOnDatumPlane (section 7.8): a plane offset 0 from xy is
+    // n +Z, d 0, and a sketch on it with x +X takes xy's frame, (0, 0, 0), +X, +Y; so a
+    // 20 × 7 rectangle from (1, 2) padded 10 is the same solid as on xy, byte for byte:
+    // 1400 mm³, 6 faces, from (1, 2, 0) to (21, 9, 10).
+    let engine = engine();
+    let pad_on = pad("p0000001", None, "s0000001", &one_side("10"));
+    let on_xy = publish(
+        &engine,
+        &[
+            rectangle("s0000001", "xy", [1.0, 2.0], 20.0, 7.0),
+            pad_on.clone(),
+        ],
+    );
+    let datum = plane(
+        "w0000001",
+        r#"{"type": "offset", "from": "xy", "distance": 0}"#,
+        false,
+    );
+    let on_datum = publish(
+        &engine,
+        &[
+            datum,
+            on_plane("s0000001", "w0000001", "+x", false, [1.0, 2.0], 20.0, 7.0),
+            pad_on,
+        ],
+    );
+    assert_eq!(placed(&on_datum, "w0000001"), ([0.0, 0.0, 1.0], 0.0));
+    assert_eq!(
+        frame(&on_datum, "s0000001"),
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+        ]
+    );
+    let bytes = |model: &Model| match model.outcome(&id("p0000001")) {
+        Some(FeatureOutcome::Built { built, .. }) => built.shape.brep().as_bytes().to_vec(),
+        other => panic!("{other:?}"),
+    };
+    assert_solid(
+        &on_xy,
+        "p0000001",
+        1400.0,
+        [11.0, 5.5, 5.0],
+        [1.0, 2.0, 0.0],
+        [21.0, 9.0, 10.0],
+    );
+    assert_eq!(summary(&on_datum, "p0000001").faces, 6);
+    assert_eq!(bytes(&on_xy), bytes(&on_datum));
+}

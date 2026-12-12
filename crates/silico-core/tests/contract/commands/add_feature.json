@@ -202,6 +202,36 @@
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
         "type": "string"
       },
+      "FeaturePlaneRequest": {
+        "additionalProperties": false,
+        "description": "A sketch's plane on a construction plane as `add_feature` takes it: the document's\nfeature plane, but its `x` may be left out, or given as null, for the plane's default\n(F1's table for its normal), which the core works out from the model of the document the\nsketch is added to and writes; so the edit waits for that model. The document always\nholds `x`.",
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The plane feature, by its ID, of a plane before the sketch: it must place, for its\ndefault x to be known."
+          },
+          "reversed": {
+            "description": "Whether the sketch is flipped: its normal against the plane's, and its x against the\naxis's projection; its y kept.",
+            "type": "boolean"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AxisToken"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The global axis the sketch's x follows: projected onto the plane, it's the sketch's\nx. Left out, or null, for the plane's default, which the core writes."
+          }
+        },
+        "required": [
+          "feature",
+          "reversed"
+        ],
+        "type": "object"
+      },
       "FeatureVersion": {
         "const": 1,
         "description": "The feature's version: changing a feature type's behaviour bumps it, and a document keeps the behaviour it was made with. 1 for every type so far."
@@ -694,9 +724,12 @@
                   },
                   {
                     "$ref": "#/$defs/FacePlaneRequest"
+                  },
+                  {
+                    "$ref": "#/$defs/FeaturePlaneRequest"
                   }
                 ],
-                "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9)."
+                "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9). Or a construction plane, by its feature's ID, its x likewise left out for the plane's default (docs/ports/construction-planes.md, 7.3)."
               },
               "points": {
                 "description": "The sketch's points, which its curves share: two curves that meet name the same\npoint.",

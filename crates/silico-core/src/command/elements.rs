@@ -176,7 +176,7 @@ pub(crate) fn built<'m>(
                 format!("{id} is a construction plane, which makes no solid"),
             )
             .with_feature(id.as_str())
-            .with_suggestion("name a feature that makes a solid; `plane` reads where a plane is"),
+            .with_suggestion("name a feature that makes a solid"),
         )
         .into()),
         Some(FeatureOutcome::Suppressed) => Err(named(

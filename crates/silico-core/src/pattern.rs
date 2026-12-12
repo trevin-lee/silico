@@ -205,7 +205,7 @@ pub(crate) enum Resolved {
 }
 
 /// An origin axis's unit direction.
-fn unit(axis: OriginAxis) -> [f64; 3] {
+pub(crate) fn unit(axis: OriginAxis) -> [f64; 3] {
     match axis {
         OriginAxis::X => [1.0, 0.0, 0.0],
         OriginAxis::Y => [0.0, 1.0, 0.0],
@@ -219,7 +219,13 @@ fn negated(v: [f64; 3]) -> [f64; 3] {
 
 /// A reference refused for what it is: `invalid_input`, naming the feature, the field, and
 /// the element (decision 3, section 4.2).
-fn wrong(id: &FeatureId, field: &str, name: &ElementName, is: &str, suggestion: &str) -> Error {
+pub(crate) fn wrong(
+    id: &FeatureId,
+    field: &str,
+    name: &ElementName,
+    is: &str,
+    suggestion: &str,
+) -> Error {
     Error::new(
         ErrorCode::InvalidInput,
         format!("{field}, {}, {is}", shown(name.as_str())),

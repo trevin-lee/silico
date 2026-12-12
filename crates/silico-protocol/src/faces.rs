@@ -1624,4 +1624,58 @@ mod tests {
             ]
         );
     }
+
+    /// The refusal `on_plane` gives, its message.
+    fn on_plane_refused(n: [f64; 3], offset: f64, axis: [f64; 3]) -> String {
+        match FaceFrame::on_plane(n, offset, axis) {
+            Err(FaceFrameError::Invalid(invalid)) => {
+                assert_eq!(invalid.parameter, "plane");
+                invalid.message
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_frame_on_a_plane_refuses_a_value_not_finite_or_a_normal_not_a_unit() {
+        let z = [0.0, 0.0, 1.0];
+        let x = [1.0, 0.0, 0.0];
+        assert_eq!(
+            on_plane_refused([0.0, f64::NAN, 1.0], 0.0, x),
+            "the plane's normal must be finite, got [0.0, NaN, 1.0]"
+        );
+        assert_eq!(
+            on_plane_refused(z, 0.0, [f64::INFINITY, 0.0, 0.0]),
+            "the plane's axis must be finite, got [inf, 0.0, 0.0]"
+        );
+        assert_eq!(
+            on_plane_refused(z, f64::NAN, x),
+            "the plane's offset must be finite, got NaN"
+        );
+        // 5e-7 from a unit is taken, and 2e-6 past it refused (`NORMAL_LENGTH_TOLERANCE`).
+        assert_eq!(
+            on_plane_refused([0.0, 0.0, 1.1], 0.0, x),
+            "the plane's normal must be a unit vector to 1e-6, got [0.0, 0.0, 1.1]"
+        );
+        assert_eq!(
+            on_plane_refused([0.0, 0.0, 1.0 + 2e-6], 0.0, x),
+            format!(
+                "the plane's normal must be a unit vector to 1e-6, got [0.0, 0.0, {:?}]",
+                1.0 + 2e-6
+            )
+        );
+        let taken = FaceFrame::on_plane([0.0, 0.0, 1.0 + 5e-7], 2.0, x).unwrap();
+        assert_eq!(taken.x, [1.0, 0.0, 0.0]);
+        // The plane z = 2: its origin n·d, +X, +Y.
+        let frame = FaceFrame::on_plane(z, 2.0, x).unwrap();
+        assert_eq!(
+            (frame.origin, frame.x, frame.y),
+            ([0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        );
+        // Its axis along the normal: none.
+        assert!(matches!(
+            FaceFrame::on_plane(z, 2.0, z),
+            Err(FaceFrameError::AxisAlongNormal(off)) if off == 0.0
+        ));
+    }
 }

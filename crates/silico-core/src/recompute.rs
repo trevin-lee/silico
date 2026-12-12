@@ -4851,27 +4851,27 @@ impl Plan {
                     (OnFace::Placed(Placed::Broken(_)), _) => StepState::Failed,
                     (OnFace::Placed(Placed::Failed(error)), _) => StepState::failed(error),
                     (OnFace::Placed(Placed::Blocked { .. }), _) => StepState::Blocked,
-                    // A sketch is placed on a frame, never as a plane.
-                    (
-                        OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)),
-                        Some(solved),
-                    ) => match &solved.result {
-                        Ok(_) => StepState::Built,
-                        Err(error) => StepState::failed(error),
-                    },
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)), None) => {
-                        StepState::Queued
+                    // A sketch is placed on a frame, never as a plane: one that is is a bug's,
+                    // as `model` says.
+                    (OnFace::Placed(Placed::Plane(_)), _) => StepState::Failed,
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), Some(solved)) => {
+                        match &solved.result {
+                            Ok(_) => StepState::Built,
+                            Err(error) => StepState::failed(error),
+                        }
                     }
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), None) => StepState::Queued,
                 }
             } else if planned.waits_on().any(unbuilt) {
                 StepState::Blocked
             } else if self.waits.contains(&i) {
                 StepState::Queued
             } else if let OnFace::Placed(placed) = &planned.on_face {
-                // A plane, placed or not: it has no steps.
+                // A plane, placed or not: it has no steps. One placed on a sketch's frame is a
+                // bug's, as `model` says.
                 match placed {
-                    Placed::Plane(_) | Placed::Frame(_) => StepState::Built,
-                    Placed::Broken(_) => StepState::Failed,
+                    Placed::Plane(_) => StepState::Built,
+                    Placed::Frame(_) | Placed::Broken(_) => StepState::Failed,
                     Placed::Failed(error) => StepState::failed(error),
                     Placed::Blocked { .. } => StepState::Blocked,
                 }
@@ -5495,11 +5495,12 @@ struct Ahead {
     left: BTreeSet<usize>,
 }
 
-/// What a look ahead finds of a sketch's face ([`ahead_faces`]).
+/// What a look ahead finds of a sketch's face or a plane's references ([`ahead_faces`]).
 enum Look {
-    /// A sketch placed on this frame (`Placed::Frame`), or a plane placed here
-    /// (`Placed::Plane`), the solids its references are in settled.
-    Placed(Placed),
+    /// A sketch placed on this frame, the solids its face can be in settled.
+    Frame(silico_protocol::FaceFrame),
+    /// A plane placed here, the solids its references are in settled.
+    Plane(crate::plane::PlaneAt),
     /// Settled, but on no frame: left for its round's end.
     Left,
     /// Not settled yet: the features, by place, that its face's solids are made from
@@ -7152,16 +7153,16 @@ impl<K: Kernel + 'static> Engine<K> {
                     continue;
                 };
                 match look {
-                    Look::Placed(Placed::Frame(frame))
+                    Look::Frame(frame)
                         if placeable(document, &sketch, frame, first.swept.get(&sketch))
                             .is_none() =>
                     {
                         placed.push((sketch, Placed::Frame(frame)));
                     }
-                    Look::Placed(Placed::Plane(plane)) => {
+                    Look::Plane(plane) => {
                         placed.push((sketch, Placed::Plane(plane)));
                     }
-                    Look::Placed(_) | Look::Left => {
+                    Look::Frame(_) | Look::Left => {
                         ahead.left.insert(at);
                     }
                     Look::Unsettled(features) => unsettled.push((at, features)),
@@ -7822,18 +7823,21 @@ fn map<T, U>(outcome: Outcome<T>, f: impl FnOnce(T) -> U) -> Outcome<U> {
     }
 }
 
-/// What a round finds of the faces of the sketches its plan has waiting
-/// ([`placed_faces`]): those it places (a frame, or why there's none), and those that still
-/// wait, each with the feature whose solid it waits for, by sketch.
+/// What a round finds of the faces of the sketches, and the references of the construction
+/// planes, its plan has waiting ([`placed_faces`]): those it places (a sketch's frame, a
+/// plane's normal and offset, or why there's none), and those that still wait, each with
+/// the feature whose solid it waits for, by feature.
 #[derive(Default)]
 struct Faces {
     placed: BTreeMap<FeatureId, Placed>,
     waiting: BTreeMap<FeatureId, FeatureId>,
 }
 
-/// What the round's `model` finds of the face of each sketch on a face that `plan` has
-/// waiting (docs/ports/attacher.md, *Where the face is looked for*), each looked for in the
-/// solids live at its place ([`faces_at`]) and placed there (`face_plane::place`). A sketch
+/// What the round's `model` finds of the face of each sketch on a face, and of the
+/// references of each construction plane, that `plan` has waiting (docs/ports/attacher.md,
+/// *Where the face is looked for*; docs/ports/construction-planes.md, section 7.4), each
+/// looked for in the solids live at its place ([`faces_at`]) and placed there
+/// (`face_plane::place`, `plane::place`, through [`resolved`]). A sketch
 /// placed on a frame whose profile (in `swept`) would reach past a kilometre there is
 /// refused ([`beyond_reach`](crate::face_plane::beyond_reach)).
 fn placed_faces(
@@ -8060,10 +8064,11 @@ impl crate::plane::References for LivePlanes<'_, '_> {
 }
 
 /// What a look ahead ([`Engine::look_ahead`]) finds of the face of each sketch at `sketches`
-/// (places of sketches on faces `plan` has waiting), in `model`, the model of `plan` as far
+/// (places of sketches on faces, and of construction planes, `plan` has waiting: a plane is
+/// placed as a sketch's face is, by `plane::place`), in `model`, the model of `plan` as far
 /// as the round has built it (`done`, with the measures still to come `measuring`), looked
-/// for as the round's end looks for it ([`faces_at`]): on a frame, if every solid its face may be in is built and described in
-/// `model`, and `face_plane::place` finds a frame there; settled on none, if those solids are
+/// for as the round's end looks for it ([`faces_at`]): on a frame, if every solid its face
+/// may be in is built and described in `model`, and `face_plane::place` finds a frame there; settled on none, if those solids are
 /// all built and described but it finds none, or if every feature they're made from has
 /// settled ([`settled_feature`]); or else the features to wait for. A built and described
 /// solid there is one the round's end finds the same (its outcome follows from what it's
@@ -8104,20 +8109,21 @@ fn ahead_faces(
             if described {
                 let made = resolved(document, plan, feature, related, others, &maker, &planes);
                 return match made {
-                    Resolved::Placed(placed @ (Placed::Frame(_) | Placed::Plane(_))) => {
-                        if let Placed::Plane(_) = placed {
-                            planes.insert(feature.id.clone(), placed.clone());
-                        }
-                        Look::Placed(placed)
+                    Resolved::Placed(Placed::Frame(frame)) => Look::Frame(frame),
+                    Resolved::Placed(Placed::Plane(at)) => {
+                        planes.insert(feature.id.clone(), Placed::Plane(at));
+                        Look::Plane(at)
                     }
                     // On a plane not settled yet in this look: unsettled as it is, so it's
                     // looked at again once that plane is placed, not left for the round's end.
-                    Resolved::Waits(on) if unsettled.contains_key(&on) => {
-                        let features = unsettled.get(&on).cloned().unwrap_or_default();
-                        unsettled.insert(feature.id.clone(), features.clone());
-                        Look::Unsettled(features)
-                    }
-                    Resolved::Placed(_) | Resolved::Waits(_) => Look::Left,
+                    Resolved::Waits(on) => match unsettled.get(&on).cloned() {
+                        Some(features) => {
+                            unsettled.insert(feature.id.clone(), features.clone());
+                            Look::Unsettled(features)
+                        }
+                        None => Look::Left,
+                    },
+                    Resolved::Placed(_) => Look::Left,
                 };
             }
             let features = made_from(plan, tails);
@@ -8205,7 +8211,8 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
     })
 }
 
-/// What `resolve` makes of the face of each sketch on a face at the places `sketches` (in
+/// What `resolve` makes of the face of each sketch on a face, or the references of each
+/// construction plane, at the places `sketches` (in
 /// timeline order) of `document`, each looked for in the solids live at its place in the
 /// timeline (docs/ports/attacher.md, *Where the face is looked for*), as `model` has them:
 /// those made by features before it, unsuppressed, and consumed by none before it (a
@@ -8581,14 +8588,17 @@ fn model(
                             .with_feature(planned.id.as_str()),
                     ),
                     // A sketch is placed on a frame, never as a plane.
-                    (
-                        OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)),
-                        Some(solved),
-                    ) => match &solved.result {
-                        Ok(solution) => FeatureOutcome::Sketch(Arc::clone(solution)),
-                        Err(error) => FeatureOutcome::Failed(error.clone()),
-                    },
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)), None) => {
+                    (OnFace::Placed(Placed::Plane(_)), _) => FeatureOutcome::Failed(
+                        silico_bug("a sketch was placed as a plane, not on a frame")
+                            .with_feature(planned.id.as_str()),
+                    ),
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), Some(solved)) => {
+                        match &solved.result {
+                            Ok(solution) => FeatureOutcome::Sketch(Arc::clone(solution)),
+                            Err(error) => FeatureOutcome::Failed(error.clone()),
+                        }
+                    }
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), None) => {
                         FeatureOutcome::Failed(
                             silico_bug("a sketch wasn't solved").with_feature(planned.id.as_str()),
                         )

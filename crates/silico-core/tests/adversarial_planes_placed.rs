@@ -577,7 +577,7 @@ fn a_plane_square_to_an_arc_whose_ends_are_within_the_tolerance_is_square_to_the
             [0.0, 0.0, 1.0],
             1.0,
             [1.0, 0.0, 0.0],
-            [delta.cos(), delta.sin(), 0.0],
+            [libm::cos(delta), libm::sin(delta), 0.0],
             delta,
         );
     })]);
@@ -973,7 +973,6 @@ fn a_chain_of_planes_waiting_a_round_a_link_is_placed_and_rebuilt_promptly() {
     };
     let small = timed(250);
     let large = timed(1000);
-    eprintln!("250 rounds: {small:?}; 1000 rounds: {large:?}");
     assert!(
         large <= Duration::from_secs(20),
         "1000 rounds of planes took {large:?} (250 took {small:?})"
@@ -1033,7 +1032,6 @@ fn a_plane_naming_nothing_on_a_plane_placed_in_a_look_is_placed_in_the_same_look
         assert_built(&model, "p0000001");
         took
     });
-    eprintln!("2000 naming planes: {direct:?}; 2000 alternating: {alternate:?}");
     assert!(
         alternate <= direct * 5 + Duration::from_millis(500),
         "2000 planes alternating took {alternate:?}, 2000 all naming an element {direct:?}"

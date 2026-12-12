@@ -11,10 +11,9 @@ use silico_protocol::{
     SketchPlane, vec3,
 };
 
-use crate::document::json::shown;
 use crate::document::{
-    AxisReference, AxisToken, ElementName, FeatureId, NameField, OriginAxis, OriginOrName,
-    PlaneMethod, PlaneReference,
+    AxisReference, AxisToken, ElementName, FeatureId, NameField, OriginOrName, PlaneMethod,
+    PlaneReference,
 };
 use crate::face_plane::Placed;
 use crate::references::cut_short;
@@ -172,15 +171,6 @@ fn plane_of(from: &PlaneReference, found: &mut dyn References) -> Result<PlaneAt
     }
 }
 
-/// An origin axis's unit direction.
-fn unit(axis: OriginAxis) -> [f64; 3] {
-    match axis {
-        OriginAxis::X => [1.0, 0.0, 0.0],
-        OriginAxis::Y => [0.0, 1.0, 0.0],
-        OriginAxis::Z => [0.0, 0.0, 1.0],
-    }
-}
-
 /// A hinge's unit direction h and a point q on its line: an origin axis's +X, +Y, or +Z
 /// through the origin; a straight edge's from its start to its end, through its start.
 fn hinge_of(
@@ -189,25 +179,23 @@ fn hinge_of(
     found: &mut dyn References,
 ) -> Result<([f64; 3], [f64; 3]), Stop> {
     match hinge {
-        OriginOrName::Origin(axis) => Ok((unit(*axis), [0.0; 3])),
+        OriginOrName::Origin(axis) => Ok((crate::pattern::unit(*axis), [0.0; 3])),
         OriginOrName::Name(name) => {
             let edge = found.edge(name, NameField::Hinge)?;
             match edge.curve {
                 EdgeCurve::Line => {
                     Ok((vec3::normalize(vec3::sub(edge.end, edge.start)), edge.start))
                 }
-                _ => Err(refused(
-                    wrong(
-                        id,
-                        NameField::Hinge,
-                        name,
-                        &format!(
-                            "is {}: a hinge is a straight edge",
-                            crate::pattern::what(&crate::pattern::Geometry::Edge(edge))
-                        ),
-                    )
-                    .with_suggestion("name a straight edge, or give x, y, or z"),
-                )),
+                _ => Err(refused(crate::pattern::wrong(
+                    id,
+                    &NameField::Hinge.to_string(),
+                    name,
+                    &format!(
+                        "is {}: a hinge is a straight edge",
+                        crate::pattern::what(&crate::pattern::Geometry::Edge(edge))
+                    ),
+                    "name a straight edge, or give x, y, or z",
+                ))),
             }
         }
     }
@@ -369,18 +357,16 @@ fn square_to(
             (point, vec3::normalize(vec3::cross(a, vec3::sub(point, c))))
         }
         _ => {
-            return Err(refused(
-                wrong(
-                    id,
-                    NameField::SquareTo,
-                    name,
-                    &format!(
-                        "is {}: a plane is made square only to a straight or circular edge",
-                        crate::pattern::what(&crate::pattern::Geometry::Edge(edge.clone()))
-                    ),
-                )
-                .with_suggestion("name a straight or circular edge"),
-            ));
+            return Err(refused(crate::pattern::wrong(
+                id,
+                &NameField::SquareTo.to_string(),
+                name,
+                &format!(
+                    "is {}: a plane is made square only to a straight or circular edge",
+                    crate::pattern::what(&crate::pattern::Geometry::Edge(edge.clone()))
+                ),
+                "name a straight or circular edge",
+            )));
         }
     };
     Ok(PlaneAt {
@@ -417,18 +403,6 @@ fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
     Ok(placed)
 }
 
-/// A reference refused for what it is: `invalid_input`, naming the plane, the field, and
-/// the element.
-fn wrong(id: &FeatureId, field: NameField, name: &ElementName, is: &str) -> Error {
-    Error::new(
-        ErrorCode::InvalidInput,
-        format!("{field}, {}, {is}", shown(name.as_str())),
-    )
-    .with_feature(id.as_str())
-    .with_parameter(field.to_string())
-    .with_element(cut_short(name.as_str()))
-}
-
 /// `error`, as the plane's failure.
 fn refused(error: Error) -> Stop {
     Stop::Not(Placed::Failed(error))
@@ -460,6 +434,7 @@ mod tests {
     use silico_protocol::{Axis, EdgeCurve, EdgeDescription};
 
     use super::*;
+    use crate::document::OriginAxis;
     use crate::document::{Angle, Length, OriginPlane, Proportion};
 
     const EPS4: f64 = 4.0 * f64::EPSILON;

@@ -20,7 +20,7 @@ use silico_core::document::{
 };
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
-use silico_core::timeline::{Excepted, timeline};
+use silico_core::timeline::{Excepted, Health, timeline};
 use sweeps::*;
 
 /// The top of the pad, as M3.6's S4 names it (the note's example).
@@ -985,6 +985,24 @@ fn each_plane_is_placed_or_refused_in_the_rebuild_and_what_uses_one_is_built_on_
         drawn.bodies,
         [id("p0000002"), id("m0000001"), id("b0000001")]
     );
+    // Each plane's health: the placed one healthy, as a built feature is; the broken and
+    // the failed ones errors; and the sketch on the placed one healthy.
+    let health = |feature: &str| {
+        drawn
+            .features
+            .iter()
+            .find(|entry| entry.id == id(feature))
+            .map(|entry| entry.health)
+    };
+    for (feature, want) in [
+        ("w0000001", Health::Healthy),
+        ("w0000002", Health::Error),
+        ("w0000003", Health::Error),
+        ("w0000004", Health::Error),
+        ("s0000002", Health::Healthy),
+    ] {
+        assert_eq!(health(feature), Some(want), "{feature}");
+    }
 }
 
 /// The calls the fake was asked to copy, each one's placements.
@@ -1160,6 +1178,10 @@ fn what_uses_a_plane_that_didnt_place_is_blocked_on_it_down_the_chain() {
         &Excepted::default(),
     );
     assert_eq!(drawn.bodies, [id("p0000001")]);
+    for feature in ["w0000002", "w0000005", "s0000002", "p0000002", "m0000001"] {
+        let entry = drawn.features.iter().find(|e| e.id == id(feature)).unwrap();
+        assert_eq!(entry.health, Health::Error, "{feature}");
+    }
 }
 
 #[test]
@@ -1184,4 +1206,120 @@ fn the_schemas_plane_descriptions_keep_their_old_words_and_name_a_plane_feature(
         described("MirrorPlane"),
         "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror."
     );
+}
+
+#[test]
+fn a_planes_hinge_edge_or_point_that_names_nothing_is_broken_on_its_own_field_with_its_kinds_candidates()
+ {
+    // On a box, whose fake edges are Edge1 to Edge12 and vertices Vertex1 to Vertex8: a
+    // hinge, an edge, and a point that name Edge99 or Vertex99, which the box hasn't. Each
+    // is `reference_broken` on its own field, in its kind's words, its candidates the
+    // nearest of that kind by number (M2.8's rule for a numbered name: Edge12, Vertex8).
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let features = [
+        box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
+        plane(
+            "w0000001",
+            r#"{"type": "angle", "from": "xy", "hinge": "b0000001.box.Edge99", "angle": 30}"#,
+        ),
+        plane(
+            "w0000002",
+            r#"{"type": "normal_to_edge", "edge": "b0000001.box.Edge99", "at": 0.5}"#,
+        ),
+        plane(
+            "w0000003",
+            r#"{"type": "three_points", "points": ["b0000001.box.Vertex1", "b0000001.box.Vertex99", "b0000001.box.Vertex2"]}"#,
+        ),
+    ];
+    let model = published(&engine, &strs(&features));
+    for (plane, field, (kind, kinds), name, candidate) in [
+        (
+            "w0000001",
+            "method.hinge",
+            ("edge", "edges"),
+            "b0000001.box.Edge99",
+            "b0000001.box.Edge12",
+        ),
+        (
+            "w0000002",
+            "method.edge",
+            ("edge", "edges"),
+            "b0000001.box.Edge99",
+            "b0000001.box.Edge12",
+        ),
+        (
+            "w0000003",
+            "method.points.1",
+            ("vertex", "vertices"),
+            "b0000001.box.Vertex99",
+            "b0000001.box.Vertex8",
+        ),
+    ] {
+        let Some(FeatureOutcome::Broken { errors, total: 1 }) = model.outcome(&id(plane)) else {
+            panic!("{plane}: {:?}", model.outcome(&id(plane)));
+        };
+        let error = &errors[0];
+        assert_eq!(error.code(), ErrorCode::ReferenceBroken, "{plane}");
+        assert_eq!(error.feature(), Some(plane));
+        assert_eq!(error.parameter(), Some(field), "{plane}");
+        assert_eq!(error.elements(), [name], "{plane}");
+        assert_eq!(
+            error.message(),
+            format!(
+                "{field}, \"{name}\", names no {kind} of the solids live at the plane's place: it isn't one of the {kinds} they're made from, or an edit before this plane removed or remade it"
+            )
+        );
+        assert_eq!(error.candidates(), [candidate], "{plane}");
+    }
+}
+
+#[test]
+fn a_sketch_on_a_plane_whose_profile_lands_past_a_kilometre_is_refused_and_its_pad_blocked() {
+    // A plane at 45° to xy about the x axis, n = (0, −√2/2, √2/2), d 0; one offset 999000
+    // from it: its origin n·d = (0, −706399.67…, 706399.67…), and a sketch on it with x
+    // +X has y = n × x = (0, √2/2, √2/2). A 2 × 1 rectangle from (0, 999998), each point
+    // within the gate's kilometre of the sketch's origin, lands from (0, 706.4…,
+    // 1413505.7…): past 1e6 mm on z, as far as a sketch's points may be
+    // (`face_plane::beyond_reach`), so the sketch fails and its pad is blocked on it. The
+    // same rectangle from (0, 0) lands within, and builds.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let far = |from: f64| {
+        [
+            plane(
+                "w0000001",
+                r#"{"type": "angle", "from": "xy", "hinge": "x", "angle": 45}"#,
+            ),
+            offset("w0000002", "w0000001", "999000"),
+            rectangle("s0000001", "xy", [0.0, from], 2.0, 1.0).replace(
+                r#""plane": "xy""#,
+                &format!(r#""plane": {}"#, on_plane("w0000002", "+x", false)),
+            ),
+            pad("p0000001", None, "s0000001", TEN),
+        ]
+    };
+    let model = published(&engine, &strs(&far(999_998.0)));
+    let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("s0000001")) else {
+        panic!("{:?}", model.outcome(&id("s0000001")));
+    };
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.feature(), Some("s0000001"));
+    assert_eq!(error.parameter(), Some("plane"));
+    assert!(
+        error.message().starts_with(
+            "the sketch's point [0.0, 999998.0], placed on its face's frame, is at [0.0, 705."
+        ) && error.message().ends_with(
+            ": past 1e6 mm (a kilometre) of the model's origin, as far as a sketch's points may be"
+        ),
+        "{}",
+        error.message()
+    );
+    assert_eq!(
+        model.outcome(&id("p0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("s0000001") })
+    );
+    let model = published(&engine, &strs(&far(0.0)));
+    assert!(matches!(
+        model.outcome(&id("p0000001")),
+        Some(FeatureOutcome::Built { .. })
+    ));
 }

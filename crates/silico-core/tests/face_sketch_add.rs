@@ -1102,3 +1102,95 @@ fn a_sketch_on_a_plane_that_didnt_place_leaving_out_its_x_is_refused_naming_the_
         &text,
     );
 }
+
+#[test]
+fn a_sketch_on_a_plane_whose_faces_solid_couldnt_be_described_is_refused_with_the_kept_fault() {
+    // The box builds, but describing it crashes the worker: the plane 5 from its top fails
+    // with the fault as met, its step faulted, never the document's error; and a sketch
+    // added on it without x is refused with that fault, naming the plane, the root whose
+    // outcome holds it (as a face sketch blocked on a sketch the fault failed names that
+    // sketch); the fault met no feature, so it says to try again alone, never to mend the
+    // plane.
+    let kernel = planar_boxes();
+    kernel.refuse(|op| {
+        matches!(op, Op::DescribeAll { .. })
+            .then(|| Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"))
+    });
+    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "b0000001.box.Face6", "distance": 5}, "reversed": false}"#;
+    let f = opened_on(kernel, &[cube(), lid.to_owned()]);
+    let check = f.call(
+        "check",
+        &json!({"session": "s1", "model": "current", "fresh": false}),
+    );
+    // `check` gives the fault as the model's, and no problem of the document's.
+    let fault = &check["model"]["fault"];
+    assert_eq!(
+        (&fault["code"], &fault["message"]),
+        (
+            &json!("worker_crashed"),
+            &json!("the kernel worker crashed")
+        ),
+        "{check}"
+    );
+    assert_eq!(check["result"]["problems_total"], 0, "{check}");
+    let status = f.call("status", &json!({"session": "s1"}));
+    let states = status["result"]["rebuild"]["features"].to_string();
+    assert!(
+        states.contains(r#"{"feature":"w0000001","state":"faulted"}"#),
+        "{status}"
+    );
+    let (revision, text) = (f.revision(), f.text());
+    let answer = f.add(
+        None,
+        &sketch_on(
+            "s0000001",
+            json!({"feature": "w0000001", "reversed": false}),
+        ),
+    );
+    f.refused(
+        &answer,
+        &json!({
+            "code": "worker_crashed",
+            "message": "the kernel worker crashed",
+            "feature": "w0000001",
+            "elements": [],
+            "elements_total": 0,
+            "parameter": null,
+            "cause": null,
+            "suggestion": "check with fresh to try it again",
+            "candidates": [],
+            "ranking": [],
+            "advice": null,
+        }),
+        revision,
+        &text,
+    );
+}
+
+#[test]
+fn reading_a_planes_elements_is_refused_as_a_feature_that_makes_no_solid() {
+    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "xy", "distance": 5}, "reversed": false}"#;
+    let f = opened_on(planar_boxes(), &[cube(), lid.to_owned()]);
+    let answer = f.call(
+        "elements",
+        &json!({"session": "s1", "model": "current", "feature": "w0000001", "after": null, "limit": 1}),
+    );
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(
+        answer["errors"][0],
+        json!({
+            "code": "invalid_input",
+            "message": "w0000001 is a construction plane, which makes no solid",
+            "feature": "w0000001",
+            "elements": [],
+            "elements_total": 0,
+            "parameter": "feature",
+            "cause": null,
+            "suggestion": "name a feature that makes a solid",
+            "candidates": [],
+            "ranking": [],
+            "advice": null,
+        }),
+        "{answer}"
+    );
+}

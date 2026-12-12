@@ -251,7 +251,8 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
         .into_iter()
         .collect();
     // What each feature uses as it builds: what stands for each of its inputs, a suppressed
-    // one's base passed through (`document::suppression`), the sketch it sweeps, and, for a
+    // one's base passed through (`document::suppression`), the sketch it sweeps, the
+    // construction plane it's on, from, or about, and, for a
     // sketch on a face, the solids that blocked it, which its face was looked for in (the
     // face's own feature, or what consumes it). A feature blocked through a suppressed one
     // is blocked by what that one passes through.
@@ -273,6 +274,7 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
                 &f.id,
                 inputs
                     .chain(f.operation.sketch())
+                    .chain(f.operation.planes().into_iter().map(|(_, plane)| plane))
                     .chain(looked_in)
                     .collect(),
             )
