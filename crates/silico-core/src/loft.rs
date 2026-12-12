@@ -32,6 +32,8 @@
 //! merge that puts two vertices of one loop in one column. Refused as a whole: a loft that
 //! would send more than `MAX_LOFT_EDGES` edges in all, judged before the cut and as it runs.
 
+use std::ops::ControlFlow;
+
 use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{Curve, FaceFrame, FaceRegions, MAX_LOFT_EDGES, Region, SketchPlane};
 
@@ -145,7 +147,8 @@ pub enum Problem {
 }
 
 impl Refused {
-    /// In words, naming the section as the document's `sections` list numbers it.
+    /// In words, naming the section as the document's `sections` list numbers it, or the loft
+    /// as a whole.
     pub fn message(&self) -> String {
         let loop_ = |hole: bool| if hole { "hole" } else { "outer loop" };
         let (k, problem) = match *self {
@@ -510,6 +513,15 @@ fn chain(
         .collect())
 }
 
+/// A loop's vertex in the cut: its angle about the first loop's centre, the loop's place in the
+/// chain, and the vertex's place in the loop.
+#[derive(Debug, Clone, Copy)]
+struct Vertex {
+    angle: f64,
+    loop_: usize,
+    seg: usize,
+}
+
 /// A column of the cut: its ray's angle about the first loop's centre, and the vertices of
 /// the loops that have one on it, by each loop's place in the chain, in its order.
 #[derive(Debug, Clone)]
@@ -548,7 +560,7 @@ fn cut(
         [dot(v, big_x), dot(v, big_y)]
     };
     // Every vertex's angle about the common centre, each loop carried onto the first plane.
-    let mut vertices: Vec<(f64, usize, usize)> = Vec::new();
+    let mut vertices: Vec<Vertex> = Vec::new();
     for (i, &k) in looped.iter().enumerate() {
         let Some(l) = loop_at(i) else { continue };
         for (s, seg) in l.segs.iter().enumerate() {
@@ -561,10 +573,19 @@ fn cut(
             if angle < 0.0 {
                 angle += std::f64::consts::TAU;
             }
-            vertices.push((angle, i, s));
+            vertices.push(Vertex {
+                angle,
+                loop_: i,
+                seg: s,
+            });
         }
     }
-    vertices.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    vertices.sort_by(|a, b| {
+        a.angle
+            .total_cmp(&b.angle)
+            .then(a.loop_.cmp(&b.loop_))
+            .then(a.seg.cmp(&b.seg))
+    });
     // The first plane's x and y carried back onto each loop's frame: the ray at angle a there
     // runs along cos a times the one plus sin a times the other.
     let axes: Vec<[Xy; 2]> = looped
@@ -592,13 +613,13 @@ fn cut(
     let first_on = |i: usize, angle: f64| -> Option<(Xy, usize)> {
         loop_at(i).and_then(|l| first_hit(&l.segs, l.center, direction(i, angle)))
     };
-    // A vertex's column's point on loop `i`: the vertex, on its own loop, or where its ray
-    // meets the loop first.
-    let point_of = |&(angle, own, s): &(f64, usize, usize), i: usize| -> Option<Xy> {
-        if i == own {
-            loop_at(i).map(|l| l.segs[s].start)
+    // A vertex's point on loop `i`: the vertex, on its own loop, or where its ray meets the
+    // loop first.
+    let vertex_point_on = |vertex: &Vertex, i: usize| -> Option<Xy> {
+        if i == vertex.loop_ {
+            loop_at(i).map(|l| l.segs[vertex.seg].start)
         } else {
-            first_on(i, angle).map(|h| h.0)
+            first_on(i, vertex.angle).map(|h| h.0)
         }
     };
     // Each loop's least distance from its centre: two of its points on rays `gap` radians
@@ -612,8 +633,8 @@ fn cut(
     nearest.sort_by(|&a, &b| inner[a].total_cmp(&inner[b]).then(a.cmp(&b)));
     // Two neighbouring vertices' columns are joined where their points lie within
     // MERGE_DISTANCE on any loop: `b` after `a`, `turn` (0 or a turn) added to `b`'s angle.
-    let near = |a: &(f64, usize, usize), b: &(f64, usize, usize), turn: f64| {
-        let gap = (b.0 + turn - a.0).clamp(0.0, std::f64::consts::FRAC_PI_2);
+    let near = |a: &Vertex, b: &Vertex, turn: f64| {
+        let gap = (b.angle + turn - a.angle).clamp(0.0, std::f64::consts::FRAC_PI_2);
         let apart = libm::sin(gap);
         nearest
             .iter()
@@ -622,7 +643,7 @@ fn cut(
                 let bound = inner[i] * apart;
                 bound.is_nan() || bound <= 2.0 * MERGE_DISTANCE
             })
-            .any(|&i| match (point_of(a, i), point_of(b, i)) {
+            .any(|&i| match (vertex_point_on(a, i), vertex_point_on(b, i)) {
                 (Some(p), Some(q)) => libm::hypot(p[0] - q[0], p[1] - q[1]) <= MERGE_DISTANCE,
                 _ => false,
             })
@@ -648,23 +669,24 @@ fn cut(
         let edges = spent + columns * looped.len();
         (edges > MAX_LOFT_EDGES).then_some(Refused::TooManyEdges { edges })
     };
-    // The columns: each vertex's, joined to the one before it where they're near, in one
-    // sweep round (each column taking the angle of its first vertex), then the last to the
-    // first where they're near. Every column but the first is apart from the one before it
+    // The columns: each vertex's, joined to the one before it where they're near (so a chain
+    // of vertices each near the one before it is one column, however far its ends lie apart),
+    // in one sweep round (each column taking the angle of its first vertex), then the last to
+    // the first where they're near. Every column but the first is apart from the one before it
     // for good, so the columns can only be more: past the cap, refused at once.
-    let mut columns: Vec<Column> = Vec::new();
-    for (j, vertex) in vertices.iter().enumerate() {
+    let column = |vertex: &Vertex| Column {
+        angle: vertex.angle,
+        vertices: vec![(vertex.loop_, vertex.seg)],
+    };
+    let mut columns: Vec<Column> = vertices.first().map(column).into_iter().collect();
+    for pair in vertices.windows(2) {
+        let [before, vertex] = pair else { continue };
         match columns.last_mut() {
-            Some(last) if j > 0 && near(&vertices[j - 1], vertex, 0.0) => {
-                join(last, (vertex.1, vertex.2))?;
-            }
+            Some(last) if near(before, vertex, 0.0) => join(last, (vertex.loop_, vertex.seg))?,
             _ => {
-                columns.push(Column {
-                    angle: vertex.0,
-                    vertices: vec![(vertex.1, vertex.2)],
-                });
+                columns.push(column(vertex));
                 // The columns so far, but the first, which the last may yet take in.
-                if let Some(refused) = too_many(columns.len().saturating_sub(1)) {
+                if let Some(refused) = too_many(columns.len() - 1) {
                     return Err(refused);
                 }
             }
@@ -696,7 +718,7 @@ fn cut(
         }
     }
     // A column's point on loop `i`: its vertex there, or where its ray meets it.
-    let point_on = |column: &Column, i: usize| -> Option<Xy> {
+    let column_point_on = |column: &Column, i: usize| -> Option<Xy> {
         match column.vertex(i) {
             Some(s) => loop_at(i).map(|l| l.segs[s].start),
             None => first_on(i, column.angle).map(|h| h.0),
@@ -715,7 +737,7 @@ fn cut(
         let mut points = Vec::with_capacity(count);
         let mut along = Vec::with_capacity(count);
         for (c, column) in order.iter().enumerate() {
-            points.push(point_on(column, i).unwrap_or_default());
+            points.push(column_point_on(column, i).unwrap_or_default());
             // The curve from this column's point to the next: the one the ray halfway
             // between them meets.
             let a0 = column.angle;
@@ -744,7 +766,7 @@ fn hits(segs: &[Seg], o: Xy, d: Xy) -> Vec<(Xy, usize)> {
         {
             out.push((p, s));
         }
-        true
+        ControlFlow::Continue(())
     });
     out
 }
@@ -754,14 +776,14 @@ fn first_hit(segs: &[Seg], o: Xy, d: Xy) -> Option<(Xy, usize)> {
     let mut first = None;
     each_hit(segs, o, d, |p, s| {
         first = Some((p, s));
-        false
+        ControlFlow::Break(())
     });
     first
 }
 
 /// Each place the ray from `o` along the unit `d` meets `segs`, in their order (an arc's
-/// nearer first), told to `found` until it answers false.
-fn each_hit(segs: &[Seg], o: Xy, d: Xy, mut found: impl FnMut(Xy, usize) -> bool) {
+/// nearer first), told to `found` until it breaks.
+fn each_hit(segs: &[Seg], o: Xy, d: Xy, mut found: impl FnMut(Xy, usize) -> ControlFlow<()>) {
     for (s, seg) in segs.iter().enumerate() {
         match seg.shape {
             Shape::Line { from, to } => {
@@ -775,7 +797,7 @@ fn each_hit(segs: &[Seg], o: Xy, d: Xy, mut found: impl FnMut(Xy, usize) -> bool
                 let t = cross2(ao, e) / den;
                 if (-ON_CURVE..=1.0 + ON_CURVE).contains(&along)
                     && t > 0.0
-                    && !found([from[0] + e[0] * along, from[1] + e[1] * along], s)
+                    && found([from[0] + e[0] * along, from[1] + e[1] * along], s).is_break()
                 {
                     return;
                 }
@@ -814,7 +836,7 @@ fn each_hit(segs: &[Seg], o: Xy, d: Xy, mut found: impl FnMut(Xy, usize) -> bool
                     if (a <= reach + ON_CURVE
                         || a >= std::f64::consts::TAU - ON_CURVE
                         || reach >= std::f64::consts::TAU)
-                        && !found(p, s)
+                        && found(p, s).is_break()
                     {
                         return;
                     }
@@ -1903,28 +1925,126 @@ mod tests {
     fn a_cut_of_ten_thousand_edges_is_taken_and_one_of_more_refused() {
         // Two polygons r 10, one with a corner at 0 and one turned 0.3 rad, their corners at
         // least 1.1e-6 mm apart: each corner a column, two loops. 2,500 and 2,499 sides,
-        // 4,999 columns, 9,998 edges; 2,501 and 2,499, 10,000, the cap, taken; 2,501 and
-        // 2,500, 10,002, refused once the sweep is done.
-        for (m, n, edges) in [
-            (2500, 2499, 9998),
-            (2501, 2499, 10_000),
-            (2501, 2500, 10_002),
+        // 4,999 columns, 9,998 edges, taken; 2,501 and 2,499, 10,000, the cap, taken; 2,501
+        // and 2,500, 10,002, refused once the sweep is done.
+        for (m, n, edges, taken) in [
+            (2500, 2499, 9998, true),
+            (2501, 2499, 10_000, true),
+            (2501, 2500, 10_002, false),
         ] {
             let sections = [
                 face(level(0.0), polygon(&regular(m, 10.0, 0.0), 1)),
                 face(level(20.0), polygon(&regular(n, 10.0, 0.3), 10_001)),
             ];
-            match match_sections(&sections) {
-                Ok(matched) => {
-                    assert!(edges <= MAX_LOFT_EDGES, "{m}, {n}");
-                    let sent: usize = outers(&matched).iter().map(Vec::len).sum();
-                    assert_eq!(sent, edges, "{m}, {n}");
-                }
-                Err(refused) => {
-                    assert_eq!(refused, Refused::TooManyEdges { edges }, "{m}, {n}");
-                }
+            let matched = match_sections(&sections);
+            if taken {
+                let sent: usize = outers(&matched.unwrap()).iter().map(Vec::len).sum();
+                assert_eq!(sent, edges, "{m}, {n}");
+            } else {
+                assert_eq!(matched, Err(Refused::TooManyEdges { edges }), "{m}, {n}");
             }
         }
+    }
+
+    #[test]
+    fn a_cut_at_the_cap_once_the_wrap_joins_its_ends_is_taken() {
+        // A 2,501-gon with a corner at 0 and a 2,500-gon with one at -1e-9 rad (1e-8 mm away
+        // on a circle of r 10): 5,001 vertices' columns, 10,002 edges, until the wrap joins
+        // the last to the first, 5,000 columns and 10,000 edges, the cap, taken.
+        let sections = [
+            face(level(0.0), polygon(&regular(2501, 10.0, 0.0), 1)),
+            face(level(20.0), polygon(&regular(2500, 10.0, -1e-9), 10_001)),
+        ];
+        let sent: Vec<usize> = outers(&match_sections(&sections).unwrap())
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(sent, vec![5000, 5000]);
+    }
+
+    #[test]
+    fn the_cap_before_the_cut_counts_the_most_vertices_times_the_loops() {
+        // A 6,000-gon and a triangle: the cut has a column at least for each of the
+        // 6,000-gon's vertices, so 6,000 × 2 = 12,000 edges, refused before the cut (the sum
+        // of the loops' vertices, 6,003, would let it through to the sweep's 10,002).
+        let sections = [
+            face(level(0.0), polygon(&regular(6000, 10.0, 0.0), 1)),
+            face(level(20.0), polygon(&regular(3, 10.0, 0.3), 10_001)),
+        ];
+        assert_eq!(
+            match_sections(&sections),
+            Err(Refused::TooManyEdges { edges: 12_000 })
+        );
+    }
+
+    #[test]
+    fn three_vertices_each_near_the_one_before_are_one_column() {
+        // Corners at 0, 6e-9 and 1.2e-8 rad on a square, a pentagon and a hexagon of r 10:
+        // each pair of neighbours at most 10 · 6e-9 / cos 36° = 7.4e-8 mm apart on every
+        // loop, within 1e-7, so one column, though the first and third lie 1.39e-7 apart even
+        // on the hexagon. The hexagon's corner at 180° + 1.2e-8 joins the square's at 180°
+        // too (on the pentagon, whose edge there is square to the rays, 8.09 · 1.2e-8 =
+        // 9.7e-8): 4 + 5 + 6 - 2 - 1 = 12 columns.
+        let sections = [
+            face(level(0.0), polygon(&regular(4, 10.0, 0.0), 1)),
+            face(level(20.0), polygon(&regular(5, 10.0, 6e-9), 101)),
+            face(level(40.0), polygon(&regular(6, 10.0, 1.2e-8), 201)),
+        ];
+        let sent: Vec<usize> = outers(&match_sections(&sections).unwrap())
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(sent, vec![12, 12, 12]);
+    }
+
+    #[test]
+    fn a_loop_whose_first_curve_is_an_arc_a_ray_meets_before_others_isnt_star_shaped() {
+        // A 20 × 20 square bitten at its right side by a circle of r 8 about (10, 0), drawn
+        // from the bite's arc, the circle's left half: a ray from the loop's centre that cuts
+        // that circle twice left of x = 10 meets the arc twice and then the square's side,
+        // three times, so it isn't star-shaped, the arc's hits found first.
+        let arc = LoopCurve {
+            id: id('a', 1),
+            ends: Some([id('p', 1), id('p', 2)]),
+            sent: Curve::Arc {
+                center: [10.0, 0.0],
+                start: [10.0, -8.0],
+                end: [10.0, 8.0],
+                radius: 8.0,
+                start_angle: -PI / 2.0,
+                end_angle: -3.0 * PI / 2.0,
+            },
+        };
+        let p = [
+            [10.0, 8.0],
+            [10.0, 10.0],
+            [-10.0, 10.0],
+            [-10.0, -10.0],
+            [10.0, -10.0],
+            [10.0, -8.0],
+        ];
+        let mut bitten = vec![arc];
+        for i in 0..5 {
+            bitten.push(LoopCurve {
+                id: id('n', 2 + i),
+                ends: Some([id('p', 2 + i), id('p', if i == 4 { 1 } else { 3 + i })]),
+                sent: Curve::Line {
+                    start: p[i],
+                    end: p[i + 1],
+                },
+            });
+        }
+        let centre = loop_centre(&bitten);
+        assert_eq!(
+            match_sections(&[
+                face(level(0.0), bitten),
+                face(level(20.0), circle(centre, 10.0, 9)),
+            ]),
+            Err(Refused::Section {
+                section: 0,
+                problem: Problem::NotStarShaped { hole: false },
+            })
+        );
     }
 
     #[test]
