@@ -12,6 +12,13 @@ KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
          "revolve", "bspline prism", "loft", "pipe sweep", "mesh"]
 
 
+def kind_of(case):
+    """A case's kind: its key's `kindNN`, or the lofts the kernel's recipe builds (loft.h)."""
+    if case.startswith("loft"):
+        return "loft (kernel)"
+    return KINDS[int(case.split("kind")[1])]
+
+
 def as_double(h):
     return struct.unpack(">d", bytes.fromhex(h))[0]
 
@@ -22,7 +29,7 @@ def main(a_path, b_path):
     per_kind = collections.defaultdict(lambda: [0, 0, 0])  # identical, differ, errors-in-both
     worst = []
     for case, ra in a.items():
-        kind = int(case.split("kind")[1])
+        kind = kind_of(case)
         rb = b[case]
         if ra == rb:
             per_kind[kind][0] += 1
@@ -43,9 +50,9 @@ def main(a_path, b_path):
                         detail.append(k)
         worst.append(f"  {case}: " + ", ".join(detail))
     total_same = sum(v[0] for v in per_kind.values())
-    for k in sorted(per_kind):
+    for k in per_kind:
         same, diff, errs = per_kind[k]
-        print(f"{KINDS[k]:16} {same:3}/{same + diff:<3} identical  ({errs} identical failures)")
+        print(f"{k:16} {same:3}/{same + diff:<3} identical  ({errs} identical failures)")
     print(f"\nTOTAL: {total_same}/{len(a)} cases bit-identical")
     if worst:
         print("\nDifferences:")

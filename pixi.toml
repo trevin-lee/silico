@@ -51,7 +51,7 @@ lsof = "*"
 
 [tasks]
 occt = { cmd = "bash third_party/occt/build.sh", description = "Fetch, verify, patch, and build OCCT with the deterministic recipe" }
-stress = { cmd = "bash third_party/occt/scripts/stress.sh", depends-on = ["occt"], description = "Run the 605-case stress test 10 times; each run must match the reference byte for byte" }
+stress = { cmd = "bash third_party/occt/scripts/stress.sh", depends-on = ["occt"], description = "Run the stress test (605 randomized operations, then the kernel's lofts) 10 times; each run must match the reference byte for byte, and each loft worked by hand must be at its value" }
 test-guards = { cmd = "bash third_party/occt/scripts/test-guards.sh", depends-on = ["occt"], description = "Prove every OCCT build guard rejects bad input" }
 test-cache = { cmd = "bash third_party/occt/scripts/test-cache.sh", description = "Prove the shared OCCT build cache keeps, replaces, and removes entries as documented" }
 test-ci-decisions = { cmd = "bash tests/lane-caches-test.sh && bash tests/mutants-tests-test.sh && bash tests/mutants-keep-test.sh && bash tests/mutants-summary-test.sh", description = "Prove the gate checkouts' stale lane caches let go (tests/lane-caches.sh), a mutants run's default tests and its mutants' expected minutes (.github/mutants-tests.py), a mutants shard's outcomes kept for its summary (.github/mutants-keep.sh), and a mutants run's verdict (mutants.yml's summary, .github/mutants-none.sh)" }
