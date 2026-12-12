@@ -1546,6 +1546,7 @@
   "mirror_about_plane": {
     "brep": "4ee3e5328ab9be3f",
     "cameras": "68dd8b9147af8ef8",
+    "cells": "5053a81822dea34b",
     "history": "a60cfd30437c23a1",
     "measures": "d556268e34731752",
     "mesh": "cf5838b7498e3155",
@@ -1555,6 +1556,7 @@
   "mirror_about_reversed_plane": {
     "brep": "6041b6b46520f4d8",
     "cameras": "68dd8b9147af8ef8",
+    "cells": "5053a81822dea34b",
     "history": "a60cfd30437c23a1",
     "measures": "d556268e34731752",
     "mesh": "7b76cc44e9751e55",
