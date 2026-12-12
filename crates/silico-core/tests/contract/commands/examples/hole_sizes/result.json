@@ -78,5 +78,53 @@
       {"size": "M27", "thread": 27, "pitch": 3, "tap_drill": 24},
       {"size": "M30", "thread": 30, "pitch": 3.5, "tap_drill": 26.5}
     ]
+  },
+  "counterbore": {
+    "fills": "head",
+    "standard": "DIN 974-1:2008-02",
+    "title": "Diameters of counterbores - Manufacturing dimensions - Part 1: Hexagon socket head cap screws and screws with cheese head or pan head",
+    "taken_from": "FreeCAD 1.1.3, src/Mod/PartDesign/Resources/Hole/iso4762.json; M3's diameter is DIN 974-1's 6.5, where FreeCAD's is 6",
+    "checked_against": "https://api.pageplace.de/preview/DT0400.9783410231622_A34075842/preview-9783410231622_A34075842.pdf (DIN Media's table book of screws, nuts, and accessories, reproducing DIN 974-1:2008-02, table 1, series 1), for the diameter; https://schraube-mutter.de/bohrtabelle-fuer-zylinderschrauben/ (Schraube & Mutter, DIN 974-1's counterbore depths for ISO 4762), for the depth, and https://neue-physik.de/353.9_Senkungen.php (DIN 974-1's counterbores for ISO 4762: M3's 6.5 by 3.4), for M3's; read 2026-12-12",
+    "screw": "ISO 4762, hexagon socket head cap screws",
+    "rows": [
+      {"size": "M3", "thread": 3, "diameter": 6.5, "depth": 3.4},
+      {"size": "M3.5", "thread": 3.5, "diameter": 6.5, "depth": 3.9},
+      {"size": "M4", "thread": 4, "diameter": 8, "depth": 4.4},
+      {"size": "M5", "thread": 5, "diameter": 10, "depth": 5.4},
+      {"size": "M6", "thread": 6, "diameter": 11, "depth": 6.4},
+      {"size": "M8", "thread": 8, "diameter": 15, "depth": 8.6},
+      {"size": "M10", "thread": 10, "diameter": 18, "depth": 10.6},
+      {"size": "M12", "thread": 12, "diameter": 20, "depth": 12.6},
+      {"size": "M14", "thread": 14, "diameter": 24, "depth": 14.6},
+      {"size": "M16", "thread": 16, "diameter": 26, "depth": 16.6},
+      {"size": "M18", "thread": 18, "diameter": 30, "depth": 18.6},
+      {"size": "M20", "thread": 20, "diameter": 33, "depth": 20.6},
+      {"size": "M22", "thread": 22, "diameter": 36, "depth": 22.8},
+      {"size": "M24", "thread": 24, "diameter": 40, "depth": 24.8},
+      {"size": "M36", "thread": 36, "diameter": 58, "depth": 37}
+    ]
+  },
+  "countersink": {
+    "fills": "head",
+    "standard": "ISO 10642",
+    "title": "Hexagon socket countersunk head screws",
+    "taken_from": "FreeCAD 1.1.3, src/Mod/PartDesign/Resources/Hole/iso10642.json",
+    "checked_against": "https://www.westfieldfasteners.co.uk/Standards/ScrewBolt_SHCsk_M.html (Westfield Fasteners, ISO 10642's dimensions, M2 to M20: the head's theoretical greatest diameter), read 2026-12-12",
+    "screw": "ISO 10642, hexagon socket countersunk head screws",
+    "angle": 90,
+    "rows": [
+      {"size": "M2", "thread": 2, "diameter": 4.7},
+      {"size": "M2.5", "thread": 2.5, "diameter": 5.9},
+      {"size": "M3", "thread": 3, "diameter": 6.7},
+      {"size": "M4", "thread": 4, "diameter": 9},
+      {"size": "M5", "thread": 5, "diameter": 11.2},
+      {"size": "M6", "thread": 6, "diameter": 13.4},
+      {"size": "M8", "thread": 8, "diameter": 17.9},
+      {"size": "M10", "thread": 10, "diameter": 22.4},
+      {"size": "M12", "thread": 12, "diameter": 26.9},
+      {"size": "M14", "thread": 14, "diameter": 30.8},
+      {"size": "M16", "thread": 16, "diameter": 33.6},
+      {"size": "M20", "thread": 20, "diameter": 40.3}
+    ]
   }
 }

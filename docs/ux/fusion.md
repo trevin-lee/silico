@@ -131,6 +131,61 @@ Read on 2026-12-03 from [holeref], [holecreate], and [holes], with two support a
 
 The help doesn't give the drill point's default angle, whether the depth runs to the shoulder or the tip, whether a whole sketch can be picked or which of its points count, or what happens to a point off the body.
 
+## Construction planes
+
+Read on 2026-12-12 from [construct] and each plane command's page, for docs/ports/construction-planes.md.
+
+- **One dialog:** every plane command opens the *Construction Geometry* dialog with *Type* Plane and its *Method* set: "The Construction Geometry dialog displays, Type is set to Plane and Method is set to Offset" [offplane]. The release notes date it: January 2026, "Introduced a Unified Construction Geometry workflow that consolidates planes, axes, and points"; April 2026, "Added perpendicular plane option"; July 2026, "Added offset controls during Construction Plane creation" and "Added resize controls for Construction Planes and Construction Axes" [relinc].
+- **What they're for:** "Construction planes help you create sketches and bodies where planar faces do not already exist" [construct]; "Use planes as the input for other tools, like the cutting tool for the Split Body tool" [offplane].
+- **An Offset on most:** "Most Construction Plane commands include an Offset input in the Construction Geometry dialog. Enter a value to offset the plane from its computed position. The Offset value is saved with the construction plane feature … Offset is not available for Midplane or Perpendicular Plane" [construct].
+- **The methods,** each page's inputs in order, every one ending with *Resize* ("Default: Size the plane to fit the selected geometry", "Extended: Size the plane to fill the current view") and OK:
+  - *Offset Plane* [offplane]: "In the canvas, select a face or plane to offset from"; *Extent*, "Distance: Offsets the face or plane to a distance that you specify" ("Drag the manipulator handle in the canvas, or specify an exact value") or "To Object: Offsets the face or plane to a sketch point or vertex that you select"; then *Offset*.
+  - *Plane At Angle* [angleplane]: "In the canvas, select a linear edge or axis that will lie on the plane"; *Extent Type*; "Drag the Angle manipulator handle in the canvas, or specify an exact value"; then *Offset*. "To change the angle or the selected edge or axis later, select the plane in the Timeline or Browser and use Edit Feature."
+  - *Plane Through Three Points* [threepts]: "select the first vertex or snap point", the second, and the third; then *Offset*. "To change any of the three locations after you create the feature, select it in the timeline or browser and use Edit Feature."
+  - *Plane Along Path* [alongpath]: "select an edge, sketch line, chain of connected edges, or construction axis to use as the Path"; *Extent Type*, "Proportional — Specify the distance as a proportion of the path length", "Absolute — Specify the distance as a physical measurement along the path", or "To Object"; the result is "normal to the path at the location you chose". "Use the Proportional distance type when you want the location of the construction plane to adjust when you change the size and shape of the path."
+  - *Tangent Plane* [tanplane] (a cylindrical or conical face, an optional reference, an angle), *Midplane* [midplane] ("positioned an equal distance from each face or plane you selected", no *Offset*), *Plane Through Two Edges* [twoedges] ("If a mathematical plane doesn't exist with both edges or axes, you cannot select the second edge or axis"), and *Perpendicular Plane* [perpplane], served at the old *Plane Tangent to Face at Point* page's address.
+- **Names in the canvas:** "Each construction plane and origin plane (XY, XZ, YZ) shows its name on the canvas" [construct], switched by "Display Settings > Object Visibility", "Construction Plane Names or Origin Plane Names" [planenames].
+- **The help doesn't say** which side a positive distance or angle goes, which *Extent* is the default, what an angle is measured from, what happens with three collinear points, or what a plane does when its reference is deleted. No plane page has a flip.
+- **What Silico takes:** the dialog, *Type* Plane with its *Method*, and four methods' words and order: *Offset* (Distance only), *At Angle* (its edge or axis, then a plane it's measured from, which SolidWorks' At angle takes and Fusion's page doesn't name), *Through Three Points* (vertices), and *Along Path*'s Proportional, on one edge, written `normal_to_edge` (docs/ports/construction-planes.md, decision 2). Each plane's name in the canvas. Behaviour follows SolidWorks (docs/ux/solidworks.md, §5, *Reference planes*). *To Object*, the other methods, a chain path, and an *Offset* on every method wait (construction-planes.md, *Not in the first cut*).
+
+## Coil
+
+Read on 2026-12-12 from [coil] and [coilsolid], with the thread pages [holes], [thread], and [threadadd], for docs/ports/helix.md.
+
+- **A primitive:** "The Coil tool creates a solid body in the shape of a primitive helix in Fusion", from "Design > Solid > Create > Coil" [coil]. It's placed as a cylinder is: "In the canvas, select a plane or planar face", "Place the center point of the coil", then "Place a point on circumference of the coil, or specify an exact Diameter value" [coilsolid].
+- **Its rows** [coil]:
+  - *Type*: "Revolution And Height", "Revolution And Pitch", "Height And Pitch", or "Spiral" ("using the same settings as the Revolution And Pitch coil type, without an Angle value");
+  - *Rotation*: "Click to switch the rotation of the coil from clockwise to counterclockwise, or vice versa" (the task page says instead that it rotates the coil "90 degrees around the Y axis" [coilsolid]);
+  - *Radius* (the task page's *Diameter*): "from the center of the coil to the center of the profile";
+  - *Revolutions*, *Height* ("from the center of the profile at the start to the center of the profile at the end"), *Pitch* ("the elevation gain of each revolution of the helix"), and *Angle*, "the taper angle for all coil types except spiral";
+  - *Section*: Circular, Square, Triangular (External), or Triangular (Internal), with *Section Position* Inside, On Center, or Outside, and *Section Size*;
+  - *Operation*: Join, Cut, Intersect, New Body, or New Component.
+- **Manipulators:** "Drag the Diameter manipulator handle in the canvas", and each *Type*'s own (Revolutions, Height, Pitch, Angle) [coilsolid].
+- **Threads** are their own tool, "cosmetic or modeled on the geometry", with "Direction Specify to create right hand or left hand threads" [thread]; "You may want to model a thread if you are 3D printing your part" [threadadd].
+- **The help doesn't say** the defaults, any limits, which way the coil rises from its plane, or what happens when the section meets itself.
+- **What Silico takes:** the dialog's words and order for *Type* (its three helix types) and *Rotation*, as *Hand*, and *Operation* as the two types, `helix` and `helix_cut`. Not the primitive: the profile is a sketch's and the axis a line in it, as SolidWorks' sweep and FreeCAD's helix take them (docs/ports/helix.md, decision 1), so *Section*, *Section Position*, *Section Size*, and *Radius* aren't rows; the profile's sketch is. *Angle* and *Spiral* wait (helix.md, *Not in the first cut*).
+
+## Draft
+
+Read on 2026-12-12 from [modify], [draft], and [draftref], for docs/ports/draft.md.
+
+- **What it does:** "The Draft tool applies a fixed or parting line draft angle to rotate planar faces on a solid body", "to create parts that are manufactured using an injection molding or metal casting process", and "When you add a draft, a Draft feature appears in the Timeline" [modify]. It's opened from "Design workspace, Solid tab, select Modify > Draft" [draft].
+- **The dialog's inputs,** in the reference's order [draftref]:
+  - *Type*: "Fixed Plane: Select a fixed plane to draft from", or "Parting Line: Select a parting tool to define a line to draft from";
+  - *Pull Direction*: "Select a plane or face to define the pull direction";
+  - *Angle Mode* (Fixed Plane only): "Relative: Apply the draft angle relative to the angle of the selected faces. This is the default", or "Absolute: Apply the draft angle from the Pull Direction, regardless of any existing draft on the selected faces";
+  - *Parting Tool* (Parting Line only);
+  - *Faces*: "Select faces to draft";
+  - *Tangent Chain*: "Check to automatically select tangentially connected geometry";
+  - *Flip Pull Direction*: "Click to flip the pull direction of the draft, or click the pull direction manipulator in the canvas";
+  - *Angle*: "Specify the draft angle, or adjust the angle manipulator in the canvas";
+  - *Draft Sides* (Fixed Plane): One Side, Two Side ("a different angle for each side"), or Symmetric ("a single angle for both sides").
+- **The steps** give the same rows in the order Type, *Pull Direction* ("To flip the pull direction, click the pull direction manipulator in the canvas"), the faces, *Draft Sides*, *Angle Mode*, then the angle, and "Click OK. The draft angle displays on the solid body in the canvas" [draft].
+- **Editing:** "In the Timeline or Browser, double-click the draft feature, or right-click it and select Edit Feature. The Draft dialog displays with Faces active so you can change the face selection" [draft].
+- **Tips:** "Hold Ctrl (Windows) or Command (MacOS) to modify the selection set once the Draft tool preview displays on the body in the canvas", and "You can uncheck Tangent Chain if you do not want to include tangentially connected geometry when you select faces" [draft].
+- **What Silico takes:** the layout and labels are Fusion's: *Pull Direction* as the neutral plane (one plane gives the pull and the line each face turns about, as Fusion's Fixed Plane and SolidWorks' neutral plane both do), *Faces*, *Flip Pull Direction* as `reversed`, and *Angle*. *Tangent Chain* picks faces in the dialog; OCCT drafts a face's tangent faces with it whatever is picked (docs/ports/draft.md, decision 4). The behaviour is SolidWorks' (docs/ux/solidworks.md, §5, *Draft*), with one difference from Fusion's default: OCCT's draft is *Absolute*, every face set at the angle from the pull whatever its tilt before, and Silico takes it so (draft.md, decision 3). *Parting Line*, *Two Side* and *Symmetric*, and the manipulators wait.
+- **The help doesn't say** the default angle, its limits, what *Relative* does to a face already square to the pull (where the two modes agree), or what happens when a face can't be drafted. Its "rotate planar faces" [modify] says nothing of curved faces, which a tangent chain can hold.
+
 ## Sweep
 
 Read on 2026-12-12 from [sweepref] and [sweephow], for docs/ports/sweep.md.
@@ -148,7 +203,7 @@ Read on 2026-12-12 from [sweepref] and [sweephow], for docs/ports/sweep.md.
 
 ## Loft
 
-Read on 2026-12-12 from [loftref] and [lofthow], with [offsetplane] and [construct], for docs/ports/loft.md.
+Read on 2026-12-12 from [loftref] and [lofthow], with [offplane] and [construct], for docs/ports/loft.md.
 
 - **What it makes:** "The Loft tool creates a smooth solid body that transitions between two or more sketch profiles or planar faces", from "Solid > Create > Loft" [loftref] [lofthow].
 - **Profiles:** "Select the sketch, edge, or face for the profile", in a table, and "Reorder Click to change the order of the profiles in the Loft" [loftref].
@@ -157,7 +212,7 @@ Read on 2026-12-12 from [loftref] and [lofthow], with [offsetplane] and [constru
 - **Closed:** "Check to connect the first and last profiles to each other and create a closed loop Loft" [loftref].
 - **Matching corners:** "When you loft between closed profile sections with matchable corner geometry, Fusion maps the matching corners between sections in a predictable, repeatable way. Section orientation is determined automatically based on corner geometry. This behavior applies to closed sections with matching numbers of corners" [loftref].
 - **Tangent Edges:** Merge or Keep [loftref]. **Operation:** as the sweep's [lofthow].
-- **Offset Plane,** where sections usually sit: "Construct > Offset Plane"; "select a face or plane to offset from"; *Distance*, "Offsets the face or plane to a distance that you specify", or *To Object*; "The Offset value is saved with the feature" [offsetplane]. It "Creates a construction plane at a specified distance from an existing face or plane" [construct].
+- **Offset Plane,** where sections usually sit: "Construct > Offset Plane"; "select a face or plane to offset from"; *Distance*, "Offsets the face or plane to a distance that you specify", or *To Object*; "The Offset value is saved with the feature" [offplane]. It "Creates a construction plane at a specified distance from an existing face or plane" [construct].
 - **The help doesn't say** how profiles with different numbers of corners are matched, how inner loops pair, or the defaults.
 - **What Silico takes:** the profile table with Reorder, *Closed*, and *Operation* as Join or Cut (`loft`, `loft_cut`); ruled as a row of its own, since Fusion has no ruled loft; corners matched by geometry, never by drawing order, as Fusion's "predictable, repeatable way" (docs/ports/loft.md, decision 3). End conditions, rails, and the centerline wait. The Offset Plane is open decision 9's.
 
@@ -292,11 +347,27 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [mirror]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-77CE43FF-47C6-429A-B872-BA80B348CCC3.htm
 [patterns]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-PATTERNS.htm
 [shell]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83A14252-0009-42AA-AE7E-435F595DE41B.htm
+[draft]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-83C650C2-E602-4BBC-AC9A-AB9A96F07B72.htm
+[draftref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-DRAFT.htm
 [holeref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-3A76B269-8C8D-437B-8F4A-85D0B2BBA492.htm
 [holecreate]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-0DFCBD4F-5130-4CC9-B1A7-23C88147752A.htm
 [holes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-HOLE-THREAD.htm
 [holepts]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-place-holes-on-a-specific-point-in-Fusion-360.html
 [cbcustom]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-set-custom-counterbore-diameter-and-depth-in-Fusion.html
+[relinc]: https://help.autodesk.com/cloudhelp/ENU/Fusion-ReleaseNotes/files/FIC-REL-NOTES-INC.htm
+[offplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-OFFSET-PLANE.htm
+[angleplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-AT-ANGLE.htm
+[tanplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-TANGENT-PLANE.htm
+[midplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-MIDPLANE.htm
+[twoedges]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-THROUGH-TWO-EDGES.htm
+[threepts]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-THROUGH-THREE-POINTS.htm
+[perpplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-TANGENT-TO-FACE-AT-POINT.htm
+[alongpath]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-ALONG-PATH.htm
+[planenames]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-NAMES.htm
+[coil]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-COIL.htm
+[coilsolid]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-COIL-SOLID.htm
+[thread]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-C37E8172-DE94-4EB0-AFE3-9D3172328441.htm
+[threadadd]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-7BD8CD24-27C1-4427-8499-29CC6827B902.htm
 [sel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION.htm
 [selobj]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECT-OBJECTS.htm
 [selmodes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION-MODES.htm
@@ -333,5 +404,3 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [sweephow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SWEEP-SOLID.htm
 [loftref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-EC6CECCD-55C1-4B08-95E4-5B1EEDE78D07.htm
 [lofthow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-LOFT-SOLID.htm
-[offsetplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-OFFSET-PLANE.htm
-[construct]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-TOOLS.htm

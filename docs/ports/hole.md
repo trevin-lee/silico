@@ -150,7 +150,44 @@ A tapped hole without a modelled thread is a hole of the tap drill's diameter (S
 
 ### 3.3 Head cuts
 
-FreeCAD's head-cut tables are JSON beside it, keyed by thread: `iso4762.json` (counterbores for ISO 4762 socket head cap screws; M6: ⌀11 × 6.4), `din7984.json` (low heads; M6: ⌀11 × 4.7), `iso4762_7089.json` (with an ISO 7089 washer; M6: ⌀15 × 8), `iso10642.json` (90° countersinks for ISO 10642 countersunk socket screws; M6: ⌀13.4; its M5 corrected from 12.2 to 11.2 by `22a107b775`, and the fine table's by `fc5e6dcf8b`), `iso7046.json` (90° countersinks for ISO 7046 countersunk slotted screws; M6: ⌀12.6, corrected by `4ab3c95552`), and others. None cites the standard its counterbore depths come from (ISO 4762's are DIN 974-1's sizes by their values: ⌀11 and the head's 6 + 0.4). **M6.13 takes `iso4762.json` and `iso10642.json` only, each row cross-checked against a published reproduction of DIN 974-1 and ISO 10642 before it ships;** this note uses only their M6 rows, as hand values for sections 1 and 7.10, cited to FreeCAD's files.
+FreeCAD's head-cut tables are JSON beside it, keyed by thread: `iso4762.json` (counterbores for ISO 4762 socket head cap screws; M6: ⌀11 × 6.4), `din7984.json` (low heads; M6: ⌀11 × 4.7), `iso4762_7089.json` (with an ISO 7089 washer; M6: ⌀15 × 8), `iso10642.json` (90° countersinks for ISO 10642 countersunk socket screws; M6: ⌀13.4; its M5 corrected from 12.2 to 11.2 by `22a107b775`, which also added M2 and M2.5, and the fine table's by `fc5e6dcf8b`), `iso7046.json` (90° countersinks for ISO 7046 countersunk slotted screws; M6: ⌀12.6, corrected by `4ab3c95552`), and others. None cites the standard its counterbore depths come from. **`hole_sizes` ships `iso4762.json` and `iso10642.json` (M6.13), each row cross-checked against a published reproduction; a row that couldn't be is left out.** They fill a hole's `head`.
+
+**Counterbores, ISO 4762** (`counterbore`). One rule for every row (Fable, 2026-12-12): the diameter is DIN 974-1:2008-02's table 1, series 1 (screws to ISO 4762 and others, with no washer), as DIN Media's table book prints it; the depth is FreeCAD's, shipped only where a published table prints that depth beside the standard's diameter; everything else is left out, with its reason. DIN 974-1 fixes no depths: its publisher's summary says the standard gives a recommendation and a worked example for the depth, but "Werte sind jedoch nicht festgelegt, da diese dem jeweiligen Anwendungsfall entsprechend zu wählen sind". Its rule is the head's greatest height, any washer's, and an allowance (its table 2). ISO 4762's head is as high as the thread's diameter, and FreeCAD's depths are that height and 0.4 mm through M6, 0.6 mm over M6 to M20 (the two steps [Gewindeaufschneider](https://gewindeaufschneider.de/blog/senkwerkzeuge/) gives as DIN 974-1's), and 0.8 mm at M22 and M24.
+
+Sources, each read 2026-12-12: the diameters, [DIN Media's table book of screws, nuts, and accessories](https://api.pageplace.de/preview/DT0400.9783410231622_A34075842/preview-9783410231622_A34075842.pdf) (its preview, pages 15–16, reproducing DIN 974-1:2008-02's table 1); the depths beside them, [Schraube & Mutter's DIN 974 table](https://schraube-mutter.de/bohrtabelle-fuer-zylinderschrauben/) (its ISO 4762, DIN 912, rows) and, for M3, [neue-physik.de's DIN 974-1 table](https://neue-physik.de/353.9_Senkungen.php) (M3: hole 3.4, ⌀6.5, 3.4 deep).
+
+FreeCAD departs from DIN 974-1's diameters five times: M2 4.3, M2.5 5.0, M3 6.0, M56 90, and M64 103, where the standard has 4.4, 5.5, 6.5, 93, and 107 (Schraube & Mutter prints FreeCAD's three small ones). M3 ships at the standard's 6.5, its depth published beside it; the table's `taken_from` says so. The table that ships, 15 rows:
+
+| Thread | ⌀ | Depth | | Thread | ⌀ | Depth |
+|---|---|---|---|---|---|---|
+| M3 | 6.5 | 3.4 | | M14 | 24 | 14.6 |
+| M3.5 | 6.5 | 3.9 | | M16 | 26 | 16.6 |
+| M4 | 8 | 4.4 | | M18 | 30 | 18.6 |
+| M5 | 10 | 5.4 | | M20 | 33 | 20.6 |
+| M6 | 11 | 6.4 | | M22 | 36 | 22.8 |
+| M8 | 15 | 8.6 | | M24 | 40 | 24.8 |
+| M10 | 18 | 10.6 | | M36 | 58 | 37 |
+| M12 | 20 | 12.6 | | | | |
+
+Left out, each with its reason (FreeCAD's ⌀ × depth):
+
+- M1.6 (3.5 × 1.7), M42 (69 × 43), and M48 (78 × 49): no published table prints a depth for them.
+- M2 (4.3 × 2.1) and M2.5 (5.0 × 3.0): no published depth beside DIN 974-1's 4.4 and 5.5; the one table that prints these depths prints them beside FreeCAD's diameters.
+- M56 (90 × 57) and M64 (103 × 65): DIN 974-1 has 93 and 107, and no published depth beside them.
+- M30 (50 × 31) and M33 (54 × 34): the published depths beside 50 and 54 are 34 and 36.
+
+**Countersinks, ISO 10642** (`countersink`, every one 90°). Each diameter is ISO 10642's theoretical greatest head diameter, dk, to a tenth of a millimetre: the screw's own head at the face, as FreeCAD takes it, not a countersink standard's size, and the table says so. DIN 74's form F, the countersink drawn for ISO 10642 (⌀13.71 at M6, as DIN Media's table book reproduces it), isn't taken; it would be a later table, by addition.
+
+Cross-check: [Westfield Fasteners' ISO 10642 table](https://www.westfieldfasteners.co.uk/Standards/ScrewBolt_SHCsk_M.html), which gives ISO 10642's sizes, M2 to M20, read 2026-12-12. Every row agrees.
+
+| Thread | dk, theoretical max | ⌀ | | Thread | dk, theoretical max | ⌀ |
+|---|---|---|---|---|---|---|
+| M2 | 4.70 | 4.7 | | M8 | 17.92 | 17.9 |
+| M2.5 | 5.88 | 5.9 | | M10 | 22.40 | 22.4 |
+| M3 | 6.72 | 6.7 | | M12 | 26.88 | 26.9 |
+| M4 | 8.96 | 9.0 | | M14 | 30.80 | 30.8 |
+| M5 | 11.20 | 11.2 | | M16 | 33.60 | 33.6 |
+| M6 | 13.44 | 13.4 | | M20 | 40.32 | 40.3 |
 
 ## 4. FreeCAD's history
 
@@ -496,7 +533,7 @@ type   = … | "hole"
 
 The tables (section 3) live in the core, each row with its source, as data no rebuild reads (decision 4, taken: no standard, size, or fit in the file). M6.13's dialog fills `diameter` and `head` from them (a *Hole Tap Type* of Clearance: ISO 273 by size and fit; Tapped: ISO 2306 by size; a standard's head cut by size), and the user may override any value, as SolidWorks' Custom Sizing; what's written is the numbers. Edit Feature on a hole reopens on Simple with its numbers, and offers the standard and size whose values the hole's are exactly, where one is (decision 4). The dialog also writes the hole's default `name` from the standard and size it filled the hole from (an M6 normal clearance hole named for M6 and its fit, as a Hole Wizard feature is named for its size), which the user may rename; once written, a name is only a name, and the rebuild never reads it.
 
-**`hole_sizes`,** a new command (M6.12, not optional): the read the dialog and agents fill a hole from, so an agent over MCP fills one as the dialog does. It takes no session, as `schema` and `version` take none, is answered at once, and gives every table by name (`clearance`, `tap_drill`): what it fills (`fills`: `diameter`, or, for the head-cut tables, `head`), its standard, its title, the table it was taken from, the published reproduction each row was cross-checked against (section 3), and its rows, each a size with its values in millimetres (a clearance row its three fits side by side, `fine`, `medium`, `coarse`; a tap drill's row its pitch and drill). It ships in M6.12 with section 3.1's and 3.2's cross-checked rows; the head-cut tables (section 3.3) join it once each row is cross-checked, an addition to its result. Its request, result, and errors are `commands/hole_sizes.json` with examples, and its tool is in `tools.json`, both protected and approved by addition (*Protected files*, below).
+**`hole_sizes`,** a new command (M6.12, not optional): the read the dialog and agents fill a hole from, so an agent over MCP fills one as the dialog does. It takes no session, as `schema` and `version` take none, is answered at once, and gives every table by name (`clearance`, `tap_drill`, `counterbore`, `countersink`): what it fills (`fills`: `diameter`, or, for the head-cut tables, `head`), its standard, its title, the table it was taken from, the published reproduction each row was cross-checked against (section 3), and its rows, each a size with its values in millimetres (a clearance row its three fits side by side, `fine`, `medium`, `coarse`; a tap drill's row its pitch and drill; a counterbore's its `diameter` and `depth`, a countersink's its `diameter`). A head-cut table also names the screw it's for (`screw`), and the countersinks their `angle`, 90, so a table's row and angle are a `head` as the hole writes it. It shipped in M6.12 with section 3.1's and 3.2's cross-checked rows; the head-cut tables (section 3.3) joined it for M6.13, an addition to its result. Its request, result, and errors are `commands/hole_sizes.json` with examples, and its tool is in `tools.json`, both protected and approved by addition (*Protected files*, below).
 
 ### 7.9 Not in M6.12
 
@@ -548,6 +585,7 @@ Approved for the hole's PRs by addition (the maintainer and Fable, 2026-12-03), 
 - `crates/silico-core/tests/contract/commands/check.json`: `holes_changed_nothing` in its warning enum; and its example, `commands/examples/warning/holes-changed-nothing.json`, new, beside `instances-changed-nothing.json`.
 - `crates/silico-core/tests/contract/warning-codes.txt`: `holes_changed_nothing`.
 - `crates/silico-core/tests/contract/commands/hole_sizes.json`, new, with its examples (`commands/examples/hole_sizes/`).
+- The head-cut tables (section 3.3), by addition to `hole_sizes.json`, its result example, and `tools.json`'s `hole_sizes` tool: the `counterbore` and `countersink` tables and their definitions. `Fills` gains `head`; its description left byte for byte (Fable, 2026-12-12). The tool's description gains, after "Takes no session.", every old byte kept in order: "It also gives the head cuts for ISO 4762's socket head cap screws (counterbores, their diameters DIN 974-1's) and ISO 10642's countersunk socket screws (90° countersinks), by size: copy a row's values into the hole's `head`." (Fable, 2026-12-12)
 - `crates/silico-core/tests/contract/commands/pattern.json` and `crates/silico-mcp/tests/contract/tools.json`: `InstanceState`'s description gains, its old text a byte-for-byte prefix, "A copy whose every face in the result is also the base's or an earlier copy's, one that lands exactly on what is already there, changes nothing too; and an instance of a hole of several points is changed_nothing when any one of its holes' copies is." (Fable, 2026-12-03)
 - `crates/silico-mcp/tests/contract/tools.json`: the `pattern` tool's description gains, straight after "…and the pattern's problems.", every old byte kept in order, "An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is." (Fable, 2026-12-04)
 - `crates/silico-mcp/tests/contract/tools.json`: the `PATTERNS` tip, in `add_feature`'s and `pattern`'s descriptions, gains, straight after "…where each instance lies.", every old byte kept in order, "`copies` names a `hole` to copy as it names a pocket." (Fable, 2026-12-04)
