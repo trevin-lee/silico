@@ -315,7 +315,7 @@
             "type": "null"
           }
         ],
-        "description": "Where the rebuild placed it: null when it didn't (a reference broken, or one that\ncan't make a plane, or a feature it uses that didn't build); `plane_problem` says\nwhy."
+        "description": "Where the rebuild placed it: null when it didn't (a reference broken, or one that\ncan't make a plane, or a plane past a sketch plane's reach, or a feature it uses that\ndidn't build); `plane_problem` says why."
       },
       "plane": {
         "$ref": "#/$defs/FeatureId",
