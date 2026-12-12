@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# stress_corpus_bit_identical: runs the 605-case stress test 10 times against the OCCT
-# built by build.sh and requires every run to match the committed reference byte for byte.
+# stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 123
+# sweeps built by the kernel's recipe) 10 times against the OCCT built by build.sh and
+# requires every run to match the committed reference byte for byte, and every sweep to match
+# its values by hand (check-sweep-hand.py).
 #
 # Run through pixi:  pixi run stress
 set -euo pipefail
@@ -29,7 +31,7 @@ mkdir -p "$work"
 
 libs=(TKernel TKMath TKG2d TKG3d TKGeomBase TKGeomAlgo TKBRep TKTopAlgo TKPrim TKBO TKBool TKFillet TKOffset TKMesh TKShHealing)
 clang++ -std=c++17 -O2 $SILICO_CXXFLAGS $SILICO_LDFLAGS \
-  -I"$occt/include/opencascade" "$dir/stress.cpp" -o "$work/stress" \
+  -I"$occt/include/opencascade" -I"$root/crates" "$dir/stress.cpp" -o "$work/stress" \
   -L"$occt/lib" "${libs[@]/#/-l}" \
   -Wl,-rpath,"$occt/lib" -Wl,-rpath,"$CONDA_PREFIX/lib" 2> "$work/compile.log" \
   || { cat "$work/compile.log" >&2; exit 1; }
@@ -49,4 +51,6 @@ done
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi
-echo "stress: $runs of $runs runs match the reference byte for byte (605 cases)"
+python3 -I "$dir/check-sweep-hand.py" "$work/run1.json"
+cases=$(grep -c '^  ,\{0,1\}"' "$reference")
+echo "stress: $runs of $runs runs match the reference byte for byte ($cases cases)"

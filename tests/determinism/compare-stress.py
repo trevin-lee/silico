@@ -10,6 +10,8 @@ import sys
 
 KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
          "revolve", "bspline prism", "loft", "pipe sweep", "mesh"]
+SWEEP = len(KINDS)  # the sweeps after the cases, keyed by name (sweep_S1, sweep000)
+KINDS.append("sweep")
 
 
 def as_double(h):
@@ -22,7 +24,7 @@ def main(a_path, b_path):
     per_kind = collections.defaultdict(lambda: [0, 0, 0])  # identical, differ, errors-in-both
     worst = []
     for case, ra in a.items():
-        kind = int(case.split("kind")[1])
+        kind = SWEEP if case.startswith("sweep") else int(case.split("kind")[1])
         rb = b[case]
         if ra == rb:
             per_kind[kind][0] += 1
