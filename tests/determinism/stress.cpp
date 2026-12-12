@@ -499,7 +499,7 @@ int main(int argc, char** argv) {
     std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(), i + 1 == cases ? "" : ",");
   }
   // The helices, after every case: added after the reference's earlier entries, which stay
-  // byte for byte as they were, so each leads with its comma (but a first entry).
+  // byte for byte as they were, so each leads with its comma, except the first, when there are no cases.
   for (int k = 0; k < kHelices; ++k) {
     Rng r{kHelixSeed * static_cast<uint64_t>(k + 1)};
     HelixCase c = helixCase(k, r);
@@ -508,10 +508,10 @@ int main(int argc, char** argv) {
       TopoDS_Shape result = helix(c);
       TopTools_IndexedMapOfShape solids;
       TopExp::MapShapes(result, TopAbs_SOLID, solids);
-      body = summarize(result, false);
-      if (body == "\"null\"") {
+      if (result.IsNull()) {
         body = "{\"null\": 1";
       } else {
+        body = summarize(result, false);
         body.pop_back();  // the closing brace
       }
       body += ", \"solids\": " + std::to_string(solids.Extent()) + ", " + helixNumbers(c) + "}";

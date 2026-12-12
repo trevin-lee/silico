@@ -66,7 +66,7 @@ constexpr double FusionTolerance = 0.1;
 // direction it advances in, seen with that direction toward the eye, as FreeCAD's
 // `LeftHanded = False` does. The core will work `whole` and `part` out of the document's
 // integers and check every value before it asks (docs/ports/helix.md, section 7.2): the cap
-// on turns, a profile wholly off its axis, turns that meet, and a sliver of a last turn
+// on turns, a profile touching or crossing its axis, turns that meet, and a sliver of a last turn
 // (FreeCAD drops a part of 1e-7 of a turn or less; this builds any part above 0, so the
 // caller refuses one). What build_helix refuses itself is only what would make OCCT's
 // calls meaningless: values not finite, no turn, a face not planar, an axis leaning out of

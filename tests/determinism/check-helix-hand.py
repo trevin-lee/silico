@@ -44,26 +44,18 @@ def bits(h):
 
 def profile(n):
     """The profile's area, its centroid's distance from the axis, and its curve count."""
-    kind, pts = n["profile"], [bits(h) for h in n["points"]]
-    if kind == "disc":
-        x, _, rho = pts
-        return math.pi * rho * rho, x, 1
-    xs, zs = pts[0::2], pts[1::2]
-    m = len(xs)
-    area2 = sum(xs[i] * zs[(i + 1) % m] - xs[(i + 1) % m] * zs[i] for i in range(m))
-    # The first moment about the axis, x over the polygon, by its triangles' centroids.
-    moment6 = sum((xs[i] + xs[(i + 1) % m]) * (xs[i] * zs[(i + 1) % m] - xs[(i + 1) % m] * zs[i])
-                  for i in range(m))
-    return abs(area2) / 2, moment6 / (3 * area2), m
+    area, i1, _, _ = moments(n)
+    curves = 1 if n["profile"] == "disc" else len(n["points"]) // 2
+    return area, i1 / area, curves
 
 
 def moments(n):
-    """The profile's integrals of u, u^2, and u w over its area, in the case's frame."""
+    """The profile's area and its integrals of u, u^2, and u w over it, in the case's frame."""
     pts = [bits(h) for h in n["points"]]
     if n["profile"] == "disc":
         x, z, rho = pts
         area = math.pi * rho * rho
-        return area * x, area * (x * x + rho * rho / 4), area * x * z
+        return area, area * x, area * (x * x + rho * rho / 4), area * x * z
     us, ws = pts[0::2], pts[1::2]
     m = len(us)
     i1 = i2 = j = area2 = 0.0
@@ -75,7 +67,7 @@ def moments(n):
         i2 += (u0 * u0 + u0 * u1 + u1 * u1) * c / 12
         j += (2 * u0 * w0 + u0 * w1 + u1 * w0 + 2 * u1 * w1) * c / 24
     sign = 1 if area2 > 0 else -1
-    return sign * i1, sign * i2, sign * j
+    return abs(area2) / 2, sign * i1, sign * i2, sign * j
 
 
 def centre(n):
@@ -83,7 +75,7 @@ def centre(n):
     f = [bits(h) for h in n["frame"]]
     origin, z, x = f[0:3], f[3:6], f[6:9]
     y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
-    i1, i2, j = moments(n)
+    _, i1, i2, j = moments(n)
     turns = n["whole"] + bits(n["part"])
     th = 2 * math.pi * turns
     d = -1 if n["reversed"] == 1 else 1
@@ -124,6 +116,9 @@ def main(path):
         n = entry["helix"]
         if "error" in entry:
             failures.append(f"{name}: {entry['error']}")
+            continue
+        if "null" in entry:
+            failures.append(f"{name}: no shape")
             continue
         volume = bits(entry["volume"][0])
         want, helix = expected(n)

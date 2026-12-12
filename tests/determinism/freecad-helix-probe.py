@@ -106,7 +106,7 @@ for name, entry in sorted(run.items()):
     centre = V(*[bits(entry[k][0]) for k in ("cx", "cy", "cz")]) if "cx" in entry else V(float("nan"), 0, 0)
     apart = (theirs - centre).Length / diagonal
     worst[n["op"]] = max(worst[n["op"]], abs(error))
-    flag = "" if abs(error) <= bound and s.isValid() and len(s.Solids) == 1 and apart <= 1e-5 else "  OVER"
+    flag = "" if abs(error) <= bound and s.isValid() and len(s.Solids) == 1 and apart <= check.CENTRE else "  OVER"
     over += flag != ""
     print("## %s %-9s %-5s turns %3d+%.3f FreeCAD %+.2e valid %s solids %d counts %d/%d/%d (Silico %+.2e, %s) "
           "centres %.1e of the diagonal apart %.2fs%s" % (
