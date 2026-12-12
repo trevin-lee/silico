@@ -3079,9 +3079,9 @@ impl Measured {
     /// theorems with the box centre at r̄ from the axis: A·2π·r̄·T, P·T·√((2π·r̄)² + p²) + 2A
     /// (which leaves out the profile's own rise along its outline, so it runs high by about
     /// p²/(4(4π²r̄² + p²)) of the sides for a disc or a square), the centre on the axis
-    /// halfway along the helix's height p·T from the box centre's
-    /// (back along the axis when reversed), and a cube about it reaching as far as the faces'
-    /// box's farthest corner from the axis's point, and half the height further.
+    /// halfway along the helix's height p·T from the box centre's (back along the axis when
+    /// reversed), and a cube about it reaching as far as the faces' box's farthest corner from
+    /// the axis's point, and half the height further.
     fn swept(regions: &FaceRegions, sweep: &Sweep) -> Self {
         let faces = Measured::faces(regions);
         let mut perimeter = 0.0;

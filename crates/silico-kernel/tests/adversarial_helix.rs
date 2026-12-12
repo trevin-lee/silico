@@ -21,8 +21,8 @@ use silico_core::kernel::{
 use silico_core::pool::KernelPool;
 use silico_core::{Error, ErrorCode};
 use silico_kernel::{Curve, FaceRegions, Region, SketchPlane};
-use silico_protocol::FaceFrame;
 use silico_protocol::vec3::{cross, dot, normalize, sub};
+use silico_protocol::{FaceFrame, helix_turns};
 
 const Z: Axis = Axis {
     origin: [0.0; 3],
@@ -288,7 +288,7 @@ fn a_tilted_face_frame_whose_box_centre_leaves_the_plane_doesnt_fool_the_steepne
 // --- Profiles the kernel leaves to the core ------------------------------------------------
 
 /// A helix of `regions` about Z, refused as `code` (and naming `parameter`, if it's a value
-/// refused), with the worker still there.
+/// refused), its cause holding `because`, with the worker still there.
 fn refused_as(
     what: &str,
     regions: &FaceRegions,
@@ -296,6 +296,7 @@ fn refused_as(
     whole: u32,
     code: ErrorCode,
     parameter: Option<&str>,
+    because: &str,
 ) {
     let mut k = kernel();
     let faces = k.make_faces(regions).unwrap();
@@ -309,24 +310,37 @@ fn refused_as(
             assert_structured(what, &mut k, &error, began.elapsed());
             assert_eq!(error.code(), code, "{what}: {}", error.message());
             assert_eq!(error.parameter(), parameter, "{what}: {}", error.message());
+            assert!(
+                error.cause().is_some_and(|c| c.contains(because)),
+                "{what}: its cause {:?}",
+                error.cause()
+            );
         }
     }
 }
 
 // A profile across the axis, its centre well off it (4.5): the kernel takes its values (the
-// core refuses it, section 7.2), and OCCT builds a solid it calls valid, wrong (AX_cross),
-// whose history once broke the helix's own rule ("Edge1 has turns' ends at turns [4], not
-// [1, 2, 3, 4]"), so the core read a protocol error, the worker's fault. Refused as the
-// helix's invalid result.
+// core refuses it, section 7.2), and OCCT builds FreeCAD's wrong solid, valid (AX_cross): the
+// part across the axis swept inside out, so its volume is Pappus's with that part's radius
+// negative, 2π · 4.5 · 11 · 4, less than any solid the profile sweeps. Its history holds the
+// helix's rule. (Read through the fixed solid by `Value`, its edges once broke the rule, and
+// the core read that as a protocol error, the worker's fault.)
 #[test]
-fn a_profile_across_the_axis_is_refused_as_data_not_a_protocol_error() {
-    refused_as(
-        "across the axis",
-        &rectangle(SketchPlane::Xz, -1.0, 0.0, 10.0, 1.0),
-        5.0,
-        4,
-        ErrorCode::InvalidResult,
-        None,
+fn a_profile_across_the_axis_builds_freecads_wrong_solid_for_the_core_to_refuse() {
+    let mut k = kernel();
+    let faces = k
+        .make_faces(&rectangle(SketchPlane::Xz, -1.0, 0.0, 10.0, 1.0))
+        .unwrap();
+    let built = helix_on(&mut k, &faces.shape, Z, 5.0, 4)
+        .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
+    assert_eq!(built.history.helix_fault(helix_turns(4, 0.0)), None);
+    let s = k.summarize(&built.shape).unwrap();
+    assert!(s.valid);
+    let signed = 2.0 * PI * 4.5 * 11.0 * 4.0;
+    assert!(
+        (s.volume - signed).abs() <= 1e-6 * signed,
+        "{} against {signed}",
+        s.volume
     );
 }
 
@@ -342,6 +356,7 @@ fn a_profile_centred_just_past_the_guard_off_the_axis_is_refused_as_data() {
         1,
         ErrorCode::KernelFailed,
         None,
+        "",
     );
 }
 
@@ -352,7 +367,8 @@ fn a_profile_centred_just_past_the_guard_off_the_axis_is_refused_as_data() {
 // and FreeCAD's recipe raises the solid's tolerances to 1e-8 of its box diagonal, about 2 mm
 // on a disc 1 across. ShapeFix_Solid's reshape then loses the solid in the history ("Face1
 // has solids at turns [], not [1]"), which the core once read as a protocol error, the
-// worker's fault. Refused as the helix's invalid result.
+// worker's fault. Refused as the helix's failure, its cause an element the fixed solid
+// doesn't hold.
 #[test]
 fn a_profile_990_metres_from_the_axis_is_refused_as_data() {
     refused_as(
@@ -360,8 +376,9 @@ fn a_profile_990_metres_from_the_axis_is_refused_as_data() {
         &disc(SketchPlane::Xz, 9.9e5, 0.0, 1.0),
         5.0,
         4,
-        ErrorCode::InvalidResult,
+        ErrorCode::KernelFailed,
         None,
+        "isn't in its fixed solid",
     );
 }
 
@@ -548,7 +565,7 @@ fn by_hand(what: &str, regions: &FaceRegions, area: f64, edges: u32, vertices: u
             e.cause()
         )
     });
-    let turns = silico_protocol::helix_turns(whole, part);
+    let turns = helix_turns(whole, part);
     assert_eq!(built.history.helix_fault(turns), None, "{what}");
     let s = k.summarize(&built.shape).unwrap();
     assert_pappus(

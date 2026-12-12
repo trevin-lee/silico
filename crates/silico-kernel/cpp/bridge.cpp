@@ -1668,10 +1668,16 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
     if (output.IsNull()) {
       throw Standard_Failure("the helix's pipe made nothing of a profile element");
     }
-    const TopoDS_Shape fixed = build.fixed.IsNull() ? output : build.fixed->Value(output);
+    // Through ShapeFix_Solid's reshape, applied to the element and what it's made of: where
+    // it replaced a face, the face's edges are its replacement's, which the reshape's Value
+    // of an edge alone doesn't say (a half disc's arc, swept short of a turn).
+    const TopoDS_Shape fixed = build.fixed.IsNull() ? output : build.fixed->Apply(output);
     const Kind kind = fixed.IsNull() ? Kind::Other : kind_of(fixed.ShapeType());
     const int index =
         kind == Kind::Other ? 0 : results.kinds[static_cast<uint8_t>(kind)].FindIndex(fixed);
+    if (kind != Kind::Other && index == 0) {
+      throw Standard_Failure("an element of the helix's pipe isn't in its fixed solid");
+    }
     history.push_back(HistoryEntry{0, input_kind, static_cast<uint32_t>(input), relation, kind,
                                    static_cast<uint32_t>(index), position});
   };
@@ -1690,9 +1696,11 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
   record(Kind::Face, 1, Relation::Generated, last, turns);
   record(Kind::Face, 1, Relation::Generated, build.solid, 1);
   // The first and last faces' edges and vertices, mapped once: every element's start and
-  // end is looked up in them.
+  // end is looked up in them. Indexed by these.
+  constexpr int edges_at = 0, vertices_at = 1;
   ShapeMap first_of[2], last_of[2];
   const TopAbs_ShapeEnum types[2] = {TopAbs_EDGE, TopAbs_VERTEX};
+  static_assert(edges_at == 0 && vertices_at == 1, "types[] is edges, then vertices");
   for (int k = 0; k < 2; ++k) {
     TopExp::MapShapes(first, types[k], first_of[k]);
     TopExp::MapShapes(last, types[k], last_of[k]);
@@ -1742,13 +1750,12 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
     }
     return seams;
   };
-  // Of `found`, the one edge with a vertex in `at` (a map of vertices) that `fits`.
-  auto the_one = [](const std::vector<TopoDS_Shape> &found, const ShapeMap &at,
-                    auto fits) -> TopoDS_Shape {
+  // Of `found`, the one edge with a vertex in `at` (a map of vertices).
+  auto the_one = [](const std::vector<TopoDS_Shape> &found, const ShapeMap &at) {
     TopoDS_Shape chosen;
     for (const TopoDS_Shape &edge : found) {
       for (TopExp_Explorer ends(edge, TopAbs_VERTEX); ends.More(); ends.Next()) {
-        if (at.Contains(ends.Current()) && fits(TopoDS::Vertex(ends.Current()))) {
+        if (at.Contains(ends.Current())) {
           if (!chosen.IsNull() && !chosen.IsSame(edge)) {
             throw Standard_Failure("a profile vertex's side in a turn isn't one edge");
           }
@@ -1761,6 +1768,32 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
     }
     return chosen;
   };
+  // Of `found`, the edge with a vertex in `at` nearest `point`; throws where two are as near.
+  auto the_nearest = [](const std::vector<TopoDS_Shape> &found, const ShapeMap &at,
+                        const gp_Pnt &point) {
+    TopoDS_Shape chosen;
+    double least = 0.0;
+    bool tied = false;
+    for (const TopoDS_Shape &edge : found) {
+      for (TopExp_Explorer ends(edge, TopAbs_VERTEX); ends.More(); ends.Next()) {
+        if (!at.Contains(ends.Current())) {
+          continue;
+        }
+        const double distance = BRep_Tool::Pnt(TopoDS::Vertex(ends.Current())).Distance(point);
+        if (chosen.IsNull() || distance < least) {
+          chosen = edge;
+          least = distance;
+          tied = false;
+        } else if (distance == least && !chosen.IsSame(edge)) {
+          tied = true;
+        }
+      }
+    }
+    if (chosen.IsNull() || tied) {
+      throw Standard_Failure("a profile vertex's side in a turn isn't one edge");
+    }
+    return chosen;
+  };
   auto vertex_sides = [&](const TopoDS_Shape &vertex) -> std::vector<TopoDS_Shape> {
     std::vector<TopoDS_Shape> sides;
     const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(vertex));
@@ -1770,14 +1803,13 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
         sides.push_back(found.front());
       } else if (turn == 1) {
         // The first face is the profile where the path starts, its own elements but not
-        // the profile's: the vertex's counterpart is at its point.
-        sides.push_back(the_one(found, first_of[1], [&](const TopoDS_Vertex &end) {
-          return BRep_Tool::Pnt(end).Distance(point) <= BRep_Tool::Tolerance(end);
-        }));
+        // the profile's: the vertex's counterpart is the one at its point, the nearest (a
+        // tolerance raised far from the axis can hold both of a short chord's ends).
+        sides.push_back(the_nearest(found, first_of[vertices_at], point));
       } else {
         ShapeMap before;
         TopExp::MapShapes(sides.back(), TopAbs_VERTEX, before);
-        sides.push_back(the_one(found, before, [](const TopoDS_Vertex &) { return true; }));
+        sides.push_back(the_one(found, before));
       }
     }
     return sides;

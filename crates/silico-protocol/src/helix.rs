@@ -24,11 +24,12 @@ pub const MAX_HELIX_TURNS: u32 = 150;
 /// How steep a helix may be: its pitch at most this many times its radius, its profile's
 /// distance from the axis (the centre of the profile's box, as the kernel's build takes it).
 /// OCCT's pipe crashes or hangs on steeper helices of many turns (FreeCAD 1.1.3's too): on
-/// the CI VM (2026-12-12), a profile 1 mm from the axis swept 100 turns at a pitch of 628 mm
-/// crashed, at 1000 mm hung past two minutes, and at 1e5 mm crashed at 3 turns, where every
-/// helix tried at 300 times the distance built, up to 150 turns. The document's own limit is
-/// lower, 100 times (docs/ports/helix.md, section 7.2), checked by the core from the solved
-/// sketch: this one, inside what was measured, leaves room for the core's centre and OCCT's
+/// the CI VM (2026-12-12), a disc 1 mm from the axis swept 100 turns at a pitch of 628 mm
+/// crashed, at 1000 mm hung past two minutes, and at 1e5 mm crashed at 3 turns, where discs
+/// at 300 times the distance built, up to 150 turns; polygons of 40 and 500 edges at 149.9
+/// times were refused as OCCT's failure after 11 to 13 s, not crashing. The design's own
+/// limit for a document is lower, 100 times (docs/ports/helix.md, section 7.2), for the core
+/// to check from the solved sketch: this one leaves room for the core's centre and OCCT's
 /// box to differ in their last bits, so a helix the core sends is never refused here.
 pub const MAX_HELIX_STEEPNESS: f64 = 150.0;
 

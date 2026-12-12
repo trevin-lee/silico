@@ -339,6 +339,88 @@ fn loops_of_two_edges_by_hand() {
 }
 
 #[test]
+fn loops_of_two_edges_short_of_whole_turns_by_hand() {
+    // Short of a whole turn, ShapeFix_Solid replaces the pipe's faces, and the edges of those
+    // it replaced are found through the replacement: each loop of two edges, its history
+    // whole, its volume Pappus's, at part turns, either hand, either way.
+    let x_half = 10.0 + 4.0 / (3.0 * PI);
+    let holed = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: rectangle(9.0, -1.5, 12.0, 1.5).regions[0].outer.clone(),
+            holes: vec![half_disc_hole()],
+        }],
+    };
+    // The unit disc about (10, 0) as two arcs, over the top and back under.
+    let two_arcs = xz(vec![
+        Curve::Arc {
+            center: [10.0, 0.0],
+            start: [11.0, 0.0],
+            end: [9.0, 0.0],
+            radius: 1.0,
+            start_angle: 0.0,
+            end_angle: PI,
+        },
+        Curve::Arc {
+            center: [10.0, 0.0],
+            start: [9.0, 0.0],
+            end: [11.0, 0.0],
+            radius: 1.0,
+            start_angle: PI,
+            end_angle: 2.0 * PI,
+        },
+    ]);
+    // The half disc's volume errs by 1.14e-5 of Pappus's at a quarter turn, either hand,
+    // either way, and FreeCAD 1.1.3's PartDesign Helix by the same, to 1e-14 (25.72150132302444
+    // against 25.721208553919993; −7.2e-6 at half a turn on both): OCCT's sweep of its line, not
+    // the history, which the others, within 1e-5, share. So its bound is 2e-5.
+    for (what, regions, moment, (e, v), bound) in [
+        (
+            "the half disc",
+            xz(half_disc_loop()),
+            PI / 2.0 * x_half,
+            (2, 2),
+            2e-5,
+        ),
+        (
+            "the square with a half-disc hole",
+            holed,
+            9.0 * 10.5 - PI / 2.0 * x_half,
+            (6, 6),
+            VOLUME,
+        ),
+        ("the disc as two arcs", two_arcs, PI * 10.0, (2, 2), VOLUME),
+    ] {
+        for (whole, part, hand, reversed) in [
+            (0, 0.5, Hand::Right, false),
+            (0, 0.25, Hand::Left, true),
+            (2, 0.5, Hand::Left, false),
+        ] {
+            let name = format!("{what}, {whole} and {part} turns, {hand:?}, reversed {reversed}");
+            let swept = sweep_about(&regions, Z, 5.0, (whole, part), hand, reversed);
+            let turns = helix_turns(whole, part);
+            assert_eq!(swept.built.history.helix_fault(turns), None, "{name}");
+            let s = summarize(&swept.built.shape).unwrap();
+            assert!(s.valid, "{name}");
+            if what == "the half disc" && (whole, hand) == (0, Hand::Left) {
+                assert_close(&name, s.volume, 25.721_501_323_024_44, 1e-9);
+            }
+            assert_close(
+                &name,
+                s.volume,
+                moment * 2.0 * PI * (f64::from(whole) + part),
+                bound,
+            );
+            assert_eq!(
+                (s.faces, s.edges, s.vertices),
+                counts(e, v, turns),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn freecads_test_helix_cases_by_hand() {
     // TestHelix's testCircleQ1: a disc r 1 at 2, pitch 3, 2 turns, 8π².
     assert_by_hand(
@@ -828,16 +910,28 @@ fn the_most_side_faces_build_and_one_more_turn_is_refused() {
 }
 
 #[test]
-fn the_most_profile_edges_build_at_the_most_side_faces_and_one_more_is_refused() {
+fn the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute() {
     // The slowest helix the caps take (section 7.3, *Side faces*): a 500-gon swept 8 turns,
-    // 4000 side faces, timed by the gate on each runner it runs on.
+    // 4000 side faces, through a worker within its minute, as a rebuild asks it, and timed by
+    // the gate on each runner it runs on, its time nextest's for the test (held to a wall
+    // clock, so tests/mutants.sh leaves it out; the caps' refusals are the next test's).
     assert_eq!(MAX_HELIX_PROFILE_EDGES, 500);
     let most = polygon(500, 10.0, 0.4);
-    let swept = sweep(&most, 5.0, (8, 0.0));
-    assert_eq!(swept.built.history.helix_fault(8), None);
-    let s = summarize(&swept.built.shape).unwrap();
+    let mut k = kernel();
+    let faces = k.make_faces(&most).unwrap();
+    let built = k
+        .run(KernelRequest::helix(&faces.shape, Z, 5.0, 8, 0.0, Hand::Right, false).unwrap())
+        .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
+    assert_eq!(built.history.helix_fault(8), None);
+    let s = k.summarize(&built.shape).unwrap();
     assert!(s.valid);
     assert_eq!((s.faces, s.edges, s.vertices), counts(500, 500, 8));
+}
+
+#[test]
+fn one_more_profile_edge_or_turn_than_the_caps_is_refused_before_occt() {
+    assert_eq!(MAX_HELIX_PROFILE_EDGES, 500);
+    let most = polygon(500, 10.0, 0.4);
     assert_eq!(
         refusal(&faces_of(&most), Z, 5.0, (9, 0.0)),
         invalid("turns")
@@ -939,6 +1033,11 @@ fn a_reply_that_breaks_the_helixs_rule_is_the_workers_fault() {
     assert_eq!(
         error.code(),
         ErrorCode::ProtocolError,
+        "{}",
+        error.message()
+    );
+    assert!(
+        error.message().contains("breaks the helix's rule"),
         "{}",
         error.message()
     );

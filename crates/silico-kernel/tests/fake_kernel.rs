@@ -397,10 +397,67 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
     ]);
     let summary = |kernel: &dyn Fn(KernelRequest<ShapeSummary>) -> ShapeSummary,
                    shape: &ShapeData| { kernel(KernelRequest::summarize(shape)) };
+    // Loops of two edges, as an outline and as a hole, and holes of one: their roles alone.
+    let half_disc = |reversed: bool| {
+        let arc = |start, end, from, to| Curve::Arc {
+            center: [10.0, 0.0],
+            start,
+            end,
+            radius: 1.0,
+            start_angle: from,
+            end_angle: to,
+        };
+        let half = std::f64::consts::FRAC_PI_2;
+        if reversed {
+            vec![
+                line([10.0, -1.0], [10.0, 1.0]),
+                arc([10.0, 1.0], [10.0, -1.0], half, -half),
+            ]
+        } else {
+            vec![
+                arc([10.0, -1.0], [10.0, 1.0], -half, half),
+                line([10.0, 1.0], [10.0, -1.0]),
+            ]
+        }
+    };
+    let half = on_xz(half_disc(false));
+    let holed = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![
+                line([9.0, -1.5], [12.0, -1.5]),
+                line([12.0, -1.5], [12.0, 1.5]),
+                line([12.0, 1.5], [9.0, 1.5]),
+                line([9.0, 1.5], [9.0, -1.5]),
+            ],
+            holes: vec![half_disc(true)],
+        }],
+    };
+    let annulus = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 2.0,
+            }],
+            holes: vec![vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 1.0,
+            }]],
+        }],
+    };
     for (what, sent, symmetric, profile_area) in [
         ("disc", &disc, true, PI),
         ("square", &square, true, 1.0),
         ("triangle", &triangle, false, 0.5),
+        ("half disc", &half, false, PI / 2.0),
+        (
+            "square with a half-disc hole",
+            &holed,
+            false,
+            9.0 - PI / 2.0,
+        ),
+        ("annulus", &annulus, false, 3.0 * PI),
     ] {
         for (whole, part, hand, reversed) in [
             (4, 0.0, Hand::Right, false),

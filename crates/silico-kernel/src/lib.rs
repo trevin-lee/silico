@@ -1697,8 +1697,9 @@ pub fn revolution(
 /// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
 /// Refused after: OCCT's failure; a result that's empty, inside out, or invalid, as every
 /// operation's is checked (OCCT builds a helix whose turns nearly meet as an invalid solid);
-/// and one whose history isn't a helix's (`History::helix_fault`). Whether
-/// the profile is off the axis and its turns apart is the core's to check, from the sketch.
+/// and one whose history isn't a helix's (`History::helix_fault`), as OCCT's failure, its
+/// cause the rule it breaks. Whether the profile is off the axis and its turns apart is the
+/// core's to check, from the sketch.
 pub fn helix(
     faces: &Shape,
     axis: &Axis,
@@ -1746,14 +1747,20 @@ pub fn helix(
     )
     .map_err(|e| KernelError::from(e).during(Operation::Helix))?;
     let built = swept(faces, solid, Operation::Helix, &entries)?;
-    // A result whose elements aren't a helix's, turn by turn (a profile across the axis, or
-    // so far from it that ShapeFix_Solid's reshape loses the solid), isn't the helix.
+    // A result whose elements aren't a helix's, turn by turn, isn't the helix: OCCT's failure
+    // to sweep it, its cause the rule it breaks, not an invalid solid. (One whose elements
+    // ShapeFix_Solid's reshape dropped, 990 m from the axis, the bridge refuses alike.)
     if let Some(fault) = built.history.helix_fault(turns) {
         tracing::warn!(%fault, "the helix's result isn't a helix turn by turn");
-        return Err(KernelError::new(Refusal::ResultInvalid {
-            operation: Operation::Helix,
-            edges: Vec::new(),
-        }));
+        return Err(KernelError::caused(
+            Refusal::Occt {
+                operation: Operation::Helix,
+                edges: Vec::new(),
+            },
+            Some(format!(
+                "the swept solid isn't a helix turn by turn: {fault}"
+            )),
+        ));
     }
     Ok(built)
 }
