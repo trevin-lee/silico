@@ -105,6 +105,7 @@ fn digests_of(
             result,
             ends,
             topology,
+            cells,
         } = history;
         found.insert(
             "history".to_owned(),
@@ -115,6 +116,11 @@ fn digests_of(
             }),
         );
         found.insert("topology".to_owned(), digest_json(topology));
+        // A copies boolean's cells (docs/ports/boolean-cells.md), which no other
+        // operation's history has.
+        if !cells.is_empty() {
+            found.insert("cells".to_owned(), digest_json(cells));
+        }
     }
     found.insert(
         "brep".to_owned(),

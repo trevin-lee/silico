@@ -3,6 +3,7 @@
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
+#include <BOPAlgo_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <algorithm>
@@ -113,6 +114,8 @@
 #include <ElCLib.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
+#include <TopTools_DataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopLoc_Datum3D.hxx>
 #include <TopLoc_Location.hxx>
@@ -1861,7 +1864,8 @@ std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlac
 std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Shape &copies,
                                       rust::Vec<HistoryEntry> &history,
                                       rust::Vec<rust::String> &warnings,
-                                      rust::Vec<SkippedElement> &skipped) {
+                                      rust::Vec<SkippedElement> &skipped,
+                                      rust::Vec<CellHolder> &cells) {
   if (op == BooleanOp::Common) {
     throw Standard_Failure("copies are fused or cut, not intersected");
   }
@@ -1886,6 +1890,35 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
   capture_history(*maker, 0, base.shape, maps, history);
   for (size_t k = 0; k < each.size(); ++k) {
     capture_history(*maker, static_cast<uint32_t>(k + 1), each[k], maps, history);
+  }
+  // The cells: the builder splits each input's solids by every face of the others inside
+  // them, and gives two inputs' pieces bounded by the same faces as one shape
+  // (BOPAlgo_Builder::BuildSplitSolids), so a piece of the base inside a copy is the copy's
+  // piece too. A solid it didn't split (one that meets nothing) has no images: it is its
+  // own cell, and the shape any other input's piece of the same faces is.
+  const BOPAlgo_PBuilder &builder = maker->Builder();
+  if (builder == nullptr) {
+    throw Standard_Failure("the boolean's builder is gone");
+  }
+  const TopTools_DataMapOfShapeListOfShape &images = builder->Images();
+  TopTools_IndexedMapOfShape numbered;
+  for (size_t input = 0; input < inputs.size(); ++input) {
+    TopTools_IndexedMapOfShape solids;
+    TopExp::MapShapes(*inputs[input], TopAbs_SOLID, solids);
+    for (int s = 1; s <= solids.Extent(); ++s) {
+      const TopTools_ListOfShape *split = images.Seek(solids(s));
+      auto hold = [&](const TopoDS_Shape &cell) {
+        cells.push_back(CellHolder{static_cast<uint32_t>(numbered.Add(cell) - 1),
+                                   static_cast<uint32_t>(input)});
+      };
+      if (split == nullptr) {
+        hold(solids(s));
+      } else {
+        for (const TopoDS_Shape &cell : *split) {
+          hold(cell);
+        }
+      }
+    }
   }
   return std::make_unique<Shape>(Shape{result});
 }

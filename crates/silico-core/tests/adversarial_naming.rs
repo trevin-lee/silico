@@ -149,6 +149,7 @@ fn histories() -> impl Strategy<Value = History> {
             result,
             ends: Default::default(),
             topology,
+            cells: Vec::new(),
         })
 }
 
@@ -418,6 +419,7 @@ fn renumbered(history: &History, order: &BTreeMap<ElementKind, Vec<u32>>) -> His
             ),
             solid_faces: relist(&t.solid_faces, ElementKind::Solid, ElementKind::Face, true),
         },
+        cells: Vec::new(),
     }
 }
 
@@ -501,6 +503,7 @@ fn ambiguous() -> (History, ElementMap) {
             edge_vertices: vec![vec![1, 2], vec![2, 1]],
             solid_faces: Vec::new(),
         },
+        cells: Vec::new(),
     };
     history.validate(1).unwrap();
     let input = ElementMap::by_number(id("aaaaaaaa"), OpCode::Fuse, BOX);
@@ -541,6 +544,7 @@ fn an_ambiguous_name_kept_by_the_next_feature_is_still_marked_ambiguous() {
             edge_vertices: vec![vec![1, 2], vec![2, 1]],
             solid_faces: Vec::new(),
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     let tool = ElementMap::by_number(id("tttttttt"), OpCode::Fuse, BOX);
@@ -741,6 +745,7 @@ fn of_two_sources_freecad_writes_alike_the_bases_comes_first() {
             edge_vertices: vec![vec![]],
             solid_faces: vec![vec![1, 2]],
         },
+        cells: Vec::new(),
     };
     let map = ElementMap::operation(id("ffffffff"), OpCode::Fuse, &[&base, &tool], &history);
     let edge = map.name(element(ElementKind::Edge, 1)).unwrap();
@@ -852,6 +857,7 @@ fn drilled() -> History {
             ],
             solid_faces: vec![(1..=box_counts.faces).collect()],
         },
+        cells: Vec::new(),
     }
 }
 
@@ -1227,6 +1233,7 @@ fn a_name_reported_for_many_elements_is_written_once_promptly() {
             edge_vertices: vec![],
             solid_faces: vec![(1..=r).collect()],
         },
+        cells: Vec::new(),
     };
     many.validate(2).unwrap();
     let named = within(Duration::from_secs(10), move || {
@@ -1263,6 +1270,7 @@ fn a_history_naming_an_element_its_input_doesnt_have_gives_an_unstable_name() {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=7).collect()],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     let base = ElementMap::by_number(id("pppppppp"), OpCode::Fuse, BOX);
@@ -1296,6 +1304,7 @@ fn a_maps_unstable_names_are_its_own_however_long_the_timeline() {
             edge_vertices: vec![],
             solid_faces: vec![(1..=r).collect()],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     let tool = ElementMap::by_number(id("tttttttt"), OpCode::Fuse, BOX);
@@ -1346,6 +1355,7 @@ fn kept_fuse(a: ElementCounts, b: ElementCounts) -> History {
             edge_vertices: vec![vec![]; result.edges as usize],
             solid_faces: vec![(1..=result.faces).collect()],
         },
+        cells: Vec::new(),
     }
 }
 
@@ -1427,6 +1437,7 @@ fn a_chain_of_commons_keeping_a_face_whole_is_bounded() {
             edge_vertices: vec![],
             solid_faces: vec![vec![1]],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     let tool = ElementMap::by_number(id("tttttttt"), OpCode::Fuse, BOX);

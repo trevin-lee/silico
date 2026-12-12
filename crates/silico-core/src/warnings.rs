@@ -231,7 +231,7 @@ fn holes_changed_nothing(model: &Model, feature: &Feature, built: &Built, warnin
         return;
     };
     let points = crate::hole::hole_points(drawn);
-    let nothing = crate::pattern::nothing_changed(history);
+    let nothing = crate::pattern::nothing_changed(history, silico_protocol::CopiesOp::Cut);
     let said = |how: Nothing| -> Vec<&ElementId> {
         points
             .iter()

@@ -10186,6 +10186,7 @@ mod tests {
                 edge_vertices: vec![vec![]; 24],
                 solid_faces: vec![(1..=6).collect(), (7..=12).collect()],
             },
+            cells: Vec::new(),
         };
         move |op| match op {
             crate::kernel::Op::Boolean {

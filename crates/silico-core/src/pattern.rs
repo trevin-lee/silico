@@ -708,15 +708,41 @@ pub enum Nothing {
     Landed,
 }
 
-/// What each input of `history` changed (section 4.3's rule): an input, a pattern's copy or
-/// a hole's hole, changes nothing when none of its faces generates anything an earlier
-/// input's faces don't generate too, and every face of the result one of its faces is kept
-/// as or modified into is also one a face of an earlier input is: the base, and the inputs
-/// before it in the request. So of copies that land on each other the first changes
-/// something and the later ones nothing; a copy that lands on what's there meets what the
-/// earlier one met, so the section edges it's reported generating are the earlier one's
-/// too. Indexed by input, the base's `None`.
-pub(crate) fn nothing_changed(history: &History) -> Vec<Option<Nothing>> {
+/// Which inputs of a copies step `op` the boolean's cells show changing the base
+/// (docs/ports/boolean-cells.md): a cut's input that holds a cell of the base no earlier
+/// input holds, which it alone of them removes; a fuse's that holds a cell neither the base
+/// nor an earlier input holds, which it alone of them adds. Indexed by input, the base's
+/// `false`. Public so the kernel's tests can check this very rule against what the real
+/// boolean removes or adds.
+pub fn changes_by_cells(history: &History, op: CopiesOp) -> Vec<bool> {
+    let mut changes = vec![false; history.inputs.len()];
+    for cell in &history.cells {
+        let base = cell.first() == Some(&0);
+        let first = match op {
+            CopiesOp::Cut if base => cell.get(1),
+            CopiesOp::Fuse if !base => cell.first(),
+            CopiesOp::Cut | CopiesOp::Fuse => None,
+        };
+        if let Some(change) = first.and_then(|&k| changes.get_mut(k as usize)) {
+            *change = true;
+        }
+    }
+    changes
+}
+
+/// What each input of `history`, a copies step `op`, changed (section 4.3's rule): an input,
+/// a pattern's copy or a hole's hole, changes nothing when the boolean's cells show it
+/// removing or adding no cell an earlier input doesn't ([`changes_by_cells`]), and by its
+/// faces, none of them generates anything an earlier input's faces don't generate too, and
+/// every face of the result one of its faces is kept as or modified into is also one a face
+/// of an earlier input is: the base, and the inputs before it in the request. The faces say
+/// how it changed nothing, missed or landed; the cells keep a copy that cuts or adds from
+/// being named when its own faces lie wholly in other copies. So of copies that land on each
+/// other the first changes something and the later ones nothing; a copy that lands on
+/// what's there meets what the earlier one met, so the section edges it's reported
+/// generating are the earlier one's too. Indexed by input, the base's `None`.
+pub(crate) fn nothing_changed(history: &History, op: CopiesOp) -> Vec<Option<Nothing>> {
+    let changes = changes_by_cells(history, op);
     let made = |input: usize| -> BTreeSet<(ElementKind, u32)> {
         history
             .inputs
@@ -736,15 +762,17 @@ pub(crate) fn nothing_changed(history: &History) -> Vec<Option<Nothing>> {
     for input in 1..history.inputs.len() {
         let faces = result_faces(history, input);
         let its = made(input);
-        out.push(if !its.is_subset(&generated) {
-            None
-        } else if faces.is_empty() {
-            Some(Nothing::Missed)
-        } else if faces.is_subset(&earlier) {
-            Some(Nothing::Landed)
-        } else {
-            None
-        });
+        out.push(
+            if changes.get(input).copied().unwrap_or(false) || !its.is_subset(&generated) {
+                None
+            } else if faces.is_empty() {
+                Some(Nothing::Missed)
+            } else if faces.is_subset(&earlier) {
+                Some(Nothing::Landed)
+            } else {
+                None
+            },
+        );
         earlier.extend(faces);
         generated.extend(its);
     }
@@ -776,7 +804,7 @@ pub(crate) fn verdict(
             .collect()
     };
     let base = solids_of(&result_faces(history, 0));
-    let nothing = nothing_changed(history);
+    let nothing = nothing_changed(history, op);
     let mut off_base = Vec::new();
     let mut changed_nothing = Vec::new();
     let mut idle = Vec::new();
