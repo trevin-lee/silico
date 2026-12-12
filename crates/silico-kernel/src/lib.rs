@@ -168,19 +168,23 @@ mod ffi {
         Add,
         /// OCCT added every face but couldn't build.
         Build,
-        /// A face OCCT would draft comes to a point: refused before its build, which crashes.
-        Tip,
+        /// The adds reached a face the caller said not to build with (one that comes to a
+        /// point, whose build crashes): stopped before the build.
+        Reached,
     }
 
     /// What OCCT said of a draft: where it stopped; the face whose `Add` was refused (from 1,
     /// 0 for the build); its status, by DraftStatus's numbers; and the input's element
-    /// `ProblematicShape()` named, by kind and number (`Other` and 0 for none of the input's).
+    /// `ProblematicShape()` named, by kind and number (`Other` and 0 for none of the input's);
+    /// and the faces the adds reached (`ModifiedFaces()`, listed or by tangency), in
+    /// increasing order, once every add was done.
     struct DraftReport {
         stage: DraftStage,
         face: u32,
         status: u32,
         problem_kind: Kind,
         problem_index: u32,
+        reached: Vec<u32>,
     }
 
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
@@ -539,6 +543,7 @@ mod ffi {
             shape: &Shape,
             faces: &[u32],
             how: DraftHow,
+            pointed: &[u32],
             history: &mut Vec<HistoryEntry>,
             drafted: &mut Vec<u32>,
             report: &mut DraftReport,

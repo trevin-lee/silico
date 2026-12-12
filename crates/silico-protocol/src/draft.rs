@@ -34,21 +34,7 @@ pub fn check_draft(
     normal: [f64; 3],
     pull: [f64; 3],
 ) -> Result<(), InvalidParameter> {
-    if faces.is_empty() {
-        return Err(InvalidParameter {
-            parameter: "faces",
-            message: "a draft drafts at least one face".to_owned(),
-        });
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for &face in faces {
-        if !seen.insert(face) {
-            return Err(InvalidParameter {
-                parameter: "faces",
-                message: format!("face {face} is listed twice"),
-            });
-        }
-    }
+    crate::thick::check_face_set(faces, "a draft drafts at least one face")?;
     if !(angle.is_finite() && angle.abs() > DRAFT_ANGLE_FLOOR && angle.abs() < FRAC_PI_2) {
         return Err(InvalidParameter {
             parameter: "angle",
@@ -73,22 +59,7 @@ pub fn draft_refusal(
     loose: LooseElements,
     faces: &[u32],
 ) -> Option<Refusal> {
-    if counts.solids != 1 || loose.any() {
-        Some(Refusal::NotOneSolid {
-            operation: Operation::Draft,
-            solids: counts.solids,
-            loose,
-        })
-    } else {
-        faces
-            .iter()
-            .find(|&&f| f == 0 || f > counts.faces)
-            .map(|&face| Refusal::ElementMissing {
-                parameter: "faces".to_owned(),
-                element: ElementRef::face(face),
-                count: counts.faces,
-            })
-    }
+    crate::thick::one_solid_refusal(Operation::Draft, counts, loose, faces)
 }
 
 /// Why OCCT's draft stopped: `BRepOffsetAPI_DraftAngle::Status()`, as the worker read it, by
@@ -534,6 +505,8 @@ mod tests {
             DraftStatus::Other { code: 999 }
         );
         assert_eq!(DraftStatus::from_code(1004), DraftStatus::Other { code: 4 });
+        // 1000 itself: OCCT's code 0 of a status the bridge doesn't know, not code 1000.
+        assert_eq!(DraftStatus::from_code(1000), DraftStatus::Other { code: 0 });
         assert_eq!(
             DraftStatus::from_code(1004).name(),
             "error 4, unknown to Silico"

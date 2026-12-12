@@ -434,10 +434,12 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
 // ModifiedShape: each face, edge, and vertex Kept where the result has it, else Modified
 // into its image at position 1 (0 where the result hasn't it); and to `drafted`, in
 // increasing order, each face of `shape` whose Generated list holds a face of the result.
-// Throws if a face number isn't the shape's.
+// After the adds, appends to `report.reached` each face they reached (ModifiedFaces: those listed
+// and their tangent chains), in increasing order; if any is among `pointed` (sorted), stops
+// there, unbuilt, its report's stage Reached. Throws if a face number isn't the shape's.
 std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> faces, DraftHow how,
-                             rust::Vec<HistoryEntry> &history, rust::Vec<uint32_t> &drafted,
-                             DraftReport &report);
+                             rust::Slice<const uint32_t> pointed, rust::Vec<HistoryEntry> &history,
+                             rust::Vec<uint32_t> &drafted, DraftReport &report);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

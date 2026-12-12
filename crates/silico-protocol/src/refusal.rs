@@ -1672,6 +1672,27 @@ mod tests {
             )
         );
         assert_eq!(tip.elements(), [ElementRef::face(1), ElementRef::edge(3)]);
+        // A build refused names the element OCCT blamed; a history not one for one, the
+        // input's elements at fault, earlier first.
+        assert_eq!(
+            Refusal::DraftBuildRefused {
+                status: DraftStatus::EdgeRecomputation,
+                problem: Some(ElementRef::edge(2)),
+            }
+            .elements(),
+            [ElementRef::edge(2)]
+        );
+        assert_eq!(
+            Refusal::HistoryNotOneToOne {
+                fault: ImageFault::Shared {
+                    element: ElementRef::face(2),
+                    other: 1,
+                    image: 1,
+                },
+            }
+            .elements(),
+            [ElementRef::face(1), ElementRef::face(2)]
+        );
         assert_eq!(
             said(Refusal::DraftFaceComesToAPoint { face: 2, tip: None }).0,
             "OCCT can't draft Face2: it comes to a point, as a cone's tip does, where OCCT's draft fails"

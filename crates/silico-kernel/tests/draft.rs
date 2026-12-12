@@ -31,23 +31,23 @@ const PRECISE: f64 = 1e-9;
 /// How far a point worked out by hand may be from where OCCT puts it, in millimetres.
 const NEAR: f64 = 1e-9;
 
-const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
-const UP: [f64; 3] = [0.0, 0.0, 1.0];
-const ALONG_X: [f64; 3] = [1.0, 0.0, 0.0];
+pub const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
+pub const UP: [f64; 3] = [0.0, 0.0, 1.0];
+pub const ALONG_X: [f64; 3] = [1.0, 0.0, 0.0];
 
-fn radians(degrees: f64) -> f64 {
+pub fn radians(degrees: f64) -> f64 {
     degrees.to_radians()
 }
 
-fn t5() -> f64 {
+pub fn t5() -> f64 {
     libm::tan(radians(5.0))
 }
 
-fn block(dx: f64, dy: f64, dz: f64) -> Shape {
+pub fn block(dx: f64, dy: f64, dz: f64) -> Shape {
     make(&Primitive::Box { dx, dy, dz }).unwrap()
 }
 
-fn cube(side: f64) -> Shape {
+pub fn cube(side: f64) -> Shape {
     block(side, side, side)
 }
 
@@ -99,7 +99,7 @@ fn assert_solid(what: &str, made: &Drafted, volume: f64, centre: [f64; 3], count
 }
 
 /// The integral from `lo` to `hi` of the polynomial `poly` (coefficients from the constant).
-fn integral(poly: &[f64], lo: f64, hi: f64) -> f64 {
+pub fn integral(poly: &[f64], lo: f64, hi: f64) -> f64 {
     // Each term's powers by multiplication: `powi` isn't bit-identical across platforms.
     let (mut h, mut l, mut sum) = (hi, lo, 0.0);
     for (k, c) in (1u32..).zip(poly) {
@@ -215,6 +215,50 @@ fn the_history_keeps_every_element_where_the_geometry_puts_it() {
         assert_near(&format!("Face{n}'s centre"), to.centroid, centre);
         assert_close(&format!("Face{n}'s area"), to.area, area, PRECISE);
     }
+}
+
+#[test]
+fn freecads_make_element_draft_and_a_cylinder_drafted_past_its_apex_are_by_hand() {
+    // FreeCAD's TopoShapeExpansionTest.makeElementDraft: a unit cube's four sides at 225°,
+    // −45° here, lean out by z: a section 1 + 2z across, ∫ (1 + 2z)² dz = 13/3, its centre
+    // at z = (1/2 + 4/3 + 1) / (13/3) = 17/26.
+    let made = drafted(&cube(1.0), &[1, 2, 3, 4], -45.0, ORIGIN, UP);
+    assert_close(
+        "13/3",
+        13.0 / 3.0,
+        integral(&[1.0, 4.0, 4.0], 0.0, 1.0),
+        1e-15,
+    );
+    assert_solid(
+        "makeElementDraft",
+        &made,
+        13.0 / 3.0,
+        [0.5, 0.5, 17.0 / 26.0],
+        [6, 12, 8],
+    );
+    // A cylinder r 5, h 10, its side reversed 5° about z = 50: a cone of radius
+    // 5 − (50 − z) t, 0.6256 to 1.5005 (FreeCAD 1.1.3's the same); about z = 100 the radius
+    // 5 − (100 − z) t is below 0 all along, the cone run through its apex onto the other
+    // nappe, which OCCT builds and calls done, invalid (FreeCAD's too): refused as such.
+    let t = t5();
+    let cylinder = make(&Primitive::Cylinder {
+        radius: 5.0,
+        height: 10.0,
+    })
+    .unwrap();
+    let a = 5.0 - 50.0 * t;
+    let area = [PI * a * a, PI * 2.0 * a * t, PI * t * t];
+    let volume = integral(&area, 0.0, 10.0);
+    let cz = integral(&[0.0, area[0], area[1], area[2]], 0.0, 10.0) / volume;
+    let made = drafted(&cylinder, &[1], -5.0, [0.0, 0.0, 50.0], UP);
+    assert_solid("about z = 50", &made, volume, [0.0, 0.0, cz], [3, 3, 2]);
+    assert_eq!(
+        refusal(&cylinder, &[1], -5.0, [0.0, 0.0, 100.0], UP),
+        Refusal::ResultInvalid {
+            operation: Operation::Draft,
+            edges: Vec::new(),
+        }
+    );
 }
 
 #[test]
@@ -408,6 +452,10 @@ fn what_occt_cant_draft_is_refused_as_data_naming_the_face() {
     };
     assert_eq!(status, DraftStatus::EdgeRecomputation);
     assert_eq!(edge, ElementRef::edge(2));
+    let error = draft(&c, &[1, 2, 3, 4], radians(27.0), ORIGIN, UP, UP)
+        .err()
+        .unwrap();
+    assert_eq!(error.elements(), ["Edge2"]);
     // 26° still builds: 10 − 20 tan 26° > 0.
     let (volume, cz) = square_frustum(libm::tan(radians(26.0)), 0.0);
     assert_solid(

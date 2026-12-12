@@ -2,7 +2,9 @@
 //! §7.1, *The kernel*). OCCT builds it; what's refused is decided here, from the values, the
 //! shape's counts, what OCCT said, and the history it reported.
 
-use silico_protocol::{DraftStatus, ElementRef, Operation, Refusal};
+use std::collections::BTreeMap;
+
+use silico_protocol::{DraftStatus, ElementRef, Operation, Refusal, Topology};
 
 use crate::{Built, KernelError, Shape, checked_result, element_kind, ffi, history_of};
 
@@ -44,11 +46,13 @@ pub fn draft(
     let _span = tracing::debug_span!("draft", faces = faces.len(), angle).entered();
     let inner = shape.get()?;
     let counts = crate::element_counts(&ffi::count_elements(inner)?);
-    let loose =
-        silico_protocol::loose_elements(counts, &crate::topology(&ffi::topology(inner)?, counts)?);
+    let topology = crate::topology(&ffi::topology(inner)?, counts)?;
+    let loose = silico_protocol::loose_elements(counts, &topology);
     if let Some(refusal) = silico_protocol::draft_refusal(counts, loose, faces) {
         return Err(KernelError::new(refusal));
     }
+    let tips = tips(inner, &topology)?;
+    let pointed: Vec<u32> = tips.keys().copied().collect();
     // OCCT drafts the faces in the order it's given them, and a refusal names the first it
     // can't: the same set always goes in the same order.
     let mut sorted = faces.to_vec();
@@ -69,11 +73,20 @@ pub fn draft(
         status: 0,
         problem_kind: ffi::Kind::Other,
         problem_index: 0,
+        reached: Vec::new(),
     };
-    let built = ffi::draft(inner, &sorted, how, &mut entries, &mut drafted, &mut report)
-        .map_err(|e| KernelError::from(e).during(operation.clone()))?;
+    let built = ffi::draft(
+        inner,
+        &sorted,
+        how,
+        &pointed,
+        &mut entries,
+        &mut drafted,
+        &mut report,
+    )
+    .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     let Some(made) = built.as_ref() else {
-        return Err(KernelError::new(refusal_of(&report)));
+        return Err(KernelError::new(refusal_of(&report, &tips)));
     };
     let solids = crate::element_counts(&ffi::count_elements(made)?).solids;
     if solids != 1 {
@@ -96,8 +109,35 @@ pub fn draft(
     })
 }
 
-/// The refusal of a draft OCCT didn't build, from what the bridge reported of it.
-fn refusal_of(report: &ffi::DraftReport) -> Refusal {
+/// Each face of `shape` that comes to a point (one of its edges degenerated: a cone's tip, a
+/// sphere's pole), with its first such edge in its own order. OCCT's draft build crashes on
+/// one its adds reach, at any angle, as FreeCAD 1.1.3's does (break-it, M6.15), so such a
+/// draft is refused before it's built.
+fn tips(shape: &ffi::Shape, topology: &Topology) -> Result<BTreeMap<u32, u32>, KernelError> {
+    let degenerate: Vec<bool> = ffi::edge_facts(shape)?
+        .edges
+        .iter()
+        .map(|edge| edge.degenerate)
+        .collect();
+    let is_degenerate = |edge: u32| {
+        (edge as usize)
+            .checked_sub(1)
+            .and_then(|i| degenerate.get(i))
+            .copied()
+            .unwrap_or(false)
+    };
+    Ok((1u32..)
+        .zip(&topology.face_edges)
+        .filter_map(|(face, edges)| {
+            let tip = edges.iter().copied().find(|&edge| is_degenerate(edge))?;
+            Some((face, tip))
+        })
+        .collect())
+}
+
+/// The refusal of a draft OCCT didn't build, from what the bridge reported of it, and the
+/// faces that come to a point (`tips`).
+fn refusal_of(report: &ffi::DraftReport, tips: &BTreeMap<u32, u32>) -> Refusal {
     let status = DraftStatus::from_code(report.status);
     let problem = element_kind(report.problem_kind)
         .filter(|_| report.problem_index > 0)
@@ -111,10 +151,19 @@ fn refusal_of(report: &ffi::DraftReport) -> Refusal {
             status,
             problem,
         },
-        ffi::DraftStage::Tip => Refusal::DraftFaceComesToAPoint {
-            face: report.face,
-            tip: problem,
-        },
+        ffi::DraftStage::Reached => report
+            .reached
+            .iter()
+            .find_map(|face| tips.get(face).map(|&edge| (*face, edge)))
+            .map_or_else(
+                || Refusal::Internal {
+                    what: "the bridge stopped a draft for a face that comes to a point, but reached none".to_owned(),
+                },
+                |(face, edge)| Refusal::DraftFaceComesToAPoint {
+                    face,
+                    tip: Some(ElementRef::edge(edge)),
+                },
+            ),
         _ => Refusal::DraftBuildRefused { status, problem },
     }
 }

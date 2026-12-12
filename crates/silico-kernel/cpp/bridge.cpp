@@ -2158,8 +2158,8 @@ void blame(const TopoDS_Shape &input, const TopoDS_Shape &problem, DraftReport &
 } // namespace
 
 std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> faces, DraftHow how,
-                             rust::Vec<HistoryEntry> &history, rust::Vec<uint32_t> &drafted,
-                             DraftReport &report) {
+                             rust::Slice<const uint32_t> pointed, rust::Vec<HistoryEntry> &history,
+                             rust::Vec<uint32_t> &drafted, DraftReport &report) {
   const TopoDS_Shape &input = shape.shape;
   ShapeMap all;
   TopExp::MapShapes(input, TopAbs_FACE, all);
@@ -2180,27 +2180,24 @@ std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> fac
       return nullptr;
     }
   }
-  // A face that comes to a point (a cone's tip, a degenerated edge) among those OCCT would
-  // draft, listed or reached by tangency: Build crashes on it (SIGSEGV), whatever the angle,
-  // as FreeCAD 1.1.3's Draft does (break-it, M6.15). Refused first: the lowest such face and
-  // its first such edge.
+  // The faces the adds reached, listed or by tangency (ModifiedFaces), in increasing order;
+  // and not built if one of them is among `pointed`, whose build would crash (the caller's
+  // list: break-it, M6.15).
   ShapeMap modified;
   for (const TopoDS_Shape &face : maker.ModifiedFaces()) {
     modified.Add(face);
   }
+  bool stop = false;
   for (int i = 1; i <= all.Extent(); ++i) {
-    if (!modified.Contains(all(i))) {
-      continue;
+    if (modified.Contains(all(i))) {
+      const uint32_t number = static_cast<uint32_t>(i);
+      report.reached.push_back(number);
+      stop = stop || std::binary_search(pointed.begin(), pointed.end(), number);
     }
-    for (TopExp_Explorer edges(all(i), TopAbs_EDGE); edges.More(); edges.Next()) {
-      if (BRep_Tool::Degenerated(TopoDS::Edge(edges.Current()))) {
-        report.stage = DraftStage::Tip;
-        report.face = static_cast<uint32_t>(i);
-        report.status = 0;
-        blame(input, edges.Current(), report);
-        return nullptr;
-      }
-    }
+  }
+  if (stop) {
+    report.stage = DraftStage::Reached;
+    return nullptr;
   }
   maker.Build();
   if (!maker.IsDone()) {

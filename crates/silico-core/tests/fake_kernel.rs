@@ -2422,6 +2422,33 @@ fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_li
 }
 
 #[test]
+fn a_draft_request_sends_its_point_normal_and_pull_as_given() {
+    // Each of the plane's point and normal and the pull in its own place, none the origin's
+    // or another's: the fake writes them as the request carried them.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let made = run(
+        &kernel,
+        KernelRequest::draft(
+            &cube,
+            &[1],
+            FIVE_DEGREES,
+            [1.0, 2.0, 3.0],
+            [0.0, 1.0, 0.0],
+            [0.6, 0.0, 0.8],
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        std::str::from_utf8(made.built.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 20 20 20\ndraft 0 0.08726646259971647 1 2 3 0 1 0 0.6 0 0.8 1\n"
+    );
+}
+
+#[test]
 fn a_draft_the_kernel_refuses_the_fake_refuses() {
     let kernel = FakeKernel::new(1).unwrap();
     let cube = run(
@@ -2586,6 +2613,21 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
     unordered.drafted = vec![2, 1];
     let mut foreign = good.clone();
     foreign.drafted = vec![7];
+    // Face 1 modified into an edge: an image of another kind, which `validate` refuses
+    // before the draft's own rule, which reads only the image's number.
+    let mut wrong_kind = good.clone();
+    wrong_kind.built.history.inputs[0].faces[0] = silico_protocol::ElementFate {
+        kept: None,
+        modified: vec![silico_protocol::Reported {
+            element: silico_protocol::ElementRef::edge(1),
+            position: 1,
+        }],
+        generated: vec![],
+    };
+    // Two inputs, where a draft has one.
+    let mut two_inputs = good.clone();
+    let first = two_inputs.built.history.inputs[0].clone();
+    two_inputs.built.history.inputs.push(first);
     let built = good.built.clone();
     for (answer, cause) in [
         (
@@ -2600,6 +2642,8 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
             silico_protocol::Reply::Drafted(foreign),
             "the drafted faces name face 7, which the input, of 6 faces, hasn't",
         ),
+        (silico_protocol::Reply::Drafted(wrong_kind), ""),
+        (silico_protocol::Reply::Drafted(two_inputs), ""),
         (silico_protocol::Reply::Built(built), ""),
     ] {
         let faulty = FakeKernel::new(1).unwrap();

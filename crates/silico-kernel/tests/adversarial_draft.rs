@@ -16,6 +16,8 @@ use std::path::Path;
 
 use proptest::prelude::*;
 
+use super::brep_fixture::fixture;
+use super::draft::{ALONG_X, ORIGIN, UP, block, cube, integral, radians, t5};
 use super::face_where::face_where;
 use super::kernel::kernel;
 use super::numbers::relative_error;
@@ -36,38 +38,7 @@ const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 /// The relative precision a volume by hand is held to: the summary integrates to 1e-9.
 const PRECISE: f64 = 1e-8;
 
-const ORIGIN: [f64; 3] = [0.0, 0.0, 0.0];
-const UP: [f64; 3] = [0.0, 0.0, 1.0];
 const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
-const ALONG_X: [f64; 3] = [1.0, 0.0, 0.0];
-
-fn radians(degrees: f64) -> f64 {
-    degrees.to_radians()
-}
-
-fn t5() -> f64 {
-    libm::tan(radians(5.0))
-}
-
-fn block(dx: f64, dy: f64, dz: f64) -> Shape {
-    make(&Primitive::Box { dx, dy, dz }).unwrap()
-}
-
-fn cube(side: f64) -> Shape {
-    block(side, side, side)
-}
-
-/// The integral from `lo` to `hi` of the polynomial `poly` (coefficients from the constant).
-fn integral(poly: &[f64], lo: f64, hi: f64) -> f64 {
-    // Each term's powers by multiplication: `powi` isn't bit-identical across platforms.
-    let (mut h, mut l, mut sum) = (hi, lo, 0.0);
-    for (k, c) in (1u32..).zip(poly) {
-        sum += c * (h - l) / f64::from(k);
-        h *= hi;
-        l *= lo;
-    }
-    sum
-}
 
 /// A section `ax + s z` by `ay + s z` from z = `lo` to `hi`: its volume and its z moment.
 fn section(ax: f64, ay: f64, s: f64, lo: f64, hi: f64) -> (f64, f64) {
@@ -172,16 +143,6 @@ fn assert_none(problems: Vec<Option<String>>) {
 /// The one face of `shape` lying in the plane where coordinate `axis` is `at`.
 fn face_at(shape: &Shape, axis: usize, at: f64) -> u32 {
     face_where(shape, move |p| (p[axis] - at).abs() < 1e-9)
-}
-
-/// A fixture from tests/fixtures/brep, its checksum appended as `from_brep` reads it.
-fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/brep")
-        .join(name);
-    let mut body = std::fs::read(path).unwrap();
-    body.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
-    body
 }
 
 // ---- Shapes that aren't a plain box ----
