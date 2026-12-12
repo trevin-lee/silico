@@ -200,8 +200,14 @@ fn bodies_of(document: &Document, model: &Model, unbuilt: &BTreeSet<FeatureId>) 
     document
         .features
         .iter()
-        // A feature edited into a sketch since makes no solid, whatever the model built.
-        .filter(|f| !matches!(f.operation, crate::document::Operation::Sketch(_)) && !f.suppressed)
+        // A feature edited into a sketch or a plane since makes no solid, whatever the model
+        // built.
+        .filter(|f| {
+            !matches!(
+                f.operation,
+                crate::document::Operation::Sketch(_) | crate::document::Operation::Plane { .. }
+            ) && !f.suppressed
+        })
         .map(|f| &f.id)
         .filter(|id| {
             !consumed.contains(id)

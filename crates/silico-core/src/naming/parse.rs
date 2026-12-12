@@ -152,11 +152,13 @@ impl Maker {
         }
     }
 
-    /// How a document's feature makes its elements.
-    pub fn of(operation: &Operation) -> Maker {
+    /// How a document's feature makes its elements; none for a plane, which makes none and
+    /// is referenced by its ID (docs/ports/construction-planes.md, section 7.6), so a name
+    /// that mentions one names nothing.
+    pub fn of(operation: &Operation) -> Option<Maker> {
         #[cfg(test)]
         MAKERS_READ.with(|read| read.set(read.get() + 1));
-        match operation.made() {
+        Some(match operation.made() {
             Made::Primitive(primitive) => Maker::Itself(PrimitiveKind::of(&primitive)),
             Made::Boolean(op) => Maker::By(op.into()),
             Made::Fillet { .. } => Maker::By(OpCode::Fillet),
@@ -166,7 +168,8 @@ impl Maker {
             Made::Pattern(kind) => Maker::By(kind.into()),
             Made::Shell { .. } => Maker::By(OpCode::Shell),
             Made::Hole => Maker::By(OpCode::Hole),
-        }
+            Made::Plane => return None,
+        })
     }
 }
 

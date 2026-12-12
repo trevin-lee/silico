@@ -39,6 +39,7 @@ pub mod meshes;
 pub mod naming;
 pub mod notify;
 pub mod pattern;
+mod plane;
 pub mod pool;
 pub mod profile;
 pub mod recompute;

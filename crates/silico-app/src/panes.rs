@@ -1648,7 +1648,8 @@ fn sketch_prefix(tab: &Tab, id: &FeatureId) -> Option<&'static str> {
 /// A sketch row's meta, its plane (app.js's `renderBrowser`, `meta: f.plane`): an origin
 /// plane by its name, as the prototype's `XY`, `XZ`, and `YZ`; a planar face as `Face`, the
 /// prototype's sketch on a face before it names one (sketch.js's `plane: opts.plane ||
-/// 'Face'`), since the name it stores (`k7f2qx3m.box.Face6`) is no word for a row's right.
+/// 'Face'`), since the name it stores (`k7f2qx3m.box.Face6`) is no word for a row's right;
+/// and a plane feature as `Plane`, as its ID is none either.
 pub(crate) fn plane_meta(plane: &silico_core::document::Plane) -> &'static str {
     use silico_core::document::{OriginPlane, Plane};
     match plane {
@@ -1656,6 +1657,7 @@ pub(crate) fn plane_meta(plane: &silico_core::document::Plane) -> &'static str {
         Plane::Origin(OriginPlane::Xz) => "XZ",
         Plane::Origin(OriginPlane::Yz) => "YZ",
         Plane::Face(_) => "Face",
+        Plane::Feature(_) => "Plane",
     }
 }
 

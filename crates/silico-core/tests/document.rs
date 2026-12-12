@@ -712,7 +712,9 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             copies: Copies::Features {
                 features: vec![id("00000000")],
             },
-            plane: OriginOrName::Origin(silico_core::document::OriginPlane::Yz),
+            plane: silico_core::document::PlaneReference::Origin(
+                silico_core::document::OriginPlane::Yz,
+            ),
         },
         Operation::Shell {
             base: id("00000000"),
@@ -727,6 +729,16 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             diameter: Length::from_nm(6_000_000),
             head: silico_core::document::HoleHead::None,
             extent: silico_core::document::HoleExtent::ThroughAll { reversed: false },
+        },
+        Operation::Plane {
+            method: silico_core::document::PlaneMethod::Angle {
+                from: silico_core::document::PlaneReference::Origin(
+                    silico_core::document::OriginPlane::Xy,
+                ),
+                hinge: OriginOrName::Origin(OriginAxis::X),
+                angle: Angle::from_ndeg(30_000_000_000),
+            },
+            reversed: true,
         },
         Operation::Helix {
             base: None,
@@ -767,10 +779,14 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
     assert_eq!(primitives, silico_core::naming::PrimitiveKind::ALL.len());
     // And every feature's word in its elements' names, an operation's too (N8), and a
     // sketch's and a sweep feature's (M3.6, S4): the type the file writes, from what the
-    // feature is.
+    // feature is. A plane has no elements, so no word: it's named by its ID alone.
     let mut words = 0;
     for operation in &samples {
-        let made = silico_core::naming::Maker::of(operation).type_word();
+        let Some(maker) = silico_core::naming::Maker::of(operation) else {
+            assert_eq!(operation.type_name(), "plane");
+            continue;
+        };
+        let made = maker.type_word();
         assert_eq!(made.word(), operation.type_name());
         words += 1;
     }

@@ -252,7 +252,7 @@ pub fn sketch_mode_rows(read: &SketchRead) -> Vec<Row> {
 
 /// A sketch's Plane row, as the browser's meta names it, and for a planar face, its Face
 /// row, the face by its stored name in the monospace type, `Face, reversed` if it's
-/// flipped.
+/// flipped; for a plane feature, its Feature row, the plane by its ID, alike.
 fn plane_rows(plane: &Plane) -> Vec<Row> {
     let meta = crate::panes::plane_meta(plane);
     match plane {
@@ -268,6 +268,20 @@ fn plane_rows(plane: &Plane) -> Vec<Row> {
             Row {
                 key: "Face",
                 value: Shown::Id(face.face.as_str().to_owned()),
+            },
+        ],
+        Plane::Feature(on) => vec![
+            text(
+                "Plane",
+                if on.reversed {
+                    format!("{meta}, reversed")
+                } else {
+                    meta.to_owned()
+                },
+            ),
+            Row {
+                key: "Feature",
+                value: Shown::Id(on.feature.as_str().to_owned()),
             },
         ],
         Plane::Origin(_) => vec![text("Plane", meta)],
@@ -882,6 +896,27 @@ mod tests {
                 ("Face", "`b0000001.box.Face6`".to_owned()),
             ]
         );
+        // A sketch on a plane feature: `Plane`, the plane by its ID; flipped, said so.
+        let on_plane = DIMENSIONED.replace(
+            r#""plane": "xy""#,
+            r#""plane": {"feature": "w0000001", "x": "+x", "reversed": false}"#,
+        );
+        assert_ne!(on_plane, DIMENSIONED);
+        assert_eq!(
+            face_rows(&on_plane)[..2],
+            [
+                ("Plane", "Plane".to_owned()),
+                ("Feature", "`w0000001`".to_owned()),
+            ]
+        );
+        let flipped = on_plane.replace(r#""reversed": false}"#, r#""reversed": true}"#);
+        assert_eq!(
+            face_rows(&flipped)[..2],
+            [
+                ("Plane", "Plane, reversed".to_owned()),
+                ("Feature", "`w0000001`".to_owned()),
+            ]
+        );
     }
 
     fn sketch_mode_shown(read: &SketchRead) -> Vec<(&'static str, String, Color32)> {
@@ -1242,8 +1277,9 @@ mod tests {
         // primitives, which the app makes none of, the patterns and mirror (M6.2), whose
         // rows come with their rebuild and their dialogs, past M6.3, the shell (M6.10), whose
         // rows come with its dialog (M6.11), the hole (M6.12), whose rows come with its
-        // dialog (M6.13), and the helix and helix cut, whose rows come with their dialog
-        // (docs/ports/helix.md, Helix 5).
+        // dialog (M6.13), the construction plane, whose rows come with its dialog
+        // (docs/ports/construction-planes.md, Planes 4), and the helix and helix cut, whose
+        // rows come with their dialog (docs/ports/helix.md, Helix 5).
         let none = [
             "box",
             "cylinder",
@@ -1255,6 +1291,7 @@ mod tests {
             "mirror",
             "shell",
             "hole",
+            "plane",
             "helix",
             "helix_cut",
         ];

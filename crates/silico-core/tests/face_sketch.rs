@@ -104,12 +104,12 @@ fn each_malformed_face_plane_is_refused_naming_its_parameter() {
         (
             "7",
             "plane",
-            "plane is a number, not an origin plane's word (xy, xz, or yz) or a face plane",
+            "plane is a number, not an origin plane's word (xy, xz, or yz), a face plane, or a plane on a plane feature",
         ),
         (
             "[]",
             "plane",
-            "plane is an array, not an origin plane's word (xy, xz, or yz) or a face plane",
+            "plane is an array, not an origin plane's word (xy, xz, or yz), a face plane, or a plane on a plane feature",
         ),
         (
             r#"{"x": "-y", "reversed": true}"#,
@@ -661,7 +661,7 @@ fn model_maker(
         .features
         .iter()
         .find(|f| &f.id == id)
-        .map(|f| silico_core::naming::Maker::of(&f.operation))
+        .and_then(|f| silico_core::naming::Maker::of(&f.operation))
 }
 
 /// Every face the fake describes is a plane, of normal +Z through z = 10: so every sketch on
