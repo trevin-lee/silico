@@ -267,17 +267,12 @@ impl ElementKind {
     }
 }
 
-/// The plane a sketch is drawn on: one of the origin's, by its word (D6); a planar face of
-/// the model, by its name, with the axis the sketch's x follows and whether it's flipped
-/// (docs/ports/attacher.md, F1 and F2; M5.9); or a plane feature, by its ID, with the same
-/// two (docs/ports/construction-planes.md, section 7.2).
+/// The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face
+/// of the model, by its name, with the axis the sketch's x follows and whether it's flipped
+/// (docs/ports/attacher.md, F1 and F2; M5.9). Or a plane feature, by its ID, with the same
+/// axis and flip (docs/ports/construction-planes.md, section 7.2).
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(untagged)]
-// The schema's description is the one it had before a plane feature was a form: the new
-// form's own entry says what it is (its protected contract changes only by addition).
-#[schemars(
-    description = "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9)."
-)]
 pub enum Plane {
     Origin(OriginPlane),
     Face(FacePlane),

@@ -4894,7 +4894,7 @@
                 "$ref": "#/$defs/PlaneId"
               }
             ],
-            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name."
+            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror."
           },
           "Name": {
             "description": "A display name, which needn't be unique.",
@@ -8052,7 +8052,7 @@
                 "$ref": "#/$defs/PlaneId"
               }
             ],
-            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name."
+            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror."
           },
           "Model": {
             "additionalProperties": false,
@@ -8215,7 +8215,7 @@
                 "$ref": "#/$defs/FeaturePlane"
               }
             ],
-            "description": "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9)."
+            "description": "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9). Or a plane feature, by its ID, with the same\naxis and flip (docs/ports/construction-planes.md, section 7.2)."
           },
           "PlaneId": {
             "allOf": [
@@ -11363,7 +11363,7 @@
                 "$ref": "#/$defs/PlaneId"
               }
             ],
-            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name."
+            "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror."
           },
           "Model": {
             "additionalProperties": false,
@@ -11526,7 +11526,7 @@
                 "$ref": "#/$defs/FeaturePlane"
               }
             ],
-            "description": "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9)."
+            "description": "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9). Or a plane feature, by its ID, with the same\naxis and flip (docs/ports/construction-planes.md, section 7.2)."
           },
           "PlaneId": {
             "allOf": [

@@ -1330,3 +1330,148 @@ fn timeline_edits_of_planes_through_a_session_are_refused_whole_or_made_whole() 
     let document = read(f.text().as_bytes()).unwrap();
     assert_eq!(outline(&document), outline_text);
 }
+
+#[test]
+fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time() {
+    // A plane's uses list each feature its names come from once: a hundred thousand
+    // points of as many features (2.6 MB, inside the 16 MB a document may be) are as many
+    // uses, found once each, not each among those before it (n²/2 comparisons, 34 s here
+    // before). The gate refuses the plane, but a session still reaches through its text.
+    let document = |n: usize| {
+        let points = (1..=n)
+            .map(|i| format!("\"{}.box.Vertex1\"", nth_id('b', i)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let p = plane(
+            "w0000001",
+            &format!(r#"{{"type": "three_points", "points": [{points}]}}"#),
+        );
+        read(super::sweeps::document(&[p.as_str()]).as_bytes()).unwrap()
+    };
+    let seed: BTreeSet<_> = [id("w0000001")].into();
+    let big = document(100_000);
+    let start = Instant::now();
+    let reached = with_users(&big, &seed);
+    let took = start.elapsed();
+    assert_eq!(reached, seed);
+    assert!(took < Duration::from_secs(1), "took {took:?}");
+    let uses: Vec<_> = big.features[0].operation.uses().collect();
+    assert_eq!(uses.len(), 100_000);
+    assert_eq!(uses[0], id(&nth_id('b', 1)));
+    assert_eq!(uses[99_999], id(&nth_id('b', 100_000)));
+}
+
+#[test]
+fn the_rebuilds_status_says_a_planes_users_blocked_on_it_at_the_end() {
+    use silico_core::recompute::StepState::{Blocked, Built, Failed};
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let run = engine.start(checked_document(&strs(&planed())));
+    let progress = run.progress();
+    let Ok(Ok(RunOutcome::Published(_))) = run.wait_timeout(WAIT) else {
+        panic!("not published");
+    };
+    let now = progress.now();
+    assert!(now.ended);
+    let states: Vec<(String, _)> = now
+        .features
+        .iter()
+        .map(|(id, state)| (id.to_string(), state))
+        .collect();
+    let want = [
+        ("s0000001", Built),
+        ("p0000001", Built),
+        ("w0000001", Failed),
+        ("w0000002", Failed),
+        ("w0000003", Failed),
+        ("w0000004", Failed),
+        ("s0000002", Blocked),
+        ("p0000002", Blocked),
+        ("m0000001", Blocked),
+    ]
+    .map(|(i, s)| (i.to_owned(), s));
+    assert_eq!(states, want);
+}
+
+/// The fake kernel, holding every sphere's request until `open` is set.
+struct HoldsSpheres(FakeKernel, Arc<std::sync::atomic::AtomicBool>);
+
+impl silico_core::kernel::Kernel for HoldsSpheres {
+    fn identity(&self) -> &str {
+        self.0.identity()
+    }
+    fn generation(&self) -> silico_core::kernel::Generation {
+        self.0.generation()
+    }
+    fn advance(&self, generation: silico_core::kernel::Generation) {
+        self.0.advance(generation);
+    }
+    fn submit<T: Send + 'static>(
+        &self,
+        generation: silico_core::kernel::Generation,
+        request: silico_core::kernel::KernelRequest<T>,
+    ) -> silico_core::pool::Pending<T> {
+        if request.name() == "MakeSphere" {
+            while !self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        self.0.submit(generation, request)
+    }
+}
+
+#[test]
+fn while_the_rebuild_runs_a_sketch_on_a_plane_and_its_users_are_said_blocked_never_built() {
+    // A sketch on a plane is solved, but never said built while its plane fails: mid-run,
+    // with a sphere held so the rebuild hasn't ended, the sketch, its pad, and the mirror
+    // about the plane are blocked, as they end (the count's own state, not the model's).
+    use silico_core::recompute::StepState;
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let engine = Recompute::new(HoldsSpheres(FakeKernel::new(2).unwrap(), Arc::clone(&open)))
+        .with_sketches(FakeSketches::new());
+    let mut features = planed();
+    features.push(
+        r#"{"id": "q0000001", "type": "sphere", "v": 1, "name": "Ball", "position": [90, 0, 0], "radius": 5}"#
+            .to_owned(),
+    );
+    let run = engine.start(checked_document(&strs(&features)));
+    let progress = run.progress();
+    let states = || -> Vec<(String, StepState)> {
+        progress
+            .now()
+            .features
+            .iter()
+            .map(|(id, state)| (id.to_string(), state))
+            .collect()
+    };
+    let state = |states: &[(String, StepState)], id: &str| {
+        states.iter().find(|(f, _)| f == id).map(|(_, s)| *s)
+    };
+    let deadline = Instant::now() + WAIT;
+    let mid = loop {
+        let now = states();
+        let settled = state(&now, "p0000001") == Some(StepState::Built)
+            && state(&now, "w0000001") == Some(StepState::Failed)
+            && !matches!(
+                state(&now, "s0000002"),
+                Some(StepState::Queued | StepState::Running)
+            );
+        if settled || Instant::now() > deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let ended = progress.now().ended;
+    open.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = run.wait_timeout(WAIT);
+    assert!(
+        !ended,
+        "the sphere was held, so the rebuild hadn't ended: {mid:?}"
+    );
+    for user in ["s0000002", "p0000002", "m0000001"] {
+        assert_eq!(
+            state(&mid, user),
+            Some(StepState::Blocked),
+            "{user}: {mid:?}"
+        );
+    }
+}

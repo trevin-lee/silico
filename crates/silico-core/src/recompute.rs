@@ -1717,14 +1717,9 @@ impl Counted {
 
     /// Whether all the feature at `place` uses (its base, tool, sketch) is firm.
     fn inputs_firm(&self, place: usize, plan: &Plan) -> bool {
-        plan.features.get(place).is_some_and(|planned| {
-            planned
-                .uses
-                .iter()
-                .chain(&planned.sweeps)
-                .chain(&planned.planes)
-                .all(|&u| self.firm.get(u) == Some(&true))
-        })
+        plan.features
+            .get(place)
+            .is_some_and(|planned| planned.inputs().all(|&u| self.firm.get(u) == Some(&true)))
     }
 
     /// The feature at `place` built, or its check passed: if it's firm now, so may be what's
@@ -3685,6 +3680,12 @@ impl Planned {
         self.steps.last().copied()
     }
 
+    /// The features it waits on, by index: what it uses, the sketch it sweeps, and the planes
+    /// it names by ID. One of them that doesn't build blocks it.
+    fn inputs(&self) -> impl Iterator<Item = &usize> {
+        self.uses.iter().chain(&self.sweeps).chain(&self.planes)
+    }
+
     /// The steps its elements are named from: its own, then a pattern's originals' faces
     /// and sweeps.
     fn naming_steps(&self) -> impl Iterator<Item = &Key> {
@@ -3994,21 +3995,11 @@ impl Plan {
                 // A sketch whose face isn't resolved yet waits, and so does what's made from
                 // one that waits.
                 let waits = matches!(planned.on_face, OnFace::Waits)
-                    || planned
-                        .uses
-                        .iter()
-                        .chain(&planned.sweeps)
-                        .chain(&planned.planes)
-                        .any(|u| plan.waits.contains(u));
+                    || planned.inputs().any(|u| plan.waits.contains(u));
                 if waits {
                     plan.waits.insert(index);
                 }
-                for &u in planned
-                    .uses
-                    .iter()
-                    .chain(&planned.sweeps)
-                    .chain(&planned.planes)
-                {
+                for &u in planned.inputs() {
                     if let Some(users) = plan.dependants.get_mut(u) {
                         users.push(index);
                     }
@@ -4623,12 +4614,7 @@ impl Plan {
     fn refusals(&self, done: &BTreeMap<Key, StepResult>) -> Refusals {
         let mut refusals = Refusals::default();
         for (i, planned) in self.features.iter().enumerate() {
-            let after = planned
-                .uses
-                .iter()
-                .chain(&planned.sweeps)
-                .chain(&planned.planes)
-                .any(|u| refusals.dead.contains(u));
+            let after = planned.inputs().any(|u| refusals.dead.contains(u));
             let refused = self.verdict(i, done) == Some(false);
             if refused {
                 refusals.refused.insert(i);
@@ -4665,13 +4651,7 @@ impl Plan {
         let mut unchecked = BTreeSet::new();
         let mut held = BTreeMap::new();
         for (i, planned) in self.features.iter().enumerate() {
-            let inputs = || {
-                planned
-                    .uses
-                    .iter()
-                    .chain(&planned.sweeps)
-                    .chain(&planned.planes)
-            };
+            let inputs = || planned.inputs();
             let unbuilt = |u: &usize| {
                 matches!(
                     states.get(*u),
@@ -4865,14 +4845,9 @@ impl Plan {
     /// Whether feature `i` is made from a dead feature: then it's blocked on it, and its
     /// own steps aren't read.
     fn made_from_dead(&self, i: usize, refusals: &Refusals) -> bool {
-        self.features.get(i).is_some_and(|planned| {
-            planned
-                .uses
-                .iter()
-                .chain(&planned.sweeps)
-                .chain(&planned.planes)
-                .any(|u| refusals.dead.contains(u))
-        })
+        self.features
+            .get(i)
+            .is_some_and(|planned| planned.inputs().any(|u| refusals.dead.contains(u)))
     }
 
     /// The step of a fillet, chamfer, or shell `feature` (the next feature planned), of its base
@@ -5433,14 +5408,7 @@ fn made_from(plan: &Plan, from: &BTreeSet<usize>) -> BTreeSet<usize> {
             continue;
         }
         if let Some(planned) = plan.features.get(f) {
-            stack.extend(
-                planned
-                    .uses
-                    .iter()
-                    .chain(&planned.sweeps)
-                    .chain(&planned.planes)
-                    .copied(),
-            );
+            stack.extend(planned.inputs().copied());
         }
     }
     features
@@ -8149,25 +8117,20 @@ fn model(
     for planned in &plan.features {
         // A feature it uses that didn't build blocks it, on the failure at the root: its
         // base, then the sketch it sweeps.
-        let blocked = planned
-            .uses
-            .iter()
-            .chain(&planned.sweeps)
-            .chain(&planned.planes)
-            .find_map(|&i| match features.get(i) {
-                Some((id, FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. })) => {
-                    Some(id.clone())
-                }
-                Some((_, FeatureOutcome::Blocked { on })) => Some(on.clone()),
-                // A feature uses a suppressed one only through what stands for it.
-                Some((
-                    _,
-                    FeatureOutcome::Built { .. }
-                    | FeatureOutcome::Sketch(_)
-                    | FeatureOutcome::Suppressed,
-                ))
-                | None => None,
-            });
+        let blocked = planned.inputs().find_map(|&i| match features.get(i) {
+            Some((id, FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. })) => {
+                Some(id.clone())
+            }
+            Some((_, FeatureOutcome::Blocked { on })) => Some(on.clone()),
+            // A feature uses a suppressed one only through what stands for it.
+            Some((
+                _,
+                FeatureOutcome::Built { .. }
+                | FeatureOutcome::Sketch(_)
+                | FeatureOutcome::Suppressed,
+            ))
+            | None => None,
+        });
         // A sketch's solve is read whatever holds it back: one on a plane that isn't placed
         // is solved all the same, as one on a face is before it's placed, so its read gives
         // its 2D.

@@ -879,6 +879,22 @@ fn the_outline_says_each_planes_method_and_values_and_its_names_a_line_each() {
     ] {
         assert!(text.lines().any(|l| l == line), "no {line:?} in\n{text}");
     }
+    // An origin hinge is among the values; a face's name as `from` is a line of its own.
+    let hinged = plane(
+        "w0000005",
+        r#"{"type": "angle", "from": "xz", "hinge": "x", "angle": -45}"#,
+    );
+    let on_top = offset("w0000006", TOP, "-2.5");
+    let document = read(document_of(&[&hinged, &on_top]).as_bytes()).unwrap();
+    assert_eq!(
+        outline(&document).lines().collect::<Vec<_>>(),
+        [
+            r#"w0000005 "Plane" plane method angle, method.from xz, method.hinge x, method.angle -45, reversed false"#,
+            r#"w0000006 "Plane" plane method offset, method.distance -2.5, reversed false"#,
+            r#"  method.from "p0000001.pad.Face(G s0000001.sketch.Face1)""#,
+            "bodies none",
+        ]
+    );
 }
 
 fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> std::sync::Arc<Model> {
@@ -944,4 +960,29 @@ fn a_planes_rebuild_is_refused_naming_it_and_what_names_it_is_blocked_on_it() {
         &Excepted::default(),
     );
     assert_eq!(drawn.features.len(), features.len());
+    assert_eq!(drawn.bodies, [id("p0000001"), id("b0000001")]);
+}
+
+#[test]
+fn the_schemas_plane_descriptions_keep_their_old_words_and_name_a_plane_feature() {
+    // A protected description may gain sentences, its old text a byte-for-byte prefix
+    // (Fable's ruling for the maintainer, 2026-12-12).
+    let schema: serde_json::Value =
+        serde_json::from_str(&silico_core::document::schema().unwrap()).unwrap();
+    let described = |name: &str| {
+        schema["$defs"][name]["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let plane = described("Plane");
+    assert_eq!(
+        plane,
+        "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9). Or a plane feature, by its ID, with the same\naxis and flip (docs/ports/construction-planes.md, section 7.2)."
+    );
+    assert!(plane.starts_with("The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9)."));
+    assert_eq!(
+        described("MirrorPlane"),
+        "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror."
+    );
 }

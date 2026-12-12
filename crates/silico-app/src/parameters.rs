@@ -893,6 +893,27 @@ mod tests {
                 ("Face", "`b0000001.box.Face6`".to_owned()),
             ]
         );
+        // A sketch on a plane feature: `Plane`, the plane by its ID; flipped, said so.
+        let on_plane = DIMENSIONED.replace(
+            r#""plane": "xy""#,
+            r#""plane": {"feature": "w0000001", "x": "+x", "reversed": false}"#,
+        );
+        assert_ne!(on_plane, DIMENSIONED);
+        assert_eq!(
+            face_rows(&on_plane)[..2],
+            [
+                ("Plane", "Plane".to_owned()),
+                ("Feature", "`w0000001`".to_owned()),
+            ]
+        );
+        let flipped = on_plane.replace(r#""reversed": false}"#, r#""reversed": true}"#);
+        assert_eq!(
+            face_rows(&flipped)[..2],
+            [
+                ("Plane", "Plane, reversed".to_owned()),
+                ("Feature", "`w0000001`".to_owned()),
+            ]
+        );
     }
 
     fn sketch_mode_shown(read: &SketchRead) -> Vec<(&'static str, String, Color32)> {

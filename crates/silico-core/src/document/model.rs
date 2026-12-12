@@ -1208,13 +1208,15 @@ impl Operation {
             _ => None,
         };
         // Each feature once, where its first name is: three corners of one pad are one input.
+        // A set keeps it linear, since the reader takes any number of points.
         let mut named: Vec<FeatureId> = Vec::new();
         if let Operation::Plane { .. } = self {
+            let mut seen = std::collections::BTreeSet::new();
             for feature in self
                 .stored_names()
                 .filter_map(|(_, name)| leading_feature(name))
             {
-                if !named.contains(&feature) {
+                if seen.insert(feature.clone()) {
                     named.push(feature);
                 }
             }
