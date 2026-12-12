@@ -190,7 +190,7 @@ Proposed, the step's scheme (docs/ports/sweep.md, decision 8):
 | Element | Its sources | Its name |
 |---|---|---|
 | a ruled wall face | its edges on the two sections it joins | `l0000001.loft.Face(G s0000001.sketch.Edge.<a>, G s0000002.sketch.Edge.<b>)` |
-| a smoothed wall face | its edges on the first and last sections (a closed loft's first) | `Face(G s0000001.sketch.Edge.<a>, G s0000003.sketch.Edge.<c>)`, and the cause of its start column where two would be alike (below) |
+| a smoothed wall face | its edges on the first and last sections | `Face(G s0000001.sketch.Edge.<a>, G s0000003.sketch.Edge.<c>)`, and the cause of its start column where two would be alike (below) |
 | an edge along the loft (one for each span ruled, one through every section smooth) | its two ends (below) | `…Edge(G s0000001.sketch.Vertex.<p>, G s0000002.sketch.Vertex.<q>)`, two corners matched |
 | a section's edge between two walls (a middle section's, ruled) | that section's curve | `…Edge(G s0000002.sketch.Edge.<b>)` |
 | the first and last faces | the first and last sections' regions | as a pad's start and end: the first `modified`, the last generated |
