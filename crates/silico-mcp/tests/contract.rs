@@ -122,6 +122,7 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         "sketch",
         "pattern",
         "hole_sizes",
+        "plane",
     ];
     let destructive = [
         "commit",
@@ -400,8 +401,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // `instances_changed_nothing`; and M6.5's 6, pattern's: its request, its three results
     // (a linear pattern, a polar pattern, and a mirror), and its two refusals; and the
     // hole's `hole_sizes`, its request and its result; and M6.12's warning,
-    // `holes_changed_nothing`.
-    assert_eq!(seen, 207);
+    // `holes_changed_nothing`; and Planes 2's 5, plane's: its request, its two results (a
+    // plane placed and one not), and its two refusals.
+    assert_eq!(seen, 212);
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub(crate) mod lookup;
 pub mod measure;
 pub mod meshes;
 pub mod pattern;
+pub mod plane;
 pub mod render;
 pub mod schema;
 mod session;

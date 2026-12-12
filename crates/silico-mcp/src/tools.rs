@@ -164,7 +164,8 @@ fn effect(command: Command) -> Effect {
         | Command::Meshes
         | Command::Sketch
         | Command::Pattern
-        | Command::HoleSizes => Effect::Reads,
+        | Command::HoleSizes
+        | Command::Plane => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -406,6 +407,10 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a pattern",
             "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is.",
         ),
+        Command::Plane => (
+            "Read a construction plane",
+            "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, or a feature it uses that didn't build.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
@@ -444,6 +449,7 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::Timeline
         | Command::Meshes
         | Command::Sketch
+        | Command::Plane
         | Command::Undo
         | Command::Redo => &[READ_CURRENT],
         Command::Open => &[UNTITLED],

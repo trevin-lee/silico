@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "w0000004 is suppressed, so it isn't placed", "feature": "w0000004", "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "unsuppress w0000004 first (suppress_feature with suppressed false), or name a plane that isn't suppressed", "candidates": [], "ranking": [], "advice": null}

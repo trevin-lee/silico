@@ -162,6 +162,8 @@ mod meshes_read_worker_faults;
 mod pattern_read;
 #[path = "patterns.rs"]
 mod patterns;
+#[path = "plane_read.rs"]
+mod plane_read;
 #[path = "planes.rs"]
 mod planes;
 #[path = "reach.rs"]
