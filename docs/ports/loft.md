@@ -1,6 +1,6 @@
 # Loft
 
-The port note for loft (docs/roadmap/m6-features.md, place 6, after sweep), written before its steps as CLAUDE.md's *Port behavior, not lines* and the plan's *Study* require. FreeCAD calls it Loft (`AdditiveLoft`, `SubtractiveLoft`), SolidWorks Lofted Boss/Base and Lofted Cut, Fusion Loft. It shares docs/ports/sweep.md's end faces, its cut, and its naming questions, which that note sets out; this one refers to them. It also shared the sweep's self-overlap check, which decision 6's amendment (Fable for the maintainer, 2026-12-12, from this note's measurement) took out of rebuilds: where this note still has the check refusing L18 and L11b, how the loft refuses them without it is open, for its own decision before M6.L2.
+The port note for loft (docs/roadmap/m6-features.md, place 6, after sweep), written before its steps as CLAUDE.md's *Port behavior, not lines* and the plan's *Study* require. FreeCAD calls it Loft (`AdditiveLoft`, `SubtractiveLoft`), SolidWorks Lofted Boss/Base and Lofted Cut, Fusion Loft. It shares docs/ports/sweep.md's end faces, its cut, and its naming questions, which that note sets out; this one refers to them. It also shared the sweep's self-overlap check, which decision 6's amendment (Fable for the maintainer, 2026-12-12, from this note's measurement) took out of rebuilds: L18's refusal is open, for the loft's own decision before M6.L2; L11b stays refused by the centre rule (§7, *Where they lie*), and only M6.L2's kernel-level test of it waits on that decision.
 
 ## Sources
 

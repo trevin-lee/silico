@@ -3,8 +3,8 @@
 // loops, set up as FeaturePipe.cpp's setupAlgorithm sets it, its ends faced on the wires
 // the makers end on, and the solid assembled from those faces, nothing sewn. The kernel's
 // sweep and the stress test's (tests/determinism/stress.cpp) both sweep here, so the stress
-// test proves the kernel's own sweep step; the profile's face it sweeps the harness builds
-// as make_faces does, by its own copy until M6.S2 shares one builder (docs/ports/sweep.md,
+// test proves the kernel's own sweep step. The stress harness builds the profile's face with
+// its own copy of make_faces's steps until M6.S2 shares one builder (docs/ports/sweep.md,
 // section 8).
 //
 // Header only, so the stress harness compiles it without the bridge. It calls no platform

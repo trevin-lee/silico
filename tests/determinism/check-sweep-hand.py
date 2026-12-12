@@ -71,16 +71,22 @@ PROBE_VERDICTS = {
     "S12_edge_on_axis": ("an edge on an axis", "not done"),
     # A closed path swept fixed folds back on itself, its volume none.
     "S8_fixed": ("closed fixed", "inside out"),
-    # Just past the edge of the rule: S12b's disc 0.01 past the axis, built valid, overlapping
-    # itself.
+    # Just past the edge of the rule: S12b's disc a millionth past the axis, built valid,
+    # overlapping itself.
     "S12b_past": ("past an axis", "built"),
-    # A fixed path that turns back toward the plane: built valid, of no volume (4e-13), as
-    # FreeCAD builds it. One just past the edge, heading down by a hundredth at its end: built
-    # valid, its fold over the last hundredth counted out (4π times its end's rise, not its
-    # highest). One that runs along the plane (S5's path): built valid, its volume the area
-    # times the rise (160π), its last stretch a sheet of no thickness.
+    # A diamond touching the axis at a corner: OCCT throws ("gp_Dir() - input vector has zero
+    # norm"), as FreeCAD 1.1.3 does.
+    "S12_vertex_on_axis": ("a corner on an axis", "threw"),
+    # A fixed path that turns back toward the plane: a half turn, built valid, of no volume
+    # (4e-13 here, 8e-12 in FreeCAD 1.1.3). One just past the edge, heading down by a millionth
+    # at its end: built valid, its fold counted out (4π times its end's rise, not its highest).
+    # One past three quarters, turning back only in its middle and climbing again at its end:
+    # inside out. One that runs along the plane (S5's path): built valid, its volume the area
+    # times the rise (160π), its last stretch a sheet of no thickness, as FreeCAD 1.1.3 builds
+    # it to every digit (the port review's run).
     "S13_fixed_back": ("turns back", "built"),
     "S13_fixed_past": ("turns back", "built"),
+    "S13_fixed_loop": ("turns back", "inside out"),
     "S5_fixed": ("runs along the plane", "built"),
     # A path that comes back past its start: no rule refuses it, and OCCT builds it as
     # FreeCAD does, valid, its overlap counted twice (a known wrong result, decision 6).
@@ -94,7 +100,7 @@ REFUSED = {
     **{f"sweep{k:03d}": "closed fixed" for k in range(9, 100, 10)},
 }
 # How many cases the rules take, each checked by hand.
-TAKEN = 102
+TAKEN = 103
 
 
 def num(h):
@@ -255,13 +261,32 @@ def walk(path, start_curve, start_along):
     return pieces
 
 
+def corners(loop):
+    """The points where a loop's curves meet at an angle."""
+    def direction(k, at_end):
+        if k["kind"] == "line":
+            return unit(sub(k["b"], k["a"]))
+        return unit(cross(k["axis"], sub(k["b"] if at_end else k["a"], k["c"])))
+
+    out = []
+    for i, k in enumerate(loop):
+        if k["kind"] == "circle":
+            continue
+        t1, t2 = direction(k, True), direction(loop[(i + 1) % len(loop)], False)
+        if norm(cross(t1, t2)) > 1e-9 or dot(t1, t2) < 0:
+            out.append(k["b"])
+    return out
+
+
 def reaches_past_axis(path, pieces, loops, plane, normal):
     """The core's rule along each arc (follow): the profile, carried rigidly along the path to
     the arc, must stay on the near side of the arc's axis, where d/dθ of the swept volume,
     n · (a × (q − c)), changes sign: max over the profile of (q − c) · u ≤ 0, u = a × n
     normalized (for a profile square to the path, the reach toward the arc's centre no more
-    than its radius). Returns None if every arc keeps it, "past" if one reaches past, "edge" if
-    an edge of the profile lies along an axis."""
+    than its radius). Touching the axis at a point is allowed where the profile is smooth (S12b's
+    circle), not at a corner, where OCCT throws (a zero direction), as FreeCAD 1.1.3 does. Returns
+    None if every arc keeps it, "past" if one reaches past, "edge" if an edge of the profile lies
+    along an axis, "corner" if a corner touches one."""
     origin = plane[0]
     n0 = leaving(path, pieces, normal)
     # The motion carrying the profile from where it is: q ↦ Q q + t, Q's columns.
@@ -308,6 +333,8 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
             return "past"
         if on_axis_edge:
             worst = "edge"
+        elif worst is None and any(abs(dot(sub(p, c0), u)) <= 1e-9 * scale for p in corners(outer)):
+            worst = "corner"
         theta = (s1 - s0) / k["r"]
         cols = [rotate(col, k["axis"], theta) for col in cols]
         t = add(k["c"], rotate(sub(t, k["c"]), k["axis"], theta))
@@ -421,7 +448,8 @@ def main(path_):
             refused = fixed_rule(path, leaving(path, pieces, nn)) if open_ else "closed fixed"
         else:
             refused = reaches_past_axis(path, pieces, loops, plane, nn)
-            refused = {None: None, "past": "past an axis", "edge": "an edge on an axis"}[refused]
+            refused = {None: None, "past": "past an axis", "edge": "an edge on an axis",
+                       "corner": "a corner on an axis"}[refused]
         group = ("probe" if is_probe else expect) + (f", refused ({refused})" if refused else "")
         verdicts.setdefault(group, {}).setdefault(verdict, []).append(key)
 

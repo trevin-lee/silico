@@ -53,11 +53,14 @@ def main(a_path, b_path):
                     else:
                         detail.append(k)
         worst.append(f"  {case}: " + ", ".join(detail))
+    for case in sorted(b.keys() - a.keys()):
+        per_kind[SWEEP if case.startswith("sweep") else int(case.split("kind")[1])][1] += 1
+        worst.append(f"  {case}: missing from A")
     total_same = sum(v[0] for v in per_kind.values())
     for k in sorted(per_kind):
         same, diff, errs = per_kind[k]
         print(f"{KINDS[k]:16} {same:3}/{same + diff:<3} identical  ({errs} identical failures)")
-    print(f"\nTOTAL: {total_same}/{len(a)} cases bit-identical")
+    print(f"\nTOTAL: {total_same}/{len(a.keys() | b.keys())} cases bit-identical")
     if worst:
         print("\nDifferences:")
         print("\n".join(worst[:30]))

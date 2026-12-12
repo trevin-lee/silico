@@ -319,9 +319,10 @@ std::string failureBody(const std::exception& e) {
 
 // ---- Sweeps (M6.S1, docs/ports/sweep.md, section 7, The stress test's sweeps) ----
 //
-// Each built by the kernel's own recipe (crates/silico-kernel/cpp/sweep.h): a profile's face,
+// Each swept by the kernel's own recipe (crates/silico-kernel/cpp/sweep.h): a profile's face,
 // built as MakeFaces builds one (its outer loop counter-clockwise about its normal, its holes
-// clockwise, each arc counter-clockwise about the normal or about it reversed), swept along a
+// clockwise, each arc counter-clockwise about the normal or about it reversed) by this file's
+// own copy of its steps until M6.S2 shares one builder, swept along a
 // path of lines and tangent arcs, or one circle, built as the kernel builds a path, with one
 // MakePipeShell for each loop, `follow` or `fixed`. First the port note's probed rows by
 // name (section 2), then randomized sweeps: open paths from the profile's plane, the profile
@@ -519,12 +520,22 @@ std::vector<SweepCase> sweepProbes() {
   const gp_Pnt joint = xz(20 - h, 10);
   const std::vector<Curve3> scurve = {arc3(xz(0, 0), xz(20, 0), kUp, joint),
                                       arc3(joint, xz(2 * (20 - h) - 20, 20), kDown, xz(2 * (20 - h), 20))};
-  // A half turn r 10 from the origin, up and back down to (20, 0, 0); and an arc r 10 from the
-  // origin just past a quarter turn (2 atan 1.01, about 90.57 degrees), its end heading down
-  // by a hundredth.
+  // Arcs r 10 from the origin, up and over about (10, 0, 0), each ending where it has turned by
+  // 2 atan t (the point (10 - 10 cos, 0, 10 sin)): a half turn, back down to (20, 0, 0); just
+  // past a quarter turn (t 1.000001), its end heading down by a millionth; and past three
+  // quarters (t -0.5, about 306.87 degrees), down through the plane and climbing again at its
+  // end, so only its middle turns back.
+  auto upAndOver = [&](double t) {
+    const Turn u = turnOf(t);
+    return std::vector<Curve3>{arc3(xz(0, 0), xz(10, 0), kUp, xz(10 - 10 * u.c, 10 * u.s))};
+  };
   const std::vector<Curve3> half = {arc3(xz(0, 0), xz(10, 0), kUp, xz(20, 0))};
-  const Turn past = turnOf(1.01);
-  const std::vector<Curve3> pastQuarter = {arc3(xz(0, 0), xz(10, 0), kUp, xz(10 - 10 * past.c, 10 * past.s))};
+  // S13's quarter arc r 20 stopped short (t 0.999999, its direction a millionth above the
+  // plane), then 20 along its tangent: a fixed path that keeps just clear of the plane.
+  const Turn shy = turnOf(0.999999);
+  const gp_Pnt shyEnd = xz(20 - 20 * shy.c, 20 * shy.s);
+  const std::vector<Curve3> shallow = {arc3(xz(0, 0), xz(20, 0), kUp, shyEnd),
+                                       line3(shyEnd, shyEnd.Translated(gp_Vec(20 * shy.s, 0, 20 * shy.c)))};
   return {
       probe("S1", {discXY(0, 0, 1)}, {line3(xz(0, 0), xz(0, 1))}),
       probe("S3", {discXY(0, 0, 2)}, {line3(xz(0, 0), xz(0, 50))}),
@@ -545,13 +556,20 @@ std::vector<SweepCase> sweepProbes() {
       // The rule for a fixed path at its edges (section 7): one that turns back toward the
       // plane, and one that runs along it.
       probe("S13_fixed_back", {discXY(0, 0, 2)}, half, true, fixed),
-      probe("S13_fixed_past", {discXY(0, 0, 2)}, pastQuarter, true, fixed),
+      probe("S13_fixed_past", {discXY(0, 0, 2)}, upAndOver(1.000001), true, fixed),
+      probe("S13_fixed_loop", {discXY(0, 0, 2)}, upAndOver(-0.5), true, fixed),
+      probe("S13_fixed_shallow", {boxXY(3, -2, 7, 2)}, shallow, true, fixed),
       probe("S5_fixed", {discXY(0, 0, 2)}, lal, true, fixed),
       probe("S14", {boxXY(1, -1, 3, 1)}, scurve),
       probe("S12", {discXY(0, 0, 5)}, tight3),
       probe("S12b", {discXY(0, 0, 3)}, tight3),
-      // The rule for a tight arc just past its edge: S12b's disc 0.01 past the axis.
-      probe("S12b_past", {discXY(0, 0, 3.01)}, tight3),
+      // The rule for a tight arc at its edges: S12b's disc a millionth past the axis; and a
+      // diamond touching the axis at a corner, as S12b's disc touches it at a point.
+      probe("S12b_past", {discXY(0, 0, 3.000001)}, tight3),
+      probe("S12_vertex_on_axis",
+            {{line3(gp_Pnt(3, 0, 0), gp_Pnt(0, 2, 0)), line3(gp_Pnt(0, 2, 0), gp_Pnt(-1, 0, 0)),
+              line3(gp_Pnt(-1, 0, 0), gp_Pnt(0, -2, 0)), line3(gp_Pnt(0, -2, 0), gp_Pnt(3, 0, 0))}},
+            tight3),
       probe("S12c", {boxXY(1, -5, 11, 5)}, tight5),
       probe("S12c_away", {boxXY(-11, -5, -1, 5)}, tight5),
       probe("S12_edge_on_axis", {boxXY(-1, -2, 3, 2)}, tight3),
