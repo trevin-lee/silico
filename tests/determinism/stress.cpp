@@ -1,7 +1,8 @@
 // Determinism stress probe: ~600 randomized OCCT operations from a seeded
 // integer generator, each written as exact bits (or its exact error), so
 // builds on different machines can be compared bit for bit. After them come
-// the sweeps (docs/ports/sweep.md, section 8), built by the kernel's recipe.
+// the sweeps (docs/ports/sweep.md, section 7, The stress test's sweeps), swept by
+// the kernel's recipe.
 // Usage: stress <output.json> [cases]   (cases: how many of the 605; the sweeps follow)
 
 #include <BRepAlgoAPI_Common.hxx>
@@ -305,7 +306,18 @@ std::string escape(const std::string& s) {
   return out;
 }
 
-// ---- Sweeps (M6.S1, docs/ports/sweep.md, section 8) ----
+// A thrown case's entry, its closing brace left off: the type and message as OCCT 7.9 gives
+// them (its Standard_Failure isn't a std::exception), or a std::exception's message.
+std::string failureBody(const Standard_Failure& e) {
+  const char* message = e.GetMessageString();
+  return std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
+         escape(message != nullptr ? message : "") + "\"";
+}
+std::string failureBody(const std::exception& e) {
+  return std::string("{\"error\": \"std: ") + escape(e.what()) + "\"";
+}
+
+// ---- Sweeps (M6.S1, docs/ports/sweep.md, section 7, The stress test's sweeps) ----
 //
 // Each built by the kernel's own recipe (crates/silico-kernel/cpp/sweep.h): a profile's face,
 // built as MakeFaces builds one (its outer loop counter-clockwise about its normal, its holes
@@ -413,8 +425,8 @@ TopoDS_Face profileFace(const SweepCase& c) {
 }
 
 // The path as the kernel's request would give it: its points in walking order (an open path's
-// last too), each curve's frame x the path sketch's x, `pathX`.
-TopoDS_Wire pathWire(const SweepCase& c, const gp_Dir& pathX) {
+// last too), each curve's frame x the path sketch's x, `c.pathX`.
+TopoDS_Wire pathWire(const SweepCase& c) {
   std::vector<gp_Pnt> points;
   std::vector<silico_sweep::PathCurve> curves;
   for (const Curve3& k : c.path) {
@@ -433,9 +445,9 @@ TopoDS_Wire pathWire(const SweepCase& c, const gp_Dir& pathX) {
       curve.kind = silico_sweep::PathCurve::Line;
     } else if (k.kind == Curve3::Arc) {
       curve.kind = silico_sweep::PathCurve::Arc;
-      curve.frame = gp_Ax2(k.c, k.axis, pathX);
+      curve.frame = gp_Ax2(k.c, k.axis, c.pathX);
       curve.radius = k.r;
-      std::pair<double, double> range = arcRange(k, pathX);
+      std::pair<double, double> range = arcRange(k, c.pathX);
       curve.first = range.first;
       curve.last = range.second;
     } else {
@@ -507,6 +519,12 @@ std::vector<SweepCase> sweepProbes() {
   const gp_Pnt joint = xz(20 - h, 10);
   const std::vector<Curve3> scurve = {arc3(xz(0, 0), xz(20, 0), kUp, joint),
                                       arc3(joint, xz(2 * (20 - h) - 20, 20), kDown, xz(2 * (20 - h), 20))};
+  // A half turn r 10 from the origin, up and back down to (20, 0, 0); and an arc r 10 from the
+  // origin just past a quarter turn (2 atan 1.01, about 90.57 degrees), its end heading down
+  // by a hundredth.
+  const std::vector<Curve3> half = {arc3(xz(0, 0), xz(10, 0), kUp, xz(20, 0))};
+  const Turn past = turnOf(1.01);
+  const std::vector<Curve3> pastQuarter = {arc3(xz(0, 0), xz(10, 0), kUp, xz(10 - 10 * past.c, 10 * past.s))};
   return {
       probe("S1", {discXY(0, 0, 1)}, {line3(xz(0, 0), xz(0, 1))}),
       probe("S3", {discXY(0, 0, 2)}, {line3(xz(0, 0), xz(0, 50))}),
@@ -524,9 +542,16 @@ std::vector<SweepCase> sweepProbes() {
       probe("S8_fixed", {discXY(20, 0, 2)}, ring, false, fixed),
       probe("S13", {boxXY(3, -2, 7, 2)}, quarter),
       probe("S13_fixed", {boxXY(3, -2, 7, 2)}, quarter, true, fixed),
+      // The rule for a fixed path at its edges (section 7): one that turns back toward the
+      // plane, and one that runs along it.
+      probe("S13_fixed_back", {discXY(0, 0, 2)}, half, true, fixed),
+      probe("S13_fixed_past", {discXY(0, 0, 2)}, pastQuarter, true, fixed),
+      probe("S5_fixed", {discXY(0, 0, 2)}, lal, true, fixed),
       probe("S14", {boxXY(1, -1, 3, 1)}, scurve),
       probe("S12", {discXY(0, 0, 5)}, tight3),
       probe("S12b", {discXY(0, 0, 3)}, tight3),
+      // The rule for a tight arc just past its edge: S12b's disc 0.01 past the axis.
+      probe("S12b_past", {discXY(0, 0, 3.01)}, tight3),
       probe("S12c", {boxXY(1, -5, 11, 5)}, tight5),
       probe("S12c_away", {boxXY(-11, -5, -1, 5)}, tight5),
       probe("S12_edge_on_axis", {boxXY(-1, -2, 3, 2)}, tight3),
@@ -914,7 +939,7 @@ std::string sweepEntry(const SweepCase& c) {
   std::string body;
   try {
     const TopoDS_Face face = profileFace(c);
-    const TopoDS_Wire path = pathWire(c, c.pathX);
+    const TopoDS_Wire path = pathWire(c);
     silico_sweep::Swept s = silico_sweep::sweep(face, path, c.open, c.orientation);
     std::string placed = "\"placements\": [";
     for (size_t i = 0; i < s.placements.size(); ++i) placed += (i ? ", \"" : "\"") + hexd(s.placements[i]) + "\"";
@@ -928,13 +953,9 @@ std::string sweepEntry(const SweepCase& c) {
               ", \"walls\": \"" + wallsOf(s, path) + "\"";
     }
   } catch (const Standard_Failure& e) {
-    // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
-    // std::exception).
-    const char* message = e.GetMessageString();
-    body = std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
-           escape(message != nullptr ? message : "") + "\"";
+    body = failureBody(e);
   } catch (const std::exception& e) {
-    body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\"";
+    body = failureBody(e);
   }
   return body + ", " + sweepNumbers(c) + "}";
 }
@@ -960,13 +981,9 @@ int main(int argc, char** argv) {
     try {
       body = summarize(makeCase(kind, r), kind == 10);
     } catch (const Standard_Failure& e) {
-      // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
-      // std::exception).
-      const char* message = e.GetMessageString();
-      body = std::string("{\"error\": \"") + escape(e.DynamicType()->Name()) + ": " +
-             escape(message != nullptr ? message : "") + "\"}";
+      body = failureBody(e) + "}";
     } catch (const std::exception& e) {
-      body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\"}";
+      body = failureBody(e) + "}";
     }
     std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(), i + 1 == cases ? "" : ",");
   }

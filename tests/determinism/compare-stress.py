@@ -25,7 +25,11 @@ def main(a_path, b_path):
     worst = []
     for case, ra in a.items():
         kind = SWEEP if case.startswith("sweep") else int(case.split("kind")[1])
-        rb = b[case]
+        rb = b.get(case)
+        if rb is None:
+            per_kind[kind][1] += 1
+            worst.append(f"  {case}: missing from B")
+            continue
         if ra == rb:
             per_kind[kind][0] += 1
             if "error" in ra:
@@ -35,6 +39,11 @@ def main(a_path, b_path):
         detail = []
         if "error" in ra or "error" in rb:
             detail.append(f"error A={ra.get('error')!r} B={rb.get('error')!r}")
+        elif ra.keys() != rb.keys():
+            # One built where the other wasn't (a sweep's not_done and status, say).
+            only = sorted(ra.keys() ^ rb.keys())
+            detail.append(f"fields only in one: {only}; not_done A={ra.get('not_done')!r} "
+                          f"B={rb.get('not_done')!r}, status A={ra.get('status')!r} B={rb.get('status')!r}")
         else:
             for k, va in ra.items():
                 if va != rb[k]:

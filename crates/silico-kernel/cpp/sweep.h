@@ -2,8 +2,10 @@
 // 1.1.3's PartDesign Pipe call, one BRepOffsetAPI_MakePipeShell for each of the profile's
 // loops, set up as FeaturePipe.cpp's setupAlgorithm sets it, its ends faced on the wires
 // the makers end on, and the solid assembled from those faces, nothing sewn. The kernel's
-// sweep and the stress test's (tests/determinism/stress.cpp) both build theirs here, so the
-// stress test proves the kernel's own recipe.
+// sweep and the stress test's (tests/determinism/stress.cpp) both sweep here, so the stress
+// test proves the kernel's own sweep step; the profile's face it sweeps the harness builds
+// as make_faces does, by its own copy until M6.S2 shares one builder (docs/ports/sweep.md,
+// section 8).
 //
 // Header only, so the stress harness compiles it without the bridge. It calls no platform
 // math function.
@@ -41,7 +43,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <vector>
 
 namespace silico_sweep {
@@ -72,8 +73,9 @@ struct PathCurve {
 };
 
 // The path as one wire: each point a vertex the curves meeting there share, each curve an
-// edge walked forward, built as a profile's loop is (bridge.cpp's make_faces); closed when
-// its last curve ends where its first starts, or it is a circle.
+// edge walked forward, as bridge.cpp's make_faces builds a profile's loop (a copy of its
+// steps until M6.S2 shares one builder); closed when its last curve ends where its first
+// starts, or it is a circle.
 inline TopoDS_Wire make_path(const std::vector<gp_Pnt> &points,
                              const std::vector<PathCurve> &curves) {
   const double tolerance = Precision::Confusion();
@@ -284,8 +286,9 @@ inline TopoDS_Face end_face(const std::vector<TopoDS_Shape> &wires, const TopoDS
 // there; then nothing is turned to face outward after, and a solid that comes out inside out
 // crossed itself. Nothing here checks that the solid doesn't overlap itself:
 // BRepAlgoAPI_Check's self-interference test finds it, but costs hundreds of times the sweep
-// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. On an open path the ends are faced on the makers' first and last wires;
-// on a closed path the outer loop's shell bounds the solid and each hole's is a void in it.
+// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. On an open
+// path the ends are faced on the makers' first and last wires; on a closed path the outer
+// loop's shell bounds the solid and each hole's is a void in it.
 // OCCT's exceptions pass through.
 inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
                    Orientation orientation) {

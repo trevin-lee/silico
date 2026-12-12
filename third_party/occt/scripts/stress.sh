@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 123
+# stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 127
 # sweeps built by the kernel's recipe) 10 times against the OCCT built by build.sh and
 # requires every run to match the committed reference byte for byte, and every sweep to match
 # its values by hand (check-sweep-hand.py).

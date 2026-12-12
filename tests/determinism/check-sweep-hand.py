@@ -1,4 +1,5 @@
-"""The stress test's sweeps, checked by hand (docs/ports/sweep.md, section 8, M6.S1).
+"""The stress test's sweeps, checked by hand (docs/ports/sweep.md, section 7, The stress test's
+sweeps; M6.S1).
 
 Usage: python3 -I check-sweep-hand.py <run.json>
 
@@ -20,12 +21,14 @@ the path's curves. From them alone, never from OCCT's measures, this works out:
 It also applies the core's rules (docs/ports/sweep.md, section 7, and decisions 4 and 6), which
 stand in for OCCT's self-interference check, too costly to run on a rebuild: a profile carried
 along an arc must not reach past the arc's axis (touching it at a point is allowed, an edge along
-it isn't), and a closed path isn't swept `fixed` (it folds back on itself). Every case the rules
-take must be valid and not inside out, have the volume worked out here to 1e-7 of it, the faces
-a wall for each profile edge and path curve (each pairing one of each, by OCCT's history) and the
-two ends on an open path, and each loop placed where the core would place it. Each probe of
-section 2 must also have the volume the note worked out another way, or the note's verdict. The
-verdicts of the cases the rules refuse are counted: what OCCT would have built without them.
+it isn't); and a `fixed` path must never turn back toward the profile's plane, nor run along it
+(so a closed path, which always turns back, isn't swept `fixed`). Every case the rules take must
+be valid and not inside out, have the volume worked out here to 1e-7 of it (and, on a path of
+lines, the centre of mass), the faces a wall for each profile edge and path curve (each pairing
+one of each, by OCCT's history) and the two ends on an open path, and each loop placed where the
+core would place it. Each probe of section 2 must also have the volume the note worked out
+another way, or the note's verdict. The cases the rules refuse must be exactly those listed
+here, with OCCT's verdicts counted: what it would have built without the rules.
 """
 
 import json
@@ -57,6 +60,7 @@ PROBES = {
     "S14": 80 * PI / 3,
     "S12b": 13.5 * PI**2,
     "S12c_away": 550 * PI,
+    "S23": 4 * PI * (29 + 15 * PI),
 }
 # The probes the core's rules refuse, or OCCT builds wrong (section 2): what the rules say, and
 # OCCT's verdict without them.
@@ -67,11 +71,30 @@ PROBE_VERDICTS = {
     "S12_edge_on_axis": ("an edge on an axis", "not done"),
     # A closed path swept fixed folds back on itself, its volume none.
     "S8_fixed": ("closed fixed", "inside out"),
+    # Just past the edge of the rule: S12b's disc 0.01 past the axis, built valid, overlapping
+    # itself.
+    "S12b_past": ("past an axis", "built"),
+    # A fixed path that turns back toward the plane: built valid, of no volume (4e-13), as
+    # FreeCAD builds it. One just past the edge, heading down by a hundredth at its end: built
+    # valid, its fold over the last hundredth counted out (4π times its end's rise, not its
+    # highest). One that runs along the plane (S5's path): built valid, its volume the area
+    # times the rise (160π), its last stretch a sheet of no thickness.
+    "S13_fixed_back": ("turns back", "built"),
+    "S13_fixed_past": ("turns back", "built"),
+    "S5_fixed": ("runs along the plane", "built"),
     # A path that comes back past its start: no rule refuses it, and OCCT builds it as
     # FreeCAD does, valid, its overlap counted twice (a known wrong result, decision 6).
     "S23": (None, "built"),
 }
-PROBES["S23"] = 4 * PI * (29 + 15 * PI)
+# The randomized sweeps the rules refuse: a profile past a tight arc's axis, and every closed
+# path swept fixed. Any other refused, or one of these taken, fails: the rules' edges are
+# pinned here as the probes pin them.
+REFUSED = {
+    **{f"sweep{k:03d}": "past an axis" for k in (14, 24, 34, 44, 54, 64)},
+    **{f"sweep{k:03d}": "closed fixed" for k in range(9, 100, 10)},
+}
+# How many cases the rules take, each checked by hand.
+TAKEN = 102
 
 
 def num(h):
@@ -239,9 +262,8 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
     normalized (for a profile square to the path, the reach toward the arc's centre no more
     than its radius). Returns None if every arc keeps it, "past" if one reaches past, "edge" if
     an edge of the profile lies along an axis."""
-    origin, n0, _ = plane
-    first = path[pieces[0][0]]
-    n0 = normal if dot(normal, tangent_at(first, pieces[0][1])) > 0 else mul(normal, -1)
+    origin = plane[0]
+    n0 = leaving(path, pieces, normal)
     # The motion carrying the profile from where it is: q ↦ Q q + t, Q's columns.
     cols = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     t = [0.0, 0.0, 0.0]
@@ -292,11 +314,45 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
     return worst
 
 
+def fixed_rule(path, n):
+    """The core's rule for a `fixed` path, `n` the profile's normal the way the path leaves the
+    plane: the path's direction never has a negative component along `n` (it never turns back
+    toward the plane), and no line of it has none (runs along the plane). Returns None if the
+    path keeps it, "turns back", or "runs along the plane". A closed path always turns back. No
+    arc runs along the plane: a path is one sketch's, in one plane, and one parallel to the
+    profile's never leaves it."""
+    worst = None
+    for k in path:
+        if k["kind"] == "line":
+            v = dot(n, unit(sub(k["b"], k["a"])))
+            if v < -1e-9:
+                return "turns back"
+            if abs(v) <= 1e-9:
+                worst = "runs along the plane"
+            continue
+        # The direction φ along from the start: cos φ (axis × e) - sin φ e, e the unit radius.
+        e = unit(sub(k["a"], k["c"]))
+        p, q = dot(n, cross(k["axis"], e)), -dot(n, e)
+        amp = math.hypot(p, q)
+        end = turn(k)
+        lowest = min(p, p * math.cos(end) + q * math.sin(end))
+        if (math.atan2(q, p) + PI) % (2 * PI) <= end:
+            lowest = -amp
+        if lowest < -1e-9:
+            return "turns back"
+    return worst
+
+
+def leaving(path, pieces, normal):
+    """The profile's normal the way the path leaves its plane where the sweep starts."""
+    first = path[pieces[0][0]]
+    return normal if dot(normal, tangent_at(first, pieces[0][1])) > 0 else mul(normal, -1)
+
+
 def follow_volume(path, pieces, area, centroid, normal):
     """The volume swept by the profile carried rigidly along the pieces (Cavalieri on lines,
     Pappus on arcs), its normal taken along the path's direction where it starts."""
-    first = path[pieces[0][0]]
-    n = normal if dot(normal, tangent_at(first, pieces[0][1])) > 0 else mul(normal, -1)
+    n = leaving(path, pieces, normal)
     g = centroid
     volume = 0.0
     for i, s0, s1 in pieces:
@@ -321,6 +377,7 @@ def main(path_):
     verdicts = {}
     checked = 0
     worst = 0.0
+    seen = set()
     for key, entry in run.items():
         if not key.startswith("sweep"):
             continue
@@ -331,6 +388,7 @@ def main(path_):
         loops = [[curve(k) for k in loop] for loop in case["loops"]]
         path = [curve(k) for k in case["path"]]
         is_probe = key.startswith("sweep_")
+        seen.add(expect)
 
         def fail(why):
             failures.append(f"{key} ({expect}): {why}")
@@ -360,7 +418,7 @@ def main(path_):
             along = sum(length(path[j]) for j in range(i)) + s
         # The core's rules.
         if case["orientation"] == "fixed":
-            refused = None if open_ else "closed fixed"
+            refused = fixed_rule(path, leaving(path, pieces, nn)) if open_ else "closed fixed"
         else:
             refused = reaches_past_axis(path, pieces, loops, plane, nn)
             refused = {None: None, "past": "past an axis", "edge": "an edge on an axis"}[refused]
@@ -373,10 +431,14 @@ def main(path_):
                 fail(f"the core's rules say {refused}, the note's {want_refused}")
             if verdict != want:
                 fail(f"OCCT's verdict is {verdict}, the note's {want}")
-            if expect in PROBES and abs(num(entry["volume"][0]) - PROBES[expect]) / PROBES[expect] > TOLERANCE:
+            elif expect in PROBES and abs(num(entry["volume"][0]) - PROBES[expect]) / PROBES[expect] > TOLERANCE:
                 fail(f"volume {num(entry['volume'][0])!r}, the note's {PROBES[expect]!r}")
             continue
+        if not is_probe and refused != REFUSED.get(key):
+            fail(f"the core's rules say {refused}, this script's list {REFUSED.get(key)}")
         if refused:
+            if is_probe:
+                fail(f"the core's rules refuse it ({refused}), and the note builds it")
             continue
 
         # A case the rules take.
@@ -407,6 +469,15 @@ def main(path_):
             note = PROBES[expect]
             if abs(got - note) / note > TOLERANCE:
                 fail(f"volume {got!r}, the note's {note!r}")
+        if all(k["kind"] == "line" for k in path):
+            # A path of lines (tangent, so in one line) translates the profile: the centre of
+            # mass is the profile's centroid moved half the path.
+            move = sub(point_at(path[-1], length(path[-1])), path[0]["a"])
+            want_g = add(centroid, mul(move, 0.5))
+            got_g = [num(entry[c][0]) for c in ("cx", "cy", "cz")]
+            size = max(1.0, norm(move), max(norm(sub(k["a"], centroid)) for k in loops[0]))
+            if norm(sub(got_g, want_g)) > PLACE_TOLERANCE * size:
+                fail(f"centre of mass {got_g!r}, by hand {want_g!r}")
         # The faces: a wall for each profile edge and path curve, each from one of each, and
         # the two ends of an open path.
         edges = sum(len(loop) for loop in loops)
@@ -421,6 +492,11 @@ def main(path_):
         faces = int(entry["counts"].split("/")[0])
         if faces != len(walls):
             fail(f"{faces} faces, {len(walls)} accounted for")
+
+    for name in sorted((set(PROBES) | set(PROBE_VERDICTS)) - seen):
+        failures.append(f"sweep_{name}: no such probe in the run")
+    if checked != TAKEN:
+        failures.append(f"{checked} cases taken by the rules, {TAKEN} expected")
 
     for group in sorted(verdicts):
         counts = ", ".join(f"{v} {len(k)}" for v, k in sorted(verdicts[group].items()))

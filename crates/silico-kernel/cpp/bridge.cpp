@@ -1271,8 +1271,9 @@ std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> poi
       break;
     }
     case CurveKind::Arc: {
-      edges.push_back(silico_arc::make_arc_edge(frame, curve.radius, vertex(curve.start), vertex(curve.end),
-                                    curve.first, curve.last, tolerance));
+      edges.push_back(silico_arc::make_arc_edge(frame, curve.radius, vertex(curve.start),
+                                                vertex(curve.end), curve.first, curve.last,
+                                                tolerance));
       break;
     }
     case CurveKind::Circle: {
