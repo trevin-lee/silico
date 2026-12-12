@@ -144,6 +144,8 @@ mod face_sketch_read;
 mod fingerprint;
 #[path = "helix_gate.rs"]
 mod helix_gate;
+#[path = "helix_names.rs"]
+mod helix_names;
 #[path = "hole_document.rs"]
 mod hole_document;
 #[path = "hole_sizes.rs"]

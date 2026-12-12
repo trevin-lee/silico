@@ -23,7 +23,11 @@
 //!                                  the base solid's, placed at `instance`
 //! source   = ( "M" | "G" | "I" ) [ place ] " " [ role " " ] name
 //!                                  a role under `hole` only, its name a sketch's point
-//!                                  (scheme 8, docs/ports/hole.md, 7.6)
+//!                                  (scheme 8, docs/ports/hole.md, 7.6); `turn` count under
+//!                                  `helix` and `helix_cut` only, `G`, its name a sketch's
+//!                                  curve or point, count 1 to 100, required where a
+//!                                  curve's face or a point's edge is named
+//!                                  (docs/ports/helix.md, 7.5)
 //! role     = "top" | "bore_wall" | "bore_floor" | "sink" | "wall" | "floor" | "tip"
 //!                                  a profile curve's: under `Face` or `Edge`
 //!          | "rim" | "bore_rim" | "bore_corner" | "bore_step" | "sink_rim" | "sink_step"
@@ -38,6 +42,7 @@
 //!          | "linear_pattern" | "polar_pattern" | "mirror"      the only ones that copy
 //!          | "shell"                                            scheme 7's (a shell's wall)
 //!          | "hole"                                             scheme 8's, its sources' roles
+//!          | "helix" | "helix_cut"                              the helix's, its sources' turns
 //!          | "sketch"                    `Face1` (its only region), its IDs, `U` and `L` only
 //! kind     = "Vertex" | "Edge" | "Face" | "Solid"
 //! id       = 8 characters of the ID alphabet
@@ -68,7 +73,7 @@ use super::build::{MOST_DEPTH, MOST_SOURCES, MOST_WEIGHT};
 use super::{
     Copied, Instance, Name, OpCode, Place, PrimitiveKind, Raw, Relation, Role, Source, TypeWord,
 };
-use crate::document::{ElementId, FeatureId, Made, Operation};
+use crate::document::{ElementId, FeatureId, MAX_HELIX_TURNS, Made, Operation};
 use crate::kernel::{ElementKind, ElementRef};
 
 /// Why a name's text isn't a name: what's wrong, and where (the column, from 1, in
@@ -596,9 +601,18 @@ impl Reader<'_> {
         };
         let place = self.place()?;
         self.expect(" ")?;
+        let turn_at = self.at;
+        let turn = self.turn(operation)?;
         let role = self.role(operation, kind)?;
         let name_at = self.at;
         let name = self.name(depth + 1)?;
+        let name = self.turned(
+            turn.map(|turn| (turn, turn_at)),
+            name_at,
+            name,
+            (operation, kind),
+            relation,
+        )?;
         let point = matches!(
             name,
             Name::Sketch {
@@ -626,8 +640,8 @@ impl Reader<'_> {
             }
             None => name,
         };
-        // A role is a level of its own, as the builder counts it.
-        if role.is_some() {
+        // A role or a turn is a level of its own, as the builder counts it.
+        if role.is_some() || matches!(name, Name::Turn { .. }) {
             self.height += 1;
             self.weight += 1;
             if self.weight > MOST_WEIGHT {
@@ -642,6 +656,98 @@ impl Reader<'_> {
             // Not a name's identity: what OCCT's list said, which the text doesn't hold.
             position: Raw(None),
             name: Arc::new(name),
+        })
+    }
+
+    /// A source's turn and its space, if the text writes one here: `turn` and a count, 1 to
+    /// [`MAX_HELIX_TURNS`] (docs/ports/helix.md, 7.5), under a helix or a helix cut only.
+    fn turn(&mut self, operation: OpCode) -> Result<Option<NonZeroU32>, NameError> {
+        let rest = self.text.get(self.at..).unwrap_or_default();
+        if !rest.starts_with(b"turn") || !rest.get(4).is_some_and(u8::is_ascii_digit) {
+            return Ok(None);
+        }
+        if !matches!(operation, OpCode::Helix | OpCode::HelixCut) {
+            return Err(self.error(&format!(
+                "a turn is a helix's: a {}'s sources have none",
+                operation.word()
+            )));
+        }
+        self.at += 4;
+        let count_at = self.at;
+        let turn = self.count()?;
+        if turn.get() > MAX_HELIX_TURNS {
+            self.at = count_at;
+            return Err(self.error(&format!(
+                "a helix makes at most {MAX_HELIX_TURNS} turns: turn{turn} is none of them"
+            )));
+        }
+        self.expect(" ")?;
+        Ok(Some(turn))
+    }
+
+    /// `name`, a source of an element of `kind` that `operation` made, `relation` its, in
+    /// `turn` if the text wrote one (and where, its name at `name_at`): a helix's side and
+    /// where its turns meet are named by their turn, and nothing else is (docs/ports/helix.md,
+    /// 7.5). A turn is of what the helix generated from a sketch's curve or point (or a
+    /// circle's vertex): a curve's names the face it swept or the edge where the turn ends;
+    /// a point's, the edge it swept or the vertex where the turn ends. Under a helix, what a
+    /// turn names, a face from a curve or an edge from a point, is refused without one.
+    fn turned(
+        &mut self,
+        turn: Option<(NonZeroU32, usize)>,
+        name_at: usize,
+        name: Name,
+        (operation, kind): (OpCode, ElementKind),
+        relation: Relation,
+    ) -> Result<Name, NameError> {
+        let sketchs = name.type_word() == TypeWord::Operation(OpCode::Sketch)
+            && matches!(name.kind(), ElementKind::Edge | ElementKind::Vertex);
+        // Whether `kind` is what the element swept (a curve's face, a point's edge), or
+        // where a turn ends (a curve's edge, a point's vertex); none for any other pair.
+        let swept =
+            match (name.kind(), kind) {
+                (ElementKind::Edge, ElementKind::Face)
+                | (ElementKind::Vertex, ElementKind::Edge) => Some(true),
+                (ElementKind::Edge, ElementKind::Edge)
+                | (ElementKind::Vertex, ElementKind::Vertex) => Some(false),
+                _ => None,
+            };
+        let Some((turn, turn_at)) = turn else {
+            if matches!(operation, OpCode::Helix | OpCode::HelixCut)
+                && relation == Relation::Generated
+                && sketchs
+                && swept == Some(true)
+            {
+                self.at = name_at;
+                return Err(self.error(
+                    "a helix names what it swept by its turn, before the sketch's element (`G turn1 <sketch>.sketch.Edge.<id>`)",
+                ));
+            }
+            return Ok(name);
+        };
+        if !sketchs {
+            self.at = name_at;
+            return Err(self.error(
+                "a turn is of a sketch's curve or point (`<sketch>.sketch.Edge.<id>`, `<sketch>.sketch.Vertex.<id>`)",
+            ));
+        }
+        if swept.is_none() {
+            self.at = turn_at;
+            let made = match name.kind() {
+                ElementKind::Edge => {
+                    "a curve's turn names the face it swept or the edge where the turn ends"
+                }
+                _ => "a point's turn names the edge it swept or the vertex where the turn ends",
+            };
+            return Err(self.error(&format!("a turn names no {} here: {made}", kind.word())));
+        }
+        if relation != Relation::Generated {
+            self.at = turn_at;
+            return Err(self.error("a turn is of what a helix generated (`G`)"));
+        }
+        Ok(Name::Turn {
+            turn,
+            of: Arc::new(name),
         })
     }
 

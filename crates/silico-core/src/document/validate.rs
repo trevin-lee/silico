@@ -42,7 +42,7 @@ const MAX_SWEEP_NM: i64 = (MAX_LENGTH * 1e6) as i64;
 /// The most turns a helix may make (docs/ports/helix.md, decision 10): fewer than the
 /// kernel's [`silico_protocol::MAX_HELIX_TURNS`], which can be raised to it once new stress
 /// entries hold it.
-pub const MAX_HELIX_TURNS: i64 = 100;
+pub const MAX_HELIX_TURNS: u32 = 100;
 
 /// A helix's last part turn is at least one of this many parts of a turn
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
@@ -322,7 +322,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
         {
             let (p, h) = (pitch.nm(), height.nm());
             let (whole, rest) = (h / p, h % p);
-            if h > MAX_HELIX_TURNS * p {
+            if h > i64::from(MAX_HELIX_TURNS) * p {
                 problems.add(|| {
                     refuse(
                         "extent.height",
@@ -331,7 +331,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         ),
                         format!(
                             "make the height at most {} mm, or the pitch larger",
-                            Length::from_nm(MAX_HELIX_TURNS * p)
+                            Length::from_nm(i64::from(MAX_HELIX_TURNS) * p)
                         ),
                     )
                 });
