@@ -238,7 +238,8 @@ fn an_attachment_is_read_from_its_note_and_refused_when_malformed() {
     };
     assert!(at([3.0, -4.0, 0.0], [0.0, 0.0, -1.0], 90.0).in_plane());
     assert!(at([0.0; 3], [1.0, 0.0, 0.0], 0.0).in_plane());
-    assert!(at([0.0; 3], [1.0, 0.0, 0.0], 360.0).in_plane());
+    // A whole turn about another axis isn't none in FreeCAD's arithmetic.
+    assert!(!at([0.0; 3], [1.0, 0.0, 0.0], 360.0).in_plane());
     assert!(!at([0.0, 0.0, 1e-9], [0.0, 0.0, 1.0], 0.0).in_plane());
     assert!(!at([0.0; 3], [1.0, 0.0, 0.0], 30.0).in_plane());
     assert!(!at([0.0; 3], [0.0, 1e-9, 1.0], 30.0).in_plane());

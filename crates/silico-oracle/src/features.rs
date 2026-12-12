@@ -139,8 +139,13 @@ impl Attachment {
         };
         let triple = |key: &str| numbers(key, 3).map(|n| [n[0], n[1], n[2]]);
         let axis = triple("axis")?;
-        if axis == [0.0; 3] {
-            return Err("its FreeCAD attachment's axis is no direction".to_owned());
+        // FreeCAD makes the axis a unit by its length, sqrt(x² + y² + z²), and keeps +z
+        // without a word for one whose square underflows or overflows (`Rotation::setValue`).
+        let square: f64 = axis.iter().map(|c| c * c).sum();
+        if !square.is_normal() {
+            return Err(format!(
+                "its FreeCAD attachment's axis is no direction FreeCAD can make: {axis:?}, its length squared {square:e}"
+            ));
         }
         let reversed = match found.get("reversed") {
             Some(&"true") => true,
@@ -157,10 +162,12 @@ impl Attachment {
     }
 
     /// Whether it moves what it attaches only within the plane its mode gives: no move along
-    /// z, and a turn, if any, about z, so a sketch on a datum stays on the datum's plane.
+    /// z, and a turn about z, or none, so a sketch on a datum stays on the datum's plane. A
+    /// whole number of turns about another axis isn't none: FreeCAD turns degrees into
+    /// radians and reduces them by its own 2π, which leaves a large one a tilt.
     pub fn in_plane(&self) -> bool {
         let [x, y, _] = self.axis;
-        self.offset[2] == 0.0 && (self.angle % 360.0 == 0.0 || (x == 0.0 && y == 0.0))
+        self.offset[2] == 0.0 && (self.angle == 0.0 || (x == 0.0 && y == 0.0))
     }
 }
 
@@ -364,6 +371,19 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
             .map(|f| part_design(f, features, &index))
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{id} ({name}): {e}"))?;
+        // A case on a construction plane is about where its frame lands, which a frame turned
+        // or flipped keeps the volume, area, and counts of: only its centre of mass tells.
+        let on_plane = model.iter().any(|f| {
+            matches!(
+                f,
+                PartDesignFeature::Datum(_) | PartDesignFeature::SketchOnDatum { .. }
+            )
+        });
+        if on_plane && expected.center.is_none() {
+            return Err(format!(
+                "{id} ({name}) is built on a construction plane, but its note doesn't give its center, which alone pins where the plane's frame lands"
+            ));
+        }
         found.push(FeatureCase {
             name,
             note,

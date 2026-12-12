@@ -363,6 +363,9 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A case the reference side builds from the other side's answer (an element described by Silico, found by geometry in FreeCAD) when that side refused it: the case must come back a difference, not abort the batch
 - Bounded point-to-face distances where the foot lands off the face (a hole's centre, in the hole): check OCCT's extrema against the point's distance from that face's mesh triangles, an independent answer to the mesh's deflection, for every hole centre against every flat face of a real part
 
+- Axis-angle values handed to another program that normalizes the axis itself (FreeCAD's `Rotation(axis, angle)` keeps +z when \|axis\| underflows or overflows: (1e-320, 0, 0) or (1e200, 0, 0) turn about z, without a word), and "whole turns" judged by `angle % 360 == 0` while the consumer turns degrees to radians and reduces by its own 2π (360 × 7e11° leaves 1e-3 rad): check both in the consumer's arithmetic
+- A case whose point is where something lands (a frame, a datum) but whose expected values are optional past the volume: a mirrored or turned frame keeps volume, area, and counts; require the centre for those cases at load
+
 ## Import
 
 - Malformed STEP, STL, or 3MF: truncated files, wrong units, inverted normals, non-manifold meshes, zero-area triangles
