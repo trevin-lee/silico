@@ -553,6 +553,7 @@ fn a_loose_face_beside_the_solid_is_refused_whatever_is_removed() {
                 .err()
                 .map(|e| e.refusal().clone()),
             Some(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 1,
                 loose: LooseElements {
                     faces: 1,

@@ -69,6 +69,8 @@ struct CopyPlacement;
 enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
+struct DraftHow;
+struct DraftReport;
 enum class PlacementKind : uint8_t;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
@@ -419,6 +421,23 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
                                    rust::Vec<FaceDistance> &offsets, uint32_t &status);
+
+// `shape`'s `faces` (numbered from 1 in TopExp::MapShapes order, given in increasing order)
+// drafted by OCCT's BRepOffsetAPI_DraftAngle: each `Add`ed in turn with the pull `how.pull`,
+// the angle `how.angle` (radians), the neutral plane through `how.point` square to
+// `how.normal`, and Flag true (FreeCAD 1.1.3's PartDesign Draft), then built. No face is
+// added after one is refused (docs/ports/draft.md, section 1). When OCCT refuses, returns
+// null and writes to `report` the stage (an Add, naming its face, or the Build), its
+// Status() by name (DraftStatus's numbers, 1000 and on for one this bridge doesn't know),
+// and the input's element ProblematicShape() names, by kind and number (0 where it names
+// none of the input's). When built, appends the history of `shape` as input 0 by
+// ModifiedShape: each face, edge, and vertex Kept where the result has it, else Modified
+// into its image at position 1 (0 where the result hasn't it); and to `drafted`, in
+// increasing order, each face of `shape` whose Generated list holds a face of the result.
+// Throws if a face number isn't the shape's.
+std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> faces, DraftHow how,
+                             rust::Vec<HistoryEntry> &history, rust::Vec<uint32_t> &drafted,
+                             DraftReport &report);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

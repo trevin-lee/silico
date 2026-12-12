@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::primitive::{InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, format_number};
-use crate::{ElementCounts, ElementRef, Refusal, Topology};
+use crate::{ElementCounts, ElementRef, Operation, Refusal, Topology};
 
 /// The tolerance a thick solid is built to, in mm: FreeCAD's (`Precision::Confusion()`, which
 /// `PartDesign::Thickness` passes OCCT).
@@ -204,6 +204,7 @@ pub fn thick_solid_refusal(
 ) -> Option<Refusal> {
     if counts.solids != 1 || loose.any() {
         Some(Refusal::NotOneSolid {
+            operation: Operation::ThickSolid,
             solids: counts.solids,
             loose,
         })
@@ -338,6 +339,7 @@ mod tests {
         assert_eq!(
             thick_solid_refusal(counts(12, 24, 16, 2), none, &[99]),
             Some(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 2,
                 loose: none
             }),
@@ -371,7 +373,11 @@ mod tests {
         ] {
             assert_eq!(
                 thick_solid_refusal(counts(6, 13, 9, 1), loose, &[6]),
-                Some(Refusal::NotOneSolid { solids: 1, loose }),
+                Some(Refusal::NotOneSolid {
+                    operation: Operation::ThickSolid,
+                    solids: 1,
+                    loose
+                }),
                 "{what}"
             );
         }

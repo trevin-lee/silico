@@ -117,6 +117,8 @@ mod copies;
 mod describe;
 #[path = "distance.rs"]
 mod distance;
+#[path = "draft.rs"]
+mod draft;
 #[path = "export.rs"]
 mod export;
 #[path = "extruded_bsplines.rs"]
