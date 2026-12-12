@@ -213,7 +213,7 @@ UNCHANGED = {"M": x_side_drafted(0.0), "T2": leaning(10)}
 # Built and reported done, but not valid: the top turned to meet the bottom at x = 10.
 INVALID = {"D2": 500.0}
 # Each refusal the note found: the step, the status, and the element OCCT blamed. I's is
-# Face3, the fillet its side's tangent chain reached; L' blames Edge2.
+# Face3, the fillet its side's tangent chain reached; L27's and L45's are Edge2.
 REFUSED = {
     "E6": "draft: Add refused Face5: FaceRecomputation, problem Face5",
     "I": "draft: Add refused Face1: FaceRecomputation, problem Face3",
@@ -227,8 +227,10 @@ REFUSED = {
 # three sides it reaches; K's four walls.
 DRAFTED_COUNT = {"H": 8, "K": 4, "T5": 1, "T15": 1, "U": 2}
 
-# The note's volumes by hand (section 2), each worked another way: the solids above must
-# give them.
+# The note's volumes by hand (sections 2 and 7.7), its formulas evaluated here, each worked
+# another way: the solids above must give them to NOTE_AGREEMENT. The note prints some
+# rounded otherwise in their last digits (A's 835.2283612755552, C's 1,002.5514220818518).
+NOTE_AGREEMENT = 1e-9
 NOTE_VOLUMES = {
     "A": 835.2283612755551, "Arev": 1185.1830153792512, "B": 1185.1830153792512,
     "C": 1002.5514220818508, "P": 1596.371799447366, "S": 1000.0, "F": 911.8365096457675,
@@ -276,7 +278,7 @@ def main(path):
     run = json.load(open(path))
     failures = []
     for row, volume in NOTE_VOLUMES.items():
-        if abs(BUILT[row][0].volume - volume) > 1e-9:
+        if abs(BUILT[row][0].volume - volume) > NOTE_AGREEMENT:
             failures.append(f"{row}: its solid's volume {BUILT[row][0].volume!r}, the note's {volume!r}")
     rows = {}
     drafts = 0
@@ -335,7 +337,7 @@ def main(path):
     print(
         f"check-draft-hand: {len(rows)} draft probes agree with their values by hand, every one of"
         f" the {drafts} probes and random drafts built maps its elements one to one, and"
-        f" {harder_one_to_one} of the {harder} harder drafts built do"
+        f" {harder_one_to_one} of the {harder} drafts of OCCT's own tests and harder ones built do"
     )
 
 
