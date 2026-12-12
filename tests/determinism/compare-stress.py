@@ -14,6 +14,8 @@ HELIX = len(KINDS)  # the helices, named helix000 on, after every kind's cases
 KINDS.append("helix")
 SWEEP = len(KINDS)  # the sweeps after the helices, keyed by name (sweep_S1, sweep000)
 KINDS.append("sweep")
+LOFT = len(KINDS)  # the kernel's lofts after the sweeps, keyed by name (loft_L3r, loft000)
+KINDS.append("loft (kernel)")
 
 
 def kind_of(case):
@@ -21,6 +23,8 @@ def kind_of(case):
         return HELIX
     if case.startswith("sweep"):
         return SWEEP
+    if case.startswith("loft"):
+        return LOFT
     return int(case.split("kind")[1])
 
 
