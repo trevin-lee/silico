@@ -1005,9 +1005,320 @@ fn through_the_worker_the_bytes_are_the_same_everywhere_and_refusals_are_data() 
     assert_eq!(error.code(), ErrorCode::InvalidInput);
     assert_eq!(error.parameter(), Some("sections"));
     assert!(
-        error.message().contains("section 1's outer loop has 4 edges, not 1"),
+        error
+            .message()
+            .contains("section 1's outer loop has 4 edges, not 1"),
         "{}",
         error.message()
     );
     assert!(k.loft(&cone, true, false).is_ok());
+}
+
+// Through the core's matching (decision 3(a), `silico_core::loft`): sections as the profile
+// gives them, matched and cut by the core, made into faces, and lofted.
+
+use silico_core::document::ElementId;
+use silico_core::loft::{LoopCurve, Matched, Section, match_sections};
+
+fn element(prefix: char, n: usize) -> ElementId {
+    ElementId::new(&format!("{prefix}{n:07}")).unwrap()
+}
+
+/// The profile's loop of lines through `points`, counter-clockwise, its points numbered from
+/// `first` in order and walked from the one at `start`.
+fn drawn(points: &[[f64; 2]], first: usize, start: usize) -> Vec<LoopCurve> {
+    let m = points.len();
+    let mut curves: Vec<LoopCurve> = (0..m)
+        .map(|i| LoopCurve {
+            id: element('n', first + i),
+            ends: Some([element('p', first + i), element('p', first + (i + 1) % m)]),
+            sent: Curve::Line {
+                start: points[i],
+                end: points[(i + 1) % m],
+            },
+        })
+        .collect();
+    curves.rotate_left(start);
+    curves
+}
+
+fn drawn_circle(center: [f64; 2], radius: f64, n: usize) -> Vec<LoopCurve> {
+    vec![LoopCurve {
+        id: element('c', n),
+        ends: None,
+        sent: Curve::Circle { center, radius },
+    }]
+}
+
+fn on(plane: SketchPlane, outer: Vec<LoopCurve>) -> Section {
+    Section::Face {
+        plane,
+        outer,
+        hole: None,
+    }
+}
+
+/// The square of side 10 turned `turn` radians, a corner at `turn` + 45°.
+fn turned_square(turn: f64) -> Vec<[f64; 2]> {
+    (0..4)
+        .map(|k| {
+            let a = turn + PI / 4.0 + PI / 2.0 * f64::from(k);
+            [5.0 * SQRT_2 * libm::cos(a), 5.0 * SQRT_2 * libm::sin(a)]
+        })
+        .collect()
+}
+
+/// `sections` matched by the core, made, and lofted.
+fn matched_loft(sections: &[Section], ruled: bool, closed: bool) -> Built {
+    let matched = match_sections(sections).unwrap();
+    let shapes: Vec<Option<Shape>> = matched
+        .iter()
+        .map(|m| match m {
+            Matched::Face { regions, .. } => Some(make_faces(regions).unwrap().shape),
+            Matched::Point(_) => None,
+        })
+        .collect();
+    let parts: Vec<LoftPart> = matched
+        .iter()
+        .zip(&shapes)
+        .map(|(m, shape)| match (m, shape) {
+            (_, Some(shape)) => LoftPart::Face(shape),
+            (Matched::Point(p), None) => LoftPart::Point(*p),
+            _ => unreachable!(),
+        })
+        .collect();
+    lofted(&parts, ruled, closed)
+}
+
+#[test]
+fn a_square_to_a_circle_is_cut_by_the_cores_matching_from_every_start() {
+    // L6, the square 10 turned and the circle r 5 20 above (or the circle first), from each
+    // start of the square: the circle cut at its vertex and the corners' angles, the side its
+    // vertex's ray meets cut there. Five walls, 7/15/10, at the values docs/ports/loft.md §2
+    // and §8 have by Simpson's rule (exact for ruled sections): 1,790.307137 at 10°,
+    // 1,789.500746 at 30°, 1,789.676352 at 39°, and 1,789.759034 at 40°. At 45° the vertex's
+    // ray meets a corner: four walls, (20/3)(100 + 25π + 200√2/π), 6/12/8; and so to within
+    // 1.5e-8 rad of 45°, the columns' points 7.5e-8 apart on the circle, while at 3e-8 and
+    // 1e-7 rad short of it there are five again.
+    let four = (20.0 / 3.0) * (100.0 + 25.0 * PI + 200.0 * SQRT_2 / PI);
+    let cases = [
+        (10f64.to_radians(), 1790.307137, (7, 15, 10)),
+        (30f64.to_radians(), 1789.500746, (7, 15, 10)),
+        (39f64.to_radians(), 1789.676352, (7, 15, 10)),
+        (40f64.to_radians(), 1789.759034, (7, 15, 10)),
+        (PI / 4.0, four, (6, 12, 8)),
+        (PI / 4.0 - 1e-9, four, (6, 12, 8)),
+        (PI / 4.0 - 1.5e-8, four, (6, 12, 8)),
+        (PI / 4.0 - 3e-8, four, (7, 15, 10)),
+        (PI / 4.0 - 1e-7, four, (7, 15, 10)),
+    ];
+    for (turn, want, counts) in cases {
+        for start in 0..4 {
+            let square_loop = drawn(&turned_square(turn), 1, start);
+            let circle_loop = drawn_circle([0.0; 2], 5.0, 9);
+            for circle_first in [false, true] {
+                let (a, b) = if circle_first {
+                    (circle_loop.clone(), square_loop.clone())
+                } else {
+                    (square_loop.clone(), circle_loop.clone())
+                };
+                let built = matched_loft(&[on(level(0.0), a), on(level(20.0), b)], true, false);
+                let what = format!(
+                    "{} at start {start}, circle first {circle_first}",
+                    turn.to_degrees()
+                );
+                // Five walls a hair from four, short of 45°, have about its volume.
+                assert_loft(&what, &built, want, 1e-9, counts);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cores_matching_builds_the_rest_of_its_hand_values() {
+    // L1: TestLoft's unit squares on XY and XZ, each from every start: 1 every time.
+    let unit = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let upright = [[0.0, 1.0], [1.0, 1.0], [1.0, 2.0], [0.0, 2.0]];
+    for a in 0..4 {
+        for b in 0..4 {
+            let sections = [
+                on(SketchPlane::Xy, drawn(&unit, 1, a)),
+                on(SketchPlane::Xz, drawn(&upright, 5, b)),
+            ];
+            for ruled in [true, false] {
+                let built = matched_loft(&sections, ruled, false);
+                assert_loft(
+                    &format!("L1 from {a} and {b}"),
+                    &built,
+                    1.0,
+                    1e-12,
+                    (6, 12, 8),
+                );
+            }
+        }
+    }
+    // P2: the square, the square turned 45° 20 above, and a point 10 above that, ruled: its
+    // squares matched as L7 alone, (1,000/3)(4 + √2) + 1,000/3, 9/16/9.
+    let sections = [
+        on(level(0.0), drawn(&turned_square(0.0), 1, 0)),
+        on(level(20.0), drawn(&turned_square(PI / 4.0), 5, 0)),
+        Section::Point([0.0, 0.0, 30.0]),
+    ];
+    let p2 = matched_loft(&sections, true, false);
+    assert_loft(
+        "P2",
+        &p2,
+        (1000.0 / 3.0) * (4.0 + SQRT_2) + 1000.0 / 3.0,
+        1e-12,
+        (9, 16, 9),
+    );
+    // L7's twist, counter-clockwise about the loft: the side edge from (5, −5, 0) ends at
+    // (5√2, 0, 20), however the top square is drawn.
+    for start in 0..4 {
+        let built = matched_loft(
+            &[
+                on(level(0.0), drawn(&turned_square(0.0), 1, 0)),
+                on(level(20.0), drawn(&turned_square(PI / 4.0), 5, start)),
+            ],
+            true,
+            false,
+        );
+        assert_loft(
+            "L7",
+            &built,
+            (1000.0 / 3.0) * (4.0 + SQRT_2),
+            1e-12,
+            (6, 12, 8),
+        );
+        assert!(
+            edges_of(&built.shape).iter().any(|e| joins(
+                e,
+                [5.0, -5.0, 0.0],
+                [5.0 * SQRT_2, 0.0, 20.0]
+            )),
+            "L7 from {start}"
+        );
+    }
+    // Circle r 5, the square turned 10°, circle r 5, at 0, 10, 20, ruled: two L6 halves 10
+    // high, 1,790.307137 (the two cuts' columns through every section), 12/25/15.
+    let built = matched_loft(
+        &[
+            on(level(0.0), drawn_circle([0.0; 2], 5.0, 1)),
+            on(level(10.0), drawn(&turned_square(10f64.to_radians()), 2, 0)),
+            on(level(20.0), drawn_circle([0.0; 2], 5.0, 9)),
+        ],
+        true,
+        false,
+    );
+    assert_loft(
+        "circle, square, circle",
+        &built,
+        1790.307137,
+        1e-9,
+        (12, 25, 15),
+    );
+    // L17: the triangle and the hexagon, circumradius 5, 10 apart, the triangle cut by the
+    // hexagon's corners' rays: 1,125√3/4, 8/18/12.
+    let corners = |n: u32, first: f64| -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|k| {
+                let a = (first + 360.0 / f64::from(n) * f64::from(k)).to_radians();
+                [5.0 * libm::cos(a), 5.0 * libm::sin(a)]
+            })
+            .collect()
+    };
+    let built = matched_loft(
+        &[
+            on(level(0.0), drawn(&corners(3, 90.0), 1, 0)),
+            on(level(10.0), drawn(&corners(6, 30.0), 4, 0)),
+        ],
+        true,
+        false,
+    );
+    assert_loft("L17", &built, 1125.0 * 3f64.sqrt() / 4.0, 1e-9, (8, 18, 12));
+    // L10 ruled: TestLoft's four circles r 10, 40 from z, on XZ and YZ as FreeCAD's sketches
+    // lie, closed: each cut outward and inward, 16,000π (FreeCAD 50,265.482521), 8/16/8.
+    let ring: Vec<Section> = [
+        (SketchPlane::Xz, [40.0, 0.0]),
+        (SketchPlane::Yz, [40.0, 0.0]),
+        (SketchPlane::Xz, [-40.0, 0.0]),
+        (SketchPlane::Yz, [-40.0, 0.0]),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(k, (plane, center))| on(plane, drawn_circle(center, 10.0, k + 1)))
+    .collect();
+    let built = matched_loft(&ring, true, true);
+    assert_loft("L10 ruled", &built, 16000.0 * PI, 1e-6, (8, 16, 8));
+    let s = summarize(&built.shape).unwrap();
+    assert_close("L10 ruled, FreeCAD's", s.volume, 50265.482521, 1e-9);
+}
+
+#[test]
+fn holes_and_reversed_planes_through_the_cores_matching() {
+    let holed = |plane: SketchPlane, h: f64, hole: Vec<LoopCurve>| Section::Face {
+        plane,
+        outer: drawn(
+            &turned_square(0.0)
+                .iter()
+                .map(|p| p.map(|c| c * h / 5.0))
+                .collect::<Vec<_>>(),
+            1,
+            0,
+        ),
+        hole: Some(hole),
+    };
+    // H2: squares 20 at 0, 20, 40, each with the bore r 2 at (5, 0) (a hole as the profile
+    // gives one: clockwise, here a circle): 16,000 − 160π, 12/25/15.
+    let sections: Vec<Section> = [0.0, 20.0, 40.0]
+        .into_iter()
+        .enumerate()
+        .map(|(k, z)| holed(level(z), 10.0, drawn_circle([5.0, 0.0], 2.0, 10 + k)))
+        .collect();
+    let built = matched_loft(&sections, true, false);
+    assert_loft("H2", &built, 16000.0 - 160.0 * PI, 1e-6, (12, 25, 15));
+    // L9: the annulus r 20 and 12.5 to r 7.5 and 4, 20 apart: 2,560π, 4/6/4.
+    let annulus = |z: f64, r: f64, hole: f64, n: usize| Section::Face {
+        plane: level(z),
+        outer: drawn_circle([0.0; 2], r, n),
+        hole: Some(drawn_circle([0.0; 2], hole, n + 1)),
+    };
+    let built = matched_loft(
+        &[annulus(0.0, 20.0, 12.5, 1), annulus(20.0, 7.5, 4.0, 3)],
+        true,
+        false,
+    );
+    assert_loft("L9", &built, 2560.0 * PI, 1e-6, (4, 6, 4));
+    // L3 with the second sketch's plane reversed (its x reversed, its normal down): sent on a
+    // frame along the loft, 7,000, corner to corner, each side edge from (±5, ±5, 0) to
+    // (±10, ±10, 30).
+    let down = frame([0.0, 0.0, 30.0], X.map(|c| -c), Y);
+    let built = matched_loft(
+        &[
+            on(level(0.0), drawn(&turned_square(0.0), 1, 0)),
+            on(
+                down,
+                drawn(
+                    &turned_square(0.0)
+                        .iter()
+                        .map(|p| p.map(|c| 2.0 * c))
+                        .collect::<Vec<_>>(),
+                    5,
+                    2,
+                ),
+            ),
+        ],
+        true,
+        false,
+    );
+    assert_loft("L3 reversed", &built, 7000.0, 1e-12, (6, 12, 8));
+    let edges = edges_of(&built.shape);
+    for (x, y) in [(5.0, 5.0), (-5.0, 5.0), (-5.0, -5.0), (5.0, -5.0)] {
+        assert!(
+            edges
+                .iter()
+                .any(|e| joins(e, [x, y, 0.0], [2.0 * x, 2.0 * y, 30.0])),
+            "from ({x}, {y})"
+        );
+    }
 }
