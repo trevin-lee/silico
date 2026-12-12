@@ -501,11 +501,27 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 problems.add(|| refuse(&parameter, message, suggestion));
                 continue;
             }
-            // An element of a plane, which has none: a plane is named by its ID.
-            if let Some(plane) = super::model::leading_feature(stored)
-                && let Some(at) = holder(&plane).filter(|&at| at < index)
-                && matches!(features[at].operation, Operation::Plane { .. })
-            {
+            // An element of a plane, which has none: a plane is named by its ID. A name that
+            // begins with one is refused so; one that holds one deeper (a source's, which the
+            // parser finds no maker for) is too, once it doesn't parse.
+            let plane_before = |at: &usize| {
+                *at < index && matches!(features[*at].operation, Operation::Plane { .. })
+            };
+            let named_plane = super::model::leading_feature(stored)
+                .and_then(|plane| holder(&plane))
+                .filter(plane_before)
+                .or_else(|| {
+                    Name::parse(stored.as_str(), &makers).err()?;
+                    // Each ID written before a dot, as a maker's is.
+                    let text = stored.as_str();
+                    text.match_indices('.').find_map(|(dot, _)| {
+                        let start = dot.checked_sub(ID_LENGTH)?;
+                        let id = FeatureId::new(text.get(start..dot)?)?;
+                        holder(&id).filter(plane_before)
+                    })
+                });
+            if let Some(at) = named_plane {
+                let plane = &features[at].id;
                 problems.add(|| {
                     let instead = if matches!(field, NameField::From | NameField::Plane) {
                         format!("write {plane} alone to use the plane")

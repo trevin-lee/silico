@@ -8168,14 +8168,19 @@ fn model(
                 ))
                 | None => None,
             });
+        // A sketch's solve is read whatever holds it back: one on a plane that isn't placed
+        // is solved all the same, as one on a face is before it's placed, so its read gives
+        // its 2D.
+        if !planned.suppressed
+            && let Some(solved) = planned.sketch.and_then(|key| solutions.get(&key))
+        {
+            diagnoses.insert(planned.id.clone(), solved.diagnosed.clone());
+        }
         let outcome = match (blocked, planned.sketch) {
             _ if planned.suppressed => FeatureOutcome::Suppressed,
             (Some(on), _) => FeatureOutcome::Blocked { on },
             (None, Some(key)) => {
                 let solved = solutions.get(&key);
-                if let Some(solved) = solved {
-                    diagnoses.insert(planned.id.clone(), solved.diagnosed.clone());
-                }
                 // A sketch on a face is placed before it's solved, as FreeCAD attaches it
                 // before its solve: a face that couldn't be resolved is its outcome.
                 match (&planned.on_face, solved) {

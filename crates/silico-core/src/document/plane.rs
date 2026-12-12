@@ -253,17 +253,23 @@ pub(crate) fn values_refused(plane: &str, method: &PlaneMethod) -> Vec<(String, 
         }
         PlaneMethod::ThreePoints { points } => {
             if points.len() != 3 {
+                let count = match points.len() {
+                    1 => "1 point".to_owned(),
+                    n => format!("{n} points"),
+                };
                 refused.push((
                     "method.points".to_owned(),
                     format!(
-                        "plane {plane}'s method.points names {} points: a plane is through three",
-                        points.len()
+                        "plane {plane}'s method.points names {count}: a plane is through three"
                     ),
                     "name three vertices, each once, by their stable names".to_owned(),
                 ));
             }
+            // Each name's first place, so a repeat names it: the reader takes any number.
+            let mut first: std::collections::BTreeMap<&ElementName, usize> =
+                std::collections::BTreeMap::new();
             for (i, point) in points.iter().enumerate() {
-                if let Some(j) = points.iter().take(i).position(|p| p == point) {
+                if let Some(&j) = first.get(point) {
                     refused.push((
                         format!("method.points.{i}"),
                         format!(
@@ -271,6 +277,8 @@ pub(crate) fn values_refused(plane: &str, method: &PlaneMethod) -> Vec<(String, 
                         ),
                         "name three different vertices".to_owned(),
                     ));
+                } else {
+                    first.insert(point, i);
                 }
             }
         }

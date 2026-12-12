@@ -1252,8 +1252,9 @@ mod tests {
         // The format's every type (`FEATURE_TYPES`), and by hand those with none: the
         // primitives, which the app makes none of, the patterns and mirror (M6.2), whose
         // rows come with their rebuild and their dialogs, past M6.3, the shell (M6.10), whose
-        // rows come with its dialog (M6.11), and the hole (M6.12), whose rows come with its
-        // dialog (M6.13).
+        // rows come with its dialog (M6.11), the hole (M6.12), whose rows come with its
+        // dialog (M6.13), and the construction plane, whose rows come with its dialog
+        // (docs/ports/construction-planes.md, Planes 4).
         let none = [
             "box",
             "cylinder",
@@ -1265,6 +1266,7 @@ mod tests {
             "mirror",
             "shell",
             "hole",
+            "plane",
         ];
         for kind in silico_core::document::FEATURE_TYPES {
             assert_eq!(has_parameters(kind), !none.contains(&kind), "{kind}");

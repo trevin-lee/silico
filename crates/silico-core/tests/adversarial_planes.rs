@@ -461,11 +461,11 @@ fn a_planes_id_spelled_with_the_origin_words_letters_is_an_id_not_an_origin_plan
 
 #[test]
 fn a_name_whose_source_is_a_planes_element_is_refused_as_naming_a_plane_not_as_a_missing_feature() {
-    // BREAKS: a plane makes no elements (section 7.6), and the gate words a name that begins
-    // with a plane's ID so ("names an element of w0000001, a plane, which has none"). But a
-    // name whose *source* is a plane's (`Maker::of` gives none for a plane, so `Name::parse`
-    // finds no maker) is refused as "no feature w0000001 before this one", though w0000001
-    // is right there before it: an agent is sent looking for a feature that exists.
+    // A plane makes no elements (section 7.6), and the gate words a name that begins with a
+    // plane's ID so ("names an element of w0000001, a plane, which has none"). A name whose
+    // *source* is a plane's (`Maker::of` gives none for a plane, so `Name::parse` finds no
+    // maker) is worded so too, never as "no feature w0000001 before this one", which would
+    // send an agent looking for a feature that's there.
     let [sketch, padded] = pad_of_rectangle();
     let features = vec![
         sketch,
@@ -559,8 +559,7 @@ fn three_points_with_every_count_and_repeat_is_refused_once_for_each_fault() {
 
 #[test]
 fn three_points_naming_one_point_says_one_point() {
-    // BREAKS: the count is written "names {n} points" whatever n is, so one point reads
-    // "names 1 points". English: one point.
+    // One point is "1 point", not "1 points".
     let [sketch, padded] = pad_of_rectangle();
     let features = vec![
         sketch,
@@ -592,12 +591,11 @@ fn gated_within(text: String, limit: Duration) -> Option<Duration> {
 #[test]
 fn a_three_points_plane_naming_a_hundred_thousand_points_is_gated_as_fast_as_a_fillet_naming_as_many_edges()
  {
-    // BREAKS: `values_refused` looks for each point among those before it
-    // (`points.iter().take(i).position(..)`), n²/2 comparisons: a hundred thousand distinct
-    // names (2.6 MB, well inside the 16 MB a document may be) take 5e9 of them, where a
-    // fillet's edges are checked for repeats once each, by a map (catalog: "Lists only the
-    // document's size bounds, checked for repeats by `list[..i].contains(x)`"). Each name
-    // here costs the gate the same parse either way; only the repeat check differs.
+    // `values_refused` must check the points for repeats once each, by a map, as a fillet's
+    // edges are, not each among those before it (n²/2 comparisons: 5e9 for a hundred
+    // thousand distinct names, 2.6 MB, well inside the 16 MB a document may be; catalog:
+    // "Lists only the document's size bounds, checked for repeats by `list[..i].contains(x)`").
+    // Each name costs the gate the same parse either way; only the repeat check differs.
     const N: usize = 100_000;
     let names = |kind: &str| -> String {
         (1..=N)
@@ -1087,20 +1085,30 @@ impl Opened {
 
 #[test]
 fn the_sketch_read_of_a_sketch_on_a_plane_says_the_plane_holds_it_back_not_a_silico_bug() {
-    // BREAKS: a sketch on a plane is never solved in Planes 1 (the rebuild blocks it on its
-    // plane, `StepState::Blocked`), so `sketch` finds no diagnosis, and a blocked outcome
-    // has no errors of its own: `unsolved` answers `internal`, "the model holds no solve of
-    // its sketch s0000002", with Silico's bug's advice. The design's state, a sketch whose
-    // plane isn't placed, is reached by any document with a plane; the read should say the
-    // plane holds it back (as `sketch` says a face sketch's unresolved face), never blame a
-    // bug.
+    // A sketch on a plane that isn't placed (all of them, in Planes 1) is solved all the
+    // same, as one on a face is before it's placed: the read gives its 2D, and its plane is
+    // the rebuild's error for it, the plane it's blocked on, never Silico's bug's
+    // "the model holds no solve of its sketch".
     let f = opened(&planed());
     let answer = f.call(
         "sketch",
         &json!({"session": "s1", "model": "current", "sketch": "s0000002"}),
     );
     assert!(internal_codes(&answer).is_empty(), "{answer}");
-    assert!(answer.to_string().contains("w0000001"), "{answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["result"]["plane"], Value::Null, "{answer}");
+    assert!(
+        answer["result"]["plane_problem"]
+            .to_string()
+            .contains("w0000001"),
+        "{answer}"
+    );
+    // Its four lines, as drawn, solved.
+    assert_eq!(
+        answer["result"]["lines"].as_array().map(Vec::len),
+        Some(4),
+        "{answer}"
+    );
 }
 
 #[test]
