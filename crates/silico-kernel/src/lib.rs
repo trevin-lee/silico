@@ -10,6 +10,7 @@
 // FFI crate: `unsafe` is permitted here and nowhere else (see ARCHITECTURE.md).
 #![allow(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 #[cxx::bridge(namespace = "silico")]
@@ -121,6 +122,15 @@ mod ffi {
         kind: Kind,
         input: u32,
         index: u32,
+    }
+
+    /// One input holding one solid cell of a copies boolean (docs/ports/boolean-cells.md):
+    /// the cell, numbered from 0 in the order the bridge first met it, and the input (0 the
+    /// base, then the tool, or each copy in turn).
+    #[derive(Clone, Copy)]
+    struct CellHolder {
+        cell: u32,
+        input: u32,
     }
 
     /// How a thick solid's offset faces are joined where they part.
@@ -519,6 +529,7 @@ mod ffi {
             history: &mut Vec<HistoryEntry>,
             warnings: &mut Vec<String>,
             skipped: &mut Vec<SkippedElement>,
+            cells: &mut Vec<CellHolder>,
         ) -> Result<UniquePtr<Shape>>;
         fn thick_solid(
             shape: &Shape,
@@ -2057,6 +2068,7 @@ pub fn copies(
         CopiesOp::Fuse => ffi::BooleanOp::Fuse,
         CopiesOp::Cut => ffi::BooleanOp::Cut,
     };
+    let mut holders = Vec::new();
     let built = ffi::copies_boolean(
         bridge_op,
         base_inner,
@@ -2064,6 +2076,7 @@ pub fn copies(
         &mut entries,
         &mut warnings,
         &mut skipped,
+        &mut holders,
     )
     .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     if !warnings.is_empty() {
@@ -2134,11 +2147,26 @@ pub fn copies(
             usize::from(with_tool) + placements.len(),
         ))
         .collect();
-    let history = history_of(&inputs, result, &entries)?;
+    let mut history = history_of(&inputs, result, &entries)?;
+    history.cells = cells_of(&holders);
     Ok(Built {
         shape: Shape::new(built).with_validity(valid),
         history,
     })
+}
+
+/// A copies boolean's cells as the history gives them, from the bridge's holders: each
+/// cell's inputs, sorted, each set once, the sets sorted, so no order of OCCT's shows.
+fn cells_of(holders: &[ffi::CellHolder]) -> Vec<Vec<u32>> {
+    let mut cells: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for holder in holders {
+        cells.entry(holder.cell).or_default().insert(holder.input);
+    }
+    let sets: BTreeSet<Vec<u32>> = cells
+        .into_values()
+        .map(|inputs| inputs.into_iter().collect())
+        .collect();
+    sets.into_iter().collect()
 }
 
 /// A placement as the bridge takes it, every unused field 0: a moved one as the placement it
@@ -2368,6 +2396,7 @@ fn assemble_history(
         result,
         ends: Ends::default(),
         topology: Topology::default(),
+        cells: Vec::new(),
     };
     let malformed = |defect| KernelError::new(Refusal::MalformedHistory { defect });
     for e in entries {
@@ -2861,7 +2890,7 @@ mod imports;
 #[cfg(test)]
 mod tests {
     use super::{
-        Operation, Refusal, boolean_input, copies_input, copies_with_tool_input, ffi,
+        Operation, Refusal, boolean_input, cells_of, copies_input, copies_with_tool_input, ffi,
         helix_fault_refusal, skipped_words,
     };
 
@@ -2882,6 +2911,32 @@ mod tests {
                  Edge1 has turns' ends at turns [4], not [1, 2, 3, 4]"
             )
         );
+    }
+
+    #[test]
+    fn the_cells_are_each_pieces_holders_each_set_once_in_order_whatever_occts_order() {
+        // docs/ports/boolean-cells.md: the bridge's pairs in any order, a piece met twice by
+        // one input (a copy of two solids both holding it) once, two pieces of the same
+        // holders one set.
+        let holder = |cell, input| ffi::CellHolder { cell, input };
+        let holders = [
+            holder(7, 2),
+            holder(3, 0),
+            holder(7, 0),
+            holder(5, 1),
+            holder(3, 1),
+            holder(7, 1),
+            holder(9, 2),
+            holder(9, 0),
+            holder(7, 2),
+            holder(4, 0),
+            holder(8, 1),
+        ];
+        assert_eq!(
+            cells_of(&holders),
+            [vec![0], vec![0, 1], vec![0, 1, 2], vec![0, 2], vec![1]]
+        );
+        assert!(cells_of(&[]).is_empty());
     }
 
     /// An element of the bridge's: its kind, its input (0 the base, 1 the tool), its number

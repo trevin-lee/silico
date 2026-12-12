@@ -2197,6 +2197,7 @@ mod tests {
                     ],
                     solid_faces: Vec::new(),
                 },
+                cells: Vec::new(),
             },
         }
     }
@@ -2347,6 +2348,7 @@ mod tests {
                     edge_vertices,
                     solid_faces: vec![(1..=5).collect()],
                 },
+                cells: Vec::new(),
             },
         }
     }
@@ -2388,6 +2390,7 @@ mod tests {
                     edge_vertices: vec![vec![]; copies as usize],
                     solid_faces: vec![(1..=faces).collect()],
                 },
+                cells: Vec::new(),
             },
         }
     }

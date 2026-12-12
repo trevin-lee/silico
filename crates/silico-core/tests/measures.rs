@@ -421,6 +421,7 @@ fn an_unstable_name_is_taken_as_a_measure_answers_once_and_stores_it_nowhere() {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     };
     let engine = Recompute::new(FakeKernel::new(2).unwrap());
     engine.kernel().answer_instead(move |op| match op {

@@ -540,6 +540,7 @@ mod tests {
             },
             ends: Ends::default(),
             topology: Default::default(),
+            cells: Vec::new(),
         }
     }
 

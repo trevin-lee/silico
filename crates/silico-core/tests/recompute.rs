@@ -556,6 +556,7 @@ fn a_step_only_a_feature_refused_mid_run_needs_is_counted_done_unrun_while_anoth
             edge_vertices: vec![vec![]; 24],
             solid_faces: vec![(1..=6).collect(), (7..=12).collect()],
         },
+        cells: Vec::new(),
     };
     split.validate(2).unwrap();
     engine.kernel().answer_instead(move |op| match op {
