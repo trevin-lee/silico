@@ -84,6 +84,8 @@ mod adversarial_measures;
 mod adversarial_meshes_read;
 #[path = "adversarial_meshes_wire.rs"]
 mod adversarial_meshes_wire;
+#[path = "adversarial_planes.rs"]
+mod adversarial_planes;
 #[path = "adversarial_read_logs.rs"]
 mod adversarial_read_logs;
 #[path = "adversarial_references.rs"]
