@@ -577,7 +577,7 @@ fn rim_centre(model: &Model, feature: &str, name: &str) -> [f64; 3] {
             .features
             .iter()
             .find(|x| &x.id == f)
-            .map(|x| silico_core::naming::Maker::of(&x.operation))
+            .and_then(|x| silico_core::naming::Maker::of(&x.operation))
     })
     .unwrap();
     let element = map.element(&parsed).unwrap();
@@ -861,7 +861,7 @@ fn a_quarter_turn_about_a_cubes_edge_turns_right_handed_about_it_from_its_start_
             .features
             .iter()
             .find(|x| &x.id == f)
-            .map(|x| silico_core::naming::Maker::of(&x.operation))
+            .and_then(|x| silico_core::naming::Maker::of(&x.operation))
     })
     .unwrap();
     let element = map.element(&parsed).unwrap();
@@ -973,7 +973,7 @@ fn described_edge(model: &Model, feature: &str, name: &str) -> silico_protocol::
             .features
             .iter()
             .find(|x| &x.id == f)
-            .map(|x| silico_core::naming::Maker::of(&x.operation))
+            .and_then(|x| silico_core::naming::Maker::of(&x.operation))
     })
     .unwrap();
     let element = map.element(&parsed).unwrap();

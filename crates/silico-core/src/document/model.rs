@@ -14,6 +14,7 @@ use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
+use super::plane::{PlaneMethod, PlaneReference};
 use super::quantity::{Angle, Length};
 use super::sketch::{ElementId, Reference, Sketch};
 
@@ -489,9 +490,10 @@ impl JsonSchema for Name {
 /// Where a feature stores an element's name ([`Operation::stored_names`]): a fillet's or
 /// chamfer's `edges`, by place, a sketch's face, `plane.face`, a shell's faces removed,
 /// `faces.N`, by place, a linear pattern's direction,
-/// `directions.N.along`, a polar pattern's `axis`, or a mirror's `plane`. Written as the
-/// field's path (`edges.3`, `plane.face`, `directions.1.along`), as an error's `parameter`
-/// names it.
+/// `directions.N.along`, a polar pattern's `axis`, a mirror's `plane`, or a plane's
+/// `method.from`, `method.hinge`, `method.points.N`, by place, or `method.edge`. Written as
+/// the field's path (`edges.3`, `plane.face`, `directions.1.along`), as an error's
+/// `parameter` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NameField {
     Edge(usize),
@@ -501,16 +503,31 @@ pub enum NameField {
     Along(usize),
     Axis,
     Plane,
+    /// The face a plane is built from, `method.from`.
+    From,
+    /// An angled plane's hinge, `method.hinge`.
+    Hinge,
+    /// One of a plane's three points, `method.points.N`.
+    Point(usize),
+    /// The edge a plane is square to, `method.edge`.
+    SquareTo,
 }
 
 impl NameField {
     /// The kinds of element a name stored there may name: a direction an edge or a face
-    /// (docs/design/m6.0-patterns.md, section 6), an axis an edge, a mirror's plane a face.
+    /// (docs/design/m6.0-patterns.md, section 6), an axis an edge, a mirror's plane a face; a
+    /// plane's `from` a face, its hinge and its edge an edge, and its points vertices
+    /// (docs/ports/construction-planes.md, section 7.5).
     pub fn kinds(self) -> &'static [ElementKind] {
         match self {
-            NameField::Edge(_) | NameField::Axis => &[ElementKind::Edge],
-            NameField::Face | NameField::Removed(_) | NameField::Plane => &[ElementKind::Face],
+            NameField::Edge(_) | NameField::Axis | NameField::Hinge | NameField::SquareTo => {
+                &[ElementKind::Edge]
+            }
+            NameField::Face | NameField::Removed(_) | NameField::Plane | NameField::From => {
+                &[ElementKind::Face]
+            }
             NameField::Along(_) => &[ElementKind::Edge, ElementKind::Face],
+            NameField::Point(_) => &[ElementKind::Vertex],
         }
     }
 }
@@ -524,6 +541,10 @@ impl fmt::Display for NameField {
             NameField::Along(i) => write!(f, "directions.{i}.along"),
             NameField::Axis => f.write_str("axis"),
             NameField::Plane => f.write_str("plane"),
+            NameField::From => f.write_str("method.from"),
+            NameField::Hinge => f.write_str("method.hinge"),
+            NameField::Point(i) => write!(f, "method.points.{i}"),
+            NameField::SquareTo => f.write_str("method.edge"),
         }
     }
 }
@@ -675,6 +696,10 @@ pub enum Operation {
         head: HoleHead,
         extent: HoleExtent,
     },
+    /// A construction plane, made by `method`, its normal flipped where `reversed` (which
+    /// never moves it): no solid, referenced by its ID by sketches drawn on it, planes built
+    /// on it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).
+    Plane { method: PlaneMethod, reversed: bool },
 }
 
 /// Which side of its faces a shell's wall is made on: `inside` the solid (its faces the
@@ -936,6 +961,8 @@ pub enum Made {
     Shell { thickness: f64, join: ShellJoin },
     /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
     Hole,
+    /// No solid: a construction plane, placed by the rebuild (Planes 2).
+    Plane,
 }
 
 impl Operation {
@@ -1040,6 +1067,7 @@ impl Operation {
                 join,
             },
             Operation::Hole { .. } => Made::Hole,
+            Operation::Plane { .. } => Made::Plane,
         }
     }
 
@@ -1055,7 +1083,8 @@ impl Operation {
             | Made::Sweep(_)
             | Made::Pattern(_)
             | Made::Shell { .. }
-            | Made::Hole => None,
+            | Made::Hole
+            | Made::Plane => None,
         }
     }
 
@@ -1081,7 +1110,8 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
-            | Operation::Hole { .. } => None,
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => None,
         }
     }
 
@@ -1118,7 +1148,8 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
-            | Operation::Hole { .. } => parameter,
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => parameter,
         }
     }
 
@@ -1151,32 +1182,77 @@ impl Operation {
             | Operation::Sphere { .. }
             | Operation::Cone { .. }
             | Operation::Torus { .. }
-            | Operation::Sketch(_) => Vec::new(),
+            | Operation::Sketch(_)
+            | Operation::Plane { .. } => Vec::new(),
         }
     }
 
     /// Every feature this one uses: those it consumes ([`inputs`](Self::inputs)), then the
     /// sketch it sweeps ([`sketch`](Self::sketch)), then, for a sketch on a face, the face's
     /// own feature ([`FacePlane::feature`](super::FacePlane::feature)), whose edit moves the
-    /// face and so the sketch, then the originals a pattern copies, in the order held, whose
-    /// edits move or change its copies. What an edit of one of them reaches.
+    /// face and so the sketch, then the planes it names by ID ([`planes`](Self::planes)), then,
+    /// for a plane, the features its names begin with, whose edits move it, then the
+    /// originals a pattern copies, in the order held, whose edits move or change its copies.
+    /// What an edit of one of them reaches.
     pub fn uses(&self) -> impl Iterator<Item = FeatureId> + '_ {
         self.uses_but_originals()
             .chain(self.originals().iter().cloned())
     }
 
     /// What [`uses`](Self::uses) gives but a pattern's originals: what it consumes, the sketch
-    /// it sweeps, and a sketch's face's feature.
+    /// it sweeps, a sketch's face's feature, the planes it names, and a plane's names'
+    /// features.
     pub fn uses_but_originals(&self) -> impl Iterator<Item = FeatureId> + '_ {
         let face = match self {
             Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.feature()),
             _ => None,
         };
+        // Each feature once, where its first name is: three corners of one pad are one input.
+        let mut named: Vec<FeatureId> = Vec::new();
+        if let Operation::Plane { .. } = self {
+            for feature in self
+                .stored_names()
+                .filter_map(|(_, name)| leading_feature(name))
+            {
+                if !named.contains(&feature) {
+                    named.push(feature);
+                }
+            }
+        }
         self.inputs()
             .into_iter()
             .map(|(_, id)| id.clone())
             .chain(self.sketch().cloned())
             .chain(face)
+            .chain(self.planes().into_iter().map(|(_, id)| id.clone()))
+            .chain(named)
+    }
+
+    /// The plane features this one names by ID, each with its field's path: a sketch's
+    /// `plane.feature`, a plane's `method.from`, or a mirror's `plane`
+    /// (docs/ports/construction-planes.md, section 7.2). It uses them without consuming them,
+    /// as a sweep uses its sketch.
+    pub fn planes(&self) -> Vec<(&'static str, &FeatureId)> {
+        match self {
+            Operation::Sketch(sketch) => sketch
+                .plane
+                .feature()
+                .map(|plane| ("plane.feature", &plane.feature))
+                .into_iter()
+                .collect(),
+            Operation::Plane { method, .. } => method
+                .from()
+                .and_then(PlaneReference::feature)
+                .map(|id| ("method.from", id))
+                .into_iter()
+                .collect(),
+            Operation::Mirror { plane, .. } => plane
+                .feature()
+                .map(|id| ("plane", id))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Its `base`, if it has one: the solid it builds on, its chain's link (a boolean's
@@ -1217,7 +1293,8 @@ impl Operation {
     /// fields come: a fillet's or chamfer's `edges`, a sketch's face (`plane.face`), a
     /// shell's faces removed (`faces.N`), a linear
     /// pattern's directions that are names (`directions.N.along`), a polar pattern's `axis`,
-    /// and a mirror's `plane`, where they're names. Every reader of the names a feature
+    /// a mirror's `plane`, and a plane's `method.from` and `method.hinge`, where they're
+    /// names, its `method.points.N`, and its `method.edge`. Every reader of the names a feature
     /// stores reads them here, so a name stored in a field added later can't be missed.
     pub fn stored_names(&self) -> impl Iterator<Item = (NameField, &ElementName)> {
         let mut found: Vec<(NameField, &ElementName)> = self
@@ -1257,6 +1334,26 @@ impl Operation {
                         .map(|(i, face)| (NameField::Removed(i), face)),
                 );
             }
+            Operation::Plane { method, .. } => match method {
+                PlaneMethod::Offset { from, .. } => {
+                    found.extend(from.name().map(|name| (NameField::From, name)));
+                }
+                PlaneMethod::Angle { from, hinge, .. } => {
+                    found.extend(from.name().map(|name| (NameField::From, name)));
+                    found.extend(hinge.name().map(|name| (NameField::Hinge, name)));
+                }
+                PlaneMethod::ThreePoints { points } => {
+                    found.extend(
+                        points
+                            .iter()
+                            .enumerate()
+                            .map(|(i, point)| (NameField::Point(i), point)),
+                    );
+                }
+                PlaneMethod::NormalToEdge { edge, .. } => {
+                    found.push((NameField::SquareTo, edge));
+                }
+            },
             _ => {}
         }
         found.into_iter()
@@ -1283,7 +1380,8 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
-            | Operation::Hole { .. } => &[],
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => &[],
         }
     }
 
@@ -1310,7 +1408,8 @@ impl Operation {
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
-            | Operation::Shell { .. } => None,
+            | Operation::Shell { .. }
+            | Operation::Plane { .. } => None,
         }
     }
 
@@ -1335,7 +1434,8 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
-            | Operation::Hole { .. } => None,
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => None,
         }
     }
 
@@ -1363,14 +1463,15 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
-            | Operation::Hole { .. } => None,
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => None,
         }
     }
 
-    /// Whether the feature makes a solid: every type but a sketch.
+    /// Whether the feature makes a solid: every type but a sketch and a plane.
     pub fn makes_solid(&self) -> bool {
         // As `made` says, so the two can't disagree.
-        !matches!(self.made(), Made::Sketch)
+        !matches!(self.made(), Made::Sketch | Made::Plane)
     }
 
     /// The `type` the file writes.
@@ -1396,12 +1497,13 @@ impl Operation {
             Operation::Mirror { .. } => "mirror",
             Operation::Shell { .. } => "shell",
             Operation::Hole { .. } => "hole",
+            Operation::Plane { .. } => "plane",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 20] = [
+pub const FEATURE_TYPES: [&str; 21] = [
     "box",
     "cylinder",
     "sphere",
@@ -1422,7 +1524,20 @@ pub const FEATURE_TYPES: [&str; 20] = [
     "mirror",
     "shell",
     "hole",
+    "plane",
 ];
+
+/// The feature a name begins with, its outermost maker (`k7f2qx3m` of `k7f2qx3m.box.Face6`),
+/// as `Name::parse` reads it of every name that parses; none for text that begins with no ID
+/// (which the gate refuses).
+pub(crate) fn leading_feature(name: &ElementName) -> Option<FeatureId> {
+    let text = name.as_str();
+    let id = text.get(..ID_LENGTH)?;
+    if text.as_bytes().get(ID_LENGTH) != Some(&b'.') {
+        return None;
+    }
+    FeatureId::new(id)
+}
 
 #[cfg(test)]
 mod feature_id_tests {

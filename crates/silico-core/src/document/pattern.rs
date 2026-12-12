@@ -103,24 +103,15 @@ pub type DirectionReference = OriginOrName<OriginAxis>;
 /// by its name.
 pub type AxisReference = OriginOrName<OriginAxis>;
 
-/// A mirror's plane: `xy`, `xz`, `yz`, or a planar face of the base's solid by its name.
-pub type MirrorPlane = OriginOrName<OriginPlane>;
+/// A mirror's plane: `xy`, `xz`, `yz`, a plane feature by its ID, or a planar face of the
+/// base's solid by its name (docs/ports/construction-planes.md, section 7.2).
+pub type MirrorPlane = super::PlaneReference;
 
 impl OriginOrName<OriginAxis> {
     /// As the file writes it.
     pub fn as_str(&self) -> &str {
         match self {
             OriginOrName::Origin(axis) => axis.as_str(),
-            OriginOrName::Name(name) => name.as_str(),
-        }
-    }
-}
-
-impl OriginOrName<OriginPlane> {
-    /// As the file writes it.
-    pub fn as_str(&self) -> &str {
-        match self {
-            OriginOrName::Origin(plane) => plane.as_str(),
             OriginOrName::Name(name) => name.as_str(),
         }
     }
@@ -179,9 +170,12 @@ impl JsonSchema for MirrorPlaneSchema {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let plane = generator.subschema_for::<OriginPlane>();
         let name = generator.subschema_for::<ElementName>();
+        // A plane feature's ID, a form added after the rest: its own entry says what it is,
+        // so the description stays as it was (the contract changes only by addition).
+        let id = generator.subschema_for::<super::plane::PlaneId>();
         json_schema!({
             "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name.",
-            "anyOf": [plane, name]
+            "anyOf": [plane, name, id]
         })
     }
 }

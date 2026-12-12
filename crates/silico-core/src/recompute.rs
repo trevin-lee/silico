@@ -59,7 +59,7 @@ use crate::cache::Cache;
 use crate::document::PatternFeature;
 use crate::document::{
     Checked, Document, ElementId, ElementName, Feature, FeatureId, FeatureIndex, Fingerprint,
-    HoleExtent, HoleHead, Length, Made, Operation, ShellJoin, SweepFeature,
+    HoleExtent, HoleHead, Length, Made, Operation, PlaneReference, ShellJoin, SweepFeature,
 };
 use crate::elements::Entry;
 use crate::face_plane::{Defaulted, Live, Placed};
@@ -725,7 +725,7 @@ impl Model {
     /// What the feature `id` is now, as [`Name::parse`](crate::naming::Name::parse) asks
     /// it of each feature a name mentions: none if the document has no such feature.
     pub(crate) fn maker(&self, id: &FeatureId) -> Option<Maker> {
-        self.feature(id).map(|f| Maker::of(&f.operation))
+        self.feature(id).and_then(|f| Maker::of(&f.operation))
     }
 
     /// The `j`th feature's element names, those it's made from named already: from the maps
@@ -1722,6 +1722,7 @@ impl Counted {
                 .uses
                 .iter()
                 .chain(&planned.sweeps)
+                .chain(&planned.planes)
                 .all(|&u| self.firm.get(u) == Some(&true))
         })
     }
@@ -1808,7 +1809,7 @@ impl Counted {
 fn reported(document: &Checked, id: &FeatureId) -> Option<usize> {
     let place = document.place(id)?;
     match &document.document().features.get(place)?.operation {
-        Operation::Sketch(sketch) if sketch.plane.face().is_some() => None,
+        Operation::Sketch(sketch) if sketch.plane.origin().is_none() => None,
         _ => Some(place),
     }
 }
@@ -3418,6 +3419,9 @@ struct Planned {
     /// The sketch a pad, pocket, revolve, or groove sweeps, by index: a sketch that doesn't
     /// solve blocks it.
     sweeps: Option<usize>,
+    /// The planes it names by ID, by index (a sketch on one, a mirror about one;
+    /// docs/ports/construction-planes.md, section 7.2): a plane that isn't placed blocks it.
+    planes: Vec<usize>,
     /// For a sketch on a face, where its face is, as far as the rounds so far have found.
     on_face: OnFace,
     /// Why it isn't built, though what it uses is: a refusal of its sketch's profile or its
@@ -3711,6 +3715,7 @@ impl Planned {
             naming_key: None,
             sketch: None,
             sweeps: None,
+            planes: Vec::new(),
             on_face: OnFace::No,
             refused: None,
             check: None,
@@ -3835,6 +3840,15 @@ impl Plan {
                 }
                 // A sketch makes no solid: nothing to build or name.
                 Made::Sketch => None,
+                // A plane makes no solid either; placing it is Planes 2's, so for now it's
+                // refused, naming it, and what names it is blocked on it.
+                Made::Plane => {
+                    refused = Some(
+                        crate::plane::not_placed(&feature.id, "method")
+                            .with_feature(feature.id.as_str()),
+                    );
+                    None
+                }
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
                     (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
@@ -3933,6 +3947,12 @@ impl Plan {
                 }
                 _ => OnFace::No,
             };
+            let planes = feature
+                .operation
+                .planes()
+                .into_iter()
+                .filter_map(|(_, plane)| document.place(plane))
+                .collect();
             plan.features.push(Planned {
                 id: feature.id.clone(),
                 steps: own,
@@ -3942,6 +3962,7 @@ impl Plan {
                 naming_key,
                 sketch,
                 sweeps,
+                planes,
                 on_face,
                 refused,
                 check: match feature.operation.made() {
@@ -3977,11 +3998,17 @@ impl Plan {
                         .uses
                         .iter()
                         .chain(&planned.sweeps)
+                        .chain(&planned.planes)
                         .any(|u| plan.waits.contains(u));
                 if waits {
                     plan.waits.insert(index);
                 }
-                for &u in planned.uses.iter().chain(&planned.sweeps) {
+                for &u in planned
+                    .uses
+                    .iter()
+                    .chain(&planned.sweeps)
+                    .chain(&planned.planes)
+                {
                     if let Some(users) = plan.dependants.get_mut(u) {
                         users.push(index);
                     }
@@ -4328,6 +4355,15 @@ impl Plan {
         let Some(b) = base else {
             return planned;
         };
+        // A mirror about a plane feature waits on the plane, which isn't placed yet (Planes
+        // 2): it's blocked on it, with no steps.
+        if let Operation::Mirror {
+            plane: PlaneReference::Feature(_),
+            ..
+        } = operation
+        {
+            return planned;
+        }
         let (Some(base_key), Some(base_naming)) = (
             self.features.get(b).and_then(Planned::key),
             self.features.get(b).and_then(|p| p.naming_key),
@@ -4591,6 +4627,7 @@ impl Plan {
                 .uses
                 .iter()
                 .chain(&planned.sweeps)
+                .chain(&planned.planes)
                 .any(|u| refusals.dead.contains(u));
             let refused = self.verdict(i, done) == Some(false);
             if refused {
@@ -4628,7 +4665,13 @@ impl Plan {
         let mut unchecked = BTreeSet::new();
         let mut held = BTreeMap::new();
         for (i, planned) in self.features.iter().enumerate() {
-            let inputs = || planned.uses.iter().chain(&planned.sweeps);
+            let inputs = || {
+                planned
+                    .uses
+                    .iter()
+                    .chain(&planned.sweeps)
+                    .chain(&planned.planes)
+            };
             let unbuilt = |u: &usize| {
                 matches!(
                     states.get(*u),
@@ -4644,6 +4687,9 @@ impl Plan {
             }
             let state = if planned.suppressed {
                 StepState::Queued
+            } else if planned.sketch.is_some() && inputs().any(unbuilt) {
+                // A sketch on a plane that isn't placed.
+                StepState::Blocked
             } else if let Some(key) = planned.sketch {
                 match (&planned.on_face, solved.get(&key)) {
                     (OnFace::Waits, _) => StepState::Queued,
@@ -4824,6 +4870,7 @@ impl Plan {
                 .uses
                 .iter()
                 .chain(&planned.sweeps)
+                .chain(&planned.planes)
                 .any(|u| refusals.dead.contains(u))
         })
     }
@@ -4900,7 +4947,7 @@ impl Plan {
     /// for only the features a fillet's or chamfer's names mention.
     fn maker(&self, id: &FeatureId) -> Option<Maker> {
         let feature = self.document.feature(id).ok()?;
-        Some(Maker::of(&feature.operation))
+        Maker::of(&feature.operation)
     }
 
     /// Each step's progress label, by key: the ID and type of the first feature it's
@@ -5386,7 +5433,14 @@ fn made_from(plan: &Plan, from: &BTreeSet<usize>) -> BTreeSet<usize> {
             continue;
         }
         if let Some(planned) = plan.features.get(f) {
-            stack.extend(planned.uses.iter().chain(&planned.sweeps).copied());
+            stack.extend(
+                planned
+                    .uses
+                    .iter()
+                    .chain(&planned.sweeps)
+                    .chain(&planned.planes)
+                    .copied(),
+            );
         }
     }
     features
@@ -7767,7 +7821,7 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
         document
             .feature(f)
             .ok()
-            .map(|feature| Maker::of(&feature.operation))
+            .and_then(|feature| Maker::of(&feature.operation))
     };
     let found = faces_at(
         document,
@@ -8095,25 +8149,25 @@ fn model(
     for planned in &plan.features {
         // A feature it uses that didn't build blocks it, on the failure at the root: its
         // base, then the sketch it sweeps.
-        let blocked =
-            planned
-                .uses
-                .iter()
-                .chain(&planned.sweeps)
-                .find_map(|&i| match features.get(i) {
-                    Some((id, FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. })) => {
-                        Some(id.clone())
-                    }
-                    Some((_, FeatureOutcome::Blocked { on })) => Some(on.clone()),
-                    // A feature uses a suppressed one only through what stands for it.
-                    Some((
-                        _,
-                        FeatureOutcome::Built { .. }
-                        | FeatureOutcome::Sketch(_)
-                        | FeatureOutcome::Suppressed,
-                    ))
-                    | None => None,
-                });
+        let blocked = planned
+            .uses
+            .iter()
+            .chain(&planned.sweeps)
+            .chain(&planned.planes)
+            .find_map(|&i| match features.get(i) {
+                Some((id, FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. })) => {
+                    Some(id.clone())
+                }
+                Some((_, FeatureOutcome::Blocked { on })) => Some(on.clone()),
+                // A feature uses a suppressed one only through what stands for it.
+                Some((
+                    _,
+                    FeatureOutcome::Built { .. }
+                    | FeatureOutcome::Sketch(_)
+                    | FeatureOutcome::Suppressed,
+                ))
+                | None => None,
+            });
         let outcome = match (blocked, planned.sketch) {
             _ if planned.suppressed => FeatureOutcome::Suppressed,
             (Some(on), _) => FeatureOutcome::Blocked { on },
@@ -12493,6 +12547,7 @@ mod checked_tests {
             naming_key: None,
             sketch: None,
             sweeps: None,
+            planes: Vec::new(),
             on_face: OnFace::No,
             refused: None,
             check: Some(Check::Boolean {

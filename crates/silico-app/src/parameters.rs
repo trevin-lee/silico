@@ -252,7 +252,7 @@ pub fn sketch_mode_rows(read: &SketchRead) -> Vec<Row> {
 
 /// A sketch's Plane row, as the browser's meta names it, and for a planar face, its Face
 /// row, the face by its stored name in the monospace type, `Face, reversed` if it's
-/// flipped.
+/// flipped; for a plane feature, its Feature row, the plane by its ID, alike.
 fn plane_rows(plane: &Plane) -> Vec<Row> {
     let meta = crate::panes::plane_meta(plane);
     match plane {
@@ -268,6 +268,20 @@ fn plane_rows(plane: &Plane) -> Vec<Row> {
             Row {
                 key: "Face",
                 value: Shown::Id(face.face.as_str().to_owned()),
+            },
+        ],
+        Plane::Feature(on) => vec![
+            text(
+                "Plane",
+                if on.reversed {
+                    format!("{meta}, reversed")
+                } else {
+                    meta.to_owned()
+                },
+            ),
+            Row {
+                key: "Feature",
+                value: Shown::Id(on.feature.as_str().to_owned()),
             },
         ],
         Plane::Origin(_) => vec![text("Plane", meta)],

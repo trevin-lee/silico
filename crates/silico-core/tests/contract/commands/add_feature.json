@@ -206,6 +206,17 @@
         "const": 1,
         "description": "The feature's version: changing a feature type's behaviour bumps it, and a document keeps the behaviour it was made with. 1 for every type so far."
       },
+      "Hinge": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginAxis"
+          },
+          {
+            "$ref": "#/$defs/ElementName"
+          }
+        ],
+        "description": "The line an angled plane turns about: x, y, or z, the model's axes through the origin, along +X, +Y, or +Z; or a straight edge, from its start to its end, by its stable name. It lies in the plane it's measured from, or runs parallel to it."
+      },
       "HoleExtent": {
         "description": "How deep a hole goes from its sketch's plane: a depth, with a drill point or a flat end,\nor through all of its base (SolidWorks' end conditions). `reversed` as a pocket's: the\nhole goes against the sketch's normal, or along it when `true`.",
         "oneOf": [
@@ -417,6 +428,9 @@
           },
           {
             "$ref": "#/$defs/ElementName"
+          },
+          {
+            "$ref": "#/$defs/PlaneId"
           }
         ],
         "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name."
@@ -1064,6 +1078,27 @@
               "extent"
             ],
             "type": "object"
+          },
+          {
+            "description": "A construction plane, made by `method`, its normal flipped where `reversed` (which\nnever moves it): no solid, referenced by its ID by sketches drawn on it, planes built\non it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).",
+            "properties": {
+              "method": {
+                "$ref": "#/$defs/PlaneMethod"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "plane",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "method",
+              "reversed"
+            ],
+            "type": "object"
           }
         ],
         "properties": {
@@ -1203,6 +1238,128 @@
           }
         ]
       },
+      "PlaneId": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/FeatureId"
+          }
+        ],
+        "description": "A plane feature's ID, of a plane before this feature: the plane, as its method places it, with its normal flipped where it's reversed."
+      },
+      "PlaneMethod": {
+        "description": "How a plane is made (section 7.1), as Fusion's *Method* names it: each form holds exactly\nthe values it needs, each required.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Parallel to `from`, `distance` along `from`'s normal (against it when negative): 0 is a\nplane on `from`. The distance runs along `from`'s normal whatever this plane's\n`reversed`.",
+            "properties": {
+              "distance": {
+                "$ref": "#/$defs/Length",
+                "description": "From −1,000,000 to 1,000,000 mm."
+              },
+              "from": {
+                "$ref": "#/$defs/PlaneReference"
+              },
+              "type": {
+                "const": "offset",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "distance"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Through the hinge's line, at `angle` to `from`, `from`'s normal turned right-handed\nabout the hinge's direction: SolidWorks' At angle. A hinge parallel to `from` moves the\nplane onto its line.",
+            "properties": {
+              "angle": {
+                "$ref": "#/$defs/Angle",
+                "description": "Above −180° and below 180°."
+              },
+              "from": {
+                "$ref": "#/$defs/PlaneReference"
+              },
+              "hinge": {
+                "$ref": "#/$defs/Hinge"
+              },
+              "type": {
+                "const": "angle",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "hinge",
+              "angle"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Through three vertices by their stable names, each once, its normal by the right-hand\nrule on their order.",
+            "properties": {
+              "points": {
+                "items": {
+                  "$ref": "#/$defs/ElementName"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "type": {
+                "const": "three_points",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "points"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Square to a straight or circular edge, by its stable name, at `at`, a proportion of\nthe edge's length from its start, from 0 to 1; its normal along the edge, from its\nstart to its end.",
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "edge": {
+                "$ref": "#/$defs/ElementName"
+              },
+              "type": {
+                "const": "normal_to_edge",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "edge",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PlaneReference": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginPlane"
+          },
+          {
+            "$ref": "#/$defs/PlaneId"
+          },
+          {
+            "$ref": "#/$defs/ElementName"
+          }
+        ],
+        "description": "A plane a plane is built from: xy, xz, or yz, the origin's planes (normals +Z, -Y, +X); a plane feature's ID, of a plane before this one; or a planar face, along its outward normal, by its stable name."
+      },
       "PocketExtent": {
         "description": "How far a pocket goes from its sketch's plane: a pad's forms, or through everything of\nits base along its direction (against it when `reversed`).",
         "oneOf": [
@@ -1328,6 +1485,10 @@
             "type": "object"
           }
         ]
+      },
+      "Proportion": {
+        "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+        "type": "number"
       },
       "ShellDirection": {
         "description": "Which side of its faces a shell's wall is made on: `inside` the solid (its faces the\nwall's outside), or `outside` it (its faces the wall's inside: SolidWorks' *Shell\noutward*).",
@@ -3050,6 +3211,27 @@
               "extent"
             ],
             "type": "object"
+          },
+          {
+            "description": "A construction plane, made by `method`, its normal flipped where `reversed` (which\nnever moves it): no solid, referenced by its ID by sketches drawn on it, planes built\non it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).",
+            "properties": {
+              "method": {
+                "$ref": "#/$defs/PlaneMethod"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "plane",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "method",
+              "reversed"
+            ],
+            "type": "object"
           }
         ],
         "properties": {
@@ -3087,6 +3269,30 @@
         "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
         "type": "string"
+      },
+      "FeaturePlane": {
+        "additionalProperties": false,
+        "description": "A sketch on a plane feature (docs/ports/construction-planes.md, section 7.2): the plane,\nby its ID, of a plane before the sketch; the global axis the sketch's x follows, projected\nonto the plane; and whether the sketch is flipped, its normal and x negated and its y\nkept. Placed exactly as a sketch on a face whose plane is the plane's (F1 and F2): nothing\nof the frame is stored.",
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The plane feature, by its ID, of a plane before the sketch."
+          },
+          "reversed": {
+            "description": "Whether the sketch is flipped: its normal against the plane's, and its x against the\naxis's projection; its y kept.",
+            "type": "boolean"
+          },
+          "x": {
+            "$ref": "#/$defs/AxisToken",
+            "description": "The global axis the sketch's x follows: projected onto the plane, it's the sketch's x."
+          }
+        },
+        "required": [
+          "feature",
+          "x",
+          "reversed"
+        ],
+        "type": "object"
       },
       "FeatureVersion": {
         "const": 1,
@@ -3144,6 +3350,17 @@
           "vertices"
         ],
         "type": "object"
+      },
+      "Hinge": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginAxis"
+          },
+          {
+            "$ref": "#/$defs/ElementName"
+          }
+        ],
+        "description": "The line an angled plane turns about: x, y, or z, the model's axes through the origin, along +X, +Y, or +Z; or a straight edge, from its start to its end, by its stable name. It lies in the plane it's measured from, or runs parallel to it."
       },
       "HoleExtent": {
         "description": "How deep a hole goes from its sketch's plane: a depth, with a drill point or a flat end,\nor through all of its base (SolidWorks' end conditions). `reversed` as a pocket's: the\nhole goes against the sketch's normal, or along it when `true`.",
@@ -3368,6 +3585,9 @@
           },
           {
             "$ref": "#/$defs/ElementName"
+          },
+          {
+            "$ref": "#/$defs/PlaneId"
           }
         ],
         "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name."
@@ -3489,9 +3709,134 @@
           },
           {
             "$ref": "#/$defs/FacePlane"
+          },
+          {
+            "$ref": "#/$defs/FeaturePlane"
           }
         ],
         "description": "The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face\nof the model, by its name, with the axis the sketch's x follows and whether it's flipped\n(docs/ports/attacher.md, F1 and F2; M5.9)."
+      },
+      "PlaneId": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/FeatureId"
+          }
+        ],
+        "description": "A plane feature's ID, of a plane before this feature: the plane, as its method places it, with its normal flipped where it's reversed."
+      },
+      "PlaneMethod": {
+        "description": "How a plane is made (section 7.1), as Fusion's *Method* names it: each form holds exactly\nthe values it needs, each required.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Parallel to `from`, `distance` along `from`'s normal (against it when negative): 0 is a\nplane on `from`. The distance runs along `from`'s normal whatever this plane's\n`reversed`.",
+            "properties": {
+              "distance": {
+                "$ref": "#/$defs/Length",
+                "description": "From −1,000,000 to 1,000,000 mm."
+              },
+              "from": {
+                "$ref": "#/$defs/PlaneReference"
+              },
+              "type": {
+                "const": "offset",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "distance"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Through the hinge's line, at `angle` to `from`, `from`'s normal turned right-handed\nabout the hinge's direction: SolidWorks' At angle. A hinge parallel to `from` moves the\nplane onto its line.",
+            "properties": {
+              "angle": {
+                "$ref": "#/$defs/Angle",
+                "description": "Above −180° and below 180°."
+              },
+              "from": {
+                "$ref": "#/$defs/PlaneReference"
+              },
+              "hinge": {
+                "$ref": "#/$defs/Hinge"
+              },
+              "type": {
+                "const": "angle",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "hinge",
+              "angle"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Through three vertices by their stable names, each once, its normal by the right-hand\nrule on their order.",
+            "properties": {
+              "points": {
+                "items": {
+                  "$ref": "#/$defs/ElementName"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "type": {
+                "const": "three_points",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "points"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Square to a straight or circular edge, by its stable name, at `at`, a proportion of\nthe edge's length from its start, from 0 to 1; its normal along the edge, from its\nstart to its end.",
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "edge": {
+                "$ref": "#/$defs/ElementName"
+              },
+              "type": {
+                "const": "normal_to_edge",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "edge",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PlaneReference": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginPlane"
+          },
+          {
+            "$ref": "#/$defs/PlaneId"
+          },
+          {
+            "$ref": "#/$defs/ElementName"
+          }
+        ],
+        "description": "A plane a plane is built from: xy, xz, or yz, the origin's planes (normals +Z, -Y, +X); a plane feature's ID, of a plane before this one; or a planar face, along its outward normal, by its stable name."
       },
       "PocketExtent": {
         "description": "How far a pocket goes from its sketch's plane: a pad's forms, or through everything of\nits base along its direction (against it when `reversed`).",
@@ -3618,6 +3963,10 @@
             "type": "object"
           }
         ]
+      },
+      "Proportion": {
+        "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+        "type": "number"
       },
       "Rank": {
         "additionalProperties": false,

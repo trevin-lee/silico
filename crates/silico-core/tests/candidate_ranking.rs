@@ -135,7 +135,7 @@ fn holds(model: &Model, feature: &str, seen: &mut Seen) {
             .features
             .iter()
             .find(|f| &f.id == id)
-            .map(|f| Maker::of(&f.operation))
+            .and_then(|f| Maker::of(&f.operation))
     };
     let map = model.element_map(&id(feature)).unwrap();
     let names: BTreeSet<String> = map

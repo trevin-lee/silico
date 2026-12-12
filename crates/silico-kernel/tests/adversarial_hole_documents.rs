@@ -261,7 +261,7 @@ fn assert_names_read_back_once(model: &Model, feature: &str) {
             .find(|f| &f.id == id)
             .map(|f| match &f.operation {
                 Operation::Sketch(_) => Maker::By(OpCode::Sketch),
-                other => Maker::of(other),
+                other => Maker::of(other).unwrap_or(Maker::By(OpCode::Sketch)),
             })
     };
     let mut owners: BTreeMap<String, Vec<String>> = BTreeMap::new();

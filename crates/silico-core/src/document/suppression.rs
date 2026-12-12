@@ -9,7 +9,8 @@
 //! dependents go with it, and unsuppressing a feature unsuppresses what it needs. A
 //! **dependent** of a suppressed feature `X` ([`suppressed_parent`]) is:
 //!
-//! - a feature whose `sketch` is `X`;
+//! - a feature whose `sketch` is `X`, or that names `X`, a plane, by its ID (a sketch on it,
+//!   a plane built from it, a mirror about it);
 //! - a feature that stores an element name one of whose makers is `X` (a fillet's or
 //!   chamfer's `edges`: every feature its parsed name holds), or one of whose makers reaches
 //!   the feature's base only as the `tool` of `X`, a boolean (a fuse keeps its tool's
@@ -34,6 +35,9 @@ use crate::{Error, ErrorCode};
 pub(crate) enum Cause {
     /// Its sketch is suppressed.
     Sketch,
+    /// A plane it names by ID is suppressed: which, by its field's path (`plane.feature`,
+    /// `method.from`, `plane`; docs/ports/construction-planes.md, section 7.4).
+    Plane(&'static str),
     /// A name it stores has a suppressed maker; which of its names, by where it's stored
     /// (`edges.0`, `plane.face`).
     Names(NameField),
@@ -375,6 +379,13 @@ pub(crate) fn suppressed_parent(
     {
         return Some((sketch, Cause::Sketch));
     }
+    for (field, plane) in feature.operation.planes() {
+        if let Some(p) = before(plane)
+            && suppressed(p)
+        {
+            return Some((p, Cause::Plane(field)));
+        }
+    }
     let made = makers(features, feature, &before);
     for &(i, maker) in &made {
         if suppressed(maker) {
@@ -457,7 +468,7 @@ fn makers(
     let maker = |id: &FeatureId| {
         before(id)
             .and_then(|p| features.get(p))
-            .map(|f| Maker::of(&f.operation))
+            .and_then(|f| Maker::of(&f.operation))
     };
     let mut found = Vec::new();
     for (field, stored) in feature.operation.stored_names() {
@@ -566,6 +577,7 @@ pub(crate) fn unsuppressed_dependent(
     };
     let (parameter, why) = match cause {
         Cause::Sketch => ("sketch".to_owned(), format!("its sketch {p} {is}")),
+        Cause::Plane(field) => (field.to_owned(), format!("its {field} {p} {is}")),
         Cause::Names(field) => (
             field.to_string(),
             format!("{field} names an element of {p}, which {is}"),
@@ -669,7 +681,8 @@ pub fn suppress(checked: &Checked, id: &FeatureId) -> Result<Suppression, Error>
     })
 }
 
-/// The feature `id` unsuppressed, with what it needs and lacks, recursively: its sketch;
+/// The feature `id` unsuppressed, with what it needs and lacks, recursively: its sketch; the
+/// planes it names by ID;
 /// each suppressed maker of a name it stores; each suppressed boolean whose tool a maker of
 /// a name it stores reaches its base through; and, for an input it needs whose chain holds
 /// no unsuppressed feature once those are unsuppressed, that chain's root. What depends on it
@@ -732,6 +745,13 @@ fn unsuppressing(
             };
             let before = |id: &FeatureId| place(id).filter(|&p| p < w);
             direct.extend(feature.operation.sketch().and_then(before));
+            direct.extend(
+                feature
+                    .operation
+                    .planes()
+                    .into_iter()
+                    .filter_map(|(_, plane)| before(plane)),
+            );
             direct.extend(
                 makers(features, feature, &before)
                     .into_iter()

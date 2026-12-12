@@ -226,7 +226,7 @@ fn every_name_a_sweep_feature_gives_reads_back_as_itself_and_finds_its_element()
             .features
             .iter()
             .find(|f| &f.id == feature)
-            .map(|f| Maker::of(&f.operation))
+            .and_then(|f| Maker::of(&f.operation))
     };
     let map = model.element_map(&id("qqqqqqqq")).unwrap();
     for (element, names) in map.iter() {

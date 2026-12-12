@@ -75,7 +75,7 @@ fn names_round_trip(model: &Model, feature: &str) -> usize {
             .features
             .iter()
             .find(|x| &x.id == f)
-            .map(|x| Maker::of(&x.operation))
+            .and_then(|x| Maker::of(&x.operation))
     };
     let mut seen = BTreeSet::new();
     let mut count = 0;

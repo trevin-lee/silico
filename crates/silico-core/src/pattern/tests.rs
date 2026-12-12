@@ -160,7 +160,7 @@ fn a_grids_instances_are_placed_in_skips_order_the_original_and_skips_in_range_l
     let mirror = Operation::Mirror {
         base: id("q0000001"),
         copies: Copies::Solid,
-        plane: OriginOrName::Origin(OriginPlane::Yz),
+        plane: PlaneReference::Origin(OriginPlane::Yz),
     };
     assert_eq!(texts(&placed(&mirror)), ["1"]);
 }
@@ -471,7 +471,7 @@ fn a_mirror_plane_on_a_face_passes_through_the_origin_projected_onto_it() {
     let mirror = Operation::Mirror {
         base: id("c0000001"),
         copies: Copies::Solid,
-        plane: OriginOrName::Name(back),
+        plane: PlaneReference::Face(back),
     };
     let resolved = resolve(&id("m0000002"), &mirror, &mut |_| {
         Ok(plane(
@@ -931,7 +931,7 @@ fn a_reversed_axis_and_a_mirror_planes_origin_hold_no_negative_zero() {
     let mirror = Operation::Mirror {
         base: id("c0000001"),
         copies: Copies::Solid,
-        plane: OriginOrName::Name(name("p0000001.pad.Face(G s0000001.sketch.Edge.na000001)")),
+        plane: PlaneReference::Face(name("p0000001.pad.Face(G s0000001.sketch.Edge.na000001)")),
     };
     let Ok(Resolved::Mirror { origin, normal }) = resolve(&id("m0000002"), &mirror, &mut |_| {
         Ok(plane(

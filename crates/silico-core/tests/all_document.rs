@@ -158,6 +158,8 @@ mod meshes_read_worker_faults;
 mod pattern_read;
 #[path = "patterns.rs"]
 mod patterns;
+#[path = "planes.rs"]
+mod planes;
 #[path = "reach.rs"]
 mod reach;
 #[path = "refused_from_a_partial_cache.rs"]

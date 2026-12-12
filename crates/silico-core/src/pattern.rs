@@ -17,7 +17,7 @@ use silico_protocol::{
 use crate::document::json::shown;
 use crate::document::{
     ElementId, ElementName, FeatureId, Length, LinearDistribution, Made, NameField, Operation,
-    OriginAxis, OriginOrName, PROBLEMS_LISTED, PolarDistribution, skipped_in_range,
+    OriginAxis, OriginOrName, PROBLEMS_LISTED, PlaneReference, PolarDistribution, skipped_in_range,
 };
 use crate::error::{article, listed_first};
 use crate::kernel::ElementKind;
@@ -444,8 +444,11 @@ pub(crate) fn resolve(
         }
         Operation::Mirror { plane, .. } => {
             let (origin, normal) = match plane {
-                OriginOrName::Origin(plane) => ([0.0; 3], SketchPlane::from(*plane).normal()),
-                OriginOrName::Name(name) => plane_of(id, name, &geometry(name)?)?,
+                PlaneReference::Origin(plane) => ([0.0; 3], SketchPlane::from(*plane).normal()),
+                PlaneReference::Face(name) => plane_of(id, name, &geometry(name)?)?,
+                PlaneReference::Feature(plane) => {
+                    return Err(crate::plane::not_placed(plane, "plane").with_feature(id.as_str()));
+                }
             };
             Ok(Resolved::Mirror { origin, normal })
         }

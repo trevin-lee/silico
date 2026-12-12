@@ -288,6 +288,63 @@ impl JsonSchema for Angle {
     }
 }
 
+/// A proportion: whole billionths of one (docs/ports/construction-planes.md, decision 6).
+/// Written as a plain decimal, to 9 decimals, as a length and an angle are: a
+/// `normal_to_edge` plane's `at`, how far along its edge from its start, and a helix's turns.
+/// Where its range is checked is its field's: the gate's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Proportion(i64);
+
+/// A proportion's decimals: billionths.
+pub const PROPORTION_DECIMALS: u32 = 9;
+
+impl Proportion {
+    /// One whole: 1,000,000,000 billionths.
+    pub const ONE: Proportion = Proportion(1_000_000_000);
+
+    /// `billionths` of one. A document holds at most `i64::MAX` either way
+    /// ([`parse_number`]): `i64::MIN`, which only code can make, writes a number the reader
+    /// refuses.
+    pub const fn from_billionths(billionths: i64) -> Self {
+        Proportion(billionths)
+    }
+
+    pub const fn billionths(self) -> i64 {
+        self.0
+    }
+
+    /// The proportion as an `f64` (one correctly rounded division, the same on every
+    /// platform).
+    pub fn fraction(self) -> f64 {
+        self.0 as f64 / 1e9
+    }
+
+    /// The proportion a number's text writes.
+    pub fn parse(text: &str) -> Result<Self, NumberError> {
+        parse_number(text, PROPORTION_DECIMALS).map(Proportion)
+    }
+}
+
+impl fmt::Display for Proportion {
+    /// As the file writes it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&write_decimal(i128::from(self.0), PROPORTION_DECIMALS))
+    }
+}
+
+impl JsonSchema for Proportion {
+    fn schema_name() -> Cow<'static, str> {
+        "Proportion".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "type": "number"
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +415,48 @@ mod tests {
         );
         assert_eq!(Angle::parse("0.000000001"), Ok(Angle::from_ndeg(1)));
         assert_eq!(Angle::parse("90"), Ok(Angle::from_ndeg(90_000_000_000)));
+    }
+
+    #[test]
+    fn a_proportion_is_read_exactly_in_billionths_and_written_back_as_a_plain_decimal() {
+        // 0.25 is exactly 250,000,000 billionths; 1 is ONE; the ninth decimal is the last.
+        assert_eq!(
+            Proportion::parse("0.25"),
+            Ok(Proportion::from_billionths(250_000_000))
+        );
+        assert_eq!(Proportion::parse("1"), Ok(Proportion::ONE));
+        assert_eq!(Proportion::parse("1.0"), Ok(Proportion::ONE));
+        assert_eq!(
+            Proportion::parse("0.000000001"),
+            Ok(Proportion::from_billionths(1))
+        );
+        assert_eq!(
+            Proportion::parse("2.5e-1"),
+            Ok(Proportion::from_billionths(250_000_000))
+        );
+        assert_eq!(
+            Proportion::parse("0.0000000001"),
+            Err(NumberError::TooPrecise { decimals: 9 })
+        );
+        assert_eq!(Proportion::parse("-0"), Err(NumberError::NegativeZero));
+        assert_eq!(
+            Proportion::parse("-0.5"),
+            Ok(Proportion::from_billionths(-500_000_000))
+        );
+        // Written as the shortest decimal that reads back.
+        assert_eq!(Proportion::from_billionths(250_000_000).to_string(), "0.25");
+        assert_eq!(Proportion::ONE.to_string(), "1");
+        assert_eq!(Proportion::from_billionths(1).to_string(), "0.000000001");
+        assert_eq!(
+            Proportion::from_billionths(-500_000_000).to_string(),
+            "-0.5"
+        );
+        // The float is the one division gives: 0.25 exactly, a third's nearest.
+        assert_eq!(Proportion::from_billionths(250_000_000).fraction(), 0.25);
+        assert_eq!(
+            Proportion::from_billionths(333_333_333).fraction(),
+            0.333_333_333
+        );
     }
 
     #[test]
