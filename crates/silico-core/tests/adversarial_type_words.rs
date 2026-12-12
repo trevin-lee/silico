@@ -109,6 +109,7 @@ fn pin_inside(op: OpCode) -> ElementMap {
             edge_vertices: vec![vec![]],
             solid_faces: vec![vec![]],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     ElementMap::operation(id("rrrrrrrr"), op, &[&block(), &pin()], &history)
@@ -173,6 +174,7 @@ fn a_base_edge_kept_whole_outside_the_tool_is_named_alike_by_a_cut_and_a_fuse() 
             edge_vertices: vec![vec![]],
             solid_faces: vec![vec![]],
         },
+        cells: Vec::new(),
     };
     history.validate(2).unwrap();
     for op in [OpCode::Cut, OpCode::Fuse] {
@@ -341,6 +343,7 @@ fn histories() -> impl Strategy<Value = History> {
             result,
             ends: Default::default(),
             topology,
+            cells: Vec::new(),
         })
         .prop_filter("a history the core checks", |h| h.validate(2).is_ok())
 }

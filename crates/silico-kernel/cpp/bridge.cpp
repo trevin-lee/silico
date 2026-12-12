@@ -1,7 +1,10 @@
 #include "silico-kernel/cpp/bridge.h"
+#include "silico-kernel/cpp/arc.h"
+#include "silico-kernel/cpp/boolean.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
+#include <BOPAlgo_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <algorithm>
@@ -114,6 +117,8 @@
 #include <ElCLib.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
+#include <TopTools_DataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopLoc_Datum3D.hxx>
 #include <TopLoc_Location.hxx>
@@ -1233,54 +1238,6 @@ std::unique_ptr<Shape> make_polygon_face(rust::Slice<const Point3> points) {
   return std::make_unique<Shape>(Shape{face.Face()});
 }
 
-namespace {
-// An arc of the circle of `radius` in `frame`, from `from` to `to`, over the parameters
-// [first, last] (first < last, any representative of the arc's range): the one way every arc
-// edge is built. Its range is moved by whole turns to the one Geom_TrimmedCurve gives the
-// same arc (ElCLib::AdjustPeriodic, with Geom_TrimmedCurve::SetTrim's precision): a revolve
-// builds its surface on a Geom_TrimmedCurve of the edge's curve, whose domain is that
-// adjusted range and which isn't periodic, so a face whose pcurves used another
-// representative would lie outside its own surface: IntTools_FaceFace skips it (a cut
-// through a revolved barrel came back unchanged, and "valid") and BRepBndLib::AddOptimal
-// boxes it wrong. The precision is at most half the sweep, as SetTrim's, so an arc turning
-// less than 1e-9 radians stays itself, where BRepLib_MakeEdge (a flat PConfusion) makes it a
-// whole turn longer (a 0.05 mm arc of radius 100 m, a circle). The adjustment runs until it
-// changes nothing, since SetTrim adjusts again from the range given: under 2e-9 radians, a
-// start a turn up, rounded, can make the sweep a few ulps shorter, its precision with it, and
-// the start then outside it (an arc from -5.549279854515954e-10 to 5.549273573009629e-10).
-// It settles on the second run. Rust checks each end is on the circle where its parameter
-// puts it, a whole turn being the same place.
-TopoDS_Edge make_arc_edge(const gp_Ax2 &frame, double radius, TopoDS_Vertex from,
-                          TopoDS_Vertex to, double first, double last, double tolerance) {
-  if (!(first < last)) {
-    throw Standard_Failure("an arc's range must increase");
-  }
-  Handle(Geom_Circle) circle = new Geom_Circle(frame, radius);
-  for (int run = 0;; ++run) {
-    double u1 = first;
-    double u2 = last;
-    ElCLib::AdjustPeriodic(circle->FirstParameter(), circle->LastParameter(),
-                           Min(Abs(u2 - u1) / 2.0, Precision::PConfusion()), u1, u2);
-    if (u1 == first && u2 == last) {
-      break;
-    }
-    if (run == 3) {
-      throw Standard_Failure("an arc's range doesn't settle on one turn of its circle");
-    }
-    first = u1;
-    last = u2;
-  }
-  BRep_Builder builder;
-  TopoDS_Edge arc;
-  builder.MakeEdge(arc, circle, tolerance);
-  from.Orientation(TopAbs_FORWARD);
-  to.Orientation(TopAbs_REVERSED);
-  builder.Add(arc, from);
-  builder.Add(arc, to);
-  builder.Range(arc, first, last);
-  return arc;
-}
-} // namespace
 
 std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> points,
                                   rust::Slice<const FaceCurve> curves,
@@ -1320,8 +1277,9 @@ std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> poi
       break;
     }
     case CurveKind::Arc: {
-      edges.push_back(make_arc_edge(frame, curve.radius, vertex(curve.start), vertex(curve.end),
-                                    curve.first, curve.last, tolerance));
+      edges.push_back(silico_arc::make_arc_edge(frame, curve.radius, vertex(curve.start),
+                                                vertex(curve.end), curve.first, curve.last,
+                                                tolerance));
       break;
     }
     case CurveKind::Circle: {
@@ -1685,10 +1643,6 @@ std::unique_ptr<BRepAlgoAPI_BooleanOperation> boolean_maker(BooleanOp op) {
   }
 }
 
-// FreeCAD 1.1.3's `BooleanFuzzy` preference, its default (AppPart.cpp): a boolean's fuzzy
-// value is this many times Precision::Confusion() for each millimetre of its box's diagonal.
-constexpr double BooleanFuzzy = 10.0;
-
 // Runs `maker` on `arguments` and `tools`, non-destructive and single-threaded, with
 // FreeCAD 1.1.3's automatic fuzzy value, throwing with OCCT's report if it fails, and
 // appends the names of the warnings OCCT reported to `warnings` and, two by two, each pair
@@ -1699,22 +1653,9 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
                  const NCollection_List<TopoDS_Shape> &tools,
                  std::vector<const TopoDS_Shape *> inputs, rust::Vec<rust::String> &warnings,
                  rust::Vec<SkippedElement> &skipped) {
-  maker.SetArguments(arguments);
-  maker.SetTools(tools);
-  // FreeCAD 1.1.3's automatic fuzzy value (FCBRepAlgoAPIHelper::setAutoFuzzy): 1e-6 of the
-  // diagonal of the box round every argument and tool, in list order. Without
-  // triangulation, so the box is the geometry's alone (docs/ports/booleans.md).
-  Bnd_Box box;
-  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
-    for (const TopoDS_Shape &shape : *list) {
-      BRepBndLib::Add(shape, box, false);
-    }
-  }
-  maker.SetFuzzyValue(BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion());
-  // Leave the inputs' sub-shapes as they are, so history reports changed elements as
-  // modified (docs/ports/booleans.md). Single-threaded, so the result is deterministic.
-  maker.SetNonDestructive(true);
-  maker.SetRunParallel(false);
+  // FreeCAD 1.1.3's automatic fuzzy value, non-destructive, single-threaded (boolean.h,
+  // which the stress test's helices set theirs up with too).
+  silico_boolean::set_up(maker, arguments, tools);
   maker.Build();
   if (maker.HasErrors() || !maker.IsDone()) {
     std::ostringstream report;
@@ -1879,7 +1820,8 @@ std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlac
 std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Shape &copies,
                                       rust::Vec<HistoryEntry> &history,
                                       rust::Vec<rust::String> &warnings,
-                                      rust::Vec<SkippedElement> &skipped) {
+                                      rust::Vec<SkippedElement> &skipped,
+                                      rust::Vec<CellHolder> &cells) {
   if (op == BooleanOp::Common) {
     throw Standard_Failure("copies are fused or cut, not intersected");
   }
@@ -1904,6 +1846,35 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
   capture_history(*maker, 0, base.shape, maps, history);
   for (size_t k = 0; k < each.size(); ++k) {
     capture_history(*maker, static_cast<uint32_t>(k + 1), each[k], maps, history);
+  }
+  // The cells: the builder splits each input's solids by every face of the others inside
+  // them, and gives two inputs' pieces bounded by the same faces as one shape
+  // (BOPAlgo_Builder::BuildSplitSolids), so a piece of the base inside a copy is the copy's
+  // piece too. A solid it didn't split (one that meets nothing) has no images: it is its
+  // own cell, and the shape any other input's piece of the same faces is.
+  const BOPAlgo_PBuilder &builder = maker->Builder();
+  if (builder == nullptr) {
+    throw Standard_Failure("the boolean's builder is gone");
+  }
+  const TopTools_DataMapOfShapeListOfShape &images = builder->Images();
+  TopTools_IndexedMapOfShape numbered;
+  for (size_t input = 0; input < inputs.size(); ++input) {
+    TopTools_IndexedMapOfShape solids;
+    TopExp::MapShapes(*inputs[input], TopAbs_SOLID, solids);
+    for (int s = 1; s <= solids.Extent(); ++s) {
+      const TopTools_ListOfShape *split = images.Seek(solids(s));
+      auto hold = [&](const TopoDS_Shape &cell) {
+        cells.push_back(CellHolder{static_cast<uint32_t>(numbered.Add(cell) - 1),
+                                   static_cast<uint32_t>(input)});
+      };
+      if (split == nullptr) {
+        hold(solids(s));
+      } else {
+        for (const TopoDS_Shape &cell : *split) {
+          hold(cell);
+        }
+      }
+    }
   }
   return std::make_unique<Shape>(Shape{result});
 }

@@ -870,6 +870,7 @@ fn the_vertex_two_edges_meet_at_is_named_by_its_own_name_though_unstable() {
         result: box_counts,
         ends: Default::default(),
         topology: topology.clone(),
+        cells: Vec::new(),
     };
     let fuse = History {
         inputs: vec![
@@ -887,6 +888,7 @@ fn the_vertex_two_edges_meet_at_is_named_by_its_own_name_though_unstable() {
         result: box_counts,
         ends: Default::default(),
         topology,
+        cells: Vec::new(),
     };
     cut.validate(2).unwrap();
     fuse.validate(2).unwrap();

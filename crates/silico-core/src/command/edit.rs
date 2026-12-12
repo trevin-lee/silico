@@ -444,22 +444,27 @@ fn resolve(feature: &Feature, tree: &Node, field: &str) -> Result<Target, Error>
     Ok(Target { steps, sketched })
 }
 
-/// The refusal of a path into a face plane's members (`plane.face`, `plane.x`,
-/// `plane.reversed`) of `feature`, a sketch on an origin plane, which has none of them:
-/// naming the field, and saying to set `plane` whole. None for any other path or feature.
+/// The refusal of a path into a face plane's or a plane feature's members (`plane.face`,
+/// `plane.feature`, `plane.x`, `plane.reversed`) of `feature`, a sketch on an origin plane,
+/// which has none of them: naming the field, and saying to set `plane` whole. None for any
+/// other path or feature.
 fn origin_plane_member(feature: &Feature, segments: &[&str]) -> Option<Error> {
     let Operation::Sketch(sketch) = &feature.operation else {
         return None;
     };
     let origin = sketch.plane.origin()?;
-    let ["plane", member @ ("face" | "x" | "reversed")] = segments else {
+    let ["plane", member @ ("face" | "feature" | "x" | "reversed")] = segments else {
         return None;
+    };
+    let whose = match *member {
+        "feature" => "a plane feature's",
+        _ => "a face plane's",
     };
     Some(
         Error::new(
             ErrorCode::InvalidInput,
             format!(
-                "plane.{member} is a face plane's, and sketch {} is on the origin plane {}, which has none",
+                "plane.{member} is {whose}, and sketch {} is on the origin plane {}, which has none",
                 feature.id,
                 origin.as_str()
             ),
@@ -467,7 +472,7 @@ fn origin_plane_member(feature: &Feature, segments: &[&str]) -> Option<Error> {
         .with_feature(feature.id.as_str())
         .with_parameter("field")
         .with_suggestion(
-            r#"set plane whole: to a face plane, {"face": "<its name>", "x": "+x", "reversed": false}, or to xy, xz, or yz"#,
+            r#"set plane whole: to a face plane, {"face": "<its name>", "x": "+x", "reversed": false}, to a plane feature, {"feature": "<its ID>", "x": "+x", "reversed": false}, or to xy, xz, or yz"#,
         ),
     )
 }
@@ -993,6 +998,11 @@ pub(super) fn leaves_out_x(feature: &mut Node) -> bool {
     else {
         return false;
     };
+    // A plane feature's `x` is never defaulted yet (docs/ports/construction-planes.md,
+    // Planes 2): the reader refuses a plane that leaves it out.
+    if !plane.iter().any(|m| m.key == "face") {
+        return false;
+    }
     let meanwhile = || Node {
         at: json::At::UNPLACED,
         value: Value::String(AxisToken::PlusX.word().to_owned()),
@@ -1507,7 +1517,7 @@ fn referencing_any(
                 features[..*index]
                     .iter()
                     .find(|f| &f.id == maker)
-                    .map(|f| Maker::of(&f.operation))
+                    .and_then(|f| Maker::of(&f.operation))
             };
             feature.operation.stored_names().any(|(_, stored)| {
                 Name::parse(stored.as_str(), &makers).is_ok_and(|name| reaches(&name, id, &reached))

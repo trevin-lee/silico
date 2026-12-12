@@ -568,6 +568,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                     edge_vertices: vec![vec![], vec![], vec![]],
                     solid_faces: vec![vec![1, 2]],
                 },
+                cells: vec![vec![0]],
             },
         })),
         Ok(Reply::Shape(ShapeData::checked(

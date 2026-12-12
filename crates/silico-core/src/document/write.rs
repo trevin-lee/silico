@@ -19,6 +19,7 @@ use super::model::{
 use super::pattern::{
     Copies, LinearDirection, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
+use super::plane::PlaneMethod;
 use super::quantity::{Angle, Length};
 use super::sketch::{
     Coordinate, ElementId, ElementKind, Form, Plane, Reference, Sketch, SketchConstraint,
@@ -448,7 +449,42 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             ("head", hole_head(*head)),
             ("extent", hole_extent(*extent)),
         ],
+        Operation::Plane { method, reversed } => vec![
+            ("method", plane_method(method)),
+            ("reversed", boolean(*reversed)),
+        ],
     }
+}
+
+/// A plane's `method`: its form, then its fields in the order the design gives them, on one
+/// line (so the plane is written a member to a line, as it holds an object).
+fn plane_method(method: &PlaneMethod) -> Out<'_> {
+    let mut members = vec![("type", Out::Str(method.type_name()))];
+    match method {
+        PlaneMethod::Offset { from, distance } => {
+            members.extend([
+                ("from", Out::Str(from.as_str())),
+                ("distance", number(*distance)),
+            ]);
+        }
+        PlaneMethod::Angle { from, hinge, angle } => {
+            members.extend([
+                ("from", Out::Str(from.as_str())),
+                ("hinge", Out::Str(hinge.as_str())),
+                ("angle", self::angle(*angle)),
+            ]);
+        }
+        PlaneMethod::ThreePoints { points } => {
+            members.push(names("points", points));
+        }
+        PlaneMethod::NormalToEdge { edge, at } => {
+            members.extend([
+                ("edge", Out::Str(edge.as_str())),
+                ("at", Out::Raw(at.to_string())),
+            ]);
+        }
+    }
+    Out::Object(members)
 }
 
 /// A hole's `head`: its form, then its values, on one line.
@@ -697,9 +733,10 @@ fn sketch(sketch: &Sketch) -> Vec<(&'static str, Out<'_>)> {
     fields
 }
 
-/// A sketch's `plane` as the file writes it: an origin plane's word, or a face plane's
-/// object, its `face`, `x`, and `reversed` in that order, each always written (`reversed`
-/// too, `false` included, as an extent's is), on one line.
+/// A sketch's `plane` as the file writes it: an origin plane's word, a face plane's object,
+/// its `face`, `x`, and `reversed` in that order, or a plane feature's, its `feature`, `x`,
+/// and `reversed` in that order, each always written (`reversed` too, `false` included, as
+/// an extent's is), on one line.
 fn plane_out(plane: &Plane) -> Out<'_> {
     match plane {
         Plane::Origin(origin) => Out::Str(origin.as_str()),
@@ -707,6 +744,11 @@ fn plane_out(plane: &Plane) -> Out<'_> {
             ("face", Out::Str(face.face.as_str())),
             ("x", Out::Str(face.x.word())),
             ("reversed", boolean(face.reversed)),
+        ]),
+        Plane::Feature(on) => Out::Object(vec![
+            ("feature", reference(&on.feature)),
+            ("x", Out::Str(on.x.word())),
+            ("reversed", boolean(on.reversed)),
         ]),
     }
 }
@@ -717,7 +759,7 @@ fn plane_out(plane: &Plane) -> Out<'_> {
 pub(crate) fn plane_text(plane: &Plane) -> String {
     match plane {
         Plane::Origin(origin) => origin.as_str().to_owned(),
-        Plane::Face(_) => {
+        Plane::Face(_) | Plane::Feature(_) => {
             let mut writer = Writer::new(usize::MAX, true);
             // Unbounded, it can't run out.
             let _ = writer.put(&plane_out(plane), 0);

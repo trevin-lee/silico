@@ -204,6 +204,8 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Edits that change nothing (a move to where a feature is, a move before the next feature) made against a stale revision, and on a document the gate refused: the empty-edit shortcut mustn't skip the revision check or the refused-document refusal
 - Inserts, moves, and removals near the top of a long document inside a transaction (more features than one undo chunk holds): every later feature shifts across the chunks' bounds; undo and redo each state and compare the text byte for byte
 - Patterns of patterns, whole solid each level: every name in the deepest map parses back to the one element it's held for, none held twice, and a dress by the deepest nested name resolves.
+- A feature kind that makes no elements (a construction plane) named as a name's *source*, not its head (`p0000001.pad.Edge(G w0000001.plane.Edge1)`): the head's check words it, but the parser's maker lookup gives none and says "no feature w0000001 before this one" of a feature that is there
+- Reads of a feature whose outcome is `Blocked` by design (a sketch on a plane not yet placed): a blocked outcome carries no errors of its own, so a read's "nor why" fallback answers `internal` with Silico's bug's advice
 
 ## Files
 
@@ -224,6 +226,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Schemas generated from Rust integers (schemars writes `"format": "uint32"`, `"minimum": 0`, no `"maximum"`; formats are annotations): the schema takes 4294967296 where the reader refuses it
 - What the core adds to a document on save (fingerprints, metadata) when it opened just under the size limit: it opens, but can't be saved again
 - Error advice written before a new feature kind existed: a sketch of 30,000 points at `5e-324` (6 bytes each in the file, 326 written in full) is too large to save, and is told to shorten its name or note
+- Fixed-size lists (three points) the reader takes at any length, checked for repeats by `list[..i]` scans: 100,000 distinct names (2.6 MB) cost 5e9 comparisons in the gate; time them against a fillet's edges, checked by a map
 - Several bad values in one entity at once (a box with length, width, and height all 0) given to a checker that promises every problem: a rule returning `Result` stops at the first, so the user fixes one value per round trip
 - Lists only the document's size bounds, checked for repeats by `list[..i].contains(x)`: 40,000 names take 15 s in the gate, a 16 MB document's 600,000 about an hour
 - Values nested in an object (`size.distance`) refused by a helper that names its own key: the reader says `distance`, the gate and schema `size.distance`
@@ -321,6 +324,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A worker killed while idle mid-session (a drag): a client that readies (restarts) its worker before each request sends the next to a fresh worker with no session, and the crash comes back as the worker's "no session" `invalid_input`
 - A session's replies (a drag's frames, its closing solve) passed up unchecked where one-shot replies are checked: forge a frame or solution of the wrong length, a fixed value moved, NaN, a value out of reach
 - A resource counted taken (a slot "started", so free) before the thread or process that backs it exists, by a path other than the one that grows on demand: a request queued in between starts nothing, and if the start then fails the count is put back without growing again or failing the waiters; run it with threads exhausted (`pool_slot_spawn_fails`) and sweep the request across the start with a spin lead
+- An index from a worker (a cell's input, an element's number) that a check refuses and then words 1-based as `index + 1` in its own u32: `u32::MAX` overflows, a panic in a debug build and "input 0" in a release one; word it in a wider type
 
 ## Recompute and scheduling
 

@@ -267,7 +267,7 @@ fn located<'m>(
             .features
             .iter()
             .find(|f| f.id == *id)
-            .map(|f| Maker::of(&f.operation))
+            .and_then(|f| Maker::of(&f.operation))
     };
     let name = Name::parse(text, &makers).map_err(|e| format!("{text} isn't a name: {e}"))?;
     let (body, element) = solids
@@ -607,6 +607,7 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
             json!({"part_design": {"features": body}})
         }
         Operation::Sketch(_) => return Err(format!("{id} is a sketch, which makes no solid")),
+        Operation::Plane { .. } => return Err(format!("{id} is a plane, which makes no solid")),
     })
 }
 

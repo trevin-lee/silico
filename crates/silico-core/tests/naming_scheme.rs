@@ -214,6 +214,7 @@ fn by_hand() -> Vec<History> {
                 edge_vertices: vec![vec![], vec![], vec![]],
                 solid_faces: vec![vec![1, 2]],
             },
+            cells: Vec::new(),
         },
         // Six edges, each generated from one of the input's faces, all ending Vertex1.
         History {
@@ -232,6 +233,7 @@ fn by_hand() -> Vec<History> {
                 edge_vertices: vec![vec![1]; 6],
                 solid_faces: vec![vec![]],
             },
+            cells: Vec::new(),
         },
         // Two edges joining the same two kept vertices: named from below alike, `~1`; and
         // a face nothing names, by its number.
@@ -258,6 +260,7 @@ fn by_hand() -> Vec<History> {
                 edge_vertices: vec![vec![1, 2], vec![2, 1]],
                 solid_faces: vec![vec![1]],
             },
+            cells: Vec::new(),
         },
     ]
 }

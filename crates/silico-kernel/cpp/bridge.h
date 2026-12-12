@@ -53,6 +53,7 @@ struct DescribeOut;
 struct DistanceOut;
 struct HistoryEntry;
 struct SkippedElement;
+struct CellHolder;
 struct Counts;
 enum class Kind : uint8_t;
 enum class PointState : uint8_t;
@@ -397,11 +398,15 @@ std::unique_ptr<Shape> make_copies(const Shape &tool, rust::Slice<const CopyPlac
 // copy that's a compound, its every shape), never one compound of them. Appends the history
 // of `base` as input 0 and of child k of `copies` as input k (the tool first, where
 // make_copies was given with_tool, then each copy), and the warnings and skipped pairs as
-// `boolean` does, each skipped element by its input. Throws for a common.
+// `boolean` does, each skipped element by its input. Appends to `cells` each solid cell of
+// the boolean (BOPAlgo_Builder's images of the inputs' solids, a solid with none its own
+// cell, the cells two inputs share being one shape) once for each input holding it, the cell
+// numbered from 0 in the order first met (docs/ports/boolean-cells.md). Throws for a common.
 std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Shape &copies,
                                       rust::Vec<HistoryEntry> &history,
                                       rust::Vec<rust::String> &warnings,
-                                      rust::Vec<SkippedElement> &skipped);
+                                      rust::Vec<SkippedElement> &skipped,
+                                      rust::Vec<CellHolder> &cells);
 
 // `shape` (a solid, or a compound of one, which is taken out of it, as FreeCAD's
 // c3a8348861 takes it) hollowed by OCCT's BRepOffsetAPI_MakeThickSolid by join: `faces`

@@ -269,12 +269,14 @@ impl ElementKind {
 
 /// The plane a sketch is drawn on: one of the origin's, by its word (D6), or a planar face
 /// of the model, by its name, with the axis the sketch's x follows and whether it's flipped
-/// (docs/ports/attacher.md, F1 and F2; M5.9).
+/// (docs/ports/attacher.md, F1 and F2; M5.9). Or a plane feature, by its ID, with the same
+/// axis and flip (docs/ports/construction-planes.md, section 7.2).
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(untagged)]
 pub enum Plane {
     Origin(OriginPlane),
     Face(FacePlane),
+    Feature(FeaturePlane),
 }
 
 impl Plane {
@@ -282,15 +284,23 @@ impl Plane {
     pub fn origin(&self) -> Option<OriginPlane> {
         match self {
             Plane::Origin(plane) => Some(*plane),
-            Plane::Face(_) => None,
+            Plane::Face(_) | Plane::Feature(_) => None,
         }
     }
 
     /// The face plane it is, if it's one.
     pub fn face(&self) -> Option<&FacePlane> {
         match self {
-            Plane::Origin(_) => None,
             Plane::Face(face) => Some(face),
+            Plane::Origin(_) | Plane::Feature(_) => None,
+        }
+    }
+
+    /// The plane feature it's on, if it's one.
+    pub fn feature(&self) -> Option<&FeaturePlane> {
+        match self {
+            Plane::Feature(plane) => Some(plane),
+            Plane::Origin(_) | Plane::Face(_) => None,
         }
     }
 }
@@ -360,13 +370,25 @@ impl FacePlane {
     /// kept from its base), as `Name::parse` reads it of every name that parses. None for
     /// text that begins with no ID (which the gate refuses).
     pub fn feature(&self) -> Option<FeatureId> {
-        let text = self.face.as_str();
-        let id = text.get(..ID_LENGTH)?;
-        if text.as_bytes().get(ID_LENGTH) != Some(&b'.') {
-            return None;
-        }
-        FeatureId::new(id)
+        super::model::leading_feature(&self.face)
     }
+}
+
+/// A sketch on a plane feature (docs/ports/construction-planes.md, section 7.2): the plane,
+/// by its ID, of a plane before the sketch; the global axis the sketch's x follows, projected
+/// onto the plane; and whether the sketch is flipped, its normal and x negated and its y
+/// kept. Placed exactly as a sketch on a face whose plane is the plane's (F1 and F2): nothing
+/// of the frame is stored.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeaturePlane {
+    /// The plane feature, by its ID, of a plane before the sketch.
+    pub feature: FeatureId,
+    /// The global axis the sketch's x follows: projected onto the plane, it's the sketch's x.
+    pub x: AxisToken,
+    /// Whether the sketch is flipped: its normal against the plane's, and its x against the
+    /// axis's projection; its y kept.
+    pub reversed: bool,
 }
 
 /// A global axis, signed, as a sketch on a face names its x (F1): `+x`, `-x`, `+y`, `-y`,

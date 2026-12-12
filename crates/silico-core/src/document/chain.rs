@@ -279,6 +279,10 @@ pub fn removal_refusals(checked: &Checked, id: &FeatureId, listed: usize) -> Ref
             .with_parameter("feature")
             .with_suggestion(match why {
                 Child::Sketch => format!("remove {} first", child.id),
+                Child::Plane(field) => format!(
+                    "remove {} first, or set its {field} to another plane",
+                    child.id
+                ),
                 Child::Names => format!(
                     "remove {} first, or set its {}",
                     child.id,
@@ -374,6 +378,16 @@ pub fn move_feature(
     {
         return Err(come_before(moving, tool, "which it uses as its tool"));
     }
+    // A feature before a plane it names by ID (docs/ports/construction-planes.md, section
+    // 7.4): a sketch on it, a plane built on it, a mirror about it.
+    if let Some((_, plane)) = moving
+        .operation
+        .planes()
+        .into_iter()
+        .find(|(_, plane)| others(plane).is_some_and(|p| p >= place_to))
+    {
+        return Err(come_before(moving, plane, "which it uses as a plane"));
+    }
     // A pattern before an original it copies (docs/design/m6.0-patterns.md, section 6).
     if let Some(original) = moving
         .operation
@@ -387,7 +401,7 @@ pub fn move_feature(
     // rule's to refuse (open item 2b), below: a stored name whose makers its base was built
     // from must keep them.
     if let Some((child, why)) = children(document, &index, id)
-        .filter(|(_, why)| matches!(why, Child::Sketch | Child::Copies))
+        .filter(|(_, why)| matches!(why, Child::Sketch | Child::Plane(_) | Child::Copies))
         .find(|(child, _)| others(&child.id).is_some_and(|p| p < place_to))
     {
         let (which, suggestion) = match why {
@@ -796,12 +810,13 @@ impl<'a> Lineage<'a> {
     }
 }
 
-/// Why a feature can't do without another: it's its sketch, it stores names of its
-/// elements, or it's an original it copies (a pattern is a child of each original,
-/// docs/design/m6.0-patterns.md, section 6).
+/// Why a feature can't do without another: it's its sketch, it's a plane it names by ID (in
+/// the field given), it stores names of its elements, or it's an original it copies (a
+/// pattern is a child of each original, docs/design/m6.0-patterns.md, section 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Child {
     Sketch,
+    Plane(&'static str),
     Names,
     Copies,
 }
@@ -811,6 +826,7 @@ impl Child {
     fn why(self, parent: &FeatureId) -> String {
         match self {
             Child::Sketch => format!("uses {parent} as its sketch"),
+            Child::Plane(field) => format!("uses {parent} as its {field}"),
             Child::Names => format!("names {parent}'s elements"),
             Child::Copies => format!("copies {parent}"),
         }
@@ -818,8 +834,8 @@ impl Child {
 }
 
 /// The features that can't do without `id` where they are: those whose sketch it is, those
-/// storing a name one of whose makers it is, and the patterns copying it, in timeline order,
-/// each with why.
+/// naming it as a plane, those storing a name one of whose makers it is, and the patterns
+/// copying it, in timeline order, each with why.
 fn children<'a>(
     document: &'a Document,
     index: &'a Index,
@@ -832,6 +848,13 @@ fn children<'a>(
         .filter_map(move |f| {
             if f.operation.sketch() == Some(id) {
                 Some((f, Child::Sketch))
+            } else if let Some((field, _)) = f
+                .operation
+                .planes()
+                .into_iter()
+                .find(|(_, plane)| *plane == id)
+            {
+                Some((f, Child::Plane(field)))
             } else if f.operation.originals().contains(id) {
                 Some((f, Child::Copies))
             } else if makers_named(index, f).contains(&id) {
@@ -855,6 +878,7 @@ fn names_instead(operation: &Operation) -> &'static str {
         Operation::PolarPattern { .. } => "axis to names of other features' elements",
         Operation::Mirror { .. } => "plane to names of other features' elements",
         Operation::Shell { .. } => "faces to names of other features' elements",
+        Operation::Plane { .. } => "method's names to names of other features' elements",
         Operation::Fillet { .. }
         | Operation::Chamfer { .. }
         | Operation::Box { .. }
@@ -926,7 +950,7 @@ fn makers_named<'a>(index: &Index<'a>, feature: &Feature) -> Vec<&'a FeatureId> 
 /// Every feature the element name `text` names as a maker, as the document holds its ID,
 /// each once, in the order written; none if it doesn't parse.
 fn name_makers<'a>(index: &Index<'a>, text: &str) -> Vec<&'a FeatureId> {
-    let maker = |id: &FeatureId| index.feature(id).map(|f| Maker::of(&f.operation));
+    let maker = |id: &FeatureId| index.feature(id).and_then(|f| Maker::of(&f.operation));
     let Ok(name) = Name::parse(text, &maker) else {
         return Vec::new();
     };
@@ -975,7 +999,7 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Whether a feature of this type has a `base` at all (a primitive and a sketch haven't).
+/// Whether a feature of this type has a `base` at all (a primitive, a sketch, and a plane haven't).
 fn has_base_field(operation: &Operation) -> bool {
     !input_fields(operation).is_empty()
 }
@@ -1008,7 +1032,8 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Sphere { .. }
         | Operation::Cone { .. }
         | Operation::Torus { .. }
-        | Operation::Sketch(_) => Vec::new(),
+        | Operation::Sketch(_)
+        | Operation::Plane { .. } => Vec::new(),
     }
 }
 
