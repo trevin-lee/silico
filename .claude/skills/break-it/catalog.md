@@ -67,6 +67,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fixed reference (`origin`, an axis) where a rule reads only the sketch's own elements (`reference.element()` is none): an edit's rewrite "while the point stays" (a removed line's `midpoint` made a `symmetric` of its ends) skips the origin, which always stays, and drops the constraint; give each rewrite's every reference the origin and the axes in turn
 - A profile's centre or area summed from a measure that runs a lone circle counter-clockwise whatever its role (`area_moments`): a circle that's a hole adds its area instead of taking it away; centre a square with a round hole off its middle, by hand
 - Several outlines read as one (a pattern's originals' anchor, Σ Aᵢcᵢ / Σ Aᵢ): pin it with two of different areas far apart, so an unweighted mean or a lost one shows
+- Concave arcs in an outer loop (a square with a bite: the arc runs clockwise as the loop is walked, `end_angle` below `start_angle`): code that re-cuts or re-sends a loop and rebuilds each arc counter-clockwise from its ends sends the circle's complement, a valid face of the wrong area (a loft's matching)
 
 ## Sketch solver
 
@@ -171,6 +172,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A gate that checks one of a feature's paths against the kernel's own rules (a blind hole's profile through `Profile::check`) and not another (through all, whose length is only known at the rebuild): give the unchecked path nanometre values (⌀1 nm under a near-flat countersink) and see whose words the refusal comes in
 - Two tools a hair apart in one boolean (hole points 1e-6 and 1e-4 apart): FreeCAD's automatic fuzzy value (1e-6 of the box round every argument, a through-all tool's length included) merges them, far above a core's own 1e-7 "one place" rule; compare the removed volume with the union, and the names with one element each
 - Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
+- Lofts whose sections turn back so two neighbours' frame normals are exactly opposite (z up to a section whose next lies below): a least rotation between them is undefined (cross product zero), and an identity in its place mirrors the walk carried onto the reversed frame; also the section cap with columns that merge late (cut loops' merges restarted from the first column each pass: minutes at 1,000 sections)
 
 ## Feature tree and naming
 
@@ -379,6 +381,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fake's refusal built by hand where the worker client words the real one (`failure_error` adds a suggestion to every refusal): send the same bad request to both and compare every field of the error, not only code, parameter, and message
 - A fake's measure that's exact only for frames whose axes each lie along one model axis (a box of a sketch's box's corners placed): a circle on a frame tilted about X matches the kernel, one tilted about (1, 1, 0) doesn't; test fakes on frames tilted about a diagonal
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
+- Forged counts of `usize::MAX` in a fake's text form, read by `cond.then_some(count + 1)`: `then_some` evaluates its argument even when the condition fails, so the add overflows and panics where `then(|| ..)` would refuse
 
 ## Caches and files the core writes
 
