@@ -288,7 +288,9 @@ pub fn check(
             }
             HelixExtent::PitchTurns { .. } => (
                 "extent.pitch",
-                (turning_reach + clear * all <= MAX_LENGTH).then_some("make the pitch"),
+                // The least pitch a document can say past the extent: the next nanometre.
+                (turning_reach + ((clear * 1e6).floor() + 1.0) / 1e6 * all <= MAX_LENGTH)
+                    .then_some("make the pitch"),
             ),
             HelixExtent::PitchHeight { .. } => ("extent.pitch", Some("make the pitch")),
         };

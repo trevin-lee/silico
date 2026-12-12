@@ -837,12 +837,12 @@ fn the_turn_forms_are_refused_in_their_own_words() {
         &[],
     );
     // The offer counts the reach too: a strip 10000 tall 100000 out reaches 100125.9 from
-    // the origin, so a pitch past 10000 in 95 turns, rising past 950000, is past a
+    // the origin, so a pitch past 10000 in 90 turns, rising past 900000, is past a
     // kilometre with it, though its height alone isn't. In 89 turns it isn't, and the pitch
     // offered, 10000.001, builds: 890000.089 high, 990126.0 with the reach.
     let strip = || rectangle("s0000001", "xz", [100000.0, -5000.0], 1.0, 10000.0);
     assert_refused(
-        &[strip(), Helix::pitch_turns("9000", "95").text()],
+        &[strip(), Helix::pitch_turns("9000", "90").text()],
         "extent.pitch",
         "helix x0000001's turns meet: its profile is 10000 mm tall along the axis, and its pitch is 9000 mm, so each turn overlaps the next",
         "make the profile shorter along the axis",
@@ -862,6 +862,20 @@ fn the_turn_forms_are_refused_in_their_own_words() {
             &[strip(), Helix::pitch_turns("10000.001", "89").text()],
         ),
         "x0000001",
+    );
+    // At the nanometre: a disc r 5000 at 104999.99999 reaches 109999.99999, and 89 turns
+    // of the least pitch past its 10000, 10000.000001, rise 890000.000089, 1000000.000079
+    // with the reach, so no pitch is offered, though 89 of 10000 and the tolerance alone
+    // would fit.
+    assert_refused(
+        &[
+            circles("s0000001", "xz", &[([104999.99999, 0.0], 5000.0)]),
+            Helix::pitch_turns("9000", "89").text(),
+        ],
+        "extent.pitch",
+        "helix x0000001's turns meet: its profile is 10000 mm tall along the axis, and its pitch is 9000 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
     );
     // And height_turns' fewer turns, followed, build: 0.000021 in 0.00001 of a turn is a
     // pitch of 2.1 against the disc's 2.
