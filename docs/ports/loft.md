@@ -31,7 +31,7 @@ The port note for loft (docs/roadmap/m6-features.md, place 6, after sweep), writ
 
 - **`prepareProfiles`** (TSE:2374–2403): a face becomes its wires; loose edges a wire; each profile one wire or one vertex ("Profile shape is not a single vertex, edge, wire nor face.").
 - Two profiles at least ("Need at least two vertices, edges or wires to create loft face").
-- **Consecutive profiles whose centres of gravity coincide** (to 1e-7) are refused: "Segments of a Loft/Pad do not have sufficient separation" (§2, L11). It's the only check of where the sections lie.
+- **Consecutive profiles whose centres of gravity coincide** (to 1e-7) are refused: "Segments of a Loft/Pad do not have sufficient separation" (`9ee2c74545`, 2024, #5855: such sections crashed or froze OCCT; §2, L11). It's the only check of where the sections lie, and it compares centres, not planes: two squares centred alike on XY and XZ pass it.
 - **Closed** adds the first profile again as the last, unless the last is a vertex ("can't close Loft with Vertex as last profile. 'Closed' ignored.").
 - **`CheckCompatibility(true)`:** OCCT's `BRepFill_CompatibleWires` matches the wires before the surfaces are built (below).
 - **Names:** `MapperThruSections`, from `GeneratedFace` and the first and last profile's `FirstShape` and `LastShape`, op code `LFT`.
@@ -39,7 +39,7 @@ The port note for loft (docs/roadmap/m6-features.md, place 6, after sweep), writ
 ### OCCT's `BRepOffsetAPI_ThruSections` (7.9.3)
 
 - **Ruled or smoothed:** ruled builds a ruled surface between each pair of consecutive sections' matched edges; smoothed approximates one B-spline surface through every section's matched edge, to `SetMaxDegree` (FreeCAD's 5) and a 3D precision of 1e-6. With two sections the two are the same solid, byte for byte (§2).
-- **Matching** (`CheckCompatibility`, on by default; `BRepFill_CompatibleWires::Perform`): every section open, or every one closed, else `NotSameTopology`. For closed wires, when the edge counts differ or every wire is smooth (a circle), `SameNumberByPolarMethod`: each wire is cut where rays from its centre through the other wires' vertices meet it, so all have the same number of edges, matched vertex to vertex by angle; otherwise `ComputeOrigin`, which turns each later wire's start and direction to the least twist from the one before. **The first section's start and direction are taken as they come,** so the result depends on the first sketch's walk (§2, L1). Open wires get `SearchOrigin` and `SameNumberByACR` (by arc length).
+- **Matching** (`CheckCompatibility`, on by default; `BRepFill_CompatibleWires::Perform`): every section open, or every one closed, else `NotSameTopology`. For closed wires, when the edge counts differ or every wire is smooth (a circle), `SameNumberByPolarMethod`: each wire is cut where rays from its centre through the other wires' vertices meet it, so all have the same number of edges, matched vertex to vertex by angle; otherwise `ComputeOrigin` (BRepFill_CompatibleWires.cxx:1646), which takes each later wire's start and direction (every start, both ways) with the least sum of distances from the wire before's vertices, after moving it by its centre's offset in the first wire's plane. **The first section's start and direction are taken as they come.** In L1 that offset makes the two candidates tie exactly (each sums 2√1.25 + 2√4.25 ≈ 6.36: the profile's near side to the section's near side, or to its far side), so which one OCCT keeps is decided by rounding and by which it tries first, and FreeCAD's 1 or 0.5 by the first sketch's walk (§2, L1). Open wires get `SearchOrigin` and `SameNumberByACR` (by arc length).
 - **A vertex** may be the first or last section only ("A vertex may be added to the set of sections only as first or last section").
 - **History:** `GeneratedFace(edge)`: ruled, the face each edge of every section but the last makes; smoothed, the face each edge of the first section makes. `Generated(S)` for any section's edge or vertex. `FirstShape`, `LastShape`. An edge the matching split or replaced has no `GeneratedFace` (§2, *Silico's OCCT*).
 - **Status** (`GetStatus`, `BRepFill_ThruSectionErrorStatus`): `Done`, `NotDone`, `NotSameTopology`, `ProfilesInconsistent`, `WrongUsage`, `Null3DCurve`, `Failed`.
@@ -67,13 +67,14 @@ PartDesign Loft, `Refine` false, sketches on the body's origin planes, a section
 | L8: circle r 5 to a point 15 above, ruled and smooth | valid, 392.699082, 2/3/2 | 125π, a cone | Build it |
 | L9: annulus r 20 and 12.5 to r 7.5 and 4, 20 apart (TestLoft's cones) | valid, 8,042.477193, 4/6/4 | 2,560π | Build it |
 | **L9b: L9 with the section's circles drawn inner first** | **valid, 3,974.114707**: the outer circle lofted to the inner, the inner to the outer | 2,560π | Build 2,560π: pair each section's outer loop with the next's, its hole with its hole (decision 4) |
-| **L1: TestLoft's unit squares, one on XY at the origin, one on XZ from (0, 1) to (1, 2) in its sketch, both drawn by `TestSketcherApp` (from the top left corner, clockwise)** | valid, 1, 6/12/8, area 7.236068 | TestLoft's 1 | Build it, the twist set as decision 3 settles |
-| **L1, the same squares, the profile drawn from its bottom left corner counter-clockwise** | **valid, 0.5, area 6.748651** | | The same geometry, another solid: the first sketch's walk decides (decision 3) |
-| L1, the section drawn from each of its four corners | 0.5 each time | | Only the first section's walk matters |
+| **L1: TestLoft's unit squares, one on XY at the origin, one on XZ from (0, 1) to (1, 2) in its sketch, both drawn by `TestSketcherApp` (from the top left corner, clockwise)** | valid, 1, 6/12/8, area 7.236068; `check(True)` clean | TestLoft's 1: each profile point (x, y, 0) ruled to (x, 0, 1 + y), whose Jacobian 1 + y − t integrates to 1 | Build it, 1, whichever way either sketch was drawn (decision 3) |
+| **L1, the same squares, the profile drawn from its bottom left corner counter-clockwise** | **valid, 0.5, area 6.748651**; `check(True)`: "BOPAlgo SelfIntersect" (by the port review) | each (x, y, 0) ruled to (x, 0, 2 − y): its Jacobian 2 − y − 2t changes sign, so the solid passes through itself, and 0.5 is the overlap cancelled | Never: the same geometry, a twisted solid, chosen by the drawing order (decision 3) |
+| L1, the section drawn from each of its four corners | 0.5 each time | | FreeCAD's: only the first section's walk matters |
 | L3, the 20 square drawn from each corner, each way | 7,000 each time | | |
 | L10: TestLoft's closed loft, four circles r 10, 40 from the axis on XZ and YZ | valid, 85,105.57887, 2/4/2 | TestLoft asserts > 80,000; a torus of the same circles would be 2π² × 40 × 100 = 78,956.835 | Build it |
 | **L18: squares at 0, 20, then 10 (out of order), ruled** | **valid, 1,000,** 10/20/12 | the loft doubles back over 10 to 20: 2,000 − 1,000, the overlap cancelled | Refuse: the solid overlaps itself |
-| L11: two sections on one plane | "Segments of a Loft/Pad do not have sufficient separation" | | Refuse, naming the two |
+| L11: two sections on one plane, centred alike | "Segments of a Loft/Pad do not have sufficient separation" (their centres coincide) | | Refuse, naming the two |
+| L11b: two squares centred alike on XY and XZ (Silico's OCCT, by the port review) | not probed in FreeCAD: its centre rule refuses it | | Refuse, naming the two: OCCT builds a "valid" solid of volume about 0 that the self-overlap check fails |
 | L12: annulus to a disc | "Sections need to have the same amount of wires or vertices as the base section" | | Refuse, naming the sections and their hole counts |
 | L13: subtractive, no base | **valid, 1**: the tool itself | | Refuse at the gate: a cut needs a base |
 | L14: an open profile | "Wire is not closed." | | Refuse, as a pad's profile is |
@@ -88,11 +89,13 @@ PartDesign Loft, `Refine` false, sketches on the body's origin planes, a section
 | squares 10 and 20, ruled; smooth | valid, 7,000; the same bytes | 2 planes, **4 B-splines** | the first section's 4 | 7,000 |
 | circles r 5 and r 10, smooth | valid, 5,497.787144 | 2 planes, a cone | the first's 1 | 1,750π |
 | circles r 5, 10, 5, ruled; smooth | valid, 3,665.191429; 4,502.949485 | ruled 2 cones; smooth a B-spline | ruled: each section's but the last; smooth: the first's | 3,500π/3; FreeCAD's 4,502.949484 |
-| square 10 to circle r 5, ruled (smooth the same) | valid, 1,790.476320, 7/15/10 | 2 planes, 5 B-splines | **3 of the square's 4 sides: one side's face is missing** | (20/3)(100 + 25π + 200√2/π) |
+| square 10 to circle r 5, ruled (smooth the same) | valid, 1,790.476320, 7/15/10 | 2 planes, 5 B-splines: the side at x = 5 is cut at its middle, where the ray through the circle's one vertex (at angle 0) meets it | **3 of the square's 4 sides: the cut side's face is missing** | (20/3)(100 + 25π + 200√2/π) |
 | triangle to hexagon, ruled | valid, 487.139290 | 2 planes, 6 B-splines | **none: every side was cut, so none has a face** | 1,125√3/4 |
 | circle r 5 to a point | valid, 392.699082 | a plane, a cone | the circle's 1; no `LastShape` | 125π |
 | square to the square turned 45° | valid, 1,804.737854 | 2 planes, 4 B-splines | 4 | (1,000/3)(4 + √2) |
 | squares at 0, 20, 10 | valid, 1,000, **overlaps** (`BRepAlgoAPI_Check`) | 10 planes | | |
+| L1's squares, the profile drawn bottom left counter-clockwise; drawn as `TestSketcherApp` (by the port review) | valid, 0.5, **overlaps**; valid, 1, check clean | | | 1 |
+| two squares, or two circles, centred alike on XY and XZ (by the port review) | each "valid", volume about 0 (−0.000000 to 0.000002), **overlaps**; none hangs | | | |
 | circles r 10 at 30, then r 5 at 0 (the profile on top) | valid, 5,497.787144 | | | 1,750π |
 | an octagon r 3 to a circle r 2, 4 apart, smooth (the stress test's kind) | valid, 74.563373, 10/24/16 | 2 planes, 8 B-splines | 8 | |
 
@@ -115,15 +118,18 @@ Proposed, the step's scheme (docs/ports/sweep.md, decision 8):
 | Element | Its sources | Its name |
 |---|---|---|
 | a ruled wall face | its edges on the two sections it joins | `l0000001.loft.Face(G s0000001.sketch.Edge.<a>, G s0000002.sketch.Edge.<b>)` |
-| a smoothed wall face | its edges on every section | the first and last sections' edges (the rest follow from the matching) |
+| a smoothed wall face | its edges on every section | every section's curve, in the sections' order (`Face(G s1…Edge.<a>, G s2…Edge.<b>, G s3…Edge.<c>)`): with the first and last alone, circle, square, circle would name its four walls alike |
 | an edge along the loft (a ruled face's side) | the matched points | `…Edge(G s0000001.sketch.Vertex.<p>, G s0000002.sketch.Vertex.<q>)` |
 | a section's edge between two walls (a middle section's, ruled) | that section's curve | `…Edge(G s0000002.sketch.Edge.<b>)` |
 | the first and last faces | the first and last sections' regions | as a pad's start and end: the first `modified`, the last generated |
 | a point section's apex | the point | `…Vertex(G s0000003.sketch.Vertex.<p>)` |
 
-**Where the matching cuts an edge** (a circle cut at a square's corners' angles), the pieces have no curve of their own: a wall face is named by its whole curves on both sections, and since a square side meets one quarter of the circle, `(G square side, G circle)` is unique for each of the four; the cut points are named by the two curves they join (N7's `U` form) or the corner they're matched to. A circle with no points can be matched to nothing but another circle or a point, so its loft's faces are unique by their curves alone.
+**Where the matching cuts a curve,** its pieces share its name, so elements collide. In L6 the circle is cut into five arcs (at the square's four corners' angles and at its own vertex), and the square's side at x = 5 into two halves by the ray through that vertex: five walls, of which the two on the cut side are both `(G side, G circle)`; the five arcs of the top rim are all the circle's. The rule:
 
-The kernel pairs each face with its edges on each section from the faces' own boundaries, since `GeneratedFace` loses cut edges (§2). This is the naming risk the plan gave loft: medium to high, and higher for smoothed lofts of several sections.
+- **A piece is ranked along its own curve,** from the curve's start (a line's or arc's start point as the sketch writes it, a circle's from its vertex at angle 0, M3.6's S4), and a collision written with N7's `n/m` from that rank: the cut side's walls `Face(G1/2 s1…Edge.<side>, G s2…Edge.<circle>)` and `Face(G2/2 …)`, the rim's arcs `Edge(G1/5 s2…Edge.<circle>)` to `G5/5`. N7 ranks by a source's OCCT list; here the kernel makes that list itself, the pieces in their order along the curve, since `GeneratedFace` has no entry for a cut edge and no OCCT list orders a middle or end section's cut edges (§2). The rank is geometry, so it is stable while the matching cuts the curve the same way.
+- **A cut point** is named by the pieces it joins (N1's `U` form, the edge named by every named face it bounds, docs/ports/naming.md) or, where it's matched to a corner of another section, by that corner.
+
+The kernel pairs each face with its edges on each section from the faces' own boundaries. This is the naming risk the plan gave loft: medium to high, and higher for smoothed lofts of several sections.
 
 ## 4. FreeCAD's history
 
@@ -140,6 +146,7 @@ The kernel pairs each face with its edges on each section from the faces' own bo
 | `b428fb2afa` (2021) | `Base::Exception` handled | Refusals are data |
 | `088f51632b` (2023, #6156) | `Closed` fixed; only the profile may be a vertex when closed | `closed` (decision 6) |
 | `fa8f29aed4`, `4925957185` (2024) | Element maps from the maker | Names from history, with both sections' sources (§3) |
+| `9ee2c74545` (2024, #5855) | Consecutive sections whose centres coincide refused (they crashed or froze OCCT) | The same rule, naming the two, beside the one-plane rule (§7) |
 | `256ad7a01a` (2024, #16630) | A sketch's picked element takes the whole sketch | A section is a sketch whole |
 | `0c59bfc718` (2024) | `Closed` ignored for fewer than three profiles | Refused at the gate, not ignored (decision 6) |
 | `eb52dd4a9a`, `23d93e45ff` (2025) | The one-solid rule, with and without a base | As every sketch feature's (M3.6, S5) |
@@ -151,7 +158,7 @@ The kernel pairs each face with its edges on each section from the faces' own bo
 
 | Test (1.1.3) | What | Port |
 |---|---|---|
-| `TestLoft.testSimpleAdditiveLoftCase` | L1: a unit square on XY, one on XZ above it: 1 | The oracle, its profile drawn as `TestSketcherApp` draws it, so the twist is the same as decision 3 settles; by hand, its volume is the walk's (§2) |
+| `TestLoft.testSimpleAdditiveLoftCase` | L1: a unit square on XY, one on XZ above it: 1 | The oracle, FreeCAD's sketches drawn as `TestSketcherApp` draws them, so FreeCAD's 1 is TestLoft's own and independent of Silico's walk; Silico's must give 1 for every drawing (decision 3), as worked by hand in §2 |
 | `TestLoft.testSimpleSubtractiveLoftCase` | The same cut from a 1 × 1 × 2 pad: 1 | The oracle, as above |
 | `TestLoft.testClosedAdditiveLoftCase` (#6156) | L10: four circles closed round: > 80,000 (85,105.58) | The oracle, the volume FreeCAD's to its tolerance; sketched on XZ and YZ, so it needs no construction plane |
 | `TestLoft.testPadOnLoftBetweenCones` (#15138) | L9, then a pad of the loft's top face 10: 2,560π, then 2,560π + 402.5π; the loft's faces 4, top and bottom areas | The oracle, the top 20 up (a construction plane, decision 7); the pad on the loft's top by a sketch on that face |
@@ -181,25 +188,25 @@ A loft's sections are sketches, two or more, in order. Each is read by the profi
 - **Same holes:** every section that isn't a point has as many holes as the first; a different count is refused, naming the sections and their counts (L12).
 - **Paired by role** (decision 4): each section's outer loop with the next's outer loop, its hole with its hole; with more than one hole, decision 4 settles the pairing.
 - **The walk** (decision 3): each loop sent from a start and in a direction the core sets, never the sketch's curve order (L1, L9b).
-- **Where they lie:** two consecutive sections on one plane are refused, naming them (L11). Sections that double back (L18) are refused by the kernel's self-overlap check.
+- **Where they lie:** two consecutive sections on one plane, or whose centres coincide (FreeCAD's rule, `9ee2c74545`: L11, L11b), are refused, naming them. Sections that double back (L18) are refused by the kernel's self-overlap check.
 - **Closed** needs three sections or more, none a point (decision 6).
 
 ### The kernel request
 
-`Op::Loft { sections, ruled, closed }`: each section a face (from `MakeFaces`) or a point, in order. It builds one `ThruSections` for the outer loops and one for each pair of holes, `SetMaxDegree(5)`, matching as decision 3 settles, single-threaded; faces the ends on the shells' end wires and assembles the solid without sewing, as the sweep's request does (docs/ports/sweep.md, decision 7); and replies `Built` with each face paired to its edges on every section (§3). Its refusals are data: OCCT's throw, a loft not done with its status by name (`NotSameTopology`, `ProfilesInconsistent`, and the rest), and the results checked as the sweep's are: invalid, inside out, overlapping itself. The fake kernel's symbolic loft as the sweep's.
+`Op::Loft { sections, ruled, closed }`: each section a face (from `MakeFaces`) or a point, in order, each loop walked from the start and in the direction the core matched (decision 3). It builds one `ThruSections` for the outer loops and one for each pair of holes, `SetMaxDegree(5)`, `CheckCompatibility(false)` where every loop has as many corners as the others and none is smooth (OCCT's `ComputeOrigin` would re-pick the walks, L1's tie), and on otherwise for OCCT's polar cutting, single-threaded; faces the ends on the shells' end wires and assembles the solid without sewing, as the sweep's request does (docs/ports/sweep.md, decision 7); and replies `Built` with each face paired to its edges on every section (§3). Its refusals are data: OCCT's throw, a loft not done with its status by name (`NotSameTopology`, `ProfilesInconsistent`, and the rest), and the results checked as the sweep's are: invalid, inside out, overlapping itself. The fake kernel's symbolic loft as the sweep's.
 
 ### The `loft` and `loft_cut` types: **proposed, for the maintainer**
 
 ```json
 {
-  "id": "l0000001", "type": "loft", "v": 1, "name": "Loft", "base": null,
+  "id": "l0000001", "type": "loft", "v": 1, "name": "Loft",
   "sections": ["s0000001", "s0000002", "s0000003"],
   "ruled": false,
   "closed": false
 }
 ```
 
-- **`base`:** optional for `loft`, required for `loft_cut`, as the sweep's.
+- **`base`:** optional for `loft`, required for `loft_cut`, as the sweep's; left out when there's none (a first solid, as in the example), never `null` (D6, M3.6).
 - **`sections`:** two or more sketches before this feature, none twice, in the loft's order (SolidWorks' "order of profile selection", Fusion's profile table). FreeCAD's `Profile` is the first.
 - **`ruled`:** FreeCAD's `Ruled`: true, each pair of sections joined by ruled faces; false, one smooth surface through them all. Neither SolidWorks nor Fusion has the word; their default is the smooth loft, so false is the dialog's default.
 - **`closed`:** the last section joined back to the first (SolidWorks' *Close loft*, Fusion's *Closed*).
@@ -225,7 +232,8 @@ A loft's sections are sketches, two or more, in order. Each is read by the profi
 | A section's profile (open, crossing, several regions), as a pad's | as M3.5's | `sections.N` | its curves |
 | A point section anywhere but first or last, or in a closed loft | `invalid_input` | `sections.N` | the point |
 | Sections with different hole counts | `invalid_input` | `sections.N` | none; the counts in the message |
-| Two consecutive sections on one plane | `invalid_input` | `sections.N` | none |
+| Two consecutive sections on one plane, or centred alike | `invalid_input` | `sections.N` | none |
+| A section whose plane holds the loft's direction (decision 3) | `invalid_input` | `sections.N` | none |
 | OCCT threw, or isn't done | `kernel_failed`, its status by name | none | none |
 | The solid overlaps itself (sections doubling back) | `kernel_failed` | `sections` | none |
 | The result invalid, or inside out | `invalid_result` | none | none |
@@ -249,7 +257,7 @@ Kind 8 builds `ThruSections(solid)`, smooth, with OCCT's defaults (maximum degre
 
 ### Protected files the steps touch
 
-As the sweep's (docs/ports/sweep.md, §7): the stress reference, by addition; the schema, `add_feature`'s and `remove_feature`'s contracts and MCP's tools, with `loft` and `loft_cut`; the naming scheme's files; and a new `tests/oracle/lofts.silico` with `tests/determinism/oracle-reference.json`'s entries, by addition. The harness learns PartDesign Loft, `Ruled` and `Closed`, and draws each FreeCAD section in the order Silico walks it (decision 3).
+As the sweep's (docs/ports/sweep.md, §7): the stress reference, by addition; the schema, `add_feature`'s and `remove_feature`'s contracts and MCP's tools, with `loft` and `loft_cut`; the naming scheme's files; and a new `tests/oracle/lofts.silico` with `tests/determinism/oracle-reference.json`'s entries, by addition. The harness learns PartDesign Loft, `Ruled` and `Closed`, and draws each FreeCAD section as FreeCAD's own test draws it, or, for Silico's cases, in the walk Silico matched (decision 3), so FreeCAD builds the solid the case means.
 
 ## 8. Proposed steps
 
@@ -257,10 +265,10 @@ For docs/roadmap/m6-features.md, after the sweep's (docs/ports/sweep.md, §8). C
 
 | Step | Needs | Builds | Done when |
 |---|---|---|---|
-| M6.L1 Lofts in the stress test | This note | **The stress test** gains FreeCAD's call: `ThruSections` ruled and smooth, maximum degree 5, matching as decision 3 settles, two to four sections, a point first or last, closed, a hole, sections on planes at an angle; its reference by addition, with the maintainer's OK | **Both platforms** give the reference's bytes, ten runs; the kind's verdicts recorded here |
-| M6.L2 The loft in the kernel | M6.L1, the sweep's kernel request (its end faces and checks) | **The request:** `Op::Loft`, as §7 has it. **Its history:** each face with its edges on every section, from the faces' boundaries where `GeneratedFace` has none. **Its refusals as data,** and the self-overlap check. The fake kernel's symbolic loft | **Hand values:** 7,000; 1,750π; 3,500π/3; (20/3)(100 + 25π + 200√2/π); 1,125√3/4; (1,000/3)(4 + √2); 2,000 twice; 125π; 2,560π, each to 1e-7 of its value and valid; smooth three circles FreeCAD's 4,502.949484. **Refused as data:** L18 (overlapping), mixed open and closed sections (`NotSameTopology`). **History:** the square to the circle's seven faces each named by a side and the circle; the triangle to the hexagon's six by a pair of sides. **Determinism:** two workers and the pool give the same bytes |
+| M6.L1 Lofts in the stress test | This note | **The stress test** gains the loft's call: `ThruSections` ruled and smooth, maximum degree 5, the walks as decision 3 matches them, two to four sections, a point first or last, closed, a hole, sections on planes at an angle; its reference by addition, with the maintainer's OK. **Probes:** that OCCT's polar cutting keeps the core's walks (else the core cuts the loops itself); a closed loft of squares; sections whose plane holds the loft's direction | **Both platforms** give the reference's bytes, ten runs; the kind's verdicts and the probes' answers recorded here |
+| M6.L2 The loft in the kernel | M6.L1, the sweep's kernel request (its end faces and checks) | **The request:** `Op::Loft`, as §7 has it. **Its history:** each face with its edges on every section, from the faces' boundaries where `GeneratedFace` has none. **Its refusals as data,** and the self-overlap check. The fake kernel's symbolic loft | **Hand values:** 7,000; 1,750π; 3,500π/3; (20/3)(100 + 25π + 200√2/π); 1,125√3/4; (1,000/3)(4 + √2); 2,000 twice; 125π; 2,560π; L1's 1, its walks as decision 3 matches them, each to 1e-7 of its value and valid, and with its area, centre of mass, and tight bounding box worked by hand and §2's counts (so L16's sideways 30 is checked: its volume is the same without it); smooth three circles FreeCAD's 4,502.949484. **Refused as data:** L18 and L11b (overlapping), mixed open and closed sections (`NotSameTopology`). **History:** the square to the circle's five walls: three named by a side and the circle, the cut side's two `G1/2` and `G2/2` along it, and the top rim's five arcs `G1/5` to `G5/5`; the triangle to the hexagon's six by a pair of sides, ranked where a side was cut; circle, square, circle smooth, its four walls named by all three sections. **Determinism:** two workers and the pool give the same bytes |
 | Construction planes | Open decision 9 | The plan's row: an offset plane from an origin plane or a planar face, sketched on, and a mirror plane | As the plan's |
-| M6.L3 The loft feature | M6.L2, construction planes, the scheme before it on main | **The types:** `loft` and `loft_cut` (a schema change). **The sections' reading** and every refusal of §7. **Names** (§3), and the naming scheme. **Patterns.** **The oracle:** `tests/oracle/lofts.silico` | **FreeCAD:** TestLoft's 1.1.3 cases but the two faces, and the TNP loft cases, match. **Through the document:** squares 10 and 20, 30 apart on an offset plane, 7,000; circles r 5 and r 10, 1,750π; L9 and L9b both 2,560π; L1 the same solid whichever corner and way its sketches were drawn; a fillet on a side edge surviving the top section's resize; every gate and rebuild refusal with its code, parameter, and elements. **Determinism:** each rebuild twice, byte for byte |
+| M6.L3 The loft feature | M6.L2, construction planes, the scheme before it on main | **The types:** `loft` and `loft_cut` (a schema change). **The sections' reading** and every refusal of §7. **Names** (§3), and the naming scheme. **Patterns.** **The oracle:** `tests/oracle/lofts.silico` | **FreeCAD:** TestLoft's 1.1.3 cases but the two faces, and the TNP loft cases, match. **Through the document:** squares 10 and 20, 30 apart on an offset plane, 7,000; circles r 5 and r 10, 1,750π; L9 and L9b both 2,560π; L1 1 whichever corner and way its sketches were drawn; a fillet on a side edge surviving the top section's resize, and a section inserted between two others (the walls of the sections it doesn't join keep their names, the rest broken loudly); the naming scheme's proof file, its names exact; every gate and rebuild refusal with its code, parameter, and elements. **Determinism:** each rebuild twice, byte for byte |
 | M6.L4 The loft dialog | M6.L3, the prototype's Loft approved | **Fusion's Loft:** the profile table with *Reorder*, *Closed*, ruled as its own row, and *Operation* | **OK** writes what the typed `add_feature` would; reordering rows reorders `sections`; **Cancel** restores the text byte for byte |
 
 ## Decisions
@@ -273,12 +281,13 @@ Each has a recommendation, for the maintainer, or for Fable under his standing b
      - (a) `sections`, every sketch in order, the first among them.
      - (b) FreeCAD's `sketch` (the profile) and `sections` (the rest).
    - **Recommended: (a).** A loft's first section is no different from its last; SolidWorks and Fusion list them all in one table, and reordering is one list's order. (b) would make Reorder move a sketch between two fields.
-3. **How sections are matched, and what decides the twist.** OCCT's matching takes the first section's start and direction as given and turns the rest to the least twist from it (§1); FreeCAD's start is the order its sketch's curves were drawn, so the same squares loft to 1 or 0.5 (L1), and Silico's IDs, which order its curves, are random.
+3. **How sections are matched, and what decides the twist.** OCCT's matching takes the first section's walk as given and picks each later one's by a sum of distances that, in L1, ties exactly between the right solid and a twisted one (§1), so FreeCAD's L1 is 1 or 0.5 by the drawing order; Silico's IDs, which order its curves, are random.
    - Options:
-     - (a) The core walks every loop from a start it sets by geometry (the first section's outer loop from its point of least x, then least y, in its sketch's frame, counter-clockwise about its normal; a circle from its own point), and OCCT matches the rest as FreeCAD's does.
-     - (b) SolidWorks': each section names its start point ("select the point from which you want the path of the loft to travel"), every loop walked the same way round, and the kernel matches nothing further, so sections need equal edge counts or the core cuts them.
-     - (c) (a), with an optional `start` on a section, a point of its outer loop, for the user who wants another twist: one start, the first section's, decides it (L1's four section starts all give 0.5).
-   - **Recommended: (a) now, (c) when the dialog needs it.** The result is then a function of the geometry alone, never the drawing order or the IDs, and OCCT's least-twist matching (FreeCAD's, and what Fusion's "maps the matching corners … in a predictable, repeatable way" describes) settles the rest. The oracle draws each FreeCAD sketch in Silico's walk, so TestLoft's 1 is compared with the same walk. (b) means porting `BRepFill_CompatibleWires`'s cutting into the core.
+     - (a) **The core matches,** section by section, by geometry alone. For each section after the first, the one before is carried onto its plane, turned by the least rotation that takes its normal to the next's (each normal taken along the loft's direction, from the one section's centre to the next's; none where the planes are parallel) and moved centre to centre; the next section's walk (every start, both ways) is the one with the least sum of squared distances between its corners and the carried section's; a tie (to 1e-9 of the sum's scale: L7, a square to the square turned 45°) goes to the twist counter-clockwise about the loft's direction. A section whose plane holds the loft's direction (its normal square to it) is refused for now, since the rotation's sense is then a guess. The walks go to the kernel as given (§7). By hand: L1 carries the profile exactly onto the section, so the right walk's sum is 0 and the next best 4: volume 1 however either sketch was drawn; L3, L15, and L16 match corner to corner; L7 twists one way whatever the drawing.
+     - (b) SolidWorks': each section names its start point ("select the point from which you want the path of the loft to travel"), every loop walked the same way round.
+     - (c) FreeCAD's: the first section's walk as the sketch's curves come, OCCT's `ComputeOrigin` for the rest (L1's tie).
+     - (d) (a), with an optional `start` on a section, a point of its loop, for the user who wants another twist (SolidWorks' connectors).
+   - **Recommended: (a) now, (d) when the dialog needs it.** The solid is then a function of the geometry alone, never the drawing order, the IDs, or rounding, and is the untwisted one where FreeCAD's tie can fall either way (L1). The squared sum makes the choice independent of where the sections sit in their planes, and the carrying makes it see which side of one section faces which side of the next, which no sum can on its own between perpendicular planes (L1's two candidates tie under the squared sum too, until the profile is turned onto the section's plane). The first section's start then decides nothing: a ruled or smooth surface between matched corners is the same whichever corner the walk begins at. (b) asks every user for a point that (a) finds. (c) is L1's 0.5. Where corner counts differ or a loop is smooth, OCCT's polar method cuts the loops; M6.L1 checks it keeps the core's walks, or the core cuts them itself. Untested: a closed loft of squares, whose last section is matched to the one before it, not to the first it closes on.
 4. **Pairing a section's holes.**
    - Options:
      - (a) Outer with outer and hole with hole; a section of more than one hole refused for now.
