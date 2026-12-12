@@ -207,7 +207,7 @@
         "description": "The feature's version: changing a feature type's behaviour bumps it, and a document keeps the behaviour it was made with. 1 for every type so far."
       },
       "HelixExtent": {
-        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.",
+        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -230,6 +230,56 @@
               "type",
               "pitch",
               "height",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pitch": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "pitch_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "pitch",
+              "turns",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "height_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "height",
+              "turns",
               "reversed"
             ],
             "type": "object"
@@ -3528,7 +3578,7 @@
         "type": "object"
       },
       "HelixExtent": {
-        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.",
+        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -3551,6 +3601,56 @@
               "type",
               "pitch",
               "height",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pitch": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "pitch_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "pitch",
+              "turns",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "height_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "height",
+              "turns",
               "reversed"
             ],
             "type": "object"

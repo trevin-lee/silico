@@ -26,10 +26,10 @@ use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset
 use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
-    Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, ID_LENGTH, NameField,
-    NamingScheme, Operation, PadExtent, PocketExtent,
+    Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, HelixTurns, ID_LENGTH,
+    NameField, NamingScheme, Operation, PadExtent, PocketExtent,
 };
-use super::quantity::Length;
+use super::quantity::{Length, Proportion};
 use super::sketch::ElementKind as SketchElement;
 use crate::naming::{Maker, Name, OpCode, TypeWord};
 use crate::{Error, ErrorCode};
@@ -52,6 +52,12 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
 const HELIX_PARTS: i64 = 100_000;
+
+/// A turn's billionths, as a proportion counts them.
+const TURN_BILLIONTHS: i64 = 1_000_000_000;
+
+/// The most turns a helix's `turns` may give, in billionths.
+const MAX_TURN_BILLIONTHS: i64 = MAX_DOCUMENT_HELIX_TURNS as i64 * TURN_BILLIONTHS;
 
 /// Why a document isn't valid: its problems, in timeline order, as `invalid_input` errors
 /// naming the feature and the field.
@@ -296,6 +302,16 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         )
                     }),
                     ExtentValue::Reversed(_) => {}
+                    ExtentValue::Turns(turns) if (1..=MAX_TURN_BILLIONTHS).contains(&turns.billionths()) => {}
+                    ExtentValue::Turns(turns) => problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!(
+                                "{what} {parameter} must be a number of turns above 0 and at most {MAX_DOCUMENT_HELIX_TURNS}, got {turns}"
+                            ),
+                            format!("give the {what} a valid {parameter}"),
+                        )
+                    }),
                 }
             }
             // Two sides, each valid alone: the prism is as long as both.
@@ -320,59 +336,24 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 });
             }
         }
-        // A helix's turns, worked out from its pitch and height in nanometres, each valid
-        // alone: at most 100, and a last part turn none or at least 1e-5 of a turn, never
-        // snapped (docs/ports/helix.md, section 7.4).
-        if let Some(Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. })) =
-            feature.operation.extent()
-            && (1..=MAX_SWEEP_NM).contains(&pitch.nm())
-            && (1..=MAX_SWEEP_NM).contains(&height.nm())
+        // A helix's turns, worked out from the file's integers, its values each valid alone:
+        // at most 100, a last part turn none or at least 1e-5 of a turn, never snapped, and
+        // a derived pitch or height a length a document could hold (docs/ports/helix.md,
+        // section 7.4).
+        if let Some(Extent::Helix(extent)) = feature.operation.extent()
+            && Extent::Helix(extent)
+                .values()
+                .iter()
+                .all(|(_, value)| match *value {
+                    ExtentValue::Length(length) => (1..=MAX_SWEEP_NM).contains(&length.nm()),
+                    ExtentValue::Turns(turns) => {
+                        (1..=MAX_TURN_BILLIONTHS).contains(&turns.billionths())
+                    }
+                    ExtentValue::Angle(_) | ExtentValue::Reversed(_) => true,
+                })
+            && let Some(turns) = extent.turns()
         {
-            let (p, h) = (pitch.nm(), height.nm());
-            let (whole, rest) = (h / p, h % p);
-            if h > i64::from(MAX_DOCUMENT_HELIX_TURNS) * p {
-                problems.add(|| {
-                    refuse(
-                        "extent.height",
-                        format!(
-                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_DOCUMENT_HELIX_TURNS} turns, the most a helix may make"
-                        ),
-                        format!(
-                            "make the height at most {} mm, or the pitch larger",
-                            Length::from_nm(i64::from(MAX_DOCUMENT_HELIX_TURNS) * p)
-                        ),
-                    )
-                });
-            } else if rest > 0 && rest * HELIX_PARTS < p {
-                let least = whole * p + (p + HELIX_PARTS - 1) / HELIX_PARTS;
-                let turns = if whole == 1 { "turn" } else { "turns" };
-                problems.add(|| {
-                    refuse(
-                        "extent.height",
-                        format!(
-                            "{what} {}'s last part turn is {} of a turn, {} mm of its {pitch} mm pitch; a part turn must be at least 0.00001",
-                            feature.id,
-                            part_of_turn(rest, p),
-                            Length::from_nm(rest)
-                        ),
-                        if whole == 0 {
-                            format!("make the height at least {} mm", Length::from_nm(least))
-                        } else if least > MAX_SWEEP_NM {
-                            // The next part turn the gate takes is past a kilometre.
-                            format!(
-                                "a height of {} mm ({whole} {turns})",
-                                Length::from_nm(whole * p)
-                            )
-                        } else {
-                            format!(
-                                "a height of {} mm ({whole} {turns}), or at least {} mm",
-                                Length::from_nm(whole * p),
-                                Length::from_nm(least)
-                            )
-                        },
-                    )
-                });
-            }
+            helix_turns(&mut problems, &refuse, what, &feature.id, extent, turns);
         }
         // A hole's values, each alone, then, if they pass, a blind hole's as they draw
         // together, as the kernel would take them (docs/ports/hole.md, section 7.5).
@@ -1225,9 +1206,174 @@ impl Problems {
     }
 }
 
-/// `rest` nanometres of a `pitch`-nanometre turn, `0 < rest < pitch`, as a decimal fraction
-/// of a turn for a message, by long division in integers to its third significant digit,
-/// cut there, its trailing zeros dropped: 1 of 1000000 is `0.000001`.
+/// A helix's turns, by its extent's form, each problem added to `problems`: more than 100
+/// (`pitch_height`'s; the turn forms' range is their `turns`'), a derived pitch or height a
+/// document couldn't hold, and a last part turn under 1e-5 of one.
+fn helix_turns(
+    problems: &mut Problems,
+    refuse: &impl Fn(&str, String, String) -> Error,
+    what: &str,
+    id: &FeatureId,
+    extent: HelixExtent,
+    turns: HelixTurns,
+) {
+    let HelixTurns {
+        whole,
+        rest,
+        per_turn,
+        ..
+    } = turns;
+    match extent {
+        HelixExtent::PitchHeight { pitch, height, .. } => {
+            let p = pitch.nm();
+            if height.nm() > i64::from(MAX_DOCUMENT_HELIX_TURNS) * p {
+                problems.add(|| {
+                    refuse(
+                        "extent.height",
+                        format!(
+                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_DOCUMENT_HELIX_TURNS} turns, the most a helix may make"
+                        ),
+                        format!(
+                            "make the height at most {} mm, or the pitch larger",
+                            Length::from_nm(i64::from(MAX_DOCUMENT_HELIX_TURNS) * p)
+                        ),
+                    )
+                });
+                return;
+            }
+        }
+        HelixExtent::PitchTurns {
+            pitch, turns: t, ..
+        } => {
+            if turns.height.above(MAX_SWEEP_NM) {
+                // The most turns that keep the height within a kilometre, rounded down.
+                let most =
+                    i128::from(MAX_SWEEP_NM) * i128::from(TURN_BILLIONTHS) / i128::from(pitch.nm());
+                problems.add(|| {
+                    refuse(
+                        "extent.turns",
+                        format!(
+                            "{what} extent.turns {t} at a pitch of {pitch} mm makes a height of {} mm, more than the {} mm (a kilometre) a helix may rise",
+                            turns.height.text(),
+                            format_number(MAX_LENGTH)
+                        ),
+                        format!(
+                            "make the turns at most {}, or the pitch smaller",
+                            Proportion::from_billionths(i64::try_from(most).unwrap_or(i64::MAX))
+                        ),
+                    )
+                });
+                return;
+            }
+        }
+        HelixExtent::HeightTurns {
+            height, turns: t, ..
+        } => {
+            let h = i128::from(height.nm()) * i128::from(TURN_BILLIONTHS);
+            let (wrong, bound, suggestion) = if turns.pitch.above(MAX_SWEEP_NM) {
+                // The fewest turns that keep the pitch within a kilometre, rounded up.
+                let fewest = (h + i128::from(MAX_SWEEP_NM) - 1) / i128::from(MAX_SWEEP_NM);
+                (
+                    true,
+                    format!(
+                        "more than the {} mm (a kilometre)",
+                        format_number(MAX_LENGTH)
+                    ),
+                    format!(
+                        "make the turns at least {}, or the height smaller",
+                        Proportion::from_billionths(i64::try_from(fewest).unwrap_or(i64::MAX))
+                    ),
+                )
+            } else if turns.pitch.under(1) {
+                // The most turns that keep the pitch a nanometre at least.
+                (
+                    true,
+                    "under the 0.000001 mm (a nanometre)".to_owned(),
+                    format!(
+                        "make the turns at most {}, or the height larger",
+                        Proportion::from_billionths(i64::try_from(h).unwrap_or(i64::MAX))
+                    ),
+                )
+            } else {
+                (false, String::new(), String::new())
+            };
+            if wrong {
+                problems.add(|| {
+                    refuse(
+                        "extent.turns",
+                        format!(
+                            "{what} extent.height {height} mm in extent.turns {t} makes a pitch of {} mm, {bound} a helix's pitch may be",
+                            turns.pitch.text()
+                        ),
+                        suggestion.clone(),
+                    )
+                });
+                return;
+            }
+        }
+    }
+    if rest == 0 || rest * HELIX_PARTS >= per_turn {
+        return;
+    }
+    let least = whole * per_turn + (per_turn + HELIX_PARTS - 1) / HELIX_PARTS;
+    let word = if whole == 1 { "turn" } else { "turns" };
+    match extent {
+        HelixExtent::PitchHeight { pitch, .. } => {
+            let p = pitch.nm();
+            problems.add(|| {
+                refuse(
+                    "extent.height",
+                    format!(
+                        "{what} {id}'s last part turn is {} of a turn, {} mm of its {pitch} mm pitch; a part turn must be at least 0.00001",
+                        part_of_turn(rest, p),
+                        Length::from_nm(rest)
+                    ),
+                    if whole == 0 {
+                        format!("make the height at least {} mm", Length::from_nm(least))
+                    } else if least > MAX_SWEEP_NM {
+                        // The next part turn the gate takes is past a kilometre.
+                        format!(
+                            "a height of {} mm ({whole} {word})",
+                            Length::from_nm(whole * p)
+                        )
+                    } else {
+                        format!(
+                            "a height of {} mm ({whole} {word}), or at least {} mm",
+                            Length::from_nm(whole * p),
+                            Length::from_nm(least)
+                        )
+                    },
+                )
+            });
+        }
+        HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => {
+            problems.add(|| {
+                refuse(
+                    "extent.turns",
+                    format!(
+                        "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
+                        part_of_turn(rest, per_turn)
+                    ),
+                    if whole == 0 {
+                        format!(
+                            "make the turns at least {}",
+                            Proportion::from_billionths(least)
+                        )
+                    } else {
+                        format!(
+                            "make the turns {whole}, or at least {}",
+                            Proportion::from_billionths(least)
+                        )
+                    },
+                )
+            });
+        }
+    }
+}
+
+/// `rest` of a turn of `pitch`, `0 < rest < pitch` (in nanometres, or a turn's billionths),
+/// as a decimal fraction of a turn for a message, by long division in integers to its third
+/// significant digit, cut there, its trailing zeros dropped: 1 of 1000000 is `0.000001`.
 fn part_of_turn(rest: i64, pitch: i64) -> String {
     let mut digits = String::from("0.");
     let (mut remainder, mut significant) = (rest, 0);

@@ -554,6 +554,12 @@ fn extent_words(extent: Extent) -> String {
         Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. }) => {
             format!("Pitch · {} mm, height {} mm", mm(pitch), mm(height))
         }
+        Extent::Helix(HelixExtent::PitchTurns { pitch, turns, .. }) => {
+            format!("Pitch · {} mm, {turns} turns", mm(pitch))
+        }
+        Extent::Helix(HelixExtent::HeightTurns { height, turns, .. }) => {
+            format!("Height · {} mm, {turns} turns", mm(height))
+        }
     }
 }
 

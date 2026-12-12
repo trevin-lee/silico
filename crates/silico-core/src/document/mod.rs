@@ -37,9 +37,9 @@ pub(crate) use index::FeatureIndex;
 pub(crate) use index::looked_up;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
-    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_ALPHABET, ID_LENGTH, Made,
-    Name, NameField, NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection,
-    ShellJoin, SweepFeature, TurnExtent, Units,
+    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
+    ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
+    Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};

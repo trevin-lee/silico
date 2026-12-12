@@ -194,7 +194,7 @@ Written into docs/ux (solidworks.md §5, *Helix and spiral, and swept threads*; 
 
 ### 7.1 The document
 
-**As built (Helix 3, #674):** `pitch_height` alone; `pitch_turns` and `height_turns`, whose turns are a proportion, follow once the proportion is in the document (the planes, #663), on the coordinator's word, and with them the checks that only their nine decimals can fail (*What Helix 3 found*) and section 7.8's three forms giving the same bytes.
+**As built:** `pitch_height` in Helix 3 (#674); `pitch_turns` and `height_turns` after it, their turns the planes' `Proportion` (#663), with the checks only their nine decimals can fail (*What Helix 3 found*) and section 7.8's three forms giving the same bytes. The third value is derived as an exact ratio of the integers (`HelixExtent::turns`, `NmRatio`): `pitch_turns`' height P · T / 10⁹ nm, `height_turns`' pitch H · 10⁹ / T nm. The kernel is sent the derived length as `Length::mm` gives a whole number of nanometres, so a length given and the same length derived are the same bits, and otherwise its whole nanometres and the rest, each converted once.
 
 **Two types,** `helix`, which fuses its sweep with its `base` if it has one, and `helix_cut`, which cuts it from its `base`, as pad and pocket, revolve and groove are (decision 2). After `id`, `type`, `v`, `name`, and `suppressed` where it's true, each writes these, each required and always written (D6) but `helix`'s `base`, which is left out when it has none, then `note` and `fingerprint`:
 
@@ -257,7 +257,7 @@ The profile is the sketch's (M3.5), and the axis placed by the sketch's frame as
 - **Edges and side faces** (`sketch`, `extent`): a profile of more than 500 edges (`sketch`), or more than 2000 side faces, its edges times its turns (n, plus one for f > 0) (`extent`), counted in integers: the kernel's own caps, the same constants (`MAX_HELIX_PROFILE_EDGES`, `MAX_HELIX_SIDES`), which need no margin between core and kernel, being integers (section 7.3, *Side faces*). A thread's or a spring's profile has a few dozen edges at most; the caps can be loosened later, never tightened.
 - **Reach** (`extent`): as far as the profile can reach from the sketch's origin as it turns, the axis's foot's distance from the origin (the axis's point nearest it) plus the profile's farthest point's from the foot, plus the height, past a kilometre. Turning about the axis moves no point farther from the foot, so an axis through the origin gives the profile's farthest point from the origin.
 
-**What Helix 3 found.** Two of these can't fail for `pitch_height`, and are built with the turn forms: a helix that moves nothing, and a last part turn that moves its farthest point no more than 1e-7. Each one's travel along the axis alone is a whole number of nanometres (the height, and the height's rest H mod P), at least 1 nm, ten times 1e-7 mm; the turn forms' nine decimals can say less. Its /break-it found three more:
+**What Helix 3 found.** Two of these can't fail for `pitch_height`, and are built with the turn forms (a disc r 0.0001 at 0.0005 from the axis at a pitch of a nanometre moves 3.8e-8 in 0.00001 of a turn): a helix that moves nothing, and a last part turn that moves its farthest point no more than 1e-7. Each one's travel along the axis alone is a whole number of nanometres (the height, and the height's rest H mod P), at least 1 nm, ten times 1e-7 mm; the turn forms' nine decimals can say less. Its /break-it found three more:
 
 - **A turn short of whole can meet its start where the farthest point's travel says it can't.** The travel over 1 − f measures the end against the start moved a pitch; a profile taller than its height has its start beside its end, turned 2π(1 − f) back. A strip 151 tall at 1.75 to 2.25, at pitch 150 and height 149.999999, built a solid whose end lay 9.4e-8 from its start, which `BRepCheck` called valid. So with n = 0 the rule became the end face's gap's least bound, at most 1e-7; round 2 of the review found that too little, and the rule is now section 7.2's, over the body's side as well:
 
@@ -310,6 +310,7 @@ No error code is added.
 | A pitch or height of 0 or less, or past a kilometre | `extent.pitch`, `extent.height` | FreeCAD's "pitch too small!", "height too small!" |
 | Turns of 0 or less, over 100, or with more than nine decimals | `extent.turns` | FreeCAD's "turns too small!"; decision 10 |
 | `pitch_height` whose H/P is over 100 turns | `extent.height` | decision 10 |
+| A derived length a document couldn't hold: `pitch_turns`' P · T past a kilometre; `height_turns`' H / T past a kilometre or under a nanometre, each as exact ratios of the integers | `extent.turns` | section 7.1 |
 | A last part turn under 1e-5 of a turn: on `extent.turns`, its nine decimals 1 to 9999 past the whole number; on `extent.height`, 0 < (H mod P) · 100000 < P, in integers, the value never snapped | `extent.turns`, `extent.height` | section 7.3, *Slivers* |
 | `hand` not `right` or `left` | `hand` | |
 
@@ -318,9 +319,9 @@ No error code is added.
 | Refusal | Code | Parameter | Source |
 |---|---|---|---|
 | Several regions; a point of the profile within 1e-7 of the axis; an axis of no length | `invalid_input` | `sketch`, `axis` | section 7.2 |
-| Turns that meet | `invalid_input` | `extent.pitch` | section 7.2, decision 6 |
+| Turns that meet | `invalid_input` | `extent.pitch`; `extent.turns` where the turns are what a form can change (`height_turns`', and every turn form's short of whole) | section 7.2, decision 6 |
 | A helix that moves nothing; a sliver of a last turn by its travel; past the reach, from the axis's foot | `invalid_input` | `extent` | section 7.2 |
-| A pitch more than 100 times the profile's radius | `invalid_input` | `extent.pitch` | section 7.2 |
+| A pitch more than 100 times the profile's radius | `invalid_input` | `extent.pitch`; `height_turns`' `extent.turns`, the fewest turns that keep it suggested | section 7.2 |
 | A profile of more than 500 edges; more than 2000 side faces | `invalid_input` | `sketch`, `extent` | section 7.2 |
 | OCCT can't build it; an empty result; an invalid one | `kernel_failed`, `invalid_result` | none | the request's refusals |
 | More than one solid; a change of nothing | `kernel_failed` | none | S5, S7 |
@@ -458,7 +459,7 @@ Open, each with a recommendation.
 For the maintainer's approval, by addition, and the scheme bump's one-line edits; nothing else protected changes.
 
 - `tests/determinism/stress-reference.json`: the helix set's entries, the 605 unchanged (Helix 1); `tests/determinism/README.md` is not protected and says what the set covers.
-- `crates/silico-core/tests/contract/document-schema.json`: the `helix` and `helix_cut` types; `copies.features` taking them; the `ElementName` description gaining the turn; the `Axis` description gaining one sentence, a helix's axis too, its old text kept as a byte-for-byte prefix (here and in the three snapshots below that carry it); the proportion, if the planes haven't added it.
+- `crates/silico-core/tests/contract/document-schema.json`: the `helix` and `helix_cut` types; `copies.features` taking them; the `ElementName` description gaining the turn; the `Axis` description gaining one sentence, a helix's axis too, its old text kept as a byte-for-byte prefix (here and in the three snapshots below that carry it); the proportion, if the planes haven't added it; with the turn forms, `HelixExtent`'s `pitch_turns` and `height_turns`, and its description gaining a line, its old text kept as a byte-for-byte prefix (here and in `add_feature.json`, `remove_feature.json`, and `tools.json`).
 - `crates/silico-core/tests/contract/commands/add_feature.json` and `remove_feature.json`: the two types.
 - `crates/silico-core/tests/contract/naming-scheme-9.silico`, new: a spring, a thread cut, a part turn, a pattern of a helix, and a chamfer on an end edge and on a turn's edge, saved by `silico fmt` on the real kernel.
 - **The scheme bump's one-line edits** (8 → 9), as scheme 8's were (`f6591713`): `"naming": 8` → `9` in the six documents of `tests/golden/` (`chamfered-box`, `example`, `fused-boxes`, `plate-with-boss`, `plate-with-holes`, `pointed-cone`); the scheme in `crates/silico-core/tests/contract/commands/examples/version/result.json`, and `commands/examples/replace_text/refused-no-naming.json`'s suggestion (its request and result hold `"naming": 5` on purpose and stay); and the `NamingScheme` enum and its description in `crates/silico-core/tests/contract/document-schema.json`.
