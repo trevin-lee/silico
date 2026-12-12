@@ -323,6 +323,8 @@ inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
   if (face.IsNull()) {
     throw Standard_Failure("the profile has no face");
   }
+  // The face's own orientation and location; its loops are taken as make_faces builds them,
+  // plain (a loop reversed or moved inside the face is the request check's, M6.S2).
   if (face.Orientation() != TopAbs_FORWARD || !face.Location().IsIdentity()) {
     throw Standard_Failure("the profile's face is reversed or moved");
   }
