@@ -24,6 +24,7 @@ use super::model::{WAIT, promptly};
 use super::sweeps::{
     TEN, box_at, checked, checked_document, document, id, pad, problem, rectangle, rectangles,
 };
+use super::within::{spending, within};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -577,19 +578,18 @@ fn three_points_naming_one_point_says_one_point() {
 }
 
 /// How long `validate` takes on `text`'s document, or `None` past `limit` (left running).
-fn gated_within(text: String, limit: Duration) -> Option<Duration> {
+/// The CPU time the gate takes on `text`'s document, its thread's alone (so a loaded
+/// machine doesn't change it), failing if it hasn't finished within `hang` of wall time.
+fn gate_spends(text: String, hang: Duration) -> Duration {
     let document = read(text.as_bytes()).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let start = Instant::now();
+    spending(hang, move || {
         let _ = validate(&document);
-        let _ = tx.send(start.elapsed());
-    });
-    rx.recv_timeout(limit).ok()
+    })
+    .1
 }
 
 #[test]
-fn a_three_points_plane_naming_a_hundred_thousand_points_is_gated_as_fast_as_a_fillet_naming_as_many_edges()
+fn a_three_points_plane_naming_a_hundred_thousand_points_is_gated_as_a_fillet_naming_as_many_edges_promptly()
  {
     // `values_refused` must check the points for repeats once each, by a map, as a fillet's
     // edges are, not each among those before it (n²/2 comparisons: 5e9 for a hundred
@@ -615,13 +615,12 @@ fn a_three_points_plane_naming_a_hundred_thousand_points_is_gated_as_fast_as_a_f
             names("Vertex")
         ),
     );
-    let fillet_took = gated_within(document(&[block.as_str(), fillet.as_str()]), WAIT)
-        .unwrap_or_else(|| panic!("the fillet's gate took more than {WAIT:?}"));
+    let fillet_took = gate_spends(document(&[block.as_str(), fillet.as_str()]), WAIT);
     let limit = fillet_took * 5 + Duration::from_secs(2);
-    let plane_took = gated_within(document(&[block.as_str(), points.as_str()]), limit);
+    let plane_took = gate_spends(document(&[block.as_str(), points.as_str()]), limit * 10);
     assert!(
-        plane_took.is_some(),
-        "the fillet naming {N} edges was gated in {fillet_took:?}, the plane naming {N} points not in {limit:?}"
+        plane_took <= limit,
+        "the fillet naming {N} edges was gated in {fillet_took:?} of CPU, the plane naming {N} points in {plane_took:?}, past {limit:?}"
     );
 }
 
@@ -1332,13 +1331,16 @@ fn timeline_edits_of_planes_through_a_session_are_refused_whole_or_made_whole() 
 }
 
 #[test]
-fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time() {
-    // A plane's uses list each feature its names come from once: a hundred thousand
-    // points of as many features (2.6 MB, inside the 16 MB a document may be) are as many
-    // uses, found once each, not each among those before it (n²/2 comparisons, 34 s here
-    // before). The gate refuses the plane, but a session still reaches through its text.
+fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time_promptly() {
+    // A plane's uses list each feature its names come from once, where its first name is:
+    // a hundred thousand points of as many features (2.6 MB, inside the 16 MB a document
+    // may be) are as many uses, found once each, not each among those before it (n²/2
+    // comparisons, 34 s here before). The gate refuses the plane, but a session still
+    // reaches through its text. Named in descending ID order, so the uses' order is the
+    // names', not the IDs'.
     let document = |n: usize| {
         let points = (1..=n)
+            .rev()
             .map(|i| format!("\"{}.box.Vertex1\"", nth_id('b', i)))
             .collect::<Vec<_>>()
             .join(", ");
@@ -1349,16 +1351,31 @@ fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time() {
         read(super::sweeps::document(&[p.as_str()]).as_bytes()).unwrap()
     };
     let seed: BTreeSet<_> = [id("w0000001")].into();
-    let big = document(100_000);
-    let start = Instant::now();
-    let reached = with_users(&big, &seed);
-    let took = start.elapsed();
+    let big = Arc::new(document(100_000));
+    let reached = {
+        let (big, seed) = (Arc::clone(&big), seed.clone());
+        within(Duration::from_secs(5), move || with_users(&big, &seed))
+    };
     assert_eq!(reached, seed);
-    assert!(took < Duration::from_secs(1), "took {took:?}");
     let uses: Vec<_> = big.features[0].operation.uses().collect();
     assert_eq!(uses.len(), 100_000);
-    assert_eq!(uses[0], id(&nth_id('b', 1)));
-    assert_eq!(uses[99_999], id(&nth_id('b', 100_000)));
+    assert_eq!(uses[0], id(&nth_id('b', 100_000)));
+    assert_eq!(uses[99_999], id(&nth_id('b', 1)));
+    // Repeats keep each feature's first place: b3, b1, b3, b2, b1 is b3, b1, b2.
+    let small = plane(
+        "w0000001",
+        &format!(
+            r#"{{"type": "three_points", "points": [{}]}}"#,
+            [3, 1, 3, 2, 1]
+                .map(|i| format!("\"{}.box.Vertex{i}\"", nth_id('b', i)))
+                .join(", ")
+        ),
+    );
+    let small = read(super::sweeps::document(&[small.as_str()]).as_bytes()).unwrap();
+    assert_eq!(
+        small.features[0].operation.uses().collect::<Vec<_>>(),
+        [3, 1, 2].map(|i| id(&nth_id('b', i)))
+    );
 }
 
 #[test]

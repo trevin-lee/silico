@@ -1715,11 +1715,12 @@ impl Counted {
         }
     }
 
-    /// Whether all the feature at `place` uses (its base, tool, sketch) is firm.
+    /// Whether all the feature at `place` waits on ([`Planned::waits_on`]: its base, tool,
+    /// sketch, and planes) is firm.
     fn inputs_firm(&self, place: usize, plan: &Plan) -> bool {
         plan.features
             .get(place)
-            .is_some_and(|planned| planned.inputs().all(|&u| self.firm.get(u) == Some(&true)))
+            .is_some_and(|planned| planned.waits_on().all(|&u| self.firm.get(u) == Some(&true)))
     }
 
     /// The feature at `place` built, or its check passed: if it's firm now, so may be what's
@@ -3682,7 +3683,7 @@ impl Planned {
 
     /// The features it waits on, by index: what it uses, the sketch it sweeps, and the planes
     /// it names by ID. One of them that doesn't build blocks it.
-    fn inputs(&self) -> impl Iterator<Item = &usize> {
+    fn waits_on(&self) -> impl Iterator<Item = &usize> {
         self.uses.iter().chain(&self.sweeps).chain(&self.planes)
     }
 
@@ -3995,11 +3996,11 @@ impl Plan {
                 // A sketch whose face isn't resolved yet waits, and so does what's made from
                 // one that waits.
                 let waits = matches!(planned.on_face, OnFace::Waits)
-                    || planned.inputs().any(|u| plan.waits.contains(u));
+                    || planned.waits_on().any(|u| plan.waits.contains(u));
                 if waits {
                     plan.waits.insert(index);
                 }
-                for &u in planned.inputs() {
+                for &u in planned.waits_on() {
                     if let Some(users) = plan.dependants.get_mut(u) {
                         users.push(index);
                     }
@@ -4614,7 +4615,7 @@ impl Plan {
     fn refusals(&self, done: &BTreeMap<Key, StepResult>) -> Refusals {
         let mut refusals = Refusals::default();
         for (i, planned) in self.features.iter().enumerate() {
-            let after = planned.inputs().any(|u| refusals.dead.contains(u));
+            let after = planned.waits_on().any(|u| refusals.dead.contains(u));
             let refused = self.verdict(i, done) == Some(false);
             if refused {
                 refusals.refused.insert(i);
@@ -4651,14 +4652,13 @@ impl Plan {
         let mut unchecked = BTreeSet::new();
         let mut held = BTreeMap::new();
         for (i, planned) in self.features.iter().enumerate() {
-            let inputs = || planned.inputs();
             let unbuilt = |u: &usize| {
                 matches!(
                     states.get(*u),
                     Some(StepState::Failed | StepState::Faulted | StepState::Blocked)
                 )
             };
-            let inputs_firm = inputs().all(|u| firm.get(*u) == Some(&true));
+            let inputs_firm = planned.waits_on().all(|u| firm.get(*u) == Some(&true));
             if planned.check.is_some()
                 && self.verdict(i, done).is_none()
                 && self.unmeasured_failure(i, done, unmeasured).is_none()
@@ -4667,7 +4667,7 @@ impl Plan {
             }
             let state = if planned.suppressed {
                 StepState::Queued
-            } else if planned.sketch.is_some() && inputs().any(unbuilt) {
+            } else if planned.sketch.is_some() && planned.waits_on().any(unbuilt) {
                 // A sketch on a plane that isn't placed.
                 StepState::Blocked
             } else if let Some(key) = planned.sketch {
@@ -4684,7 +4684,7 @@ impl Plan {
                     }
                     (OnFace::No | OnFace::Placed(Placed::Frame(_)), None) => StepState::Queued,
                 }
-            } else if inputs().any(unbuilt) {
+            } else if planned.waits_on().any(unbuilt) {
                 StepState::Blocked
             } else if self.waits.contains(&i) {
                 StepState::Queued
@@ -4847,7 +4847,7 @@ impl Plan {
     fn made_from_dead(&self, i: usize, refusals: &Refusals) -> bool {
         self.features
             .get(i)
-            .is_some_and(|planned| planned.inputs().any(|u| refusals.dead.contains(u)))
+            .is_some_and(|planned| planned.waits_on().any(|u| refusals.dead.contains(u)))
     }
 
     /// The step of a fillet, chamfer, or shell `feature` (the next feature planned), of its base
@@ -5408,7 +5408,7 @@ fn made_from(plan: &Plan, from: &BTreeSet<usize>) -> BTreeSet<usize> {
             continue;
         }
         if let Some(planned) = plan.features.get(f) {
-            stack.extend(planned.inputs().copied());
+            stack.extend(planned.waits_on().copied());
         }
     }
     features
@@ -8115,9 +8115,9 @@ fn model(
     let mut features: Vec<(FeatureId, FeatureOutcome)> = Vec::with_capacity(plan.features.len());
     let mut diagnoses = BTreeMap::new();
     for planned in &plan.features {
-        // A feature it uses that didn't build blocks it, on the failure at the root: its
-        // base, then the sketch it sweeps.
-        let blocked = planned.inputs().find_map(|&i| match features.get(i) {
+        // A feature it waits on that didn't build blocks it, on the failure at the root: its
+        // base, then the sketch it sweeps, then the planes it names ([`Planned::waits_on`]).
+        let blocked = planned.waits_on().find_map(|&i| match features.get(i) {
             Some((id, FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. })) => {
                 Some(id.clone())
             }

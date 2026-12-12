@@ -172,6 +172,8 @@ impl JsonSchema for MirrorPlaneSchema {
         let plane = generator.subschema_for::<OriginPlane>();
         let name = generator.subschema_for::<ElementName>();
         let id = generator.subschema_for::<super::plane::PlaneId>();
+        // The contract's words: `MirrorPlane` is an alias, so its rustdoc can't drive them,
+        // and this text, not the rustdoc, is what agents read.
         json_schema!({
             "description": "A mirror's plane: xy, xz, or yz, the origin's planes, or a planar face of the base's solid by its stable name. Or a plane feature by its ID, of a plane before the mirror.",
             "anyOf": [plane, name, id]
