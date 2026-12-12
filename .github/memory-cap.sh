@@ -9,11 +9,15 @@
 # 47384861088 (2026-12-04). Capped, the kernel's OOM killer ends a test, the runaway, whose
 # failure catches the mutant, and the runner lives.
 #
-# A test, never the run around it: each test binary is started through `test` below (cargo's
-# target runner, which nextest takes), which makes it, and the workers it starts, the OOM
-# killer's first choice (oom_score_adj 1000), so among them the largest goes. Without it, the
-# killer took pixi itself once the runaway tests it had ended were being torn down, and the
-# shard failed with its mutant caught (run 48978822074, exit 137).
+# A test, never the run around it: the step's shell, and so everything it starts, is made one
+# the OOM killer never chooses (oom_score_adj -1000), and each test binary is started through
+# `test` below (cargo's target runner, which nextest takes), which makes it, and the workers it
+# starts, the killer's first choice again (1000; raising one's own score needs no privilege),
+# so the largest test goes. With only the tests raised, the killer twice took pixi while the
+# runaway tests it had ended were being torn down, and the shard failed with its mutant caught
+# (runs 48978822074 and 48983547235, exit 137). With nothing it may choose, an allocation in
+# the cgroup waits for that memory to be freed instead. A runaway that isn't a test (a build
+# script, say, which no mutant changes) would wait so until the job's time limit.
 #
 # The cap is on the step's whole tree (cargo-mutants, its builds, nextest, and every test,
 # with the test scratch they write to /dev/shm, .github/scratch.sh), not on each test: a
@@ -26,7 +30,8 @@
 #
 # Usage: bash .github/memory-cap.sh start PID   PID (the step's shell, and so everything it
 #                                                starts after) moved into the cgroup, capped,
-#                                                and sampled every 2 s until `end`
+#                                                never the OOM killer's choice, and sampled
+#                                                every 2 s until `end`
 #        bash .github/memory-cap.sh test CMD...  CMD run as the OOM killer's first choice
 #                                                (CARGO_TARGET_<triple>_RUNNER, mutants.yml)
 #        bash .github/memory-cap.sh end          the peaks sampled, and how many processes the
@@ -48,6 +53,7 @@ case "${1-}" in
     echo "$limit" | sudo -n tee "$cgroup/memory.max" >/dev/null
     echo 0 | sudo -n tee "$cgroup/memory.swap.max" >/dev/null
     echo "$pid" | sudo -n tee "$cgroup/cgroup.procs" >/dev/null
+    echo -1000 | sudo -n tee "/proc/$pid/oom_score_adj" >/dev/null
     # The largest the cgroup's anonymous and shared memory grew (what a cap can't reclaim:
     # its page cache it can, so memory.peak, which counts the cache too, says nothing of
     # the need), and its largest process then, and the largest any one process grew, with
