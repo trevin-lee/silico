@@ -71,6 +71,9 @@ enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
 enum class PlacementKind : uint8_t;
+enum class SweepMode : uint8_t;
+struct SweepHow;
+struct SweepFacts;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
 struct Shape {
@@ -424,6 +427,20 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
                                    rust::Vec<FaceDistance> &offsets, uint32_t &status);
+
+// `faces`, one face, swept along the path of `points` and `curves` on `how.plane` (as make_faces
+// takes a profile's: each point a vertex, each curve an edge, an arc's and a circle's frame x
+// the plane's), closed or open as `how` says, each loop by OCCT's MakePipeShell as sweep.h
+// sets it up (docs/ports/sweep.md, section 7). Sets `facts.loops` to the face's loops, and
+// returns null without sweeping when `placements` isn't one for each; returns null with
+// `facts.misplaced` and `facts.abscissa` set when OCCT would place a loop elsewhere than its
+// placement, or with `facts.not_done` and `facts.status` when a loop's pipe isn't done.
+// Otherwise appends the history, the face as input 0 and the path as input 1
+// (capture_path_sweep), and returns the solid. Throws for a path or face sweep.h refuses.
+std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
+                                   rust::Slice<const FaceCurve> curves, SweepHow how,
+                                   rust::Slice<const double> placements,
+                                   rust::Vec<HistoryEntry> &history, SweepFacts &facts);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

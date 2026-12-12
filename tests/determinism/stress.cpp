@@ -552,35 +552,39 @@ std::pair<double, double> arcRange(const Curve3& k, const gp_Dir& x) {
   return {first, first + turn};
 }
 
-// A loop's curves as edges, each point a vertex shared by the curves meeting there, built as
-// bridge.cpp's make_faces builds them, each arc's and circle's frame x the plane's x.
+// A loop's curves as edges, each point a vertex shared by the curves meeting there, built by
+// wire.h as the kernel's make_faces builds them, each arc's and circle's frame x the plane's x.
 TopoDS_Wire loopWire(const std::vector<Curve3>& loop, const gp_Dir& x) {
-  BRep_Builder builder;
-  const double tolerance = 1e-7;
-  std::vector<TopoDS_Vertex> vertices;
+  std::vector<gp_Pnt> points;
   for (const Curve3& k : loop) {
-    if (k.kind == Curve3::Circle) continue;
-    TopoDS_Vertex v;
-    builder.MakeVertex(v, k.a, tolerance);
-    vertices.push_back(v);
+    if (k.kind != Curve3::Circle) points.push_back(k.a);
   }
-  TopoDS_Wire wire;
-  builder.MakeWire(wire);
+  const std::vector<TopoDS_Vertex> vertices = silico_wire::make_vertices(points);
+  std::vector<TopoDS_Edge> edges;
   for (size_t i = 0; i < loop.size(); ++i) {
     const Curve3& k = loop[i];
+    silico_wire::WireCurve curve;
     if (k.kind == Curve3::Circle) {
-      builder.Add(wire, BRepBuilderAPI_MakeEdge(new Geom_Circle(gp_Ax2(k.c, k.axis, x), k.r)).Edge());
-    } else if (k.kind == Curve3::Line) {
-      builder.Add(wire, BRepBuilderAPI_MakeEdge(vertices[i], vertices[(i + 1) % vertices.size()]).Edge());
+      curve.kind = silico_wire::WireCurve::Circle;
+      curve.frame = gp_Ax2(k.c, k.axis, x);
+      curve.radius = k.r;
     } else {
-      std::pair<double, double> range = arcRange(k, x);
-      builder.Add(wire, silico_arc::make_arc_edge(gp_Ax2(k.c, k.axis, x), k.r, vertices[i],
-                                                  vertices[(i + 1) % vertices.size()], range.first,
-                                                  range.second, tolerance));
+      curve.start = static_cast<uint32_t>(i);
+      curve.end = static_cast<uint32_t>((i + 1) % points.size());
+      if (k.kind == Curve3::Line) {
+        curve.kind = silico_wire::WireCurve::Line;
+      } else {
+        curve.kind = silico_wire::WireCurve::Arc;
+        curve.frame = gp_Ax2(k.c, k.axis, x);
+        curve.radius = k.r;
+        std::pair<double, double> range = arcRange(k, x);
+        curve.first = range.first;
+        curve.last = range.second;
+      }
     }
+    edges.push_back(silico_wire::make_edge(curve, vertices, "the profile"));
   }
-  wire.Closed(BRep_Tool::IsClosed(wire));
-  return wire;
+  return silico_wire::make_wire(edges);
 }
 
 TopoDS_Face profileFace(const SweepCase& c) {
@@ -624,7 +628,7 @@ TopoDS_Wire pathWire(const SweepCase& c) {
     }
     curves.push_back(curve);
   }
-  return silico_sweep::make_path(points, curves);
+  return silico_sweep::make_path(points, curves).wire;
 }
 
 // ---- The probes: docs/ports/sweep.md, section 2, each by its row ----

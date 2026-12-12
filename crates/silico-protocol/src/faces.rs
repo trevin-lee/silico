@@ -298,7 +298,7 @@ impl SketchPlane {
 }
 
 /// `value`, with a zero of either sign as 0: the same point whatever the sign of its zeros.
-fn unsigned(value: f64) -> f64 {
+pub(crate) fn unsigned(value: f64) -> f64 {
     if value == 0.0 { 0.0 } else { value }
 }
 
@@ -594,6 +594,17 @@ impl FaceRegions {
 
 /// A curve's own values.
 fn check_curve(c: &Curve, place: &Place) -> Result<(), InvalidParameter> {
+    check_curve_at(c, place, "regions")
+}
+
+/// A curve's own values, refused naming `parameter`, the curve called `place` (a profile's
+/// curve by its number and loop, a path's by its number).
+pub(crate) fn check_curve_at(
+    c: &Curve,
+    place: &dyn std::fmt::Display,
+    parameter: &'static str,
+) -> Result<(), InvalidParameter> {
+    let invalid = |message: String| InvalidParameter { parameter, message };
     let unreachable = |what: &str, value: String| {
         invalid(format!(
             "{place}'s {what} must be finite and within 1e6 mm (a kilometre) of the origin, got {value}"

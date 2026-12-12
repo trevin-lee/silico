@@ -16,6 +16,7 @@ mod export;
 mod faces;
 pub mod frame;
 mod history;
+mod path;
 mod primitive;
 mod profile;
 mod refusal;
@@ -60,6 +61,7 @@ pub use history::{
     ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported,
     Topology,
 };
+pub use path::{PipeStatus, SweepOrientation, SweepPath, check_sweep, loop_name};
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
     Primitive, SIZE_FIELD, check_offset, format_number, mesh_floor,
@@ -358,6 +360,24 @@ pub enum Op {
         thickness: f64,
         join: ThickJoin,
     },
+    /// `faces`, one face (a profile's region, as [`Op::MakeFaces`] makes it), swept along
+    /// `path` (docs/ports/sweep.md, §7): each of its loops by OCCT's
+    /// `BRepOffsetAPI_MakePipeShell`, set up as FreeCAD's PartDesign Pipe sets it, turning as
+    /// `orientation` says, on one thread, the ends faced and the solid assembled, nothing sewn.
+    /// An open path starts at its first curve's start; on a closed one OCCT places each loop,
+    /// and `placements` says where the core expects each loop (its outer, then its holes, as
+    /// the face holds them), as a distance along the path from its first point: a loop OCCT
+    /// would place elsewhere is refused before anything is swept
+    /// ([`Refusal::LoopMisplaced`]). The values are checked by [`check_sweep`]. Replies with
+    /// [`Reply::Built`], whose history has the face as input 0 and the path as input 1 (its
+    /// curves as edges, its points as vertices, [`SweepPath`]), each wall, rail, and element
+    /// at a joint reported by both ([`History::path_sweep_fault`]).
+    Sweep {
+        faces: ShapeData,
+        path: SweepPath,
+        orientation: SweepOrientation,
+        placements: Vec<f64>,
+    },
 }
 
 impl Op {
@@ -396,6 +416,7 @@ impl Op {
             },
             Op::Revolution { .. } => "Revolution",
             Op::ThickSolid { .. } => "ThickSolid",
+            Op::Sweep { .. } => "Sweep",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }

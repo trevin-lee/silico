@@ -22,6 +22,7 @@ use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{FaceOffset, LooseElements, OffsetStatus, ThickJoin};
+use silico_protocol::{PipeStatus, SweepOrientation, SweepPath};
 
 /// One request per operation. The match gives each variant its own index and every
 /// index must appear, so adding an `Op` without a case here fails: a missing arm doesn't
@@ -411,6 +412,50 @@ fn every_op() -> Vec<Op> {
             thickness: 1.000_000_000_000_000_2e-7,
             join: ThickJoin::Intersection,
         },
+        // A sweep along a line, an arc, and a line, and one along a circle on a face's frame,
+        // each orientation, with placements at the edges of what's allowed and past them.
+        Op::Sweep {
+            faces: ShapeData::checked(Blob::inline(vec![4, 2]), true),
+            path: SweepPath {
+                plane: SketchPlane::Xz,
+                curves: vec![
+                    Curve::Line {
+                        start: [0.0, 0.0],
+                        end: [0.0, 30.0],
+                    },
+                    Curve::Arc {
+                        center: [10.0, 30.0],
+                        start: [0.0, 30.0],
+                        end: [10.0, 40.0],
+                        radius: 10.0,
+                        start_angle: std::f64::consts::PI,
+                        end_angle: std::f64::consts::FRAC_PI_2,
+                    },
+                    Curve::Line {
+                        start: [10.0, 40.0],
+                        end: [30.0, 40.0],
+                    },
+                ],
+            },
+            orientation: SweepOrientation::Follow,
+            placements: vec![0.0, -0.0, f64::MAX],
+        },
+        Op::Sweep {
+            faces: ShapeData::unchecked(Blob::inline(vec![])),
+            path: SweepPath {
+                plane: SketchPlane::Face(FaceFrame {
+                    origin: [-0.0, 1e6, 5e-324],
+                    x: [0.6, 0.8, -0.0],
+                    y: [-0.8, 0.6, 1e-300],
+                }),
+                curves: vec![Curve::Circle {
+                    center: [0.0, 0.0],
+                    radius: 20.0,
+                }],
+            },
+            orientation: SweepOrientation::Fixed,
+            placements: vec![f64::INFINITY, -1.0],
+        },
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -496,9 +541,17 @@ fn every_op() -> Vec<Op> {
                 join: ThickJoin::Intersection,
                 ..
             } => 53,
+            Op::Sweep {
+                orientation: SweepOrientation::Follow,
+                ..
+            } => 54,
+            Op::Sweep {
+                orientation: SweepOrientation::Fixed,
+                ..
+            } => 55,
         })
         .collect();
-    assert_eq!(indices, (0..54).collect(), "an operation has no case");
+    assert_eq!(indices, (0..56).collect(), "an operation has no case");
     ops
 }
 
@@ -830,6 +883,15 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             status: OffsetStatus::Other { code: u32::MAX },
         })),
         Err(Failure::new(Refusal::NothingOffset)),
+        Err(Failure::new(Refusal::SweepNotDone {
+            profile_loop: u32::MAX,
+            status: PipeStatus::Unknown { code: u32::MAX },
+        })),
+        Err(Failure::new(Refusal::LoopMisplaced {
+            profile_loop: 0,
+            abscissa: f64::MIN_POSITIVE,
+            expected: 1e6,
+        })),
         Err(Failure::new(Refusal::OffsetsOff {
             offsets: vec![
                 FaceOffset {
@@ -1355,6 +1417,8 @@ fn every_op_has_its_own_name() {
             "CutCopies",
             "ThickSolid",
             "ThickSolid",
+            "Sweep",
+            "Sweep",
         ]
     );
 }

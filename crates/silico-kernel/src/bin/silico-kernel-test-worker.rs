@@ -51,6 +51,7 @@ fn main() -> std::process::ExitCode {
         | Op::Boolean { .. }
         | Op::Copies { .. }
         | Op::ThickSolid { .. }
+        | Op::Sweep { .. }
         | Op::Extrude { .. }
         | Op::Revolve { .. }
         | Op::MakeFaces(_)

@@ -157,6 +157,8 @@ fn main() -> BuildResult<()> {
         "cpp/bridge.h",
         "cpp/bridge.cpp",
         "cpp/arc.h",
+        "cpp/sweep.h",
+        "cpp/wire.h",
         "cpp/boolean.h",
         "cpp/step.h",
         "cpp/step.cpp",

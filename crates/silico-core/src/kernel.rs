@@ -16,7 +16,8 @@ pub use silico_protocol::{
     Distance, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind, ElementRef,
     Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, History,
     InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region, Reported,
-    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
+    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, SweepOrientation, SweepPath,
+    ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
 
@@ -507,6 +508,34 @@ impl KernelRequest<BuiltData> {
             join,
         };
         Ok(Self::new(op, read_built(1)))
+    }
+
+    /// `faces`, one face (a profile's region, as [`make_faces`](Self::make_faces) makes it),
+    /// swept along `path`, turning as `orientation` says (docs/ports/sweep.md, §7): an open
+    /// path from its first curve's start, a closed one where OCCT places each loop, which
+    /// must be `placements` (where the core finds the path crosses each loop, its outer then
+    /// its holes, as a distance along the path from its first point), or the worker refuses
+    /// it naming the loop. The history has the face as input 0 and the path as input 1, each
+    /// wall, rail, and element at a joint reported by both ([`History::path_sweep_fault`]);
+    /// a reply that breaks that is the worker's fault. Values a sweep can't take are refused,
+    /// naming the parameter, before anything is sent.
+    pub fn sweep_along(
+        faces: &ShapeData,
+        path: &SweepPath,
+        orientation: SweepOrientation,
+        placements: &[f64],
+    ) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_sweep(path, placements) {
+            return Err(refused("sweep", None, invalid));
+        }
+        let closed = path.is_closed();
+        let op = Op::Sweep {
+            faces: faces.clone(),
+            path: path.clone(),
+            orientation,
+            placements: placements.to_vec(),
+        };
+        Ok(Self::new(op, read_path_sweep(closed)))
     }
 
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
@@ -1238,6 +1267,24 @@ fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<Bui
     }
 }
 
+/// Reads a sweep along a path's result: its history checked as any two-input operation's
+/// ([`read_built`]), and by the sweep's own rule ([`History::path_sweep_fault`]).
+fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(2);
+    move |name, reply| {
+        let built = read(name, reply)?;
+        match built.history.path_sweep_fault(closed) {
+            None => Ok(built),
+            Some(problem) => Err(Error::new(
+                ErrorCode::ProtocolError,
+                format!("the kernel worker sent a history that breaks the sweep's rule for {name}"),
+            )
+            .with_cause(problem)
+            .with_suggestion("start a new kernel worker")),
+        }
+    }
+}
+
 /// What faces made from regions must be, to be read by curve and point: each region's
 /// loops, by their curves' numbers in the order sent (from 1), and how many points and
 /// circles there are.
@@ -1477,6 +1524,22 @@ impl KernelWorker {
         join: ThickJoin,
     ) -> Result<BuiltData, Error> {
         self.run(KernelRequest::thick_solid(shape, faces, thickness, join)?)
+    }
+
+    /// A sweep along a path ([`KernelRequest::sweep_along`]).
+    pub fn sweep_along(
+        &mut self,
+        faces: &ShapeData,
+        path: &SweepPath,
+        orientation: SweepOrientation,
+        placements: &[f64],
+    ) -> Result<BuiltData, Error> {
+        self.run(KernelRequest::sweep_along(
+            faces,
+            path,
+            orientation,
+            placements,
+        )?)
     }
 
     /// A move ([`KernelRequest::translate`]).

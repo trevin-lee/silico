@@ -153,6 +153,8 @@ mod revolution_measures;
 mod step_export;
 #[path = "sweep.rs"]
 mod sweep;
+#[path = "sweep_along.rs"]
+mod sweep_along;
 #[path = "thick_solid.rs"]
 mod thick_solid;
 #[path = "thin_wall.rs"]

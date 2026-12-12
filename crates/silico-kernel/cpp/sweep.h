@@ -3,16 +3,15 @@
 // loops, set up as FeaturePipe.cpp's setupAlgorithm sets it, its ends faced on the wires
 // the makers end on, and the solid assembled from those faces, nothing sewn. The kernel's
 // sweep and the stress test's (tests/determinism/stress.cpp) both sweep here, so the stress
-// test proves the kernel's own sweep step. The stress harness builds the profile's face with
-// its own copy of make_faces's steps until M6.S2 shares one builder (docs/ports/sweep.md,
-// section 8).
+// test proves the kernel's own sweep step. Its loops and paths are built by wire.h, as the
+// kernel's profiles are.
 //
 // Header only, so the stress harness compiles it without the bridge. It calls no platform
 // math function.
 
 #pragma once
 
-#include "silico-kernel/cpp/arc.h"
+#include "silico-kernel/cpp/wire.h"
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -58,31 +57,27 @@ enum class Orientation { Follow, Fixed };
 // changes nothing of the solid.
 inline gp_Ax2 fixed_axes() { return gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)); }
 
-// One curve of a path, in walking order: a line from point `start` to point `end`; an arc of
-// the circle of `radius` in `frame`, counter-clockwise about its z from point `start` at
-// parameter `first` to point `end` at `last` (an arc walked clockwise in its sketch comes
-// with its frame's z reversed, as a profile's does); or a whole circle in `frame`, a path by
-// itself, from its point at parameter 0.
-struct PathCurve {
-  enum Kind { Line, Arc, Circle } kind;
-  uint32_t start = 0;
-  uint32_t end = 0;
-  gp_Ax2 frame;
-  double radius = 0;
-  double first = 0;
-  double last = 0;
+// One curve of a path, in walking order (wire.h's): a line, an arc, or a whole circle, a path
+// by itself, from its point at parameter 0.
+using PathCurve = silico_wire::WireCurve;
+
+// A path: its wire, and its curves' edges and its points' vertices in the request's order (an
+// open path's last point too; a circle's one vertex, OCCT's at its parameter 0), as its
+// history numbers them.
+struct Path {
+  TopoDS_Wire wire;
+  std::vector<TopoDS_Edge> edges;
+  std::vector<TopoDS_Vertex> vertices;
 };
 
 // The path as one wire: each point a vertex the curves meeting there share, each curve an
-// edge walked forward, as bridge.cpp's make_faces builds a profile's loop (a copy of its
-// steps until M6.S2 shares one builder); closed when its last curve ends where its first
-// starts, or it is a circle. Refused before OCCT sees it: no curve; a circle with others; a
-// curve not starting where the one before ends (MakePipeShell would sweep up to it, drop the
-// rest, and call the solid valid); a radius not finite or not past the tolerance (a whole
-// circle of radius 0 crashes BRepFill_LocationLaw::TransformInG0Law); an arc's range not in
-// (0, 2π) (OCCT would rewrite a turn or more as some other arc).
-inline TopoDS_Wire make_path(const std::vector<gp_Pnt> &points,
-                             const std::vector<PathCurve> &curves) {
+// edge walked forward, built by wire.h as a profile's loop is; closed when its last curve ends
+// where its first starts, or it is a circle. Refused before OCCT sees it: no curve; a circle
+// with others; a curve not starting where the one before ends (MakePipeShell would sweep up to
+// it, drop the rest, and call the solid valid); a radius not finite or not past the tolerance
+// (a whole circle of radius 0 crashes BRepFill_LocationLaw::TransformInG0Law); an arc's range
+// not in (0, 2π) (OCCT would rewrite a turn or more as some other arc).
+inline Path make_path(const std::vector<gp_Pnt> &points, const std::vector<PathCurve> &curves) {
   const double tolerance = Precision::Confusion();
   if (curves.empty()) {
     throw Standard_Failure("the path has no curve");
@@ -109,49 +104,18 @@ inline TopoDS_Wire make_path(const std::vector<gp_Pnt> &points,
       throw Standard_Failure("a curve of the path doesn't start where the one before ends");
     }
   }
-  BRep_Builder builder;
-  std::vector<TopoDS_Vertex> vertices;
-  vertices.reserve(points.size());
-  for (const gp_Pnt &p : points) {
-    TopoDS_Vertex vertex;
-    builder.MakeVertex(vertex, p, tolerance);
-    vertices.push_back(vertex);
-  }
-  auto vertex = [&](uint32_t n) -> const TopoDS_Vertex & {
-    if (n >= vertices.size()) {
-      throw Standard_OutOfRange("a path's curve names a point that isn't there");
-    }
-    return vertices[n];
-  };
-  TopoDS_Wire wire;
-  builder.MakeWire(wire);
+  Path path;
+  path.vertices = silico_wire::make_vertices(points);
   for (const PathCurve &curve : curves) {
-    switch (curve.kind) {
-    case PathCurve::Line: {
-      BRepBuilderAPI_MakeEdge line(vertex(curve.start), vertex(curve.end));
-      if (!line.IsDone()) {
-        throw Standard_Failure("a line of the path couldn't be built");
-      }
-      builder.Add(wire, line.Edge());
-      break;
-    }
-    case PathCurve::Arc:
-      builder.Add(wire, silico_arc::make_arc_edge(curve.frame, curve.radius, vertex(curve.start),
-                                                  vertex(curve.end), curve.first, curve.last,
-                                                  tolerance));
-      break;
-    case PathCurve::Circle: {
-      BRepBuilderAPI_MakeEdge whole(new Geom_Circle(curve.frame, curve.radius));
-      if (!whole.IsDone()) {
-        throw Standard_Failure("a circle of the path couldn't be built");
-      }
-      builder.Add(wire, whole.Edge());
-      break;
-    }
-    }
+    path.edges.push_back(silico_wire::make_edge(curve, path.vertices, "the path"));
   }
-  wire.Closed(BRep_Tool::IsClosed(wire));
-  return wire;
+  path.wire = silico_wire::make_wire(path.edges);
+  if (curves.front().kind == PathCurve::Circle) {
+    TopoDS_Vertex first, last;
+    TopExp::Vertices(path.edges.front(), first, last);
+    path.vertices = {first};
+  }
+  return path;
 }
 
 // Whether the path is closed, as BRepFill_PipeShell finds it: its two ends one vertex.
@@ -170,8 +134,10 @@ inline bool is_closed(const TopoDS_Wire &path) {
 // (`Transformed`, BRepFill_Modified) makes it; and measured, which the pipe does only for
 // several sections: on a law not yet measured, AbscissaOnPath adds the length of the
 // placement's own edge again past the path's first (BRepFill_LocationLaw::Abscissa,
-// docs/ports/sweep.md, section 7).
-inline Handle(BRepFill_LocationLaw) location_law(const TopoDS_Wire &path, Orientation orientation) {
+// docs/ports/sweep.md, section 7). `length` is set to the path's length, as the law measures
+// it.
+inline Handle(BRepFill_LocationLaw) location_law(const TopoDS_Wire &path, Orientation orientation,
+                                                 double &length) {
   Handle(GeomFill_TrihedronLaw) trihedron;
   if (orientation == Orientation::Follow) {
     trihedron = new GeomFill_CorrectedFrenet();
@@ -188,6 +154,7 @@ inline Handle(BRepFill_LocationLaw) location_law(const TopoDS_Wire &path, Orient
   double first = 0;
   double last = 0;
   law->CurvilinearBounds(law->NbLaw(), first, last);
+  length = last;
   return law;
 }
 
@@ -222,6 +189,25 @@ inline gp_Vec tangent_at(const Handle(BRepFill_LocationLaw) &law, double absciss
   return tangent;
 }
 
+// How far OCCT's placement of a loop may be from where the core says the loop crosses the
+// path, along it (docs/ports/sweep.md, decision 6): OCCT's tolerance.
+constexpr double kPlacementTolerance = 1e-7;
+
+// Whether OCCT placed a loop at `abscissa` where the core expected it, at `expected`: within
+// kPlacementTolerance along the path, or, on a closed path of `length`, along it either way
+// round past its first point.
+inline bool placed_at(double abscissa, double expected, double length, bool open) {
+  double apart = abscissa - expected;
+  if (!open) {
+    if (apart > length / 2) {
+      apart -= length;
+    } else if (apart < -length / 2) {
+      apart += length;
+    }
+  }
+  return apart <= kPlacementTolerance && apart >= -kPlacementTolerance;
+}
+
 // A swept solid and what built it, for its history.
 struct Swept {
   // One maker for each of the profile's loops, its outer first, then its holes in the face's
@@ -231,6 +217,11 @@ struct Swept {
   std::vector<TopoDS_Wire> loops;
   // Where OCCT placed each loop, along the path from its first point.
   std::vector<double> placements;
+  // The path's length, as the location law measures it.
+  double length = 0;
+  // The first loop, from 0, OCCT placed elsewhere than where the caller expected it, or -1;
+  // nothing is swept when one is.
+  int misplaced = -1;
   // Whether the loops were reversed.
   bool reversed = false;
   // The end faces, on the wires the makers start and end on; null on a closed path.
@@ -313,12 +304,14 @@ inline TopoDS_Face end_face(const std::vector<TopoDS_Shape> &wires, const TopoDS
 // there; then nothing is turned to face outward after, and a solid that comes out inside out
 // crossed itself. Nothing here checks that the solid doesn't overlap itself:
 // BRepAlgoAPI_Check's self-interference test finds it, but costs hundreds of times the sweep
-// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. On an open
+// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. Given
+// `expected`, where the core says each loop crosses the path, each loop OCCT would place
+// elsewhere stops the sweep before anything is built (Swept::misplaced). On an open
 // path the ends are faced on the makers' first and last wires; on a closed path the outer
 // loop's shell bounds the solid and each hole's is a void in it.
 // OCCT's exceptions pass through.
 inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
-                   Orientation orientation) {
+                   Orientation orientation, const std::vector<double> *expected = nullptr) {
   Swept swept;
   if (face.IsNull()) {
     throw Standard_Failure("the profile has no face");
@@ -345,9 +338,20 @@ inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
     TopoDS_Vertex end;
     TopExp::Vertices(path, start, end);
   }
-  const Handle(BRepFill_LocationLaw) law = location_law(path, orientation);
+  const Handle(BRepFill_LocationLaw) law = location_law(path, orientation, swept.length);
   for (const TopoDS_Wire &loop : loops) {
     swept.placements.push_back(placement(law, loop, start));
+  }
+  if (expected != nullptr) {
+    if (expected->size() != loops.size()) {
+      throw Standard_Failure("the placements aren't one for each of the profile's loops");
+    }
+    for (size_t i = 0; i < loops.size(); ++i) {
+      if (!placed_at(swept.placements[i], (*expected)[i], swept.length, open)) {
+        swept.misplaced = static_cast<int>(i);
+        return swept;
+      }
+    }
   }
   swept.reversed = tangent_at(law, swept.placements.front()).Dot(gp_Vec(normal_of(face))) < 0;
   for (size_t i = 0; i < loops.size(); ++i) {
