@@ -481,92 +481,180 @@ fn placement() -> impl Strategy<Value = Placement> {
 }
 
 /// The volume after each prefix of the request's inputs, the base's first: the base, then
-/// with input 1, with inputs 1 and 2, and so on. `None` if the kernel refuses one.
+/// with input 1, with inputs 1 and 2, and so on, the last the whole request, already built
+/// (`whole`). `None` if the kernel refuses one.
 fn prefixes(
     k: &mut KernelWorker,
     op: CopiesOp,
-    base: &ShapeData,
+    (base, base_volume): (&ShapeData, f64),
     tool: &ShapeData,
     placements: &[Placement],
     with_tool: bool,
+    whole: f64,
 ) -> Option<Vec<f64>> {
-    let mut out = vec![volume(k, base)];
+    let mut out = vec![base_volume];
     let inputs = usize::from(with_tool) + placements.len();
-    for n in 1..=inputs {
+    for n in 1..inputs {
         let copies = &placements[..n - usize::from(with_tool)];
         let built = k.copies(op, base, tool, copies, with_tool).ok()?;
         out.push(volume(k, &built.shape));
     }
+    out.push(whole);
     Some(out)
 }
 
-#[test]
-fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other() {
-    // The port note's claim, checked against the volume rather than the faces: input k
-    // cuts (adds) by the cells exactly when the step of inputs 1 to k removes (adds) more
-    // than the step of inputs 1 to k − 1. On the grid every piece is at least 0.125 mm³,
-    // so a change is one of 0.125 or more and none is under 1e-6.
-    let mut k = kernel();
-    let base = block(&mut k, [-6.0, -6.0, -4.0], [12.0, 12.0, 4.0]);
-    let cube = block(&mut k, [-1.0, -1.0, -1.0], [2.0, 2.0, 2.0]);
+/// What one shard of a property found: its cases the kernel refused, and its cases with an
+/// input that changes nothing.
+struct Tally {
+    refused: u32,
+    idle: u32,
+}
+
+/// The port note's claim, checked against the volume rather than the faces, on `cases`
+/// cases from `seed`: input k cuts (adds) by the core's cells rule exactly when the step of
+/// inputs 1 to k removes (adds) more than the step of inputs 1 to k − 1. `on_grid`: every
+/// piece is at least 0.125 mm³, so a step is 0.125 or more or under 1e-6.
+fn cells_against_prefixes(
+    k: &mut KernelWorker,
+    (base, tool): (&ShapeData, &ShapeData),
+    placements: impl Strategy<Value = Vec<Placement>>,
+    (seed, cases): (u64, u32),
+    on_grid: bool,
+) -> Tally {
+    let base_volume = volume(k, base);
     let worker = std::cell::RefCell::new(k);
     let refused = std::cell::Cell::new(0u32);
     let idle = std::cell::Cell::new(0u32);
     let config = ProptestConfig {
-        cases: 1000,
+        cases,
         failure_persistence: None,
-        rng_seed: proptest::test_runner::RngSeed::Fixed(0x00ce_11ed),
+        rng_seed: proptest::test_runner::RngSeed::Fixed(seed),
         ..ProptestConfig::default()
     };
-    proptest!(config, |(
-        placements in proptest::collection::vec(placement(), 1..5),
-        cut in any::<bool>(),
-        with_tool in any::<bool>(),
-    )| {
-        prop_assume!(silico_protocol::check_copies(&placements, with_tool).is_ok());
-        let op = if cut { CopiesOp::Cut } else { CopiesOp::Fuse };
-        let k = &mut worker.borrow_mut();
-        let Ok(full) = k.copies(op, &base, &cube, &placements, with_tool) else {
-            refused.set(refused.get() + 1);
-            return Ok(());
-        };
-        let Some(volumes) = prefixes(k, op, &base, &cube, &placements, with_tool) else {
-            refused.set(refused.get() + 1);
-            return Ok(());
-        };
-        let inputs = volumes.len();
-        let by_cells = changes_by_cells(&full.history, op);
-        prop_assert_eq!(by_cells.len(), inputs, "the history's inputs");
-        if by_cells[1..].contains(&false) {
-            idle.set(idle.get() + 1);
-        }
-        for input in 1..inputs {
-            let step = volumes[input] - volumes[input - 1];
-            let by_volume = match op {
-                CopiesOp::Cut => step < -1e-6,
-                CopiesOp::Fuse => step > 1e-6,
+    let mut runner = proptest::test_runner::TestRunner::new(config);
+    let ran = runner.run(
+        &(placements, any::<bool>(), any::<bool>()),
+        |(placements, cut, with_tool)| {
+            prop_assume!(silico_protocol::check_copies(&placements, with_tool).is_ok());
+            let op = if cut { CopiesOp::Cut } else { CopiesOp::Fuse };
+            let k = &mut **worker.borrow_mut();
+            let Ok(full) = k.copies(op, base, tool, &placements, with_tool) else {
+                refused.set(refused.get() + 1);
+                return Ok(());
             };
-            prop_assert!(
-                step.abs() < 1e-6 || step.abs() > 0.1,
-                "input {input} changed the volume by {step}, off the grid"
-            );
-            prop_assert_eq!(
-                by_cells[input],
-                by_volume,
-                "input {} of {:?} {:?} (tool {}): cells {:?}, prefix volumes {:?}",
-                input, op, placements, with_tool, full.history.cells, volumes
-            );
-        }
-    });
-    // Only a step OCCT can't build (two pockets meeting at an edge, say) is let off.
-    assert!(refused.get() <= 50, "{} cases refused", refused.get());
-    // This seed's cases: none refused, and 210 with an input that changes nothing, so the
-    // property is held on both sides.
-    assert!(
-        idle.get() >= 100,
-        "only {} cases with an idle input",
-        idle.get()
+            let whole = volume(k, &full.shape);
+            let Some(volumes) = prefixes(
+                k,
+                op,
+                (base, base_volume),
+                tool,
+                &placements,
+                with_tool,
+                whole,
+            ) else {
+                refused.set(refused.get() + 1);
+                return Ok(());
+            };
+            let inputs = volumes.len();
+            let by_cells = changes_by_cells(&full.history, op);
+            prop_assert_eq!(by_cells.len(), inputs, "the history's inputs");
+            prop_assert!(!by_cells[0], "the base changes itself by the cells");
+            if by_cells[1..].contains(&false) {
+                idle.set(idle.get() + 1);
+            }
+            for input in 1..inputs {
+                let step = volumes[input] - volumes[input - 1];
+                let by_volume = match op {
+                    CopiesOp::Cut => step < -1e-6,
+                    CopiesOp::Fuse => step > 1e-6,
+                };
+                prop_assert!(
+                    !on_grid || step.abs() < 1e-6 || step.abs() > 0.1,
+                    "input {input} changed the volume by {step}, off the grid"
+                );
+                prop_assert_eq!(
+                    by_cells[input],
+                    by_volume,
+                    "input {} of {:?} {:?} (tool {}): step {}, cells {:?}, prefix volumes {:?}",
+                    input,
+                    op,
+                    placements,
+                    with_tool,
+                    step,
+                    full.history.cells,
+                    volumes
+                );
+            }
+            Ok(())
+        },
     );
+    if let Err(failed) = ran {
+        panic!("seed {seed:#x}: {failed}");
+    }
+    Tally {
+        refused: refused.get(),
+        idle: idle.get(),
+    }
+}
+
+/// The cube property's cases in each of its five shards, 1000 in all, each shard on a
+/// worker and a seed of its own, so each runs well inside a test's time limit on a slow
+/// runner.
+const CUBE_CASES: u32 = 200;
+
+/// Shard `shard` of the cube property: the cube [−1, 1]³ cut from or fused to a
+/// 12 × 12 × 4 plate (z −4 to 0) by up to four placements on the half-millimetre grid,
+/// with or without the tool.
+fn cube_shard(shard: u64) {
+    let mut k = kernel();
+    let base = block(&mut k, [-6.0, -6.0, -4.0], [12.0, 12.0, 4.0]);
+    let cube = block(&mut k, [-1.0, -1.0, -1.0], [2.0, 2.0, 2.0]);
+    let tally = cells_against_prefixes(
+        &mut k,
+        (&base, &cube),
+        proptest::collection::vec(placement(), 1..5),
+        (0x00ce_11ed + shard, CUBE_CASES),
+        true,
+    );
+    // Only a step OCCT can't build (two pockets meeting at an edge, say) is let off: one
+    // case in 20 at most. And at least one case in 10 has an input that changes nothing,
+    // so the property is held on both sides. These seeds' shards: none refused, and 42,
+    // 50, 42, 36, and 29 with an idle input, 199 in all.
+    assert!(
+        tally.refused <= CUBE_CASES / 20,
+        "{} cases refused",
+        tally.refused
+    );
+    assert!(
+        tally.idle >= CUBE_CASES / 10,
+        "only {} cases with an idle input",
+        tally.idle
+    );
+}
+
+#[test]
+fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_1() {
+    cube_shard(0);
+}
+
+#[test]
+fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_2() {
+    cube_shard(1);
+}
+
+#[test]
+fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_3() {
+    cube_shard(2);
+}
+
+#[test]
+fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_4() {
+    cube_shard(3);
+}
+
+#[test]
+fn each_copy_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_5() {
+    cube_shard(4);
 }
 
 /// A placement of a pin about the z axis that keeps its axis on the half-millimetre grid:
@@ -595,14 +683,16 @@ fn pin_placement() -> impl Strategy<Value = Placement> {
     ]
 }
 
-#[test]
-fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other() {
-    // The same claim for ⌀2 pins through a 12 × 12 × 2 plate (z −3 to 1 through z −2 to
-    // 0), their axes on the half-millimetre grid: holes and bosses that overlap in lenses,
-    // touch along a line (centres 2 apart), land on each other, or turn about their own
-    // axis, their seams elsewhere. A piece is at least a lens of two unit discs 1.936 apart
-    // (the nearest a grid's centres come to 2 without reaching it, √3.75), 0.0106 mm² ·
-    // 1 mm, or a crescent left by several, far above 1e-6.
+/// The pin property's cases in each of its eight shards, 1000 in all, as the cube's.
+const PIN_CASES: u32 = 125;
+
+/// Shard `shard` of the pin property: the same claim for ⌀2 pins through a 12 × 12 × 2
+/// plate (z −3 to 1 through z −2 to 0), their axes on the half-millimetre grid: holes and
+/// bosses that overlap in lenses, touch along a line (centres 2 apart), land on each other,
+/// or turn about their own axis, their seams elsewhere. A piece is at least a lens of two
+/// unit discs 1.936 apart (the nearest a grid's centres come to 2 without reaching it,
+/// √3.75), 0.0106 mm² · 1 mm, or a crescent left by several, far above 1e-6.
+fn pin_shard(shard: u64) {
     let mut k = kernel();
     let base = block(&mut k, [-6.0, -6.0, -2.0], [12.0, 12.0, 2.0]);
     let pin = at(
@@ -613,56 +703,64 @@ fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_o
         },
         [0.0, 0.0, -3.0],
     );
-    let worker = std::cell::RefCell::new(k);
-    let refused = std::cell::Cell::new(0u32);
-    let idle = std::cell::Cell::new(0u32);
-    let config = ProptestConfig {
-        cases: 1000,
-        failure_persistence: None,
-        rng_seed: proptest::test_runner::RngSeed::Fixed(0x0000_d15c),
-        ..ProptestConfig::default()
-    };
-    proptest!(config, |(
-        placements in proptest::collection::vec(pin_placement(), 1..6),
-        cut in any::<bool>(),
-        with_tool in any::<bool>(),
-    )| {
-        prop_assume!(silico_protocol::check_copies(&placements, with_tool).is_ok());
-        let op = if cut { CopiesOp::Cut } else { CopiesOp::Fuse };
-        let k = &mut worker.borrow_mut();
-        let Ok(full) = k.copies(op, &base, &pin, &placements, with_tool) else {
-            refused.set(refused.get() + 1);
-            return Ok(());
-        };
-        let Some(volumes) = prefixes(k, op, &base, &pin, &placements, with_tool) else {
-            refused.set(refused.get() + 1);
-            return Ok(());
-        };
-        let inputs = volumes.len();
-        let by_cells = changes_by_cells(&full.history, op);
-        prop_assert_eq!(by_cells.len(), inputs, "the history's inputs");
-        if by_cells[1..].contains(&false) {
-            idle.set(idle.get() + 1);
-        }
-        for input in 1..inputs {
-            let step = volumes[input] - volumes[input - 1];
-            let by_volume = match op {
-                CopiesOp::Cut => step < -1e-6,
-                CopiesOp::Fuse => step > 1e-6,
-            };
-            prop_assert_eq!(
-                by_cells[input],
-                by_volume,
-                "input {} of {:?} {:?} (tool {}): step {}, cells {:?}, prefix volumes {:?}",
-                input, op, placements, with_tool, step, full.history.cells, volumes
-            );
-        }
-    });
-    assert!(refused.get() <= 50, "{} cases refused", refused.get());
-    // This seed's cases: none refused, and 112 with an input that changes nothing.
-    assert!(
-        idle.get() >= 50,
-        "only {} cases with an idle input",
-        idle.get()
+    let tally = cells_against_prefixes(
+        &mut k,
+        (&base, &pin),
+        proptest::collection::vec(pin_placement(), 1..6),
+        (0x0000_d15c + shard, PIN_CASES),
+        false,
     );
+    // One case in 20 refused at most, and at least one in 20 with an idle input. These
+    // seeds' shards: none refused, and 14, 13, 8, 11, 11, 17, 16, and 9 with an idle input,
+    // 99 in all.
+    assert!(
+        tally.refused <= PIN_CASES / 20,
+        "{} cases refused",
+        tally.refused
+    );
+    assert!(
+        tally.idle >= PIN_CASES / 20,
+        "only {} cases with an idle input",
+        tally.idle
+    );
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_1() {
+    pin_shard(0);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_2() {
+    pin_shard(1);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_3() {
+    pin_shard(2);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_4() {
+    pin_shard(3);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_5() {
+    pin_shard(4);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_6() {
+    pin_shard(5);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_7() {
+    pin_shard(6);
+}
+
+#[test]
+fn each_pin_the_cells_say_cuts_or_adds_changes_the_volume_of_its_prefix_and_no_other_8() {
+    pin_shard(7);
 }
