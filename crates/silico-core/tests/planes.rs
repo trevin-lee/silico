@@ -137,6 +137,25 @@ fn planed() -> Vec<String> {
     ]
 }
 
+/// The note's JSON code blocks in section 7.1, in order.
+fn the_notes_planes() -> Vec<String> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/ports/construction-planes.md");
+    let note = std::fs::read_to_string(&path).unwrap();
+    let start = note.find("### 7.1 The document").unwrap();
+    let end = start + note[start..].find("### 7.2").unwrap();
+    note[start..end]
+        .split("```json\n")
+        .skip(1)
+        .map(|block| block.split("\n```").next().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_three_planes_here_are_the_notes_as_it_writes_them() {
+    assert_eq!(the_notes_planes(), [LID, RAMP, SECTION]);
+}
+
 #[test]
 fn each_method_of_the_note_reads_as_its_values_and_writes_back_byte_for_byte() {
     let features = planed();
