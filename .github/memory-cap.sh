@@ -13,18 +13,21 @@
 # with the test scratch they write to /dev/shm, .github/scratch.sh), not on each test: a
 # cgroup counts the memory a process really uses, where a test's address space (prlimit
 # --as) counts what lavapipe's and the thread pools' reservations only map. It's the
-# runner's memory but RESERVE_MIB, which the runner's own processes and the system keep,
-# with no swap, so a runaway meets the cap at once instead of paging the runner out first.
+# runner's memory but 2 GiB, which the runner's own processes and the system keep, with no
+# swap, so a runaway meets the cap at once instead of first filling the swap at disk's speed.
+# The cgroup is the job's own, named as its test scratch is (.github/scratch.sh), so jobs
+# sharing a machine never share a cap.
 #
 # Usage: bash .github/memory-cap.sh start PID   PID (the step's shell, and so everything it
 #                                                starts after) moved into the cgroup, capped,
 #                                                and sampled every 2 s until `end`
 #        bash .github/memory-cap.sh end          the peaks sampled, and how many processes the
-#                                                cap ended, written to the step summary; the
-#                                                cgroup removed
+#                                                cap ended, written to the step summary (or
+#                                                that nothing was capped); the cgroup removed
 set -euo pipefail
 
-cgroup=/sys/fs/cgroup/silico-mutants
+runner=${RUNNER_NAME:-local}
+cgroup="/sys/fs/cgroup/silico-mutants-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-${runner//[^A-Za-z0-9_.-]/-}"
 peaks=${RUNNER_TEMP:-/tmp}/memory-cap-peaks
 reserve_mib=2048
 
@@ -47,7 +50,10 @@ case "${1-}" in
       while [ -d "$cgroup" ]; do
         used=$(awk '$1 == "anon" || $1 == "shmem" { s += $2 } END { print s + 0 }' "$cgroup/memory.stat" 2>/dev/null) || used=0
         procs=$(paste -sd, "$cgroup/cgroup.procs" 2>/dev/null) || procs=''
-        top_line=$(ps ww -o rss=,args= --sort=-rss -p "${procs:-0}" 2>/dev/null | head -1 | cut -c1-300) || top_line=''
+        # awk reads all of ps's output (a build's command lines are long), so ps never meets
+        # a closed pipe.
+        top_line=$(ps ww -o rss=,args= --sort=-rss -p "${procs:-0}" 2>/dev/null |
+          awk 'NR == 1 { print substr($0, 1, 300) }') || top_line=''
         read -r top top_line <<<"${top_line:-0}"
         top=$((top * 1024))
         changed=0
@@ -66,14 +72,17 @@ case "${1-}" in
   end)
     mib() { echo "$((${1:-0} / 1024 / 1024)) MiB"; }
     if [ -f "$peaks" ]; then
-      { read -r used_peak; read -r used_top; read -r one_peak; read -r one_top; } <"$peaks"
+      { read -r used_peak; read -r top_bytes top_line; read -r one_peak; read -r one_top; } <"$peaks"
+      killed=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null) || killed=''
+      {
+        echo "Memory (sampled every 2 s): the shard's peak $(mib "$used_peak") (anonymous and shared), its largest process then $(mib "$top_bytes"): $top_line"
+        echo "Memory: the largest one process $(mib "$one_peak"): $one_top"
+        echo "Memory: processes the cap ended: ${killed:-unknown}"
+      } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    else
+      # `start` failed (and its step warned why), or never ran.
+      echo "Memory: not capped (the Mutants step's warning says why)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     fi
-    killed=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null) || killed=''
-    {
-      echo "Memory (sampled every 2 s): the shard's peak $(mib "${used_peak:-0}") (anonymous and shared), its largest process then $(mib "${used_top%% *}"): ${used_top#* }"
-      echo "Memory: the largest one process $(mib "${one_peak:-0}"): ${one_top:-}"
-      echo "Memory: processes the cap ended: ${killed:-unknown}"
-    } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     # The cgroup is empty once the step is over; the sampler ends when it's gone.
     sudo -n rmdir "$cgroup" 2>/dev/null || true
     ;;

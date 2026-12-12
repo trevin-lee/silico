@@ -354,13 +354,16 @@ jobs:
               echo "::warning::.github/mutants-none.sh failed: a shard that found no mutants reads as incomplete"
             set +f
           fi
+      # The shard's peak memory, and how many processes its cap ended, even when the run is
+      # cancelled (.github/memory-cap.sh). A report: it never fails the shard.
+      - name: The shard's memory
+        if: ${{ always() }}
+        continue-on-error: true
+        run: bash .github/memory-cap.sh end
       # Even when the run is cancelled or times out: cargo-mutants writes each outcome as it
       # goes, so a stopped shard's harvest is kept (and the summary says it's incomplete): the
       # outcome lists, and the logs of the baseline and of each mutant missed or timed out
       # (.github/mutants-keep.sh), as the artifact the summary reads.
-      - name: The shard's memory
-        if: ${{ always() }}
-        run: bash .github/memory-cap.sh end
       - name: Keep the shard's outcomes
         if: ${{ always() }}
         env:
