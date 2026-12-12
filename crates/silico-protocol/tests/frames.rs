@@ -910,6 +910,10 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 index: 8,
             }),
         })),
+        Err(Failure::new(Refusal::DraftFaceComesToAPoint {
+            face: 1,
+            tip: Some(ElementRef::edge(3)),
+        })),
         Err(Failure::new(Refusal::HistoryNotOneToOne {
             fault: ImageFault::Shared {
                 element: ElementRef::edge(5),

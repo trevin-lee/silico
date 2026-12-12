@@ -26,7 +26,9 @@ pub struct Drafted {
 /// one solid and nothing else; and a face it hasn't ([`silico_protocol::draft_refusal`]).
 /// Refused by OCCT: a face it can't add (`DraftAddRefused`, naming the face and the element
 /// OCCT blamed, which may be a face its tangent chain reached), with no face added after it;
-/// a draft it can't build (`DraftBuildRefused`). Refused after: a result that isn't one
+/// a draft it can't build (`DraftBuildRefused`). Refused before OCCT builds it: a face it
+/// would draft, listed or reached by tangency, that comes to a point (`DraftFaceComesToAPoint`,
+/// a cone's tip), whose build crashes OCCT. Refused after: a result that isn't one
 /// solid; one that's invalid, as every operation's is checked; and a history that doesn't map
 /// the solid's elements one for one onto the result's (`HistoryNotOneToOne`). A draft that
 /// drafts nothing is built: whether that's an error is the feature's to say, from `drafted`.
@@ -108,6 +110,10 @@ fn refusal_of(report: &ffi::DraftReport) -> Refusal {
             face: report.face,
             status,
             problem,
+        },
+        ffi::DraftStage::Tip => Refusal::DraftFaceComesToAPoint {
+            face: report.face,
+            tip: problem,
         },
         _ => Refusal::DraftBuildRefused { status, problem },
     }

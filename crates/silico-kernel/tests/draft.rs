@@ -40,7 +40,7 @@ fn radians(degrees: f64) -> f64 {
 }
 
 fn t5() -> f64 {
-    radians(5.0).tan()
+    libm::tan(radians(5.0))
 }
 
 fn block(dx: f64, dy: f64, dz: f64) -> Shape {
@@ -100,10 +100,14 @@ fn assert_solid(what: &str, made: &Drafted, volume: f64, centre: [f64; 3], count
 
 /// The integral from `lo` to `hi` of the polynomial `poly` (coefficients from the constant).
 fn integral(poly: &[f64], lo: f64, hi: f64) -> f64 {
-    (0i32..)
-        .zip(poly)
-        .map(|(k, c)| c * (hi.powi(k + 1) - lo.powi(k + 1)) / f64::from(k + 1))
-        .sum()
+    // Each term's powers by multiplication: `powi` isn't bit-identical across platforms.
+    let (mut h, mut l, mut sum) = (hi, lo, 0.0);
+    for (k, c) in (1u32..).zip(poly) {
+        sum += c * (h - l) / f64::from(k);
+        h *= hi;
+        l *= lo;
+    }
+    sum
 }
 
 /// A 10 square section centred at (5, 5) whose sides lean in by `lean` per unit z above
@@ -197,7 +201,7 @@ fn the_history_keeps_every_element_where_the_geometry_puts_it() {
     // where it was; the top a square of 10 − 20t at z = 10.
     let (b, a) = (10.0, 10.0 - 20.0 * t);
     let zc = 10.0 * (b + 2.0 * a) / (3.0 * (a + b));
-    let side_area = (a + b) / 2.0 * 10.0 / radians(5.0).cos();
+    let side_area = (a + b) / 2.0 * 10.0 / libm::cos(radians(5.0));
     let faces: [([f64; 3], f64); 6] = [
         ([zc * t, 5.0, zc], side_area),
         ([10.0 - zc * t, 5.0, zc], side_area),
@@ -405,7 +409,7 @@ fn what_occt_cant_draft_is_refused_as_data_naming_the_face() {
     assert_eq!(status, DraftStatus::EdgeRecomputation);
     assert_eq!(edge, ElementRef::edge(2));
     // 26° still builds: 10 − 20 tan 26° > 0.
-    let (volume, cz) = square_frustum(radians(26.0).tan(), 0.0);
+    let (volume, cz) = square_frustum(libm::tan(radians(26.0)), 0.0);
     assert_solid(
         "L26",
         &drafted(&c, &[1, 2, 3, 4], 26.0, ORIGIN, UP),

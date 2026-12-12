@@ -168,6 +168,8 @@ mod ffi {
         Add,
         /// OCCT added every face but couldn't build.
         Build,
+        /// A face OCCT would draft comes to a point: refused before its build, which crashes.
+        Tip,
     }
 
     /// What OCCT said of a draft: where it stopped; the face whose `Add` was refused (from 1,

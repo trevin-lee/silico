@@ -2180,6 +2180,28 @@ std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> fac
       return nullptr;
     }
   }
+  // A face that comes to a point (a cone's tip, a degenerated edge) among those OCCT would
+  // draft, listed or reached by tangency: Build crashes on it (SIGSEGV), whatever the angle,
+  // as FreeCAD 1.1.3's Draft does (break-it, M6.15). Refused first: the lowest such face and
+  // its first such edge.
+  ShapeMap modified;
+  for (const TopoDS_Shape &face : maker.ModifiedFaces()) {
+    modified.Add(face);
+  }
+  for (int i = 1; i <= all.Extent(); ++i) {
+    if (!modified.Contains(all(i))) {
+      continue;
+    }
+    for (TopExp_Explorer edges(all(i), TopAbs_EDGE); edges.More(); edges.Next()) {
+      if (BRep_Tool::Degenerated(TopoDS::Edge(edges.Current()))) {
+        report.stage = DraftStage::Tip;
+        report.face = static_cast<uint32_t>(i);
+        report.status = 0;
+        blame(input, edges.Current(), report);
+        return nullptr;
+      }
+    }
+  }
   maker.Build();
   if (!maker.IsDone()) {
     report.stage = DraftStage::Build;

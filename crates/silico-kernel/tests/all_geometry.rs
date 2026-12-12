@@ -71,6 +71,8 @@ mod adversarial_copies;
 mod adversarial_describe;
 #[path = "adversarial_distance.rs"]
 mod adversarial_distance;
+#[path = "adversarial_draft.rs"]
+mod adversarial_draft;
 #[path = "adversarial_export.rs"]
 mod adversarial_export;
 #[path = "adversarial_face_frames.rs"]
