@@ -61,8 +61,6 @@ crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with += | #96
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with /= | #96
-crates/silico-core/src/recompute.rs | Engine<K>::serve | replace == with != | #96
-crates/silico-core/src/recompute.rs | Engine<K>::serve | replace || with && | #96
 crates/silico-core/src/recompute.rs | EngineState::stop_older_solve | replace < with <= | #96
 crates/silico-core/src/recompute.rs | sweep_step | replace * with / | #84
 crates/silico-core/src/sketch.rs | Translation::gap | replace - with + | #118
