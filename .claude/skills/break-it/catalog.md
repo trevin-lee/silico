@@ -368,6 +368,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A reference program's default that isn't what its docs say (FreeCAD 1.1.3's `LinearPattern.Spacings2` is one 0.0, not empty, so a second direction's first copy sits on the original): read back every property the harness doesn't set, or set them all
 - A case the reference side builds from the other side's answer (an element described by Silico, found by geometry in FreeCAD) when that side refused it: the case must come back a difference, not abort the batch
 - Bounded point-to-face distances where the foot lands off the face (a hole's centre, in the hole): check OCCT's extrema against the point's distance from that face's mesh triangles, an independent answer to the mesh's deflection, for every hole centre against every flat face of a real part
+- A reference-side guard measured on a different shape than the reference's own code measures (oracle.py's helix start check on `sk.Shape.BoundBox`, which holds a sketch's non-construction points as vertices, where FreeCAD's `getProfileCenterPoint` boxes the profile face): add a stray point to the sketch, and the guard refuses a valid case or passes one it should stop
 
 ## Import
 

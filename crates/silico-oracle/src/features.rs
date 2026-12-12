@@ -249,7 +249,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -282,8 +282,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
-/// polar pattern, or mirror, or a shell: what a case is.
+/// A pad, pocket, revolve, groove, hole, helix, or helix cut (each a feature of a sketch), a
+/// linear pattern, polar pattern, or mirror, or a shell: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -295,7 +295,7 @@ fn is_case(operation: &Operation) -> bool {
         )
 }
 
-/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, or pattern `id` of
+/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, helix, or pattern `id` of
 /// `features` (a gated document's) as, as a case's model is: its chain, in FreeCAD's terms,
 /// its references by name not yet described ([`describe_model`]).
 pub(crate) fn part_design_model(

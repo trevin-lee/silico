@@ -359,7 +359,7 @@ def helix(body, sketches, f):
     takes, `Angle` and `Growth` 0, `LeftHanded`, `Reversed`, unrefined; each property it sets
     read back after the recompute, so FreeCAD can't have changed one unseen. Refused where
     the line doesn't start at the profile's height, where FreeCAD's start offset (10000 times
-    the profile's box centre's distance from the line's start, along the line) is 0, as
+    the profile face's box centre's distance from the line's start, along the line) is 0, as
     Silico's is (elsewhere FreeCAD's path lies far along the axis and loses digits, section
     2's Delta); and where FreeCAD's boolean check of its shape finds a fault."""
     o = body.newObject(HELICES[f["kind"]], f["kind"])
@@ -393,7 +393,10 @@ def helix(body, sketches, f):
     start = place.multVec(V(g["start"][0], g["start"][1], 0))
     end = place.multVec(V(g["end"][0], g["end"][1], 0))
     direction = (end - start).normalize()
-    box = sk.Shape.BoundBox
+    # FreeCAD's profile centre is its profile face's box's (FeatureHelix.cpp's
+    # getProfileCenterPoint, of getVerifiedFace): the face its wires make, not the sketch's
+    # shape, which holds a point no curve uses as a vertex of its own.
+    box = Part.makeFace(sk.Shape.Wires, "Part::FaceMakerBullseye").BoundBox
     off = (box.Center - start).dot(direction)
     if abs(off) > 1e-9:
         raise RuntimeError("the helix's axis starts %r along it from its profile's centre, not at its height" % off)
