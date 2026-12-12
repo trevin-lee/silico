@@ -40221,6 +40221,7 @@ fn numbering_fuse() -> silico_core::kernel::History {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     }
 }
 
@@ -42494,6 +42495,7 @@ fn consuming_fillet(rounded: &[u32]) -> silico_core::kernel::History {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     }
 }
 
@@ -43858,6 +43860,7 @@ fn mixing_fuse() -> silico_core::kernel::History {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     }
 }
 
@@ -46416,6 +46419,7 @@ fn swallowing(f: &Fixture, swallowed: &'static [u32], real: bool) {
                     edge_vertices: vec![vec![]; 12],
                     solid_faces: vec![(1..=6).collect()],
                 },
+                cells: Vec::new(),
             };
             Some(silico_protocol::Reply::Built(BuiltData {
                 // A box a mm³ smaller than the block, so the cut takes from it (S7's rule).
@@ -48268,6 +48272,7 @@ fn aliasing_edge_fuse() -> silico_core::kernel::History {
             edge_vertices: vec![vec![]; 12],
             solid_faces: vec![(1..=6).collect()],
         },
+        cells: Vec::new(),
     }
 }
 

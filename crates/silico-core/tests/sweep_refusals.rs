@@ -625,6 +625,7 @@ fn an_m2_boolean_of_more_than_one_solid_is_refused_naming_itself_and_the_cause()
         },
         ends: Default::default(),
         topology: Default::default(),
+        cells: Vec::new(),
     };
     let check = |op, solids: u32| {
         check_boolean_solids(

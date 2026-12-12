@@ -556,6 +556,7 @@ mod tests {
                 edge_vertices: vec![vec![]; edges.len()],
                 solid_faces: vec![vec![1]],
             },
+            cells: Vec::new(),
         };
         history.validate(1).unwrap();
         ElementMap::operation(id("rrrrrrrr"), OpCode::Fuse, &[&cube("aaaaaaaa")], &history)
@@ -880,6 +881,7 @@ mod tests {
                 edge_vertices: vec![vec![]],
                 solid_faces: vec![vec![]],
             },
+            cells: Vec::new(),
         };
         history.validate(2).unwrap();
         let map = ElementMap::operation(
