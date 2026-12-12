@@ -24,8 +24,8 @@ use silico_core::command::wire::{self, Json, Layout, Named};
 use silico_core::command::{Revision, Running, SessionId, Sessions, TextAnswer};
 use silico_core::document::json::{Node, Value};
 use silico_core::document::{
-    ANGLE_DECIMALS, Angle, Extent, FeatureId, Length, PadExtent, Plane, PocketExtent, SweepFeature,
-    TurnExtent, read_extent,
+    ANGLE_DECIMALS, Angle, Extent, FeatureId, HelixExtent, Length, PadExtent, Plane, PocketExtent,
+    SweepFeature, TurnExtent, read_extent,
 };
 use silico_core::kernel::{Clients, SketchPlane};
 use silico_core::sketch_states::SketchState;
@@ -536,6 +536,9 @@ fn extent_words(extent: Extent) -> String {
         Extent::Turn(TurnExtent::OneSide { angle, .. }) => format!("Angle · {}", degrees(angle)),
         Extent::Turn(TurnExtent::Symmetric { angle }) => {
             format!("Symmetric · {}", degrees(angle))
+        }
+        Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. }) => {
+            format!("Pitch · {} mm, height {} mm", mm(pitch), mm(height))
         }
     }
 }

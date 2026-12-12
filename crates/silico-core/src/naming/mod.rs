@@ -742,6 +742,12 @@ pub enum Name {
     /// sketch's element isn't: the profile is in no solid, and appears only as a source in
     /// what the hole made of it (`h.hole.Face(G wall s.sketch.Vertex.v)`).
     Role { role: Role, point: Arc<Name> },
+    /// What a helix swept of a sketch's element `of` ([`Name::Sketch`], or a circle's vertex
+    /// named from its curve) in its `turn`th turn, from 1 (docs/ports/helix.md, section 7.5):
+    /// written `turn4 s0000001.sketch.Edge.0a1b2c3d`, as a hole's role is written before its
+    /// point. Never a whole reference: only a source in what a helix made
+    /// (`x.helix.Face(G turn4 s.sketch.Edge.c)`).
+    Turn { turn: NonZeroU32, of: Arc<Name> },
     /// A copy of the element `of` names, placed at `instance` by `feature`'s `operation`, a
     /// pattern or mirror (N10, scheme 6): `of` an element of a feature's tool (`C`) or of
     /// the base solid (`S`), as `copied` says. The copy's element is the tool's, wrapped once,
@@ -798,7 +804,9 @@ impl Name {
             | Name::Sketch { kind, .. }
             | Name::Copy { kind, .. } => *kind,
             Name::Role { role, .. } => role.kind(),
-            Name::Duplicate { name, .. } | Name::Modified { name, .. } => name.kind(),
+            Name::Duplicate { name, .. }
+            | Name::Modified { name, .. }
+            | Name::Turn { of: name, .. } => name.kind(),
         }
     }
 
@@ -871,7 +879,8 @@ impl Name {
             }
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => {
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => {
                 name.collect_features(found, seen);
             }
         }
@@ -889,7 +898,8 @@ impl Name {
             | Name::Copy { feature, .. } => feature,
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => name.feature(),
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => name.feature(),
         }
     }
 
@@ -906,7 +916,8 @@ impl Name {
             Name::Sketch { .. } => TypeWord::Operation(OpCode::Sketch),
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => name.type_word(),
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => name.type_word(),
         }
     }
 
@@ -933,7 +944,8 @@ impl Name {
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
             | Name::Copy { of: name, .. }
-            | Name::Role { point: name, .. } => vec![name],
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => vec![name],
         }
     }
 }
@@ -955,6 +967,7 @@ impl Ord for Name {
             Name::Sketch { .. } => 6,
             Name::Copy { .. } => 7,
             Name::Role { .. } => 8,
+            Name::Turn { .. } => 9,
         };
         variant(a).cmp(&variant(b)).then_with(|| match (a, b) {
             (
@@ -1079,6 +1092,9 @@ impl Ord for Name {
             (Name::Role { role, point }, Name::Role { role: r, point: p }) => {
                 role.cmp(r).then_with(|| point.cmp(p))
             }
+            (Name::Turn { turn, of }, Name::Turn { turn: t, of: o }) => {
+                turn.cmp(t).then_with(|| of.cmp(o))
+            }
             // Different variants are ordered above; a `Modified` is never an identity.
             _ => std::cmp::Ordering::Equal,
         })
@@ -1183,6 +1199,10 @@ impl std::hash::Hash for Name {
             Name::Role { role, point } => {
                 role.hash(state);
                 point.hash(state);
+            }
+            Name::Turn { turn, of } => {
+                turn.hash(state);
+                of.hash(state);
             }
             Name::Modified { .. } => {}
         }
@@ -1310,6 +1330,7 @@ impl fmt::Display for Name {
                 copied.letter()
             ),
             Name::Role { role, point } => write!(f, "{} {point}", role.word()),
+            Name::Turn { turn, of } => write!(f, "turn{turn} {of}"),
         }
     }
 }
