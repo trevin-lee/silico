@@ -325,7 +325,7 @@ fn each_copied_rim_name_finds_its_own_instances_hole() {
             .features
             .iter()
             .find(|x| &x.id == f)
-            .map(|x| silico_core::naming::Maker::of(&x.operation))
+            .and_then(|x| silico_core::naming::Maker::of(&x.operation))
     };
     for k in 1..=2u32 {
         for (point, y) in [("pa000001", -5.0), ("pa000002", 5.0)] {

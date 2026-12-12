@@ -893,20 +893,25 @@ fn set_field_refuses_a_face_planes_member_of_an_origin_plane_and_a_malformed_pla
         &[cube(), rectangle("s0000001", "xy", [1.0, 1.0], 4.0, 2.0)],
     );
     let (revision, text) = (f.revision(), f.text());
-    for member in ["x", "face", "reversed"] {
+    for (member, whose) in [
+        ("x", "a face plane's"),
+        ("face", "a face plane's"),
+        ("reversed", "a face plane's"),
+        ("feature", "a plane feature's"),
+    ] {
         let field = format!("plane.{member}");
         let answer = f.set("s0000001", &field, json!("+y"));
         f.refused(
             &answer,
             &json!({
                 "code": "invalid_input",
-                "message": format!("plane.{member} is a face plane's, and sketch s0000001 is on the origin plane xy, which has none"),
+                "message": format!("plane.{member} is {whose}, and sketch s0000001 is on the origin plane xy, which has none"),
                 "feature": "s0000001",
                 "elements": [],
                 "elements_total": 0,
                 "parameter": "field",
                 "cause": null,
-                "suggestion": r#"set plane whole: to a face plane, {"face": "<its name>", "x": "+x", "reversed": false}, or to xy, xz, or yz"#,
+                "suggestion": r#"set plane whole: to a face plane, {"face": "<its name>", "x": "+x", "reversed": false}, to a plane feature, {"feature": "<its ID>", "x": "+x", "reversed": false}, or to xy, xz, or yz"#,
                 "candidates": [],
                 "ranking": [],
                 "advice": null,
@@ -983,5 +988,42 @@ fn set_field_refuses_a_face_planes_member_of_an_origin_plane_and_a_malformed_pla
         (f.revision(), f.text()),
         (revision + 1, after_set),
         "a refused set_field was made"
+    );
+}
+
+#[test]
+fn a_sketch_on_a_plane_feature_that_leaves_out_its_x_is_refused_as_the_reader_refuses_it() {
+    // A plane's `default_x` is Planes 2's (docs/ports/construction-planes.md, section 7.2):
+    // until then `x` is never filled in for a sketch on a plane feature, left out or null.
+    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "xy", "distance": 20}, "reversed": false}"#;
+    let f = opened_on(planar_boxes(), &[cube(), lid.to_owned()]);
+    let (revision, text) = (f.revision(), f.text());
+    for plane in [
+        json!({"feature": "w0000001", "reversed": false}),
+        json!({"feature": "w0000001", "x": null, "reversed": false}),
+    ] {
+        let answer = f.add(None, &sketch_on("s0000001", plane.clone()));
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(
+            answer["errors"][0]["parameter"], "plane.x",
+            "{plane}: {answer}"
+        );
+        assert_eq!(f.revision(), revision, "the edit was made");
+        assert_eq!(f.text(), text, "the edit was made");
+    }
+    // Given, it's added as written.
+    let answer = f.add(
+        None,
+        &sketch_on(
+            "s0000001",
+            json!({"feature": "w0000001", "x": "-y", "reversed": true}),
+        ),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(
+        f.text()
+            .contains(r#""plane": {"feature": "w0000001", "x": "-y", "reversed": true},"#),
+        "{}",
+        f.text()
     );
 }
