@@ -152,6 +152,56 @@ fn every_oracle_document_is_laid_out_in_canonical_form() {
 }
 
 #[test]
+fn the_layout_check_sees_each_way_a_document_leaves_the_canonical_layout() {
+    // The oracle documents all pass, so the check is shown failing here: on one of them
+    // spoiled in each way its rule must see, and passing on it as it is.
+    let text = std::fs::read_to_string(Path::new(CASES).join("measures/model.silico")).unwrap();
+    assert!(
+        text.contains("  \"naming\": 5,\n"),
+        "the case's header changed"
+    );
+    assert_eq!(laid_out_canonically(text.as_bytes()), Ok(()));
+    let spoiled = [
+        // A sketch's member pulled back onto the line before it: whitespace alone.
+        (
+            "a member off its line",
+            text.replacen("\n      \"type\": \"sketch\"", " \"type\": \"sketch\"", 1),
+        ),
+        // The naming line spelt otherwise, out of its place, or twice.
+        (
+            "the naming line respelt",
+            text.replacen("  \"naming\": 5,\n", "  \"naming\":5,\n", 1),
+        ),
+        (
+            "the naming line moved",
+            text.replacen("  \"naming\": 5,\n", "", 1).replacen(
+                "  \"silico\": 1,\n",
+                "  \"naming\": 5,\n  \"silico\": 1,\n",
+                1,
+            ),
+        ),
+        (
+            "the naming line twice",
+            text.replacen(
+                "  \"naming\": 5,\n",
+                "  \"naming\": 5,\n  \"naming\": 5,\n",
+                1,
+            ),
+        ),
+        // The last newline gone, or a line ending CRLF.
+        ("no final newline", text.trim_end_matches('\n').to_owned()),
+        ("a CRLF", text.replacen("{\n", "{\r\n", 1)),
+    ];
+    for (how, spoiled) in spoiled {
+        assert_ne!(spoiled, text, "{how}: the case's text has no such line");
+        assert!(
+            laid_out_canonically(spoiled.as_bytes()).is_err(),
+            "{how}: passed"
+        );
+    }
+}
+
+#[test]
 fn generated_cases_match_freecad() {
     // Each builds on both sides (both refusing would agree, and compare nothing), and
     // matches.
