@@ -5207,17 +5207,25 @@ fn a_press_that_moves_exactly_the_threshold_is_still_a_click_and_selects() {
     let mut mode = mode_at(under(rectangle(Vec::new())));
     let mut dragged: Option<drag::Drag> = None;
     // The top right corner, at (500, 300) in the view: 3 points right is (503, 300), exactly
-    // the threshold away in f32, which only a move past it makes a drag.
+    // the threshold away in f32; only a move past it is a drag (drag.rs: "moves past").
     let corner = at_mm(40.0, 20.0);
     assert_eq!(corner, pos2(500.0, 300.0));
     let moved = corner + vec2(SKETCH_DRAG_THRESHOLD, 0.0);
     assert_eq!((moved - corner).length(), SKETCH_DRAG_THRESHOLD);
-    for (action, at) in [
-        (PointerAction::Press, corner),
-        (PointerAction::Move, moved),
-        (PointerAction::Release, moved),
-    ] {
-        frame_of(&mut mode, &mut dragged, &[event(action, at, false)]);
+    // The press grabs the corner, a drag held but not moved.
+    frame_of(
+        &mut mode,
+        &mut dragged,
+        &[event(PointerAction::Press, corner, false)],
+    );
+    let drag = dragged.as_ref().unwrap();
+    assert_eq!(
+        drag.grab,
+        silico_core::command::DragGrab::Point(id("pa000003"))
+    );
+    assert!(drag.held() && !drag.moved);
+    for action in [PointerAction::Move, PointerAction::Release] {
+        frame_of(&mut mode, &mut dragged, &[event(action, moved, false)]);
         assert!(dragged.as_ref().is_none_or(|drag| !drag.moved));
     }
     // A click: the corner selected, and no drag left.
