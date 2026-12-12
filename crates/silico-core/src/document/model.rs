@@ -750,7 +750,7 @@ pub enum HelixExtent {
 }
 
 /// A turn's billionths, as a proportion counts them.
-const TURN_BILLIONTHS: i64 = 1_000_000_000;
+const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
 
 impl HelixExtent {
     /// Whether the helix advances against its axis's direction.

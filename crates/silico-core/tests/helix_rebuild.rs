@@ -708,6 +708,31 @@ fn the_outline_says_a_helixs_and_a_helix_cuts_fields() {
 }
 
 #[test]
+fn the_outline_says_a_turn_forms_turns_as_the_document_writes_them() {
+    // The turns as the file holds them, 4.5, never their billionths; and the third value,
+    // derived, isn't said.
+    for (helix, says) in [
+        (
+            Helix::pitch_turns("5", "4.5"),
+            "x0000001 \"Helix\" helix sketch s0000001, axis y_axis, extent pitch_turns, extent.pitch 5, extent.turns 4.5, extent.reversed false, hand right",
+        ),
+        (
+            Helix::height_turns("22.5", "4.5"),
+            "x0000001 \"Helix\" helix sketch s0000001, axis y_axis, extent height_turns, extent.height 22.5, extent.turns 4.5, extent.reversed false, hand right",
+        ),
+    ] {
+        let text = super::pattern_docs::document(&[disc_at([10.0, 0.0]), helix.text()]);
+        let document = silico_core::document::read(text.as_bytes()).unwrap();
+        let outline = silico_core::command::outline(&document);
+        let line = outline
+            .lines()
+            .find(|l| l.starts_with("x0000001"))
+            .unwrap_or_else(|| panic!("{outline}"));
+        assert_eq!(line, says);
+    }
+}
+
+#[test]
 fn the_three_forms_of_one_helix_send_the_same_request() {
     // Section 7.1: the third value derived in integers, so P 5 and H 20, P 5 and T 4, and
     // H 20 and T 4 are one helix, 4 turns at 5; with a half turn, 4 and 0.5 (2500000 of
@@ -730,6 +755,30 @@ fn the_three_forms_of_one_helix_send_the_same_request() {
     let (_, _, pitch, whole, part, ..) =
         sent(&[disc_at([10.0, 0.0]), Helix::pitch_turns("5", "4.5").text()]);
     assert_eq!((pitch, whole, part), (5.0, 4, 0.5));
+    // Reversed, each form is sent reversed, the same request as `pitch_height`'s; and
+    // reversed is not the same request as not.
+    let reversed = sent(&[
+        disc_at([10.0, 0.0]),
+        Helix {
+            reversed: true,
+            ..Helix::new("5", "20")
+        }
+        .text(),
+    ]);
+    assert!(reversed.6);
+    assert_ne!(
+        reversed,
+        sent(&[disc_at([10.0, 0.0]), Helix::new("5", "20").text()])
+    );
+    for helix in [Helix::pitch_turns("5", "4"), Helix::height_turns("20", "4")] {
+        let form = helix.form;
+        let text = Helix {
+            reversed: true,
+            ..helix
+        }
+        .text();
+        assert_eq!(sent(&[disc_at([10.0, 0.0]), text]), reversed, "{form}");
+    }
     // A pitch that isn't whole nanometres: 10 in 3 turns, 3333333 1/3 nm.
     let (_, _, pitch, whole, part, ..) =
         sent(&[disc_at([10.0, 0.0]), Helix::height_turns("10", "3").text()]);
@@ -739,6 +788,52 @@ fn the_three_forms_of_one_helix_send_the_same_request() {
 
 #[test]
 fn the_turn_forms_are_refused_in_their_own_words() {
+    // Steepness: 2000 at a radius of 10 is past 100 times it; `pitch_turns` names its pitch,
+    // the steepest 1000 (any pitch keeps the gate's turns).
+    assert_refused(
+        &[disc_at([10.0, 0.0]), Helix::pitch_turns("2000", "1").text()],
+        "extent.pitch",
+        "helix x0000001's pitch, 2000 mm, is more than 100 times its profile's radius, 10 mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
+        "make the pitch at most 1000 mm, or move the profile farther from the axis",
+        &[],
+    );
+    // The reach: the disc reaches 11 from the origin, and 999990 more is past a kilometre;
+    // `height_turns` is told its height, which is its own.
+    assert_refused(
+        &[
+            disc_at([10.0, 0.0]),
+            Helix::height_turns("999990", "1").text(),
+        ],
+        "extent",
+        "helix x0000001's profile reaches up to 11 mm from its sketch's origin as it turns about its axis, and its height is 999990 mm: together past the 1000000 mm (a kilometre) a model may reach",
+        "make the height smaller, or move the profile and its axis nearer the origin",
+        &[],
+    );
+    // Turns that meet where no pitch or turns the gate takes would part them, so only the
+    // profile is offered. A strip 10001 tall from 100 to 101 out, at 9949.98 in 100 turns
+    // (994998 high): a pitch past 10001 in 100 turns rises past a kilometre. And a nanometre
+    // in 1 turn against the disc's 2: fewer turns, so the pitch is past 2, are under
+    // 0.0000005 of one, slivers.
+    assert_refused(
+        &[
+            rectangle("s0000001", "xz", [100.0, -5000.5], 1.0, 10001.0),
+            Helix::pitch_turns("9949.98", "100").text(),
+        ],
+        "extent.pitch",
+        "helix x0000001's turns meet: its profile is 10001 mm tall along the axis, and its pitch is 9949.98 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
+    );
+    assert_refused(
+        &[
+            disc_at([10.0, 0.0]),
+            Helix::height_turns("0.000001", "1").text(),
+        ],
+        "extent.turns",
+        "helix x0000001's turns meet: its profile is 2 mm tall along the axis, and its pitch is 0.000001 mm, so each turn overlaps the next",
+        "make the profile shorter along the axis",
+        &[],
+    );
     // Turns that meet: 6 in 4 turns is a pitch of 1.5 against the disc's 2.
     assert_refused(
         &[disc_at([10.0, 0.0]), Helix::height_turns("6", "4").text()],

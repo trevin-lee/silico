@@ -413,7 +413,10 @@ fn the_three_forms_of_the_spring_build_the_same_bytes() {
         other => panic!("{other:?}"),
     };
     let given = built(&the_spring("5", "12.5"));
-    for form in [Helix::pitch_turns("5", "2.5"), Helix::height_turns("12.5", "2.5")] {
+    for form in [
+        Helix::pitch_turns("5", "2.5"),
+        Helix::height_turns("12.5", "2.5"),
+    ] {
         let other = built(&[disc_at([10.0, 0.0]), form.text()]);
         assert_eq!(shape(&other), shape(&given), "{}", form.form);
         assert_eq!(
@@ -427,6 +430,23 @@ fn the_three_forms_of_the_spring_build_the_same_bytes() {
             VOLUME,
         );
     }
+}
+
+#[test]
+fn testhelix_circle_q1_by_its_pitch_and_turns() {
+    // TestHelix's testCircleQ1, FreeCAD's one test of a mode that derives a value (`Mode` 1,
+    // pitch and turns): a disc r 1 at 2, P 3, T 2, its height 6 derived; Pappus's 2π · 2 ·
+    // π · 1² a turn, 2 turns: 8π².
+    let model = built(&[
+        circles("s0000001", "xz", &[([2.0, 0.0], 1.0)]),
+        Helix::pitch_turns("3", "2").text(),
+    ]);
+    assert_close(
+        "volume",
+        summary(&model, "x0000001").volume,
+        8.0 * PI * PI,
+        VOLUME,
+    );
 }
 
 #[test]

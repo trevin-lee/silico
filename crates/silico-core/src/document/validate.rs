@@ -54,7 +54,7 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 const HELIX_PARTS: i64 = 100_000;
 
 /// A turn's billionths, as a proportion counts them.
-const TURN_BILLIONTHS: i64 = 1_000_000_000;
+const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
 
 /// The most turns a helix's `turns` may give, in billionths.
 const MAX_TURN_BILLIONTHS: i64 = MAX_DOCUMENT_HELIX_TURNS as i64 * TURN_BILLIONTHS;
@@ -1497,11 +1497,37 @@ mod tests {
             && (t % 1_000_000_000 == 0 || t % 1_000_000_000 >= 10_000)
     }
 
+    /// Turns in billionths, whole and a rest, a sliver's rest (1 to 9999) as often as a
+    /// whole number's and a taken part's, from just under 0 to just past 100.
+    fn turns() -> impl Strategy<Value = i128> {
+        (
+            -1i128..=101,
+            prop_oneof![Just(0i128), 1i128..10_000, 10_000i128..1_000_000_000],
+        )
+            .prop_map(|(whole, rest)| whole * 1_000_000_000 + rest)
+    }
+
+    /// A height and a steepest pitch, in nanometres: the height `n` of the pitch and a
+    /// rest, none, a sliver's (under 1e-5 of the pitch), or any, `n` from 0 to past 100.
+    fn heights() -> impl Strategy<Value = (i64, i64)> {
+        (1i64..10_000_000_000, 0i64..=101, 0u8..3, any::<u64>()).prop_map(
+            |(steepest, n, kind, random)| {
+                let random = i64::try_from(random >> 1).unwrap_or(0);
+                let rest = match kind {
+                    0 => 0,
+                    1 => random % (steepest / 100_000).max(1),
+                    _ => random % steepest,
+                };
+                ((n * steepest + rest).clamp(1, 1_000_000_000_000), steepest)
+            },
+        )
+    }
+
     proptest! {
         /// `takeable_turns` names turns the gate takes, the nearest on its side: none
         /// between it and the turns it was given is taken.
         #[test]
-        fn takeable_turns_are_taken_and_nearest(t in -1_000_000i128..101_000_000_000, up: bool) {
+        fn takeable_turns_are_taken_and_nearest(t in turns(), up: bool) {
             match super::takeable_turns(t, up) {
                 Some(turns) => {
                     let got = i128::from(turns.billionths());
@@ -1530,11 +1556,16 @@ mod tests {
         /// `takeable_pitch` names a pitch the gate takes, at most the steepest; and where it
         /// names none, no pitch at most the steepest could do (over 100 turns).
         #[test]
-        fn takeable_pitch_is_taken(h in 1i64..1_000_000_000_000, s in 1i64..1_000_000_000_000) {
+        fn takeable_pitch_is_taken((h, s) in heights()) {
             match super::takeable_pitch(h, s) {
                 Some(p) => {
                     prop_assert!(p <= s, "{h} {s} -> {p}");
                     prop_assert!(takes_pitch(i128::from(h), i128::from(p)), "{h} {s} -> {p}");
+                    // The largest: the next nanometre up is past the steepest or not taken.
+                    prop_assert!(
+                        p == s || !takes_pitch(i128::from(h), i128::from(p) + 1),
+                        "{h} {s} -> {p}"
+                    );
                     // Where the steepest is taken, it's the one named.
                     if takes_pitch(i128::from(h), i128::from(s)) {
                         prop_assert_eq!(p, s);
