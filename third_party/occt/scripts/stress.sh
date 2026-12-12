@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# stress_corpus_bit_identical: runs the 605-case stress test 10 times against the OCCT
-# built by build.sh and requires every run to match the committed reference byte for byte.
+# stress_corpus_bit_identical: runs the 681-case stress test (605 randomized operations, then
+# 76 drafts) 10 times against the OCCT built by build.sh and requires every run to match the
+# committed reference byte for byte, and the drafts the port note probed to match their
+# values by hand (check-draft-hand.py).
 #
 # Run through pixi:  pixi run stress
 set -euo pipefail
@@ -49,4 +51,6 @@ done
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi
-echo "stress: $runs of $runs runs match the reference byte for byte (605 cases)"
+python3 -I "$dir/check-draft-hand.py" "$work/run1.json"
+cases=$(grep -c '"case[0-9]' "$reference")
+echo "stress: $runs of $runs runs match the reference byte for byte ($cases cases)"

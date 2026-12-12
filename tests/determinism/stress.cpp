@@ -1,8 +1,11 @@
 // Determinism stress probe: ~600 randomized OCCT operations from a seeded
 // integer generator, each written as exact bits (or its exact error), so
-// builds on different machines can be compared bit for bit.
+// builds on different machines can be compared bit for bit. After them come
+// the drafts (M6.14, docs/ports/draft.md): the port note's probed cases, each
+// by its row's letter, then randomized drafts.
 // Usage: stress <output.json> [cases]
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -17,6 +20,7 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -31,6 +35,7 @@
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box.hxx>
+#include <Draft_ErrorStatus.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -47,6 +52,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Trsf.hxx>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -294,6 +300,320 @@ std::string escape(const std::string& s) {
   return out;
 }
 
+
+// ---- Drafts (M6.14, docs/ports/draft.md, section 8) ----
+//
+// Each is one BRepOffsetAPI_DraftAngle, its faces (numbered from 1 in TopExp::MapShapes
+// order) added in increasing order and no Add after a refusal, as the kernel's draft
+// makes it (section 7.1). A refusal is written as an error: which Add, or the Build,
+// OCCT's status, and the element it blames by kind and number in the input. A draft
+// that builds is written as every other case, with its history besides: each input
+// face's, edge's, and vertex's image by ModifiedShape, as its number in the result
+// (0 where it has none), and the faces Generated gives a new face (the drafted ones).
+//
+// No math function is called here (the harness links no libm shim, and
+// check-math-imports.sh holds it to that): angles are degrees times pi over 180, exact
+// IEEE operations, and the few values a trigonometric function gives are written out.
+
+constexpr double kPi = 3.14159265358979323846;
+// tan 10 degrees, and cos and sin of it, as the nearest doubles.
+constexpr double kTan10 = 0.17632698070846498;
+constexpr double kCos10 = 0.984807753012208;
+constexpr double kSin10 = 0.17364817766693033;
+
+double degrees(double d) { return d * kPi / 180; }
+
+struct DraftCase {
+  TopoDS_Shape shape;
+  std::vector<int> faces;
+  gp_Dir pull;
+  double angle;  // radians
+  gp_Pln neutral;
+};
+
+const char* draftStatus(Draft_ErrorStatus s) {
+  switch (s) {
+    case Draft_NoError: return "NoError";
+    case Draft_FaceRecomputation: return "FaceRecomputation";
+    case Draft_EdgeRecomputation: return "EdgeRecomputation";
+    case Draft_VertexRecomputation: return "VertexRecomputation";
+  }
+  return "unknown";
+}
+
+// The element OCCT blames, by kind and number in the input.
+std::string blamed(const TopoDS_Shape& input, const TopoDS_Shape& bad) {
+  if (bad.IsNull()) return "none";
+  const TopAbs_ShapeEnum kinds[3] = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
+  const char* names[3] = {"Face", "Edge", "Vertex"};
+  for (int k = 0; k < 3; ++k) {
+    TopTools_IndexedMapOfShape m;
+    TopExp::MapShapes(input, kinds[k], m);
+    int i = m.FindIndex(bad);
+    if (i > 0) return names[k] + std::to_string(i);
+  }
+  return "not the input's";
+}
+
+std::string draftError(const std::string& what) { return "{\"error\": \"" + escape(what) + "\"}"; }
+
+std::string draft(const DraftCase& c) {
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(c.shape, TopAbs_FACE, faces);
+  std::vector<int> order = c.faces;
+  std::sort(order.begin(), order.end());
+  BRepOffsetAPI_DraftAngle d(c.shape);
+  for (int f : order) {
+    d.Add(TopoDS::Face(faces(f)), c.pull, c.angle, c.neutral);
+    if (!d.AddDone()) {
+      return draftError("draft: Add refused Face" + std::to_string(f) + ": " + draftStatus(d.Status()) +
+                        ", problem " + blamed(c.shape, d.ProblematicShape()));
+    }
+  }
+  d.Build();
+  if (!d.IsDone()) {
+    return draftError(std::string("draft: Build refused: ") + draftStatus(d.Status()) + ", problem " +
+                      blamed(c.shape, d.ProblematicShape()));
+  }
+  const TopoDS_Shape& r = d.Shape();
+  std::string body = summarize(r, false);
+  std::string history;
+  const TopAbs_ShapeEnum kinds[3] = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
+  const char* names[3] = {"F", "E", "V"};
+  for (int k = 0; k < 3; ++k) {
+    TopTools_IndexedMapOfShape in, out;
+    TopExp::MapShapes(c.shape, kinds[k], in);
+    TopExp::MapShapes(r, kinds[k], out);
+    history += std::string(k == 0 ? "" : " ") + names[k];
+    for (int i = 1; i <= in.Extent(); ++i) history += " " + std::to_string(out.FindIndex(d.ModifiedShape(in(i))));
+  }
+  std::string drafted;
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    if (!d.Generated(faces(i)).IsEmpty()) drafted += (drafted.empty() ? "" : " ") + std::to_string(i);
+  }
+  body.pop_back();  // the closing brace
+  return body + ", \"history\": \"" + history + "\", \"drafted\": \"" + drafted + "\"}";
+}
+
+// The faces of `s` whose surface `keep` takes, by number.
+template <typename Keep>
+std::vector<int> facesWhere(const TopoDS_Shape& s, Keep keep) {
+  TopTools_IndexedMapOfShape m;
+  TopExp::MapShapes(s, TopAbs_FACE, m);
+  std::vector<int> out;
+  for (int i = 1; i <= m.Extent(); ++i) {
+    if (keep(BRepAdaptor_Surface(TopoDS::Face(m(i))))) out.push_back(i);
+  }
+  return out;
+}
+
+double dot(const gp_Dir& a, const gp_Dir& b) { return a.X() * b.X() + a.Y() * b.Y() + a.Z() * b.Z(); }
+
+// A plane whose normal is square to the pull: a side.
+std::vector<int> sides(const TopoDS_Shape& s, const gp_Dir& pull) {
+  return facesWhere(s, [&](const BRepAdaptor_Surface& a) {
+    if (a.GetType() != GeomAbs_Plane) return false;
+    double c = dot(a.Plane().Axis().Direction(), pull);
+    return c < 1e-9 && c > -1e-9;
+  });
+}
+
+std::vector<int> ofType(const TopoDS_Shape& s, GeomAbs_SurfaceType type) {
+  return facesWhere(s, [&](const BRepAdaptor_Surface& a) { return a.GetType() == type; });
+}
+
+// `s` with every edge parallel to `along` (when `parallel`) or lying in the plane
+// through `at` square to it (when not) filleted by `radius`.
+TopoDS_Shape filleted(const TopoDS_Shape& s, const gp_Dir& along, bool parallel, const gp_Pnt& at, double radius) {
+  BRepFilletAPI_MakeFillet f(s);
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(s, TopAbs_EDGE, edges);
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    TopoDS_Vertex a, b;
+    TopExp::Vertices(TopoDS::Edge(edges(i)), a, b);
+    gp_Pnt p = BRep_Tool::Pnt(a), q = BRep_Tool::Pnt(b);
+    gp_XYZ v = q.XYZ() - p.XYZ();
+    gp_XYZ w(along.X(), along.Y(), along.Z());
+    bool take;
+    if (parallel) {
+      take = v.Crossed(w).SquareModulus() < 1e-18 * v.SquareModulus();
+    } else {
+      double hp = (p.XYZ() - at.XYZ()).Dot(w), hq = (q.XYZ() - at.XYZ()).Dot(w);
+      take = hp < 1e-9 && hp > -1e-9 && hq < 1e-9 && hq > -1e-9;
+    }
+    if (take) f.Add(radius, TopoDS::Edge(edges(i)));
+  }
+  return f.Shape();
+}
+
+// A block cut through by a smaller one along its z, and the hole's walls by number.
+TopoDS_Shape holed(const gp_Ax2& ax, double dx, double dy, double dz, double ox, double oy, double hx, double hy,
+                   std::vector<int>& walls) {
+  TopoDS_Shape block = BRepPrimAPI_MakeBox(ax, dx, dy, dz).Shape();
+  gp_Ax2 at = ax.Translated(gp_Vec(ax.XDirection()) * ox + gp_Vec(ax.YDirection()) * oy - gp_Vec(ax.Direction()));
+  TopoDS_Shape tool = BRepPrimAPI_MakeBox(at, hx, hy, dz + 2).Shape();
+  BRepAlgoAPI_Cut cut(block, tool);
+  TopoDS_Shape r = cut.Shape();
+  TopTools_IndexedMapOfShape toolFaces, out;
+  TopExp::MapShapes(tool, TopAbs_FACE, toolFaces);
+  TopExp::MapShapes(r, TopAbs_FACE, out);
+  for (int i = 1; i <= 4; ++i) {  // the tool box's four sides
+    const TopTools_ListOfShape& pieces = cut.Modified(toolFaces(i));
+    if (pieces.IsEmpty()) {
+      int j = out.FindIndex(toolFaces(i));
+      if (j > 0) walls.push_back(j);
+    }
+    for (const TopoDS_Shape& piece : pieces) {
+      int j = out.FindIndex(piece);
+      if (j > 0) walls.push_back(j);
+    }
+  }
+  return r;
+}
+
+// The port note's probed cases (section 2), each by its row: the letter after the
+// case's kind. Their volumes are checked by hand by check-draft-hand.py.
+struct Probe {
+  const char* row;
+  DraftCase (*make)();
+};
+
+const gp_Pln kXY(gp::Origin(), gp::DZ());
+
+TopoDS_Shape cube() { return BRepPrimAPI_MakeBox(10, 10, 10).Shape(); }
+TopoDS_Shape middleCube() { return BRepPrimAPI_MakeBox(gp_Pnt(0, 0, -5), 10, 10, 10).Shape(); }
+DraftCase cubeSides(double angle, const gp_Pln& neutral) { return {cube(), {1, 2, 3, 4}, gp::DZ(), degrees(angle), neutral}; }
+
+// A 10 block whose x = 10 face leans 10 degrees (F's solid): x from 0 to 10 at z = 0,
+// to 10 - 10 tan 10 at z = 10.
+TopoDS_Shape leaning() {
+  BRepBuilderAPI_MakePolygon poly(gp_Pnt(0, 0, 0), gp_Pnt(10, 0, 0), gp_Pnt(10 - 10 * kTan10, 0, 10), gp_Pnt(0, 0, 10), true);
+  return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(poly.Wire()).Face(), gp_Vec(0, 10, 0)).Shape();
+}
+std::vector<int> leaningFace(const TopoDS_Shape& s) {
+  return facesWhere(s, [](const BRepAdaptor_Surface& a) {
+    if (a.GetType() != GeomAbs_Plane) return false;
+    gp_Dir n = a.Plane().Axis().Direction();
+    return (n.X() > 0.5 || n.X() < -0.5) && (n.Z() > 0.05 || n.Z() < -0.05);
+  });
+}
+DraftCase leaningDrafted(double angle) {
+  TopoDS_Shape s = leaning();
+  return {s, leaningFace(s), gp::DZ(), degrees(angle), kXY};
+}
+TopoDS_Shape unitCube() { return BRepPrimAPI_MakeBox(1, 1, 1).Shape(); }
+
+const Probe kProbes[] = {
+    {"A", [] { return cubeSides(5, kXY); }},
+    {"Arev", [] { return cubeSides(-5, kXY); }},
+    {"B", [] { return cubeSides(5, gp_Pln(gp_Pnt(0, 0, 10), gp::DZ())); }},
+    {"C", [] { return DraftCase{middleCube(), {1, 2, 3, 4}, gp::DZ(), degrees(5), kXY}; }},
+    {"P", [] { return cubeSides(5, gp_Pln(gp_Pnt(0, 0, 20), gp::DZ())); }},
+    {"S", [] { return DraftCase{middleCube(), {2}, gp::DZ(), degrees(5), kXY}; }},
+    {"F", [] { return DraftCase{cube(), {2}, gp::DZ(), degrees(10), kXY}; }},
+    {"D", [] { return DraftCase{cube(), {6}, gp::DX(), degrees(-45), gp_Pln(gp::Origin(), gp::DX())}; }},
+    {"D2", [] { return DraftCase{cube(), {6}, gp::DX(), degrees(45), gp_Pln(gp::Origin(), gp::DX())}; }},
+    {"E", [] { return DraftCase{unitCube(), {1, 2, 3, 4}, gp::DZ(), degrees(225), kXY}; }},
+    {"E6", [] { return DraftCase{unitCube(), {1, 2, 3, 4, 5, 6}, gp::DZ(), degrees(-45), kXY}; }},
+    {"G", [] { TopoDS_Shape s = BRepPrimAPI_MakeCylinder(5, 10).Shape(); return DraftCase{s, ofType(s, GeomAbs_Cylinder), gp::DZ(), degrees(5), kXY}; }},
+    {"Grev", [] { TopoDS_Shape s = BRepPrimAPI_MakeCylinder(5, 10).Shape(); return DraftCase{s, ofType(s, GeomAbs_Cylinder), gp::DZ(), degrees(-5), kXY}; }},
+    {"N", [] { TopoDS_Shape s = BRepPrimAPI_MakeCone(5, 3, 10).Shape(); return DraftCase{s, ofType(s, GeomAbs_Cone), gp::DZ(), degrees(5), kXY}; }},
+    {"T5", [] { return leaningDrafted(5); }},
+    {"T15", [] { return leaningDrafted(15); }},
+    {"T2", [] { return leaningDrafted(10); }},
+    {"H", [] {
+       TopoDS_Shape s = filleted(cube(), gp::DZ(), true, gp::Origin(), 2);
+       // The flat side at x = 10 alone.
+       std::vector<int> one = facesWhere(s, [](const BRepAdaptor_Surface& a) {
+         return a.GetType() == GeomAbs_Plane && a.Plane().Axis().Direction().X() * a.Plane().Axis().Direction().X() > 0.25 &&
+                a.Plane().Location().X() > 5;
+       });
+       return DraftCase{s, one, gp::DZ(), degrees(5), kXY};
+     }},
+    {"I", [] {
+       TopoDS_Shape s = filleted(cube(), gp::DZ(), false, gp_Pnt(0, 0, 10), 2);
+       return DraftCase{s, sides(s, gp::DZ()), gp::DZ(), degrees(5), kXY};
+     }},
+    {"J", [] { return DraftCase{cube(), {6}, gp::DZ(), degrees(5), kXY}; }},
+    {"K", [] {
+       std::vector<int> walls;
+       TopoDS_Shape s = holed(gp_Ax2(gp::Origin(), gp::DZ(), gp::DX()), 10, 10, 10, 3, 3, 4, 4, walls);
+       return DraftCase{s, walls, gp::DZ(), degrees(5), kXY};
+     }},
+    {"L20", [] { return cubeSides(20, kXY); }},
+    {"L26", [] { return cubeSides(26, kXY); }},
+    {"L27", [] { return cubeSides(27, kXY); }},
+    {"L45", [] { return cubeSides(45, kXY); }},
+    {"M", [] { return DraftCase{cube(), {2}, gp::DZ(), degrees(0.0057), kXY}; }},
+    {"M573", [] { return DraftCase{cube(), {2}, gp::DZ(), degrees(0.00573), kXY}; }},
+    {"M58", [] { return DraftCase{cube(), {2}, gp::DZ(), degrees(0.0058), kXY}; }},
+    {"O", [] { TopoDS_Shape s = BRepPrimAPI_MakeSphere(5).Shape(); return DraftCase{s, {1}, gp::DZ(), degrees(5), kXY}; }},
+    {"Q", [] { return DraftCase{cube(), {1, 2, 3, 4}, gp::DY(), degrees(5), gp_Pln(gp::Origin(), gp::DY())}; }},
+    {"R", [] { return DraftCase{cube(), {1, 2, 3, 4}, gp_Dir(1, 0, 1), degrees(5), kXY}; }},
+    {"U", [] {
+       TopoDS_Shape s = leaning();
+       std::vector<int> ys = facesWhere(s, [](const BRepAdaptor_Surface& a) {
+         return a.GetType() == GeomAbs_Plane && a.Plane().Axis().Direction().Y() * a.Plane().Axis().Direction().Y() > 0.81;
+       });
+       const gp_Dir n0(kCos10, 0, kSin10);  // the leaning face's outward normal, the pull
+       return DraftCase{s, ys, n0, degrees(5), gp_Pln(gp_Pnt(10, 0, 0), n0)};
+     }},
+};
+constexpr int kProbeCount = sizeof kProbes / sizeof kProbes[0];
+
+// A randomized draft about a random frame: a box's sides, a cylinder's side, a box
+// with its edges along the pull filleted (one side listed, its tangent chain drafted
+// with it), or a box's square hole's walls; the neutral plane square to the frame's z
+// at a random height, the angle either way.
+DraftCase randomDraft(int variant, Rng& r) {
+  gp_Ax2 ax = r.ax2(3);
+  gp_Dir z = ax.Direction();
+  auto plane = [&](double height, double lo, double hi) {
+    return gp_Pln(ax.Location().Translated(gp_Vec(z) * (height * r.uni(lo, hi))), z);
+  };
+  auto sign = [&](double a) { return r.pick(2) ? a : -a; };
+  switch (variant) {
+    case 0: {
+      double dx = r.uni(4, 9), dy = r.uni(4, 9), dz = r.uni(4, 9);
+      TopoDS_Shape s = BRepPrimAPI_MakeBox(ax, dx, dy, dz).Shape();
+      std::vector<int> all = sides(s, z), some;
+      for (int f : all) {
+        if (r.pick(2)) some.push_back(f);
+      }
+      if (some.empty()) some.push_back(all[r.pick(int(all.size()))]);
+      gp_Pln neutral = plane(dz, -0.25, 1.25);
+      return {s, some, z, sign(r.uni(0.002, 0.12)), neutral};
+    }
+    case 1: {
+      double radius = r.uni(2, 5), height = r.uni(2, 9);
+      TopoDS_Shape s = BRepPrimAPI_MakeCylinder(ax, radius, height).Shape();
+      gp_Pln neutral = plane(height, -0.25, 1.25);
+      return {s, ofType(s, GeomAbs_Cylinder), z, sign(r.uni(0.002, 0.12)), neutral};
+    }
+    case 2: {
+      double dx = r.uni(4, 9), dy = r.uni(4, 9), dz = r.uni(4, 9);
+      TopoDS_Shape s = filleted(BRepPrimAPI_MakeBox(ax, dx, dy, dz).Shape(), z, true, gp::Origin(), r.uni(0.3, 1.5));
+      std::vector<int> all = sides(s, z);
+      std::vector<int> one{all[r.pick(int(all.size()))]};
+      gp_Pln neutral = plane(dz, -0.25, 1.25);
+      return {s, one, z, sign(r.uni(0.002, 0.12)), neutral};
+    }
+    default: {
+      double dx = r.uni(6, 9), dy = r.uni(6, 9), dz = r.uni(4, 9);
+      double hx = r.uni(1.5, 3), hy = r.uni(1.5, 3);
+      double ox = r.uni(1, dx - hx - 1), oy = r.uni(1, dy - hy - 1);
+      std::vector<int> walls;
+      TopoDS_Shape s = holed(ax, dx, dy, dz, ox, oy, hx, hy, walls);
+      gp_Pln neutral = plane(dz, 0, 1);
+      return {s, walls, z, sign(r.uni(0.002, 0.06)), neutral};
+    }
+  }
+}
+
+constexpr int kRandomDrafts = 44;
+constexpr int kOldCases = 605;
+constexpr int kAllCases = kOldCases + kProbeCount + kRandomDrafts;
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -301,17 +621,28 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "usage: stress <output.json> [cases]\n");
     return 2;
   }
-  int cases = argc > 2 ? std::atoi(argv[2]) : 605;
+  int cases = argc > 2 ? std::atoi(argv[2]) : kAllCases;
   FILE* out = std::fopen(argv[1], "w");
   if (!out) return 2;
   std::fprintf(out, "{\n");
   for (int i = 0; i < cases; ++i) {
-    int kind = i % 11;
+    // The first 605 cases cycle through 11 kinds; the drafts follow, the port note's
+    // probes (kind 11, each by its row) and then randomized ones (kind 12).
+    int kind = i < kOldCases ? i % 11 : i < kOldCases + kProbeCount ? 11 : 12;
     Rng r{static_cast<uint64_t>(i)};
     // A kernel worker resets serials per request, so results never depend on earlier work.
     std::string body;
+    std::string row;
     try {
-      body = summarize(makeCase(kind, r), kind == 10);
+      if (kind <= 10) {
+        body = summarize(makeCase(kind, r), kind == 10);
+      } else if (kind == 11) {
+        const Probe& probe = kProbes[i - kOldCases];
+        row = std::string("_") + probe.row;
+        body = draft(probe.make());
+      } else {
+        body = draft(randomDraft((i - kOldCases - kProbeCount) % 4, r));
+      }
     } catch (const Standard_Failure& e) {
       // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
       // std::exception).
@@ -321,7 +652,14 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
       body = std::string("{\"error\": \"std: ") + escape(e.what()) + "\"}";
     }
-    std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(), i + 1 == cases ? "" : ",");
+    if (i < kOldCases) {
+      std::fprintf(out, "  \"case%03d_kind%02d\": %s%s\n", i, kind, body.c_str(),
+                   i + 1 == cases || i + 1 == kOldCases ? "" : ",");
+    } else {
+      // The drafts were added after the reference's first 605 entries, which stay byte for
+      // byte as they were: each later entry leads with its comma.
+      std::fprintf(out, "  ,\"case%03d_kind%02d%s\": %s\n", i, kind, row.c_str(), body.c_str());
+    }
   }
   std::fprintf(out, "}\n");
   std::fclose(out);
