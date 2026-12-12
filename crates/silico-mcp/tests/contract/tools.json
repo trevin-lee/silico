@@ -34142,7 +34142,7 @@
         "readOnlyHint": true,
         "title": "Read a construction plane"
       },
-      "description": "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, or a feature it uses that didn't build. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, a plane past a sketch plane's reach, or a feature it uses that didn't build. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -34611,7 +34611,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Where the rebuild placed it: null when it didn't (a reference broken, or one that\ncan't make a plane, or a feature it uses that didn't build); `plane_problem` says\nwhy."
+                    "description": "Where the rebuild placed it: null when it didn't (a reference broken, or one that\ncan't make a plane, or a plane past a sketch plane's reach, or a feature it uses that\ndidn't build); `plane_problem` says why."
                   },
                   "plane": {
                     "$ref": "#/$defs/FeatureId",
