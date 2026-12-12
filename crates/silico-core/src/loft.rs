@@ -1980,9 +1980,9 @@ mod tests {
     #[test]
     fn three_vertices_each_near_the_one_before_are_one_column() {
         // Corners at 0, 6e-9 and 1.2e-8 rad on a square, a pentagon and a hexagon of r 10:
-        // each pair of neighbours at most 10 · 6e-9 / cos 36° = 7.4e-8 mm apart on every
-        // loop, within 1e-7, so one column, though the first and third lie 1.39e-7 apart even
-        // on the hexagon. The hexagon's corner at 180° + 1.2e-8 joins the square's at 180°
+        // each pair of neighbours at most 10 · 6e-9 / sin 45° = 8.5e-8 mm apart (the
+        // square's; the pentagon's 7.4e-8, the hexagon's 6.9e-8), within 1e-7, so one
+        // column, though the first and third lie at least 1.2e-7 apart (the pentagon's). The hexagon's corner at 180° + 1.2e-8 joins the square's at 180°
         // too (on the pentagon, whose edge there is square to the rays, 8.09 · 1.2e-8 =
         // 9.7e-8): 4 + 5 + 6 - 2 - 1 = 12 columns.
         let sections = [
