@@ -230,21 +230,18 @@ pub fn check(
         ));
     }
 
-    // A turn short of whole whose end meets its start: its end face is its start face turned
-    // 2π(1 − f) back about the axis and raised its height, H. No two points of the turn
-    // share the start's angle, but within 1e-7 its end lies on its start (section 7.2),
-    // which OCCT builds as a solid that touches itself and calls valid. Its end is no nearer
-    // its start than the chord the turn leaves at the profile's nearest point to the axis,
-    // combined with how far above the profile's top the end starts, if it does; that bound,
-    // at most 1e-7, is refused. (The farthest point's travel over 1 − f, which section 7.2
-    // first gave, measures the end against the start moved a pitch, and misses a profile
-    // taller than its height, whose start is beside its end.)
+    // A turn short of whole whose last part meets its start: no two points of the turn share
+    // the start's angle, but within 1e-7 the last of the turn can lie on its start (section
+    // 7.2), which OCCT builds as a solid that touches itself and calls valid. The least
+    // bound of that gap (`short_turns_gap`), at most 1e-7, is refused. (The farthest point's
+    // travel over 1 − f, which section 7.2 first gave, measures the end against the start
+    // moved a pitch, and misses a profile taller than its height, whose start is beside its
+    // end; and the end face alone misses the turn's side, which passes nearer the start
+    // than its end does where the profile is a little shorter than its height.)
     if whole == 0 && rest > 0 {
         let nearest = if low > tolerance { low } else { -high };
         let short_of_whole = (p - rest) as f64 / p as f64;
-        let chord = 2.0 * nearest * libm::sin(std::f64::consts::PI * short_of_whole);
-        let above = (height.mm() - tall).max(0.0);
-        if libm::hypot(chord, above) <= tolerance {
+        if short_turns_gap(nearest, pitch.mm(), tall, short_of_whole) <= tolerance {
             let tall_text = nanometres(tall);
             let meets = if height.mm() < tall - tolerance {
                 "overlaps"
@@ -254,7 +251,7 @@ pub fn check(
             return Err(refused(
                 "extent.pitch",
                 format!(
-                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so its end comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so its end {meets} its start",
+                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so the last of its turn comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so its end {meets} its start",
                     nanometres((p - rest) as f64 / 1e6),
                     silico_protocol::format_number(tolerance)
                 ),
@@ -301,6 +298,36 @@ pub fn check(
         },
         reversed,
     })
+}
+
+/// A lower bound of how near the last of a turn short of whole comes to its start face, the
+/// profile's nearest point `nearest` from the axis, its extent along it `tall`, at `pitch`,
+/// the turn `short_of_whole` short of a whole one (1 − f). The swept body φ before the
+/// start, for φ from the end's 2π(1 − f) to half a turn (past it, the body nearer the start
+/// is the start's own), is the profile turned φ back and raised P(1 − φ/2π): no nearer the
+/// start face than the chord 2 r sin(φ/2) at the nearest point, combined with how far its
+/// bottom is above the start's top, P(1 − φ/2π) − tall, where that's positive. The chord is
+/// at least its slope from 0 to the last φ taken, times φ (sin x / x falls on [0, π/2]), so
+/// the bound is the least distance from the origin of a segment, closed-form.
+fn short_turns_gap(nearest: f64, pitch: f64, tall: f64, short_of_whole: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    let chord = |angle: f64| 2.0 * nearest * libm::sin(angle / 2.0);
+    // The end's angle back from the start, and where the body's bottom passes the start's
+    // top: past it, the two overlap in height, and only the chord parts them.
+    let end = TAU * short_of_whole;
+    let level = TAU * (1.0 - tall / pitch);
+    if level <= end {
+        return chord(end);
+    }
+    // The rise a radian, and the last angle taken.
+    let rise = pitch / TAU;
+    let last = level.min(PI);
+    if end >= last {
+        return libm::hypot(chord(end), rise * (level - end));
+    }
+    let slope = chord(last) / last;
+    let nearest_angle = (rise * rise * level / (slope * slope + rise * rise)).clamp(end, last);
+    libm::hypot(slope * nearest_angle, rise * (level - nearest_angle))
 }
 
 /// A curve's farthest point from `from`, closed-form: a line's ends; a circle's centre's

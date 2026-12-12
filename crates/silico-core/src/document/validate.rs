@@ -24,7 +24,7 @@ use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
     Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, ID_LENGTH, NameField,
-    NamingScheme, Operation,
+    NamingScheme, Operation, PadExtent, PocketExtent,
 };
 use super::quantity::Length;
 use super::sketch::ElementKind as SketchElement;
@@ -299,8 +299,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             if let [length, length2] = lengths[..]
                 && matches!(
                     extent,
-                    Extent::Pad(super::model::PadExtent::TwoSides { .. })
-                        | Extent::Pocket(super::model::PocketExtent::TwoSides { .. })
+                    Extent::Pad(PadExtent::TwoSides { .. })
+                        | Extent::Pocket(PocketExtent::TwoSides { .. })
                 )
                 && length + length2 > MAX_SWEEP_NM
             {
@@ -342,6 +342,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 });
             } else if rest > 0 && rest * HELIX_PARTS < p {
                 let least = whole * p + (p + HELIX_PARTS - 1) / HELIX_PARTS;
+                let turns = if whole == 1 { "turn" } else { "turns" };
                 problems.add(|| {
                     refuse(
                         "extent.height",
@@ -356,12 +357,12 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         } else if least > MAX_SWEEP_NM {
                             // The next part turn the gate takes is past a kilometre.
                             format!(
-                                "a height of {} mm ({whole} turns)",
+                                "a height of {} mm ({whole} {turns})",
                                 Length::from_nm(whole * p)
                             )
                         } else {
                             format!(
-                                "a height of {} mm ({whole} turns), or at least {} mm",
+                                "a height of {} mm ({whole} {turns}), or at least {} mm",
                                 Length::from_nm(whole * p),
                                 Length::from_nm(least)
                             )
@@ -827,7 +828,7 @@ fn made_of_sketch(
         .inputs()
         .first()
         .and_then(|(_, base)| features.iter().find(|f| &f.id == *base));
-    use super::model::{Extent, PadExtent, PocketExtent, TurnExtent};
+    use super::model::TurnExtent;
     match base {
         // A sweep's: a hole names nothing of its sketch's curves.
         Some(base)

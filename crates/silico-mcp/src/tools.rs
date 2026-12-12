@@ -478,3 +478,19 @@ fn words(command: Command) -> (&'static str, String) {
     }
     (title, description)
 }
+
+#[cfg(test)]
+mod tests {
+    use silico_core::document::MAX_DOCUMENT_HELIX_TURNS;
+
+    #[test]
+    fn the_helices_line_gives_the_gates_cap_on_turns() {
+        assert!(
+            super::HELICES.contains(&format!(
+                "it makes H/P turns, at most {MAX_DOCUMENT_HELIX_TURNS},"
+            )),
+            "{}",
+            super::HELICES
+        );
+    }
+}

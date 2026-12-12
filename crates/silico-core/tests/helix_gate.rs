@@ -219,6 +219,11 @@ fn a_last_part_turn_under_a_hundred_thousandth_is_refused_in_integers() {
         "helix x0000001's last part turn is 0.00000999 of a turn, 0.00001 mm of its 1.000001 mm pitch; a part turn must be at least 0.00001",
         "a height of 3.000003 mm (3 turns), or at least 3.000014 mm",
     );
+    // One turn and a part: one turn, not "1 turns".
+    assert_eq!(
+        helix_problem("5", "5.000049").suggestion(),
+        Some("a height of 5 mm (1 turn), or at least 5.00005 mm")
+    );
     // Short of one turn, the same rule: 0.00005 mm of a 5 mm pitch passes, 0.000049 mm
     // doesn't, and there's no whole number of turns to suggest.
     assert_eq!(helix_problems("5", "0.00005"), Ok(()));

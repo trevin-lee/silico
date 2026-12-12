@@ -25,9 +25,9 @@
 //!                                  a role under `hole` only, its name a sketch's point
 //!                                  (scheme 8, docs/ports/hole.md, 7.6); `turn` count under
 //!                                  `helix` and `helix_cut` only, `G`, its name a sketch's
-//!                                  curve or point, count 1 to 100, required where a
-//!                                  curve's face or a point's edge is named
-//!                                  (docs/ports/helix.md, 7.5)
+//!                                  curve or point, count 1 to 2^32 − 1 (the gate alone
+//!                                  caps a helix's turns), required where a curve's face
+//!                                  or a point's edge is named (docs/ports/helix.md, 7.5)
 //! role     = "top" | "bore_wall" | "bore_floor" | "sink" | "wall" | "floor" | "tip"
 //!                                  a profile curve's: under `Face` or `Edge`
 //!          | "rim" | "bore_rim" | "bore_corner" | "bore_step" | "sink_rim" | "sink_step"
