@@ -673,6 +673,46 @@ fn a_sweeps_entry_whose_history_breaks_the_sweeps_rule_is_a_miss() {
     assert_eq!(built(&model, "pppppppp").1.history, fresh.history);
 }
 
+// Once: a helix's entry was checked only for holding together, not for the helix's rule
+// (`History::helix_fault`), which `read_helix` holds every worker's reply to, so a sealed
+// entry whose history broke it was published and its turns named from it. Expected: a miss,
+// as a sweep's is.
+#[test]
+fn a_helixs_entry_whose_history_breaks_the_helixs_rule_is_a_miss() {
+    let dir = Scratch::new("forged-helix-rule");
+    let helix = r#"{"id": "xxxxxxxx", "type": "helix", "v": 1, "name": "Coil", "sketch": "ssssssss", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 10, "reversed": false}, "hand": "right"}"#;
+    let text = sweeps::document(&[
+        &sweeps::rectangle("ssssssss", "xz", [5.0, 0.0], 2.0, 2.0),
+        helix,
+    ]);
+    let session = || {
+        Recompute::with_cache(FakeKernel::new(2).unwrap(), cache::cache(&dir.0))
+            .with_sketches(FakeSketches::new())
+    };
+    let first = session();
+    let model = published(&first, checked(&text));
+    assert_eq!(calls(&first), ["HelixSweep", "MakeFaces"]);
+    let (helix_key, fresh) = built(&model, "xxxxxxxx");
+    drop(first);
+    let path = entry_path(&dir.0, &helix_key);
+    let mut entry = decode(&std::fs::read(&path).unwrap());
+    let history = entry.history.as_mut().expect("a helix has a history");
+    // A helix's face generates its solid as its side; one that doesn't still holds
+    // together, but isn't a helix's of 2 turns.
+    let face = &mut history.inputs[0].faces[0];
+    let sides = face.generated.len();
+    face.generated
+        .retain(|r| r.element.kind != ElementKind::Solid);
+    assert_eq!(face.generated.len(), sides - 1);
+    assert_eq!(history.validate(1), Ok(()));
+    assert!(history.helix_fault(2).is_some());
+    std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
+    let next = session();
+    let model = published(&next, checked(&text));
+    assert_eq!(calls(&next), ["HelixSweep"]);
+    assert_eq!(built(&model, "xxxxxxxx").1.history, fresh.history);
+}
+
 // Once: an entry's checksum was a bare SHA-256, and its key a hash of public parts (the
 // kernel's identity, the same for every user of a release, the platform, and the document's
 // steps), so anyone could write an entry every check passes. A `.silico-cache/` committed

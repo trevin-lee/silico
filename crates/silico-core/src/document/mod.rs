@@ -64,7 +64,7 @@ pub(crate) use sketch_gate::{
     with_candidates,
 };
 pub use sketch_gate::{MAX_ANGLE_DEGREES, MAX_REFERENCE_LENGTH};
-pub use validate::{Checked, HELIX_PARTS, Invalid, MAX_HELIX_TURNS, PROBLEMS_LISTED, validate};
+pub use validate::{Checked, Invalid, MAX_DOCUMENT_HELIX_TURNS, PROBLEMS_LISTED, validate};
 pub(crate) use write::sketch_elements;
 
 use schemars::generate::SchemaSettings;

@@ -73,7 +73,7 @@ use super::build::{MOST_DEPTH, MOST_SOURCES, MOST_WEIGHT};
 use super::{
     Copied, Instance, Name, OpCode, Place, PrimitiveKind, Raw, Relation, Role, Source, TypeWord,
 };
-use crate::document::{ElementId, FeatureId, MAX_HELIX_TURNS, Made, Operation};
+use crate::document::{ElementId, FeatureId, Made, Operation};
 use crate::kernel::{ElementKind, ElementRef};
 
 /// Why a name's text isn't a name: what's wrong, and where (the column, from 1, in
@@ -660,7 +660,10 @@ impl Reader<'_> {
     }
 
     /// A source's turn and its space, if the text writes one here: `turn` and a count, 1 to
-    /// [`MAX_HELIX_TURNS`] (docs/ports/helix.md, 7.5), under a helix or a helix cut only.
+    /// 2^32 − 1 (docs/ports/helix.md, 7.5), under a helix or a helix cut only. The grammar
+    /// holds no cap of turns: the gate's alone does (decision 9, as amended), so raising it
+    /// needs no new scheme, and a turn past a helix's is a name of nothing, found or not as
+    /// any name is.
     fn turn(&mut self, operation: OpCode) -> Result<Option<NonZeroU32>, NameError> {
         let rest = self.text.get(self.at..).unwrap_or_default();
         if !rest.starts_with(b"turn") || !rest.get(4).is_some_and(u8::is_ascii_digit) {
@@ -673,14 +676,7 @@ impl Reader<'_> {
             )));
         }
         self.at += 4;
-        let count_at = self.at;
         let turn = self.count()?;
-        if turn.get() > MAX_HELIX_TURNS {
-            self.at = count_at;
-            return Err(self.error(&format!(
-                "a helix makes at most {MAX_HELIX_TURNS} turns: turn{turn} is none of them"
-            )));
-        }
         self.expect(" ")?;
         Ok(Some(turn))
     }
@@ -700,7 +696,7 @@ impl Reader<'_> {
         (operation, kind): (OpCode, ElementKind),
         relation: Relation,
     ) -> Result<Name, NameError> {
-        let sketchs = name.type_word() == TypeWord::Operation(OpCode::Sketch)
+        let of_sketch_element = name.type_word() == TypeWord::Operation(OpCode::Sketch)
             && matches!(name.kind(), ElementKind::Edge | ElementKind::Vertex);
         // Whether `kind` is what the element swept (a curve's face, a point's edge), or
         // where a turn ends (a curve's edge, a point's vertex); none for any other pair.
@@ -715,7 +711,7 @@ impl Reader<'_> {
         let Some((turn, turn_at)) = turn else {
             if matches!(operation, OpCode::Helix | OpCode::HelixCut)
                 && relation == Relation::Generated
-                && sketchs
+                && of_sketch_element
                 && swept == Some(true)
             {
                 self.at = name_at;
@@ -725,7 +721,7 @@ impl Reader<'_> {
             }
             return Ok(name);
         };
-        if !sketchs {
+        if !of_sketch_element {
             self.at = name_at;
             return Err(self.error(
                 "a turn is of a sketch's curve or point (`<sketch>.sketch.Edge.<id>`, `<sketch>.sketch.Vertex.<id>`)",

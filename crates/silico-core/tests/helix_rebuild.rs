@@ -184,6 +184,94 @@ fn a_cuts_base_changed_sweeps_nothing_again_and_a_hand_changed_does() {
     assert_eq!(sent[1].5, Hand::Left);
 }
 
+/// A disc r 1 at (10, 10) on xz and a construction line on it from (0, `x0`) to (0, `x0` +
+/// 2) (along +z) or, `across`, from (`x0`, 0) to (`x0` + 2, 0) (along +x), helix
+/// `x0000001`'s axis.
+fn disc_and_line(x0: f64, across: bool) -> String {
+    let (from, to) = if across {
+        ([x0, 0.0], [x0 + 2.0, 0.0])
+    } else {
+        ([0.0, x0], [0.0, x0 + 2.0])
+    };
+    let point = |id: &str, [x, y]: [f64; 2], construction: bool| {
+        format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": {construction}}}"#)
+    };
+    sketch_of(
+        "s0000001",
+        "xz",
+        &[
+            point("pc000001", [10.0, 10.0], false),
+            point("pa000001", from, true),
+            point("pa000002", to, true),
+        ],
+        &[
+            r#"{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}"#
+                .to_owned(),
+        ],
+        &[
+            r#"{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}"#
+                .to_owned(),
+        ],
+        &[],
+    )
+}
+
+/// A document, and what its helix request holds that the one before it didn't.
+type Edit = (Vec<String>, fn(&Sent) -> bool);
+
+#[test]
+fn each_value_a_helixs_sweep_is_keyed_by_sweeps_again_once_changed() {
+    // On one engine, each edit changes one value the kernel's request holds, and sends one
+    // more request with it.
+    let helix = |line: f64, across: bool, pitch: &str, height: &str, hand, reversed| {
+        vec![
+            disc_and_line(line, across),
+            Helix {
+                axis: "na000001",
+                hand,
+                reversed,
+                ..Helix::new(pitch, height)
+            }
+            .text(),
+        ]
+    };
+    let rebuild = engine();
+    let first = helix(0.0, false, "5", "20", "right", false);
+    published(&rebuild, &first);
+    let edits: [Edit; 7] = [
+        // The axis's point: the line from (0, 1).
+        (helix(1.0, false, "5", "20", "right", false), |s| {
+            s.0 == [0.0, 0.0, 1.0]
+        }),
+        // Its direction: a line along +x through (−5, 0).
+        (helix(-5.0, true, "5", "20", "right", false), |s| {
+            s.1 == [1.0, 0.0, 0.0]
+        }),
+        // The pitch: 4, for 5 turns.
+        (helix(0.0, false, "4", "20", "right", false), |s| {
+            s.2 == 4.0 && s.3 == 5
+        }),
+        // The whole turns: 5 at 5.
+        (helix(0.0, false, "5", "25", "right", false), |s| s.3 == 5),
+        // The part: 4.5 turns.
+        (helix(0.0, false, "5", "22.5", "right", false), |s| {
+            s.3 == 4 && s.4 == 0.5
+        }),
+        // The hand.
+        (helix(0.0, false, "5", "20", "left", false), |s| {
+            s.5 == Hand::Left
+        }),
+        // The way.
+        (helix(0.0, false, "5", "20", "right", true), |s| s.6),
+    ];
+    for (k, (features, holds)) in edits.iter().enumerate() {
+        published(&rebuild, features);
+        let sent = helices(rebuild.kernel());
+        assert_eq!(sent.len(), k + 2, "edit {k}: {sent:?}");
+        assert!(holds(&sent[k + 1]), "edit {k}: {:?}", sent[k + 1]);
+    }
+}
+
 #[track_caller]
 fn assert_refused(
     features: &[String],
@@ -255,7 +343,13 @@ fn a_profile_that_reaches_its_axis_is_refused_naming_each_curve_that_does() {
 #[test]
 fn turns_that_meet_are_refused_and_half_a_turn_builds() {
     // Decision 6: a disc 2 tall at pitch 2 touches its next turn, at 1.5 overlaps it.
-    for (pitch, height, meets) in [("2", "8", "touches"), ("1.5", "6", "overlaps")] {
+    // One whole turn is enough to meet.
+    for (pitch, height, meets) in [
+        ("2", "8", "touches"),
+        ("1.5", "6", "overlaps"),
+        ("2", "2", "touches"),
+        ("1.5", "1.5", "overlaps"),
+    ] {
         assert_refused(
             &[disc_at([10.0, 0.0]), spring(pitch, height)],
             "extent.pitch",
@@ -304,6 +398,28 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
         "make the pitch more than 150 mm, or the height smaller, so its end stops short of its start",
         &[],
     );
+    // The gap is the chord at the profile's nearest point to the axis: a strip from 1.75 to
+    // 3, either side of the axis, at 1.75 is 7.3e-8 from its start, though at 3 it would be
+    // 1.26e-7. Refused.
+    for at in [1.75, -3.0] {
+        let rebuild = engine();
+        let model = published(
+            &rebuild,
+            &[
+                rectangle("s0000001", "xz", [at, 0.0], 1.25, 151.0),
+                spring("150", "149.999999"),
+            ],
+        );
+        let error = failure(&model, "x0000001");
+        assert_eq!(error.parameter(), Some("extent.pitch"), "{at}: {error:?}");
+        assert!(
+            error
+                .message()
+                .starts_with("helix x0000001's turns meet: its height"),
+            "{at}: {error:?}"
+        );
+        assert!(helices(rebuild.kernel()).is_empty(), "{at}");
+    }
     // A micrometre under the height, its end starts a micrometre above its start's top, and
     // a tenth of a millimetre short of the pitch, 7.3e-3 beside it: each builds.
     for (tall, pitch, height) in [(149.999, "150.000001", "150"), (151.0, "150", "149.9")] {
@@ -434,5 +550,97 @@ fn several_regions_are_refused_in_a_helixs_words() {
         "sketch s0000001 makes 2 separate regions (inside loops ca000001 and ca000002), and helix x0000001 makes one solid of one region",
         "sweep each region in a helix of its own sketch, or join them into one region",
         &["ca000001", "ca000002"],
+    );
+    // A helix cut's too, in its own words.
+    assert_refused(
+        &[
+            box_at("k0000001", [-30.0, -30.0, -5.0], 60.0, 60.0, 30.0),
+            circles("s0000001", "xz", &[([10.0, 0.0], 1.0), ([20.0, 0.0], 1.0)]),
+            Helix::new("5", "20").cut("k0000001").text(),
+        ],
+        "sketch",
+        "sketch s0000001 makes 2 separate regions (inside loops ca000001 and ca000002), and helix_cut x0000001 makes one solid of one region",
+        "sweep each region in a helix_cut of its own sketch, or join them into one region",
+        &["ca000001", "ca000002"],
+    );
+}
+
+#[test]
+fn an_arcs_bulge_counts_in_a_helixs_reach() {
+    // A line from (999981, 3) to (999981, −3) and the arc about (999985, 0), r 5, back
+    // through (999990, 0): the profile reaches 999990 at the arc's bulge, its ends alone
+    // 999981; 15 up passes a kilometre, refused, where 9 up (at a pitch of 11, above its
+    // height of 10) is within it.
+    let profile = || {
+        let point = |id: &str, x: f64, y: f64| {
+            format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
+        };
+        sketch_of(
+            "s0000001",
+            "xz",
+            &[
+                point("pa000001", 999_985.0, 0.0),
+                point("pa000002", 999_981.0, 3.0),
+                point("pa000003", 999_981.0, -3.0),
+            ],
+            &[
+                r#"{"id": "na000001", "from": "pa000002", "to": "pa000003", "construction": false}"#
+                    .to_owned(),
+            ],
+            &[],
+            &[r#"{"id": "aa000001", "center": "pa000001", "start": "pa000003", "end": "pa000002", "construction": false}"#.to_owned()],
+        )
+    };
+    assert_refused(
+        &[profile(), spring("15", "15")],
+        "extent",
+        "helix x0000001's profile reaches up to 999990 mm from its sketch's origin as it turns about its axis, and its height is 15 mm: together past the 1000000 mm (a kilometre) a model may reach",
+        "make the height smaller, or move the profile and its axis nearer the origin",
+        &[],
+    );
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[profile(), spring("11", "9")]),
+        "x0000001",
+    );
+}
+
+#[test]
+fn the_outline_says_a_helixs_and_a_helix_cuts_fields() {
+    // `silico show` and `git diff`'s text: each value the feature holds, its hand among them.
+    let text = super::pattern_docs::document(&[
+        box_at("k0000001", [-30.0, -30.0, -5.0], 60.0, 60.0, 30.0),
+        disc_at([10.0, 0.0]),
+        Helix {
+            hand: "left",
+            ..Helix::new("5", "20")
+        }
+        .text(),
+        circles("s0000002", "xz", &[([31.0, 0.0], 1.0)]),
+        Helix {
+            id: "x0000002",
+            sketch: "s0000002",
+            axis: "x_axis",
+            reversed: true,
+            ..Helix::new("3", "7.5").cut("k0000001")
+        }
+        .text(),
+    ]);
+    let document = silico_core::document::read(text.as_bytes()).unwrap();
+    let outline = silico_core::command::outline(&document);
+    let line = |id: &str| {
+        outline
+            .lines()
+            .find(|l| l.starts_with(id))
+            .unwrap_or_else(|| panic!("{outline}"))
+            .to_owned()
+    };
+    assert_eq!(
+        line("x0000001"),
+        "x0000001 \"Helix\" helix sketch s0000001, axis y_axis, extent pitch_height, extent.pitch 5, extent.height 20, extent.reversed false, hand left"
+    );
+    assert_eq!(
+        line("x0000002"),
+        "x0000002 \"Helix\" helix_cut base k0000001, sketch s0000002, axis x_axis, extent pitch_height, extent.pitch 3, extent.height 7.5, extent.reversed true, hand right"
     );
 }

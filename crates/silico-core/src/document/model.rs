@@ -893,9 +893,9 @@ pub enum ExtentValue {
     Reversed(bool),
 }
 
-/// What a revolve or groove turns about: the sketch's x axis (from its origin along +x), its
-/// y axis (along +y), or a line of the sketch, construction or not, from its `from` point to
-/// its `to`.
+/// What a revolve, groove, helix, or helix cut turns about: the sketch's x axis (from its
+/// origin along +x), its y axis (along +y), or a line of the sketch, construction or not,
+/// from its `from` point to its `to`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Axis {
     XAxis,
@@ -1402,7 +1402,7 @@ impl Operation {
         }
     }
 
-    /// What a revolve or groove turns about; none for another feature.
+    /// What a revolve, groove, helix, or helix cut turns about; none for another feature.
     pub fn axis(&self) -> Option<&Axis> {
         match self {
             Operation::Revolve { axis, .. }

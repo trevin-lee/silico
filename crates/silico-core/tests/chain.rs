@@ -335,6 +335,73 @@ fn removing_a_revolves_root_lets_the_revolve_begin_the_body() {
     is_written(&removed.document, &document(&[S0000001, alone]));
 }
 
+/// A helix of the bracket's profile, `base` its base if given, about its x axis (which the
+/// profile touches, so the rebuild refuses it: these are the chain's edits, checked by the
+/// gate, not built).
+fn helix(type_name: &str, base: Option<&str>) -> String {
+    let base = base.map_or(String::new(), |b| format!(r#""base": "{b}", "#));
+    format!(
+        r#"{{"id": "x0000001", "type": "{type_name}", "v": 1, "name": "Coil", {base}"sketch": "s0000001", "axis": "x_axis", "extent": {{"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}}, "hand": "right"}}"#
+    )
+}
+
+#[test]
+fn removing_a_helixs_root_lets_the_helix_begin_the_body() {
+    // A helix's base is optional, as a revolve's is.
+    let removed = remove(
+        &document(&[
+            S0000001,
+            P0000001,
+            helix("helix", Some("p0000001")).as_str(),
+        ]),
+        &id("p0000001"),
+    )
+    .unwrap();
+    assert_eq!(
+        removed.rewired,
+        [rewired("x0000001", "base", Some("p0000001"), None)]
+    );
+    validate(&removed.document).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        removed
+            .document
+            .canonically_eq(&document(&[S0000001, helix("helix", None).as_str()]))
+    );
+}
+
+#[test]
+fn removing_a_helix_cuts_base_rewires_it_to_the_base_before() {
+    // A helix cut's base is required: the pocket under it removed, it cuts the pad the
+    // pocket cut.
+    let removed = remove(
+        &document(&[
+            S0000001,
+            P0000001,
+            S0000002,
+            H0000001,
+            helix("helix_cut", Some("h0000001")).as_str(),
+        ]),
+        &id("h0000001"),
+    )
+    .unwrap();
+    assert_eq!(
+        removed.rewired,
+        [rewired(
+            "x0000001",
+            "base",
+            Some("h0000001"),
+            Some("p0000001")
+        )]
+    );
+    validate(&removed.document).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(removed.document.canonically_eq(&document(&[
+        S0000001,
+        P0000001,
+        S0000002,
+        helix("helix_cut", Some("p0000001")).as_str(),
+    ])));
+}
+
 // FreeCAD's TestFillet.py, testDeletingPreviousFeatureRelinksUniqueMatchingBaseEdge (fix
 // 26c895c30d): the feature under a fillet removed, the fillet's edge, which only passed
 // through it, is found on the new base.

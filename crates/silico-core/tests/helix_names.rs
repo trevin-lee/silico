@@ -38,6 +38,9 @@ fn a_helixs_names_read_back_as_written_each_turn_where_the_note_puts_it() {
         "x0000001.helix.Edge(G s0000001.sketch.Edge.0a1b2c3d)",
         "x0000001.helix.Vertex(G s0000001.sketch.Vertex.0a1b2c3d)",
         "y0000001.helix_cut.Face(G turn100 s0000001.sketch.Edge.0a1b2c3d)",
+        // The grammar holds no cap of turns (decision 9, as amended): the gate's 100 alone.
+        "x0000001.helix.Face(G turn101 s0000001.sketch.Edge.0a1b2c3d)",
+        "x0000001.helix.Face(G turn4294967295 s0000001.sketch.Edge.0a1b2c3d)",
         "x0000001.helix.Edge(G p0000001.pad.Face(G s0000001.sketch.Face1), G x0000001.helix.Face(G turn1 s0000001.sketch.Edge.0a1b2c3d))",
     ] {
         let name = Name::parse(text, &makers).unwrap_or_else(|e| panic!("{text}: {e}"));
@@ -61,7 +64,7 @@ fn a_helixs_names_read_back_as_written_each_turn_where_the_note_puts_it() {
 
 #[test]
 fn a_turn_is_refused_at_its_column_where_the_grammar_doesnt_take_it() {
-    // Under another type word; past the most turns, or 0; on what the helix didn't generate;
+    // Under another type word; 0, or past 2^32 − 1; on what the helix didn't generate;
     // of an element that isn't a sketch's curve or point; a curve's turn under `Vertex`, a
     // point's under `Face`; and a side named without its turn.
     for (text, column, says) in [
@@ -71,14 +74,14 @@ fn a_turn_is_refused_at_its_column_where_the_grammar_doesnt_take_it() {
             "a turn is a helix's: a pad's sources have none",
         ),
         (
-            "x0000001.helix.Face(G turn101 s0000001.sketch.Edge.0a1b2c3d)",
-            27,
-            "a helix makes at most 100 turns: turn101 is none of them",
-        ),
-        (
             "x0000001.helix.Face(G turn0 s0000001.sketch.Edge.0a1b2c3d)",
             27,
             "without a leading zero",
+        ),
+        (
+            "x0000001.helix.Face(G turn4294967296 s0000001.sketch.Edge.0a1b2c3d)",
+            27,
+            "a number past 4294967295",
         ),
         (
             "x0000001.helix.Face(G turn04 s0000001.sketch.Edge.0a1b2c3d)",

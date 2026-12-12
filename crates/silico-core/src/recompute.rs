@@ -5115,7 +5115,8 @@ impl Plan {
 /// other step a history of as many inputs as it has ([`Step::history_inputs`]: one for a
 /// faces step, which takes no step's result, and one for a through-all prism, whose base
 /// only sizes it) that holds together, and, for a sweep, keeps the sweep's rule
-/// (`History::sweep_fault`).
+/// (`History::sweep_fault`), and for a helix, the helix's, by its turns
+/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it.
 fn fits(step: &Step, built: &Built) -> bool {
     // The identity passes its base through, history and all: its base's, whatever its
     // step, which holds together.
@@ -5132,6 +5133,12 @@ fn fits(step: &Step, built: &Built) -> bool {
                 && step
                     .sweep_kind()
                     .is_none_or(|kind| history.sweep_fault(kind).is_none())
+                && match step {
+                    Step::Helix { whole, part, .. } => history
+                        .helix_fault(silico_protocol::helix_turns(*whole, *part))
+                        .is_none(),
+                    _ => true,
+                }
         }
         _ => false,
     }

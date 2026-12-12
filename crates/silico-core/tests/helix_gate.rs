@@ -229,6 +229,29 @@ fn a_last_part_turn_under_a_hundred_thousandth_is_refused_in_integers() {
         "helix x0000001's last part turn is 0.0000098 of a turn, 0.000049 mm of its 5 mm pitch; a part turn must be at least 0.00001",
         "make the height at least 0.00005 mm",
     );
+    // Where the least part turn's height is past a kilometre, which the gate refuses, the
+    // whole turns alone are suggested.
+    assert_eq!(
+        helix_problem("333333.333333", "1000000").suggestion(),
+        Some("a height of 999999.999999 mm (3 turns)")
+    );
+}
+
+#[test]
+fn a_fillet_on_a_sketchs_edge_of_a_helix_is_told_the_helixs_start_edge() {
+    // A helix starts at its sketch's plane: its start's edges are its curves' own, `M`, as a
+    // one-sided pad's are.
+    let error = problem(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &helix("x0000001", "helix", None, "5", "20"),
+        r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "x0000001", "edges": ["s0000001.sketch.Edge.e0000001"], "radius": 1}"#,
+    ]);
+    assert!(
+        error
+            .message()
+            .contains(" (x0000001.helix.Edge(M s0000001.sketch.Edge.e0000001))"),
+        "{error:?}"
+    );
 }
 
 #[test]

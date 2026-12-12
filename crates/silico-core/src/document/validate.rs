@@ -39,15 +39,16 @@ pub const PROBLEMS_LISTED: usize = 100;
 /// alike.
 const MAX_SWEEP_NM: i64 = (MAX_LENGTH * 1e6) as i64;
 
-/// The most turns a helix may make (docs/ports/helix.md, decision 10): fewer than the
-/// kernel's [`silico_protocol::MAX_HELIX_TURNS`], which can be raised to it once new stress
-/// entries hold it.
-pub const MAX_HELIX_TURNS: u32 = 100;
+/// The most turns a document's helix may make (docs/ports/helix.md, decision 10): fewer
+/// than the kernel's [`silico_protocol::MAX_HELIX_TURNS`], 150, which this can be raised to
+/// once new stress entries hold it. Named apart from the kernel's, so neither is taken for
+/// the other; the grammar of names holds no cap (decision 9, as amended).
+pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 
 /// A helix's last part turn is at least one of this many parts of a turn
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
-pub const HELIX_PARTS: i64 = 100_000;
+const HELIX_PARTS: i64 = 100_000;
 
 /// Why a document isn't valid: its problems, in timeline order, as `invalid_input` errors
 /// naming the feature and the field.
@@ -296,7 +297,11 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             // Two sides, each valid alone: the prism is as long as both.
             if let [length, length2] = lengths[..]
-                && !matches!(extent, Extent::Helix(_))
+                && matches!(
+                    extent,
+                    Extent::Pad(super::model::PadExtent::TwoSides { .. })
+                        | Extent::Pocket(super::model::PocketExtent::TwoSides { .. })
+                )
                 && length + length2 > MAX_SWEEP_NM
             {
                 problems.add(|| {
@@ -322,16 +327,16 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
         {
             let (p, h) = (pitch.nm(), height.nm());
             let (whole, rest) = (h / p, h % p);
-            if h > i64::from(MAX_HELIX_TURNS) * p {
+            if h > i64::from(MAX_DOCUMENT_HELIX_TURNS) * p {
                 problems.add(|| {
                     refuse(
                         "extent.height",
                         format!(
-                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_HELIX_TURNS} turns, the most a helix may make"
+                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_DOCUMENT_HELIX_TURNS} turns, the most a helix may make"
                         ),
                         format!(
                             "make the height at most {} mm, or the pitch larger",
-                            Length::from_nm(i64::from(MAX_HELIX_TURNS) * p)
+                            Length::from_nm(i64::from(MAX_DOCUMENT_HELIX_TURNS) * p)
                         ),
                     )
                 });
@@ -348,6 +353,12 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         ),
                         if whole == 0 {
                             format!("make the height at least {} mm", Length::from_nm(least))
+                        } else if least > MAX_SWEEP_NM {
+                            // The next part turn the gate takes is past a kilometre.
+                            format!(
+                                "a height of {} mm ({whole} turns)",
+                                Length::from_nm(whole * p)
+                            )
                         } else {
                             format!(
                                 "a height of {} mm ({whole} turns), or at least {} mm",
@@ -833,6 +844,7 @@ fn made_of_sketch(
                             PocketExtent::OneSide { .. } | PocketExtent::ThroughAll { .. }
                         )
                         | Extent::Turn(TurnExtent::OneSide { .. })
+                        | Extent::Helix(_)
                 )
             );
             if at_its_plane {
@@ -1084,4 +1096,16 @@ fn part_of_turn(rest: i64, pitch: i64) -> String {
     let kept = digits.trim_end_matches('0').len();
     digits.truncate(kept);
     digits
+}
+
+#[cfg(test)]
+mod tests {
+    /// The gate's least part turn, in integers, is the kernel's.
+    #[test]
+    fn a_part_turns_parts_are_the_kernels_least_part() {
+        assert_eq!(
+            1.0 / super::HELIX_PARTS as f64,
+            silico_protocol::MIN_HELIX_PART
+        );
+    }
 }

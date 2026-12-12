@@ -467,3 +467,74 @@ fn a_three_start_thread_cut_three_times_names_each_start_by_its_copy() {
         }
     }
 }
+
+#[test]
+fn testhelixs_tube_sweeps_by_pappus_and_names_both_circles_by_turn() {
+    // TestHelix's testHelicalTubeCase through the document: circles r 7.5 and 10 about
+    // (−40, 0) on xz, about the y axis at P 35 to H 100, 20/7 turns (2 whole and 6/7). The
+    // annulus, 43.75π about r̄ 40, sweeps 43.75π · 2π · 40 · 20/7 = 10000π² (section 7.8);
+    // 8 faces (the start, the end, and each circle's 3 turns), 14 edges, 8 vertices.
+    let model = built(&[
+        circles(
+            "s0000001",
+            "xz",
+            &[([-40.0, 0.0], 7.5), ([-40.0, 0.0], 10.0)],
+        ),
+        spring("35", "100"),
+    ]);
+    let s = summary(&model, "x0000001");
+    assert!(s.valid);
+    assert_close("the tube", s.volume, 10000.0 * PI * PI, VOLUME);
+    assert_counts(&model, "x0000001", [8, 14, 8]);
+    let got: BTreeSet<(ElementKind, String)> =
+        names(&map(&model, "x0000001")).into_iter().collect();
+    let x = "x0000001.helix";
+    let mut want = BTreeSet::new();
+    want.insert((
+        ElementKind::Face,
+        format!("{x}.Face(M s0000001.sketch.Face1)"),
+    ));
+    want.insert((
+        ElementKind::Face,
+        format!("{x}.Face(G s0000001.sketch.Face1)"),
+    ));
+    for circle in ["ca000001", "ca000002"] {
+        let curve = format!("s0000001.sketch.Edge.{circle}");
+        let vertex = format!("s0000001.sketch.Vertex(U {curve})");
+        for end in ["M", "G"] {
+            want.insert((ElementKind::Edge, format!("{x}.Edge({end} {curve})")));
+            want.insert((ElementKind::Vertex, format!("{x}.Vertex({end} {vertex})")));
+        }
+        for turn in 1..=3 {
+            want.insert((ElementKind::Face, format!("{x}.Face(G turn{turn} {curve})")));
+            want.insert((
+                ElementKind::Edge,
+                format!("{x}.Edge(G turn{turn} {vertex})"),
+            ));
+        }
+        for turn in 1..=2 {
+            want.insert((ElementKind::Edge, format!("{x}.Edge(G turn{turn} {curve})")));
+            want.insert((
+                ElementKind::Vertex,
+                format!("{x}.Vertex(G turn{turn} {vertex})"),
+            ));
+        }
+    }
+    assert_eq!(got, want);
+}
+
+#[test]
+fn testhelixs_rectangle_moved_off_its_axis_sweeps_by_pappus() {
+    // TestHelix's testRectangle, (0, 0) to (5, 5), lies on its axis, which is refused
+    // (decision 7); moved off it, (1, 0) to (6, 5), at P 50 to H 150: 25 · 2π · 3.5 · 3 =
+    // 525π, its lowest point at its sketch's plane.
+    let model = built(&[
+        rectangle("s0000001", "xz", [1.0, 0.0], 5.0, 5.0),
+        spring("50", "150"),
+    ]);
+    let s = summary(&model, "x0000001");
+    assert!(s.valid);
+    assert_close("the rectangle", s.volume, 525.0 * PI, VOLUME);
+    let [lo, _] = s.bounds.unwrap();
+    assert!(lo[2].abs() <= 1e-6, "{lo:?}");
+}

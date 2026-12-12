@@ -147,7 +147,7 @@ fn length_of(feature: &FeatureId, axis: &SolvedAxis<'_>) -> Result<[f64; 2], Err
     Ok([dx / length, dy / length])
 }
 
-/// Where a revolve's or groove's axis lies in its sketch's plane, in the sketch's
+/// Where a revolve's, groove's, or helix's axis lies in its sketch's plane, in the sketch's
 /// coordinates: a point on it, its unit direction, and its line's ID, if it's a line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisLine {
@@ -156,7 +156,7 @@ pub struct AxisLine {
     pub line: Option<crate::document::ElementId>,
 }
 
-/// Where revolve or groove `feature`'s axis lies, its sketch solved as `solution`: `x_axis`
+/// Where revolve, groove, helix, or helix cut `feature`'s axis lies, its sketch solved as `solution`: `x_axis`
 /// from the origin along +x, `y_axis` along +y, a line from its solved `from` towards its
 /// `to`, its direction divided by its length. An axis of no length is refused, as
 /// [`check_axis_length`] refuses it.

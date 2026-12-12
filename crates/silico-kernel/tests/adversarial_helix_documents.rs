@@ -141,7 +141,7 @@ fn a_helix_the_core_sends_from_a_tilted_face_is_never_refused_by_the_kernel() {
     // The core measures the steepness's radius as the kernel does (helix.h,
     // `profile_centre`), and FreeCAD: from the profile's box in the model's axes, not the
     // sketch's. On a face square to (1, 1, 1) whose x is the model's x projected, the
-    // triangle's corners are at (−7.348, 4.381, 2.967), (0, 4.950, −4.950), and
+    // triangle's corners are, from the sketch's origin, at (−7.348, 4.381, 2.967), (0, 4.950, −4.950), and
     // (7.348, −2.967, −4.381), the box's centre (0, 0.9915, −0.9915), whose dot with the
     // sketch's y, (0, 1, −1)/√2, is 1.4019 (its box in the sketch's axes, [−9, 9] × [1, 7],
     // would give 4, and a pitch of 400, which the kernel, at 150 times 1.4019, 210.3,
@@ -149,10 +149,32 @@ fn a_helix_the_core_sends_from_a_tilted_face_is_never_refused_by_the_kernel() {
     // sees it.
     let model = built(&chamfered_corner());
     let face = corner_face(&model);
-    // A pitch of 100 builds: the triangle, area 54, its centroid (0, 3) 3 from the axis,
-    // swept one turn: 54 · 2π · 3 = 324π.
+    // A pitch of 100 builds, on the face: the triangle, area 54, its centroid (0, 3) 3 from
+    // the axis, swept one turn: 54 · 2π · 3 = 324π. A whole turn's centroid is on the axis,
+    // half its height along it from the profile's centroid's foot. The three edges'
+    // chamfers are the planes x + y = 170, y + z = 170, and z + x = 170, and the corner's
+    // triangle joins their ends, (70, 100, 70), (100, 70, 70), and (70, 70, 100): its plane
+    // is x + y + z = 240, so the sketch's origin is the model's projected, (80, 80, 80), and
+    // the centroid (80, 80, 80) + 50 (2, −1, −1)/√6.
     let model = built(&triangle_on_the_corner(&face, "100"));
-    assert_pappus_or_refused("a pitch of 100", &model, "x0000001", 324.0 * PI);
+    let Some(FeatureOutcome::Built { built: helix, .. }) = model.outcome(&id("x0000001")) else {
+        panic!(
+            "a pitch of 100 didn't build: {:?}",
+            model.outcome(&id("x0000001"))
+        );
+    };
+    let s = helix.summary().unwrap();
+    assert!(s.valid, "{s:?}");
+    assert_close("a pitch of 100", s.volume, 324.0 * PI, VOLUME);
+    let along = 50.0 / 6.0_f64.sqrt();
+    let want = [80.0 + 2.0 * along, 80.0 - along, 80.0 - along];
+    for axis in 0..3 {
+        assert!(
+            (s.center[axis] - want[axis]).abs() <= 1e-4,
+            "its centre: got {:?}, want {want:?}",
+            s.center
+        );
+    }
     let model = built(&triangle_on_the_corner(&face, "300"));
     match model.outcome(&id("x0000001")) {
         Some(FeatureOutcome::Failed(error)) => {

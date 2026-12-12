@@ -332,8 +332,8 @@ impl<P: Clients + 'static> Server<P> {
 }
 
 /// `initialize`'s instructions: the workspace, how to make a solid, how to repeat or mirror
-/// one, how to drill holes in it, and how to sweep a helix, the three things an agent most
-/// needs, and that a part can be made with no file.
+/// one, how to drill holes in it, and how to sweep a helix, the things an agent most needs,
+/// and that a part can be made with no file.
 fn instructions(workspace: Option<&str>) -> String {
     let paths = match workspace {
         Some(root) => format!(
