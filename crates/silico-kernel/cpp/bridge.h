@@ -75,6 +75,7 @@ enum class SweepMode : uint8_t;
 struct SweepHow;
 struct SweepFacts;
 struct SweepPlaces;
+struct EndFaces;
 
 // An OCCT shape, owned from Rust through a UniquePtr.
 struct Shape {
@@ -444,11 +445,13 @@ SweepPlaces sweep_places(const Shape &faces, rust::Slice<const Point3> points,
 // compared sweep_places's placements with the core's first). Returns null with
 // `facts.moved` set when the face is reversed or moved, not as make_faces makes it, or with
 // `facts.not_done` and `facts.status` when a loop's pipe isn't done. Otherwise appends the
-// history, the face as input 0 and the path as input 1 (capture_path_sweep), and returns the
-// solid. Throws for a path or face sweep.h refuses.
+// history as OCCT gives it, the face as input 0 and the path as input 1, and an open path's
+// start and end faces to `ends` (capture_path_sweep), and returns the solid. Throws for a path
+// or face sweep.h refuses.
 std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
                                    rust::Slice<const FaceCurve> curves, SweepHow how,
-                                   rust::Vec<HistoryEntry> &history, SweepFacts &facts);
+                                   rust::Vec<HistoryEntry> &history, EndFaces &ends,
+                                   SweepFacts &facts);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

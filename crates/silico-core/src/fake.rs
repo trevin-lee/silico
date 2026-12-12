@@ -1678,10 +1678,11 @@ fn along(
     }
     let layout = FacesLayout::of(&regions);
     let numbers = AlongNumbers::of(&layout, path);
+    let (inputs, ends) = numbers.raw();
     let history = History {
-        inputs: numbers.fates(),
+        inputs,
         result: numbers.counts(),
-        ends: Ends::default(),
+        ends,
         topology: numbers.topology(&layout),
         cells: Vec::new(),
     };
@@ -1705,10 +1706,12 @@ fn along(
 /// circle's one). Along curve c (from 1): the wall of edge e is face (c − 1)E + e, the rail of
 /// vertex v edge (c − 1)V + v. At point k (from 0): the section of edge e is edge CV + kE + e,
 /// and vertex v's is vertex kV + v. An open path's start face is CE + 1 and its end CE + 2;
-/// its start and end are its points 0 and P − 1. The one solid is 1. As the kernel reports
-/// them ([`History::path_sweep_fault`]), with OCCT's positions: a profile element's along
-/// the path by curve, at a joint by the joint's number along the path (a closed path's point
-/// k its k + 1), and at the ends 1; a path element's by the profile element's number.
+/// its start and end are its points 0 and P − 1. The one solid is 1. Reported as the
+/// kernel's worker reports them, OCCT's history alone ([`AlongNumbers::raw`]), which the
+/// core pairs ([`History::paired_path_sweep`]) into what [`AlongNumbers::fates`] has, with
+/// OCCT's positions: a profile element's along the path by curve, at a joint by the joint's
+/// number along the path (a closed path's point k its k + 1), and at the ends 1; a path
+/// element's by the profile element's number.
 struct AlongNumbers {
     curves: u32,
     edges: u32,
@@ -1767,12 +1770,14 @@ impl AlongNumbers {
     }
 
     /// Whether point k is one of an open path's two ends.
+    #[cfg(test)]
     fn is_end(&self, point: u32) -> bool {
         !self.closed && (point == 0 || point + 1 == self.points())
     }
 
-    /// The position the kernel gives what lies at point k: an end's 1, a joint's its number
+    /// The position the core's pairing gives what lies at point k: an end's 1, a joint's its number
     /// along the path.
+    #[cfg(test)]
     fn at(&self, point: u32) -> u32 {
         match (self.closed, self.is_end(point)) {
             (true, _) => point + 1,
@@ -1781,7 +1786,60 @@ impl AlongNumbers {
         }
     }
 
-    /// The profile's face's history (input 0) and the path's (input 1).
+    /// The history as the kernel's worker reports it, OCCT's alone (its raw form,
+    /// [`History::paired_path_sweep`]): the profile's face (input 0) reporting nothing, each
+    /// profile edge generating its walls along curves 1 to C at positions 1 to C, each
+    /// profile vertex its rails so, each path curve the walls along it at the positions of
+    /// their edges, and each path point (an open path's ends too) its section edges at the
+    /// positions of their edges; and an open path's start and end faces as the ends.
+    fn raw(&self) -> (Vec<InputHistory>, Ends) {
+        use ElementKind::{Edge, Face};
+        let (c, e, v, p) = (self.curves, self.edges, self.vertices, self.points());
+        let r = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        let fate = |mut generated: Vec<Reported>| {
+            generated.sort();
+            ElementFate {
+                kept: None,
+                modified: Vec::new(),
+                generated,
+            }
+        };
+        let profile = InputHistory {
+            faces: vec![ElementFate::default()],
+            edges: (1..=e)
+                .map(|i| fate((1..=c).map(|k| r(Face, self.wall(i, k), k)).collect()))
+                .collect(),
+            vertices: (1..=v)
+                .map(|j| fate((1..=c).map(|k| r(Edge, self.rail(j, k), k)).collect()))
+                .collect(),
+        };
+        let path = InputHistory {
+            faces: Vec::new(),
+            edges: (1..=c)
+                .map(|k| fate((1..=e).map(|i| r(Face, self.wall(i, k), i)).collect()))
+                .collect(),
+            vertices: (0..p)
+                .map(|k| fate((1..=e).map(|i| r(Edge, self.section(k, i), i)).collect()))
+                .collect(),
+        };
+        let ends = if self.closed {
+            Ends::default()
+        } else {
+            Ends {
+                start: vec![c * e + 1],
+                end: vec![c * e + 2],
+            }
+        };
+        (vec![profile, path], ends)
+    }
+
+    /// The profile's face's history (input 0) and the path's (input 1), paired as the core
+    /// pairs the kernel's: by the numbering alone, so a test can hold the core's pairing of
+    /// [`AlongNumbers::raw`] to it.
+    #[cfg(test)]
     fn fates(&self) -> Vec<InputHistory> {
         use ElementKind::{Edge, Face, Solid, Vertex};
         let (c, e, v, p) = (self.curves, self.edges, self.vertices, self.points());
@@ -4240,7 +4298,7 @@ mod tests {
         let closed = path.is_closed();
         let reply = answer(&Op::Sweep {
             faces,
-            path,
+            path: path.clone(),
             orientation,
             placement,
         })?;
@@ -4253,7 +4311,20 @@ mod tests {
             .topology
             .validate(built.history.result)
             .unwrap();
-        assert_eq!(built.history.path_sweep_fault(closed), None);
+        // The worker's raw history, paired as the core pairs it, is the fake's numbering's.
+        let paired = built.history.paired_path_sweep(closed).unwrap();
+        paired.validate(2).unwrap();
+        assert_eq!(paired.path_sweep_fault(closed), None);
+        let Some(Step::Faces(regions)) = Symbolic::read(&built.shape).unwrap().0.first().cloned()
+        else {
+            panic!("not a sweep of faces");
+        };
+        let layout = FacesLayout::of(&regions);
+        assert_eq!(paired.inputs, AlongNumbers::of(&layout, &path).fates());
+        let built = BuiltData {
+            shape: built.shape,
+            history: paired,
+        };
         let made = Symbolic::read(&built.shape).unwrap();
         assert_eq!(made.counts(), built.history.result);
         assert_eq!(made.topology(), built.history.topology);
@@ -4270,65 +4341,366 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_cores_reader_takes_a_sweeps_history_only_if_it_keeps_the_rule() {
-        // The core's request for a sweep along a path reads the worker's reply by the path
-        // sweep's rule, open or closed as the path is: the fake's history, as the kernel
-        // reports it, is read; one element reported by another path element too, or a
-        // closed path's history read as an open one's, is the worker's fault.
-        let line = SweepPath {
+    /// A 2 mm square on XY swept along three lines on XZ (C = 3, E = V = 4): open, up,
+    /// across, and up again; or closed, round a triangle. The worker's raw history, as the
+    /// fake reports it.
+    fn raw_sweep(closed: bool) -> (SweepPath, History) {
+        let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+        let path = SweepPath {
             plane: SketchPlane::Xz,
-            curves: vec![Curve::Line {
-                start: [1.0, 0.0],
-                end: [1.0, 10.0],
-            }],
+            curves: if closed {
+                vec![
+                    line([0.0, 0.0], [0.0, 10.0]),
+                    line([0.0, 10.0], [10.0, 0.0]),
+                    line([10.0, 0.0], [0.0, 0.0]),
+                ]
+            } else {
+                vec![
+                    line([0.0, 0.0], [0.0, 10.0]),
+                    line([0.0, 10.0], [5.0, 10.0]),
+                    line([5.0, 10.0], [5.0, 20.0]),
+                ]
+            },
         };
-        let faces = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
-        let reply = |path: &SweepPath| {
-            answer(&Op::Sweep {
-                faces: faces.clone(),
-                path: path.clone(),
-                orientation: SweepOrientation::Follow,
-                placement: 0.0,
-            })
-            .unwrap()
-        };
-        let read = |path: &SweepPath, reply: Reply| {
-            crate::kernel::KernelRequest::sweep_along(&faces, path, SweepOrientation::Follow, 0.0)
-                .unwrap()
-                .answer(Ok(reply))
-        };
-        let good = reply(&line);
-        let Reply::Built(built) = good.clone() else {
+        let Reply::Built(built) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path: path.clone(),
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
             panic!("not built");
         };
-        assert_eq!(read(&line, good), Ok(built.clone()));
-        // The path's start, which reports nothing (the profile's start is the profile's),
-        // reporting its curve's first wall too.
-        let mut twice = built.clone();
-        let wall = twice.history.inputs[1].edges[0].generated[0];
-        assert!(twice.history.inputs[1].vertices[0].generated.is_empty());
-        twice.history.inputs[1].vertices[0].generated.push(wall);
-        let error = read(&line, Reply::Built(twice)).unwrap_err();
-        assert_eq!(error.code(), ErrorCode::ProtocolError);
-        assert_eq!(
-            error.message(),
-            "the kernel worker sent a history that breaks a sweep along a path's rule for Sweep"
-        );
-        assert!(error.cause().is_some_and(|cause| !cause.is_empty()));
-        assert_eq!(error.suggestion(), Some("start a new kernel worker"));
-        // A closed path's history, read as the open path's request reads it.
-        let ring = SweepPath {
-            plane: SketchPlane::Xz,
-            curves: vec![Curve::Circle {
-                center: [10.0, 0.0],
-                radius: 10.0,
-            }],
+        (path, built.history)
+    }
+
+    /// `r` of `kind`, at `position`.
+    fn at(kind: ElementKind, index: u32, position: u32) -> Reported {
+        Reported {
+            element: ElementRef { kind, index },
+            position,
+        }
+    }
+
+    /// Replaces `from` by `to` (at `from`'s position) in a sorted list.
+    fn swap(list: &mut [Reported], from: u32, to: u32) {
+        let r = list.iter_mut().find(|r| r.element.index == from).unwrap();
+        r.element.index = to;
+        list.sort();
+    }
+
+    #[test]
+    fn the_core_pairs_only_what_occt_could_have_said() {
+        for closed in [false, true] {
+            let (_, raw) = raw_sweep(closed);
+            assert!(raw.paired_path_sweep(closed).is_ok());
+            let refused = |change: &dyn Fn(&mut History), fragment: &str| {
+                let mut h = raw.clone();
+                change(&mut h);
+                let error = h.paired_path_sweep(closed).unwrap_err();
+                assert!(error.contains(fragment), "{closed}: {error}");
+            };
+            refused(&|h| h.inputs.truncate(1), "isn't for a profile and a path");
+            refused(
+                &|h| h.inputs.push(InputHistory::default()),
+                "isn't for a profile and a path",
+            );
+            refused(
+                &|h| h.inputs[0].faces.push(ElementFate::default()),
+                "has 2 faces, not one",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].vertices.pop();
+                },
+                "which isn't a",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].edges[0]
+                        .modified
+                        .push(at(ElementKind::Edge, 1, 1))
+                },
+                "the profile's Edge1 is modified",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].edges[1]
+                        .generated
+                        .insert(0, at(ElementKind::Edge, 1, 9))
+                },
+                "the profile's Edge2 generates Edge1, but OCCT's sweep gives it only faces",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].vertices[0]
+                        .generated
+                        .push(at(ElementKind::Face, 1, 9))
+                },
+                "the profile's Vertex1 generates Face1, but OCCT's sweep gives it only edges",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].edges[2]
+                        .generated
+                        .insert(0, at(ElementKind::Edge, 1, 9))
+                },
+                "the path's Edge3 generates Edge1",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].vertices[1]
+                        .generated
+                        .push(at(ElementKind::Face, 1, 9))
+                },
+                "the path's Vertex2 generates Face1",
+            );
+            refused(
+                &|h| h.inputs[1].edges[0].kept = Some(1),
+                "the path's Edge1 is kept",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].faces[0]
+                        .generated
+                        .push(at(ElementKind::Solid, 1, 1))
+                },
+                "the profile's face reports what it became",
+            );
+            refused(
+                &|h| h.topology.face_edges.truncate(1),
+                "isn't in the result's topology",
+            );
+            refused(
+                &|h| h.topology.edge_vertices.truncate(1),
+                "isn't in the result's topology",
+            );
+            if closed {
+                refused(
+                    &|h| h.ends.start.push(1),
+                    "a sweep along a closed path reports a start or an end face",
+                );
+            }
+        }
+        // An open path's history read as a closed one's, and the other way: the points don't
+        // fit.
+        assert!(raw_sweep(false).1.paired_path_sweep(true).is_err());
+        assert!(raw_sweep(true).1.paired_path_sweep(false).is_err());
+    }
+
+    #[test]
+    fn the_sweeps_rule_refuses_every_way_off_it() {
+        use ElementKind::{Edge, Face, Vertex};
+        // C = 3, E = V = 4. Open (points 0 to 3): wall (i, k) is face 4(k − 1) + i, rail
+        // (j, k) edge 4(k − 1) + j, section (k, i) edge 12 + 4k + i, vertex (k, j) 4k + j.
+        let (_, raw) = raw_sweep(false);
+        let good = raw.paired_path_sweep(false).unwrap();
+        assert_eq!(good.path_sweep_fault(false), None);
+        let fault = |change: &dyn Fn(&mut History), fragment: &str| {
+            let mut h = good.clone();
+            change(&mut h);
+            let fault = h.path_sweep_fault(false);
+            assert!(
+                fault.as_deref().is_some_and(|f| f.contains(fragment)),
+                "{fragment}: {fault:?}"
+            );
         };
-        let closed = reply(&ring);
+        fault(&|h| h.inputs.truncate(1), "isn't for a profile and a path");
+        fault(&|h| h.ends.start.push(1), "reports whole-shape ends");
+        fault(
+            &|h| h.inputs[0].faces.push(ElementFate::default()),
+            "the sweep's profile has 2 faces, not one",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].vertices.pop();
+            },
+            "the path's history has 3 curves and 3 points, which isn't an open path",
+        );
+        fault(
+            &|h| h.inputs[1].edges[0].kept = Some(1),
+            "the path's Edge1 is kept or modified",
+        );
+        fault(
+            &|h| h.inputs[1].vertices[1].modified.push(at(Edge, 17, 1)),
+            "the path's Vertex2 is kept or modified",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].edges[0].generated.pop();
+            },
+            "the path's Edge1 generates 7 elements, not 4 faces and 4 edges",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].vertices[1]
+                    .generated
+                    .retain(|r| r.element.kind != Edge || r.element.index != 17);
+            },
+            "the path's Vertex2 generates 7 elements",
+        );
+        // An end reporting what lies there.
+        fault(
+            &|h| h.inputs[1].vertices[0].generated.push(at(Edge, 13, 1)),
+            "the path's Vertex1 generates 1 elements, not 0 edges and 0 vertices",
+        );
+        // Curve 2 claiming curve 1's walls and rails.
+        fault(
+            &|h| h.inputs[1].edges[1].generated = h.inputs[1].edges[0].generated.clone(),
+            "is reported for the path's Edge2 and for another of its elements",
+        );
+        fault(
+            &|h| h.inputs[0].edges[0].kept = Some(1),
+            "the profile's Edge1 is kept: a sweep's start is modified, never kept",
+        );
+        // A wall dropped: one fewer along the path than curves.
+        fault(
+            &|h| {
+                h.inputs[0].edges[0]
+                    .generated
+                    .retain(|r| r != &at(Face, 1, 1));
+            },
+            "the profile's Edge1 has 1 start, 1 end, 2 along the path, 2 at its joints, and 0 solids, of 5 generated",
+        );
+        // No start for the face, or two solids.
+        fault(
+            &|h| h.inputs[0].faces[0].modified.clear(),
+            "the profile's Face1 has 0 start",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].faces[0]
+                    .generated
+                    .insert(0, at(ElementKind::Solid, 1, 2))
+            },
+            "the profile's Face1",
+        );
+        // A profile vertex: no start, a rail missing, a rail between the wrong vertices, and
+        // its rail along curve 1 made a point where it has a vertex of its own.
+        fault(
+            &|h| h.inputs[0].vertices[0].modified.clear(),
+            "the profile's Vertex1 has no vertex where the path starts",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].vertices[0]
+                    .generated
+                    .retain(|r| r != &at(Edge, 5, 2));
+            },
+            "the profile's Vertex1 has no rail along the path's Edge2",
+        );
+        fault(
+            &|h| h.topology.edge_vertices[0] = vec![1, 9],
+            "the profile's Vertex1 has its rail Edge1 not from Vertex1 to Vertex5",
+        );
+        fault(
+            &|h| h.topology.edge_vertices[0] = vec![1],
+            "the profile's Vertex1 has a vertex of its own at the path's point 2, though its rail there, Edge1, is a point",
+        );
+        fault(
+            &|h| h.topology.edge_vertices.clear(),
+            "the profile's Vertex1 has a rail, Edge1, the topology doesn't have",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].vertices[0]
+                    .generated
+                    .retain(|r| r != &at(Vertex, 5, 1));
+            },
+            "the profile's Vertex1 has no vertex at the path's point 2 where its rail Edge1 ends",
+        );
+        // The start a joint's: the path's point 2 and the profile's edge 1 both take the
+        // start's section, edge 13, for the joint's, edge 17, so every count holds.
+        fault(
+            &|h| {
+                swap(&mut h.inputs[1].vertices[1].generated, 17, 13);
+                swap(&mut h.inputs[0].edges[0].generated, 17, 13);
+            },
+            "the profile's Edge1 starts at Edge13, which the path reports too",
+        );
+        // Edge 2 taking edge 1's wall along curve 1 for its own.
+        fault(
+            &|h| swap(&mut h.inputs[0].edges[1].generated, 2, 1),
+            "Face1 is reported for the profile's Edge2 and for another of its elements",
+        );
+        // Edge 1 and curve 1 the sources of two walls: edge 1 takes edge 2's wall along curve
+        // 1 for its own along curve 2, edge 2 the other way.
+        fault(
+            &|h| {
+                swap(&mut h.inputs[0].edges[0].generated, 5, 2);
+                swap(&mut h.inputs[0].edges[1].generated, 2, 5);
+            },
+            "the profile's Edge1 and the path's Edge1 are both the sources of two elements",
+        );
+        fault(
+            &|h| h.result.faces += 1,
+            "the sweep has (15, 28, 16, 1) faces, edges, vertices, and solids, but its profile and path make (14, 28, 16, 1)",
+        );
+        // Closed: the profile's vertex's last rail must come back to its first vertex.
+        let (_, raw) = raw_sweep(true);
+        let mut closed = raw.paired_path_sweep(true).unwrap();
+        assert_eq!(closed.path_sweep_fault(true), None);
+        // Rail (1, 3), edge 9, from vertex (2, 1), 9, back to vertex (0, 1), 1.
+        closed.topology.edge_vertices[8] = vec![5, 9];
+        assert!(
+            closed.path_sweep_fault(true).is_some_and(
+                |f| f.contains("has its last rail, Edge9, not from Vertex9 back to Vertex1")
+            ),
+            "{:?}",
+            closed.path_sweep_fault(true)
+        );
+        // An open history read as a closed one's.
+        assert!(good.path_sweep_fault(true).is_some());
+    }
+
+    #[test]
+    fn the_cores_reader_takes_a_sweeps_history_only_if_it_pairs_and_keeps_the_rule() {
+        // The core's request for a sweep along a path reads the worker's raw reply, pairs it,
+        // and checks the pairs by the path sweep's rule, open or closed as the path is: the
+        // fake's history is read, paired; one the core can't pair, or whose pairs break the
+        // rule, or a closed path's read as an open one's, is the worker's fault.
+        let faces = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
+        let read = |path: &SweepPath, history: History| {
+            crate::kernel::KernelRequest::sweep_along(&faces, path, SweepOrientation::Follow, 0.0)
+                .unwrap()
+                .answer(Ok(Reply::Built(BuiltData {
+                    shape: ShapeData::checked(Blob::inline(vec![]), true),
+                    history,
+                })))
+        };
+        let (open, raw) = raw_sweep(false);
+        let read_back = read(&open, raw.clone()).unwrap();
+        assert_eq!(read_back.history, raw.paired_path_sweep(false).unwrap());
+        let broken = |error: Error| {
+            assert_eq!(error.code(), ErrorCode::ProtocolError);
+            assert_eq!(
+                error.message(),
+                "the kernel worker sent a history that breaks a sweep along a path's rule for Sweep"
+            );
+            assert!(error.cause().is_some_and(|cause| !cause.is_empty()));
+            assert_eq!(error.suggestion(), Some("start a new kernel worker"));
+        };
+        // Can't be paired: the path's curve 1 generating an edge.
+        let mut unpaired = raw.clone();
+        unpaired.inputs[1].edges[0].generated.insert(
+            0,
+            Reported {
+                element: ElementRef {
+                    kind: ElementKind::Edge,
+                    index: 1,
+                },
+                position: 9,
+            },
+        );
+        broken(read(&open, unpaired).unwrap_err());
+        // Paired, but off the rule: a profile edge's wall along curve 1 missing.
+        let mut short = raw.clone();
+        short.inputs[0].edges[0].generated.remove(0);
+        broken(read(&open, short).unwrap_err());
+        // A closed path's history, read as the open path's request reads it.
+        let (ring, closed) = raw_sweep(true);
         assert!(read(&ring, closed.clone()).is_ok());
-        let error = read(&line, closed).unwrap_err();
-        assert_eq!(error.code(), ErrorCode::ProtocolError);
+        broken(read(&open, closed).unwrap_err());
     }
 
     #[test]

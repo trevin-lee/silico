@@ -3,16 +3,18 @@
 //! sweeps each of the face's loops with OCCT's `BRepOffsetAPI_MakePipeShell`, set up as
 //! FreeCAD's PartDesign Pipe sets it, and decides nothing (ARCHITECTURE.md, invariant 2): the
 //! core says where the path starts and where it crosses each loop, and the worker refuses,
-//! as data, a loop OCCT would place elsewhere. The rules for the request's values and for the
-//! history the sweep reports live here, so the core refuses a bad request before sending it,
-//! the worker refuses it again, and the core refuses a reply that breaks them.
+//! as data, a loop OCCT would place elsewhere. The worker reports OCCT's history as OCCT gives
+//! it, and the core pairs each element's sources from it and the result's topology
+//! ([`History::paired_path_sweep`]). The rules for the request's values and for the history
+//! the sweep reports live here, so the core refuses a bad request before sending it, the
+//! worker refuses it again, and the core refuses a reply that breaks them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::faces::{MAX_FACE_CURVES, check_curve_at, unsigned};
-use crate::history::{ElementKind, ElementRef, History, InputHistory};
+use crate::history::{ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported};
 use crate::primitive::{InvalidParameter, format_number};
 use crate::{Curve, SketchPlane};
 
@@ -210,6 +212,317 @@ impl PipeStatus {
             PipeStatus::ImpossibleContact => "ImpossibleContact".to_owned(),
             PipeStatus::Unknown { code } => format!("status {code}, unknown to Silico"),
         }
+    }
+}
+
+impl History {
+    /// A sweep along a path's history paired (docs/ports/sweep.md, §3), from the history the
+    /// worker reports, which is OCCT's alone (its *raw* form): the profile's face as input 0
+    /// and the path as input 1 (its curves as edges, its points as vertices, [`SweepPath`]),
+    /// each element kept if the result has it unchanged, and generating what OCCT's makers
+    /// say it generated, each at its place in their answer: a profile edge its walls (faces),
+    /// a profile vertex its rails (edges), a path curve its walls (faces), and a path point
+    /// its section edges (every point, an open path's ends too); and, on an open path, the
+    /// start and end faces as the history's `ends`, one each. Nothing else.
+    ///
+    /// Paired, as [`History::path_sweep_fault`] reads it, by the result's topology:
+    ///
+    /// - The profile's face is modified into the start face and generates the end face
+    ///   (each at position 1), and generates each solid.
+    /// - A profile edge generates its section edge at each point: the one of that point's
+    ///   that bounds one of its walls; at an open path's start it's modified into it, and at
+    ///   its end generates it, each at position 1, and at a joint at the joint's number
+    ///   along the path (a closed path's point k, from 1, is joint k; an open path's is
+    ///   k − 1).
+    /// - A profile vertex generates its vertex at each point, as an edge does: the one its
+    ///   rails and that point's section edges share. A vertex on an arc's axis, whose rail
+    ///   there is a point, stays where it is: it's reported once, at the first point it's
+    ///   at.
+    /// - A path curve generates the rails that bound its walls, each at the place of its
+    ///   profile vertex.
+    /// - A joint (each point but an open path's two ends, which report nothing) keeps its
+    ///   section edges and generates the vertices where the rails cross them, each at the
+    ///   place of its profile vertex, but a vertex an earlier point has.
+    ///
+    /// The paired history has no `ends`. What's wrong with the raw form, if the core can't
+    /// pair it: an element of a kind OCCT doesn't generate from it, an element modified,
+    /// ends on a closed path, a path whose points don't fit its curves, or an element the
+    /// topology doesn't have. That the pairs keep the sweep's rule is
+    /// [`History::path_sweep_fault`]'s to say.
+    pub fn paired_path_sweep(&self, closed: bool) -> Result<History, String> {
+        let (Some(profile), Some(path), 2) =
+            (self.inputs.first(), self.inputs.get(1), self.inputs.len())
+        else {
+            return Err("the sweep's history isn't for a profile and a path".to_owned());
+        };
+        let [face] = profile.faces.as_slice() else {
+            return Err(format!(
+                "the sweep's profile has {} faces, not one",
+                profile.faces.len()
+            ));
+        };
+        let c = path.edges.len();
+        let points = path.vertices.len();
+        if c == 0 || points != (if closed { c } else { c + 1 }) {
+            return Err(format!(
+                "the path's history has {c} curves and {points} points, which isn't a{} path",
+                if closed { " closed" } else { "n open" }
+            ));
+        }
+        if closed && (!self.ends.start.is_empty() || !self.ends.end.is_empty()) {
+            return Err("a sweep along a closed path reports a start or an end face".to_owned());
+        }
+        // What OCCT says each element generated: one kind, never modified.
+        let raw = |source: &str, fate: &ElementFate, kind: ElementKind| {
+            if !fate.modified.is_empty() {
+                return Err(format!(
+                    "{source} is modified, which OCCT's sweep never says"
+                ));
+            }
+            match fate.generated.iter().find(|r| r.element.kind != kind) {
+                Some(r) => Err(format!(
+                    "{source} generates {}, but OCCT's sweep gives it only {}",
+                    r.element,
+                    kind.plural()
+                )),
+                None => Ok(fate.generated.clone()),
+            }
+        };
+        if !face.generated.is_empty() || !face.modified.is_empty() {
+            return Err(
+                "the profile's face reports what it became, which its start and end say".to_owned(),
+            );
+        }
+        let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let element = |kind, index| ElementRef { kind, index };
+        let reported = |element, position| Reported { element, position };
+        let walls: Vec<Vec<Reported>> = profile
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                raw(
+                    &format!("the profile's Edge{}", i + 1),
+                    f,
+                    ElementKind::Face,
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        let rails: Vec<Vec<Reported>> = profile
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(j, f)| {
+                raw(
+                    &format!("the profile's Vertex{}", j + 1),
+                    f,
+                    ElementKind::Edge,
+                )
+            })
+            .collect::<Result<_, _>>()?;
+        let curve_walls: Vec<Vec<Reported>> = path
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(k, f)| raw(&format!("the path's Edge{}", k + 1), f, ElementKind::Face))
+            .collect::<Result<_, _>>()?;
+        let sections: Vec<Vec<Reported>> = path
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(k, f)| raw(&format!("the path's Vertex{}", k + 1), f, ElementKind::Edge))
+            .collect::<Result<_, _>>()?;
+        if let Some(n) = path
+            .edges
+            .iter()
+            .chain(&path.vertices)
+            .position(|f| f.kept.is_some())
+        {
+            let what = if n < c {
+                format!("Edge{}", n + 1)
+            } else {
+                format!("Vertex{}", n - c + 1)
+            };
+            return Err(format!("the path's {what} is kept"));
+        }
+        let topology = &self.topology;
+        let face_edges = |face: u32| {
+            (face as usize)
+                .checked_sub(1)
+                .and_then(|i| topology.face_edges.get(i))
+                .ok_or_else(|| format!("Face{face} isn't in the result's topology"))
+        };
+        let edge_vertices = |edge: u32| {
+            (edge as usize)
+                .checked_sub(1)
+                .and_then(|i| topology.edge_vertices.get(i))
+                .ok_or_else(|| format!("Edge{edge} isn't in the result's topology"))
+        };
+        // The edges bounding these faces; the vertices bounding these edges.
+        let edges_of = |faces: &[Reported]| -> Result<BTreeSet<u32>, String> {
+            let mut found = BTreeSet::new();
+            for r in faces {
+                found.extend(face_edges(r.element.index)?);
+            }
+            Ok(found)
+        };
+        let vertices_of = |edges: &[Reported]| -> Result<BTreeSet<u32>, String> {
+            let mut found = BTreeSet::new();
+            for r in edges {
+                found.extend(edge_vertices(r.element.index)?);
+            }
+            Ok(found)
+        };
+        let section_vertices: Vec<BTreeSet<u32>> = sections
+            .iter()
+            .map(|s| vertices_of(s))
+            .collect::<Result<_, _>>()?;
+        let is_end = |k: usize| !closed && (k == 0 || k + 1 == points);
+        // How what lies at point k relates to the profile's element: an open path's start
+        // modified, everything else generated, at an end's 1 or a joint's number.
+        let at_point = |k: usize| -> (bool, u32) {
+            let position = if closed {
+                k + 1
+            } else if is_end(k) {
+                1
+            } else {
+                k
+            };
+            (!closed && k == 0, number(position))
+        };
+        let fate =
+            |kept: Option<u32>, mut modified: Vec<Reported>, mut generated: Vec<Reported>| {
+                modified.sort();
+                generated.sort();
+                ElementFate {
+                    kept,
+                    modified,
+                    generated,
+                }
+            };
+
+        // The profile's face: its start and end, and its solids.
+        let mut generated: Vec<Reported> = (1..=self.result.solids)
+            .map(|s| reported(element(ElementKind::Solid, s), 1))
+            .collect();
+        generated.extend(
+            self.ends
+                .end
+                .iter()
+                .map(|&f| reported(element(ElementKind::Face, f), 1)),
+        );
+        let modified = self
+            .ends
+            .start
+            .iter()
+            .map(|&f| reported(element(ElementKind::Face, f), 1))
+            .collect();
+        let faces = vec![fate(face.kept, modified, generated)];
+
+        // The profile's edges: their walls, and their section edges at each point.
+        let mut edges = Vec::with_capacity(walls.len());
+        for (i, walls) in walls.iter().enumerate() {
+            let bounding = edges_of(walls)?;
+            let (mut modified, mut generated) = (Vec::new(), walls.clone());
+            for (k, at) in sections.iter().enumerate() {
+                let (start, position) = at_point(k);
+                for section in at.iter().filter(|s| bounding.contains(&s.element.index)) {
+                    let r = reported(section.element, position);
+                    if start {
+                        modified.push(r)
+                    } else {
+                        generated.push(r)
+                    }
+                }
+            }
+            edges.push(fate(profile.edges[i].kept, modified, generated));
+        }
+
+        // The profile's vertices: their rails, and their vertices at each point, each once,
+        // at the first point it's at (a rail that is a point leaves it where it was).
+        let mut rail_vertices = Vec::with_capacity(rails.len());
+        let mut vertices = Vec::with_capacity(rails.len());
+        for (j, rails) in rails.iter().enumerate() {
+            let ends = vertices_of(rails)?;
+            let (mut modified, mut generated) = (Vec::new(), rails.clone());
+            let mut seen = BTreeSet::new();
+            for (k, here) in section_vertices.iter().enumerate() {
+                let (start, position) = at_point(k);
+                for &v in ends.intersection(here) {
+                    if seen.insert(v) {
+                        let r = reported(element(ElementKind::Vertex, v), position);
+                        if start {
+                            modified.push(r)
+                        } else {
+                            generated.push(r)
+                        }
+                    }
+                }
+            }
+            vertices.push(fate(profile.vertices[j].kept, modified, generated));
+            rail_vertices.push(ends);
+        }
+
+        // The path's curves: their walls, and the rails that bound them.
+        let mut path_edges = Vec::with_capacity(c);
+        for walls in &curve_walls {
+            let bounding = edges_of(walls)?;
+            let mut generated = walls.clone();
+            for (j, rails) in rails.iter().enumerate() {
+                generated.extend(
+                    rails
+                        .iter()
+                        .filter(|r| bounding.contains(&r.element.index))
+                        .map(|r| reported(r.element, number(j + 1))),
+                );
+            }
+            path_edges.push(fate(None, Vec::new(), generated));
+        }
+
+        // The path's points: a joint's section edges, and the vertices where the rails cross
+        // them but those an earlier point has; an end's nothing.
+        let mut earlier = BTreeSet::new();
+        let mut path_vertices = Vec::with_capacity(points);
+        for (k, here) in section_vertices.iter().enumerate() {
+            let mut generated = if is_end(k) {
+                Vec::new()
+            } else {
+                sections[k].clone()
+            };
+            let mut found = Vec::new();
+            for (j, ends) in rail_vertices.iter().enumerate() {
+                for &v in ends.intersection(here) {
+                    if !earlier.contains(&v) && !found.contains(&v) {
+                        found.push(v);
+                        if !is_end(k) {
+                            generated
+                                .push(reported(element(ElementKind::Vertex, v), number(j + 1)));
+                        }
+                    }
+                }
+            }
+            earlier.extend(found);
+            path_vertices.push(fate(None, Vec::new(), generated));
+        }
+
+        Ok(History {
+            inputs: vec![
+                InputHistory {
+                    faces,
+                    edges,
+                    vertices,
+                },
+                InputHistory {
+                    faces: Vec::new(),
+                    edges: path_edges,
+                    vertices: path_vertices,
+                },
+            ],
+            result: self.result,
+            ends: Ends::default(),
+            topology: self.topology.clone(),
+            cells: self.cells.clone(),
+        })
     }
 }
 

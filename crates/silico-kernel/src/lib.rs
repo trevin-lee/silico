@@ -185,6 +185,13 @@ mod ffi {
         length: f64,
     }
 
+    /// A sweep's start and end faces, by their numbers in its result (an open path's, on
+    /// OCCT's first and last shapes; a closed path's none).
+    struct EndFaces {
+        start: Vec<u32>,
+        end: Vec<u32>,
+    }
+
     /// What a sweep along a path found when it built nothing: `moved` when the face isn't
     /// as `make_faces` makes it, reversed or moved; or the first loop whose pipe wasn't done
     /// (from 0, or -1), with OCCT's status by the bridge's number
@@ -498,6 +505,7 @@ mod ffi {
             curves: &[FaceCurve],
             how: SweepHow,
             history: &mut Vec<HistoryEntry>,
+            ends: &mut EndFaces,
             facts: &mut SweepFacts,
         ) -> Result<UniquePtr<Shape>>;
         fn extrude(

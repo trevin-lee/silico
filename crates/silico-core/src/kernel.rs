@@ -515,9 +515,11 @@ impl KernelRequest<BuiltData> {
     /// path from its first curve's start, a closed one where OCCT places each loop, which
     /// must be at `placement` (where the core finds the path crosses the profile's plane, as a
     /// distance along the path from its first point), or the worker refuses it naming the
-    /// loop. The history has the face as input 0 and the path as input 1, each wall, rail,
-    /// and element at a joint reported by both ([`History::path_sweep_fault`]); a reply that
-    /// breaks that is the worker's fault. Values a sweep can't take are refused, naming the
+    /// loop. The worker reports OCCT's history; the core pairs it
+    /// ([`History::paired_path_sweep`]), and the result's history has the face as input 0 and
+    /// the path as input 1, each wall, rail, and element at a joint reported by both
+    /// ([`History::path_sweep_fault`]); a reply that can't be paired so is the worker's
+    /// fault. Values a sweep can't take are refused, naming the
     /// parameter, before anything is sent.
     pub fn sweep_along(
         faces: &ShapeData,
@@ -1252,37 +1254,49 @@ fn read_built(inputs: usize) -> impl FnOnce(&'static str, Reply) -> Result<Built
 /// Reads a sweep's result: its history checked as any one-input operation's
 /// ([`read_built`]), and by the sweep's own rule ([`History::sweep_fault`]).
 fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
-    read_by_rule(1, "a sweep's", move |history| history.sweep_fault(kind))
-}
-
-/// Reads a sweep along a path's result: its history checked as any two-input operation's
-/// ([`read_built`]), and by the sweep's own rule ([`History::path_sweep_fault`]).
-fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
-    read_by_rule(2, "a sweep along a path's", move |history| {
-        history.path_sweep_fault(closed)
-    })
-}
-
-/// Reads a result of `inputs` inputs ([`read_built`]) whose history must also keep `rule`
-/// (named for the error, as "a sweep's"): what `fault` finds is the worker's fault.
-fn read_by_rule(
-    inputs: usize,
-    rule: &'static str,
-    fault: impl FnOnce(&History) -> Option<String>,
-) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
-    let read = read_built(inputs);
+    let read = read_built(1);
     move |name, reply| {
         let built = read(name, reply)?;
-        match fault(&built.history) {
+        match built.history.sweep_fault(kind) {
             None => Ok(built),
-            Some(problem) => Err(Error::new(
-                ErrorCode::ProtocolError,
-                format!("the kernel worker sent a history that breaks {rule} rule for {name}"),
-            )
-            .with_cause(problem)
-            .with_suggestion("start a new kernel worker")),
+            Some(problem) => Err(broken_rule(name, "a sweep's", problem)),
         }
     }
+}
+
+/// Reads a sweep along a path's result: its history, OCCT's as the worker reports it, checked
+/// as any two-input operation's ([`read_built`]), its sources paired here from it and the
+/// result's topology ([`History::paired_path_sweep`], ARCHITECTURE.md, invariant 2), and the
+/// pairs checked again and by the sweep's own rule ([`History::path_sweep_fault`]). The
+/// result's history is the paired one.
+fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(2);
+    move |name, reply| {
+        let built = read(name, reply)?;
+        let paired = built
+            .history
+            .paired_path_sweep(closed)
+            .and_then(|paired| paired.validate(2).map(|()| paired))
+            .map_err(|problem| broken_rule(name, "a sweep along a path's", problem))?;
+        match paired.path_sweep_fault(closed) {
+            None => Ok(BuiltData {
+                shape: built.shape,
+                history: paired,
+            }),
+            Some(problem) => Err(broken_rule(name, "a sweep along a path's", problem)),
+        }
+    }
+}
+
+/// The worker's history for `name` breaks `rule` (named for the error, as "a sweep's"), as
+/// `problem` says: the worker's fault.
+fn broken_rule(name: &str, rule: &str, problem: String) -> Error {
+    Error::new(
+        ErrorCode::ProtocolError,
+        format!("the kernel worker sent a history that breaks {rule} rule for {name}"),
+    )
+    .with_cause(problem)
+    .with_suggestion("start a new kernel worker")
 }
 
 /// What faces made from regions must be, to be read by curve and point: each region's

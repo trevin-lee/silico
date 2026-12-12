@@ -1,7 +1,8 @@
 //! break-it for M6.S2, the sweep along a path (docs/ports/sweep.md, §7): hostile and
 //! degenerate requests to the protocol's checks (`check_sweep`, `SweepPath::check`), the
 //! kernel's `sweep_along`, and the core's reader of its reply (`KernelRequest::sweep_along`,
-//! whose history check, `History::path_sweep_fault`, turns any reply off the sweep's rule
+//! whose history check, `History::path_sweep_fault` of the pairs `History::paired_path_sweep`
+//! makes of OCCT's history, turns any reply off the sweep's rule
 //! into a worker's protocol error). Every volume and area is worked by hand (Pappus's
 //! theorems and Cavalieri's principle); a case the code may refuse is held to a refusal as
 //! data, never a crash, a protocol error, or a message that contradicts itself.
@@ -322,8 +323,12 @@ fn a_disc_touching_an_arcs_axis_at_its_seam_vertex_builds_as_pappus_through_the_
     let s = summarize(&built.shape).unwrap();
     assert_valid_volume("S12b", &s, 13.5 * PI * PI);
     assert_close("S12b: area", s.area, 9.0 * PI * PI + 18.0 * PI, PRECISE);
+    let paired = built
+        .history
+        .paired_path_sweep(false)
+        .unwrap_or_else(|e| panic!("S12b: OCCT's history can't be paired: {e}"));
     assert_eq!(
-        built.history.path_sweep_fault(false),
+        paired.path_sweep_fault(false),
         None,
         "S12b: OCCT's history isn't the sweep's rule"
     );

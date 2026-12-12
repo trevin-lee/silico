@@ -1351,15 +1351,6 @@ std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> poi
 }
 
 namespace {
-// The result elements of `kind` that bound `shapes` (TopExp::MapShapes of each), as a map.
-ShapeMap sub_shapes(const std::vector<TopoDS_Shape> &shapes, TopAbs_ShapeEnum kind) {
-  ShapeMap found;
-  for (const TopoDS_Shape &shape : shapes) {
-    TopExp::MapShapes(shape, kind, found);
-  }
-  return found;
-}
-
 // What OCCT's makers say `element` generated, each maker's list in turn: a profile's element
 // is one maker's (its loop's), a path's every maker's.
 std::vector<TopoDS_Shape> generated_by(const silico_sweep::Swept &swept,
@@ -1373,20 +1364,35 @@ std::vector<TopoDS_Shape> generated_by(const silico_sweep::Swept &swept,
   return all;
 }
 
-// Reports a sweep along a path's history (docs/ports/sweep.md, section 3): the profile's
-// face as input 0, the path as input 1 (its curves' edges, then its points' vertices, in the
-// request's order). OCCT's Generated gives each wall face from its profile edge and from its
-// path curve, each rail from its profile vertex, and each section edge from its path point;
-// the rest is paired here by the result's topology: a profile edge's section edge at a point
-// is the one of that point's that bounds one of the edge's walls, a path curve's rails the
-// rails that bound its walls, and a profile vertex's vertex at a point the one its rails and
-// that point's section edges share. An open path's first point gives each element's start
-// (Modified) and its last its end (Generated), and neither is reported for the path. Facts
-// only, each found one: Rust checks there's exactly one where the sweep's rule wants one
-// (History::path_sweep_fault).
+// The faces of `ends` (a sweep's FirstShape or LastShape, or a face on them) by their
+// numbers in `result`, 0 for one the result doesn't have.
+void record_end_faces(const TopoDS_Shape &ends, const TopoDS_Shape &result,
+                      rust::Vec<uint32_t> &numbers) {
+  if (ends.IsNull()) {
+    return;
+  }
+  ShapeMap faces;
+  TopExp::MapShapes(result, TopAbs_FACE, faces);
+  ShapeMap seen;
+  TopExp::MapShapes(ends, TopAbs_FACE, seen);
+  for (int i = 1; i <= seen.Extent(); ++i) {
+    numbers.push_back(static_cast<uint32_t>(faces.FindIndex(seen(i))));
+  }
+}
+
+// Reports a sweep along a path's history as OCCT gives it (docs/ports/sweep.md, section 3):
+// the profile's face as input 0, the path as input 1 (its curves' edges, then its points'
+// vertices, in the request's order), each element kept where the result has it unchanged,
+// and generating what OCCT's makers say it generated, each at its place in their answer
+// (a profile edge its walls, a profile vertex its rails, a path curve its walls, a path
+// point its section edges, an open path's ends too); and an open path's start and end faces,
+// on the makers' first and last shapes, in `start` and `end`. Facts only: the core pairs
+// each element's sources from these and the result's topology
+// (History::paired_path_sweep), and checks the pairs (History::path_sweep_fault).
 void capture_path_sweep(const silico_sweep::Swept &swept, const TopoDS_Face &face,
                         const silico_sweep::Path &path, bool open, const TopoDS_Shape &result,
-                        rust::Vec<HistoryEntry> &history) {
+                        rust::Vec<HistoryEntry> &history, rust::Vec<uint32_t> &start,
+                        rust::Vec<uint32_t> &end) {
   const ResultMaps maps(result);
   auto number = [&](const TopoDS_Shape &output) -> uint32_t {
     const Kind kind = kind_of(output.ShapeType());
@@ -1394,142 +1400,40 @@ void capture_path_sweep(const silico_sweep::Swept &swept, const TopoDS_Face &fac
                ? 0
                : static_cast<uint32_t>(maps.kinds[static_cast<uint8_t>(kind)].FindIndex(output));
   };
-  auto record = [&](uint32_t input, Kind input_kind, uint32_t index, Relation relation,
-                    const TopoDS_Shape &output, uint32_t position) {
-    history.push_back(HistoryEntry{input, input_kind, index, relation,
-                                   kind_of(output.ShapeType()), number(output), position});
+  // An element's history: kept if the result has it, and what OCCT says it generated.
+  auto report = [&](uint32_t input, Kind input_kind, uint32_t index, const TopoDS_Shape &element) {
+    if (maps.kinds[static_cast<uint8_t>(input_kind)].Contains(element)) {
+      history.push_back(HistoryEntry{input, input_kind, index, Relation::Kept, input_kind,
+                                     number(element), 0});
+    }
+    uint32_t position = 0;
+    for (const TopoDS_Shape &output : generated_by(swept, element)) {
+      history.push_back(HistoryEntry{input, input_kind, index, Relation::Generated,
+                                     kind_of(output.ShapeType()), number(output), ++position});
+    }
   };
-  const size_t points = path.vertices.size();
-  // Each point's section edges, as OCCT gives them, and their vertices.
-  std::vector<std::vector<TopoDS_Shape>> sections(points);
-  std::vector<ShapeMap> section_vertices(points);
-  for (size_t k = 0; k < points; ++k) {
-    sections[k] = generated_by(swept, path.vertices[k]);
-    section_vertices[k] = sub_shapes(sections[k], TopAbs_VERTEX);
-  }
-  // How an element of the profile relates to point k: an open path's first point its start,
-  // its last its end, and any other a joint, its number along the path the position.
-  auto at_point = [&](size_t k) {
-    const bool start = open && k == 0;
-    return std::make_pair(start ? Relation::Modified : Relation::Generated,
-                          static_cast<uint32_t>(open ? (k == 0 || k + 1 == points ? 1 : k)
-                                                     : k + 1));
-  };
-  auto is_end = [&](size_t k) { return open && (k == 0 || k + 1 == points); };
-
-  // The profile's face: its start and end, and its solid.
   if (maps.kinds[2].Contains(face)) {
-    record(0, Kind::Face, 1, Relation::Kept, face, 0);
+    history.push_back(
+        HistoryEntry{0, Kind::Face, 1, Relation::Kept, Kind::Face, number(face), 0});
   }
-  if (open) {
-    record(0, Kind::Face, 1, Relation::Modified, swept.first, 1);
-    record(0, Kind::Face, 1, Relation::Generated, swept.last, 1);
-  }
-  for (TopExp_Explorer it(result, TopAbs_SOLID); it.More(); it.Next()) {
-    record(0, Kind::Face, 1, Relation::Generated, it.Current(), 1);
-  }
-
-  // The profile's edges: their walls, and their section edges at each point.
   ShapeMap profile_edges, profile_vertices;
   TopExp::MapShapes(face, TopAbs_EDGE, profile_edges);
   TopExp::MapShapes(face, TopAbs_VERTEX, profile_vertices);
   for (int i = 1; i <= profile_edges.Extent(); ++i) {
-    const uint32_t index = static_cast<uint32_t>(i);
-    if (maps.kinds[1].Contains(profile_edges(i))) {
-      record(0, Kind::Edge, index, Relation::Kept, profile_edges(i), 0);
-    }
-    const std::vector<TopoDS_Shape> walls = generated_by(swept, profile_edges(i));
-    uint32_t position = 0;
-    for (const TopoDS_Shape &wall : walls) {
-      record(0, Kind::Edge, index, Relation::Generated, wall, ++position);
-    }
-    const ShapeMap wall_edges = sub_shapes(walls, TopAbs_EDGE);
-    for (size_t k = 0; k < points; ++k) {
-      const auto [relation, at] = at_point(k);
-      for (const TopoDS_Shape &section : sections[k]) {
-        if (wall_edges.Contains(section)) {
-          record(0, Kind::Edge, index, relation, section, at);
-        }
-      }
-    }
+    report(0, Kind::Edge, static_cast<uint32_t>(i), profile_edges(i));
   }
-
-  // The profile's vertices: their rails, and their vertices at each point.
-  std::vector<std::vector<TopoDS_Shape>> rails_of(static_cast<size_t>(profile_vertices.Extent()));
   for (int j = 1; j <= profile_vertices.Extent(); ++j) {
-    const uint32_t index = static_cast<uint32_t>(j);
-    if (maps.kinds[0].Contains(profile_vertices(j))) {
-      record(0, Kind::Vertex, index, Relation::Kept, profile_vertices(j), 0);
-    }
-    std::vector<TopoDS_Shape> &rails = rails_of[static_cast<size_t>(j - 1)];
-    rails = generated_by(swept, profile_vertices(j));
-    uint32_t position = 0;
-    for (const TopoDS_Shape &rail : rails) {
-      record(0, Kind::Vertex, index, Relation::Generated, rail, ++position);
-    }
-    // A vertex on an arc's axis has a rail that is a point there, so its vertex at the
-    // arc's end is its vertex at its start: reported once, at the first point it's at.
-    const ShapeMap rail_vertices = sub_shapes(rails, TopAbs_VERTEX);
-    ShapeMap reported;
-    for (size_t k = 0; k < points; ++k) {
-      const auto [relation, at] = at_point(k);
-      for (int v = 1; v <= rail_vertices.Extent(); ++v) {
-        const TopoDS_Shape &vertex = rail_vertices(v);
-        if (section_vertices[k].Contains(vertex) && !reported.Contains(vertex)) {
-          reported.Add(vertex);
-          record(0, Kind::Vertex, index, relation, vertex, at);
-        }
-      }
-    }
+    report(0, Kind::Vertex, static_cast<uint32_t>(j), profile_vertices(j));
   }
-
-  // The path's curves: their walls, and the rails that bound them.
   for (size_t c = 0; c < path.edges.size(); ++c) {
-    const uint32_t index = static_cast<uint32_t>(c + 1);
-    const std::vector<TopoDS_Shape> walls = generated_by(swept, path.edges[c]);
-    uint32_t position = 0;
-    for (const TopoDS_Shape &wall : walls) {
-      record(1, Kind::Edge, index, Relation::Generated, wall, ++position);
-    }
-    const ShapeMap wall_edges = sub_shapes(walls, TopAbs_EDGE);
-    for (size_t j = 0; j < rails_of.size(); ++j) {
-      for (const TopoDS_Shape &rail : rails_of[j]) {
-        if (wall_edges.Contains(rail)) {
-          record(1, Kind::Edge, index, Relation::Generated, rail, static_cast<uint32_t>(j + 1));
-        }
-      }
-    }
+    report(1, Kind::Edge, static_cast<uint32_t>(c + 1), path.edges[c]);
   }
-
-  // The path's joints: their section edges, and the vertices where the rails cross them,
-  // each but a vertex an earlier point has (a rail that is a point on an arc's axis leaves
-  // its vertex where it was: the start's, or an earlier joint's, never this joint's).
-  ShapeMap earlier;
-  for (size_t k = 0; k < points; ++k) {
-    const uint32_t index = static_cast<uint32_t>(k + 1);
-    if (!is_end(k)) {
-      uint32_t position = 0;
-      for (const TopoDS_Shape &section : sections[k]) {
-        record(1, Kind::Vertex, index, Relation::Generated, section, ++position);
-      }
-    }
-    std::vector<TopoDS_Shape> here;
-    for (size_t j = 0; j < rails_of.size(); ++j) {
-      const ShapeMap vertices = sub_shapes(rails_of[j], TopAbs_VERTEX);
-      for (int v = 1; v <= vertices.Extent(); ++v) {
-        const TopoDS_Shape &vertex = vertices(v);
-        if (section_vertices[k].Contains(vertex) && !earlier.Contains(vertex)) {
-          here.push_back(vertex);
-          if (!is_end(k)) {
-            record(1, Kind::Vertex, index, Relation::Generated, vertex,
-                   static_cast<uint32_t>(j + 1));
-          }
-        }
-      }
-    }
-    for (const TopoDS_Shape &vertex : here) {
-      earlier.Add(vertex);
-    }
+  for (size_t k = 0; k < path.vertices.size(); ++k) {
+    report(1, Kind::Vertex, static_cast<uint32_t>(k + 1), path.vertices[k]);
+  }
+  if (open) {
+    record_end_faces(swept.first, result, start);
+    record_end_faces(swept.last, result, end);
   }
 }
 
@@ -1614,7 +1518,8 @@ SweepPlaces sweep_places(const Shape &faces, rust::Slice<const Point3> points,
 
 std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
                                    rust::Slice<const FaceCurve> curves, SweepHow how,
-                                   rust::Vec<HistoryEntry> &history, SweepFacts &facts) {
+                                   rust::Vec<HistoryEntry> &history, EndFaces &ends,
+                                   SweepFacts &facts) {
   SweepInput input;
   if (!sweep_input(faces, points, curves, how, input)) {
     facts.moved = true;
@@ -1627,7 +1532,8 @@ std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3>
     facts.status = pipe_status_code(swept.status);
     return nullptr;
   }
-  capture_path_sweep(swept, input.face, input.path, input.open, swept.solid, history);
+  capture_path_sweep(swept, input.face, input.path, input.open, swept.solid, history,
+                     ends.start, ends.end);
   return std::make_unique<Shape>(Shape{swept.solid});
 }
 

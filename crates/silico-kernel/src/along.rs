@@ -7,8 +7,8 @@
 //! result.
 
 use silico_protocol::{
-    ElementCounts, LENGTH_TOLERANCE, Operation, PipeStatus, Refusal, SweepOrientation, SweepPath,
-    check_sweep,
+    ElementCounts, Ends, LENGTH_TOLERANCE, Operation, PipeStatus, Refusal, SweepOrientation,
+    SweepPath, check_sweep,
 };
 
 use crate::{
@@ -26,11 +26,12 @@ use crate::{
 /// placed elsewhere ([`placed_at`]) is refused before anything is swept. The kernel never
 /// works out the crossing itself (decision 6).
 ///
-/// The history has the face as input 0 and the path as input 1, its curves as edges and its
-/// points as vertices in the request's order ([`SweepPath`]), each wall face, rail, and
-/// element at a joint reported by both its profile element and its path element, and the
-/// start and end (an open path's) by the profile's alone
-/// ([`silico_protocol::History::path_sweep_fault`]).
+/// The history is OCCT's, as its makers give it (its raw form,
+/// [`silico_protocol::History::paired_path_sweep`]): the face as input 0 and the path as
+/// input 1, its curves as edges and its points as vertices in the request's order
+/// ([`SweepPath`]), each element generating what OCCT says, and an open path's start and end
+/// faces as its `ends`. The core pairs each element's sources from it and the result's
+/// topology (ARCHITECTURE.md, invariant 2).
 ///
 /// Refused before OCCT: the values [`check_sweep`] refuses; faces that aren't one face on a
 /// plane, or one reversed or moved. Refused after: a loop OCCT would place elsewhere
@@ -100,8 +101,20 @@ pub fn sweep_along(
         not_done: -1,
         status: 0,
     };
-    let solid = ffi::sweep_along(inner, &points, &curves, how(), &mut entries, &mut facts)
-        .map_err(|e| KernelError::from(e).during(operation.clone()))?;
+    let mut ends = ffi::EndFaces {
+        start: Vec::new(),
+        end: Vec::new(),
+    };
+    let solid = ffi::sweep_along(
+        inner,
+        &points,
+        &curves,
+        how(),
+        &mut entries,
+        &mut ends,
+        &mut facts,
+    )
+    .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     if solid.is_null() {
         return Err(KernelError::new(unbuilt(&facts)));
     }
@@ -125,6 +138,10 @@ pub fn sweep_along(
         solids: 0,
     };
     let mut history = assemble_history(&[profile, path_counts], counts, &entries)?;
+    history.ends = Ends {
+        start: ends.start,
+        end: ends.end,
+    };
     history.topology = topology(&ffi::topology(result.get()?)?, counts)?;
     Ok(Built {
         shape: result,
