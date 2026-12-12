@@ -384,7 +384,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::HoleSizes => (
             "Hole sizes",
-            "The standard sizes a `hole` is filled from: ISO 273's clearance hole diameters by metric screw size and fit (fine, medium, coarse: close, normal, loose), and ISO 2306's tap drill diameters by metric coarse thread, each table citing its standard and the reproduction its rows were checked against. A hole stores only the numbers, so copy a value into its `diameter`. Takes no session.",
+            "The standard sizes a `hole` is filled from: ISO 273's clearance hole diameters by metric screw size and fit (fine, medium, coarse: close, normal, loose), and ISO 2306's tap drill diameters by metric coarse thread, each table citing its standard and the reproduction its rows were checked against. A hole stores only the numbers, so copy a value into its `diameter`. Takes no session. It also gives the head cuts for ISO 4762's socket head cap screws (counterbores, their diameters DIN 974-1's) and ISO 10642's countersunk socket screws (90° countersinks), by size: copy a row's values into the hole's `head`.",
         ),
         Command::MassProperties => (
             "Mass properties",

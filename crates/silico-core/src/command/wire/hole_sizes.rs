@@ -1,5 +1,5 @@
 //! `hole_sizes`'s wire types (docs/ports/hole.md, section 7.8, decision 4): its request, which
-//! has no fields; its result, the standard tables a hole is filled from
+//! has no fields; its result, the standard tables a hole's `diameter` and `head` are filled from
 //! ([`crate::hole_sizes`]); and the mirrors its snapshot, `commands/hole_sizes.json`, is
 //! generated from.
 
@@ -9,9 +9,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use super::{Json, RequestFields, ToWire, wire_shape, words};
 use crate::command::Problems;
-use crate::document::Length;
 use crate::document::json::Node;
-use crate::hole_sizes::{CLEARANCE, CLEARANCE_SOURCE, Fills, Source, TAP_DRILL, TAP_DRILL_SOURCE};
+use crate::document::{Angle, Length};
+use crate::hole_sizes::{
+    CLEARANCE, CLEARANCE_SOURCE, COUNTERBORE, COUNTERBORE_SCREW, COUNTERBORE_SOURCE, COUNTERSINK,
+    COUNTERSINK_ANGLE, COUNTERSINK_SCREW, COUNTERSINK_SOURCE, Fills, Source, TAP_DRILL,
+    TAP_DRILL_SOURCE,
+};
 
 /// A `hole_sizes` request: it has no fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,8 +68,37 @@ impl ToWire for HoleSizes {
                 ("tap_drill", Json::length(row.tap_drill)),
             ])
         });
+        let counterbore = COUNTERBORE.iter().map(|row| {
+            Json::object([
+                ("size", Json::str(row.size)),
+                ("thread", Json::length(row.thread)),
+                ("diameter", Json::length(row.diameter)),
+                ("depth", Json::length(row.depth)),
+            ])
+        });
+        let countersink = COUNTERSINK.iter().map(|row| {
+            Json::object([
+                ("size", Json::str(row.size)),
+                ("thread", Json::length(row.thread)),
+                ("diameter", Json::length(row.diameter)),
+            ])
+        });
         let table = |cited: &'static Source, rows: Json<'static>| {
             Json::object(source(cited).into_iter().chain([("rows", rows)]))
+        };
+        // A head-cut table also names the screw it's for, and a countersink's its angle,
+        // before its rows.
+        let head_table = |cited: &'static Source,
+                          screw: &'static str,
+                          angle: Option<Angle>,
+                          rows: Json<'static>| {
+            Json::object(
+                source(cited)
+                    .into_iter()
+                    .chain([("screw", Json::str(screw))])
+                    .chain(angle.map(|angle| ("angle", Json::angle(angle))))
+                    .chain([("rows", rows)]),
+            )
         };
         Json::object([
             (
@@ -75,6 +108,24 @@ impl ToWire for HoleSizes {
             (
                 "tap_drill",
                 table(&TAP_DRILL_SOURCE, Json::array(tap_drill)),
+            ),
+            (
+                "counterbore",
+                head_table(
+                    &COUNTERBORE_SOURCE,
+                    COUNTERBORE_SCREW,
+                    None,
+                    Json::array(counterbore),
+                ),
+            ),
+            (
+                "countersink",
+                head_table(
+                    &COUNTERSINK_SOURCE,
+                    COUNTERSINK_SCREW,
+                    Some(COUNTERSINK_ANGLE),
+                    Json::array(countersink),
+                ),
             ),
         ])
     }
@@ -98,6 +149,12 @@ pub struct HoleSizesResultSchema {
     /// ISO 2306's tap drills for ISO metric coarse threads: a tapped hole's `diameter`, the
     /// thread not modelled, by size.
     pub tap_drill: TapDrillTableSchema,
+    /// DIN 974-1's counterbores for ISO 4762's socket head cap screws: a hole's `head` of type
+    /// `counterbore`, its `diameter` and `depth`, by size.
+    pub counterbore: CounterboreTableSchema,
+    /// The 90° countersinks for ISO 10642's countersunk socket screws: a hole's `head` of
+    /// type `countersink`, its `diameter` and `angle`, by size.
+    pub countersink: CountersinkTableSchema,
 }
 
 /// What a table's values fill in a hole.
@@ -185,4 +242,79 @@ pub struct TapDrillRowSchema {
     pub pitch: Length,
     /// The tap drill's diameter.
     pub tap_drill: Length,
+}
+
+/// DIN 974-1's counterbores for ISO 4762's screws, with where they come from.
+#[derive(JsonSchema)]
+#[schemars(rename = "CounterboreTable", transform = wire_shape)]
+pub struct CounterboreTableSchema {
+    /// What its values fill: `head`.
+    pub fills: FillsSchema,
+    /// The standard the counterbores' diameters are from, `DIN 974-1:2008-02`.
+    pub standard: String,
+    /// The standard's title.
+    pub title: String,
+    /// The table the values were taken from, FreeCAD 1.1.3's, and each value that isn't its.
+    pub taken_from: String,
+    /// The published reproductions each row's diameter and depth were checked against, and
+    /// when they were read. A row they don't agree on isn't given.
+    pub checked_against: String,
+    /// The screw the counterbores are for: ISO 4762's socket head cap screws.
+    pub screw: String,
+    /// Each size, from the smallest.
+    pub rows: Vec<CounterboreRowSchema>,
+}
+
+/// A counterbore for one ISO 4762 screw size, which sinks the screw's head below the face:
+/// a hole's `head` of type `counterbore`.
+#[derive(JsonSchema)]
+#[schemars(rename = "CounterboreRow", transform = wire_shape)]
+pub struct CounterboreRowSchema {
+    /// The screw's size, `M6`.
+    pub size: String,
+    /// The screw's nominal diameter.
+    pub thread: Length,
+    /// The counterbore's diameter, DIN 974-1's series 1 (no washer): the head's `diameter`.
+    pub diameter: Length,
+    /// The counterbore's depth, the screw head's greatest height and an allowance (DIN 974-1
+    /// fixes no depth): the head's `depth`.
+    pub depth: Length,
+}
+
+/// The countersinks for ISO 10642's screws, with where they come from.
+#[derive(JsonSchema)]
+#[schemars(rename = "CountersinkTable", transform = wire_shape)]
+pub struct CountersinkTableSchema {
+    /// What its values fill: `head`.
+    pub fills: FillsSchema,
+    /// The standard, `ISO 10642`.
+    pub standard: String,
+    /// The standard's title.
+    pub title: String,
+    /// The table the values were taken from: FreeCAD 1.1.3's.
+    pub taken_from: String,
+    /// The published reproduction of the standard each row was checked against, and when
+    /// it was read. A row it doesn't agree with isn't given.
+    pub checked_against: String,
+    /// The screw the countersinks are for: ISO 10642's countersunk socket screws.
+    pub screw: String,
+    /// Every countersink's included angle, 90: the head's `angle`.
+    pub angle: Angle,
+    /// Each size, from the smallest.
+    pub rows: Vec<CountersinkRowSchema>,
+}
+
+/// A countersink for one ISO 10642 screw size: a hole's `head` of type `countersink`, at the
+/// table's `angle`.
+#[derive(JsonSchema)]
+#[schemars(rename = "CountersinkRow", transform = wire_shape)]
+pub struct CountersinkRowSchema {
+    /// The screw's size, `M6`.
+    pub size: String,
+    /// The screw's nominal diameter.
+    pub thread: Length,
+    /// The countersink's diameter at the face: ISO 10642's theoretical greatest head
+    /// diameter (dk) to a tenth of a millimetre, the screw's own head and not a countersink
+    /// standard's size. The head's `diameter`.
+    pub diameter: Length,
 }

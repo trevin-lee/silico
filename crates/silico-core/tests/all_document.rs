@@ -74,6 +74,8 @@ mod adversarial_document;
 mod adversarial_face_plane;
 #[path = "adversarial_fingerprint.rs"]
 mod adversarial_fingerprint;
+#[path = "adversarial_hole_sizes.rs"]
+mod adversarial_hole_sizes;
 #[path = "adversarial_mass_properties.rs"]
 mod adversarial_mass_properties;
 #[path = "adversarial_measures.rs"]
