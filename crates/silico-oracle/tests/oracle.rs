@@ -1,12 +1,15 @@
 //! The oracle's cases (tests/oracle/, protected) match FreeCAD; every operation has its
-//! cases; a sample of generated cases matches too (`pixi run oracle-sweep` runs 500); and
-//! the harness sees a wrong result. Needs the FreeCAD oracle (`pixi install -e oracle`) and
-//! the kernel worker built (`cargo nextest run --workspace` builds it).
+//! cases; every document there is laid out in canonical form; a sample of generated cases
+//! matches too (`pixi run oracle-sweep` runs 500); and the harness sees a wrong result.
+//! Needs the FreeCAD oracle (`pixi install -e oracle`) and the kernel worker built (`cargo
+//! nextest run --workspace` builds it).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use silico_core::document::{self, NamingScheme};
+use silico_core::naming::NAMING_SCHEMES_READ;
 use silico_oracle::{
     Case, Difference, Outcome, Tolerance, differences, generate, load, outcomes, run,
 };
@@ -61,6 +64,139 @@ fn every_operation_has_three_cases_one_near_a_tolerance_boundary() {
         assert!(
             all >= 3 && near >= 1,
             "{operation}: {all} cases, {near} near a tolerance boundary"
+        );
+    }
+}
+
+/// Every `.silico` file under `dir` and its subdirectories, sorted.
+fn documents_under(dir: &Path, found: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            documents_under(&path, found);
+        } else if path.extension().is_some_and(|e| e == "silico") {
+            found.push(path);
+        }
+    }
+}
+
+/// Whether `bytes`, a document, is laid out as the canonical writer lays it out, its header's
+/// naming scheme as it holds it: the writer's text of the document it reads as, with the
+/// writer's one line `  "naming": NUMBER,` (the scheme it writes) put back as the file's
+/// own (the line exactly `  "naming": N,`, N a scheme Silico reads), or taken out if it
+/// has none, must be its bytes. Substituted, not stripped from both, so a naming line out
+/// of its place or spelt otherwise is a difference too.
+fn laid_out_canonically(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+    let read = document::read(bytes).map_err(|e| format!("doesn't read: {e}"))?;
+    let written = document::write(&read).map_err(|e| format!("doesn't write: {e}"))?;
+    let writers = format!("  \"naming\": {},\n", NamingScheme::NUMBER);
+    if written.matches(&writers).count() != 1 {
+        return Err(format!("the writer's text doesn't hold {writers:?} once"));
+    }
+    let own = text
+        .split_inclusive('\n')
+        .find(|line| {
+            NAMING_SCHEMES_READ
+                .iter()
+                .any(|n| *line == format!("  \"naming\": {n},\n"))
+        })
+        .unwrap_or("");
+    let expected = written.replacen(&writers, own, 1);
+    if expected == text {
+        return Ok(());
+    }
+    let line = expected
+        .lines()
+        .zip(text.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| expected.lines().count().min(text.lines().count()));
+    Err(format!(
+        "not laid out in canonical form, from line {} (canonical: {:?})",
+        line + 1,
+        expected.lines().nth(line).unwrap_or("")
+    ))
+}
+
+/// Every document under tests/oracle is laid out in canonical form, as the writer lays it
+/// out (docs/design/m2.1-document-format.md, D7), keeping the naming scheme its header
+/// holds ([`laid_out_canonically`]). Layout alone: six of them still fail `silico fmt
+/// --check`, by design, since oracle files are the cases' inputs, not saves. A save would
+/// add the fingerprints a rebuild measures, raise their naming schemes to the one Silico
+/// writes, and solve sketches.silico's sketches from the off-true points both solvers start
+/// from (Fable's ruling within Trevin's approval, 2026-12-12).
+#[test]
+fn every_oracle_document_is_laid_out_in_canonical_form() {
+    let mut found = Vec::new();
+    documents_under(Path::new(CASES), &mut found);
+    assert!(!found.is_empty(), "no .silico document under {CASES}");
+    let wrong: Vec<String> = found
+        .iter()
+        .filter_map(|path| {
+            laid_out_canonically(&std::fs::read(path).unwrap())
+                .err()
+                .map(|why| format!("{}: {why}", path.display()))
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} oracle documents aren't in canonical form:\n{}",
+        wrong.len(),
+        found.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn the_layout_check_sees_each_way_a_document_leaves_the_canonical_layout() {
+    // The oracle documents all pass, so the check is shown failing here: on one of them
+    // spoiled in each way its rule must see, and passing on it as it is.
+    let text = std::fs::read_to_string(Path::new(CASES).join("measures/model.silico")).unwrap();
+    assert!(
+        text.contains("  \"naming\": 5,\n"),
+        "the case's header changed"
+    );
+    assert_eq!(laid_out_canonically(text.as_bytes()), Ok(()));
+    let spoiled = [
+        // A sketch's member pulled back onto the line before it: whitespace alone.
+        (
+            "a member off its line",
+            text.replacen("\n      \"type\": \"sketch\"", " \"type\": \"sketch\"", 1),
+        ),
+        // The naming line spelt otherwise, out of its place, or twice.
+        (
+            "the naming line respelt",
+            text.replacen("  \"naming\": 5,\n", "  \"naming\":5,\n", 1),
+        ),
+        (
+            "the naming line moved",
+            text.replacen("  \"naming\": 5,\n", "", 1).replacen(
+                "  \"silico\": 1,\n",
+                "  \"naming\": 5,\n  \"silico\": 1,\n",
+                1,
+            ),
+        ),
+        (
+            "the naming line twice",
+            text.replacen(
+                "  \"naming\": 5,\n",
+                "  \"naming\": 5,\n  \"naming\": 5,\n",
+                1,
+            ),
+        ),
+        // The last newline gone, or a line ending CRLF.
+        ("no final newline", text.trim_end_matches('\n').to_owned()),
+        ("a CRLF", text.replacen("{\n", "{\r\n", 1)),
+    ];
+    for (how, spoiled) in spoiled {
+        assert_ne!(spoiled, text, "{how}: the case's text has no such line");
+        assert!(
+            laid_out_canonically(spoiled.as_bytes()).is_err(),
+            "{how}: passed"
         );
     }
 }
