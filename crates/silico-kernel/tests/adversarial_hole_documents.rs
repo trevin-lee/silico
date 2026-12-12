@@ -461,6 +461,106 @@ fn a_hole_inside_the_others_union_is_or_isnt_warned_of() {
     assert!(said.is_empty(), "{said:?}");
 }
 
+#[test]
+fn a_hole_inside_the_others_union_drilled_last_by_id_is_named() {
+    // The same seven holes, the centre's point's ID now last (c0000009): by section 4.3's
+    // order the six cut first, and their union covers the centre's whole disc (each point
+    // of it within 1.61 of a neighbour's centre, under the radius 3), so the centre removes
+    // nothing: every piece of the plate it holds an earlier hole holds, and none of its
+    // faces is in the result. Named, as missed; the volume the seven's union as before.
+    let mut at_points: Vec<(&str, [f64; 2], bool)> = Vec::new();
+    let ids = [
+        "c0000001", "c0000002", "c0000003", "c0000004", "c0000005", "c0000006",
+    ];
+    for (k, id) in ids.iter().enumerate() {
+        let a = (k as f64) * PI / 3.0;
+        at_points.push((id, [2.0 * libm::cos(a), 2.0 * libm::sin(a)], false));
+    }
+    at_points.push(("c0000009", [0.0, 0.0], false));
+    let model = built(&with(
+        plate(),
+        &[
+            points("s0000002", "xy", &at_points),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "6",
+                NONE,
+                &through(false),
+            ),
+        ],
+    ));
+    let (r, big_r) = (3.0_f64, 2.0_f64);
+    let d = libm::sqrt(3.0) + 2.0 * libm::sqrt(2.0);
+    let phi = libm::atan2(d * 0.5, d * libm::sqrt(3.0) / 2.0 - big_r);
+    let area = 6.0 * (r * r * phi + r * big_r * libm::sin(phi));
+    assert_close(
+        "the seven holes' union",
+        removed(&model).unwrap(),
+        10.0 * area,
+        1e-9,
+    );
+    let said = warnings(&model);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(
+        said[0].code(),
+        silico_core::WarningCode::HolesChangedNothing
+    );
+    assert_eq!(said[0].elements(), ["c0000009"]);
+    assert_eq!(
+        said[0].message(),
+        "hole h0000001: the hole at point c0000009 of sketch s0000002 removes nothing (no face of it is in the result)"
+    );
+}
+
+#[test]
+fn the_grids_centre_drilled_last_by_id_cuts_its_core_and_isnt_named() {
+    // ⌀2 through holes at a 1.2 pitch, 3 × 3, as one hole's nine points, the centre's ID
+    // last (g0000009): its wall lies wholly inside its four neighbours, so none of its
+    // faces is in the result, yet it alone removes its core, 0.172807 mm² (silico-kernel's
+    // adversarial_hole_patterns, by hand) through the 10: it cuts, and isn't named. The
+    // nine's union, 178.896015, removed.
+    let mut at_points: Vec<(String, [f64; 2], bool)> = Vec::new();
+    let mut n = 0;
+    for i in 0..3 {
+        for j in 0..3 {
+            if (i, j) != (1, 1) {
+                n += 1;
+                let at = [1.2 * f64::from(i), 1.2 * f64::from(j)];
+                at_points.push((format!("g000000{n}"), at, false));
+            }
+        }
+    }
+    at_points.push(("g0000009".to_owned(), [1.2, 1.2], false));
+    let listed: Vec<(&str, [f64; 2], bool)> = at_points
+        .iter()
+        .map(|(id, at, construction)| (id.as_str(), *at, *construction))
+        .collect();
+    let model = built(&with(
+        plate(),
+        &[
+            points("s0000002", "xy", &listed),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "2",
+                NONE,
+                &through(false),
+            ),
+        ],
+    ));
+    assert_close(
+        "the nine holes' union",
+        removed(&model).unwrap(),
+        178.896_015_239_359_3,
+        1e-9,
+    );
+    let said = warnings(&model);
+    assert!(said.is_empty(), "{said:?}");
+}
+
 // ---------------------------------------------------------------------------------------
 // Where the sketch can't be placed, and bases passed through.
 // ---------------------------------------------------------------------------------------

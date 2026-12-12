@@ -292,7 +292,7 @@ impl History {
             if let Some(&input) = cell.iter().find(|&&i| i as usize >= inputs) {
                 return Err(format!(
                     "a cell is held by input {}, but the operation had {inputs}",
-                    input + 1
+                    u64::from(input) + 1
                 ));
             }
         }

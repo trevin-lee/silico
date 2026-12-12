@@ -395,4 +395,9 @@ fn a_copies_booleans_cells_name_only_its_inputs_each_set_once_in_order() {
         Err("a cell is held by input 4, but the operation had 3".to_owned())
     );
     assert_eq!(with(vec![vec![0, 2]]).validate(3), Ok(()));
+    // The last input a cell could name, worded without overflowing.
+    assert_eq!(
+        with(vec![vec![0, u32::MAX]]).validate(3),
+        Err("a cell is held by input 4294967296, but the operation had 3".to_owned())
+    );
 }
