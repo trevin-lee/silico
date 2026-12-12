@@ -571,7 +571,11 @@ pub fn outline(document: &Document) -> String {
                 document::NameField::Face | document::NameField::Removed(_) => "face".to_owned(),
                 document::NameField::Along(_)
                 | document::NameField::Axis
-                | document::NameField::Plane => field.to_string(),
+                | document::NameField::Plane
+                | document::NameField::From
+                | document::NameField::Hinge
+                | document::NameField::Point(_)
+                | document::NameField::SquareTo => field.to_string(),
             };
             let _ = writeln!(out, "  {label} {}", quoted(stored.as_str()));
         }
@@ -666,6 +670,10 @@ fn values(operation: &Operation) -> String {
             document::Plane::Face(face) => {
                 format!("plane.x {}, plane.reversed {}", face.x, face.reversed)
             }
+            document::Plane::Feature(on) => format!(
+                "plane.feature {}, plane.x {}, plane.reversed {}",
+                on.feature, on.x, on.reversed
+            ),
         },
         // Its edges follow, a line each.
         Operation::Fillet { base, radius, .. } => format!("base {base}, radius {radius}"),
@@ -747,9 +755,36 @@ fn values(operation: &Operation) -> String {
                 format!("base {base}"),
                 format!("copies {}", copies.type_name()),
             ];
-            if let Some(plane) = plane.origin() {
+            if plane.name().is_none() {
                 values.push(format!("plane {}", plane.as_str()));
             }
+            values.join(", ")
+        }
+        // Its names follow, a line each, by their paths.
+        Operation::Plane { method, reversed } => {
+            let mut values = vec![format!("method {}", method.type_name())];
+            match method {
+                document::PlaneMethod::Offset { from, distance } => {
+                    if from.name().is_none() {
+                        values.push(format!("method.from {}", from.as_str()));
+                    }
+                    values.push(format!("method.distance {distance}"));
+                }
+                document::PlaneMethod::Angle { from, hinge, angle } => {
+                    if from.name().is_none() {
+                        values.push(format!("method.from {}", from.as_str()));
+                    }
+                    if let Some(axis) = hinge.origin() {
+                        values.push(format!("method.hinge {}", axis.as_str()));
+                    }
+                    values.push(format!("method.angle {angle}"));
+                }
+                document::PlaneMethod::ThreePoints { .. } => {}
+                document::PlaneMethod::NormalToEdge { at, .. } => {
+                    values.push(format!("method.at {at}"));
+                }
+            }
+            values.push(format!("reversed {reversed}"));
             values.join(", ")
         }
         // Every value on its line, each by its path, as set_field names it.
