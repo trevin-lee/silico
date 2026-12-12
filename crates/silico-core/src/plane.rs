@@ -377,7 +377,7 @@ fn square_to(
 
 /// `placed`, if it's a plane a sketch can be placed on: finite, and its origin n·d within
 /// √3 · 1e6 mm of the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`), measured
-/// by the one measure a frame on it is ([`past_frame_reach`]: the length of n·d, which a
+/// as a frame on it measures its origin ([`past_frame_reach`]: the length of n·d, which a
 /// unit n only to rounding makes an ulp longer or shorter than |d|), so a plane placed is
 /// one a frame can be made on; else refused, naming the plane and its `method`.
 fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {

@@ -256,7 +256,7 @@ impl FaceFrame {
 /// How far `origin` is from the model's origin, if it's past [`MAX_FRAME_ORIGIN`]: the one
 /// measure of a sketch plane's reach, which [`FaceFrame::check`] takes of a frame's origin
 /// and a construction plane's placement of its origin n·d, so a plane placed is one a frame
-/// can be made on. An origin not finite is past it, or, with a NaN, unmeasured: none.
+/// can be made on. An infinite origin is past it; a NaN one gives none.
 pub fn past_frame_reach(origin: [f64; 3]) -> Option<f64> {
     let reach = vec3::norm(origin);
     (reach > MAX_FRAME_ORIGIN).then_some(reach)
