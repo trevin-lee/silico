@@ -287,6 +287,10 @@ pub enum FeatureOutcome {
     Blocked { on: FeatureId },
     /// A sketch, solved: it makes no solid. One that didn't solve is `Failed`, with why.
     Sketch(Arc<SketchSolution>),
+    /// A construction plane, placed: its normal and offset (docs/ports/construction-planes.md,
+    /// section 7.3). It makes no solid. One whose references are broken is `Broken`, one that
+    /// can't be placed `Failed`, with why.
+    Plane(crate::plane::PlaneAt),
     /// Suppressed (the M5.0 design's `suppress_feature`): not built, nor a sketch solved. A
     /// feature that consumes it builds on what stands for it, the nearest unsuppressed
     /// feature up its chain.
@@ -295,8 +299,8 @@ pub enum FeatureOutcome {
 
 impl FeatureOutcome {
     /// Why it failed, each error naming the feature: its failure, or its broken references
-    /// (the first hundred); none if it built, is blocked on another, is a sketch, or is
-    /// suppressed.
+    /// (the first hundred); none if it built, is blocked on another, is a sketch or a plane,
+    /// or is suppressed.
     pub fn errors(&self) -> &[Error] {
         match self {
             FeatureOutcome::Failed(error) => std::slice::from_ref(error),
@@ -304,6 +308,7 @@ impl FeatureOutcome {
             FeatureOutcome::Built { .. }
             | FeatureOutcome::Blocked { .. }
             | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Plane(_)
             | FeatureOutcome::Suppressed => &[],
         }
     }
@@ -461,6 +466,7 @@ impl Model {
                 | FeatureOutcome::Failed(_)
                 | FeatureOutcome::Blocked { .. }
                 | FeatureOutcome::Sketch(_)
+                | FeatureOutcome::Plane(_)
                 | FeatureOutcome::Suppressed => 0,
             })
             .sum()
@@ -559,6 +565,7 @@ impl Model {
             | FeatureOutcome::Broken { .. }
             | FeatureOutcome::Blocked { .. }
             | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Plane(_)
             | FeatureOutcome::Suppressed => None,
         }
     }
@@ -786,11 +793,21 @@ impl Model {
             .map(|diagnosed| diagnosed.as_ref().map(AsRef::as_ref))
     }
 
-    /// The frame the sketch `id`, on a face, sits on, as its rebuild resolved it from the
-    /// face (docs/ports/attacher.md, F1 and F2): none for a sketch on an origin plane, one
-    /// whose face couldn't be resolved, and a feature that isn't a sketch.
+    /// The frame the sketch `id`, on a face or a construction plane, sits on, as its rebuild
+    /// resolved it (docs/ports/attacher.md, F1 and F2): none for a sketch on an origin plane,
+    /// one whose face or plane couldn't be resolved, and a feature that isn't a sketch.
     pub fn frame(&self, id: &FeatureId) -> Option<&silico_protocol::FaceFrame> {
         self.frames.get(id)
+    }
+
+    /// The construction plane `id`, as its rebuild placed it (docs/ports/construction-planes.md,
+    /// section 7.3): none for a plane that couldn't be placed, and a feature that isn't a
+    /// plane.
+    pub fn plane(&self, id: &FeatureId) -> Option<&crate::plane::PlaneAt> {
+        match self.outcome(id)? {
+            FeatureOutcome::Plane(placed) => Some(placed),
+            _ => None,
+        }
     }
 
     /// For the sketch on a face `id`, blocked by the solids live at its place that its face
@@ -825,6 +842,7 @@ impl Model {
             | FeatureOutcome::Broken { .. }
             | FeatureOutcome::Blocked { .. }
             | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Plane(_)
             | FeatureOutcome::Suppressed => None,
         }
     }
@@ -1055,9 +1073,11 @@ impl<'a> Record<'a> {
                 .and_then(Fingerprint::of)
                 .map(Record::Fingerprint),
             FeatureOutcome::Sketch(solution) => Some(Record::Solve(solution)),
+            // A plane has nothing to record: no solid to fingerprint, no solve.
             FeatureOutcome::Failed(_)
             | FeatureOutcome::Broken { .. }
             | FeatureOutcome::Blocked { .. }
+            | FeatureOutcome::Plane(_)
             | FeatureOutcome::Suppressed => None,
         }
     }
@@ -1209,7 +1229,9 @@ impl StepState {
     /// The state a model's outcome says: none for a suppressed feature, which isn't listed.
     fn of_outcome(outcome: &FeatureOutcome) -> Option<Self> {
         Some(match outcome {
-            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) => StepState::Built,
+            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_) => {
+                StepState::Built
+            }
             FeatureOutcome::Blocked { .. } => StepState::Blocked,
             FeatureOutcome::Failed(_) | FeatureOutcome::Broken { .. } => {
                 if outcome.errors().iter().any(|e| e.code().is_kernel_fault()) {
@@ -2947,6 +2969,9 @@ struct PatternStep {
     /// instance after the first's copy, moved by it before the instance's placement; none
     /// for any other original.
     befores: Arc<[[f64; 3]]>,
+    /// A mirror's plane feature, as it was placed when the step was planned: none for any
+    /// other pattern, and a mirror about an origin plane or a face.
+    plane: Option<crate::plane::PlaneAt>,
 }
 
 /// What a pattern's step runs with ([`Engine::copied`]): its plan's entry, its step, its
@@ -3429,15 +3454,127 @@ struct Planned {
     suppressed: bool,
 }
 
-/// Where a sketch's face is, as a round of the rebuild plans it.
+/// Where a sketch on a face or a construction plane is, or where a plane is, as a round of
+/// the rebuild plans it.
 #[derive(Debug, Clone)]
 enum OnFace {
-    /// Not a sketch on a face.
+    /// Neither: a sketch on an origin plane, or a feature that's no sketch and no plane.
     No,
-    /// On a face whose solid isn't built yet: resolved in a later round.
+    /// On a face whose solid isn't built yet, or a plane not placed yet (or a plane naming an
+    /// element whose solid isn't built yet): resolved in a later round.
     Waits,
-    /// On a face resolved: its frame, or why it has none.
+    /// Resolved: a sketch's frame (`Placed::Frame`), a plane's normal and offset
+    /// (`Placed::Plane`), or why it has none.
     Placed(Placed),
+}
+
+/// The plane `plane` as the plan so far has it, `features` the features planned before it:
+/// placed, or waiting, or blocked on it (it failed, was blocked, or isn't planned).
+fn placing_of(
+    document: &Checked,
+    features: &[Planned],
+    plane: &FeatureId,
+) -> Result<crate::plane::PlaneAt, crate::plane::Stop> {
+    use crate::plane::Stop;
+    match document
+        .place(plane)
+        .and_then(|at| features.get(at))
+        .map(|planned| &planned.on_face)
+    {
+        Some(OnFace::Placed(Placed::Plane(at))) => Ok(*at),
+        Some(OnFace::Waits) => Err(Stop::Waits(plane.clone())),
+        _ => Err(Stop::Not(Placed::Blocked {
+            on: plane.clone(),
+            through: Vec::new(),
+        })),
+    }
+}
+
+/// The frame of the sketch `sketch` drawn on the plane `at` as `on` says (its x and its
+/// flip; docs/ports/construction-planes.md, section 7.3, as a face sketch's, F1 and F2), or
+/// why it has none: its x along the plane's normal (`reference_broken` on `plane.x`, the
+/// tokens that work its candidates), or its profile placed there past the model's reach
+/// ([`placeable`], `swept` its profile).
+fn on_plane(
+    document: &Checked,
+    sketch: &FeatureId,
+    on: &crate::document::FeaturePlane,
+    at: &crate::plane::PlaneAt,
+    swept: Option<&Swept>,
+) -> Placed {
+    use silico_protocol::FaceFrameError;
+    match at.frame(on.x, on.reversed) {
+        Ok(frame) => match placeable(document, sketch, frame, swept) {
+            Some(error) => Placed::Failed(error),
+            None => Placed::Frame(frame),
+        },
+        Err(FaceFrameError::AxisAlongNormal(off)) => Placed::Broken(crate::face_plane::parallel(
+            sketch,
+            on.x,
+            at.normal,
+            off,
+            crate::face_plane::On::Plane(&on.feature),
+        )),
+        Err(FaceFrameError::Invalid(invalid)) => Placed::Failed(
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "plane {}'s frame can't place a sketch: {}",
+                    on.feature, invalid.message
+                ),
+            )
+            .with_feature(sketch.as_str())
+            .with_parameter("plane")
+            .with_suggestion("put the sketch on a plane nearer the model's origin"),
+        ),
+    }
+}
+
+/// A plane's references as a plan finds them, before anything is built: the origin's planes
+/// and the planes planned before it. A plane that names an element isn't placed this way: it
+/// waits for the rounds.
+struct PlannedPlanes<'p> {
+    document: &'p Checked,
+    features: &'p [Planned],
+}
+
+impl PlannedPlanes<'_> {
+    fn unlooked(name: &crate::document::ElementName) -> crate::plane::Stop {
+        crate::plane::Stop::Not(Placed::Failed(silico_bug(&format!(
+            "a plane naming {} was placed before the rounds looked for it",
+            crate::references::cut_short(name.as_str())
+        ))))
+    }
+}
+
+impl crate::plane::References for PlannedPlanes<'_> {
+    fn plane(&mut self, plane: &FeatureId) -> Result<crate::plane::PlaneAt, crate::plane::Stop> {
+        placing_of(self.document, self.features, plane)
+    }
+
+    fn face(
+        &mut self,
+        name: &crate::document::ElementName,
+        _: crate::document::NameField,
+    ) -> Result<([f64; 3], [f64; 3]), crate::plane::Stop> {
+        Err(Self::unlooked(name))
+    }
+
+    fn edge(
+        &mut self,
+        name: &crate::document::ElementName,
+        _: crate::document::NameField,
+    ) -> Result<silico_protocol::EdgeDescription, crate::plane::Stop> {
+        Err(Self::unlooked(name))
+    }
+
+    fn vertex(
+        &mut self,
+        name: &crate::document::ElementName,
+        _: crate::document::NameField,
+    ) -> Result<[f64; 3], crate::plane::Stop> {
+        Err(Self::unlooked(name))
+    }
 }
 
 /// What a pattern's plan came to ([`Plan::pattern`]).
@@ -3840,17 +3977,9 @@ impl Plan {
                     }
                     Some(Naming::Operation(op.into()))
                 }
-                // A sketch makes no solid: nothing to build or name.
-                Made::Sketch => None,
-                // A plane makes no solid either; placing it is Planes 2's, so for now it's
-                // refused, naming it, and what names it is blocked on it.
-                Made::Plane => {
-                    refused = Some(
-                        crate::plane::not_placed(&feature.id, "method")
-                            .with_feature(feature.id.as_str()),
-                    );
-                    None
-                }
+                // A sketch makes no solid: nothing to build or name. Nor does a plane: it's
+                // placed as it's planned, or in the rounds (`on_face`).
+                Made::Sketch | Made::Plane => None,
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
                     (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
@@ -3941,12 +4070,45 @@ impl Plan {
                 _ => None,
             };
             let on_face = match &feature.operation {
-                Operation::Sketch(sketch) if sketch.plane.face().is_some() => {
-                    match frames.get(&feature.id) {
+                Operation::Sketch(sketch) => match &sketch.plane {
+                    crate::document::Plane::Origin(_) => OnFace::No,
+                    crate::document::Plane::Face(_) => match frames.get(&feature.id) {
                         Some(placed) => OnFace::Placed(placed.clone()),
                         None => OnFace::Waits,
+                    },
+                    // Placed as soon as its plane is, from its plane's normal and offset.
+                    crate::document::Plane::Feature(on) => {
+                        match placing_of(document, &plan.features, &on.feature) {
+                            Ok(at) => OnFace::Placed(on_plane(
+                                document,
+                                &feature.id,
+                                on,
+                                &at,
+                                swept.get(&feature.id),
+                            )),
+                            Err(crate::plane::Stop::Waits(_)) => OnFace::Waits,
+                            Err(crate::plane::Stop::Not(placed)) => OnFace::Placed(placed),
+                        }
                     }
-                }
+                },
+                // A plane that names an element of the model is placed in the rounds, once
+                // the solids that element can be in are built; one that names only origin
+                // planes and planes is placed now, from those.
+                Operation::Plane { method, reversed } => match frames.get(&feature.id) {
+                    Some(placed) => OnFace::Placed(placed.clone()),
+                    None if crate::plane::names_elements(method) => OnFace::Waits,
+                    None => {
+                        let mut found = PlannedPlanes {
+                            document,
+                            features: &plan.features,
+                        };
+                        match crate::plane::place(&feature.id, method, *reversed, &mut found) {
+                            Ok(at) => OnFace::Placed(Placed::Plane(at)),
+                            Err(crate::plane::Stop::Waits(_)) => OnFace::Waits,
+                            Err(crate::plane::Stop::Not(placed)) => OnFace::Placed(placed),
+                        }
+                    }
+                },
                 _ => OnFace::No,
             };
             let planes = feature
@@ -4347,15 +4509,18 @@ impl Plan {
         let Some(b) = base else {
             return planned;
         };
-        // A mirror about a plane feature waits on the plane, which isn't placed yet (Planes
-        // 2): it's blocked on it, with no steps.
-        if let Operation::Mirror {
-            plane: PlaneReference::Feature(_),
-            ..
-        } = operation
-        {
-            return planned;
-        }
+        // A mirror about a plane feature mirrors about the plane as it's placed: one that
+        // isn't placed yet, or can't be, leaves it no steps (it waits, or is blocked, on it).
+        let plane = match operation {
+            Operation::Mirror {
+                plane: PlaneReference::Feature(plane),
+                ..
+            } => match placing_of(document, &self.features, plane) {
+                Ok(at) => Some(at),
+                Err(_) => return planned,
+            },
+            _ => None,
+        };
         let (Some(base_key), Some(base_naming)) = (
             self.features.get(b).and_then(Planned::key),
             self.features.get(b).and_then(|p| p.naming_key),
@@ -4415,6 +4580,15 @@ impl Plan {
             }
         }
         digest.update(crate::pattern::values(operation).as_bytes());
+        // A mirror about a plane: the plane's normal and offset, by their bits, so an edit that
+        // moves the plane moves the key (docs/ports/construction-planes.md, section 7.4). A
+        // mirror about an origin plane or a face hashes nothing more.
+        if let Some(at) = plane {
+            digest.update(b"\nplane");
+            for c in at.normal.into_iter().chain([at.offset]) {
+                digest.update(c.to_bits().to_be_bytes());
+            }
+        }
         let instances: Arc<[Instance]> = crate::pattern::placed(operation).into();
         let index = self.features.len();
         let values = |copied: &str, step: usize| -> [u8; 32] {
@@ -4427,6 +4601,7 @@ impl Plan {
             base: b,
             instances: Arc::clone(&instances),
             befores: Arc::from([]),
+            plane,
         };
         if instances.is_empty() {
             // The identity: no copy placed, its references still resolved and checked.
@@ -4676,18 +4851,30 @@ impl Plan {
                     (OnFace::Placed(Placed::Broken(_)), _) => StepState::Failed,
                     (OnFace::Placed(Placed::Failed(error)), _) => StepState::failed(error),
                     (OnFace::Placed(Placed::Blocked { .. }), _) => StepState::Blocked,
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), Some(solved)) => {
-                        match &solved.result {
-                            Ok(_) => StepState::Built,
-                            Err(error) => StepState::failed(error),
-                        }
+                    // A sketch is placed on a frame, never as a plane.
+                    (
+                        OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)),
+                        Some(solved),
+                    ) => match &solved.result {
+                        Ok(_) => StepState::Built,
+                        Err(error) => StepState::failed(error),
+                    },
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)), None) => {
+                        StepState::Queued
                     }
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), None) => StepState::Queued,
                 }
             } else if planned.waits_on().any(unbuilt) {
                 StepState::Blocked
             } else if self.waits.contains(&i) {
                 StepState::Queued
+            } else if let OnFace::Placed(placed) = &planned.on_face {
+                // A plane, placed or not: it has no steps.
+                match placed {
+                    Placed::Plane(_) | Placed::Frame(_) => StepState::Built,
+                    Placed::Broken(_) => StepState::Failed,
+                    Placed::Failed(error) => StepState::failed(error),
+                    Placed::Blocked { .. } => StepState::Blocked,
+                }
             } else {
                 let own = if let Some(error) = &planned.refused {
                     Some(StepState::failed(error))
@@ -5298,8 +5485,9 @@ struct Rebuild<'a> {
 /// for its jobs starts with every frame placed ahead before it.
 #[derive(Default)]
 struct Ahead {
-    /// Each sketch placed ahead: its face's frame.
-    frames: BTreeMap<FeatureId, silico_protocol::FaceFrame>,
+    /// Each sketch placed ahead, its face's frame (`Placed::Frame`); and each plane placed
+    /// ahead, its normal and offset (`Placed::Plane`).
+    frames: BTreeMap<FeatureId, Placed>,
     /// The sketches, by place, whose faces were found settled but on no frame (refused,
     /// blocked, or found by a name no solid built from its makers holds): left for the end
     /// of the round that places them, as every refusal is, since a broken name's candidates
@@ -5309,8 +5497,9 @@ struct Ahead {
 
 /// What a look ahead finds of a sketch's face ([`ahead_faces`]).
 enum Look {
-    /// Placed on this frame, its face's solids settled.
-    Frame(silico_protocol::FaceFrame),
+    /// A sketch placed on this frame (`Placed::Frame`), or a plane placed here
+    /// (`Placed::Plane`), the solids its references are in settled.
+    Placed(Placed),
     /// Settled, but on no frame: left for its round's end.
     Left,
     /// Not settled yet: the features, by place, that its face's solids are made from
@@ -5685,8 +5874,8 @@ fn keys_of(plan: &Plan) -> Arc<BTreeSet<Key>> {
 /// they don't hold yet.
 fn with_ahead(frames: &BTreeMap<FeatureId, Placed>, ahead: &Ahead) -> BTreeMap<FeatureId, Placed> {
     let mut with = frames.clone();
-    for (id, frame) in &ahead.frames {
-        with.entry(id.clone()).or_insert(Placed::Frame(*frame));
+    for (id, placed) in &ahead.frames {
+        with.entry(id.clone()).or_insert_with(|| placed.clone());
     }
     with
 }
@@ -6963,13 +7152,16 @@ impl<K: Kernel + 'static> Engine<K> {
                     continue;
                 };
                 match look {
-                    Look::Frame(frame)
+                    Look::Placed(Placed::Frame(frame))
                         if placeable(document, &sketch, frame, first.swept.get(&sketch))
                             .is_none() =>
                     {
-                        placed.push((sketch, frame));
+                        placed.push((sketch, Placed::Frame(frame)));
                     }
-                    Look::Frame(_) | Look::Left => {
+                    Look::Placed(Placed::Plane(plane)) => {
+                        placed.push((sketch, Placed::Plane(plane)));
+                    }
+                    Look::Placed(_) | Look::Left => {
                         ahead.left.insert(at);
                     }
                     Look::Unsettled(features) => unsettled.push((at, features)),
@@ -7261,7 +7453,7 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
             }
         };
-        let resolved = crate::pattern::resolve(id, operation, &mut geometry);
+        let resolved = crate::pattern::resolve(id, operation, job.pattern.plane, &mut geometry);
         if superseded {
             return Ran::Made(Outcome::Superseded);
         }
@@ -7659,14 +7851,21 @@ fn placed_faces(
         .filter(|(_, planned)| matches!(planned.on_face, OnFace::Waits))
         .map(|(at, _)| at);
     let maker = |f: &FeatureId| plan.maker(f);
+    // The planes placed so far in this look, for a plane built on one placed before it here.
+    let mut planes: BTreeMap<FeatureId, Placed> = BTreeMap::new();
     let found = faces_at(
         document,
         model,
         &plan.waits,
         waiting,
         &maker,
-        |sketch, face, related, others, _| {
-            crate::face_plane::place(sketch, face, related, others, &maker)
+        |feature, related, others, _| {
+            let made = resolved(document, plan, feature, related, others, &maker, &planes);
+            if let (Operation::Plane { .. }, Resolved::Placed(placed)) = (&feature.operation, &made)
+            {
+                planes.insert(feature.id.clone(), placed.clone());
+            }
+            made
         },
     );
     for (sketch, found) in found {
@@ -7700,6 +7899,166 @@ fn placed_faces(
     faces
 }
 
+/// What a round finds of `feature`, a sketch on a face or a plane that names an element of
+/// the model, among `related` and `others`, the solids live at its place ([`faces_at`]): a
+/// sketch's face placed by `face_plane::place`; a plane by `plane::place`, its references
+/// found as a face sketch's face is ([`LivePlanes`]), a plane it's built on as `planes` (those
+/// placed earlier in the same look) or the plan has it.
+fn resolved<'m>(
+    document: &Checked,
+    plan: &Plan,
+    feature: &crate::document::Feature,
+    related: &[Live<'m>],
+    others: &dyn Fn() -> Vec<Live<'m>>,
+    maker: &dyn Fn(&FeatureId) -> Option<Maker>,
+    planes: &BTreeMap<FeatureId, Placed>,
+) -> crate::face_plane::Resolved {
+    use crate::face_plane::Resolved;
+    use crate::plane::Stop;
+    match &feature.operation {
+        Operation::Sketch(drawn) => match drawn.plane.face() {
+            Some(face) => crate::face_plane::place(&feature.id, face, related, others, maker),
+            None => Resolved::Placed(Placed::Failed(
+                silico_bug("a sketch on no face was looked for as one on a face")
+                    .with_feature(feature.id.as_str()),
+            )),
+        },
+        Operation::Plane { method, reversed } => {
+            let mut found = LivePlanes {
+                document,
+                plan,
+                plane: &feature.id,
+                related,
+                others,
+                maker,
+                planes,
+            };
+            match crate::plane::place(&feature.id, method, *reversed, &mut found) {
+                Ok(at) => Resolved::Placed(Placed::Plane(at)),
+                Err(Stop::Waits(on)) => Resolved::Waits(on),
+                Err(Stop::Not(placed)) => Resolved::Placed(placed),
+            }
+        }
+        _ => Resolved::Placed(Placed::Failed(
+            silico_bug("a feature that's no sketch or plane was looked for as one")
+                .with_feature(feature.id.as_str()),
+        )),
+    }
+}
+
+/// A plane's references as a round finds them, among the solids live at its place: each name
+/// looked for as a face sketch's face is (`face_plane::found_element`), in the solids built
+/// from its makers, `related`, `others` read for a broken one's candidates; and a plane it's
+/// built on as those placed earlier in the same look, `planes`, or the plan has it.
+struct LivePlanes<'r, 'm> {
+    document: &'r Checked,
+    plan: &'r Plan,
+    plane: &'r FeatureId,
+    related: &'r [Live<'m>],
+    others: &'r dyn Fn() -> Vec<Live<'m>>,
+    maker: &'r dyn Fn(&FeatureId) -> Option<Maker>,
+    planes: &'r BTreeMap<FeatureId, Placed>,
+}
+
+impl LivePlanes<'_, '_> {
+    /// The element of `kind` that `name`, in `field`, names.
+    fn found(
+        &self,
+        name: &crate::document::ElementName,
+        field: crate::document::NameField,
+        kind: ElementKind,
+    ) -> Result<crate::face_plane::Found, crate::plane::Stop> {
+        use crate::face_plane::Found;
+        use crate::plane::Stop;
+        let seeker = crate::face_plane::Seeker::plane(self.plane, field);
+        match crate::face_plane::found_element(
+            &seeker,
+            name.as_str(),
+            kind,
+            self.related,
+            self.others,
+            self.maker,
+        ) {
+            Ok(Found::Not(placed)) => Err(Stop::Not(placed)),
+            // As met: describing the solid, which names no feature of its own.
+            Ok(Found::Undescribed(error)) => Err(Stop::Not(Placed::Failed(error))),
+            Ok(found) => Ok(found),
+            Err(on) => Err(Stop::Waits(on)),
+        }
+    }
+
+    /// A bug's stop: an element found as another kind than its field's.
+    fn retyped(&self, field: crate::document::NameField) -> crate::plane::Stop {
+        crate::plane::Stop::Not(Placed::Failed(
+            silico_bug(&format!(
+                "a plane's {field} was found as another kind of element than it names"
+            ))
+            .with_feature(self.plane.as_str()),
+        ))
+    }
+}
+
+impl crate::plane::References for LivePlanes<'_, '_> {
+    fn plane(&mut self, plane: &FeatureId) -> Result<crate::plane::PlaneAt, crate::plane::Stop> {
+        use crate::plane::Stop;
+        match self.planes.get(plane) {
+            Some(Placed::Plane(at)) => Ok(*at),
+            Some(_) => Err(Stop::Not(Placed::Blocked {
+                on: plane.clone(),
+                through: Vec::new(),
+            })),
+            None => placing_of(self.document, &self.plan.features, plane),
+        }
+    }
+
+    fn face(
+        &mut self,
+        name: &crate::document::ElementName,
+        field: crate::document::NameField,
+    ) -> Result<([f64; 3], [f64; 3]), crate::plane::Stop> {
+        match self.found(name, field, ElementKind::Face)? {
+            crate::face_plane::Found::Plane { normal, location } => {
+                match silico_protocol::FaceFrame::unit_normal(normal) {
+                    Ok(normal) => Ok((normal, location)),
+                    // `describe` gives a plane's normal as a unit, to its tolerance: one that
+                    // isn't is a fault in Silico's.
+                    Err(invalid) => Err(crate::plane::Stop::Not(Placed::Failed(
+                        silico_bug(&format!(
+                            "the kernel described a plane's face so no plane can be made of it: {}",
+                            invalid.message
+                        ))
+                        .with_feature(self.plane.as_str())
+                        .with_elements([crate::references::cut_short(name.as_str())]),
+                    ))),
+                }
+            }
+            _ => Err(self.retyped(field)),
+        }
+    }
+
+    fn edge(
+        &mut self,
+        name: &crate::document::ElementName,
+        field: crate::document::NameField,
+    ) -> Result<silico_protocol::EdgeDescription, crate::plane::Stop> {
+        match self.found(name, field, ElementKind::Edge)? {
+            crate::face_plane::Found::Edge(edge) => Ok(edge),
+            _ => Err(self.retyped(field)),
+        }
+    }
+
+    fn vertex(
+        &mut self,
+        name: &crate::document::ElementName,
+        field: crate::document::NameField,
+    ) -> Result<[f64; 3], crate::plane::Stop> {
+        match self.found(name, field, ElementKind::Vertex)? {
+            crate::face_plane::Found::Vertex(point) => Ok(point),
+            _ => Err(self.retyped(field)),
+        }
+    }
+}
+
 /// What a look ahead ([`Engine::look_ahead`]) finds of the face of each sketch at `sketches`
 /// (places of sketches on faces `plan` has waiting), in `model`, the model of `plan` as far
 /// as the round has built it (`done`, with the measures still to come `measuring`), looked
@@ -7722,13 +8081,15 @@ fn ahead_faces(
 ) -> Vec<(FeatureId, Look)> {
     use crate::face_plane::Resolved;
     let maker = |f: &FeatureId| plan.maker(f);
+    // The planes placed so far in this look, for a plane built on one placed before it here.
+    let mut planes: BTreeMap<FeatureId, Placed> = BTreeMap::new();
     let found = faces_at(
         document,
         model,
         &plan.waits,
         sketches,
         &maker,
-        |sketch, face, related, others, tails| {
+        |feature, related, others, tails| {
             let described = related.iter().all(|solid| {
                 matches!(
                     solid,
@@ -7739,8 +8100,14 @@ fn ahead_faces(
                 )
             });
             if described {
-                return match crate::face_plane::place(sketch, face, related, others, &maker) {
-                    Resolved::Placed(Placed::Frame(frame)) => Look::Frame(frame),
+                let made = resolved(document, plan, feature, related, others, &maker, &planes);
+                return match made {
+                    Resolved::Placed(placed @ (Placed::Frame(_) | Placed::Plane(_))) => {
+                        if let Placed::Plane(_) = placed {
+                            planes.insert(feature.id.clone(), placed.clone());
+                        }
+                        Look::Placed(placed)
+                    }
                     Resolved::Placed(_) | Resolved::Waits(_) => Look::Left,
                 };
             }
@@ -7797,8 +8164,20 @@ pub(crate) fn default_x(document: &Checked, model: &Model, at: usize) -> Option<
         &BTreeSet::new(),
         [at],
         &maker,
-        |sketch, face, related, others, _| {
-            crate::face_plane::default_x(sketch, &face.face, related, others, &maker)
+        |sketch, related, others, _| match &sketch.operation {
+            Operation::Sketch(drawn) => match drawn.plane.face() {
+                Some(face) => {
+                    crate::face_plane::default_x(&sketch.id, &face.face, related, others, &maker)
+                }
+                None => Defaulted::Undescribed(
+                    silico_bug("a sketch on no face was looked for as one on a face")
+                        .with_feature(sketch.id.as_str()),
+                ),
+            },
+            _ => Defaulted::Undescribed(
+                silico_bug("a feature that isn't a sketch was looked for as one on a face")
+                    .with_feature(sketch.id.as_str()),
+            ),
         },
     );
     let (sketch, found) = found.into_iter().next()?;
@@ -7839,8 +8218,7 @@ fn faces_at<'m, R>(
     sketches: impl IntoIterator<Item = usize>,
     maker: &dyn Fn(&FeatureId) -> Option<Maker>,
     mut resolve: impl FnMut(
-        &FeatureId,
-        &crate::document::FacePlane,
+        &crate::document::Feature,
         &[Live<'m>],
         &dyn Fn() -> Vec<Live<'m>>,
         &BTreeSet<usize>,
@@ -7911,7 +8289,9 @@ fn faces_at<'m, R>(
                 solid: feature.id.clone(),
             })),
             // Not live: a sketch makes no solid, and a suppressed feature is left out.
-            FeatureOutcome::Sketch(_) | FeatureOutcome::Suppressed => None,
+            FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_) | FeatureOutcome::Suppressed => {
+                None
+            }
         }
     };
     // Each maker's chain of consumers, by place, walked once a round on first need: its
@@ -7942,13 +8322,10 @@ fn faces_at<'m, R>(
         let Some(sketch) = features.get(at) else {
             continue;
         };
-        let face = match &sketch.operation {
-            Operation::Sketch(drawn) => drawn.plane.face(),
-            _ => None,
-        };
-        let Some(face) = face else {
+        let names = looked_for(sketch);
+        if names.is_empty() {
             continue;
-        };
+        }
         face_walked(1);
         for (j, feature) in features.iter().enumerate().take(at).skip(reached) {
             face_walked(1);
@@ -7963,14 +8340,16 @@ fn faces_at<'m, R>(
         // The features before it its name's makers, by place; and the solid of each one's
         // chain live here, its last link before the sketch: unless a link before the
         // sketch waits, when it waits for that link's.
-        let makers: BTreeSet<usize> = crate::naming::Name::parse(face.face.as_str(), maker)
-            .map(|name| {
+        let makers: BTreeSet<usize> = names
+            .iter()
+            .filter_map(|text| crate::naming::Name::parse(text, maker).ok())
+            .flat_map(|name| {
                 name.features()
                     .into_iter()
                     .filter_map(|id| document.place(id).filter(|&p| p < at))
-                    .collect()
+                    .collect::<Vec<_>>()
             })
-            .unwrap_or_default();
+            .collect();
         let mut tails: BTreeSet<usize> = BTreeSet::new();
         let mut waits_on = None;
         for maker in makers {
@@ -8020,10 +8399,32 @@ fn faces_at<'m, R>(
                 .filter_map(|&j| live(j, features.get(j)?)?.ok())
                 .collect()
         };
-        let made = resolve(&sketch.id, face, &related, &others, &tails);
+        let made = resolve(sketch, &related, &others, &tails);
         found.push((sketch.id.clone(), AtPlace::Found(made)));
     }
     found
+}
+
+/// The names of elements of the model that `feature` is placed by, looked for in the solids
+/// live at its place: a sketch on a face's face; a construction plane's references that are
+/// names (its `from` face, its hinge, its points, its edge), in the order it stores them.
+/// None for any other feature, and for a plane that names no element (it's placed as it's
+/// planned, from the origin's planes and other planes).
+fn looked_for(feature: &crate::document::Feature) -> Vec<&str> {
+    match &feature.operation {
+        Operation::Sketch(drawn) => drawn
+            .plane
+            .face()
+            .map(|face| face.face.as_str())
+            .into_iter()
+            .collect(),
+        Operation::Plane { .. } => feature
+            .operation
+            .stored_names()
+            .map(|(_, name)| name.as_str())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -8127,6 +8528,7 @@ fn model(
                 _,
                 FeatureOutcome::Built { .. }
                 | FeatureOutcome::Sketch(_)
+                | FeatureOutcome::Plane(_)
                 | FeatureOutcome::Suppressed,
             ))
             | None => None,
@@ -8163,15 +8565,39 @@ fn model(
                         silico_bug("a sketch's face was never resolved")
                             .with_feature(planned.id.as_str()),
                     ),
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), Some(solved)) => {
-                        match &solved.result {
-                            Ok(solution) => FeatureOutcome::Sketch(Arc::clone(solution)),
-                            Err(error) => FeatureOutcome::Failed(error.clone()),
-                        }
-                    }
-                    (OnFace::No | OnFace::Placed(Placed::Frame(_)), None) => {
+                    // A sketch is placed on a frame, never as a plane.
+                    (
+                        OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)),
+                        Some(solved),
+                    ) => match &solved.result {
+                        Ok(solution) => FeatureOutcome::Sketch(Arc::clone(solution)),
+                        Err(error) => FeatureOutcome::Failed(error.clone()),
+                    },
+                    (OnFace::No | OnFace::Placed(Placed::Frame(_) | Placed::Plane(_)), None) => {
                         FeatureOutcome::Failed(
                             silico_bug("a sketch wasn't solved").with_feature(planned.id.as_str()),
+                        )
+                    }
+                }
+            }
+            // A plane: placed, or why not, as the plan or the rounds found it.
+            (None, None) if matches!(planned.on_face, OnFace::Placed(_) | OnFace::Waits) => {
+                match &planned.on_face {
+                    OnFace::Placed(Placed::Plane(at)) => FeatureOutcome::Plane(*at),
+                    OnFace::Placed(Placed::Broken(error)) => FeatureOutcome::Broken {
+                        errors: vec![error.clone()],
+                        total: 1,
+                    },
+                    OnFace::Placed(Placed::Blocked { on, .. }) => {
+                        FeatureOutcome::Blocked { on: on.clone() }
+                    }
+                    OnFace::Placed(Placed::Failed(error)) => FeatureOutcome::Failed(error.clone()),
+                    // Every round places the first plane waiting: one left waiting, or placed
+                    // on a sketch's frame, is a bug.
+                    OnFace::Placed(Placed::Frame(_)) | OnFace::Waits | OnFace::No => {
+                        FeatureOutcome::Failed(
+                            silico_bug("a plane was never placed")
+                                .with_feature(planned.id.as_str()),
                         )
                     }
                 }
@@ -8219,6 +8645,7 @@ fn model(
             | FeatureOutcome::Broken { .. }
             | FeatureOutcome::Blocked { .. }
             | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Plane(_)
             | FeatureOutcome::Suppressed => None,
         })
         .collect::<Vec<_>>();

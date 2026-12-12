@@ -37,7 +37,7 @@ use crate::drag::DragStop;
 use crate::extend;
 use crate::face_plane::{Defaulted, Placed};
 use crate::naming::{Maker, Name};
-use crate::recompute::Model;
+use crate::recompute::{FeatureOutcome, Model};
 use crate::references::{CANDIDATES, cut_short};
 use crate::sketch::SketchSolver;
 use crate::{Error, ErrorCode};
@@ -980,9 +980,10 @@ fn new_feature(
 /// it, with the new sketch's ID as the feature.
 const FACE_PATH: &str = "plane.face";
 
-/// Whether `feature`, an `add_feature` request's feature, is a sketch on a face whose plane
-/// leaves out its `x`, or gives it as `null`, which is the same (M4.1 section 5: the core
-/// names the face's `default_x`, F1; the document always holds `x`, so the reader never
+/// Whether `feature`, an `add_feature` request's feature, is a sketch on a face or a plane
+/// feature whose plane leaves out its `x`, or gives it as `null`, which is the same (M4.1
+/// section 5: the core names the face's or the plane's `default_x`, F1; docs/ports/
+/// construction-planes.md, section 7.2; the document always holds `x`, so the reader never
 /// takes a plane without one). If so, its `x` is given meanwhile as `+x`, any token, so the
 /// rest of the feature is read and put through the gate as it will be, which no token
 /// changes: [`with_default_x`] then puts the face's own in its place. Only a sketch has a
@@ -998,9 +999,9 @@ pub(super) fn leaves_out_x(feature: &mut Node) -> bool {
     else {
         return false;
     };
-    // A plane feature's `x` is never defaulted yet (docs/ports/construction-planes.md,
-    // Planes 2): the reader refuses a plane that leaves it out.
-    if !plane.iter().any(|m| m.key == "face") {
+    // A face plane's, or a plane feature's (docs/ports/construction-planes.md, section 7.2):
+    // an origin plane is a word, with no `x`.
+    if !plane.iter().any(|m| m.key == "face" || m.key == "feature") {
         return false;
     }
     let meanwhile = || Node {
@@ -1046,6 +1047,14 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
     let Gated::Checked(checked) = trial.gated() else {
         return Err(bug("a feature added through the gate isn't in a checked document").into());
     };
+    let on = match checked.document().features.get(index).map(|f| &f.operation) {
+        Some(Operation::Sketch(sketch)) => sketch.plane.feature().map(|on| on.feature.clone()),
+        _ => None,
+    };
+    if let Some(plane) = on {
+        let token = plane_default_x(model, checked, index, &plane)?;
+        return defaulted(checked, index, rewired, token);
+    }
     let face = match checked.document().features.get(index).map(|f| &f.operation) {
         Some(Operation::Sketch(sketch)) => sketch.plane.face().map(|plane| plane.face.clone()),
         _ => None,
@@ -1077,14 +1086,28 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
             return Err(bug("the sketch added for its face's default x wasn't looked at").into());
         }
     };
+    defaulted(checked, index, rewired, token)
+}
+
+/// The document `checked` with the sketch at `index` given `token` as its plane's `x`, put
+/// through the gate again: the sketch added, inserted as it was (`rewired`).
+fn defaulted(
+    checked: &Checked,
+    index: usize,
+    rewired: Vec<Rewired>,
+    token: AxisToken,
+) -> Result<Inserted, Problems> {
     let mut document = checked.document().clone();
     if let Some(Operation::Sketch(sketch)) = document
         .features
         .get_mut(index)
         .map(|feature| &mut feature.operation)
-        && let document::Plane::Face(plane) = &mut sketch.plane
     {
-        plane.x = token;
+        match &mut sketch.plane {
+            document::Plane::Face(plane) => plane.x = token,
+            document::Plane::Feature(on) => on.x = token,
+            document::Plane::Origin(_) => {}
+        }
     }
     let candidate = candidate(&document, "feature")?;
     let feature = candidate
@@ -1100,6 +1123,52 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
         rewired,
         candidate,
     })
+}
+
+/// The default `x` of the sketch at `index` of `checked`, on the plane feature `plane`: the
+/// plane's `default_x` (F1's token for its normal) as `model`, the model of the document the
+/// sketch was added to, placed it, every feature before the sketch being that document's.
+/// Refused, the edit not made, naming the new sketch and `plane.feature`, where the plane
+/// isn't placed: saying which feature it failed at, or with the kernel's fault itself, if one
+/// stopped it, as every read of a solid refuses one.
+fn plane_default_x(
+    model: &Model,
+    checked: &Checked,
+    index: usize,
+    plane: &FeatureId,
+) -> Result<AxisToken, Problems> {
+    if let Some(at) = model.plane(plane) {
+        return Ok(at.default_x());
+    }
+    let sketch = sketch_id(checked, index)?;
+    let root = match model.outcome(plane) {
+        Some(FeatureOutcome::Blocked { on }) => on.clone(),
+        _ => plane.clone(),
+    };
+    if let Some(fault) = model.outcome(&root).and_then(|outcome| {
+        outcome
+            .errors()
+            .iter()
+            .find(|error| error.code().is_kernel_fault())
+    }) {
+        return Err(worded_of(fault, &root).into());
+    }
+    let why = if &root == plane {
+        "didn't place".to_owned()
+    } else {
+        format!("is blocked on {root}")
+    };
+    Err(Error::new(
+        ErrorCode::InvalidInput,
+        format!("plane.feature, {plane}, {why}, so the plane's default x isn't known"),
+    )
+    .with_feature(sketch.as_str())
+    .with_parameter("plane.feature")
+    .with_element(plane.as_str())
+    .with_suggestion(format!(
+        "mend {root} first (`check` says why it failed), or give plane.x to add the sketch all the same"
+    ))
+    .into())
 }
 
 /// The ID of the feature at `index` of `checked`: the sketch added.
@@ -1146,7 +1215,9 @@ fn no_default(placed: Placed, model: &Model, sketch: &FeatureId, face: &str) -> 
             ))
             .into()
         }
-        Placed::Frame(_) => bug("a face's default x was refused with a frame").into(),
+        Placed::Frame(_) | Placed::Plane(_) => {
+            bug("a face's default x was refused with a frame").into()
+        }
     }
 }
 

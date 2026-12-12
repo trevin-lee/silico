@@ -384,7 +384,19 @@ fn resolved(
         };
         described.ok_or_else(|| bug(id, "a pattern's reference was found, but not described"))
     };
-    crate::pattern::resolve(id, operation, &mut geometry)
+    // A mirror's plane feature, as the model placed it: one that isn't placed blocks the
+    // mirror, which its own problems say.
+    let plane = match operation {
+        Operation::Mirror {
+            plane: crate::document::PlaneReference::Feature(plane),
+            ..
+        } => match model.plane(plane) {
+            Some(at) => Some(*at),
+            None => return Err(Unresolved::Unbuilt),
+        },
+        _ => None,
+    };
+    crate::pattern::resolve(id, operation, plane, &mut geometry)
         .map_err(|error| Unresolved::Because(vec![worded(&error)]))
 }
 

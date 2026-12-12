@@ -347,20 +347,24 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
                 problems: 0,
                 warnings: 0,
             },
-            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) if unmeasured.contains(id) => {
+            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_)
+                if unmeasured.contains(id) =>
+            {
                 unknown
             }
-            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) => Mark {
-                health: if drifts > 0 {
-                    Health::Error
-                } else if warned > 0 {
-                    Health::Warning
-                } else {
-                    Health::Healthy
-                },
-                problems: drifts,
-                warnings: warned,
-            },
+            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_) => {
+                Mark {
+                    health: if drifts > 0 {
+                        Health::Error
+                    } else if warned > 0 {
+                        Health::Warning
+                    } else {
+                        Health::Healthy
+                    },
+                    problems: drifts,
+                    warnings: warned,
+                }
+            }
         };
         marks.insert(id.clone(), mark);
     }

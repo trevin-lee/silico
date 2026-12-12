@@ -2,8 +2,10 @@
 //! 7.1, 7.2, 7.4, and 7.5): each method read exactly and written back byte for byte, a sketch
 //! on a plane and a mirror about one alike; the reader's and the gate's refusals, each with
 //! its parameter and its words; the timeline's edits and suppression, a sketch, a plane, or a
-//! mirror naming a plane a child of it; and the rebuild, which refuses a plane, naming it,
-//! until planes are placed (Planes 2), and blocks what names it on it. The canonical text and
+//! mirror naming a plane a child of it; and the rebuild (Planes 2, sections 7.3 and 7.4), on
+//! the fake kernel: each plane placed, or refused, a sketch on one on its frame, a mirror
+//! about one mirrored about it, its key holding the plane, and what uses a plane that didn't
+//! place blocked on it. The canonical text and
 //! every message are written out by hand from the note and the format's rules
 //! (docs/design/m2.1-document-format.md, D7).
 
@@ -906,40 +908,64 @@ fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> std::sync::Ar
 }
 
 #[test]
-fn a_planes_rebuild_is_refused_naming_it_and_what_names_it_is_blocked_on_it() {
+fn each_plane_is_placed_or_refused_in_the_rebuild_and_what_uses_one_is_built_on_it() {
+    // On the fake, whose faces are typed no plane, whose edges no curve, and whose vertices
+    // all lie on the x axis (each at (n, 0, 0)): the lid plane, 20 from xy, is placed, +Z
+    // through z = 20; the ramp's `from` is a face typed no plane, broken, its candidates the
+    // live solids' planar faces (none); the section's edge is neither straight nor
+    // circular; the corners lie on one line. A sketch on the lid sits on its frame, and its
+    // pad and a mirror about the lid build.
     let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
     let mut features = planed();
-    // A box on its own, which builds whatever the planes do.
     features.push(box_at("b0000001", [50.0, 0.0, 0.0], 1.0, 1.0, 1.0));
     let model = published(&engine, &strs(&features));
-    let blocked_on = |feature: &str| match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Blocked { on }) => Some(on.to_string()),
-        _ => None,
+    let lid = model.plane(&id("w0000001")).copied();
+    assert_eq!(
+        lid.map(|at| (at.normal, at.offset)),
+        Some(([0.0, 0.0, 1.0], 20.0))
+    );
+    let Some(FeatureOutcome::Broken { errors, total: 1 }) = model.outcome(&id("w0000002")) else {
+        panic!("{:?}", model.outcome(&id("w0000002")));
     };
-    for plane in ["w0000001", "w0000002", "w0000003", "w0000004"] {
-        let Some(FeatureOutcome::Failed(error)) = model.outcome(&id(plane)) else {
-            panic!("{plane}: {:?}", model.outcome(&id(plane)));
-        };
-        assert_eq!(error.code(), ErrorCode::InvalidInput);
-        assert_eq!(error.feature(), Some(plane));
-        assert_eq!(error.parameter(), Some("method"));
-        assert_eq!(
-            error.message(),
-            format!(
-                "plane {plane} isn't placed: this version of Silico reads and checks construction planes but doesn't place them yet"
-            )
-        );
-        assert_eq!(
-            error.suggestion(),
-            Some(
-                "sketch on an origin plane or a planar face, or mirror about one, until planes are placed"
-            )
-        );
-    }
-    for user in ["s0000002", "p0000002", "m0000001"] {
-        assert_eq!(blocked_on(user).as_deref(), Some("w0000001"), "{user}");
-    }
-    for built in ["p0000001", "b0000001"] {
+    assert_eq!(errors[0].code(), ErrorCode::ReferenceBroken);
+    assert_eq!(errors[0].feature(), Some("w0000002"));
+    assert_eq!(errors[0].parameter(), Some("method.from"));
+    assert_eq!(errors[0].elements(), [TOP]);
+    // A name past 40 characters is quoted as its first 40 and an ellipsis (`json::shown`).
+    assert_eq!(
+        errors[0].message(),
+        "method.from, \"p0000001.pad.Face(G s0000001.sketch.Face\"…, names a face that isn't planar: OCCT types its surface a other, and a plane is built only on a face typed a plane"
+    );
+    assert!(errors[0].candidates().is_empty());
+    let failed = |plane: &str| match model.outcome(&id(plane)) {
+        Some(FeatureOutcome::Failed(error)) => error.clone(),
+        other => panic!("{plane}: {other:?}"),
+    };
+    let section = failed("w0000003");
+    assert_eq!(section.code(), ErrorCode::InvalidInput);
+    assert_eq!(section.parameter(), Some("method.edge"));
+    assert_eq!(
+        section.message(),
+        "method.edge, \"p0000001.pad.Edge(G s0000001.sketch.Edge\"…, is an edge of a curve OCCT doesn't type: a plane is made square only to a straight or circular edge"
+    );
+    let corners = failed("w0000004");
+    assert_eq!(corners.parameter(), Some("method.points"));
+    assert_eq!(
+        corners.message(),
+        "plane w0000004's three points lie on one line: the triangle they make is 0 mm high at most, within 1e-7 mm, so no one plane passes through them"
+    );
+    assert_eq!(corners.elements().len(), 3);
+    // The sketch on the lid: (0, 0, 20), +X, +Y.
+    let frame = model.frame(&id("s0000002")).copied().unwrap();
+    assert_eq!(
+        (frame.origin, frame.x, frame.y),
+        ([0.0, 0.0, 20.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    );
+    assert!(matches!(
+        model.outcome(&id("s0000002")),
+        Some(FeatureOutcome::Sketch(_))
+    ));
+    for built in ["p0000001", "p0000002", "m0000001", "b0000001"] {
         assert!(
             matches!(
                 model.outcome(&id(built)),
@@ -949,18 +975,191 @@ fn a_planes_rebuild_is_refused_naming_it_and_what_names_it_is_blocked_on_it() {
             model.outcome(&id(built))
         );
     }
-    assert!(matches!(
-        model.outcome(&id("s0000001")),
-        Some(FeatureOutcome::Sketch(_))
-    ));
-    // The pad's solid is a body still: the mirror that would consume it never built.
+    // The mirror consumed the pad; the planes and sketches are no bodies.
     let drawn = timeline(
         checked_document(&strs(&features)).document(),
         Some(&model),
         &Excepted::default(),
     );
-    assert_eq!(drawn.features.len(), features.len());
-    assert_eq!(drawn.bodies, [id("p0000001"), id("b0000001")]);
+    assert_eq!(
+        drawn.bodies,
+        [id("p0000002"), id("m0000001"), id("b0000001")]
+    );
+}
+
+/// The calls the fake was asked to copy, each one's placements.
+fn copies_asked(engine: &Recompute<FakeKernel>) -> Vec<Vec<silico_protocol::Placement>> {
+    engine
+        .kernel()
+        .asked()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            silico_core::kernel::Op::Copies { placements, .. } => Some(placements),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_mirror_about_a_plane_mirrors_about_it_and_its_key_moves_with_the_plane_alone() {
+    // The pad mirrored whole about a plane 20 from yz: one copy, reflected in x = 20.
+    // Flipping the plane mirrors the same way (n −X and d −20 make the same origin), and is
+    // a new key; its distance changed to 19 moves the key and the mirror; a box added after
+    // moves neither, so no copy is asked again, nor for the same document again.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let [sketch, padded] = pad_of_rectangle();
+    let side = |distance: &str, reversed: bool| {
+        edited(
+            &offset("w0000001", "yz", distance),
+            r#""reversed": false"#,
+            &format!(r#""reversed": {reversed}"#),
+        )
+    };
+    let mirrored = mirror("m0000001", "p0000001", "w0000001");
+    let document = |plane: String, extra: &[String]| {
+        let mut features = vec![sketch.clone(), padded.clone(), plane, mirrored.clone()];
+        features.extend(extra.iter().cloned());
+        features
+    };
+    let reflected = |origin: [f64; 3], normal: [f64; 3]| {
+        vec![silico_protocol::Placement::Mirror { origin, normal }]
+    };
+    let model = published(&engine, &strs(&document(side("20", false), &[])));
+    assert!(matches!(
+        model.outcome(&id("m0000001")),
+        Some(FeatureOutcome::Built { .. })
+    ));
+    assert_eq!(
+        copies_asked(&engine),
+        [reflected([20.0, 0.0, 0.0], [1.0, 0.0, 0.0])]
+    );
+    // An unrelated edit: no copy asked again.
+    let elsewhere = [box_at("b0000001", [50.0, 0.0, 0.0], 1.0, 1.0, 1.0)];
+    published(&engine, &strs(&document(side("20", false), &elsewhere)));
+    assert_eq!(copies_asked(&engine).len(), 1);
+    // Flipped: the same reflection, asked again under the plane's new key.
+    published(&engine, &strs(&document(side("20", true), &elsewhere)));
+    assert_eq!(
+        copies_asked(&engine)[1..],
+        [reflected([20.0, 0.0, 0.0], [-1.0, 0.0, 0.0])]
+    );
+    // Moved to 19: reflected in x = 19.
+    published(&engine, &strs(&document(side("19", false), &elsewhere)));
+    assert_eq!(
+        copies_asked(&engine)[2..],
+        [reflected([19.0, 0.0, 0.0], [1.0, 0.0, 0.0])]
+    );
+    // The same plane again: the same key, kept, so nothing is asked.
+    published(&engine, &strs(&document(side("19", false), &elsewhere)));
+    assert_eq!(copies_asked(&engine).len(), 3);
+}
+
+#[test]
+fn planes_on_planes_are_placed_as_planned_and_a_sketch_follows_its_plane_as_flipped() {
+    // 10 from a plane 20 from xy is z = 30; with the first flipped, the first stays at z = 20
+    // (n −Z, d −20) and the second, 10 along it as flipped, is the plane z = 10 (section
+    // 7.8). A sketch on the second sits on its frame: its origin n·d, its x +X, its y n × x.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    for (reversed, normal, offsets, y) in [
+        (false, [0.0, 0.0, 1.0], (20.0, 30.0), [0.0, 1.0, 0.0]),
+        (true, [0.0, 0.0, -1.0], (-20.0, -10.0), [0.0, -1.0, 0.0]),
+    ] {
+        let first = edited(
+            &offset("w0000001", "xy", "20"),
+            r#""reversed": false"#,
+            &format!(r#""reversed": {reversed}"#),
+        );
+        let features = [
+            first,
+            offset("w0000002", "w0000001", "10"),
+            sketch_on("s0000001", &on_plane("w0000002", "+x", false)),
+            pad("p0000001", None, "s0000001", TEN),
+        ];
+        let model = published(&engine, &strs(&features));
+        let placed = |plane: &str| model.plane(&id(plane)).map(|at| (at.normal, at.offset));
+        assert_eq!(placed("w0000001"), Some((normal, offsets.0)));
+        assert_eq!(placed("w0000002"), Some((normal, offsets.1)));
+        let frame = model.frame(&id("s0000001")).copied().unwrap();
+        assert_eq!(
+            (frame.origin, frame.x, frame.y),
+            (
+                [0.0, 0.0, if reversed { 10.0 } else { 30.0 }],
+                [1.0, 0.0, 0.0],
+                y
+            )
+        );
+        assert!(matches!(
+            model.outcome(&id("p0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_sketchs_x_along_its_planes_normal_is_broken_on_plane_x_with_the_tokens_that_work() {
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let features = [
+        offset("w0000001", "xy", "20"),
+        sketch_on("s0000001", &on_plane("w0000001", "-z", false)),
+        pad("p0000001", None, "s0000001", TEN),
+    ];
+    let model = published(&engine, &strs(&features));
+    let Some(FeatureOutcome::Broken { errors, .. }) = model.outcome(&id("s0000001")) else {
+        panic!("{:?}", model.outcome(&id("s0000001")));
+    };
+    assert_eq!(errors[0].code(), ErrorCode::ReferenceBroken);
+    assert_eq!(errors[0].parameter(), Some("plane.x"));
+    assert_eq!(
+        errors[0].message(),
+        "plane.x, \"-z\", is parallel to plane w0000001's normal [0.0, 0.0, 1.0]: projected onto the plane it leaves 0, under the 1e-12 a sketch's x needs"
+    );
+    assert_eq!(errors[0].candidates(), ["+x", "-x", "+y", "-y"]);
+    assert_eq!(
+        errors[0].suggestion(),
+        Some(
+            "give plane.x one of the candidates, an axis that isn't the plane's normal: none is taken for it"
+        )
+    );
+    assert_eq!(
+        model.outcome(&id("p0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("s0000001") })
+    );
+}
+
+#[test]
+fn what_uses_a_plane_that_didnt_place_is_blocked_on_it_down_the_chain() {
+    // The ramp, whose face the fake types no plane, is broken; a plane on it, a sketch on
+    // that, its pad, and a mirror about the ramp are each blocked on the ramp.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let [sketch, padded] = pad_of_rectangle();
+    let features = [
+        sketch,
+        padded,
+        flat(RAMP),
+        offset("w0000005", "w0000002", "3"),
+        sketch_on("s0000002", &on_plane("w0000005", "+x", false)),
+        pad("p0000002", None, "s0000002", TEN),
+        mirror("m0000001", "p0000001", "w0000002"),
+    ];
+    let model = published(&engine, &strs(&features));
+    assert!(matches!(
+        model.outcome(&id("w0000002")),
+        Some(FeatureOutcome::Broken { .. })
+    ));
+    for user in ["w0000005", "s0000002", "p0000002", "m0000001"] {
+        assert_eq!(
+            model.outcome(&id(user)),
+            Some(&FeatureOutcome::Blocked { on: id("w0000002") }),
+            "{user}"
+        );
+    }
+    // The timeline marks the plane an error and its users blocked on it.
+    let drawn = timeline(
+        checked_document(&strs(&features)).document(),
+        Some(&model),
+        &Excepted::default(),
+    );
+    assert_eq!(drawn.bodies, [id("p0000001")]);
 }
 
 #[test]
