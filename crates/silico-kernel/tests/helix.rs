@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::close;
+use super::kernel::kernel;
 
 use std::f64::consts::PI;
 use std::path::Path;
@@ -16,15 +17,17 @@ use silico_core::ErrorCode;
 use silico_core::kernel::{KernelRequest, KernelWorker};
 use silico_core::pool::{KernelPool, Outcome};
 use silico_kernel::{
-    Axis, Built, Curve, ElementKind, ElementRef, FaceRegions, KernelErrorKind, Primitive, Refusal,
-    Region, Shape, SketchPlane, describe_whole, helix, make, make_faces, summarize,
+    Axis, BooleanOp, Built, Curve, ElementKind, ElementRef, FaceRegions, KernelErrorKind,
+    Primitive, Refusal, Region, Shape, SketchPlane, boolean, describe_whole, helix, make,
+    make_faces, summarize,
 };
 use silico_protocol::{
-    EdgeDescription, Generation, Hand, MAX_HELIX_STEEPNESS, MAX_HELIX_TURNS, MIN_HELIX_PART,
-    Operation, helix_turns,
+    DebugOp, EdgeDescription, Generation, Hand, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES,
+    MAX_HELIX_STEEPNESS, MAX_HELIX_TURNS, MIN_HELIX_PART, Misbehavior, Operation, helix_turns,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
+const TEST_WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-test-worker");
 
 /// Pappus's volumes are held to this, relative, at scale 1 and above (section 7.8).
 const VOLUME: f64 = 1e-5;
@@ -62,6 +65,47 @@ fn disc(x: f64, z: f64, r: f64) -> FaceRegions {
 fn rectangle(x0: f64, z0: f64, x1: f64, z1: f64) -> FaceRegions {
     let p = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
     xz((0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect())
+}
+
+/// The half of the unit disc about (10, 0) away from the axis, counter-clockwise: an arc from
+/// (10, −1) through (11, 0) to (10, 1), and the line back. A loop of two edges, each of its
+/// vertices where the same two meet.
+fn half_disc_loop() -> Vec<Curve> {
+    vec![
+        Curve::Arc {
+            center: [10.0, 0.0],
+            start: [10.0, -1.0],
+            end: [10.0, 1.0],
+            radius: 1.0,
+            start_angle: -PI / 2.0,
+            end_angle: PI / 2.0,
+        },
+        line([10.0, 1.0], [10.0, -1.0]),
+    ]
+}
+
+/// `half_disc_loop` walked the other way, clockwise, as a hole runs.
+fn half_disc_hole() -> Vec<Curve> {
+    vec![
+        line([10.0, -1.0], [10.0, 1.0]),
+        Curve::Arc {
+            center: [10.0, 0.0],
+            start: [10.0, 1.0],
+            end: [10.0, -1.0],
+            radius: 1.0,
+            start_angle: PI / 2.0,
+            end_angle: -PI / 2.0,
+        },
+    ]
+}
+
+/// A regular polygon of `n` sides about `(x, 0)`, `r` to its corners, counter-clockwise.
+fn polygon(n: u32, x: f64, r: f64) -> FaceRegions {
+    let corner = |i: u32| {
+        let a = 2.0 * PI * f64::from(i % n) / f64::from(n);
+        [x + r * libm::cos(a), r * libm::sin(a)]
+    };
+    xz((0..n).map(|i| line(corner(i), corner(i + 1))).collect())
 }
 
 /// The spring's profile: a disc of radius 1, 10 from the axis.
@@ -259,6 +303,126 @@ fn shapes_by_hand() {
         [0.0, 0.0, 3.0 + 41.0 / 124.0],
         counts(3, 3, 3),
     );
+}
+
+#[test]
+fn loops_of_two_edges_by_hand() {
+    // The half disc: area π/2, its centroid 4/(3π) out from its line, at 10.
+    let half = sweep(&xz(half_disc_loop()), 5.0, (4, 0.0));
+    let x_half = 10.0 + 4.0 / (3.0 * PI);
+    assert_by_hand(
+        "the half disc",
+        &half,
+        PI / 2.0 * 2.0 * PI * x_half * 4.0,
+        [0.0, 0.0, 10.0],
+        counts(2, 2, 4),
+    );
+    assert_history_by_hand("the half disc", &half, 5.0, 4);
+    // A square 9 to 12 by −1.5 to 1.5 with the half disc as its hole: area 9 − π/2, its first
+    // moment about the axis 9 · 10.5 less the half disc's, π/2 · x_half.
+    let holed = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: rectangle(9.0, -1.5, 12.0, 1.5).regions[0].outer.clone(),
+            holes: vec![half_disc_hole()],
+        }],
+    };
+    let swept = sweep(&holed, 5.0, (3, 0.0));
+    assert_by_hand(
+        "the square with a half-disc hole",
+        &swept,
+        (9.0 * 10.5 - PI / 2.0 * x_half) * 2.0 * PI * 3.0,
+        [0.0, 0.0, 7.5],
+        counts(6, 6, 3),
+    );
+    assert_history_by_hand("the square with a half-disc hole", &swept, 5.0, 3);
+}
+
+#[test]
+fn freecads_test_helix_cases_by_hand() {
+    // TestHelix's testCircleQ1: a disc r 1 at 2, pitch 3, 2 turns, 8π².
+    assert_by_hand(
+        "testCircleQ1",
+        &sweep(&disc(2.0, 0.0, 1.0), 3.0, (2, 0.0)),
+        8.0 * PI * PI,
+        [0.0, 0.0, 3.0],
+        counts(1, 1, 2),
+    );
+    // testRectangle, moved off the axis (decision 7): 5 by 5 from 1 to 6, pitch 50, 3 turns,
+    // π(6² − 1²)·5·3 = 525π.
+    assert_by_hand(
+        "testRectangle, moved off the axis",
+        &sweep(&rectangle(1.0, 0.0, 6.0, 5.0), 50.0, (3, 0.0)),
+        525.0 * PI,
+        [0.0, 0.0, 2.5 + 75.0],
+        counts(4, 4, 3),
+    );
+    // testHelicalTubeCase: the annulus r 7.5 and 10 at −40 (the path's turned branch), pitch
+    // 35 and height 100, 100/35 turns: 43.75π · 2π · 40 · 100/35 = 10000π². Its centre: the
+    // screw motion's mean of (cos, sin) from θ = π over Θ = 2π · 100/35, times r̄₂, the
+    // annulus's second moment about the axis over its first, (1600 A + π(10⁴ − 7.5⁴)/4) /
+    // (40 A); halfway up its height, 50.
+    let tube = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![Curve::Circle {
+                center: [-40.0, 0.0],
+                radius: 10.0,
+            }],
+            holes: vec![vec![Curve::Circle {
+                center: [-40.0, 0.0],
+                radius: 7.5,
+            }]],
+        }],
+    };
+    let turns = 100.0 / 35.0;
+    let area = PI * (100.0 - 56.25);
+    let r2 = (1600.0 * area + PI * (10000.0 - 3164.0625) / 4.0) / (40.0 * area);
+    let angle = 2.0 * PI * turns;
+    assert_by_hand(
+        "testHelicalTubeCase",
+        &sweep(&tube, 35.0, (2, turns - 2.0)),
+        10_000.0 * PI * PI,
+        [
+            -r2 * libm::sin(angle) / angle,
+            r2 * (libm::cos(angle) - 1.0) / angle,
+            50.0,
+        ],
+        counts(2, 2, 3),
+    );
+    // testGiantHelix and its cylinders, e = 10^k for k from −1 to 4: the rectangle from 10e to
+    // 11e and 0 to e, pitch 2e: 2 turns alone, 42πe³; 2.5 turns fused to a cylinder r 10e h 8e,
+    // 800πe³ + 52.5πe³; and cut from one r 11e h 8e, 968πe³ − 52.5πe³.
+    for e in [0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0] {
+        let profile = faces_of(&rectangle(10.0 * e, 0.0, 11.0 * e, e));
+        let what = format!("testGiantHelix at e = {e}");
+        let alone = helix(&profile, &Z, 2.0 * e, 2, 0.0, Hand::Right, false).unwrap();
+        let s = summarize(&alone.shape).unwrap();
+        assert!(s.valid, "{what}");
+        assert_close(&what, s.volume, 42.0 * PI * e * e * e, VOLUME);
+        assert_near(
+            &what,
+            s.center,
+            [0.0, 0.0, 2.5 * e],
+            diagonal(s.bounds.unwrap()),
+        );
+        let thread = helix(&profile, &Z, 2.0 * e, 2, 0.5, Hand::Right, false).unwrap();
+        for (op, radius, volume) in [
+            (BooleanOp::Fuse, 10.0, 852.5),
+            (BooleanOp::Cut, 11.0, 915.5),
+        ] {
+            let cylinder = make(&Primitive::Cylinder {
+                radius: radius * e,
+                height: 8.0 * e,
+            })
+            .unwrap();
+            let result = boolean(op, &cylinder, &thread.shape).unwrap();
+            let s = summarize(&result.shape).unwrap();
+            let what = format!("{what}, {op:?} with the cylinder");
+            assert!(s.valid, "{what}");
+            assert_close(&what, s.volume, volume * PI * e * e * e, VOLUME);
+        }
+    }
 }
 
 #[test]
@@ -568,12 +732,12 @@ fn an_axis_out_of_the_profiles_plane_is_refused_past_occts_angular_tolerance() {
 
 #[test]
 fn a_helix_steeper_than_occt_can_sweep_is_refused() {
-    // 1 from the axis: at most 100 a turn. OCCT crashed at 628 a turn and 100 turns.
+    // 1 from the axis: at most 150 a turn. OCCT crashed at 628 a turn and 100 turns.
     let near = faces_of(&disc(1.0, 0.0, 0.25));
-    assert_eq!(MAX_HELIX_STEEPNESS, 100.0);
-    assert_eq!(refusal(&near, Z, 100.001, (4, 0.0)), invalid("pitch"));
+    assert_eq!(MAX_HELIX_STEEPNESS, 150.0);
+    assert_eq!(refusal(&near, Z, 150.001, (4, 0.0)), invalid("pitch"));
     assert_eq!(refusal(&near, Z, 628.0, (100, 0.0)), invalid("pitch"));
-    let steep = helix(&near, &Z, 100.0, 100, 0.0, Hand::Right, false).unwrap();
+    let steep = helix(&near, &Z, 150.0, 100, 0.0, Hand::Right, false).unwrap();
     assert_close(
         "the steepest",
         summarize(&steep.shape).unwrap().volume,
@@ -647,11 +811,44 @@ fn the_least_part_turn_builds_right_and_a_sliver_is_refused() {
     }
 }
 
-// --- Through the worker --------------------------------------------------------------------
-
-fn kernel() -> KernelWorker {
-    KernelWorker::start_worker(Path::new(WORKER)).unwrap()
+#[test]
+fn the_most_side_faces_build_and_one_more_turn_is_refused() {
+    assert_eq!(MAX_HELIX_SIDES, 4000);
+    // A 40-gon: 100 turns build, 101 are refused before OCCT.
+    let forty = polygon(40, 10.0, 0.4);
+    let swept = sweep(&forty, 5.0, (100, 0.0));
+    assert_eq!(swept.built.history.helix_fault(100), None);
+    let s = summarize(&swept.built.shape).unwrap();
+    assert!(s.valid);
+    assert_eq!((s.faces, s.edges, s.vertices), counts(40, 40, 100));
+    assert_eq!(
+        refusal(&faces_of(&forty), Z, 5.0, (101, 0.0)),
+        invalid("turns")
+    );
 }
+
+#[test]
+fn the_most_profile_edges_build_at_the_most_side_faces_and_one_more_is_refused() {
+    // The slowest helix the caps take (section 7.3, *Side faces*): a 500-gon swept 8 turns,
+    // 4000 side faces, timed by the gate on each runner it runs on.
+    assert_eq!(MAX_HELIX_PROFILE_EDGES, 500);
+    let most = polygon(500, 10.0, 0.4);
+    let swept = sweep(&most, 5.0, (8, 0.0));
+    assert_eq!(swept.built.history.helix_fault(8), None);
+    let s = summarize(&swept.built.shape).unwrap();
+    assert!(s.valid);
+    assert_eq!((s.faces, s.edges, s.vertices), counts(500, 500, 8));
+    assert_eq!(
+        refusal(&faces_of(&most), Z, 5.0, (9, 0.0)),
+        invalid("turns")
+    );
+    assert_eq!(
+        refusal(&faces_of(&polygon(501, 10.0, 0.4)), Z, 5.0, (1, 0.0)),
+        invalid("faces")
+    );
+}
+
+// --- Through the worker --------------------------------------------------------------------
 
 #[test]
 fn through_the_worker_the_bytes_are_the_same_everywhere() {
@@ -718,9 +915,31 @@ fn values_the_core_can_judge_are_refused_before_sending() {
 }
 
 #[test]
-fn a_reply_that_breaks_the_helixs_rule_is_the_workers_fault() {
-    // The square's history read as a helix of a turn more: its counts don't match.
+fn the_rule_refuses_a_history_read_as_another_number_of_turns() {
+    // The square's history read as a helix of a turn more, or less: its counts don't match.
     let swept = sweep(&square(), 5.0, (4, 0.0));
     assert!(swept.built.history.helix_fault(5).is_some());
     assert!(swept.built.history.helix_fault(3).is_some());
+}
+
+#[test]
+fn a_reply_that_breaks_the_helixs_rule_is_the_workers_fault() {
+    // A worker whose reply keeps the profile's face: 100 turns of the spring make 102 faces,
+    // so face 99 is in range and the history's own checks pass; only the helix's rule, which
+    // never keeps an element, refuses it.
+    let mut k = KernelWorker::start_worker(Path::new(TEST_WORKER)).unwrap();
+    let faces = k.make_faces(&spring()).unwrap();
+    k.run(KernelRequest::debug(DebugOp::Misbehave(
+        Misbehavior::BadHistory,
+    )))
+    .unwrap();
+    let error = k
+        .run(KernelRequest::helix(&faces.shape, Z, 5.0, 100, 0.0, Hand::Right, false).unwrap())
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        ErrorCode::ProtocolError,
+        "{}",
+        error.message()
+    );
 }

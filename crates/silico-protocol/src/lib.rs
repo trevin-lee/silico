@@ -58,9 +58,9 @@ pub use frame::{
     write_message_within, write_started,
 };
 pub use helix::{
-    Hand, MAX_HELIX_SIDES, MAX_HELIX_STEEPNESS, MAX_HELIX_TURNS, MIN_HELIX_PART, check_helix,
-    check_helix_axis_in_plane, check_helix_axis_point, check_helix_sides, check_helix_steepness,
-    helix_turns,
+    Hand, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_HELIX_STEEPNESS, MAX_HELIX_TURNS,
+    MIN_HELIX_PART, check_helix, check_helix_axis_in_plane, check_helix_axis_point,
+    check_helix_sides, check_helix_steepness, helix_turns,
 };
 pub use history::{
     ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported,

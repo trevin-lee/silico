@@ -1379,6 +1379,8 @@ fn every_op_has_its_own_name() {
             "CutCopies",
             "ThickSolid",
             "ThickSolid",
+            "HelixSweep",
+            "HelixSweep",
         ]
     );
 }

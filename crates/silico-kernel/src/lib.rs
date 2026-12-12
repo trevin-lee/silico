@@ -148,11 +148,11 @@ mod ffi {
         reversed: bool,
     }
 
-    /// Where a helix's axis lies against its face: how far the face's box centre is from it
-    /// along the direction the helix starts in, and how far its point is from the face's
-    /// plane.
+    /// Where a helix's axis lies against its face: its radius, how far the face's box centre
+    /// is from it along the direction the helix starts in, and how far its point is from the
+    /// face's plane.
     struct HelixPlace {
-        reach: f64,
+        radius: f64,
         off_plane: f64,
     }
 
@@ -1691,7 +1691,7 @@ pub fn revolution(
 /// (`History::helix_fault`).
 ///
 /// Refused before OCCT: values [`silico_protocol::check_helix`] refuses, a shape that isn't
-/// one face, more side faces than the kernel builds in its time
+/// one face, a profile of more edges, or more side faces, than the kernel builds
 /// ([`silico_protocol::check_helix_sides`]), an axis out of the face's plane (its direction or
 /// its point), and a helix steeper than OCCT can sweep
 /// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
@@ -1727,7 +1727,7 @@ pub fn helix(
     let place = ffi::helix_place(faces.get()?, point3(axis.origin), point3(axis.direction))?;
     silico_protocol::check_helix_axis_point(place.off_plane)
         .map_err(|invalid| refused(None, invalid))?;
-    silico_protocol::check_helix_steepness(pitch, place.reach)
+    silico_protocol::check_helix_steepness(pitch, place.radius)
         .map_err(|invalid| refused(None, invalid))?;
     let how = ffi::HelixHow {
         pitch,
@@ -1748,7 +1748,8 @@ pub fn helix(
     let built = swept(faces, solid, Operation::Helix, &entries)?;
     // A result whose elements aren't a helix's, turn by turn (a profile across the axis, or
     // so far from it that ShapeFix_Solid's reshape loses the solid), isn't the helix.
-    if built.history.helix_fault(turns).is_some() {
+    if let Some(fault) = built.history.helix_fault(turns) {
+        tracing::warn!(%fault, "the helix's result isn't a helix turn by turn");
         return Err(KernelError::new(Refusal::ResultInvalid {
             operation: Operation::Helix,
             edges: Vec::new(),

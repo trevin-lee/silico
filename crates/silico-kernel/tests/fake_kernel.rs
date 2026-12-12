@@ -8,6 +8,8 @@
 
 use super::planes;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use silico_core::kernel::{
     ShapeSummary, SketchPlane,
 };
 use silico_core::pool::{KernelPool, Pending};
+use silico_protocol::{ElementKind, ElementRef, History};
 
 fn pool() -> KernelPool {
     KernelPool::start_on_demand(Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker")), 2).unwrap()
@@ -358,8 +361,10 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
 #[test]
 fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
     // The fake numbers a helix its own way (OCCT's start face is its first, the fake's after
-    // the sides), but its counts are the kernel's, both keep the helix's rule, and, for a
-    // profile symmetric about its centre's height, its volume is the kernel's.
+    // the sides), but its counts are the kernel's, both keep the helix's rule, each element
+    // with the same role (where it came from, how, at which turn) bounds the same elements
+    // in both, and, for a profile symmetric about its centre's height, its volume, area, and
+    // (over whole turns) centre are the kernel's, its box holding the kernel's.
     use silico_core::kernel::{Axis, Hand};
     let real = pool();
     let fake = FakeKernel::new(2).unwrap();
@@ -390,17 +395,16 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
         line([11.0, 0.0], [10.0, 1.0]),
         line([10.0, 1.0], [10.0, 0.0]),
     ]);
-    let volume = |kernel: &dyn Fn(KernelRequest<ShapeSummary>) -> ShapeSummary,
-                  shape: &ShapeData| {
-        kernel(KernelRequest::summarize(shape)).volume
-    };
-    for (what, sent, symmetric) in [
-        ("disc", &disc, true),
-        ("square", &square, true),
-        ("triangle", &triangle, false),
+    let summary = |kernel: &dyn Fn(KernelRequest<ShapeSummary>) -> ShapeSummary,
+                   shape: &ShapeData| { kernel(KernelRequest::summarize(shape)) };
+    for (what, sent, symmetric, profile_area) in [
+        ("disc", &disc, true, PI),
+        ("square", &square, true, 1.0),
+        ("triangle", &triangle, false, 0.5),
     ] {
         for (whole, part, hand, reversed) in [
             (4, 0.0, Hand::Right, false),
+            (3, 0.0, Hand::Left, true),
             (2, 0.5, Hand::Left, true),
             (0, 0.25, Hand::Right, true),
         ] {
@@ -421,24 +425,80 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
             );
             assert_eq!(real_swept.history.helix_fault(turns), None, "{name}");
             assert_eq!(fake_swept.history.helix_fault(turns), None, "{name}");
+            assert_eq!(
+                helix_adjacency(&fake_swept.history),
+                helix_adjacency(&real_swept.history),
+                "{name}: the elements by their roles"
+            );
             if symmetric {
-                let real_volume = volume(
+                let real_summary = summary(
                     &|r| done(real.submit(real.generation(), r)),
                     &real_swept.shape,
                 );
-                let fake_volume = volume(
+                let fake_summary = summary(
                     &|r| done(fake.submit(fake.generation(), r)),
                     &fake_swept.shape,
                 );
+                let (fake_volume, real_volume) = (fake_summary.volume, real_summary.volume);
                 assert!(
                     (fake_volume - real_volume).abs() <= 1e-5 * real_volume,
                     "{name}: the fake's {fake_volume}, the kernel's {real_volume}"
                 );
+                // The fake's side area is its outline's length times its centre's helix's,
+                // which leaves out the outline's own rise: the area element is
+                // √(dl²(4π²u² + p²) − p²dz²), so on a disc or a square, whose outline rises
+                // along half its length on the whole, the fake's sides run high by
+                // p²/(4(4π²r̄² + p²)) of themselves, 1.57e-3 here. Past that, they agree
+                // within 2e-4 (the outline's spread about r̄, (r/r̄)² at 1 in 10).
+                let (fake_area, real_area) = (fake_summary.area, real_summary.area);
+                let (pitch, r) = (5.0f64, 10.0f64);
+                let rise = pitch * pitch / (4.0 * (4.0 * PI * PI * r * r + pitch * pitch));
+                let sides = fake_area - 2.0 * profile_area;
+                assert!(
+                    (fake_area - real_area - sides * rise).abs() <= 2e-4 * real_area,
+                    "{name}: the fake's area {fake_area}, the kernel's {real_area}"
+                );
+                let [real_low, real_high] = real_summary.bounds.unwrap();
+                let [fake_low, fake_high] = fake_summary.bounds.unwrap();
+                let side = (0..3)
+                    .map(|k| real_high[k] - real_low[k])
+                    .fold(0.0, f64::max);
+                for k in 0..3 {
+                    assert!(
+                        fake_low[k] <= real_low[k] + 1e-9 && fake_high[k] >= real_high[k] - 1e-9,
+                        "{name}: the fake's box {:?} doesn't hold the kernel's {:?}",
+                        fake_summary.bounds,
+                        real_summary.bounds
+                    );
+                    assert!(
+                        fake_high[k] - fake_low[k] <= 3.0 * side,
+                        "{name}: the fake's box {:?} is far larger than the kernel's {:?}",
+                        fake_summary.bounds,
+                        real_summary.bounds
+                    );
+                }
+                if part == 0.0 {
+                    // Whole turns put the centre on the axis, halfway up (or down) the
+                    // helix's height from the profile's centre.
+                    let scale = (0..3)
+                        .map(|k| (real_high[k] - real_low[k]) * (real_high[k] - real_low[k]))
+                        .sum::<f64>()
+                        .sqrt();
+                    for k in 0..3 {
+                        assert!(
+                            (fake_summary.center[k] - real_summary.center[k]).abs() <= 1e-5 * scale,
+                            "{name}: the fake's centre {:?}, the kernel's {:?}",
+                            fake_summary.center,
+                            real_summary.center
+                        );
+                    }
+                }
             }
         }
     }
     // What the kernel refuses of a helix, the fake refuses the same way: too steep, an axis
-    // out of the plane, two faces, a sliver.
+    // out of the plane (its direction or its point), two faces, too many side faces, and too
+    // many edges.
     let near = on_xz(vec![Curve::Circle {
         center: [1.0, 0.0],
         radius: 0.25,
@@ -451,26 +511,120 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
         origin: [0.0; 3],
         direction: [0.0, 1.0, 0.0],
     };
-    for (what, sent, axis, pitch) in [
-        ("too steep", &near, z, 200.0),
-        ("an axis along the normal", &disc, along_normal, 5.0),
-        ("two faces", &two, z, 5.0),
+    let off_the_plane = Axis {
+        origin: [0.0, 1.0, 0.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let polygon = |n: u32| {
+        let corner = |i: u32| {
+            let a = std::f64::consts::TAU * f64::from(i % n) / f64::from(n);
+            [10.0 + 0.4 * libm::cos(a), 0.4 * libm::sin(a)]
+        };
+        on_xz((0..n).map(|i| line(corner(i), corner(i + 1))).collect())
+    };
+    let (forty_one, five_hundred_and_one) = (polygon(41), polygon(501));
+    for (what, sent, axis, pitch, whole) in [
+        ("too steep", &near, z, 200.0, 4),
+        ("an axis along the normal", &disc, along_normal, 5.0, 4),
+        ("an axis point off the plane", &disc, off_the_plane, 5.0, 4),
+        ("two faces", &two, z, 5.0, 4),
+        ("41 edges at 100 turns", &forty_one, z, 5.0, 100),
+        ("501 edges", &five_hundred_and_one, z, 5.0, 1),
     ] {
+        let refused = helix_refusal(&real, sent, axis, pitch, whole);
+        assert_eq!(refused.0, silico_core::ErrorCode::InvalidInput, "{what}");
         assert_eq!(
-            helix_refusal(&fake, sent, axis, pitch),
-            helix_refusal(&real, sent, axis, pitch),
+            helix_refusal(&fake, sent, axis, pitch, whole),
+            refused,
             "{what}"
         );
     }
 }
 
-/// What `kernel` refuses of 4 turns at `pitch` of `sent`'s faces about `axis`: its code and
-/// parameter.
+/// A helix's elements by their roles: each face's edges, outer edges, each edge's vertices,
+/// and the solid's faces, every element named by where it came from in the profile, how
+/// (its start, or generated at a turn, and of which kind), so two kernels that number them
+/// differently can be compared.
+fn helix_adjacency(history: &History) -> BTreeSet<String> {
+    let mut roles: BTreeMap<ElementRef, String> = BTreeMap::new();
+    let [input] = history.inputs.as_slice() else {
+        panic!("not one input")
+    };
+    for (kind, fates) in [
+        ("face", &input.faces),
+        ("edge", &input.edges),
+        ("vertex", &input.vertices),
+    ] {
+        for (n, fate) in (1..).zip(fates) {
+            for (how, reported) in fate
+                .modified
+                .iter()
+                .map(|r| ("start", r))
+                .chain(fate.generated.iter().map(|r| ("at", r)))
+            {
+                let role = format!(
+                    "{kind}{n} {how} {} {:?}",
+                    reported.position, reported.element.kind
+                );
+                assert!(
+                    roles.insert(reported.element, role).is_none(),
+                    "{:?} has two roles",
+                    reported.element
+                );
+            }
+        }
+    }
+    let role = |kind, index: u32| -> String {
+        roles
+            .get(&ElementRef { kind, index })
+            .cloned()
+            .unwrap_or_else(|| panic!("{kind:?}{index} has no role"))
+    };
+    let t = &history.topology;
+    let mut facts = BTreeSet::new();
+    for (lists, owner, member, how) in [
+        (
+            &t.face_edges,
+            ElementKind::Face,
+            ElementKind::Edge,
+            "bounds",
+        ),
+        (
+            &t.outer_edges,
+            ElementKind::Face,
+            ElementKind::Edge,
+            "outer of",
+        ),
+        (
+            &t.edge_vertices,
+            ElementKind::Edge,
+            ElementKind::Vertex,
+            "ends",
+        ),
+        (
+            &t.solid_faces,
+            ElementKind::Solid,
+            ElementKind::Face,
+            "faces",
+        ),
+    ] {
+        for (n, list) in (1..).zip(lists) {
+            for &m in list {
+                facts.insert(format!("{} {how} {}", role(member, m), role(owner, n)));
+            }
+        }
+    }
+    facts
+}
+
+/// What `kernel` refuses of `whole` turns at `pitch` of `sent`'s faces about `axis`: its code
+/// and parameter.
 fn helix_refusal<K: Kernel>(
     kernel: &K,
     sent: &FaceRegions,
     axis: silico_core::kernel::Axis,
     pitch: f64,
+    whole: u32,
 ) -> (silico_core::ErrorCode, Option<String>) {
     let faces = done(kernel.submit(
         kernel.generation(),
@@ -480,7 +634,7 @@ fn helix_refusal<K: Kernel>(
         &faces.shape,
         axis,
         pitch,
-        4,
+        whole,
         0.0,
         silico_core::kernel::Hand::Right,
         false,

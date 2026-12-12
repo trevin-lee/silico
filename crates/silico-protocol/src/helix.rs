@@ -21,14 +21,16 @@ use crate::vec3::dot;
 /// (the gate's) is lower.
 pub const MAX_HELIX_TURNS: u32 = 150;
 
-/// How steep a helix may be: its pitch at most this many times its profile's distance from
-/// the axis (the centre of the profile's box, as the kernel's build takes it). OCCT's pipe
-/// crashes or hangs on steeper helices of many turns (FreeCAD 1.1.3's too): on the CI VM
-/// (2026-12-12), a profile 1 mm from the axis swept 100 turns at a pitch of 628 mm crashed, at
-/// 1000 mm hung past two minutes, and at 1e5 mm crashed at 3 turns, where every helix tried
-/// at 300 times the distance built, up to 150 turns. A thread or a spring rises a few times
-/// its radius a turn at most.
-pub const MAX_HELIX_STEEPNESS: f64 = 100.0;
+/// How steep a helix may be: its pitch at most this many times its radius, its profile's
+/// distance from the axis (the centre of the profile's box, as the kernel's build takes it).
+/// OCCT's pipe crashes or hangs on steeper helices of many turns (FreeCAD 1.1.3's too): on
+/// the CI VM (2026-12-12), a profile 1 mm from the axis swept 100 turns at a pitch of 628 mm
+/// crashed, at 1000 mm hung past two minutes, and at 1e5 mm crashed at 3 turns, where every
+/// helix tried at 300 times the distance built, up to 150 turns. The document's own limit is
+/// lower, 100 times (docs/ports/helix.md, section 7.2), checked by the core from the solved
+/// sketch: this one, inside what was measured, leaves room for the core's centre and OCCT's
+/// box to differ in their last bits, so a helix the core sends is never refused here.
+pub const MAX_HELIX_STEEPNESS: f64 = 150.0;
 
 /// The least part of a turn a helix's last turn may be, where it has one: OCCT's pipe builds
 /// a shorter one wrong (FreeCAD 1.1.3's too). On the CI VM (2026-12-12), the spring's 4 turns
@@ -37,11 +39,20 @@ pub const MAX_HELIX_STEEPNESS: f64 = 100.0;
 /// 1e-7 or less (`Precision::Confusion()`), so between 1e-7 and this it builds them.
 pub const MIN_HELIX_PART: f64 = 1e-5;
 
-/// The most side faces a helix may have, its profile's edges times its turns: what the
-/// kernel builds well inside the worker's minute. On the CI VM (2026-12-12) its build took
-/// about 1.1 ms a side face, 4.4 s for 4000, and a 100-gon swept 150 turns (15000) took the
-/// worker 58.7 s in all.
+/// The most side faces a helix may have, its profile's edges times its turns, counted in
+/// integers. The kernel worker's time for a helix grows faster than its side faces: on the
+/// CI VM (2026-12-12), 4000 took it 12 s as a 40-gon swept 100 turns and 15 s as a 500-gon
+/// swept 8, and a 100-gon swept 150 turns (15000) took 58.7 s, near its minute.
 pub const MAX_HELIX_SIDES: u64 = 4000;
+
+/// The most edges a helix's profile may have, whatever its turns, the core's limit and the
+/// kernel's alike (an integer, so no margin between them): a thread's or a spring's profile
+/// has a few dozen at most. OCCT's pipe takes time that grows with the square of the
+/// profile's edges, one turn of a 1000-gon 1.6 s and of a 3800-gon 24 s on the CI VM
+/// (2026-12-12), and one turn of a 4000-gon crashes it (a segfault in
+/// `BRepFill_Pipe::MakeShape`, whatever the stack). Within both caps the slowest, a 500-gon
+/// swept 8 turns, takes the worker 15 s. A cap can be loosened later, never tightened.
+pub const MAX_HELIX_PROFILE_EDGES: u32 = 500;
 
 /// Which way a helix turns: by the right-hand rule about the direction it advances in, a
 /// thread's words (SolidWorks' and Fusion's Thread; docs/ports/helix.md, decision 12).
@@ -52,17 +63,6 @@ pub enum Hand {
     Right,
     /// Clockwise, seen so.
     Left,
-}
-
-impl Hand {
-    /// Its name in lower case, `right` or `left`: the document's word, and the one a recompute
-    /// key and the fake kernel's shape spell it with.
-    pub fn word(self) -> &'static str {
-        match self {
-            Hand::Right => "right",
-            Hand::Left => "left",
-        }
-    }
 }
 
 /// How many edges a helix's path has, and so how many turns its history numbers: one for
@@ -78,9 +78,8 @@ fn invalid(parameter: &'static str, message: String) -> InvalidParameter {
 /// Whether a helix can be asked for: its axis a point within a kilometre of the origin and a
 /// unit direction; its pitch a length above OCCT's tolerance and at most a kilometre; its
 /// turns `whole` and then `part` of one (0, or [`MIN_HELIX_PART`] at least and under 1), above
-/// none and at most
-/// [`MAX_HELIX_TURNS`] edges; and its height, the pitch times the turns, at most a
-/// kilometre. Whether the axis lies in the profile's plane depends on the profile, and the
+/// none and at most [`MAX_HELIX_TURNS`] edges; and its height, the pitch times the turns, at
+/// most a kilometre. Whether the axis lies in the profile's plane depends on the profile, and the
 /// worker checks it there ([`check_helix_axis_in_plane`]).
 pub fn check_helix(
     origin: [f64; 3],
@@ -156,30 +155,29 @@ pub fn check_helix_axis_in_plane(
     }
 }
 
-/// Whether a helix of `pitch` can sweep a profile whose centre lies `reach` from the axis
+/// Whether a helix of `pitch` can sweep a profile whose centre lies `radius` from the axis
 /// (along the direction the helix starts in, in the profile's plane, as the kernel's build
-/// measures its path's radius):
-/// off the axis by more than OCCT's tolerance, and the pitch at most [`MAX_HELIX_STEEPNESS`]
-/// times the reach. Whether every point of the profile is off the axis is the core's to
-/// check, from the sketch.
-pub fn check_helix_steepness(pitch: f64, reach: f64) -> Result<(), InvalidParameter> {
-    if reach.is_nan() || reach <= LENGTH_TOLERANCE {
+/// measures its path's radius): off the axis by more than OCCT's tolerance, and the pitch at
+/// most [`MAX_HELIX_STEEPNESS`] times the radius. Whether every point of the profile is off
+/// the axis is the core's to check, from the sketch.
+pub fn check_helix_steepness(pitch: f64, radius: f64) -> Result<(), InvalidParameter> {
+    if radius.is_nan() || radius <= LENGTH_TOLERANCE {
         return Err(invalid(
             "axis",
             format!(
                 "the helix's profile must lie off its axis, and its centre lies {} mm from it",
-                format_number(reach)
+                format_number(radius)
             ),
         ));
     }
-    if pitch.is_nan() || pitch > MAX_HELIX_STEEPNESS * reach {
+    if pitch.is_nan() || pitch > MAX_HELIX_STEEPNESS * radius {
         return Err(invalid(
             "pitch",
             format!(
                 "the helix's pitch must be at most {} times its profile's distance from the axis ({} mm), so at most {} mm, got {}: OCCT can't sweep a helix steeper",
                 format_number(MAX_HELIX_STEEPNESS),
-                format_number(reach),
-                format_number(MAX_HELIX_STEEPNESS * reach),
+                format_number(radius),
+                format_number(MAX_HELIX_STEEPNESS * radius),
                 format_number(pitch)
             ),
         ));
@@ -187,9 +185,17 @@ pub fn check_helix_steepness(pitch: f64, reach: f64) -> Result<(), InvalidParame
     Ok(())
 }
 
-/// Whether a profile of `edges` edges can be swept `turns` turns: at most [`MAX_HELIX_SIDES`]
-/// side faces.
+/// Whether a profile of `edges` edges can be swept `turns` turns: at most
+/// [`MAX_HELIX_PROFILE_EDGES`] edges, and at most [`MAX_HELIX_SIDES`] side faces.
 pub fn check_helix_sides(edges: u32, turns: u32) -> Result<(), InvalidParameter> {
+    if edges > MAX_HELIX_PROFILE_EDGES {
+        return Err(invalid(
+            "faces",
+            format!(
+                "the helix's profile has {edges} edges, and the kernel sweeps at most {MAX_HELIX_PROFILE_EDGES}: use a simpler profile"
+            ),
+        ));
+    }
     let sides = u64::from(edges) * u64::from(turns);
     if sides <= MAX_HELIX_SIDES {
         Ok(())
@@ -197,7 +203,7 @@ pub fn check_helix_sides(edges: u32, turns: u32) -> Result<(), InvalidParameter>
         Err(invalid(
             "turns",
             format!(
-                "the helix's {turns} turns of a profile of {edges} edges make {sides} side faces, and the kernel builds at most {MAX_HELIX_SIDES} in its time: use fewer turns or a simpler profile"
+                "the helix's {turns} turns of a profile of {edges} edges make {sides} side faces, and the kernel builds at most {MAX_HELIX_SIDES}: use fewer turns or a simpler profile"
             ),
         ))
     }
@@ -439,12 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn a_helix_rises_at_most_a_hundred_times_its_profiles_distance_from_the_axis_a_turn() {
-        let check = |pitch, reach| refused(check_helix_steepness(pitch, reach));
-        assert_eq!(check(100.0, 1.0), "accepted");
-        assert_eq!(check(100.00001, 1.0), "pitch");
-        assert_eq!(check(1.0, 0.01), "accepted");
-        assert_eq!(check(1.0000001, 0.01), "pitch");
+    fn a_helix_rises_at_most_a_hundred_and_fifty_times_its_radius_a_turn() {
+        let check = |pitch, radius| refused(check_helix_steepness(pitch, radius));
+        assert_eq!(check(150.0, 1.0), "accepted");
+        assert_eq!(check(150.00001, 1.0), "pitch");
+        assert_eq!(check(1.5, 0.01), "accepted");
+        assert_eq!(check(1.5000001, 0.01), "pitch");
         assert_eq!(check(5.0, f64::NAN), "axis");
         assert_eq!(check(5.0, 1e-7), "axis");
         assert_eq!(check(1e-5, 1.0000001e-7), "accepted");
@@ -454,9 +460,13 @@ mod tests {
     #[test]
     fn a_helix_has_at_most_its_cap_of_side_faces_and_its_axis_point_in_its_plane() {
         assert_eq!(refused(check_helix_sides(40, 100)), "accepted");
-        assert_eq!(refused(check_helix_sides(4000, 1)), "accepted");
         assert_eq!(refused(check_helix_sides(40, 101)), "turns");
-        assert_eq!(refused(check_helix_sides(u32::MAX, u32::MAX)), "turns");
+        assert_eq!(refused(check_helix_sides(500, 8)), "accepted");
+        assert_eq!(refused(check_helix_sides(500, 9)), "turns");
+        assert_eq!(refused(check_helix_sides(501, 1)), "faces");
+        assert_eq!(refused(check_helix_sides(4000, 1)), "faces");
+        assert_eq!(refused(check_helix_sides(500, u32::MAX)), "turns");
+        assert_eq!(refused(check_helix_sides(u32::MAX, u32::MAX)), "faces");
         assert_eq!(refused(check_helix_axis_point(0.0)), "accepted");
         assert_eq!(refused(check_helix_axis_point(1e-7)), "accepted");
         assert_eq!(refused(check_helix_axis_point(1.0000001e-7)), "axis");
@@ -628,6 +638,7 @@ mod tests {
         assert!(edit(&|h| h.result.solids = 2).contains("not one into one"));
         assert!(edit(&|h| h.inputs.push(InputHistory::default())).contains("has 2 inputs"));
         assert!(edit(&|h| h.ends.start.push(1)).contains("whole-shape ends"));
+        assert!(edit(&|h| h.ends.end.push(1)).contains("whole-shape ends"));
         assert!(
             edit(&|h| h.result.edges += 1)
                 .contains("the helix has (14, 29, 16) faces, edges, and vertices, where 3 turns of its profile make (14, 28, 16)")

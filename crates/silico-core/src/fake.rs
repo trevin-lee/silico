@@ -67,7 +67,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use silico_protocol::vec3::{dot, sub};
+use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{
     Algorithm, DESCRIBE_BATCH, Description, DragBegin, EdgeCurve, EdgeDescription, FaceDescription,
     FaceFrame, Moved, PointPlace, Reply, ShapeSummary, SketchSystem, SolveStatus, Solved, Surface,
@@ -1040,7 +1040,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                     pitch: *pitch,
                     whole: *whole,
                     part: *part,
-                    left: *hand == Hand::Left,
+                    hand: *hand,
                     reversed: *reversed,
                 },
             )
@@ -1372,10 +1372,8 @@ fn swept(faces: &ShapeData, sweep: Sweep) -> Result<Reply, Error> {
             silico_protocol::check_axis_in_plane(normal, axis.direction),
             "axis",
         )?,
-        // The kernel refuses a helix of several faces, or about an axis out of their plane,
-        // as a value it can't take.
-        // The kernel refuses a helix it can't build (several faces, too many side faces, an
-        // axis out of their plane, too steep) as a value it can't take.
+        // The kernel refuses a helix it can't build (several faces, too many edges or side
+        // faces, an axis out of their plane, too steep) as a value it can't take.
         Sweep::Helix { .. } => {
             if let Some(invalid) = helix_refused(&regions, &sweep) {
                 return Err(crate::worker::failure_error(
@@ -1440,9 +1438,10 @@ fn flat_check(
 }
 
 /// What the kernel refuses of `sweep`, if it's a helix, of `regions`' faces, as the kernel
-/// checks it before OCCT: one face, at most `MAX_HELIX_SIDES` side faces, an axis in their
-/// plane, and no steeper than `MAX_HELIX_STEEPNESS`, the reach measured from the faces' box
-/// centre along the direction the helix starts in, as the kernel measures it.
+/// checks it before OCCT: one face, at most `MAX_HELIX_PROFILE_EDGES` edges and
+/// `MAX_HELIX_SIDES` side faces, an axis in their plane, and no steeper than
+/// `MAX_HELIX_STEEPNESS`, the radius measured from the faces' box centre along the direction
+/// the helix starts in, as the kernel measures it.
 fn helix_refused(
     regions: &FaceRegions,
     sweep: &Sweep,
@@ -1468,11 +1467,7 @@ fn helix_refused(
     let [low, high] = Measured::faces(regions).bounds;
     let from = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0 - axis.origin[k]);
     let d = axis.direction;
-    let start = [
-        d[1] * normal[2] - d[2] * normal[1],
-        d[2] * normal[0] - d[0] * normal[2],
-        d[0] * normal[1] - d[1] * normal[0],
-    ];
+    let start = cross(d, normal);
     let plane = regions.plane.origin();
     let off_plane = dot(sub(axis.origin, plane), normal).abs();
     silico_protocol::check_helix_sides(edges, helix_turns(whole, part))
@@ -1499,7 +1494,7 @@ enum Sweep {
         pitch: f64,
         whole: u32,
         part: f64,
-        left: bool,
+        hand: Hand,
         reversed: bool,
     },
 }
@@ -1574,7 +1569,7 @@ impl Sweep {
                 pitch,
                 whole,
                 part,
-                left,
+                hand,
                 reversed,
             } => axis
                 .origin
@@ -1585,7 +1580,7 @@ impl Sweep {
                     f64::from(whole),
                     // A part of −0 is no part, as the kernel builds it: the same bytes as 0.
                     part + 0.0,
-                    f64::from(u8::from(left)),
+                    f64::from(u8::from(hand == Hand::Left)),
                     f64::from(u8::from(reversed)),
                 ])
                 .collect(),
@@ -1623,7 +1618,7 @@ impl Sweep {
                     pitch,
                     whole: exact_u32(whole)?,
                     part,
-                    left: flag(left)?,
+                    hand: if flag(left)? { Hand::Left } else { Hand::Right },
                     reversed: flag(reversed)?,
                 }
             }
@@ -1712,16 +1707,17 @@ impl HelixNumbers {
         }
     }
 
-    /// Edge i where turn b ends, vertex j's side edge in turn t, and vertex j where turn b
-    /// ends.
+    /// Edge i where turn b ends (b 0 the start).
     fn bound(&self, b: u32, i: u32) -> u32 {
         b * self.edges + i
     }
 
+    /// Vertex j's side edge in turn t.
     fn side_edge(&self, t: u32, j: u32) -> u32 {
         self.edges * (self.turns + 1) + (t - 1) * self.vertices + j
     }
 
+    /// Vertex j where turn b ends (b 0 the start).
     fn vertex(&self, b: u32, j: u32) -> u32 {
         b * self.vertices + j
     }
@@ -3080,8 +3076,10 @@ impl Measured {
     /// the faces' box centre at distance r̄ from the axis: A·r̄·θ, P·r̄·θ (and 2A, short of a
     /// whole turn), the centre where the axis's point is, and a cube about it reaching as far
     /// as the faces' box's farthest corner. A helix of T turns at pitch p, by the same
-    /// theorems with the box centre at r̄ from the axis: A·2π·r̄·T, P·T·√((2π·r̄)² + p²) + 2A,
-    /// the centre on the axis halfway along the helix's height p·T from the box centre's
+    /// theorems with the box centre at r̄ from the axis: A·2π·r̄·T, P·T·√((2π·r̄)² + p²) + 2A
+    /// (which leaves out the profile's own rise along its outline, so it runs high by about
+    /// p²/(4(4π²r̄² + p²)) of the sides for a disc or a square), the centre on the axis
+    /// halfway along the helix's height p·T from the box centre's
     /// (back along the axis when reversed), and a cube about it reaching as far as the faces'
     /// box's farthest corner from the axis's point, and half the height further.
     fn swept(regions: &FaceRegions, sweep: &Sweep) -> Self {
