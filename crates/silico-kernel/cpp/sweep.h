@@ -41,6 +41,7 @@
 #include <TopoDS_Wire.hxx>
 #include <gp_Ax2.hxx>
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -75,10 +76,39 @@ struct PathCurve {
 // The path as one wire: each point a vertex the curves meeting there share, each curve an
 // edge walked forward, as bridge.cpp's make_faces builds a profile's loop (a copy of its
 // steps until M6.S2 shares one builder); closed when its last curve ends where its first
-// starts, or it is a circle.
+// starts, or it is a circle. Refused before OCCT sees it: no curve; a circle with others; a
+// curve not starting where the one before ends (MakePipeShell would sweep up to it, drop the
+// rest, and call the solid valid); a radius not finite or not past the tolerance (a whole
+// circle of radius 0 crashes BRepFill_LocationLaw::TransformInG0Law); an arc's range not in
+// (0, 2π) (OCCT would rewrite a turn or more as some other arc).
 inline TopoDS_Wire make_path(const std::vector<gp_Pnt> &points,
                              const std::vector<PathCurve> &curves) {
   const double tolerance = Precision::Confusion();
+  if (curves.empty()) {
+    throw Standard_Failure("the path has no curve");
+  }
+  for (size_t i = 0; i < curves.size(); ++i) {
+    const PathCurve &curve = curves[i];
+    if (curve.kind != PathCurve::Line && curve.kind != PathCurve::Arc &&
+        curve.kind != PathCurve::Circle) {
+      throw Standard_Failure("a curve of the path of an unknown kind");
+    }
+    if (curve.kind == PathCurve::Circle && curves.size() != 1) {
+      throw Standard_Failure("a circle of the path isn't the whole path");
+    }
+    if (curve.kind != PathCurve::Line &&
+        (!std::isfinite(curve.radius) || curve.radius <= tolerance)) {
+      throw Standard_Failure("a curve of the path has a radius not finite or too small");
+    }
+    if (curve.kind == PathCurve::Arc &&
+        (!std::isfinite(curve.first) || !std::isfinite(curve.last) ||
+         !(curve.last > curve.first) || curve.last - curve.first >= 6.283185307179586)) {
+      throw Standard_Failure("an arc of the path has a range not in (0, 2 pi)");
+    }
+    if (i > 0 && curve.start != curves[i - 1].end) {
+      throw Standard_Failure("a curve of the path doesn't start where the one before ends");
+    }
+  }
   BRep_Builder builder;
   std::vector<TopoDS_Vertex> vertices;
   vertices.reserve(points.size());
@@ -224,17 +254,14 @@ inline std::vector<TopoDS_Wire> loops_of(const TopoDS_Face &face) {
   return loops;
 }
 
-// The unit normal of the profile's face: its plane's, reversed with the face.
+// The unit normal of the profile's face, its plane's (sweep refuses a face reversed or moved,
+// whose loops, read as they are stored, would disagree with it).
 inline gp_Dir normal_of(const TopoDS_Face &face) {
   Handle(Geom_Plane) plane = Handle(Geom_Plane)::DownCast(BRep_Tool::Surface(face));
   if (plane.IsNull()) {
     throw Standard_Failure("the profile isn't a planar face");
   }
-  gp_Dir normal = plane->Axis().Direction();
-  if (face.Orientation() == TopAbs_REVERSED) {
-    normal.Reverse();
-  }
-  return normal;
+  return plane->Axis().Direction();
 }
 
 // Whether `face` meets `shell` the right way round: an edge they share runs opposite ways in
@@ -293,9 +320,20 @@ inline TopoDS_Face end_face(const std::vector<TopoDS_Shape> &wires, const TopoDS
 inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
                    Orientation orientation) {
   Swept swept;
+  if (face.IsNull()) {
+    throw Standard_Failure("the profile has no face");
+  }
+  if (face.Orientation() != TopAbs_FORWARD || !face.Location().IsIdentity()) {
+    throw Standard_Failure("the profile's face is reversed or moved");
+  }
   const std::vector<TopoDS_Wire> loops = loops_of(face);
   if (loops.empty()) {
     throw Standard_Failure("the profile has no loop");
+  }
+  for (const TopoDS_Wire &loop : loops) {
+    if (!TopoDS_Iterator(loop).More()) {
+      throw Standard_Failure("a loop of the profile has no edge");
+    }
   }
   if (open == is_closed(path)) {
     throw Standard_Failure(open ? "the path is closed" : "the path isn't closed");

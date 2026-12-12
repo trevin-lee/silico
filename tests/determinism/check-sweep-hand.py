@@ -288,7 +288,6 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
     circle), not at a corner, where OCCT throws (a zero direction), as FreeCAD 1.1.3 does. Returns
     None if every arc keeps it, "past" if one reaches past, "edge" if an edge of the profile lies
     along an axis, "corner" if a corner touches one."""
-    origin = plane[0]
     n0 = leaving(path, pieces, normal)
     # The motion carrying the profile from where it is: q ↦ Q q + t, Q's columns.
     cols = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -300,7 +299,6 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
         return [dot(cols[0], w), dot(cols[1], w), dot(cols[2], w)]
 
     outer = loops[0]
-    scale = max(1.0, max(norm(sub(k["a"], origin)) for k in outer))
     worst = None
     for i, s0, s1 in pieces:
         k = path[i]
@@ -310,6 +308,8 @@ def reaches_past_axis(path, pieces, loops, plane, normal):
             t = add(t, mul(unit(sub(k["b"], k["a"])), s1 - s0))
             continue
         c0, a0 = back(k["c"], True), back(k["axis"], False)
+        # Relative to the arc's own size, never to where the sketch's origin lies.
+        scale = max(1.0, k["r"])
         u = unit(cross(a0, n0))
         values = []
         on_axis_edge = False
