@@ -331,7 +331,7 @@ No error code is added. Each example is one member of an envelope's `errors`, in
 | A hinge that crosses `from`: \|h · n_from\| above 1e-7 | `invalid_input` | `method.hinge` | SolidWorks' two cases, and no third |
 | Two of the three points within 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "coincident" (P4b), by distance |
 | Three points on one line: the triangle's least height, twice its area over its longest side, at most 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "collinear" (P4), by distance, not FreeCAD's sine (decision 9) |
-| A plane more than √3 · 1e6 mm from the origin (\|d\|) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
+| A plane more than √3 · 1e6 mm from the origin (the length of n·d, measured as a frame's origin is) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
 | A referenced solid's feature failed or blocked | blocked | | M2.4 |
 
 Three points on one line:

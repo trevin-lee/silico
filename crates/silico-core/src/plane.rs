@@ -7,8 +7,8 @@
 //! sketch on a plane takes its frame from n and d alone, as a sketch on a face does (F1, F2).
 
 use silico_protocol::{
-    EdgeCurve, EdgeDescription, FaceFrame, FaceFrameError, LENGTH_TOLERANCE, MAX_FRAME_ORIGIN,
-    SketchPlane, vec3,
+    EdgeCurve, EdgeDescription, FaceFrame, FaceFrameError, LENGTH_TOLERANCE, SketchPlane,
+    past_frame_reach, vec3,
 };
 
 use crate::document::{
@@ -377,7 +377,7 @@ fn square_to(
 
 /// `placed`, if it's a plane a sketch can be placed on: finite, and its origin n·d within
 /// √3 · 1e6 mm of the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`), measured
-/// as a frame on it measures its origin ([`FaceFrame::check`]: the length of n·d, which a
+/// by the one measure a frame on it is ([`past_frame_reach`]: the length of n·d, which a
 /// unit n only to rounding makes an ulp longer or shorter than |d|), so a plane placed is
 /// one a frame can be made on; else refused, naming the plane and its `method`.
 fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
@@ -388,8 +388,7 @@ fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
             id,
         )));
     }
-    let reach = vec3::norm(placed.origin());
-    if reach > MAX_FRAME_ORIGIN {
+    if let Some(reach) = past_frame_reach(placed.origin()) {
         return Err(refused(
             Error::new(
                 ErrorCode::InvalidInput,

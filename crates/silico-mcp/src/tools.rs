@@ -409,7 +409,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Plane => (
             "Read a construction plane",
-            "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, or a feature it uses that didn't build.",
+            "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, a plane past a sketch plane's reach, or a feature it uses that didn't build.",
         ),
         Command::Sketch => (
             "Read a sketch",

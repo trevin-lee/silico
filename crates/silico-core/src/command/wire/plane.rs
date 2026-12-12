@@ -66,15 +66,15 @@ impl ToWire for PlaneRead {
 
 /// A placed plane, as the result writes it: its normal and offset, then its default frame.
 fn placed(placed: &Placed) -> Json<'_> {
-    let frame = placed.sketch_plane();
+    let drawn = placed.sketch_plane();
     Json::object([
         ("normal", Json::direction(placed.at.normal)),
         // Plus 0, so an offset of −0 is written 0, as a direction's components are.
         ("offset", Json::coordinate(placed.at.offset + 0.0)),
-        ("origin", Json::direction(frame.origin())),
+        ("origin", Json::direction(drawn.origin())),
         ("default_x", Json::str(placed.default_x.word())),
-        ("x", Json::direction(frame.x_axis())),
-        ("y", Json::direction(frame.y_axis())),
+        ("x", Json::direction(drawn.x_axis())),
+        ("y", Json::direction(drawn.y_axis())),
     ])
 }
 
@@ -98,8 +98,8 @@ pub struct PlaneResultSchema {
     /// The plane, by its feature's ID.
     pub plane: FeatureId,
     /// Where the rebuild placed it: null when it didn't (a reference broken, or one that
-    /// can't make a plane, or a feature it uses that didn't build); `plane_problem` says
-    /// why.
+    /// can't make a plane, or a plane past a sketch plane's reach, or a feature it uses that
+    /// didn't build); `plane_problem` says why.
     pub placed: Option<PlacedPlaneSchema>,
     /// Why `placed` is null: the rebuild's one error for the plane, as `check` and a read of
     /// a feature's solid give it: a reference broken (`reference_broken`, with candidates,

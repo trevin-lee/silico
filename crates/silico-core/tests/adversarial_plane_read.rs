@@ -29,7 +29,7 @@ use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::Op;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::sketch::SketchSolver;
-use silico_protocol::{Description, Reply, Surface};
+use silico_protocol::{Description, MAX_FRAME_ORIGIN, Reply, Surface};
 
 // ---------------------------------------------------------------------------------------
 // Documents.
@@ -162,7 +162,7 @@ impl Opened {
         )
     }
 
-    /// `plane` of `model`, the envelope as its text, as MCP's server sends it.
+    /// `plane` of the current model, the envelope as its text, as MCP's server sends it.
     fn plane_text(&self, plane: &str) -> String {
         match self.sessions.call(
             "plane",
@@ -251,13 +251,10 @@ fn a_plane_whose_origin_lands_an_ulp_past_the_reach_is_refused_by_the_rebuild_ne
     };
     assert_eq!(error.code(), ErrorCode::InvalidInput);
     assert_eq!(error.parameter(), Some("method"));
-    assert!(
-        error.message().starts_with("plane w0000001 is 1732050.80756888")
-            && error.message().ends_with(
-                " mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be"
-            ),
-        "{}",
-        error.message()
+    // The reach said is n · d's length, an ulp past |d| = 1732050.8075688833.
+    assert_eq!(
+        error.message(),
+        "plane w0000001 is 1732050.8075688835 mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be"
     );
     let read = read(&model, &id("w0000001")).unwrap();
     assert_eq!(read.placed.unwrap_err(), *error);
@@ -265,6 +262,29 @@ fn a_plane_whose_origin_lands_an_ulp_past_the_reach_is_refused_by_the_rebuild_ne
         model.outcome(&id("s0000001")),
         Some(&FeatureOutcome::Blocked { on: id("w0000001") })
     );
+}
+
+#[test]
+fn a_plane_exactly_at_the_reach_is_placed_read_and_sketched_on() {
+    // The reach is a bound a plane may be at: on an axis normal n · d is d exactly, so a
+    // plane 1e6 from a face at z = MAX_FRAME_ORIGIN − 1e6 (exact in f64: the sum gives the
+    // bound back) has its origin at the bound, which the frame's check takes (`>`), so the
+    // rebuild must too, or it refuses a plane a sketch can be placed on. Its frame: origin
+    // (0, 0, d), token +x, y = Z × X = +Y; and a sketch on it is placed on that frame.
+    let at = MAX_FRAME_ORIGIN - 1_000_000.0;
+    assert_eq!(at + 1_000_000.0, MAX_FRAME_ORIGIN);
+    let features = [
+        boxed("b0000001", 7.0),
+        offset("w0000001", "b0000001.box.Face6", "1000000", false),
+        sketch_on("s0000001", "w0000001", "+x"),
+    ];
+    let model = published(forged_face(7.0, [0.0, 0.0, 1.0], [0.0, 0.0, at]), &features);
+    let placed = read(&model, &id("w0000001")).unwrap().placed.unwrap();
+    assert_eq!(placed.at.offset, MAX_FRAME_ORIGIN);
+    assert_eq!(placed.frame.origin, [0.0, 0.0, MAX_FRAME_ORIGIN]);
+    assert_eq!(placed.frame.x, [1.0, 0.0, 0.0]);
+    assert_eq!(placed.frame.y, [0.0, 1.0, 0.0]);
+    assert_eq!(model.frame(&id("s0000001")), Some(&placed.frame));
 }
 
 #[test]
@@ -993,7 +1013,7 @@ fn odd_arguments_by_name_are_each_refused_naming_their_field_and_briefly() {
     // An escaped ID is the same ID: read.
     let escaped = o.raw(
         "plane",
-        r#"{"session": "s1", "model": "current", "plane": "w0000001"}"#,
+        r#"{"session": "s1", "model": "current", "plane": "\u00770000001"}"#,
     );
     assert_eq!(escaped["ok"], true, "{escaped}");
     assert_eq!(escaped["result"]["plane"], "w0000001", "{escaped}");

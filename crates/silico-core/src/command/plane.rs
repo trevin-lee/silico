@@ -8,15 +8,15 @@
 //! A read asks no worker anything: the model keeps each plane's placement as its outcome
 //! ([`Model::plane`]).
 
-use silico_protocol::{FaceFrame, SketchPlane};
+use silico_protocol::{FaceFrame, FaceFrameError, SketchPlane};
 
 use super::elements::built;
+use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{AxisToken, FeatureId, Operation};
 use crate::kernel::Clients;
 use crate::plane::PlaneAt;
 use crate::recompute::{FeatureOutcome, Model};
-use crate::references::CANDIDATES;
 use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
@@ -85,7 +85,7 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<PlaneRead, Problems> {
             // and its normal a unit: a frame refused here is a bug's.
             let frame = at
                 .frame(default_x, false)
-                .map_err(|_| Problems::from(unframed(id)))?;
+                .map_err(|refusal| Problems::from(unframed(id, &refusal)))?;
             Ok(Placed {
                 at: *at,
                 default_x,
@@ -100,56 +100,19 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<PlaneRead, Problems> {
     })
 }
 
-/// The plane `id` of `model`'s document, or why there's none: a feature the document
-/// doesn't have, or one that isn't a plane, each `invalid_input` naming `plane`, the
-/// document's first [`CANDIDATES`] planes, in timeline order, the candidates (as `sketch`
-/// offers sketches); or a suppressed plane, which isn't placed, refused naming `plane` and
-/// the feature, as `sketch` refuses a suppressed sketch.
+/// The plane `id` of `model`'s document, or why there's none ([`feature_of`]'s refusals;
+/// a suppressed plane is one that isn't placed).
 fn plane_of(model: &Model, id: &FeatureId) -> Result<(), Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let planes: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation, Operation::Plane { .. }))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if planes.is_empty() {
-            "the document has no construction plane: add a plane, and read it by its ID"
-        } else {
-            "name a construction plane of the document, by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("plane")
-                .with_suggestion(suggestion)
-                .with_candidates(planes),
-        )
+    let kind = Kind {
+        field: "plane",
+        noun: "a construction plane",
+        suppressed: "isn't placed",
+        none: "the document has no construction plane: add a plane, and read it by its ID",
+        some: "name a construction plane of the document, by its ID",
     };
-    let Some(feature) = document.features.iter().find(|f| &f.id == id) else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
-    if !matches!(feature.operation, Operation::Plane { .. }) {
-        return Err(refused(format!(
-            "{id} is {}, not a construction plane",
-            crate::error::article(feature.operation.type_name())
-        )));
-    }
-    if feature.suppressed {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::InvalidInput,
-                format!("{id} is suppressed, so it isn't placed"),
-            )
-            .with_feature(id.as_str())
-            .with_parameter("plane")
-            .with_suggestion(format!(
-                "unsuppress {id} first (suppress_feature with suppressed false), or name a plane that isn't suppressed"
-            )),
-        ));
-    }
-    Ok(())
+    feature_of(model, id, &kind, |f| {
+        matches!(f.operation, Operation::Plane { .. }).then_some(())
+    })
 }
 
 /// The rebuild's one error for the plane `id`, which it didn't place, as `check` reports it
@@ -180,18 +143,28 @@ fn unplaced(id: &FeatureId) -> Error {
     .with_suggestion(SILICO_BUG)
 }
 
-/// A bug's refusal: a placed plane whose default frame can't be made.
-fn unframed(id: &FeatureId) -> Error {
+/// A bug's refusal: a placed plane whose default frame can't be made, and the frame's
+/// refusal, which says why.
+fn unframed(id: &FeatureId, refusal: &FaceFrameError) -> Error {
+    let why = match refusal {
+        FaceFrameError::AxisAlongNormal(off) => format!(
+            "its x is along its normal, {} off it",
+            silico_protocol::format_number(*off)
+        ),
+        FaceFrameError::Invalid(invalid) => invalid.message.clone(),
+    };
     Error::new(
         ErrorCode::Internal,
-        format!("the plane {id} is placed, but its default frame can't be made"),
+        format!("the plane {id} is placed, but its default frame can't be made: {why}"),
     )
     .with_feature(id.as_str())
     .with_suggestion(SILICO_BUG)
 }
 
 impl Placed {
-    /// The frame as a sketch plane, for its origin and axes.
+    /// The frame as a sketch plane, for its origin and axes as `sketch` writes a sketch
+    /// plane's, each component plus 0 by [`SketchPlane`]'s accessors, so the two reads write
+    /// one frame alike, byte for byte.
     pub fn sketch_plane(&self) -> SketchPlane {
         SketchPlane::Face(self.frame)
     }

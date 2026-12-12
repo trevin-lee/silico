@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use silico_protocol::{Axis, Rigid, SketchPlane, vec3};
 
 use super::elements::{built, solid, summarized, worded};
+use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{
     Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PROBLEMS_LISTED, PatternFeature,
@@ -26,7 +27,6 @@ use crate::naming::Instance;
 use crate::pattern::{Geometry, Resolved, StepVerdict};
 use crate::profile;
 use crate::recompute::Model;
-use crate::references::CANDIDATES;
 use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
@@ -256,59 +256,23 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<PatternRead, Problems> {
     Ok(read)
 }
 
-/// The pattern `id` of `model`'s document, and its type, or why there's none: a feature the
-/// document doesn't have, or one that isn't a pattern, each `invalid_input` naming
-/// `pattern`, the document's first [`CANDIDATES`] patterns, in timeline order, the
-/// candidates (as `sketch` offers sketches); or a suppressed pattern, which places nothing,
-/// refused naming `pattern` and the feature, as `sketch` refuses a suppressed sketch.
+/// The pattern `id` of `model`'s document, and its type, or why there's none
+/// ([`feature_of`]'s refusals; a suppressed pattern is one that places nothing).
 fn pattern_of<'m>(
     model: &'m Model,
     id: &FeatureId,
 ) -> Result<(&'m Operation, PatternFeature), Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let patterns: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation.made(), Made::Pattern(_)))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if patterns.is_empty() {
-            "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID"
-        } else {
-            "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("pattern")
-                .with_suggestion(suggestion)
-                .with_candidates(patterns),
-        )
+    let kind = Kind {
+        field: "pattern",
+        noun: "a pattern",
+        suppressed: "places no instances",
+        none: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
+        some: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
     };
-    let Some(feature) = document.features.iter().find(|f| &f.id == id) else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
-    let Made::Pattern(kind) = feature.operation.made() else {
-        return Err(refused(format!(
-            "{id} is {}, not a pattern",
-            crate::error::article(feature.operation.type_name())
-        )));
-    };
-    if feature.suppressed {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::InvalidInput,
-                format!("{id} is suppressed, so it places no instances"),
-            )
-            .with_feature(id.as_str())
-            .with_parameter("pattern")
-            .with_suggestion(format!(
-                "unsuppress {id} first (suppress_feature with suppressed false), or name a pattern that isn't suppressed"
-            )),
-        ));
-    }
-    Ok((&feature.operation, kind))
+    feature_of(model, id, &kind, |f| match f.operation.made() {
+        Made::Pattern(pattern) => Some((&f.operation, pattern)),
+        _ => None,
+    })
 }
 
 /// Why a pattern's references, or its anchor, weren't read: the feature they're read from

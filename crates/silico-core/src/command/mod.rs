@@ -28,6 +28,7 @@ pub mod logs;
 pub(crate) mod lookup;
 pub mod measure;
 pub mod meshes;
+mod of_kind;
 pub mod pattern;
 pub mod plane;
 pub mod render;
