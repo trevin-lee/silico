@@ -321,6 +321,48 @@ Read on 2026-11-08 for M5.7's selection view; the 2026 help says the same.
 - *Quick Copy* copies a value from the dialog, with or without its units ([Measure Tool](https://help.solidworks.com/2027/english/SolidWorks/sldworks/HIDD_MEASURE.htm)).
 - The help doesn't say which measures a pair of entities gets (when an angle is given, or a normal distance without *Projected On*), nor what Measure shows for a pair it can't relate.
 
+## 8. Manufacturability
+
+Read on 2026-12-12 for docs/design/manufacturability.md from the 2026 help. The pages render their text in JavaScript, so they were read from the article each page embeds. The 3D printing Costing page answered "Maintenance" in the 2025, 2026, and 2027 help, so it was read in the 2024 help. Three tools bear on it: DFMXpress, Costing, and Print3D.
+
+### DFMXpress
+
+- **What it is:** "DFMXpress is an analysis tool that validates the manufacturability of SOLIDWORKS parts" ([DFMXpress Overview](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_dfmxpress_overview.htm)).
+- **One process at a time:** its settings name "the manufacturing process for which to set rule parameters", one of Mill/Drill only, Turn with Mill Drill, Sheet metal, and Injection Molding. Turning takes "The milling and drilling rules and additional rules for turned parts" ([Settings](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/r_settings.htm)).
+- **Rule values are numbers the user sets,** each with a range and no unit given but one: "Hole Depth to Diameter Ratio · Accepts a value between 0 and 100000", "Mill Tool Depth to Diameter Ratio", "Minimum Corner Radius (Turn part)", "Minimum Wall Thickness · Accepts a value between 1.0 and 100000", and "Recommended Bend Radius · Accepts a value between 0.01 and 100000 mm" ([Settings](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/r_settings.htm)). The page gives no defaults. *Restore Default Values* is "Available only if you have changed at least one parameter value" (the same page).
+- **The rules are fixed and written as advice:**
+  - "Design milled areas so that the end mill length-to-diameter ratio is no greater than 3:1" ([Deep Pockets and Slots](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_rules_mill_deep_pockets_slots.htm));
+  - "When designing a three-edge inside corner, one of the inside edges must have the radius of the end mill" ([Sharp Internal Corners](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_rules_mill_sharp_internal_corners.htm));
+  - "Inaccessible features require special cutters or machining techniques" ([Inaccessible Features](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_rules_mill_inaccessible_features.htm));
+  - "Blind holes should be cone-bottomed rather than flat-bottomed" ([Holes with Flat Bottoms](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_rules_drill_holes_with_flat_bottoms.htm));
+  - "A minimum wall thickness of 2.0 mm is recommended" for molding ([Injection Molding Rules](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/c_Injection_Molding_Rules.htm)).
+
+  It has no draft rule.
+- **How it reports:** it "identifies features, checks the appropriate rules for the manufacturing process, and lists Rules Failed and Rules Passed". Selecting a failed rule's instance shows "a message explaining the problem and highlights the problem area in the model" ([Validating Parts](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/t_parts_validating.htm)).
+- **Where its settings are kept:** "In the DFMXpress pane, click Settings", then *Back* to save them ([Configuring Rules](https://help.solidworks.com/2026/english/SolidWorks/DFMXpress/t_rules_configuring.htm)). The help doesn't say whether they're kept per user, per installation, or in the part.
+
+### Costing
+
+- **Templates hold the shop; the part holds its own data.** "Manufacturing and material information in templates drives the Costing tool to determine the manufacturing cost" ([Costing Overview](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_costing_overview.htm)). The template folder is a system option, by default "install_dir\lang\language\Costing templates" ([Machining Template Editor](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_costing_template_editor_machining.htm)). But "Costing information for a specific part is contained in the SOLIDWORKS part file" ([How Costing Works](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_how_costing_works.htm)). A template can be shared: "You can create a limited-access Costing template to share with other users" ([Costing Templates](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Costing_Templates.htm)).
+- **A part's method:** "Select manufacturing method: Machining, Plastics, Casting, 3D Printing" ([Costing Options](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_costing_options_dialog_box.htm)). For 3D printing it "Analyzes the part and its orientation to determine the number of layers required to print the part" ([Method Selection](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_method_selection.htm)).
+- **Machines in a template:** each 3D printer row has "Printer X, Printer Y, Printer Z, Feed Rate, Layer Height" ([Machine](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_machine_machining.htm)).
+- **Fit:** the 3D printing pane offers "Orientation plane … XY, XZ, YZ" and "Bounding box sizes: Model, Printer. The dimension highlights if the part is too large for the printer" ([3D Printing in the Costing Task Pane, 2024](https://help.solidworks.com/2024/english/SolidWorks/sldworks/r_cost_task_pane_3dprinting.htm)).
+- **Stock** for machining: "The initial block dimensions are for the tightest fitting block around the model" ([Costing Task Pane, Machining](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_cost_task_pane_machining.htm)). The help doesn't say whether the block is turned to fit.
+- **What it can't judge is listed, not guessed.** "The No Cost Assigned folder contains features that: are not recognized by the Costing tool, are not defined in the machining template, have a zero cost" ([CostingManager for Machined Parts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_costingmanager_machined_parts.htm)). Where data is missing, "the Costing tool tries to approximate the nearest tool or material thickness defined in the template, and a warning symbol appears" ([How Costing Works](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_how_costing_works.htm)).
+
+### Print3D
+
+- **What it does:** "Orient and scale your model within the print volume defined by the selected printer", and "Identify faces that require support" ([Print3D](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Print3D.htm)).
+- **The printer's volume:** the Settings tab gives the printer's *Width*, *Depth*, and *Height*. With a *Bottom plane of model* chosen, "a transparent box appears … representing the furthest extent of the print volume" ([Print3D PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/hidd_dve_3dprint.htm)). Its printers come from a list (the Wohlers Report 2019), each with its bed size and technology (FDM, SLS, SLA) ([Checking the 3D Printer Size](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_check_3D_printer_size.htm)).
+- **Too big:** "Sections of the model that do not fit in the printer area appear in red" (the same page). "If your plane selection results in part of the model extending beyond the print volume, you cannot print" ([3D Printing](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_3d_printing.htm)).
+- **Orient to Fit** "rotates the model about its axis normal to the print bed to fit the entire model, at its current scale" ([Reorienting a Model](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_reorienting_model_to_fit_print_volume.htm)).
+- **Overhangs:** "Often, if the angle of a face extends more than 45º relative to the print bed, the face must be supported" ([Identifying Faces that Require Supports](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_identifying_faces_that_require_supports.htm)). The Preview tab's threshold is "Set angle from vertical", and faces beyond it "must be supported" ([Print3D Preview](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_3DPRINT_PREVIEW.htm)).
+- **Thickness:** "Thickness/Gap Analysis: Using Fused Deposition Modeling (FDM), calculates the ideal wall thickness/gap based on the material and layer height" (the same page). The help gives no fixed minimum.
+
+**What Silico takes** (docs/design/manufacturability.md): the machine's limits kept apart from the part, and the part's own record (its machine) in its file, as Costing does; a check that names the faces at fault, as DFMXpress highlights "the problem area"; what it can't judge listed by name and never passed, as Costing's *No Cost Assigned*; Print3D's overhang as an angle from vertical, 45° its example. Unlike Costing, Silico never approximates a missing value.
+
+The help doesn't say where DFMXpress keeps its settings, whether Costing's stock block is turned to fit, or how Print3D treats a face resting on the bed.
+
 ## Not covered
 
 What this note looked for and couldn't source from the help:
@@ -342,6 +384,7 @@ What this note looked for and couldn't source from the help:
 - Starting a sketch beyond the view: which planes and faces may be picked. (*Auto-rotate view normal to sketch plane on sketch creation and sketch edit* is an option, and the view reverts if the changes are discarded: [Sketch Options](https://help.solidworks.com/2027/english/SolidWorks/sldworks/HIDD_OPTIONS_SKETCH.htm).)
 - The export dialog (M5.12), what happens to a selection when a rebuild removes its entity (M5.7), and the pick tolerance.
 - Whether a sketch a feature absorbs is hidden (only from unofficial sources: §4, *Sketch visibility*).
+- Manufacturability: where DFMXpress keeps its settings, whether Costing's stock block is turned to fit, and how Print3D treats a face resting on the bed (§8).
 - Relations added by hand: which entity moves; which point a merge keeps; whether a relation already present is offered again; what Symmetric holds of two lines' ends or two arcs' radii; what Midpoint does with two lines; what the context toolbar offers for each selection.
 
 The draft M5 plan's corner rectangle (M5.11) and suppression (M5.1) follow §4 and §5 above.

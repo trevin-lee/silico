@@ -131,6 +131,30 @@ Read on 2026-12-03 from [holeref], [holecreate], and [holes], with two support a
 
 The help doesn't give the drill point's default angle, whether the depth runs to the shoulder or the tip, whether a whole sketch can be picked or which of its points count, or what happens to a point off the body.
 
+## Machines and manufacture
+
+Read on 2026-12-12 from Fusion's Manufacture and Inspect help and an Autodesk guide [amguide] (read from its screenshots), for docs/design/manufacturability.md. Fusion's checks of a part against a machine live in its Manufacture workspace, a workspace of its own: "the entire UI morphs" when the workspace changes [apiui].
+
+- **A machine** is "a collection of settings that describe the physical and operational characteristics of a CNC machine or additive printer". One is optional for milling, turning, and cutting, and required for additive: "In additive setups, using a machine definition is required" [mfgmach].
+- **The Machine Library's places** [mfglib]:
+  - *Fusion Library*: "read-only machine definitions provided by Autodesk". "To use and edit a machine from the Fusion Library, you must copy it to one of the My Machines subfolders."
+  - *My Machines*: "a personal area where you can store, organize, create, edit, and import your own, custom machine definitions". Its *Local* subfolder holds "machine definitions saved locally on your computer", *Linked* those "stored in an external folder" ("By establishing links to external folders, you can centrally manage custom machine definitions"), and *Cloud* those "online".
+  - *Document*: "machine definitions used in the current Fusion design file". Editing one there affects "only this instance of the machine definition" [mfgmach].
+  - *Recent*.
+- **The library's layout,** from the guide's screenshots [amguide]: a left pane of those places with a search; a list of machines with buttons to create, edit, copy, paste, import, export, and delete; and a right pane of *Filters* (by capability: Additive, Cutting, Milling, Turning, Inspection; and by technology) and *Info*. A machine's own editor has its pages down the left; an additive machine's include *Platform*, with its build size in X, Y, and Z. It opens from "Manage > Machine Library" on the Manufacture toolbar [mfgsel].
+- **A milling machine's limits:** each axis is linear or rotary, with "a Range option to define the range of motion for the axis"; the help never says "work envelope" [mfgkin].
+- **A setup** applies a machine to the design: "Selecting the machine defines the Operation Type", and "By default, all the models on the canvas are automatically selected" [mfgmill]. Its orientation is chosen as "Model orientation", "Select Z axis/plane & X axis", "Select Z axis/plane & Y axis", "Select X & Y axes", or "Select coordinate system" [mfgmill]. Stock is a box of a fixed size or one relative to the part, among others [mfgstock]. "Additive setups do not require a work coordinate system or the stock", and choosing a machine "copies the additive machine to the Document folder" [amref].
+- **Additive:** in the browser, a setup's machine can be expanded "to toggle Platform and Build Volume individually" [amsetup]. Automatic orientation takes "the angle from the horizontal plane at which supports are needed", and *Fit to Platform* is "To ensure that orientation results fit within the boundaries of the build volume"; "Fusion uses the priorities to order the optimized orientations" [amorient]. A part *Arrange* can't place "is left outside the build volume and is highlighted red on the canvas" [amarrange].
+- **Cutting** (laser, waterjet, plasma) is "a manufacturing process that cuts 2D profiles from sheets of material" [fab]. The help names no bed size in a cutting machine's definition.
+- **Checks in the Design workspace,** under Inspect, each drawn on the body:
+  - *Draft Analysis* "displays a color gradient on the selected body to evaluate the manufacturability of a design", for a pull direction, over "a range up to ±90 degrees" [draftan];
+  - *Accessibility Analysis* highlights "undercuts and regions that may be inaccessible" from a direction set by "an edge, axis, or face", one way or both [access];
+  - *Design Advice*, in a paid extension, "identifies manufacturability concerns based on best practices for plastic injection molding": thickness, undercuts, draft, and knife edges [advice].
+
+**What Silico takes** (docs/design/manufacturability.md): the library's layout for its Machines dialog (places, a list, a details pane), with *This project* where Fusion has *Document*, the one place checks read; a body's orientation as its Z axis and its X axis, as a setup's "Select Z axis/plane & X axis"; the build volume drawn as a box in the canvas, and the faces at fault tinted, as *Arrange* marks a part red. No Manufacture workspace, since Silico has no CAM: a section in the properties pane instead.
+
+The help doesn't say how Fusion reports a part too big for a milling machine's travel, gives no bed for a cutting machine, and doesn't describe the library's layout in text.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -230,7 +254,7 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 - The Timeline Marker and rolling back (out of M5, per the plan).
 - The Data Panel, Fusion Home, the web client, hubs, projects, comments, and collaboration badges.
 - The Autodesk Assistant panel and the Marking Menu's contents.
-- Workspaces other than Design, and tabs other than Solid and Sketch.
+- Workspaces other than Design (but Manufacture's machines and setups, *Machines and manufacture*), and tabs other than Solid and Sketch.
 - Assemblies: components, joints, activation, Edit In Place.
 - Render environments, visual effects, multiple viewports, the grid's look.
 - Keyboard shortcuts beyond navigation.
@@ -299,3 +323,19 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [fpos]: https://forums.autodesk.com/t5/fusion-api-and-scripts-forum/the-way-to-control-command-dialog-positioning/m-p/12956032
 [fside]: https://forums.autodesk.com/t5/fusion-design-validate-document/how-to-pin-menus-to-a-new-location/td-p/13152904
 [camforum]: https://forums.autodesk.com/t5/fusion-design-validate-document/default-camera-view-keeps-switching-to-quot-perspective-quot/m-p/12740420
+[apiui]: https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/UserInterface_UM.htm
+[mfgmach]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-MACHINES.htm
+[mfglib]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-MACHINE-LIBRARY-OVERVIEW.htm
+[mfgsel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-MACHINE-LIBRARY-SELECTION.htm
+[mfgkin]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-MACHINE-EDIT-KINEMATICS.htm
+[mfgmill]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-REF-SETUP-MILL.htm
+[mfgstock]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-REF-SETUP-STOCK.htm
+[amref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-REF-SETUP-ADDITIVE.htm
+[amsetup]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-AM-SETUPS.htm
+[amorient]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-AM-HOW-TO-AUTO-ORIENT.htm
+[amarrange]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-AM-ARRANGE.htm
+[fab]: https://help.autodesk.com/cloudhelp/ENU/Fusion-CAM/files/MFG-OVERVIEW-FABRICATION-OVERVIEW.htm
+[draftan]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-F372F1AF-71F1-499D-AA1F-712E57C89806.htm
+[access]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-ACCESSIBILITY-ANALYSIS.htm
+[advice]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-DESIGN-ADVICE.htm
+[amguide]: https://cam.autodesk.com/posts/posts/guides/Additive%20Machine%20Definition%20Setup%20Guide.pdf
