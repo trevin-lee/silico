@@ -350,19 +350,41 @@ pub fn check(
     if pitch > MAX_STEEPNESS * radius {
         // The steepest pitch a document can hold: whole nanometres, rounded down.
         let steepest_nm = (MAX_STEEPNESS * radius * 1e6).floor();
+        let steepest = steepest_nm.max(1.0) as i64;
         let (parameter, suggestion) = match extent {
             HelixExtent::HeightTurns { height, .. } => (
                 "extent.turns",
-                format!(
-                    "make the turns at least {}, or move the profile farther from the axis",
-                    // The fewest turns that keep the pitch that steep at most: the height
-                    // over the steepest pitch, in billionths, rounded up.
-                    crate::document::Proportion::from_billionths(
-                        (height.nm() as f64 * 1e9 / steepest_nm.max(1.0)).ceil() as i64
-                    )
-                ),
+                // The fewest turns that keep the pitch that steep at most: the height over
+                // the steepest pitch, in billionths, rounded up to turns the gate takes.
+                match crate::document::takeable_turns(
+                    (i128::from(height.nm()) * 1_000_000_000 + i128::from(steepest) - 1)
+                        / i128::from(steepest),
+                    true,
+                ) {
+                    Some(fewest) => format!(
+                        "make the turns at least {fewest}, or move the profile farther from the axis"
+                    ),
+                    None => "move the profile farther from the axis".to_owned(),
+                },
             ),
-            _ => (
+            HelixExtent::PitchHeight { height, .. } => (
+                "extent.pitch",
+                // The largest pitch that steep at most that the gate takes at this height.
+                match crate::document::takeable_pitch(height.nm(), steepest) {
+                    Some(most) => format!(
+                        "make the pitch at most {} mm, or move the profile farther from the axis",
+                        crate::document::Length::from_nm(most)
+                    ),
+                    None => format!(
+                        "make the height at most {} mm and the pitch at most {} mm, or move the profile farther from the axis",
+                        crate::document::Length::from_nm(
+                            i64::from(crate::document::MAX_DOCUMENT_HELIX_TURNS) * steepest
+                        ),
+                        crate::document::Length::from_nm(steepest)
+                    ),
+                },
+            ),
+            HelixExtent::PitchTurns { .. } => (
                 "extent.pitch",
                 format!(
                     "make the pitch at most {} mm, or move the profile farther from the axis",

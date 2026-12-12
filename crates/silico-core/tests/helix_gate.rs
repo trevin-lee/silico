@@ -426,8 +426,7 @@ fn a_derived_pitch_or_height_is_one_a_document_could_hold() {
         "make the turns at least 1, or the height smaller",
     );
     // A nanometre in two turns is a pitch of half of one (5e-7 mm, as the kernel would take
-    // it); at most 1 turn keeps a
-    // nanometre.
+    // it); at most 1 turn keeps a nanometre.
     assert_eq!(turns_problems("height_turns", "0.000001", "1"), Ok(()));
     assert_refused(
         &turns_problem("height_turns", "0.000001", "2"),

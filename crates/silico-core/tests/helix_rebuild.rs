@@ -499,7 +499,10 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
 #[test]
 fn a_pitch_past_a_hundred_times_the_profiles_radius_is_refused() {
     // A disc r 0.25 at 1: its box's centre is 1 from the axis, so a pitch of 100 builds and
-    // 100.000001 is refused.
+    // 100.000001 is refused. At its height of 100.000001, a pitch of 100 is a turn and a
+    // nanometre, a sliver, so the largest pitch the gate takes is named instead:
+    // 100000001 · 100000 / 100001 = 99999001.0 nm, a turn and 1000 nm, 1000 · 100000 ≥
+    // 99999001.
     let disc = || circles("s0000001", "xz", &[([1.0, 0.0], 0.25)]);
     let rebuild = engine();
     summary(
@@ -510,7 +513,7 @@ fn a_pitch_past_a_hundred_times_the_profiles_radius_is_refused() {
         &[disc(), spring("100.000001", "100.000001")],
         "extent.pitch",
         "helix x0000001's pitch, 100.000001 mm, is more than 100 times its profile's radius, 1 mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
-        "make the pitch at most 100 mm, or move the profile farther from the axis",
+        "make the pitch at most 99.999001 mm, or move the profile farther from the axis",
         &[],
     );
 }

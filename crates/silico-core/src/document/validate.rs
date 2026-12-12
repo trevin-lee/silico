@@ -1206,6 +1206,65 @@ impl Problems {
     }
 }
 
+/// The turns nearest `billionths` that the gate takes, rounded `up` or down: a whole
+/// number of turns, or one with at least a hundred-thousandth of one more, above 0 and at
+/// most 100; `None` where there's none that side. So no suggestion offers turns the gate
+/// would refuse.
+pub(crate) fn takeable_turns(billionths: i128, up: bool) -> Option<Proportion> {
+    let per = i128::from(TURN_BILLIONTHS);
+    let least = per / i128::from(HELIX_PARTS);
+    // Turns outside the range round into it from their side, if that's toward it.
+    let billionths = if up {
+        billionths.max(1)
+    } else {
+        billionths.min(i128::from(MAX_TURN_BILLIONTHS))
+    };
+    let (whole, rest) = (billionths.div_euclid(per), billionths.rem_euclid(per));
+    let taken = if rest == 0 || rest >= least {
+        billionths
+    } else if up {
+        whole * per + least
+    } else {
+        whole * per
+    };
+    if (1..=i128::from(MAX_TURN_BILLIONTHS)).contains(&taken) {
+        i64::try_from(taken).ok().map(Proportion::from_billionths)
+    } else {
+        None
+    }
+}
+
+/// The largest pitch, in whole nanometres, at most `steepest`, that the gate takes for a
+/// `pitch_height` helix `height` nanometres high: at most 100 turns, its last part turn none
+/// or at least 1e-5 of one; `None` where there's none (a height over 100 of `steepest`).
+/// Where `steepest` leaves a sliver of `n` whole turns, the largest in its band of `n`
+/// turns that doesn't is H / (n + 1e-5), rounded down.
+pub(crate) fn takeable_pitch(height: i64, steepest: i64) -> Option<i64> {
+    let (h, s) = (i128::from(height), i128::from(steepest));
+    let parts = i128::from(HELIX_PARTS);
+    let takes = |p: i128| {
+        p >= 1 && h <= i128::from(MAX_DOCUMENT_HELIX_TURNS) * p && {
+            let rest = h % p;
+            rest == 0 || rest * parts >= p
+        }
+    };
+    let pitch = if takes(s) {
+        s
+    } else {
+        h * parts / ((h / s.max(1)) * parts + 1)
+    };
+    (pitch <= s && takes(pitch))
+        .then(|| i64::try_from(pitch).ok())
+        .flatten()
+}
+
+/// A turn form's derived length problem: what's wrong with it, and the suggestion, each
+/// turns it offers ones the gate takes.
+struct Derived {
+    wrong: String,
+    suggestion: String,
+}
+
 /// A helix's turns, by its extent's form, each problem added to `problems`: more than 100
 /// (`pitch_height`'s; the turn forms' range is their `turns`'), a derived pitch or height a
 /// document couldn't hold, and a last part turn under 1e-5 of one.
@@ -1223,6 +1282,8 @@ fn helix_turns(
         per_turn,
         ..
     } = turns;
+    let per = i128::from(TURN_BILLIONTHS);
+    let km = i128::from(MAX_SWEEP_NM);
     match extent {
         HelixExtent::PitchHeight { pitch, height, .. } => {
             let p = pitch.nm();
@@ -1245,22 +1306,33 @@ fn helix_turns(
         HelixExtent::PitchTurns {
             pitch, turns: t, ..
         } => {
-            if turns.height.above(MAX_SWEEP_NM) {
+            let p = i128::from(pitch.nm());
+            let derived = if turns.height.above(MAX_SWEEP_NM) {
                 // The most turns that keep the height within a kilometre, rounded down.
-                let most =
-                    i128::from(MAX_SWEEP_NM) * i128::from(TURN_BILLIONTHS) / i128::from(pitch.nm());
+                Some(Derived {
+                    wrong: format!(
+                        "more than the {} mm (a kilometre) a helix may rise",
+                        format_number(MAX_LENGTH)
+                    ),
+                    suggestion: match takeable_turns(km * per / p, false) {
+                        Some(most) => {
+                            format!("make the turns at most {most}, or the pitch smaller")
+                        }
+                        None => "make the pitch smaller".to_owned(),
+                    },
+                })
+            } else {
+                None
+            };
+            if let Some(Derived { wrong, suggestion }) = derived {
                 problems.add(|| {
                     refuse(
                         "extent.turns",
                         format!(
-                            "{what} extent.turns {t} at a pitch of {pitch} mm makes a height of {} mm, more than the {} mm (a kilometre) a helix may rise",
-                            turns.height.text(),
-                            format_number(MAX_LENGTH)
+                            "{what} extent.turns {t} at a pitch of {pitch} mm makes a height of {} mm, {wrong}",
+                            turns.height.text()
                         ),
-                        format!(
-                            "make the turns at most {}, or the pitch smaller",
-                            Proportion::from_billionths(i64::try_from(most).unwrap_or(i64::MAX))
-                        ),
+                        suggestion,
                     )
                 });
                 return;
@@ -1269,43 +1341,44 @@ fn helix_turns(
         HelixExtent::HeightTurns {
             height, turns: t, ..
         } => {
-            let h = i128::from(height.nm()) * i128::from(TURN_BILLIONTHS);
-            let (wrong, bound, suggestion) = if turns.pitch.above(MAX_SWEEP_NM) {
+            let h = i128::from(height.nm()) * per;
+            let derived = if turns.pitch.above(MAX_SWEEP_NM) {
                 // The fewest turns that keep the pitch within a kilometre, rounded up.
-                let fewest = (h + i128::from(MAX_SWEEP_NM) - 1) / i128::from(MAX_SWEEP_NM);
-                (
-                    true,
-                    format!(
-                        "more than the {} mm (a kilometre)",
+                Some(Derived {
+                    wrong: format!(
+                        "more than the {} mm (a kilometre) a helix's pitch may be",
                         format_number(MAX_LENGTH)
                     ),
-                    format!(
-                        "make the turns at least {}, or the height smaller",
-                        Proportion::from_billionths(i64::try_from(fewest).unwrap_or(i64::MAX))
-                    ),
-                )
+                    suggestion: match takeable_turns((h + km - 1) / km, true) {
+                        Some(fewest) => {
+                            format!("make the turns at least {fewest}, or the height smaller")
+                        }
+                        None => "make the height smaller".to_owned(),
+                    },
+                })
             } else if turns.pitch.under(1) {
-                // The most turns that keep the pitch a nanometre at least.
-                (
-                    true,
-                    "under the 0.000001 mm (a nanometre)".to_owned(),
-                    format!(
-                        "make the turns at most {}, or the height larger",
-                        Proportion::from_billionths(i64::try_from(h).unwrap_or(i64::MAX))
-                    ),
-                )
+                // The most turns that keep the pitch a nanometre at least, rounded down.
+                Some(Derived {
+                    wrong: "under the 0.000001 mm (a nanometre) a helix's pitch may be".to_owned(),
+                    suggestion: match takeable_turns(h, false) {
+                        Some(most) => {
+                            format!("make the turns at most {most}, or the height larger")
+                        }
+                        None => "make the height larger".to_owned(),
+                    },
+                })
             } else {
-                (false, String::new(), String::new())
+                None
             };
-            if wrong {
+            if let Some(Derived { wrong, suggestion }) = derived {
                 problems.add(|| {
                     refuse(
                         "extent.turns",
                         format!(
-                            "{what} extent.height {height} mm in extent.turns {t} makes a pitch of {} mm, {bound} a helix's pitch may be",
+                            "{what} extent.height {height} mm in extent.turns {t} makes a pitch of {} mm, {wrong}",
                             turns.pitch.text()
                         ),
-                        suggestion.clone(),
+                        suggestion,
                     )
                 });
                 return;
@@ -1347,6 +1420,19 @@ fn helix_turns(
             });
         }
         HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => {
+            // The least part turn after the whole ones, offered only where the length it
+            // derives is one the gate takes: P · T within a kilometre, or H / T a
+            // nanometre at least.
+            let least_taken = match extent {
+                HelixExtent::PitchTurns { pitch, .. } => {
+                    i128::from(pitch.nm()) * i128::from(least) <= km * per
+                }
+                HelixExtent::HeightTurns { height, .. } => {
+                    i128::from(least) <= i128::from(height.nm()) * per
+                }
+                HelixExtent::PitchHeight { .. } => true,
+            };
+            let least = Proportion::from_billionths(least);
             problems.add(|| {
                 refuse(
                     "extent.turns",
@@ -1354,16 +1440,10 @@ fn helix_turns(
                         "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
                         part_of_turn(rest, per_turn)
                     ),
-                    if whole == 0 {
-                        format!(
-                            "make the turns at least {}",
-                            Proportion::from_billionths(least)
-                        )
-                    } else {
-                        format!(
-                            "make the turns {whole}, or at least {}",
-                            Proportion::from_billionths(least)
-                        )
+                    match (whole, least_taken) {
+                        (0, _) => format!("make the turns at least {least}"),
+                        (_, true) => format!("make the turns {whole}, or at least {least}"),
+                        (_, false) => format!("make the turns {whole}"),
                     },
                 )
             });
@@ -1400,5 +1480,68 @@ mod tests {
             1.0 / super::HELIX_PARTS as f64,
             silico_protocol::MIN_HELIX_PART
         );
+    }
+
+    use proptest::prelude::*;
+
+    /// Whether the gate takes `pitch_height` `h` at `p`, in nanometres: at most 100 turns,
+    /// the last part none or at least 1e-5 of one.
+    fn takes_pitch(h: i128, p: i128) -> bool {
+        p >= 1 && h <= 100 * p && (h % p == 0 || h % p * 100_000 >= p)
+    }
+
+    /// Whether the gate takes turns of `t` billionths: above 0, at most 100, the last part
+    /// none or at least 1e-5 of one.
+    fn takes_turns(t: i128) -> bool {
+        (1..=100_000_000_000).contains(&t)
+            && (t % 1_000_000_000 == 0 || t % 1_000_000_000 >= 10_000)
+    }
+
+    proptest! {
+        /// `takeable_turns` names turns the gate takes, the nearest on its side: none
+        /// between it and the turns it was given is taken.
+        #[test]
+        fn takeable_turns_are_taken_and_nearest(t in -1_000_000i128..101_000_000_000, up: bool) {
+            match super::takeable_turns(t, up) {
+                Some(turns) => {
+                    let got = i128::from(turns.billionths());
+                    prop_assert!(takes_turns(got), "{t} {up} -> {got}");
+                    // On its side of the turns given, or of the range's end past them.
+                    let from = if up { t.max(1) } else { t.min(100_000_000_000) };
+                    prop_assert!(if up { got >= from } else { got <= from }, "{t} {up} -> {got}");
+                    let (low, high) = if up { (from - 1, got) } else { (got, from + 1) };
+                    // Of the turns strictly between, none is taken: at most one part turn
+                    // of 10^4 billionths apart, so check its ends and the whole between.
+                    for between in [low + 1, high - 1, (high / 1_000_000_000) * 1_000_000_000] {
+                        if low < between && between < high {
+                            prop_assert!(!takes_turns(between), "{t} {up} -> {got}, {between}");
+                        }
+                    }
+                }
+                // None only where nothing on that side is in the range: past 100 turns
+                // up, or under the least part turn down.
+                None => prop_assert!(
+                    if up { t > 100_000_000_000 } else { t < 10_000 },
+                    "{t} {up} -> None"
+                ),
+            }
+        }
+
+        /// `takeable_pitch` names a pitch the gate takes, at most the steepest; and where it
+        /// names none, no pitch at most the steepest could do (over 100 turns).
+        #[test]
+        fn takeable_pitch_is_taken(h in 1i64..1_000_000_000_000, s in 1i64..1_000_000_000_000) {
+            match super::takeable_pitch(h, s) {
+                Some(p) => {
+                    prop_assert!(p <= s, "{h} {s} -> {p}");
+                    prop_assert!(takes_pitch(i128::from(h), i128::from(p)), "{h} {s} -> {p}");
+                    // Where the steepest is taken, it's the one named.
+                    if takes_pitch(i128::from(h), i128::from(s)) {
+                        prop_assert_eq!(p, s);
+                    }
+                }
+                None => prop_assert!(i128::from(h) > 100 * i128::from(s), "{h} {s} -> None"),
+            }
+        }
     }
 }
