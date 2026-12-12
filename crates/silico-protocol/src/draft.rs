@@ -339,6 +339,10 @@ mod tests {
     #[test]
     fn faces_are_at_least_one_and_none_twice() {
         assert_eq!(refused(check(&[], FIVE_DEGREES)), "faces");
+        assert_eq!(
+            check(&[], FIVE_DEGREES).unwrap_err().message,
+            "a draft drafts at least one face"
+        );
         let twice = check(&[3, 6, 3], FIVE_DEGREES).unwrap_err();
         assert_eq!(twice.parameter, "faces");
         assert_eq!(twice.message, "face 3 is listed twice");

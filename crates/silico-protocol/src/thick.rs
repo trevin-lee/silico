@@ -275,6 +275,10 @@ mod tests {
     #[test]
     fn faces_are_at_least_one_and_none_twice() {
         assert_eq!(check_thick_solid(&[], 2.0).unwrap_err().parameter, "faces");
+        assert_eq!(
+            check_thick_solid(&[], 2.0).unwrap_err().message,
+            "a thick solid removes at least one face: OCCT's thick solid of none is the solid offset, not hollowed"
+        );
         let twice = check_thick_solid(&[3, 6, 3], 2.0).unwrap_err();
         assert_eq!(twice.parameter, "faces");
         assert_eq!(twice.message, "face 3 is listed twice");

@@ -498,6 +498,45 @@ fn a_pull_in_the_neutral_plane_is_refused() {
     ]);
 }
 
+// A box with a pointed cone on its top, the box's four sides drafted 5° about z = 0: the
+// cone's side comes to a point, but the adds never reach it, so the draft builds: the
+// drafted box by hand and the cone untouched, π 5² 10 / 3, its centroid at z = 12.5. (A
+// bridge that stopped for any face that comes to a point, reached or not, fails here.)
+#[test]
+fn a_pointed_face_the_adds_dont_reach_doesnt_stop_the_draft() {
+    let cone = make(&Primitive::Cone {
+        radius1: 5.0,
+        radius2: 0.0,
+        height: 10.0,
+    })
+    .unwrap();
+    let cone = translate(&cone, [10.0, 10.0, 10.0]).unwrap().shape;
+    let shape = boolean(BooleanOp::Fuse, &block(20.0, 20.0, 10.0), &cone)
+        .unwrap()
+        .shape;
+    let mut sides = vec![
+        face_at(&shape, 0, 0.0),
+        face_at(&shape, 0, 20.0),
+        face_at(&shape, 1, 0.0),
+        face_at(&shape, 1, 20.0),
+    ];
+    sides.sort_unstable();
+    let five = radians(5.0);
+    let (box_volume, box_centre) = drafted_box(20.0, 20.0, 10.0, five, 0.0);
+    let cone_volume = std::f64::consts::PI * 25.0 * 10.0 / 3.0;
+    let volume = box_volume + cone_volume;
+    let cz = (box_centre[2] * box_volume + 12.5 * cone_volume) / volume;
+    let made = draft(&shape, &sides, five, ORIGIN, UP, UP)
+        .unwrap_or_else(|e| panic!("refused: {:?}", e.refusal()));
+    assert_eq!(made.drafted, sides);
+    assert_none(vec![off_by_hand(
+        "the box under a cone",
+        &made,
+        volume,
+        [10.0, 10.0, cz],
+    )]);
+}
+
 // ---- Surfaces OCCT can't draft ----
 
 // OCCT drafts planes, and cylinders and cones whose axis is the pull: a torus, and a
