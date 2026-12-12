@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# stress_corpus_bit_identical: runs the 681-case stress test (605 randomized operations, then
-# 76 drafts) 10 times against the OCCT built by build.sh and requires every run to match the
+# stress_corpus_bit_identical: runs the 707-case stress test (605 randomized operations, then
+# 102 drafts) 10 times against the OCCT built by build.sh and requires every run to match the
 # committed reference byte for byte, and the drafts the port note probed to match their
 # values by hand (check-draft-hand.py).
 #

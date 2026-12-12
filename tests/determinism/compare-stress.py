@@ -9,7 +9,8 @@ import struct
 import sys
 
 KINDS = ["boolean", "rotated boolean", "fillet", "chamfer", "shell", "offset",
-         "revolve", "bspline prism", "loft", "pipe sweep", "mesh", "draft probe", "random draft"]
+         "revolve", "bspline prism", "loft", "pipe sweep", "mesh", "draft probe", "random draft",
+         "occt draft test", "hard draft"]
 
 
 def as_double(h):

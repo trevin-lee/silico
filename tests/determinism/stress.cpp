@@ -32,6 +32,7 @@
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
+#include <Geom_BezierCurve.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box.hxx>
@@ -611,8 +612,127 @@ DraftCase randomDraft(int variant, Rng& r) {
 }
 
 constexpr int kRandomDrafts = 44;
+
+// The face DRAW's `nexplode s f` numbers `n`, as OCCT's own draft tests name their faces:
+// the faces in TopExp_Explorer order, each once, sorted (stably) by 999 x + 99 y + 0.9 z of
+// the centre of mass of its edges (DBRep.cxx's nexplode). Its number in TopExp::MapShapes.
+int nexploded(const TopoDS_Shape& s, int n) {
+  std::vector<TopoDS_Shape> faces;
+  TopTools_IndexedMapOfShape seen;
+  for (TopExp_Explorer at(s, TopAbs_FACE); at.More(); at.Next()) {
+    if (seen.Add(at.Current())) faces.push_back(at.Current());
+  }
+  std::vector<double> key;
+  for (const TopoDS_Shape& f : faces) {
+    GProp_GProps props;
+    BRepGProp::LinearProperties(f, props);
+    gp_Pnt c = props.CentreOfMass();
+    key.push_back(c.X() * 999 + c.Y() * 99 + c.Z() * 0.9);
+  }
+  std::vector<int> order(faces.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = int(i);
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return key[a] < key[b]; });
+  TopTools_IndexedMapOfShape numbered;
+  TopExp::MapShapes(s, TopAbs_FACE, numbered);
+  return numbered.FindIndex(faces[order.at(n - 1)]);
+}
+
+// OCCT's draft tests whose results its own suite marks as differing between platforms
+// (tests/draft/angle/G8 and K7, `TODO OCC22803 Linux Windows`): each base and draft as the
+// DRAW script builds it, by its file's name.
+struct OcctDraftTest {
+  const char* row;
+  DraftCase (*make)();
+};
+
+const OcctDraftTest kOcctDraftTests[] = {
+    // G8: a revolved body under a Bezier cap, fused with a revolved quadrilateral; f_4
+    // drafted 3 degrees, pulled up, about z = 10.
+    {"G8", [] {
+       TColgp_Array1OfPnt poles(1, 4);
+       poles(1) = gp_Pnt(10, 0, 3);
+       poles(2) = gp_Pnt(7, 0, 2);
+       poles(3) = gp_Pnt(3, 0, 3);
+       poles(4) = gp_Pnt(0, 0, 3);
+       BRepBuilderAPI_MakePolygon line(gp_Pnt(0, 0, 3), gp_Pnt(0, 0, 0), gp_Pnt(10, 0, 0), gp_Pnt(10, 0, 3));
+       BRepBuilderAPI_MakeWire wire(line.Wire());
+       wire.Add(BRepBuilderAPI_MakeEdge(Handle(Geom_Curve)(new Geom_BezierCurve(poles))).Edge());
+       TopoDS_Shape body = BRepPrimAPI_MakeRevol(BRepBuilderAPI_MakeFace(wire.Wire(), true).Face(),
+                                                 gp_Ax1(gp::Origin(), gp::DZ()), degrees(360))
+                               .Shape();
+       // `profile pf o 0 -5 1 p 1 -1 0 1 1 0 l 7 t 0 7 t -5 0`: (0, 0), (7, 0), (7, 7),
+       // (2, 7), closed, on the plane through (0, -5, 1) square to (1, -1, 0), x along (1, 1, 0).
+       gp_Ax2 on(gp_Pnt(0, -5, 1), gp_Dir(1, -1, 0), gp_Dir(1, 1, 0));
+       auto at = [&](double u, double v) {
+         return on.Location().Translated(gp_Vec(on.XDirection()) * u + gp_Vec(on.YDirection()) * v);
+       };
+       BRepBuilderAPI_MakePolygon quad(at(0, 0), at(7, 0), at(7, 7), at(2, 7), true);
+       TopoDS_Shape swept = BRepPrimAPI_MakeRevol(BRepBuilderAPI_MakeFace(quad.Wire(), true).Face(),
+                                                  gp_Ax1(gp_Pnt(-1, -7, 0), gp::DZ()), degrees(70))
+                                .Shape();
+       TopoDS_Shape f = BRepAlgoAPI_Fuse(body, swept).Shape();
+       return DraftCase{f, {nexploded(f, 4)}, gp::DZ(), degrees(3), gp_Pln(gp_Pnt(0, 0, 10), gp::DZ())};
+     }},
+    // K7: a torus about x (9, 7) fused with a cone up from (2, 2, 10) (2 to 3, 15 high);
+    // f_4 drafted 1 degree, pulled up, about z = 25.
+    {"K7", [] {
+       TopoDS_Shape torus = BRepPrimAPI_MakeTorus(gp_Ax2(gp::Origin(), gp::DX()), 9, 7).Shape();
+       TopoDS_Shape cone = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(2, 2, 10), gp::DZ()), 2, 3, 15).Shape();
+       TopoDS_Shape f = BRepAlgoAPI_Fuse(torus, cone).Shape();
+       return DraftCase{f, {nexploded(f, 4)}, gp::DZ(), degrees(1), gp_Pln(gp_Pnt(0, 0, 25), gp::DZ())};
+     }},
+};
+constexpr int kOcctDraftTestCount = sizeof kOcctDraftTests / sizeof kOcctDraftTests[0];
+
+// A randomized draft harder than randomDraft's, reaching OCCT's refusals and curved
+// booleans: a box's sides at angles about OCCT's limit for meeting faces; a box with a
+// cylinder fused on its top, the box's sides and the cylinder drafted together; or a
+// torus fused with a cone, as K7, one face of it drafted.
+DraftCase hardDraft(int variant, Rng& r) {
+  gp_Ax2 ax = r.ax2(3);
+  gp_Dir z = ax.Direction();
+  auto plane = [&](double height, double lo, double hi) {
+    return gp_Pln(ax.Location().Translated(gp_Vec(z) * (height * r.uni(lo, hi))), z);
+  };
+  auto sign = [&](double a) { return r.pick(2) ? a : -a; };
+  switch (variant) {
+    case 0: {
+      double dx = r.uni(4, 9), dy = r.uni(4, 9), dz = r.uni(4, 9);
+      TopoDS_Shape s = BRepPrimAPI_MakeBox(ax, dx, dy, dz).Shape();
+      gp_Pln neutral = plane(dz, 0, 1);
+      return {s, sides(s, z), z, sign(r.uni(0.3, 0.8)), neutral};
+    }
+    case 1: {
+      double dx = r.uni(5, 9), dy = r.uni(5, 9), dz = r.uni(3, 7);
+      double radius = r.uni(1, std::min(dx, dy) / 2 - 0.5), height = r.uni(2, 6);
+      TopoDS_Shape box = BRepPrimAPI_MakeBox(ax, dx, dy, dz).Shape();
+      gp_Ax2 top(ax.Location().Translated(gp_Vec(ax.XDirection()) * (dx / 2) + gp_Vec(ax.YDirection()) * (dy / 2) +
+                                          gp_Vec(z) * dz),
+                 z);
+      TopoDS_Shape s = BRepAlgoAPI_Fuse(box, BRepPrimAPI_MakeCylinder(top, radius, height).Shape()).Shape();
+      std::vector<int> faces = sides(s, z), round = ofType(s, GeomAbs_Cylinder);
+      faces.insert(faces.end(), round.begin(), round.end());
+      gp_Pln neutral = plane(dz, 0, 1.5);
+      return {s, faces, z, sign(r.uni(0.002, 0.12)), neutral};
+    }
+    default: {
+      double major = r.uni(6, 10), minor = r.uni(2, major - 1);
+      TopoDS_Shape torus = BRepPrimAPI_MakeTorus(gp_Ax2(ax.Location(), ax.XDirection()), major, minor).Shape();
+      gp_Ax2 base(ax.Location().Translated(gp_Vec(z) * r.uni(2, 8) + gp_Vec(ax.XDirection()) * r.uni(-2, 2)), z);
+      double height = r.uni(8, 16);
+      TopoDS_Shape s = BRepAlgoAPI_Fuse(torus, BRepPrimAPI_MakeCone(base, r.uni(1, 3), r.uni(1, 4), height).Shape()).Shape();
+      TopTools_IndexedMapOfShape all;
+      TopExp::MapShapes(s, TopAbs_FACE, all);
+      int face = 1 + r.pick(all.Extent());
+      gp_Pln neutral = plane(height, 0.5, 1.5);
+      return {s, {face}, z, sign(r.uni(0.002, 0.1)), neutral};
+    }
+  }
+}
+
+constexpr int kHardDrafts = 24;
 constexpr int kOldCases = 605;
-constexpr int kAllCases = kOldCases + kProbeCount + kRandomDrafts;
+constexpr int kAllCases = kOldCases + kProbeCount + kRandomDrafts + kOcctDraftTestCount + kHardDrafts;
 
 }  // namespace
 
@@ -626,9 +746,13 @@ int main(int argc, char** argv) {
   if (!out) return 2;
   std::fprintf(out, "{\n");
   for (int i = 0; i < cases; ++i) {
-    // The first 605 cases cycle through 11 kinds; the drafts follow, the port note's
-    // probes (kind 11, each by its row) and then randomized ones (kind 12).
-    int kind = i < kOldCases ? i % 11 : i < kOldCases + kProbeCount ? 11 : 12;
+    // The first 605 cases cycle through 11 kinds; the drafts follow: the port note's probes
+    // (kind 11, each by its row), randomized ones (kind 12), OCCT's own draft tests that its
+    // suite marks as differing between platforms (kind 13, each by its file), and harder
+    // randomized ones (kind 14).
+    const int probes = kOldCases + kProbeCount, randoms = probes + kRandomDrafts,
+              occts = randoms + kOcctDraftTestCount;
+    int kind = i < kOldCases ? i % 11 : i < probes ? 11 : i < randoms ? 12 : i < occts ? 13 : 14;
     Rng r{static_cast<uint64_t>(i)};
     // A kernel worker resets serials per request, so results never depend on earlier work.
     std::string body;
@@ -640,8 +764,14 @@ int main(int argc, char** argv) {
         const Probe& probe = kProbes[i - kOldCases];
         row = std::string("_") + probe.row;
         body = draft(probe.make());
+      } else if (kind == 12) {
+        body = draft(randomDraft((i - probes) % 4, r));
+      } else if (kind == 13) {
+        const OcctDraftTest& test = kOcctDraftTests[i - randoms];
+        row = std::string("_") + test.row;
+        body = draft(test.make());
       } else {
-        body = draft(randomDraft((i - kOldCases - kProbeCount) % 4, r));
+        body = draft(hardDraft((i - occts) % 3, r));
       }
     } catch (const Standard_Failure& e) {
       // The type and message as OCCT 7.9 gives them (its Standard_Failure isn't a
