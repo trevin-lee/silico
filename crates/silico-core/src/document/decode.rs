@@ -10,8 +10,9 @@ use super::hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
-    FeatureVersion, FormatVersion, ID_LENGTH, Name, NamingScheme, Operation, PadExtent,
-    PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
+    FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_LENGTH, Name, NamingScheme,
+    Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature,
+    TurnExtent, Units,
 };
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
@@ -690,6 +691,20 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             head: hole_head(fields)?,
             extent: hole_extent(fields)?,
         },
+        "helix" => Operation::Helix {
+            base: optional_reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            axis: axis(fields, SweepFeature::Helix)?,
+            extent: helix_extent(fields, SweepFeature::Helix)?,
+            hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
+        },
+        "helix_cut" => Operation::HelixCut {
+            base: reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            axis: axis(fields, SweepFeature::HelixCut)?,
+            extent: helix_extent(fields, SweepFeature::HelixCut)?,
+            hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
+        },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
             return Err(Error::new(
@@ -1025,17 +1040,17 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 }
 
 /// The members a feature of type `type_name` may leave out that an edit may give it, or
-/// take away by setting it to `null`: every feature's note, and a pad's or revolve's base
+/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, or helix's base
 /// ([`optional_reference`]). Its fingerprint may be left out too, but only a commit writes
 /// one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" => &["base", "note"],
+        "pad" | "revolve" | "helix" => &["base", "note"],
         _ => &["note"],
     }
 }
 
-/// A reference that may be left out (a pad's or revolve's `base`): never `null`.
+/// A reference that may be left out (a pad's, revolve's, or helix's `base`): never `null`.
 fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId>, Error> {
     match fields.optional(key) {
         Some(node) => id(node, fields.feature(), key).map(Some),
@@ -1043,7 +1058,7 @@ fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId
     }
 }
 
-/// What a revolve or groove turns about: `x_axis`, `y_axis`, or an element's ID (whether
+/// What a revolve, groove, or helix turns about: `x_axis`, `y_axis`, or an element's ID (whether
 /// it's a line of the sketch is the gate's to say). The origin is a point, so it's refused
 /// here.
 fn axis(fields: &mut Fields, kind: SweepFeature) -> Result<Axis, Error> {
@@ -1135,6 +1150,9 @@ pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
         SweepFeature::Revolve | SweepFeature::Groove => {
             Extent::Turn(turn_extent(&mut fields, kind)?)
         }
+        SweepFeature::Helix | SweepFeature::HelixCut => {
+            Extent::Helix(helix_extent(&mut fields, kind)?)
+        }
     })
 }
 
@@ -1200,6 +1218,18 @@ fn turn_extent(fields: &mut Fields, kind: SweepFeature) -> Result<TurnExtent, Er
         _ => TurnExtent::Symmetric {
             angle: angle(&mut extent, "angle")?,
         },
+    };
+    extent.finish()?;
+    Ok(read)
+}
+
+/// A helix's `extent`: its pitch and height (docs/ports/helix.md, section 7.1).
+fn helix_extent(fields: &mut Fields, kind: SweepFeature) -> Result<HelixExtent, Error> {
+    let (mut extent, _) = extent_form(fields, kind, &["pitch_height"])?;
+    let read = HelixExtent::PitchHeight {
+        pitch: length(&mut extent, "pitch")?,
+        height: length(&mut extent, "height")?,
+        reversed: boolean(&mut extent, "reversed")?,
     };
     extent.finish()?;
     Ok(read)

@@ -89,6 +89,11 @@ pub enum OpCode {
     /// hole point, as a revolve's are from its sketch's IDs (S4), and the cut of every hole
     /// from its base, which bites every input.
     Hole,
+    /// A helix's or helix cut's steps (docs/ports/helix.md, section 7.5): the sweep of its
+    /// profile along a helix, every element of it named from its sketch's IDs as a
+    /// revolve's are (S4), each side's turn written as a role, and its fuse or cut.
+    Helix,
+    HelixCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -118,6 +123,8 @@ impl From<crate::document::SweepFeature> for OpCode {
             crate::document::SweepFeature::Pocket => OpCode::Pocket,
             crate::document::SweepFeature::Revolve => OpCode::Revolve,
             crate::document::SweepFeature::Groove => OpCode::Groove,
+            crate::document::SweepFeature::Helix => OpCode::Helix,
+            crate::document::SweepFeature::HelixCut => OpCode::HelixCut,
         }
     }
 }
@@ -133,7 +140,7 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
-    pub const ALL: [OpCode; 15] = [
+    pub const ALL: [OpCode; 17] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -149,6 +156,8 @@ impl OpCode {
         OpCode::Mirror,
         OpCode::Shell,
         OpCode::Hole,
+        OpCode::Helix,
+        OpCode::HelixCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -169,6 +178,8 @@ impl OpCode {
             OpCode::Mirror => "mirror",
             OpCode::Shell => "shell",
             OpCode::Hole => "hole",
+            OpCode::Helix => "helix",
+            OpCode::HelixCut => "helix_cut",
         }
     }
 
@@ -190,17 +201,26 @@ impl OpCode {
             | OpCode::Groove
             | OpCode::Sketch
             | OpCode::Shell
-            | OpCode::Hole => None,
+            | OpCode::Hole
+            | OpCode::Helix
+            | OpCode::HelixCut => None,
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, or groove's), or a
-    /// hole's, whose revolution of its profile is a sweep too: the only tools a pattern
-    /// copies (N10: a copy marked `C` is of one), each named from its profile in one level.
+    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
+    /// helix cut's), or a hole's, whose revolution of its profile is a sweep too: the only
+    /// tools a pattern copies (N10: a copy marked `C` is of one), each named from its profile
+    /// in one level.
     pub fn sweeps(self) -> bool {
         matches!(
             self,
-            OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove | OpCode::Hole
+            OpCode::Pad
+                | OpCode::Pocket
+                | OpCode::Revolve
+                | OpCode::Groove
+                | OpCode::Hole
+                | OpCode::Helix
+                | OpCode::HelixCut
         )
     }
 
@@ -246,7 +266,9 @@ impl OpCode {
                 | OpCode::PolarPattern
                 | OpCode::Mirror
                 | OpCode::Shell
-                | OpCode::Hole,
+                | OpCode::Hole
+                | OpCode::Helix
+                | OpCode::HelixCut,
                 _,
             ) => Side::Outside,
         }
@@ -280,6 +302,10 @@ impl OpCode {
             // it names, its cut's too (M6.12's pinning of FreeCAD's form, which numbers a
             // hole's faces by their place in its prototype: docs/ports/hole.md, 7.6).
             OpCode::Hole => "RVL",
+            // FreeCAD 1.1.3's helix keeps no element map (its pipe is OCCT's, unnamed: an
+            // AdditiveHelix's shape has ElementMapSize 0), so this is the operation's own
+            // code, `TopoShapeOpCode.h`'s pipe's.
+            OpCode::Helix | OpCode::HelixCut => "PIP",
         }
     }
 }

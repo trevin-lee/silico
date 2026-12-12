@@ -36,9 +36,9 @@ pub(crate) use index::FeatureIndex;
 pub(crate) use index::looked_up;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
-    FeatureId, FeatureVersion, FormatVersion, ID_ALPHABET, ID_LENGTH, Made, Name, NameField,
-    NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin,
-    SweepFeature, TurnExtent, Units,
+    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_ALPHABET, ID_LENGTH, Made,
+    Name, NameField, NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection,
+    ShellJoin, SweepFeature, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -245,6 +245,8 @@ fn smaller(feature: &Feature) -> &'static str {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. }
         | Operation::Mirror { .. }
         | Operation::Hole { .. } => "make this feature's name or note shorter",
     }

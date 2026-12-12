@@ -1278,7 +1278,7 @@ pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
     let kind = match extent {
         Extent::Pad(_) => SweepFeature::Pad,
         Extent::Pocket(_) => SweepFeature::Pocket,
-        Extent::Turn(_) => return None,
+        Extent::Turn(_) | Extent::Helix(_) => return None,
     };
     let along = |d: [f64; 3], length: f64| d.map(|c| plus_zero(c * length));
     let swept = |direction: [f64; 3], back: f64, length: f64, ends: Vec<LengthEnd>| Prism {
@@ -1330,7 +1330,7 @@ pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
             span: None,
             ends: Vec::new(),
         },
-        Extent::Turn(_) => return None,
+        Extent::Turn(_) | Extent::Helix(_) => return None,
     })
 }
 

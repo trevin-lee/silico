@@ -675,6 +675,63 @@ pub enum Operation {
         head: HoleHead,
         extent: HoleExtent,
     },
+    /// `sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and
+    /// fused with `base`'s solid, if it has one (left out when it has none).
+    Helix {
+        #[serde(default)]
+        #[schemars(with = "FeatureId")]
+        base: Option<FeatureId>,
+        sketch: FeatureId,
+        axis: Axis,
+        extent: HelixExtent,
+        hand: HelixHand,
+    },
+    /// `sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and
+    /// cut from `base`'s solid.
+    #[serde(rename = "helix_cut")]
+    HelixCut {
+        base: FeatureId,
+        sketch: FeatureId,
+        axis: Axis,
+        extent: HelixExtent,
+        hand: HelixHand,
+    },
+}
+
+/// How far a helix goes along its axis: by its pitch, the distance a turn advances, and its
+/// height, each above 0 and at most a kilometre, the turns derived from the two in integers
+/// (docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's
+/// direction, or along it when `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HelixExtent {
+    PitchHeight {
+        pitch: Length,
+        height: Length,
+        reversed: bool,
+    },
+}
+
+/// Which way a helix turns: `right`, counter-clockwise about its direction of advance seen
+/// with that direction toward the eye (the right-hand rule, a right-hand thread's), or
+/// `left`. Turning a helix end for end (`reversed`) keeps its hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HelixHand {
+    Right,
+    Left,
+}
+
+impl HelixHand {
+    pub const ALL: [HelixHand; 2] = [HelixHand::Right, HelixHand::Left];
+
+    /// As the file writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HelixHand::Right => "right",
+            HelixHand::Left => "left",
+        }
+    }
 }
 
 /// Which side of its faces a shell's wall is made on: `inside` the solid (its faces the
@@ -773,6 +830,7 @@ pub enum Extent {
     Pad(PadExtent),
     Pocket(PocketExtent),
     Turn(TurnExtent),
+    Helix(HelixExtent),
 }
 
 impl Extent {
@@ -788,6 +846,7 @@ impl Extent {
             Extent::Pad(PadExtent::TwoSides { .. })
             | Extent::Pocket(PocketExtent::TwoSides { .. }) => "two_sides",
             Extent::Pocket(PocketExtent::ThroughAll { .. }) => "through_all",
+            Extent::Helix(HelixExtent::PitchHeight { .. }) => "pitch_height",
         }
     }
 
@@ -813,6 +872,15 @@ impl Extent {
                 vec![("angle", A(angle)), ("reversed", R(reversed))]
             }
             Extent::Turn(TurnExtent::Symmetric { angle }) => vec![("angle", A(angle))],
+            Extent::Helix(HelixExtent::PitchHeight {
+                pitch,
+                height,
+                reversed,
+            }) => vec![
+                ("pitch", L(pitch)),
+                ("height", L(height)),
+                ("reversed", R(reversed)),
+            ],
         }
     }
 }
@@ -885,31 +953,40 @@ pub enum SweepFeature {
     Pocket,
     Revolve,
     Groove,
+    Helix,
+    HelixCut,
 }
 
 impl SweepFeature {
     /// Every sketch feature.
-    pub const ALL: [SweepFeature; 4] = [
+    pub const ALL: [SweepFeature; 6] = [
         SweepFeature::Pad,
         SweepFeature::Pocket,
         SweepFeature::Revolve,
         SweepFeature::Groove,
+        SweepFeature::Helix,
+        SweepFeature::HelixCut,
     ];
 
-    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`.
+    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`, `helix`, `helix_cut`.
     pub fn word(self) -> &'static str {
         match self {
             SweepFeature::Pad => "pad",
             SweepFeature::Pocket => "pocket",
             SweepFeature::Revolve => "revolve",
             SweepFeature::Groove => "groove",
+            SweepFeature::Helix => "helix",
+            SweepFeature::HelixCut => "helix_cut",
         }
     }
 
-    /// Whether it fuses its sweep with its base (a pad, a revolve), rather than cutting it
-    /// away (a pocket, a groove).
+    /// Whether it fuses its sweep with its base (a pad, a revolve, a helix), rather than
+    /// cutting it away (a pocket, a groove, a helix cut).
     pub fn adds(self) -> bool {
-        matches!(self, SweepFeature::Pad | SweepFeature::Revolve)
+        matches!(
+            self,
+            SweepFeature::Pad | SweepFeature::Revolve | SweepFeature::Helix
+        )
     }
 }
 
@@ -1024,6 +1101,8 @@ impl Operation {
             Operation::Pocket { .. } => Made::Sweep(SweepFeature::Pocket),
             Operation::Revolve { .. } => Made::Sweep(SweepFeature::Revolve),
             Operation::Groove { .. } => Made::Sweep(SweepFeature::Groove),
+            Operation::Helix { .. } => Made::Sweep(SweepFeature::Helix),
+            Operation::HelixCut { .. } => Made::Sweep(SweepFeature::HelixCut),
             Operation::LinearPattern { .. } => Made::Pattern(PatternFeature::Linear),
             Operation::PolarPattern { .. } => Made::Pattern(PatternFeature::Polar),
             Operation::Mirror { .. } => Made::Pattern(PatternFeature::Mirror),
@@ -1077,6 +1156,8 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1114,6 +1195,8 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1136,6 +1219,7 @@ impl Operation {
             | Operation::Chamfer { base, .. }
             | Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
+            | Operation::HelixCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
@@ -1143,9 +1227,9 @@ impl Operation {
             | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
-            Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-                base.iter().map(|base| ("base", base)).collect()
-            }
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Helix { base, .. } => base.iter().map(|base| ("base", base)).collect(),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1279,6 +1363,8 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1295,6 +1381,8 @@ impl Operation {
             | Operation::Pocket { sketch, .. }
             | Operation::Revolve { sketch, .. }
             | Operation::Groove { sketch, .. }
+            | Operation::Helix { sketch, .. }
+            | Operation::HelixCut { sketch, .. }
             | Operation::Hole { sketch, .. } => Some(sketch),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -1317,7 +1405,10 @@ impl Operation {
     /// What a revolve or groove turns about; none for another feature.
     pub fn axis(&self) -> Option<&Axis> {
         match self {
-            Operation::Revolve { axis, .. } | Operation::Groove { axis, .. } => Some(axis),
+            Operation::Revolve { axis, .. }
+            | Operation::Groove { axis, .. }
+            | Operation::Helix { axis, .. }
+            | Operation::HelixCut { axis, .. } => Some(axis),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1347,6 +1438,9 @@ impl Operation {
             Operation::Pocket { extent, .. } => Some(Extent::Pocket(extent)),
             Operation::Revolve { extent, .. } | Operation::Groove { extent, .. } => {
                 Some(Extent::Turn(extent))
+            }
+            Operation::Helix { extent, .. } | Operation::HelixCut { extent, .. } => {
+                Some(Extent::Helix(extent))
             }
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -1396,12 +1490,14 @@ impl Operation {
             Operation::Mirror { .. } => "mirror",
             Operation::Shell { .. } => "shell",
             Operation::Hole { .. } => "hole",
+            Operation::Helix { .. } => "helix",
+            Operation::HelixCut { .. } => "helix_cut",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 20] = [
+pub const FEATURE_TYPES: [&str; 22] = [
     "box",
     "cylinder",
     "sphere",
@@ -1422,6 +1518,8 @@ pub const FEATURE_TYPES: [&str; 20] = [
     "mirror",
     "shell",
     "hole",
+    "helix",
+    "helix_cut",
 ];
 
 #[cfg(test)]

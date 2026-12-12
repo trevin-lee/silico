@@ -687,7 +687,9 @@ fn values(operation: &Operation) -> String {
         Operation::Pad { .. }
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
-        | Operation::Groove { .. } => {
+        | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. } => {
             let mut values = Vec::new();
             if let Some((_, base)) = operation.inputs().first() {
                 values.push(format!("base {base}"));
@@ -709,6 +711,9 @@ fn values(operation: &Operation) -> String {
                         }
                     });
                 }
+            }
+            if let Operation::Helix { hand, .. } | Operation::HelixCut { hand, .. } = operation {
+                values.push(format!("hand {}", hand.as_str()));
             }
             values.join(", ")
         }

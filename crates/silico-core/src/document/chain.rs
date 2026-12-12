@@ -869,6 +869,8 @@ fn names_instead(operation: &Operation) -> &'static str {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. }
         | Operation::Hole { .. } => "edges to names of other features' elements",
     }
 }
@@ -980,9 +982,13 @@ fn has_base_field(operation: &Operation) -> bool {
     !input_fields(operation).is_empty()
 }
 
-/// Whether its `base` may be left out: a pad's or a revolve's, which can begin a body.
+/// Whether its `base` may be left out: a pad's, a revolve's, or a helix's, which can begin a
+/// body.
 fn base_optional(operation: &Operation) -> bool {
-    matches!(operation, Operation::Pad { .. } | Operation::Revolve { .. })
+    matches!(
+        operation,
+        Operation::Pad { .. } | Operation::Revolve { .. } | Operation::Helix { .. }
+    )
 }
 
 /// Its `base` and `tool` fields, each with what it names.
@@ -995,14 +1001,15 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Chamfer { base, .. }
         | Operation::Pocket { base, .. }
         | Operation::Groove { base, .. }
+        | Operation::HelixCut { base, .. }
         | Operation::LinearPattern { base, .. }
         | Operation::PolarPattern { base, .. }
         | Operation::Mirror { base, .. }
         | Operation::Shell { base, .. }
         | Operation::Hole { base, .. } => vec![("base", Some(base))],
-        Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-            vec![("base", base.as_ref())]
-        }
+        Operation::Pad { base, .. }
+        | Operation::Revolve { base, .. }
+        | Operation::Helix { base, .. } => vec![("base", base.as_ref())],
         Operation::Box { .. }
         | Operation::Cylinder { .. }
         | Operation::Sphere { .. }
@@ -1024,6 +1031,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::Chamfer { base, .. }
             | Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
+            | Operation::HelixCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
@@ -1045,7 +1053,12 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
                 *tool = to;
             }
         }
-        (Operation::Pad { base, .. } | Operation::Revolve { base, .. }, "base") => *base = to,
+        (
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Helix { base, .. },
+            "base",
+        ) => *base = to,
         _ => {}
     }
 }
