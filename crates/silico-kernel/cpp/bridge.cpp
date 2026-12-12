@@ -1467,12 +1467,17 @@ void capture_path_sweep(const silico_sweep::Swept &swept, const TopoDS_Face &fac
     for (const TopoDS_Shape &rail : rails) {
       record(0, Kind::Vertex, index, Relation::Generated, rail, ++position);
     }
+    // A vertex on an arc's axis has a rail that is a point there, so its vertex at the
+    // arc's end is its vertex at its start: reported once, at the first point it's at.
     const ShapeMap rail_vertices = sub_shapes(rails, TopAbs_VERTEX);
+    ShapeMap reported;
     for (size_t k = 0; k < points; ++k) {
       const auto [relation, at] = at_point(k);
       for (int v = 1; v <= rail_vertices.Extent(); ++v) {
-        if (section_vertices[k].Contains(rail_vertices(v))) {
-          record(0, Kind::Vertex, index, relation, rail_vertices(v), at);
+        const TopoDS_Shape &vertex = rail_vertices(v);
+        if (section_vertices[k].Contains(vertex) && !reported.Contains(vertex)) {
+          reported.Add(vertex);
+          record(0, Kind::Vertex, index, relation, vertex, at);
         }
       }
     }
@@ -1496,24 +1501,34 @@ void capture_path_sweep(const silico_sweep::Swept &swept, const TopoDS_Face &fac
     }
   }
 
-  // The path's joints: their section edges, and the vertices where the rails cross them.
+  // The path's joints: their section edges, and the vertices where the rails cross them,
+  // each but a vertex an earlier point has (a rail that is a point on an arc's axis leaves
+  // its vertex where it was: the start's, or an earlier joint's, never this joint's).
+  ShapeMap earlier;
   for (size_t k = 0; k < points; ++k) {
-    if (is_end(k)) {
-      continue;
-    }
     const uint32_t index = static_cast<uint32_t>(k + 1);
-    uint32_t position = 0;
-    for (const TopoDS_Shape &section : sections[k]) {
-      record(1, Kind::Vertex, index, Relation::Generated, section, ++position);
+    if (!is_end(k)) {
+      uint32_t position = 0;
+      for (const TopoDS_Shape &section : sections[k]) {
+        record(1, Kind::Vertex, index, Relation::Generated, section, ++position);
+      }
     }
+    std::vector<TopoDS_Shape> here;
     for (size_t j = 0; j < rails_of.size(); ++j) {
       const ShapeMap vertices = sub_shapes(rails_of[j], TopAbs_VERTEX);
       for (int v = 1; v <= vertices.Extent(); ++v) {
-        if (section_vertices[k].Contains(vertices(v))) {
-          record(1, Kind::Vertex, index, Relation::Generated, vertices(v),
-                 static_cast<uint32_t>(j + 1));
+        const TopoDS_Shape &vertex = vertices(v);
+        if (section_vertices[k].Contains(vertex) && !earlier.Contains(vertex)) {
+          here.push_back(vertex);
+          if (!is_end(k)) {
+            record(1, Kind::Vertex, index, Relation::Generated, vertex,
+                   static_cast<uint32_t>(j + 1));
+          }
         }
       }
+    }
+    for (const TopoDS_Shape &vertex : here) {
+      earlier.Add(vertex);
     }
   }
 }
@@ -1547,6 +1562,10 @@ std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3>
   faces_of.Next();
   if (faces_of.More()) {
     throw Standard_Failure("the profile has more than one face");
+  }
+  if (face.Orientation() != TopAbs_FORWARD || !face.Location().IsIdentity()) {
+    facts.moved = true;
+    return nullptr;
   }
   const gp_Dir x(how.plane.x_axis.x, how.plane.x_axis.y, how.plane.x_axis.z);
   std::vector<gp_Pnt> places;

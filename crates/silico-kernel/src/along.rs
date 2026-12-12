@@ -31,7 +31,7 @@ use crate::{
 /// ([`silico_protocol::History::path_sweep_fault`]).
 ///
 /// Refused before OCCT: the values [`check_sweep`] refuses; faces that aren't one face on a
-/// plane; placements that aren't one for each of the face's loops. Refused after: a loop OCCT
+/// plane, or one reversed or moved; placements that aren't one for each of the face's loops. Refused after: a loop OCCT
 /// would place elsewhere ([`Refusal::LoopMisplaced`]); a loop's pipe not done, with OCCT's
 /// status; OCCT's throw; and a result that's invalid, empty, or inside out. Nothing checks
 /// that the solid doesn't overlap itself: the core's exact rules stand in for OCCT's
@@ -93,6 +93,7 @@ pub fn sweep_along(
     };
     let mut entries = Vec::new();
     let mut facts = ffi::SweepFacts {
+        moved: false,
         loops: 0,
         misplaced: -1,
         abscissa: 0.0,
@@ -143,6 +144,13 @@ pub fn sweep_along(
 /// Why the bridge built nothing: placements that aren't one for each loop, a loop OCCT would
 /// place elsewhere, or a loop's pipe not done.
 fn unbuilt(facts: &ffi::SweepFacts, placements: &[f64]) -> Refusal {
+    if facts.moved {
+        return Refusal::InvalidParameter {
+            parameter: "faces".to_owned(),
+            message: "a sweep along a path takes a profile's face as the kernel made it, not reversed or moved"
+                .to_owned(),
+        };
+    }
     if facts.loops as usize != placements.len() {
         return Refusal::InvalidParameter {
             parameter: "placements".to_owned(),
@@ -180,6 +188,7 @@ mod tests {
 
     fn facts(loops: u32, misplaced: i32, not_done: i32) -> ffi::SweepFacts {
         ffi::SweepFacts {
+            moved: false,
             loops,
             misplaced,
             abscissa: 65.5,
@@ -190,6 +199,15 @@ mod tests {
 
     #[test]
     fn nothing_built_says_why_first_the_count_then_the_place_then_the_pipe() {
+        // A face reversed or moved before anything.
+        let moved = ffi::SweepFacts {
+            moved: true,
+            ..facts(2, 0, 0)
+        };
+        let Refusal::InvalidParameter { parameter, .. } = unbuilt(&moved, &[1.0]) else {
+            panic!("a moved face wasn't refused first");
+        };
+        assert_eq!(parameter, "faces");
         let Refusal::InvalidParameter { parameter, message } = unbuilt(&facts(2, 0, 0), &[1.0])
         else {
             panic!("a count that differs wasn't refused first");

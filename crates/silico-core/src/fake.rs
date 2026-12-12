@@ -67,7 +67,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use silico_protocol::vec3::{dot, sub};
+use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{
     Algorithm, DESCRIBE_BATCH, Description, DragBegin, EdgeCurve, EdgeDescription, FaceDescription,
     FaceFrame, Moved, PointPlace, Reply, ShapeSummary, SketchSystem, SolveStatus, Solved, Surface,
@@ -3127,7 +3127,8 @@ impl Measured {
     /// area A and perimeter P and its path's length L. Following the path, by Pappus's
     /// theorems: A·L, and P·L (and 2A, an open path's ends). Fixed: A times how far the path
     /// rises out of the face's plane from its first point to its last (a closed path's
-    /// none), and P·L (and 2A). Its box the face's and the path's curves' together, and its
+    /// none), and P·L (and 2A). A path in the face's own plane (its plane the face's) has
+    /// none, as the kernel refuses it. Its box the face's and the path's curves' together, and its
     /// centre that box's.
     fn along(regions: &FaceRegions, path: &SweepPath, orientation: SweepOrientation) -> Self {
         let faces = Measured::faces(regions);
@@ -3153,7 +3154,19 @@ impl Measured {
             .sum();
         let closed = path.is_closed();
         let ends = if closed { 0.0 } else { 2.0 * faces.area };
+        // A path in the face's own plane slides the face within it: no volume, either way.
+        let normal = regions.plane.normal();
+        let across = cross(normal, path.plane.normal());
+        let apart = dot(
+            normal,
+            sub(
+                path.plane.place([0.0, 0.0]),
+                regions.plane.place([0.0, 0.0]),
+            ),
+        );
+        let in_plane = dot(across, across) == 0.0 && apart == 0.0;
         let volume = match orientation {
+            _ if in_plane => 0.0,
             SweepOrientation::Follow => faces.area * length,
             SweepOrientation::Fixed => {
                 let points = path.points();

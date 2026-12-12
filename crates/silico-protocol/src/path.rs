@@ -153,7 +153,8 @@ impl SweepPath {
 
 /// That a sweep's request can be made: its path sound ([`SweepPath::check`]), and a
 /// placement for each of the profile's loops, at most one for each curve a profile may have,
-/// each a finite distance along the path, not below 0 (the worker compares each with where
+/// each a finite distance along the path, not below 0, and each the same (the face's one
+/// place; a zero is 0 or −0 alike) (the worker compares each with where
 /// OCCT places its loop, and how many loops the face has is the worker's to count).
 pub fn check_sweep(path: &SweepPath, placements: &[f64]) -> Result<(), InvalidParameter> {
     path.check()?;
@@ -176,6 +177,21 @@ pub fn check_sweep(path: &SweepPath, placements: &[f64]) -> Result<(), InvalidPa
             "loop {}'s placement must be a finite distance along the path, not below 0, got {}",
             n + 1,
             format_number(at)
+        )));
+    }
+    // A face is one piece: each of its loops lies where the path crosses its plane inside
+    // the outer loop, so each is placed there (each loop's own pipe would otherwise carry
+    // a hole from somewhere else).
+    if let Some((n, &at)) = placements
+        .iter()
+        .enumerate()
+        .find(|(_, at)| **at != placements[0])
+    {
+        return Err(invalid(format!(
+            "loop {}'s placement is {}, but the outer loop's is {}: a face's loops are swept from one place",
+            n + 1,
+            format_number(at),
+            format_number(placements[0])
         )));
     }
     Ok(())
@@ -265,6 +281,12 @@ impl History {
     ///   path element too, and no two of them by the same pair; the start and end, by none.
     /// - The result has exactly those: `C·E` walls and two ends; `C·V` rails, `J·E` section
     ///   edges and the ends' `2E`; `J·V` vertices and the ends' `2V`; and one solid.
+    /// - But a profile vertex on an arc's axis (S12b's, a revolve's on its axis): its rail
+    ///   along that arc is a point (an edge whose one vertex is the one before), so its
+    ///   vertex stays, reported once, at the first point it's at, and the point at the arc's
+    ///   end has no vertex of its own, from it or from the path: the result has that many
+    ///   fewer vertices. Each vertex's rails are walked from its start, each from the vertex
+    ///   before to its own, by the result's topology ([`History::vertex_chain`]).
     ///
     /// `ends` are for M1's polygon sweeps, and are empty here.
     pub fn path_sweep_fault(&self, closed: bool) -> Option<String> {
@@ -319,8 +341,20 @@ impl History {
                     }
                     _ => [(ElementKind::Edge, 0), (ElementKind::Vertex, 0)],
                 };
-                let wanted: usize = want.iter().map(|(_, n)| n).sum();
-                if want.iter().any(|&(k, n)| count(k) != n) || fate.generated.len() != wanted {
+                // A joint's vertices may be fewer: a rail that is a point on an arc's axis leaves
+                // its vertex at an earlier point (the profile's chain below says which).
+                let fewer = |k: ElementKind, n: usize| {
+                    if k == ElementKind::Vertex {
+                        count(k) <= n
+                    } else {
+                        count(k) == n
+                    }
+                };
+                let wanted: usize = want
+                    .iter()
+                    .map(|&(k, n)| if fewer(k, n) { count(k) } else { n })
+                    .sum();
+                if want.iter().any(|&(k, n)| !fewer(k, n)) || fate.generated.len() != wanted {
                     return Some(format!(
                         "the path's {what} generates {} elements, not {}",
                         fate.generated.len(),
@@ -341,6 +375,8 @@ impl History {
             }
         }
         // Each result element's one profile source, and each (profile, path) pair once.
+        // How many of the profile's vertices' points have no vertex of their own.
+        let mut collapsed = 0;
         let mut by_profile: BTreeSet<ElementRef> = BTreeSet::new();
         let mut pairs: BTreeSet<(ElementRef, ElementRef)> = BTreeSet::new();
         for (kind, fates) in fates_of(profile) {
@@ -396,7 +432,20 @@ impl History {
                         ),
                     ),
                     _ => (
-                        (ends, ends, c, joints, 0),
+                        {
+                            // Its rails, walked from its start: where one is a point (the
+                            // vertex on an arc's axis), its vertex stays, and the point at the
+                            // rail's end has none of its own.
+                            let (at_joints, at_end) =
+                                match self.vertex_chain(fate, &by_path, closed, c) {
+                                    Ok(collapsed) => collapsed,
+                                    Err(fault) => {
+                                        return Some(format!("the profile's {what} {fault}"));
+                                    }
+                                };
+                            collapsed += at_joints + at_end;
+                            (ends, ends - at_end, c, joints - at_joints, 0)
+                        },
                         (
                             fate.modified.len(),
                             off(ElementKind::Vertex),
@@ -452,7 +501,7 @@ impl History {
         let want = (
             c * e + 2 * ends,
             c * v + joints * e + 2 * ends * e,
-            joints * v + 2 * ends * v,
+            (joints * v + 2 * ends * v).saturating_sub(collapsed),
             1,
         );
         let got = (
@@ -474,5 +523,258 @@ impl History {
             ));
         }
         None
+    }
+}
+
+impl History {
+    /// A profile vertex's chain along the path (`c` curves), by its rails and the result's
+    /// topology: from its start (an open path's modified vertex, or a closed path's vertex at
+    /// its first point), each rail along curve n (the one the path's curve n claims) runs
+    /// from the vertex before to the vertex at point n (the one the path's point n + 1
+    /// claims, or an open path's end, off the path), or is a point (its one vertex the one
+    /// before: a vertex on an arc's axis), when point n has no vertex of its own; a closed
+    /// path's last rail comes back to its first vertex. How many joints, and ends, have no
+    /// vertex of their own, or what's wrong.
+    fn vertex_chain(
+        &self,
+        fate: &crate::ElementFate,
+        by_path: &BTreeMap<ElementRef, ElementRef>,
+        closed: bool,
+        c: usize,
+    ) -> Result<(usize, usize), String> {
+        let path_element = |kind, n: usize| ElementRef {
+            kind,
+            index: u32::try_from(n).unwrap_or(u32::MAX),
+        };
+        let claimed_by = |kind, source: Option<ElementRef>| {
+            fate.generated
+                .iter()
+                .find(|r| r.element.kind == kind && by_path.get(&r.element).copied() == source)
+                .map(|r| r.element.index)
+        };
+        // The vertex it has at point k (from 0), if any.
+        let at = |k: usize| -> Option<u32> {
+            match (closed, k) {
+                (false, 0) => fate
+                    .modified
+                    .iter()
+                    .find(|r| r.element.kind == ElementKind::Vertex)
+                    .map(|r| r.element.index),
+                (false, k) if k == c => claimed_by(ElementKind::Vertex, None),
+                (_, k) => claimed_by(
+                    ElementKind::Vertex,
+                    Some(path_element(ElementKind::Vertex, k + 1)),
+                ),
+            }
+        };
+        let ends_of = |edge: u32| -> Result<Vec<u32>, String> {
+            let mut ends = (edge as usize)
+                .checked_sub(1)
+                .and_then(|i| self.topology.edge_vertices.get(i))
+                .ok_or_else(|| format!("has a rail, Edge{edge}, the topology doesn't have"))?
+                .clone();
+            ends.sort_unstable();
+            ends.dedup();
+            Ok(ends)
+        };
+        let set = |a: u32, b: u32| {
+            let mut ends = vec![a.min(b), a.max(b)];
+            ends.dedup();
+            ends
+        };
+        let first = at(0).ok_or("has no vertex where the path starts")?;
+        let mut before = first;
+        let (mut at_joints, mut at_end) = (0, 0);
+        for n in 1..=c {
+            let rail = claimed_by(ElementKind::Edge, Some(path_element(ElementKind::Edge, n)))
+                .ok_or_else(|| format!("has no rail along the path's Edge{n}"))?;
+            let ends = ends_of(rail)?;
+            if closed && n == c {
+                if ends != set(before, first) {
+                    return Err(format!(
+                        "has its last rail, Edge{rail}, not from Vertex{before} back to Vertex{first}"
+                    ));
+                }
+                break;
+            }
+            if ends == [before] {
+                if at(n).is_some() {
+                    return Err(format!(
+                        "has a vertex of its own at the path's point {}, though its rail there, Edge{rail}, is a point",
+                        n + 1
+                    ));
+                }
+                if !closed && n == c {
+                    at_end += 1;
+                } else {
+                    at_joints += 1;
+                }
+                continue;
+            }
+            let next = at(n).ok_or_else(|| {
+                format!(
+                    "has no vertex at the path's point {} where its rail Edge{rail} ends",
+                    n + 1
+                )
+            })?;
+            if next == before || ends != set(before, next) {
+                return Err(format!(
+                    "has its rail Edge{rail} not from Vertex{before} to Vertex{next}"
+                ));
+            }
+            before = next;
+        }
+        Ok((at_joints, at_end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(start: [f64; 2], end: [f64; 2]) -> Curve {
+        Curve::Line { start, end }
+    }
+
+    fn path(curves: Vec<Curve>) -> SweepPath {
+        SweepPath {
+            plane: SketchPlane::Xz,
+            curves,
+        }
+    }
+
+    /// An open L of two lines, and a closed triangle.
+    fn open() -> SweepPath {
+        path(vec![
+            line([0.0, 0.0], [0.0, 10.0]),
+            line([0.0, 10.0], [5.0, 10.0]),
+        ])
+    }
+
+    fn triangle() -> SweepPath {
+        path(vec![
+            line([0.0, 0.0], [4.0, 0.0]),
+            line([4.0, 0.0], [0.0, 3.0]),
+            line([0.0, 3.0], [0.0, 0.0]),
+        ])
+    }
+
+    #[test]
+    fn a_paths_points_are_its_curves_starts_and_an_open_ones_last_end() {
+        assert!(!open().is_closed());
+        assert_eq!(open().points(), [[0.0, 0.0], [0.0, 10.0], [5.0, 10.0]]);
+        assert_eq!(open().vertex_count(), 3);
+        assert!(triangle().is_closed());
+        assert_eq!(triangle().points(), [[0.0, 0.0], [4.0, 0.0], [0.0, 3.0]]);
+        assert_eq!(triangle().vertex_count(), 3);
+        let ring = path(vec![Curve::Circle {
+            center: [0.0, 0.0],
+            radius: 2.0,
+        }]);
+        assert!(ring.is_closed());
+        assert!(ring.points().is_empty());
+        assert_eq!(ring.vertex_count(), 1);
+        assert!(!path(Vec::new()).is_closed());
+    }
+
+    #[test]
+    fn a_path_that_isnt_one_chain_is_refused_naming_where() {
+        assert!(open().check().is_ok());
+        assert!(triangle().check().is_ok());
+        let refused = |p: SweepPath| p.check().unwrap_err();
+        let none = refused(path(Vec::new()));
+        assert_eq!(
+            (none.parameter, none.message.as_str()),
+            ("path", "the path has no curve")
+        );
+        let gap = refused(path(vec![
+            line([0.0, 0.0], [0.0, 10.0]),
+            line([0.0, 10.5], [5.0, 10.5]),
+        ]));
+        assert!(
+            gap.message.starts_with("the path's curve 1 ends at"),
+            "{}",
+            gap.message
+        );
+        let with_circle = refused(path(vec![
+            Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 2.0,
+            },
+            line([2.0, 0.0], [2.0, 5.0]),
+        ]));
+        assert!(with_circle.message.contains("a circle is a path by itself"));
+        // A path back on its own middle point: a branch.
+        let branch = refused(path(vec![
+            line([0.0, 0.0], [0.0, 10.0]),
+            line([0.0, 10.0], [5.0, 10.0]),
+            line([5.0, 10.0], [0.0, 10.0]),
+        ]));
+        assert!(
+            branch.message.contains("comes back to its point 2"),
+            "{}",
+            branch.message
+        );
+        let curve = refused(path(vec![line([0.0, 0.0], [0.0, 0.0])]));
+        assert!(
+            curve.message.starts_with("the path's curve 1"),
+            "{}",
+            curve.message
+        );
+    }
+
+    #[test]
+    fn placements_are_one_for_each_loop_finite_not_below_0_and_one_place() {
+        let p = open();
+        assert!(check_sweep(&p, &[0.0]).is_ok());
+        assert!(check_sweep(&p, &[2.5, 2.5, 2.5]).is_ok());
+        assert!(check_sweep(&p, &[0.0, -0.0]).is_ok());
+        for bad in [
+            vec![],
+            vec![f64::NAN],
+            vec![-1.0],
+            vec![f64::INFINITY],
+            vec![0.0; MAX_FACE_CURVES + 1],
+        ] {
+            assert_eq!(
+                check_sweep(&p, &bad).unwrap_err().parameter,
+                "placements",
+                "{bad:?}"
+            );
+        }
+        let apart = check_sweep(&p, &[2.5, 2.5, 3.0]).unwrap_err();
+        assert_eq!(apart.parameter, "placements");
+        assert_eq!(
+            apart.message,
+            "loop 3's placement is 3, but the outer loop's is 2.5: a face's loops are swept from one place"
+        );
+        // The path is checked first.
+        assert_eq!(
+            check_sweep(&path(Vec::new()), &[0.0])
+                .unwrap_err()
+                .parameter,
+            "path"
+        );
+    }
+
+    #[test]
+    fn a_loop_and_a_pipe_status_are_named() {
+        assert_eq!(loop_name(0), "the profile's outer loop");
+        assert_eq!(loop_name(2), "the profile's hole 2");
+        assert_eq!(PipeStatus::from_code(1), PipeStatus::NotDone);
+        assert_eq!(PipeStatus::from_code(2), PipeStatus::PlaneNotIntersectGuide);
+        assert_eq!(PipeStatus::from_code(3), PipeStatus::ImpossibleContact);
+        assert_eq!(PipeStatus::from_code(1004), PipeStatus::Unknown { code: 4 });
+        assert_eq!(PipeStatus::from_code(7), PipeStatus::Unknown { code: 7 });
+        assert_eq!(PipeStatus::NotDone.name(), "PipeNotDone");
+        assert_eq!(
+            PipeStatus::PlaneNotIntersectGuide.name(),
+            "PlaneNotIntersectGuide"
+        );
+        assert_eq!(PipeStatus::ImpossibleContact.name(), "ImpossibleContact");
+        assert_eq!(
+            PipeStatus::Unknown { code: 4 }.name(),
+            "status 4, unknown to Silico"
+        );
     }
 }

@@ -178,8 +178,11 @@ mod ffi {
     /// What a sweep along a path found when it built nothing: how many loops the profile
     /// has; the first loop (from 0) OCCT would place elsewhere than asked, or -1, and where
     /// OCCT would place it; and the first loop whose pipe wasn't done, or -1, with OCCT's
-    /// status by the bridge's number (`silico_protocol::PipeStatus::from_code`).
+    /// status by the bridge's number (`silico_protocol::PipeStatus::from_code`). `moved`
+    /// when the face isn't as `make_faces` makes it, reversed or moved, which is checked
+    /// first.
     struct SweepFacts {
+        moved: bool,
         loops: u32,
         misplaced: i32,
         abscissa: f64,

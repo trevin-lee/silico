@@ -1207,3 +1207,75 @@ fn through_the_worker_a_refusal_is_data_and_the_bytes_are_the_same_everywhere() 
             .is_ok()
     );
 }
+
+#[test]
+fn a_vertex_on_an_arcs_axis_stays_where_it_is_and_is_reported_once() {
+    // A disc r 3 at the origin: its one vertex, (3, 0, 0), is on the axis of a quarter arc
+    // r 3 about (3, 0, 0) (its rail there a point). Along a line 5 up, then such an arc: the
+    // vertex rises to its joint and stays, so the result has 2 vertices, not 3; along the arc
+    // first, then a line 10: it stays at its start through the joint. By Pappus, 9π · 5 +
+    // 9π · 3 · π/2, and 13.5π² + 9π · 10.
+    let disc3 = disc(0.0, 0.0, 3.0);
+    let line_arc = path(
+        SketchPlane::Xz,
+        vec![
+            line([0.0, 0.0], [0.0, 5.0]),
+            arc([3.0, 5.0], 3.0, PI, FRAC_PI_2, [0.0, 5.0], [3.0, 8.0]),
+        ],
+    );
+    let arc_line = path(
+        SketchPlane::Xz,
+        vec![
+            arc([3.0, 0.0], 3.0, PI, FRAC_PI_2, [0.0, 0.0], [3.0, 3.0]),
+            line([3.0, 3.0], [13.0, 3.0]),
+        ],
+    );
+    for (what, along, volume) in [
+        ("line, arc", &line_arc, 45.0 * PI + 13.5 * PI * PI),
+        ("arc, line", &arc_line, 13.5 * PI * PI + 90.0 * PI),
+    ] {
+        let built = swept(&disc3, along, Follow, &[0.0]);
+        let s = summarize(&built.shape).unwrap();
+        assert!(s.valid, "{what}");
+        assert_close(&format!("{what}: volume"), s.volume, volume, PRECISE);
+        assert_eq!(s.vertices, 2, "{what}: the vertices");
+        assert_eq!(built.history.path_sweep_fault(false), None, "{what}");
+        // The profile's vertex reports its start and one other vertex, never one twice.
+        let vertex = &built.history.inputs[0].vertices[0];
+        let others: Vec<_> = vertex
+            .generated
+            .iter()
+            .filter(|r| r.element.kind == ElementKind::Vertex)
+            .collect();
+        assert_eq!(others.len(), 1, "{what}: {vertex:?}");
+        assert_ne!(others[0].element, vertex.modified[0].element, "{what}");
+        // The rule bites: the vertex reported again where its rail is a point, or the rail
+        // made a curve, is a fault.
+        let mut twice = built.history.clone();
+        let start = twice.inputs[0].vertices[0].modified[0];
+        let joint_or_end = ElementRef {
+            kind: ElementKind::Vertex,
+            index: start.element.index,
+        };
+        twice.inputs[0].vertices[0]
+            .generated
+            .push(silico_kernel::Reported {
+                element: joint_or_end,
+                position: 2,
+            });
+        assert!(
+            twice.path_sweep_fault(false).is_some(),
+            "{what}: reported twice"
+        );
+        let mut curved = built.history.clone();
+        for ends in &mut curved.topology.edge_vertices {
+            if ends.len() == 1 {
+                ends.push(ends[0] % 2 + 1);
+            }
+        }
+        assert!(
+            curved.path_sweep_fault(false).is_some(),
+            "{what}: a rail made a curve"
+        );
+    }
+}

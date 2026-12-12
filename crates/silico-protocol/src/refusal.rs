@@ -908,9 +908,10 @@ impl Refusal {
                 format!(
                     "OCCT would place {} {} mm along the path, not {} mm, where the path crosses the profile's plane inside it: OCCT takes the crossing nearest the loop's centre",
                     loop_name(*profile_loop),
-                    // To the nanometre, Silico's resolution.
-                    format_number((abscissa * 1e6).round() / 1e6),
-                    format_number((expected * 1e6).round() / 1e6)
+                    // Exactly: the check refuses a tenth of a nanometre apart, so rounding
+                    // could print one place twice.
+                    format_number(*abscissa),
+                    format_number(*expected)
                 ),
                 Some(LOOP_MISPLACED.to_owned()),
             ),
@@ -1528,7 +1529,7 @@ mod tests {
                 expected: 45.707_963_267_948_97,
             }),
             (
-                "OCCT would place the profile's hole 1 65.707963 mm along the path, not 45.707963 mm, where the path crosses the profile's plane inside it: OCCT takes the crossing nearest the loop's centre"
+                "OCCT would place the profile's hole 1 65.70796326794897 mm along the path, not 45.70796326794897 mm, where the path crosses the profile's plane inside it: OCCT takes the crossing nearest the loop's centre"
                     .to_owned(),
                 LOOP_MISPLACED.to_owned()
             )
