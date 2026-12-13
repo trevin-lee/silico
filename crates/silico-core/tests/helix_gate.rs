@@ -132,7 +132,9 @@ fn a_hand_or_an_extent_not_a_helixs_is_refused_by_the_reader() {
     assert!(
         error
             .message()
-            .starts_with("extent.type \"one_side\" isn't one of a helix's, pitch_height, at "),
+            .starts_with(
+                "extent.type \"one_side\" isn't one of a helix's, pitch_height, pitch_turns, height_turns, at "
+            ),
         "{}",
         error.message()
     );
@@ -289,6 +291,172 @@ fn a_helix_cuts_base_follows_the_sweeps_rules() {
         error.message(),
         "axis na000000 isn't an element of sketch s0000001: a helix turns about a line of its sketch, x_axis, or y_axis"
     );
+}
+
+/// A helix of the turn forms' `form` (`pitch_turns` or `height_turns`), its `length` the
+/// form's pitch or height, and its `turns`, from an empty sketch.
+fn turns_helix(form: &str, length: &str, turns: &str) -> String {
+    let given = if form == "pitch_turns" {
+        "pitch"
+    } else {
+        "height"
+    };
+    format!(
+        r#"{{"id": "x0000001", "type": "helix", "v": 1, "name": "H", "sketch": "s0000001", "axis": "y_axis", "extent": {{"type": "{form}", "{given}": {length}, "turns": {turns}, "reversed": false}}, "hand": "right"}}"#
+    )
+}
+
+fn turns_problems(
+    form: &str,
+    length: &str,
+    turns: &str,
+) -> Result<(), silico_core::document::Invalid> {
+    checked(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &turns_helix(form, length, turns),
+    ])
+}
+
+fn turns_problem(form: &str, length: &str, turns: &str) -> silico_core::Error {
+    problem(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &turns_helix(form, length, turns),
+    ])
+}
+
+#[test]
+fn the_turn_forms_are_read_as_written_and_written_back_the_same() {
+    use silico_core::document::Proportion;
+    let text = document(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &turns_helix("pitch_turns", "5", "4"),
+    ]);
+    let read_back = read(text.as_bytes()).unwrap();
+    let Operation::Helix { extent, .. } = read_back.features[1].operation else {
+        panic!("a helix");
+    };
+    assert_eq!(
+        extent,
+        HelixExtent::PitchTurns {
+            pitch: Length::from_nm(5_000_000),
+            turns: Proportion::from_billionths(4_000_000_000),
+            reversed: false,
+        }
+    );
+    assert!(write_feature(&read_back.features[1]).unwrap().contains(
+        r#""extent": {"type": "pitch_turns", "pitch": 5, "turns": 4, "reversed": false}"#
+    ));
+    let text = document(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &turns_helix("height_turns", "22.5", "4.5"),
+    ]);
+    let read_back = read(text.as_bytes()).unwrap();
+    let Operation::Helix { extent, .. } = read_back.features[1].operation else {
+        panic!("a helix");
+    };
+    assert_eq!(
+        extent,
+        HelixExtent::HeightTurns {
+            height: Length::from_nm(22_500_000),
+            turns: Proportion::from_billionths(4_500_000_000),
+            reversed: false,
+        }
+    );
+    assert!(write_feature(&read_back.features[1]).unwrap().contains(
+        r#""extent": {"type": "height_turns", "height": 22.5, "turns": 4.5, "reversed": false}"#
+    ));
+    assert_eq!(
+        read(write(&read_back).unwrap().as_bytes()).unwrap(),
+        read_back
+    );
+    // The turns are whole billionths: a tenth of one more is refused as the file's number.
+    let more = document(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        &turns_helix("pitch_turns", "5", "4.0000000001"),
+    ]);
+    let error = read(more.as_bytes()).unwrap_err();
+    assert_eq!(error.parameter(), Some("extent.turns"), "{error:?}");
+    // A form's other values are refused as members it hasn't.
+    let both = document(&[
+        &empty_sketch("s0000001", "S", "xz"),
+        r#"{"id": "x0000001", "type": "helix", "v": 1, "name": "H", "sketch": "s0000001", "axis": "y_axis", "extent": {"type": "pitch_turns", "pitch": 5, "height": 20, "turns": 4, "reversed": false}, "hand": "right"}"#,
+    ]);
+    assert!(read(both.as_bytes()).is_err());
+}
+
+#[test]
+fn the_turns_are_above_0_and_at_most_100() {
+    for form in ["pitch_turns", "height_turns"] {
+        assert_eq!(turns_problems(form, "5", "100"), Ok(()), "{form}");
+        assert_eq!(turns_problems(form, "5", "0.00001"), Ok(()), "{form}");
+        for (turns, got) in [("0", "0"), ("-1", "-1"), ("100.000000001", "100.000000001")] {
+            assert_refused(
+                &turns_problem(form, "5", turns),
+                "x0000001",
+                "extent.turns",
+                &format!(
+                    "helix extent.turns must be a number of turns above 0 and at most 100, got {got}"
+                ),
+                "give the helix a valid extent.turns",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_derived_pitch_or_height_is_one_a_document_could_hold() {
+    // A kilometre of pitch at a billionth over one turn rises 10^12 + 1000 nm: a micrometre
+    // past a kilometre. The most turns that keep it within are 10^21 / 10^12 billionths, 1.
+    assert_eq!(turns_problems("pitch_turns", "1000000", "1"), Ok(()));
+    assert_refused(
+        &turns_problem("pitch_turns", "1000000", "1.000000001"),
+        "x0000001",
+        "extent.turns",
+        "helix extent.turns 1.000000001 at a pitch of 1000000 mm makes a height of 1000000.001 mm, more than the 1000000 mm (a kilometre) a helix may rise",
+        "make the turns at most 1, or the pitch smaller",
+    );
+    // A kilometre in half a turn is a pitch of two; the fewest turns that keep it within a
+    // kilometre are 1.
+    assert_eq!(turns_problems("height_turns", "1000000", "1"), Ok(()));
+    assert_refused(
+        &turns_problem("height_turns", "1000000", "0.5"),
+        "x0000001",
+        "extent.turns",
+        "helix extent.height 1000000 mm in extent.turns 0.5 makes a pitch of 2000000 mm, more than the 1000000 mm (a kilometre) a helix's pitch may be",
+        "make the turns at least 1, or the height smaller",
+    );
+    // A nanometre in two turns is a pitch of half of one (5e-7 mm, as the kernel would take
+    // it); at most 1 turn keeps a nanometre.
+    assert_eq!(turns_problems("height_turns", "0.000001", "1"), Ok(()));
+    assert_refused(
+        &turns_problem("height_turns", "0.000001", "2"),
+        "x0000001",
+        "extent.turns",
+        "helix extent.height 0.000001 mm in extent.turns 2 makes a pitch of 5e-7 mm, under the 0.000001 mm (a nanometre) a helix's pitch may be",
+        "make the turns at most 1, or the height larger",
+    );
+}
+
+#[test]
+fn a_turn_forms_last_part_turn_under_a_hundred_thousandth_is_refused_in_integers() {
+    // 9000 billionths of a turn: 9000 · 100000 < 10^9. The least part is 10000 billionths.
+    for form in ["pitch_turns", "height_turns"] {
+        assert_eq!(turns_problems(form, "5", "4.00001"), Ok(()), "{form}");
+        assert_refused(
+            &turns_problem(form, "5", "4.000009"),
+            "x0000001",
+            "extent.turns",
+            "helix x0000001's last part turn is 0.000009 of a turn; a part turn must be at least 0.00001",
+            "make the turns 4, or at least 4.00001",
+        );
+        assert_refused(
+            &turns_problem(form, "5", "0.000009"),
+            "x0000001",
+            "extent.turns",
+            "helix x0000001's last part turn is 0.000009 of a turn; a part turn must be at least 0.00001",
+            "make the turns at least 0.00001",
+        );
+    }
 }
 
 #[test]
