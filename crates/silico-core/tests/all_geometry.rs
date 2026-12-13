@@ -66,6 +66,8 @@ mod export;
 mod export_command;
 #[path = "fake_kernel.rs"]
 mod fake_kernel;
+#[path = "loft_matching_cases.rs"]
+mod loft_matching_cases;
 #[path = "pool.rs"]
 mod pool;
 #[path = "profile.rs"]
