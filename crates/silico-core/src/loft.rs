@@ -161,9 +161,10 @@ pub enum Problem {
     NotStarShaped { hole: bool },
     /// Two of the loop's vertices fall in one column.
     VerticesInOneColumn { hole: bool },
-    /// An arc of the loop turns no angle, or a turn or more, between its angles, which
-    /// `Profile::check` refuses of every profile (the matching reads its way from their
-    /// order, so it refuses the arc too, whoever calls it).
+    /// An arc of the loop doesn't turn more than 0 and less than a turn between its angles
+    /// (they're alike, a turn or more apart, or not numbers). No profile's arc does:
+    /// `arc_from_points` makes none, and `FaceRegions::check` refuses one. The matching reads
+    /// an arc's way from its angles' order, so it refuses one too, whoever calls it.
     ArcSweep { hole: bool },
 }
 
@@ -199,7 +200,7 @@ impl Refused {
                 loop_(hole)
             ),
             Problem::ArcSweep { hole } => format!(
-                "section {k}'s {} has an arc whose angles are alike or a turn or more apart: an arc turns more than 0 and less than a turn",
+                "section {k}'s {} has an arc whose angles don't turn more than 0 and less than a turn, as an arc's must",
                 loop_(hole)
             ),
         }
@@ -285,7 +286,7 @@ struct Walk {
 /// The sections matched and cut, or the first one that can't be.
 pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
     let n = sections.len();
-    // Every arc turning more than 0 and less than a turn, as `Profile::check` has it.
+    // Every arc turning more than 0 and less than a turn, as `FaceRegions::check` has it.
     for (section, s) in sections.iter().enumerate() {
         let Section::Face { outer, hole, .. } = s else {
             continue;
@@ -3379,7 +3380,7 @@ mod tests {
 
     #[test]
     fn an_arc_turning_no_angle_or_a_turn_is_refused_naming_its_section_and_loop() {
-        // `Profile::check` refuses such an arc of every profile; the matching, which reads an
+        // `FaceRegions::check` refuses such an arc of every profile; the matching, which reads an
         // arc's way from its angles' order, refuses it too, whoever calls it. A unit square's
         // right side as an arc of radius 1 about (0, 0.5) whose angles are the given ones (its
         // ends aren't checked here, so only the angles decide).
@@ -3444,7 +3445,7 @@ mod tests {
                 problem: Problem::ArcSweep { hole: true }
             }
             .message(),
-            "section 1's hole has an arc whose angles are alike or a turn or more apart: an arc turns more than 0 and less than a turn"
+            "section 1's hole has an arc whose angles don't turn more than 0 and less than a turn, as an arc's must"
         );
     }
 }
