@@ -7432,6 +7432,14 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
             }
         };
+        if let Some(name) = neutral.name()
+            && !point
+                .iter()
+                .all(|c| c.is_finite() && c.abs() <= silico_protocol::MAX_LENGTH)
+        {
+            let error = crate::draft::neutral_far(name, point);
+            return Ran::Made(Outcome::Done(Err(error)));
+        }
         let request = match KernelRequest::draft(&on.shape, &faces, angle, point, normal, normal) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(words.refused(error, None)))),
@@ -7454,10 +7462,37 @@ impl<K: Kernel + 'static> Engine<K> {
                     Some(Some(Ok(face))) => Some(crate::draft::why(&face, normal)),
                     Some(Some(Err(_))) | None => None,
                 };
-                Ran::Made(Outcome::Done(Err(kept_if_hung(
-                    words.refused(error, why),
-                    Hang::Draft,
-                ))))
+                // Two faces in one plane joined along an edge, where OCCT failed, if the
+                // base's topology and its faces' planes show one: each face's plane asked of
+                // the kernel once, a description superseded superseding the step.
+                let mut superseded = false;
+                let mut planes: BTreeMap<u32, Option<crate::draft::FacePlane>> = BTreeMap::new();
+                let mut plane = |face: u32| {
+                    *planes.entry(face).or_insert_with(|| match describe(face) {
+                        Some(Ok(description)) => match description.surface {
+                            silico_protocol::Surface::Plane { normal, location } => {
+                                Some((silico_protocol::vec3::normalize(normal), location))
+                            }
+                            _ => None,
+                        },
+                        Some(Err(_)) => None,
+                        None => {
+                            superseded = true;
+                            None
+                        }
+                    })
+                };
+                let seam = on.history.as_ref().and_then(|history| {
+                    crate::draft::seam(&error, &faces, &history.topology, &mut plane)
+                });
+                if superseded {
+                    return Ran::Made(Outcome::Superseded);
+                }
+                let worded = match seam {
+                    Some(seam) => words.seam(seam, &error),
+                    None => words.refused(error, why),
+                };
+                Ran::Made(Outcome::Done(Err(kept_if_hung(worded, Hang::Draft))))
             }
             Outcome::Superseded => Ran::Made(Outcome::Superseded),
         }

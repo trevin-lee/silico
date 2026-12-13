@@ -42,6 +42,8 @@ mod within;
 
 #[path = "adversarial_described.rs"]
 mod adversarial_described;
+#[path = "adversarial_draft.rs"]
+mod adversarial_draft;
 #[path = "adversarial_entries.rs"]
 mod adversarial_entries;
 #[path = "adversarial_hole.rs"]

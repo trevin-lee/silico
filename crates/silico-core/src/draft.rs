@@ -12,7 +12,8 @@
 //! so they say "the draft", never its ID: the error's `feature` names it when it's reported.
 
 use silico_protocol::{
-    DraftStatus, ElementKind, ElementRef, FaceDescription, Failure, Refusal, Surface, vec3,
+    DraftStatus, ElementKind, ElementRef, FaceDescription, Failure, LENGTH_TOLERANCE, Refusal,
+    Surface, Topology, vec3,
 };
 
 use crate::document::{Angle, ElementName, FeatureId};
@@ -80,6 +81,78 @@ pub(crate) fn blamed_face(error: &Error) -> Option<u32> {
         Refusal::DraftAddRefused { face, .. } => Some(face),
         _ => None,
     }
+}
+
+/// Two faces of the base's solid in one plane, joined along an edge: as an unrefined fuse
+/// leaves two flush solids' faces, or a pad flush with a face (docs/ports/draft.md, section
+/// 7.12). OCCT's draft can't turn faces across such an edge at any angle: it either can't
+/// recompute the edge or throws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seam {
+    pub edge: u32,
+    pub faces: [u32; 2],
+}
+
+/// A face's plane: its unit normal and a point on it.
+pub(crate) type FacePlane = ([f64; 3], [f64; 3]);
+
+/// The seam behind the kernel's refusal `error` of a draft of `faces` (increasing), if one
+/// is: for a build that couldn't recompute an edge, that edge, if its two faces lie in one
+/// plane; else, for a build refused or an exception OCCT threw, the first listed face's
+/// edge to a face in its plane, which OCCT can't draft past whichever edge it stops at.
+/// Read from the base's `topology` and each face's plane, `plane` (its unit normal and a
+/// point on it, or none if it isn't a plane), as the kernel numbers them.
+pub(crate) fn seam(
+    error: &Error,
+    faces: &[u32],
+    topology: &Topology,
+    plane: &mut dyn FnMut(u32) -> Option<FacePlane>,
+) -> Option<Seam> {
+    let Some(("Draft", failure)) = error.worker_failure() else {
+        return None;
+    };
+    let blamed = match failure.refusal {
+        Refusal::DraftBuildRefused { problem, .. } => problem,
+        Refusal::Occt { .. } => None,
+        _ => return None,
+    };
+    // The faces holding edge `edge`, by number.
+    let holding = |edge: u32| -> Vec<u32> {
+        (1..)
+            .zip(&topology.face_edges)
+            .filter(|(_, edges)| edges.contains(&edge))
+            .map(|(face, _)| face)
+            .collect()
+    };
+    let mut across = |edge: u32| match holding(edge)[..] {
+        [a, b] => match (plane(a), plane(b)) {
+            (Some((n, p)), Some((m, q)))
+                if vec3::dot(n, m) > 1.0 - 1e-12
+                    && vec3::dot(n, vec3::sub(q, p)).abs() <= LENGTH_TOLERANCE =>
+            {
+                Some(Seam {
+                    edge,
+                    faces: [a, b],
+                })
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(ElementRef {
+        kind: ElementKind::Edge,
+        index,
+    }) = blamed
+        && let Some(seam) = across(index)
+    {
+        return Some(seam);
+    }
+    faces.iter().find_map(|&face| {
+        let edges = topology
+            .face_edges
+            .get(usize::try_from(face).ok()?.checked_sub(1)?)?;
+        edges.iter().find_map(|&edge| across(edge))
+    })
 }
 
 /// The draft being worded for: its base feature (whose solid it drafts), its angle as
@@ -217,6 +290,34 @@ impl Draft<'_> {
             .with_suggestion(
                 "report it with the document: a draft keeps the solid's faces, edges, and vertices, each modified into one of its own, and OCCT's result didn't",
             ),
+            // An exception OCCT threw, which no seam explains ([`Draft::seam`] words one
+            // that does): the faces listed named, OCCT's words its cause.
+            Refusal::Occt { .. } => {
+                let named: Vec<String> = self
+                    .faces
+                    .numbers()
+                    .map(|face| self.name(ElementRef::face(face)))
+                    .collect();
+                Error::new(
+                    ErrorCode::KernelFailed,
+                    format!(
+                        "OCCT failed drafting {} of {base}'s solid {}° off the pull",
+                        crate::error::listed(&named),
+                        self.angle
+                    ),
+                )
+                .with_parameter("faces")
+                .with_elements(named)
+                .with_cause(
+                    failure
+                        .refusal
+                        .describe(failure.cause.as_deref(), &|e| e.to_string())
+                        .message,
+                )
+                .with_suggestion(
+                    "draft the faces one at a time to find the one OCCT can't, and leave it out; if one face alone fails, report it with the document",
+                )
+            }
             // A face missing, or a value the gate takes but the kernel doesn't: the step
             // found the faces in the base's map, and the gate held the values to the
             // kernel's rules, so the kernel's words stand.
@@ -318,6 +419,43 @@ impl Draft<'_> {
             "the draft angle is measured from the pull, not added to the face's own: give the angle the face should end at",
         )
     }
+
+    /// The kernel's refusal of the draft at `seam`, two faces in one plane joined along an
+    /// edge, which OCCT's draft can't turn faces across at any angle: named, the listed one
+    /// of them its parameter's place.
+    /// OCCT's own refusal, `error`, is its cause.
+    pub(crate) fn seam(&self, seam: Seam, error: &Error) -> Error {
+        let [a, b] = seam.faces;
+        let edge = self.name(ElementRef::edge(seam.edge));
+        let (first, second) = (
+            self.name(ElementRef::face(a)),
+            self.name(ElementRef::face(b)),
+        );
+        let parameter = self
+            .place(a)
+            .or_else(|| self.place(b))
+            .unwrap_or_else(|| "faces".to_owned());
+        Error::new(
+            ErrorCode::KernelFailed,
+            format!(
+                "the draft can't draft across {edge}: it joins {first} and {second}, two faces in one plane, as a fuse or a pad flush with a face leaves them, and OCCT's draft can't turn faces across such an edge at any angle"
+            ),
+        )
+        .with_parameter(parameter)
+        .with_elements([edge, first, second])
+        .with_cause(match error.worker_failure() {
+            Some((_, failure)) => {
+                failure
+                    .refusal
+                    .describe(failure.cause.as_deref(), &|e| self.name(e))
+                    .message
+            }
+            None => error.message().to_owned(),
+        })
+        .with_suggestion(
+            "draft each solid before they're joined flush, or make the flush faces one: sketch the whole outline and pad it once",
+        )
+    }
 }
 
 /// How `it`, a reason's subject (`it's`), is said as an object: `it`.
@@ -346,6 +484,24 @@ pub(crate) fn neutral_refused(name: &ElementName, base: &FeatureId, what: Option
         .with_parameter("neutral")
         .with_element(cut_short(name.as_str()))
         .with_suggestion(suggestion)
+}
+
+/// A draft's neutral face whose plane's point, as `describe` gives it, lies past a
+/// kilometre of the origin on an axis, where the kernel's draft takes no point
+/// (`check_draft`): `invalid_input`, naming the face.
+pub(crate) fn neutral_far(name: &ElementName, point: [f64; 3]) -> Error {
+    let shown = crate::document::json::shown(name.as_str());
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "neutral, {shown}, lies past a kilometre from the origin (its plane's point at {point:?}): the kernel drafts about a plane through a point within 1e6 mm of it on each axis"
+        ),
+    )
+    .with_parameter("neutral")
+    .with_element(cut_short(name.as_str()))
+    .with_suggestion(
+        "move the part nearer the origin, or draft about xy, xz, or yz, though the faces then turn about their lines on that plane, not on the face",
+    )
 }
 
 #[cfg(test)]
@@ -587,5 +743,85 @@ mod tests {
         let other =
             crate::worker::failure_error("ThickSolid", Failure::new(Refusal::NothingOffset));
         assert_eq!(draft.refused(other.clone(), None), other);
+    }
+
+    /// A box-like topology: face 1 (the listed one) holding edges 1, 2, 3; face 2 holding
+    /// edges 1 and 4; face 3 holding edges 2 and 5; face 4 holding edge 3; and each face's
+    /// plane as `planes` gives it (none where it isn't a plane).
+    fn seam_of(refusal: Refusal, planes: &[Option<FacePlane>; 4]) -> Option<Seam> {
+        let topology = Topology {
+            face_edges: vec![vec![1, 2, 3], vec![1, 4], vec![2, 5], vec![3]],
+            ..Topology::default()
+        };
+        seam(&refused(refusal), &[1], &topology, &mut |face| {
+            planes[usize::try_from(face).unwrap() - 1]
+        })
+    }
+
+    #[test]
+    fn a_seam_is_two_faces_of_one_plane_and_side_sharing_an_edge() {
+        let front = Some(([0.0, -1.0, 0.0], [0.0, 0.0, 0.0]));
+        let build = |edge: u32| Refusal::DraftBuildRefused {
+            status: DraftStatus::EdgeRecomputation,
+            problem: Some(ElementRef::edge(edge)),
+        };
+        let occt = Refusal::Occt {
+            operation: silico_protocol::Operation::Draft,
+            edges: Vec::new(),
+        };
+        // Face 2 in face 1's plane (its point elsewhere on it), across edge 1.
+        let flush = [front, Some(([0.0, -1.0, 0.0], [7.0, 0.0, 3.0])), None, None];
+        let at_1 = Some(Seam {
+            edge: 1,
+            faces: [1, 2],
+        });
+        assert_eq!(seam_of(build(1), &flush), at_1);
+        assert_eq!(seam_of(occt.clone(), &flush), at_1);
+        // The blamed edge isn't the seam (edge 3, to face 4, not a plane): the listed
+        // face's seam is found all the same.
+        assert_eq!(seam_of(build(3), &flush), at_1);
+        // The blamed edge is the seam, and the first found: edge 2, to face 3 in the plane.
+        let both = [
+            front,
+            flush[1],
+            Some(([0.0, -1.0, 0.0], [1.0, 0.0, 0.0])),
+            None,
+        ];
+        assert_eq!(
+            seam_of(build(2), &both),
+            Some(Seam {
+                edge: 2,
+                faces: [1, 3],
+            })
+        );
+        // A plane 2e-7 off face 1's (past LENGTH_TOLERANCE, 1e-7), or 1e-7 off (within it).
+        let off = |d: f64| [front, Some(([0.0, -1.0, 0.0], [7.0, d, 3.0])), None, None];
+        assert_eq!(seam_of(build(1), &off(2e-7)), None);
+        assert_eq!(seam_of(build(1), &off(-2e-7)), None);
+        assert_eq!(seam_of(build(1), &off(1e-7)), at_1);
+        // Facing the other way (a slot's far wall), or turned 1e-5 rad: not one plane.
+        let facing = [front, Some(([0.0, 1.0, 0.0], [7.0, 0.0, 3.0])), None, None];
+        assert_eq!(seam_of(build(1), &facing), None);
+        let turned = [
+            front,
+            Some(([1e-5, -(1.0f64 - 1e-10).sqrt(), 0.0], [7.0, 0.0, 3.0])),
+            None,
+            None,
+        ];
+        assert_eq!(seam_of(build(1), &turned), None);
+        // A refusal no seam explains: an add refused, or no draft's.
+        let add = Refusal::DraftAddRefused {
+            face: 1,
+            status: DraftStatus::FaceRecomputation,
+            problem: None,
+        };
+        assert_eq!(seam_of(add, &flush), None);
+        let topology = Topology {
+            face_edges: vec![vec![1], vec![1]],
+            ..Topology::default()
+        };
+        let other =
+            crate::worker::failure_error("ThickSolid", Failure::new(Refusal::NothingOffset));
+        assert_eq!(seam(&other, &[1], &topology, &mut |_| front), None);
     }
 }

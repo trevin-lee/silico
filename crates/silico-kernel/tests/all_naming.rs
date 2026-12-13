@@ -31,6 +31,8 @@ mod sweeps;
 #[path = "common/wait.rs"]
 mod wait;
 
+#[path = "adversarial_draft_documents.rs"]
+mod adversarial_draft_documents;
 #[path = "adversarial_face_plane_rounds.rs"]
 mod adversarial_face_plane_rounds;
 #[path = "adversarial_hole_documents.rs"]
