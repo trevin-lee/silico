@@ -53,10 +53,10 @@ use serde::Serialize;
 use silico_core::Error;
 use silico_core::command::rebuild;
 use silico_core::document::{
-    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
-    HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
-    Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution, Position, ShellDirection,
-    ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
+    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HelixExtent,
+    HelixHand, HoleExtent, HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName,
+    OriginPlane, PadExtent, Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution,
+    Position, ShellDirection, ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -82,6 +82,10 @@ pub const SHELLS: &str = "shells.silico";
 /// The file of hole cases in an oracle directory (M6.12): a Silico document, whose holes,
 /// and patterns and mirrors of them, are cases as its pads are.
 pub const HOLES: &str = "holes.silico";
+
+/// The file of helix cases in an oracle directory (Helix 4): a Silico document, whose
+/// helices and helix cuts are cases as its pads are.
+pub const HELICES: &str = "helices.silico";
 
 /// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
 /// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
@@ -322,6 +326,11 @@ pub fn load_holes(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, HOLES)
 }
 
+/// The helix cases in `dir`, as [`load`] the sketch-feature cases.
+pub fn load_helices(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, HELICES)
+}
+
 /// The cases in `dir`'s [`DRAFTS`], as [`load`] reads [`FILE`]'s, each draft a case too;
 /// none if it has none.
 pub fn load_drafts(dir: &Path) -> Result<Option<Cases>, String> {
@@ -368,7 +377,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, shell, or draft, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, shell, or draft, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -414,8 +423,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
-/// polar pattern, or mirror, a shell, or a draft: what a case is.
+/// A pad, pocket, revolve, groove, hole, helix, or helix cut (each a feature of a sketch), a
+/// linear pattern, polar pattern, or mirror, a shell, or a draft: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -428,7 +437,7 @@ fn is_case(operation: &Operation) -> bool {
         )
 }
 
-/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, or pattern `id` of
+/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, helix, or pattern `id` of
 /// `features` (a gated document's) as, as a case's model is: its chain, in FreeCAD's terms,
 /// its references by name not yet described ([`describe_model`]).
 pub(crate) fn part_design_model(
@@ -471,9 +480,9 @@ fn chain<'a>(
             wanted.insert(place(sketch)?);
         }
         at = match &feature.operation {
-            Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-                base.as_ref().map(place).transpose()?
-            }
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Helix { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -565,7 +574,9 @@ fn chain<'a>(
 /// fraction of a millimetre off pass on its centre (docs/ports/hole.md, section 7.10, has
 /// the agreement measured). A hole cut on a base that's a curved boolean already stays one;
 /// a hole whose wall met a curved face would be held too tight, and fail loudly rather than
-/// pass.
+/// pass. A chain holding a helix or helix cut is held to [`Tolerance::HELIX`], whatever else
+/// it holds: its sides are B-spline sweeps (docs/ports/helix.md, section 7.8), and `HELIX`
+/// is no tighter than any other tolerance this gives.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -581,7 +592,7 @@ fn tolerance(
             .get(id)
             .is_some_and(|&i| matches!(features[i].operation, Operation::Hole { .. }))
     };
-    let (mut curved, mut curved_boolean) = (false, false);
+    let (mut curved, mut curved_boolean, mut helix) = (false, false, false);
     for feature in chain {
         let exact_cut = match &feature.operation {
             Operation::Hole { .. } => true,
@@ -614,7 +625,10 @@ fn tolerance(
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
             // A helix's sides are swept surfaces, approximated.
-            Operation::Helix { .. } | Operation::HelixCut { .. } => true,
+            Operation::Helix { .. } | Operation::HelixCut { .. } => {
+                helix = true;
+                true
+            }
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }
@@ -633,7 +647,9 @@ fn tolerance(
         }
         curved |= own;
     }
-    if curved_boolean {
+    if helix {
+        Tolerance::HELIX
+    } else if curved_boolean {
         Tolerance::CURVED_BOOLEAN
     } else if curved {
         Tolerance::CURVED
@@ -675,6 +691,9 @@ pub enum PartDesignFeature {
     Thickness(Thickness),
     /// A Hole (M6.12): `BaseProfileType` 7, threads off, untapered, unrefined.
     Hole(Hole),
+    /// An AdditiveHelix or SubtractiveHelix (Helix 4): at angle 0, unrefined.
+    AdditiveHelix(Helix),
+    SubtractiveHelix(Helix),
     /// A construction plane, as a `PartDesign::Plane` (docs/ports/construction-planes.md,
     /// section 7.8).
     Datum(Datum),
@@ -689,6 +708,25 @@ pub enum PartDesignFeature {
     },
     /// A Draft (M6.16): no `PullDirection`, unrefined.
     Draft(Draft),
+}
+
+/// An AdditiveHelix or SubtractiveHelix, in FreeCAD's terms (docs/ports/helix.md, section
+/// 7.8): its sketch; `ReferenceAxis` a construction line of it (`axis`, by its ID), which
+/// starts at the profile's height so FreeCAD's start offset is 0, as Silico's is; `Mode`
+/// (`pitch-height-angle`, `pitch-turns-angle`, or `height-turns-angle`, the extent's form)
+/// with the two values it takes, the third `None` for FreeCAD to derive; `Angle` and
+/// `Growth` 0; `LeftHanded`; and `Reversed`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Helix {
+    pub id: String,
+    pub sketch: String,
+    pub axis: String,
+    pub mode: &'static str,
+    pub pitch: Option<f64>,
+    pub height: Option<f64>,
+    pub turns: Option<f64>,
+    pub left_handed: bool,
+    pub reversed: bool,
 }
 
 /// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
@@ -1239,6 +1277,85 @@ fn part_design(
                 drill_for_depth,
                 reversed,
             }))
+        }
+        Operation::Helix {
+            sketch,
+            axis,
+            extent,
+            hand,
+            ..
+        }
+        | Operation::HelixCut {
+            sketch,
+            axis,
+            extent,
+            hand,
+            ..
+        } => {
+            let s = sketch_of(sketch)?;
+            // FreeCAD's start offset is 0 only about an axis that starts at the profile's
+            // height (oracle.py checks it); the sketch's own axes start at its origin.
+            let axis = match axis {
+                Axis::Line(line) if s.lines.iter().any(|l| &l.id == line && l.construction) => {
+                    line.as_str().to_owned()
+                }
+                _ => {
+                    return Err(format!(
+                        "{}'s axis isn't a construction line of {sketch}: a helix case turns about one, starting at its profile's height (docs/ports/helix.md, section 7.8)",
+                        feature.id
+                    ));
+                }
+            };
+            let (mode, pitch, height, turns, reversed) = match *extent {
+                HelixExtent::PitchHeight {
+                    pitch,
+                    height,
+                    reversed,
+                } => (
+                    "pitch-height-angle",
+                    Some(pitch.mm()),
+                    Some(height.mm()),
+                    None,
+                    reversed,
+                ),
+                HelixExtent::PitchTurns {
+                    pitch,
+                    turns: t,
+                    reversed,
+                } => (
+                    "pitch-turns-angle",
+                    Some(pitch.mm()),
+                    None,
+                    Some(t.fraction()),
+                    reversed,
+                ),
+                HelixExtent::HeightTurns {
+                    height,
+                    turns: t,
+                    reversed,
+                } => (
+                    "height-turns-angle",
+                    None,
+                    Some(height.mm()),
+                    Some(t.fraction()),
+                    reversed,
+                ),
+            };
+            let helix = Helix {
+                id,
+                sketch: sketch.as_str().to_owned(),
+                axis,
+                mode,
+                pitch,
+                height,
+                turns,
+                left_handed: *hand == HelixHand::Left,
+                reversed,
+            };
+            Ok(match feature.operation {
+                Operation::Helix { .. } => PartDesignFeature::AdditiveHelix(helix),
+                _ => PartDesignFeature::SubtractiveHelix(helix),
+            })
         }
         Operation::Plane { method, .. } => {
             let DatumAttacher { mode, support, at } = DatumAttacher::of(method)?;

@@ -149,7 +149,10 @@ impl ElementCounts {
 /// isn't one of those, and for a full revolve, which has no ends
 /// (docs/ports/extrude-revolve.md). The sweeps of a profile's faces (`Op::Prism`,
 /// `Op::Revolution`) report each element's start and end in its own fate instead
-/// ([`History::sweep_fault`]), and leave these empty.
+/// ([`History::sweep_fault`]), and leave these empty. A sweep along a path (`Op::Sweep`)
+/// reports its start and end faces here in the worker's raw history, an open path's one
+/// each, which the core moves into the profile face's fate when it pairs the history
+/// ([`History::paired_path_sweep`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ends {
     pub start: Vec<u32>,

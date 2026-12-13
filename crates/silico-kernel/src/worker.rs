@@ -180,6 +180,15 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             let shape = shape_of(&shape)?;
             built_reply(crate::thick_solid(&shape, &faces, thickness, join).map_err(failure)?)
         }
+        Op::Sweep {
+            faces,
+            path,
+            orientation,
+            placement,
+        } => {
+            let faces = shape_of(&faces)?;
+            built_reply(crate::sweep_along(&faces, &path, orientation, placement).map_err(failure)?)
+        }
         Op::Draft {
             shape,
             faces,
