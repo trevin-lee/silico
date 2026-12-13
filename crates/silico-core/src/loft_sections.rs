@@ -213,6 +213,40 @@ pub fn read(
             "give every section the same number of holes, or loft the outer shape and cut the hole after",
         ));
     }
+    // A profile to start or end at: a loft of points alone has none.
+    let Some(&(first, count)) = faces.first() else {
+        let named: Vec<String> = inputs.iter().map(|i| i.sketch.to_string()).collect();
+        return Err(Error::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{what}'s sections, sketches {}, are each one point: a loft starts or ends at a point, but runs from or to a profile",
+                named.join(" and ")
+            ),
+        )
+        .with_feature(feature.as_str())
+        .with_parameter("sections")
+        .with_suggestion("draw a profile in one of its sketches, or loft another sketch"));
+    };
+    // A point closes the outer loop it's joined to; a hole has nothing to close on (FreeCAD
+    // refuses it alike: "Sections need to have the same amount of wires or vertices").
+    if count > 0
+        && let Some(k) = holes.iter().position(Option::is_none)
+    {
+        return Err(refused(
+            k,
+            format!(
+                "{what}'s section {k}, sketch {}, is one point, and sketch {} has {}: a point closes the outer loop it's joined to, and a hole has none to close on",
+                inputs[k].sketch,
+                inputs[first].sketch,
+                if count == 1 {
+                    "1 hole".to_owned()
+                } else {
+                    format!("{count} holes")
+                }
+            ),
+            "loft the outer shape to the point and cut the hole after, or loft between profiles",
+        ));
+    }
     // Each pair of consecutive sections, the last and the first too in a closed loft.
     let pairs: Vec<(usize, usize)> = (1..n)
         .map(|k| (k - 1, k))

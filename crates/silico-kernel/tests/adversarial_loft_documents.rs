@@ -174,11 +174,9 @@ fn a_point_lofted_to_a_section_with_a_bore_is_two_cones_or_refused_by_name() {
                 named_once(&model, "k0000001");
             }
             Some(FeatureOutcome::Failed(error)) => {
-                // BREAKS: the core sends the loft, and the kernel's own check refuses it
-                // ("a point section with sections that have a hole", parameter `sections`,
-                // suggestion "change the value the message names"): no rule of section 7's
-                // refuses it before the kernel, so the refusal names neither the loft's
-                // section nor its sketch, unlike every other refusal of the rebuild's.
+                // Was a break (break-it, M6.L3): the kernel request's own check refused it,
+                // naming neither the loft's section nor its sketch. The rebuild now refuses it
+                // first, naming the point's section, as FreeCAD refuses it.
                 assert_eq!(
                     error.code(),
                     ErrorCode::InvalidInput,

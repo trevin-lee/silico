@@ -145,9 +145,8 @@ fn a_loft_of_two_point_sections_is_refused_in_the_lofts_own_words_before_the_ker
         error.parameter().is_some_and(|p| p.starts_with("sections")),
         "{error:?}"
     );
-    // BREAKS: the refusal is the kernel request's own check ("every section is a point",
-    // suggestion "give the loft a valid sections"), not the rebuild's: it names neither the
-    // loft nor its sketches, unlike every other refusal of section 7.
+    // Was a break (break-it, M6.L3): the kernel request's own check refused it, naming
+    // neither the loft nor its sketches; the rebuild now refuses it in the loft's words.
     assert!(
         error.message().starts_with("loft k0000001"),
         "{}",
@@ -515,10 +514,8 @@ fn a_section_moved_after_its_loft_is_refused_by_the_move_in_its_own_words() {
     features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
     let texts: Vec<&str> = features.iter().map(String::as_str).collect();
     let checked = checked_document(&texts);
-    // BREAKS: move_feature's children check takes a sweep's sketch, a plane, and copies,
-    // not a loft's sections (chain.rs, the `Child::Sketch | Child::Plane(_) | Child::Copies`
-    // filter), so the move is made and only the gate, run after, refuses the document it
-    // makes, in the loft's words, not the move's.
+    // Was a break (break-it, M6.L3): move_feature's children check took a sweep's sketch,
+    // a plane, and copies, not a loft's sections, so only the gate refused the move.
     let refused = chain::move_feature(&checked, &id("s0000001"), None)
         .map(|moved| format!("moved: {:?}", moved.document.features.len()))
         .unwrap_err();
@@ -652,9 +649,8 @@ fn a_pattern_of_a_pyramid_and_a_mirror_of_a_loft_cut_build_and_name_once() {
     let volume = summary(&model, "t0000001").volume;
     assert!((volume - 1000.0).abs() < 1e-6, "{volume}");
     named_once("pyramids", &map(&model, "t0000001"));
-    // BREAKS (the fake kernel): a pattern's copies step cuts a copy only of a sweep's tool
-    // (fake.rs, `Step::Copies`'s measure: `CopiesOp::Cut if swept`), so a loft cut's mirror
-    // adds its copy, 160,000, and is refused as removing nothing.
+    // Was a break (break-it, M6.L3, the fake kernel): a pattern's copies step cut a copy
+    // only of a sweep's tool, so a loft cut's mirror added its copy, 160,000.
     let engine = self::engine();
     // A block 100 × 40 × 40 from (−50, −20, −5), the frustum at x 20 cut from it and
     // mirrored in yz: 160,000 − 2 × 7,000.

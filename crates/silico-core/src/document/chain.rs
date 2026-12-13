@@ -413,7 +413,12 @@ pub fn move_feature(
     // rule's to refuse (open item 2b), below: a stored name whose makers its base was built
     // from must keep them.
     if let Some((child, why)) = children(document, &index, id)
-        .filter(|(_, why)| matches!(why, Child::Sketch | Child::Plane(_) | Child::Copies))
+        .filter(|(_, why)| {
+            matches!(
+                why,
+                Child::Sketch | Child::Section | Child::Plane(_) | Child::Copies
+            )
+        })
         .find(|(child, _)| others(&child.id).is_some_and(|p| p < place_to))
     {
         let (which, suggestion) = match why {
