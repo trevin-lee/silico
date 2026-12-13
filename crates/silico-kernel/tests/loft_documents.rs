@@ -934,3 +934,210 @@ fn a_fillet_on_a_smooth_side_edge_follows_its_corner_when_the_middle_square_turn
         assert!(valid, "{turn}");
     }
 }
+
+/// Construction plane `id` through Z, at `angle` degrees from XZ (its normal (sin a, −cos a,
+/// 0)), and `sketch` on it, its x +Z: so its y is (−cos a, −sin a, 0), and the radial
+/// direction (cos a, sin a, 0) is its −y.
+fn spoke(sketch: String, plane: &str, angle: f64) -> Vec<String> {
+    vec![
+        format!(
+            r#"{{"id": "{plane}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "angle", "from": "xz", "hinge": "z", "angle": {angle}}}, "reversed": false}}"#
+        ),
+        sketch.replace(
+            r#""plane": "xy""#,
+            &format!(r#""plane": {{"feature": "{plane}", "x": "+z", "reversed": false}}"#),
+        ),
+    ]
+}
+
+/// Each face of built feature `feature` by its name, with its centroid.
+fn faces(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+    let map = model.element_map(&id(feature)).unwrap();
+    let described = model.description(&id(feature)).unwrap().clone();
+    elements(map, described)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.geometry {
+            Geometry::Face(face) => Some((e.name.to_string(), face.centroid)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_closed_ruled_ring_of_three_squares_is_three_prisms_bent_round_z() {
+    // Squares 10 centred 20 from Z on planes through it at 0°, 120°, and 240°, ruled and
+    // closed: each span a frustum of a wedge, k R s² sin(360°/k) = 3,000√3 in all, either
+    // way round the ring.
+    let engine = engine();
+    for order in [
+        ["s0000001", "s0000002", "s0000003"],
+        ["s0000001", "s0000003", "s0000002"],
+    ] {
+        let mut features = Vec::new();
+        for (sketch, angle) in [("s0000001", 0.0), ("s0000002", 120.0), ("s0000003", -120.0)] {
+            let plane = format!("w{}", &sketch[1..]);
+            features.extend(spoke(
+                square(sketch, 10.0, [0.0, -20.0], 0.0, 0, false),
+                &plane,
+                angle,
+            ));
+        }
+        features.push(loft("loft", &order, true, true));
+        let (volume, f, e, v, valid) = built(&publish(&engine, &features), "k0000001");
+        near(&format!("{order:?}"), volume, 3000.0 * SQRT3, 1e-9);
+        assert_eq!((f, e, v, valid), (12, 24, 12, true), "{order:?}");
+    }
+}
+
+#[test]
+fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_section() {
+    // A circle r 5 and two squares 10 turned alike, on the spokes at 0°, 120°, and 240°,
+    // ruled and closed, then run the other way round (the squares' order swapped): each
+    // wall joining the first section keeps its name, on the same wall, its cause the least
+    // by ID (the circle's vertex, or the earlier-named square's corner); each wall between
+    // the squares, whose sections swap their order, is named otherwise, so a reference to it
+    // breaks (no old name is taken by another wall).
+    let engine = engine();
+    let build = |order: [&str; 3]| {
+        let mut features = spoke(
+            circles("s0000001", "xy", &[([0.0, -20.0], 5.0)]),
+            "w0000001",
+            0.0,
+        );
+        features.extend(spoke(
+            square("s0000002", 10.0, [0.0, -20.0], 0.0, 0, false),
+            "w0000002",
+            120.0,
+        ));
+        features.extend(spoke(
+            square("s0000003", 10.0, [0.0, -20.0], 0.0, 0, false),
+            "w0000003",
+            -120.0,
+        ));
+        features.push(loft("loft", &order, true, true));
+        let model = publish(&engine, &features);
+        assert!(built(&model, "k0000001").4, "{order:?}");
+        faces(&model, "k0000001")
+    };
+    let forward = build(["s0000001", "s0000002", "s0000003"]);
+    let back = build(["s0000001", "s0000003", "s0000002"]);
+    let first = |name: &String| name.contains("G s0000001.sketch.Edge");
+    let joining: Vec<&String> = forward.keys().filter(|n| first(n)).collect();
+    // Five columns (four corners and the circle's vertex), two spans touching the circle.
+    assert_eq!(joining.len(), 10, "{forward:#?}");
+    for name in &joining {
+        let there = back
+            .get(*name)
+            .unwrap_or_else(|| panic!("{name}: {back:#?}"));
+        assert!(close(forward[*name], *there, 1e-6), "{name}");
+    }
+    let between: Vec<&String> = forward.keys().filter(|n| !first(n)).collect();
+    assert_eq!(between.len(), 5, "{forward:#?}");
+    for name in between {
+        assert!(!back.contains_key(name), "{name} kept: {back:#?}");
+    }
+    assert_eq!(forward.len(), back.len());
+}
+
+#[test]
+fn a_square_inserted_in_a_smooth_loft_keeps_every_walls_name_its_causes_on_the_earlier_square() {
+    // Smooth circle r 5, square 10, circle r 5 at 0, 10, 30; then a second square, turned
+    // alike, inserted after the first at 20, its point IDs sorting before the first's
+    // (pa… against pb…), and again as a copy sharing the first's IDs in a sketch whose ID
+    // sorts before: the walls are named by the two circles and each its column's cause, on
+    // the earliest section with a point there, the first square, so every name is kept (a
+    // least-ID rule would move the causes to the inserted square).
+    let engine = engine();
+    let earlier =
+        || square("s0000005", 10.0, [0.0, 0.0], 0.0, 0, false).replace("pa00000", "pb00000");
+    let ends = |inserted: Option<(String, &str)>| {
+        let mut sketches = vec![
+            (
+                circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+                "s0000002",
+                0.0,
+            ),
+            (earlier(), "s0000005", 10.0),
+        ];
+        if let Some((sketch, id)) = &inserted {
+            sketches.push((sketch.clone(), id, 20.0));
+        }
+        sketches.push((
+            circles("s0000009", "xy", &[([0.0, 0.0], 5.0)]),
+            "s0000009",
+            30.0,
+        ));
+        let sketches: Vec<(String, &str, f64)> = sketches
+            .iter()
+            .map(|(s, id, z)| (s.clone(), *id, *z))
+            .collect();
+        let model = publish(&engine, &lofted(sketches, false));
+        assert!(built(&model, "k0000001").4);
+        faces(&model, "k0000001")
+    };
+    let before = ends(None);
+    let walls: Vec<&String> = before.keys().filter(|n| !n.contains("Face1")).collect();
+    assert_eq!(walls.len(), 5, "{before:#?}");
+    for corner in 1..=4 {
+        assert!(
+            walls
+                .iter()
+                .any(|n| n.contains(&format!("s0000005.sketch.Vertex.pb00000{corner}"))),
+            "{walls:#?}"
+        );
+    }
+    let inserted = square("s0000007", 10.0, [0.0, 0.0], 0.0, 0, false);
+    let copied = earlier().replace("s0000005", "s0000003");
+    for (sketch, id) in [(inserted, "s0000007"), (copied, "s0000003")] {
+        let after = ends(Some((sketch, id)));
+        let kept: Vec<&String> = after.keys().filter(|n| !n.contains("Face1")).collect();
+        assert_eq!(kept, walls, "{id}");
+        for name in &walls {
+            // The same wall: its centroid in the same sector about Z.
+            let (a, b) = (before[*name], after[*name]);
+            let turn = libm::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+            assert!(turn.abs() < 0.2, "{id} {name}: {a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn a_square_inserted_in_a_ruled_loft_of_squares_breaks_only_the_span_it_splits() {
+    // Squares 10 at 0, 20, and 40, ruled (no cuts: every column a corner of each); a square
+    // 10 inserted at 30: the walls of the first span keep their names, the second span's
+    // are gone (each now two spans' walls, named by the inserted square).
+    let engine = engine();
+    let squares = |ids: &[(&'static str, f64)]| {
+        let sketches = ids
+            .iter()
+            .map(|&(id, z)| (square(id, 10.0, [0.0, 0.0], 0.0, 0, false), id, z))
+            .collect();
+        let model = publish(&engine, &lofted(sketches, true));
+        assert!(built(&model, "k0000001").4);
+        faces(&model, "k0000001")
+    };
+    let before = squares(&[("s0000001", 0.0), ("s0000002", 20.0), ("s0000003", 40.0)]);
+    let after = squares(&[
+        ("s0000001", 0.0),
+        ("s0000002", 20.0),
+        ("s0000004", 30.0),
+        ("s0000003", 40.0),
+    ]);
+    let span = |name: &String, a: &str, b: &str| {
+        name.contains(&format!("{a}.sketch.Edge")) && name.contains(&format!("{b}.sketch.Edge"))
+    };
+    let mut first = 0;
+    let mut second = 0;
+    for (name, centroid) in &before {
+        if span(name, "s0000001", "s0000002") {
+            first += 1;
+            assert!(close(after[name], *centroid, 1e-6), "{name}");
+        } else if span(name, "s0000002", "s0000003") {
+            second += 1;
+            assert!(!after.contains_key(name), "{name}: {after:#?}");
+        }
+    }
+    assert_eq!((first, second), (4, 4), "{before:#?}");
+    assert_eq!(after.len(), 2 + 4 * 3, "{after:#?}");
+}
