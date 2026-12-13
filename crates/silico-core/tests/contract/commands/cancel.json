@@ -44,6 +44,7 @@
           "redo",
           "diff",
           "pattern",
+          "plane",
           "rebuild"
         ],
         "type": "string"
@@ -115,6 +116,7 @@
           "redo",
           "diff",
           "pattern",
+          "plane",
           "rebuild"
         ],
         "type": "string"
