@@ -1146,7 +1146,10 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
     //   (u, w) about one centre goes to (u, w) about the next's, and the columns are the rays
     //   at 0, 45, 135, 225, and 315 degrees on all three; OCCT's ruled wall between two
     //   pieces (BRepFill_Generator, GeomFill_Profiler reparametrising both to one range)
-    //   pairs an arc's points by angle and a line's by length at the same fraction s, so
+    //   pairs an arc's points by angle and a line's by length at the same fraction s (an
+    //   arc's by angle to about 1e-7: GeomFill_Profiler::AddCurve approximates a conic by
+    //   GeomConvert_ApproxCurve to Precision::Confusion, 1e-7, its parameter still the
+    //   angle, inside the 1e-6 these values are checked to), so
     //   each wall is P(s, t) = (1 - t) A(s) + t B(s), and, the walls closing the ring,
     //     V = (1/3) sum of the integral of P . (P_s x P_t) ds dt = 4833.246763043
     //       (the field (0, 0, z) gives the same, 4833.246763043),

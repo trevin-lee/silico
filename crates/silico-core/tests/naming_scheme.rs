@@ -78,7 +78,8 @@ const DOCUMENTS: &[&str] = &[
 {"id": "k0000001", "type": "box", "v": 1, "name": "Block", "position": [-15, -15, 0], "length": 30, "width": 30, "height": 20},
 {"id": "s0000002", "type": "sketch", "v": 1, "name": "Thread", "plane": "xz", "points": [{"id": "pb000001", "x": 9, "y": 1, "construction": false}, {"id": "pb000002", "x": 11, "y": 1, "construction": false}, {"id": "pb000003", "x": 11, "y": 2, "construction": false}, {"id": "pb000004", "x": 9, "y": 2, "construction": false}], "lines": [{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}, {"id": "nb000002", "from": "pb000002", "to": "pb000003", "construction": false}, {"id": "nb000003", "from": "pb000003", "to": "pb000004", "construction": false}, {"id": "nb000004", "from": "pb000004", "to": "pb000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
 {"id": "y0000001", "type": "helix_cut", "v": 1, "name": "Thread", "base": "k0000001", "sketch": "s0000002", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 3, "height": 6, "reversed": false}, "hand": "left"},
-{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "y0000001", "edges": ["y0000001.helix_cut.Edge(G turn1 s0000002.sketch.Vertex.pb000002)"], "size": {"distance": 0.1}}]}"#, // The loft's (docs/ports/loft.md, section 3): a square lofted to a point, a closed ruled
+{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "y0000001", "edges": ["y0000001.helix_cut.Edge(G turn1 s0000002.sketch.Vertex.pb000002)"], "size": {"distance": 0.1}}]}"#,
+    // The loft's (docs/ports/loft.md, section 3): a square lofted to a point, a closed ruled
     // ring of a circle and two squares drawn with the same point IDs, and a square lofted to
     // a larger one cut from a block, a side edge of it filleted by its two corners (N14).
     r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 10, "features": [

@@ -996,14 +996,32 @@ fn a_closed_ruled_ring_of_three_squares_is_three_prisms_bent_round_z() {
     }
 }
 
+/// Each edge of built feature `feature` by its name, with its middle.
+fn middles(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+    let map = model.element_map(&id(feature)).unwrap();
+    let described = model.description(&id(feature)).unwrap().clone();
+    elements(map, described)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.geometry {
+            Geometry::Edge(edge) => Some((e.name.to_string(), edge.middle)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_section() {
     // A circle r 5 and two squares 10 turned alike, on the spokes at 0°, 120°, and 240°,
     // ruled and closed, then run the other way round (the squares' order swapped): each
     // wall joining the first section keeps its name, on the same wall, its cause the least
     // by ID (the circle's vertex, or the earlier-named square's corner); each wall between
-    // the squares, whose sections swap their order, is named otherwise, so a reference to it
-    // breaks (no old name is taken by another wall).
+    // the squares, whose sections swap their order in `sections`, is named otherwise, so a
+    // reference to it breaks (no old name is taken by another wall). So are the edges whose
+    // sources sit on both squares: the four side edges from corner to corner, the one
+    // between the cut points in the circle's vertex's column, and the four pieces of the
+    // squares' cut sides named from a wall between them; every other edge, and every
+    // vertex, keeps its name and its place.
     let engine = engine();
     let build = |order: [&str; 3]| {
         let mut features = spoke(
@@ -1024,10 +1042,14 @@ fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_sec
         features.push(loft("loft", &order, true, true));
         let model = publish(&engine, &features);
         assert!(built(&model, "k0000001").4, "{order:?}");
-        faces(&model, "k0000001")
+        (
+            faces(&model, "k0000001"),
+            middles(&model, "k0000001"),
+            vertices(&model, "k0000001"),
+        )
     };
-    let forward = build(["s0000001", "s0000002", "s0000003"]);
-    let back = build(["s0000001", "s0000003", "s0000002"]);
+    let (forward, forward_edges, forward_points) = build(["s0000001", "s0000002", "s0000003"]);
+    let (back, back_edges, back_points) = build(["s0000001", "s0000003", "s0000002"]);
     let first = |name: &String| name.contains("G s0000001.sketch.Edge");
     let joining: Vec<&String> = forward.keys().filter(|n| first(n)).collect();
     // Five columns (four corners and the circle's vertex), two spans touching the circle.
@@ -1044,6 +1066,87 @@ fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_sec
         assert!(!back.contains_key(name), "{name} kept: {back:#?}");
     }
     assert_eq!(forward.len(), back.len());
+
+    // Five columns on three sections: fifteen vertices, fifteen side edges, and each
+    // section's loop cut into five, so thirty edges.
+    assert_eq!((forward_points.len(), forward_edges.len()), (15, 30));
+    assert_eq!(back_points.len(), 15);
+    assert_eq!(back_edges.len(), 30);
+    for (name, point) in &forward_points {
+        let there = back_points
+            .get(name)
+            .unwrap_or_else(|| panic!("{name}: {back_points:#?}"));
+        assert!(close(*point, *there, 1e-6), "{name}");
+    }
+    // Each edge renamed, as it's named forward and back, and its middle by hand. A square's
+    // corner pa000001 is at height −5 and radius 25 on its spoke, pa000002 at 5 and 25,
+    // pa000003 at 5 and 15, pa000004 at −5 and 15; its side na000002 runs from pa000002 to
+    // pa000003, cut at radius 20 by the circle's vertex's column (the circle's point at
+    // angle 0, at height 5 and radius 20). A straight edge between the spokes at ±120°
+    // from radius r at height z has its middle at (−r/2, 0, z); a piece of a side on the
+    // spoke at ±120° from radius r₁ to r₂, at (−r/4, ±(√3/4) r, 5), r = r₁ + r₂.
+    let edge = |sources: String| format!("k0000001.loft.Edge({sources})");
+    let wall = |sources: String| format!("k0000001.loft.Face({sources})");
+    let corner = |s: &str, k: usize| format!("G {s}.sketch.Vertex.pa00000{k}");
+    let side = |s: &str| format!("G {s}.sketch.Edge.na000002");
+    let cause = "G s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
+    let circle = "G s0000001.sketch.Edge.ca000001";
+    let (two, three) = ("s0000002", "s0000003");
+    let mut renamed: Vec<(String, String, [f64; 3])> = Vec::new();
+    for (k, radius, height) in [
+        (1, 25.0, -5.0),
+        (2, 25.0, 5.0),
+        (3, 15.0, 5.0),
+        (4, 15.0, -5.0),
+    ] {
+        renamed.push((
+            edge(format!("{}, {}", corner(two, k), corner(three, k))),
+            edge(format!("{}, {}", corner(three, k), corner(two, k))),
+            [-radius / 2.0, 0.0, height],
+        ));
+    }
+    renamed.push((
+        edge(format!("{cause}, {}, {}", side(two), side(three))),
+        edge(format!("{cause}, {}, {}", side(three), side(two))),
+        [-10.0, 0.0, 5.0],
+    ));
+    // The piece from the circle's vertex's column (radius 20) to pa000003 (15) bounds the
+    // walls that start from that column; the piece from pa000002 (25) to it, the walls
+    // that start from pa000002, whose cause is the earlier sketch's corner.
+    for (start, radius) in [(cause.to_string(), 35.0), (corner(two, 2), 45.0)] {
+        let forward_wall = wall(format!("{start}, {}, {}", side(two), side(three)));
+        let back_wall = wall(format!("{start}, {}, {}", side(three), side(two)));
+        for (s, sign) in [(two, 1.0), (three, -1.0)] {
+            let to_circle = wall(format!("{start}, {circle}, {}", side(s)));
+            renamed.push((
+                edge(format!("U {to_circle}, {forward_wall}")),
+                edge(format!("U {to_circle}, {back_wall}")),
+                [-radius / 4.0, sign * SQRT3 / 4.0 * radius, 5.0],
+            ));
+        }
+    }
+    for (was, now, middle) in &renamed {
+        let at = forward_edges
+            .get(was)
+            .unwrap_or_else(|| panic!("no {was}: {forward_edges:#?}"));
+        assert!(close(*at, *middle, 1e-6), "{was}: {at:?}");
+        assert!(!back_edges.contains_key(was), "{was} kept");
+        let there = back_edges
+            .get(now)
+            .unwrap_or_else(|| panic!("no {now}: {back_edges:#?}"));
+        assert!(close(*there, *middle, 1e-6), "{now}: {there:?}");
+    }
+    let kept: Vec<&String> = forward_edges
+        .keys()
+        .filter(|n| !renamed.iter().any(|(was, _, _)| was == *n))
+        .collect();
+    assert_eq!(kept.len(), 21, "{forward_edges:#?}");
+    for name in kept {
+        let there = back_edges
+            .get(name)
+            .unwrap_or_else(|| panic!("{name}: {back_edges:#?}"));
+        assert!(close(forward_edges[name], *there, 1e-6), "{name}");
+    }
 }
 
 #[test]
@@ -1332,4 +1435,202 @@ fn a_reference_to_a_ring_wall_renamed_by_running_it_the_other_way_breaks_offerin
         Some(swapped),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones_seam() {
+    // A square 10 and a circle r 5 on XY, each ruled to a point 15 above its centre: a
+    // pyramid, 10² · 15 / 3 = 500, 5 faces, 8 edges, and 5 vertices; and a cone, 125π, its
+    // wall, its base, the base circle, the seam from the circle's vertex at angle 0, the
+    // apex's degenerate edge, and two vertices. Every name is written out by hand from
+    // docs/ports/loft.md, section 3: the apex `Vertex(G <point>)`, in every column and no
+    // cause; a side edge by its two ends, the corner (or the circle's vertex) and the apex;
+    // the cone's degenerate edge at the apex, which its one wall bounds on both sides, from
+    // above, `Edge(U <wall>)`. The real kernel names each element so, each found where the
+    // hand puts it, and the fake kernel gives the same names.
+    let real = engine();
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
+    let apex = [0.0, 0.0, 15.0];
+    let tip = "G s0000002.sketch.Vertex.pp000001";
+    let name = |kind: &str, sources: &str| format!("k0000001.loft.{kind}({sources})");
+
+    // The pyramid: its corners pa000001.. at (−5, −5), (5, −5), (5, 5), (−5, 5), its
+    // sides na00000k from corner k to corner k + 1.
+    let corners = [
+        [-5.0, -5.0, 0.0],
+        [5.0, -5.0, 0.0],
+        [5.0, 5.0, 0.0],
+        [-5.0, 5.0, 0.0],
+    ];
+    let pyramid = lofted(
+        vec![
+            (
+                square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+                "s0000001",
+                0.0,
+            ),
+            (point("s0000002"), "s0000002", 15.0),
+        ],
+        true,
+    );
+    let model = publish(&real, &pyramid);
+    let (volume, f, e, v, valid) = built(&model, "k0000001");
+    near("pyramid", volume, 500.0, 1e-9);
+    assert_eq!((f, e, v, valid), (5, 8, 5, true));
+    let mut expected = vec![name("Face", "M s0000001.sketch.Face1"), name("Vertex", tip)];
+    let Geometry::Vertex(at) = element(&model, "k0000001", &name("Vertex", tip)) else {
+        panic!("the apex isn't a vertex");
+    };
+    assert!(close(at, apex, 1e-9), "{at:?}");
+    for k in 0..4 {
+        let (from, to) = (corners[k], corners[(k + 1) % 4]);
+        let corner = format!("G s0000001.sketch.Vertex.pa00000{}", k + 1);
+        let side = format!("G s0000001.sketch.Edge.na00000{}", k + 1);
+        let Geometry::Vertex(at) = element(&model, "k0000001", &name("Vertex", &corner)) else {
+            panic!("{corner} isn't a vertex");
+        };
+        assert!(close(at, from, 1e-9), "{corner}: {at:?}");
+        let up = name("Edge", &format!("{corner}, {tip}"));
+        let Geometry::Edge(edge) = element(&model, "k0000001", &up) else {
+            panic!("{up} isn't an edge");
+        };
+        let ends = [edge.start, edge.end];
+        assert!(
+            ends.iter().any(|p| close(*p, from, 1e-9))
+                && ends.iter().any(|p| close(*p, apex, 1e-9)),
+            "{up}: {ends:?}"
+        );
+        // From a corner 5√2 off the axis to the apex 15 above: √(50 + 225).
+        near(&up, edge.length, 275f64.sqrt(), 1e-9);
+        let Geometry::Edge(edge) = element(&model, "k0000001", &name("Edge", &side)) else {
+            panic!("{side} isn't an edge");
+        };
+        let ends = [edge.start, edge.end];
+        assert!(
+            ends.iter().any(|p| close(*p, from, 1e-9)) && ends.iter().any(|p| close(*p, to, 1e-9)),
+            "{side}: {ends:?}"
+        );
+        // The wall over side k: its triangle's centroid, the mean of its corners.
+        let Geometry::Face(face) = element(&model, "k0000001", &name("Face", &side)) else {
+            panic!("{side}'s wall isn't a face");
+        };
+        let centroid = [0, 1, 2].map(|i| (from[i] + to[i] + apex[i]) / 3.0);
+        assert!(close(face.centroid, centroid, 1e-9), "{side}: {face:?}");
+        expected.extend([
+            name("Vertex", &corner),
+            up,
+            name("Edge", &side),
+            name("Face", &side),
+        ]);
+    }
+    expected.sort();
+    let both = [
+        (model.clone(), "real"),
+        (fake_published(&fake, &pyramid), "fake"),
+    ];
+    for (model, kernel) in &both {
+        let mut all: Vec<String> = names(model.element_map(&id("k0000001")).unwrap())
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        all.sort();
+        assert_eq!(all, expected, "the pyramid on the {kernel} kernel");
+    }
+
+    // The cone: its circle ca000001 about pc000001 at the origin, its vertex at angle 0
+    // at (5, 0, 0).
+    let cone = lofted(
+        vec![
+            (
+                circles("s0000001", "xy", &[([0.0, 0.0], 5.0)]),
+                "s0000001",
+                0.0,
+            ),
+            (point("s0000002"), "s0000002", 15.0),
+        ],
+        true,
+    );
+    let model = publish(&real, &cone);
+    let (volume, f, e, v, valid) = built(&model, "k0000001");
+    near("cone", volume, 125.0 * PI, 1e-9);
+    assert_eq!((f, e, v, valid), (2, 3, 2, true));
+    let start = [5.0, 0.0, 0.0];
+    let circle = "G s0000001.sketch.Edge.ca000001";
+    let vertex = "G s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
+    let wall = name("Face", circle);
+    let seam = name("Edge", &format!("{vertex}, {tip}"));
+    let degenerate = name("Edge", &format!("U {wall}"));
+    for (at, expected) in [(name("Vertex", vertex), start), (name("Vertex", tip), apex)] {
+        let Geometry::Vertex(found) = element(&model, "k0000001", &at) else {
+            panic!("{at} isn't a vertex");
+        };
+        assert!(close(found, expected, 1e-9), "{at}: {found:?}");
+    }
+    let Geometry::Edge(edge) = element(&model, "k0000001", &seam) else {
+        panic!("{seam} isn't an edge");
+    };
+    let ends = [edge.start, edge.end];
+    assert!(
+        ends.iter().any(|p| close(*p, start, 1e-9)) && ends.iter().any(|p| close(*p, apex, 1e-9)),
+        "{seam}: {ends:?}"
+    );
+    near(&seam, edge.length, 250f64.sqrt(), 1e-9);
+    let Geometry::Edge(edge) = element(&model, "k0000001", &degenerate) else {
+        panic!("{degenerate} isn't an edge");
+    };
+    assert!(
+        close(edge.start, apex, 1e-9) && close(edge.end, apex, 1e-9),
+        "{degenerate}: {edge:?}"
+    );
+    let Geometry::Edge(edge) = element(&model, "k0000001", &name("Edge", circle)) else {
+        panic!("the base circle isn't an edge");
+    };
+    assert!(
+        close(edge.start, start, 1e-9) && close(edge.end, start, 1e-9),
+        "{edge:?}"
+    );
+    near("the base circle", edge.length, 10.0 * PI, 1e-9);
+    // The wall's centroid a third of the way up the axis; the base's at the origin.
+    let Geometry::Face(face) = element(&model, "k0000001", &wall) else {
+        panic!("{wall} isn't a face");
+    };
+    assert!(close(face.centroid, [0.0, 0.0, 5.0], 1e-9), "{face:?}");
+    let base = name("Face", "M s0000001.sketch.Face1");
+    let Geometry::Face(face) = element(&model, "k0000001", &base) else {
+        panic!("{base} isn't a face");
+    };
+    assert!(close(face.centroid, [0.0, 0.0, 0.0], 1e-9), "{face:?}");
+    let mut expected = vec![
+        name("Vertex", vertex),
+        name("Vertex", tip),
+        name("Edge", circle),
+        seam,
+        degenerate,
+        wall,
+        base,
+    ];
+    expected.sort();
+    let both = [(model, "real"), (fake_published(&fake, &cone), "fake")];
+    for (model, kernel) in &both {
+        let mut all: Vec<String> = names(model.element_map(&id("k0000001")).unwrap())
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        all.sort();
+        assert_eq!(all, expected, "the cone on the {kernel} kernel");
+    }
+}
+
+/// `features` rebuilt and published on the fake kernel.
+fn fake_published(
+    engine: &Recompute<silico_core::fake::FakeKernel>,
+    features: &[String],
+) -> Arc<Model> {
+    let features: Vec<&str> = features.iter().map(String::as_str).collect();
+    match engine.start(checked_document(&features)).wait_timeout(HANG) {
+        Ok(Ok(RunOutcome::Published(model))) => model,
+        Ok(other) => panic!("not published on the fake kernel: {other:?}"),
+        Err(_) => panic!("the fake rebuild didn't finish"),
+    }
 }
