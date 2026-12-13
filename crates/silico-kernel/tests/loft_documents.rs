@@ -1147,3 +1147,128 @@ fn a_square_inserted_in_a_ruled_loft_of_squares_breaks_only_the_span_it_splits()
     assert_eq!((first, second), (4, 4), "{before:#?}");
     assert_eq!(after.len(), 2 + 4 * 3, "{after:#?}");
 }
+
+/// Construction plane `id` through Z at `angle` degrees from XZ, and `sketch` on it, its x
+/// radial (the global ±X projected onto it, whichever points out), so its y is +Z.
+fn radial(sketch: String, plane: &str, angle: f64) -> Vec<String> {
+    let x = if libm::cos(angle.to_radians()) > 0.0 {
+        "+x"
+    } else {
+        "-x"
+    };
+    vec![
+        format!(
+            r#"{{"id": "{plane}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "angle", "from": "xz", "hinge": "z", "angle": {angle}}}, "reversed": false}}"#
+        ),
+        sketch.replace(
+            r#""plane": "xy""#,
+            &format!(r#""plane": {{"feature": "{plane}", "x": "{x}", "reversed": false}}"#),
+        ),
+    ]
+}
+
+/// Each vertex of built feature `feature` by its name, with its point.
+fn vertices(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+    let map = model.element_map(&id(feature)).unwrap();
+    let described = model.description(&id(feature)).unwrap().clone();
+    elements(map, described)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.geometry {
+            Geometry::Vertex(point) => Some((e.name.to_string(), point)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_closed_rings_column_cause_is_the_least_by_id_then_sketch_whichever_way_it_runs() {
+    // A square 10 (its corners at 45°), a circle r 5, and a diamond of circumradius 6 (a
+    // corner at 0°), each centred 20 from Z on the plane through Z at 0°, 120°, and 240°,
+    // its x radial: the circle's vertex at angle 0 and the diamond's corner pa000001 share
+    // the column the square only cuts, at (25, 0, 0) on its side na000002. Ruled and closed,
+    // run either way round, that cut point is named by the column's cause and the side, and
+    // so is every wall that starts from it: the cause the least of the two by ID (a point
+    // before a circle on equal IDs), then by sketch ID.
+    let engine = engine();
+    let cases = [
+        // The circle's ID before the corner's: the circle's vertex.
+        (
+            "ca000001",
+            "s0000002",
+            "s0000003",
+            "s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)",
+        ),
+        // After it: the corner.
+        (
+            "qa000001",
+            "s0000002",
+            "s0000003",
+            "s0000003.sketch.Vertex.pa000001",
+        ),
+        // Equal, the circle's sketch first or last by ID: the corner both times.
+        (
+            "pa000001",
+            "s0000002",
+            "s0000003",
+            "s0000003.sketch.Vertex.pa000001",
+        ),
+        (
+            "pa000001",
+            "s0000004",
+            "s0000003",
+            "s0000003.sketch.Vertex.pa000001",
+        ),
+    ];
+    for (circle_id, circle, diamond, cause) in cases {
+        let square = square("s0000001", 10.0, [20.0, 0.0], 0.0, 0, false);
+        let round = circles(circle, "xy", &[([20.0, 0.0], 5.0)]).replace("ca000001", circle_id);
+        let corners: Vec<[f64; 2]> = [[26.0, 0.0], [20.0, 6.0], [14.0, 0.0], [20.0, -6.0]].to_vec();
+        let shape = polygon(diamond, "xy", &corners);
+        let mut features = radial(square, "w0000001", 0.0);
+        features.extend(radial(round, &format!("w{}", &circle[1..]), 120.0));
+        features.extend(radial(shape, &format!("w{}", &diamond[1..]), -120.0));
+        let ring = |order: [&str; 3]| {
+            let mut features = features.clone();
+            features.sort_by_key(|f| !f.contains(r#""type": "plane""#));
+            features.push(loft("loft", &order, true, true));
+            let model = publish(&engine, &features);
+            assert!(built(&model, "k0000001").4, "{circle_id} {order:?}");
+            (vertices(&model, "k0000001"), faces(&model, "k0000001"))
+        };
+        let what = format!("{circle_id} {circle}");
+        let (points, walls) = ring(["s0000001", circle, diamond]);
+        let (points_back, walls_back) = ring(["s0000001", diamond, circle]);
+        let cut = format!("k0000001.loft.Vertex(G {cause}, G s0000001.sketch.Edge.na000002)");
+        for (points, way) in [(&points, "forward"), (&points_back, "back")] {
+            let at = points
+                .get(&cut)
+                .unwrap_or_else(|| panic!("{what} {way}: no {cut}: {points:#?}"));
+            assert!(close(*at, [25.0, 0.0, 0.0], 1e-6), "{what} {way}: {at:?}");
+        }
+        // The wall from the square to the circle that starts from the column, named by its
+        // cause, the square's side, and the circle, since all the square's walls to the
+        // circle join the circle's one curve; and every wall on the square (eight columns,
+        // the square's four corners and the diamond's, one shared, so eight walls to each
+        // neighbour), kept with its name, either way round.
+        let started: Vec<&String> = walls
+            .keys()
+            .filter(|n| {
+                n.contains(&format!("Face(G {cause}, "))
+                    && n.contains("G s0000001.sketch.Edge.na000002")
+            })
+            .collect();
+        assert_eq!(started.len(), 1, "{what}: {walls:#?}");
+        let on_square: Vec<&String> = walls
+            .keys()
+            .filter(|n| n.contains("G s0000001.sketch.Edge"))
+            .collect();
+        assert_eq!(on_square.len(), 16, "{what}: {walls:#?}");
+        for name in on_square {
+            let back = walls_back
+                .get(name)
+                .unwrap_or_else(|| panic!("{what}: {name}: {walls_back:#?}"));
+            assert!(close(walls[name], *back, 1e-6), "{what}: {name}");
+        }
+    }
+}
