@@ -321,7 +321,7 @@ No error code is added.
 | Refusal | Code | Parameter | Source |
 |---|---|---|---|
 | Several regions; a point of the profile within 1e-7 of the axis; an axis of no length | `invalid_input` | `sketch`, `axis` | section 7.2 |
-| Turns that meet | `invalid_input` | `extent.pitch`; `extent.turns` where the turns are what a form can change (`height_turns`', and every turn form's short of whole) | section 7.2, decision 6 |
+| Turns that meet | `invalid_input` | `extent.pitch`; `extent.turns` where the turns are what a form can change (`height_turns`', and every turn form's short of whole); `pitch_height`'s short of whole `extent.height`, the value its suggestion makes smaller | section 7.2, decision 6 |
 | A helix that moves nothing; a sliver of a last turn by its travel; past the reach, from the axis's foot | `invalid_input` | `extent` | section 7.2 |
 | A pitch more than 100 times the profile's radius | `invalid_input` | `extent.pitch`, `pitch_height`'s the largest pitch that keeps it that the gate takes at its height; `height_turns`' `extent.turns`, the fewest turns that keep it that the gate takes | section 7.2 |
 | A profile of more than 500 edges; more than 2000 side faces | `invalid_input` | `sketch`, `extent` | section 7.2 |
@@ -338,7 +338,7 @@ Turns that meet:
 A turn a sliver short of whole, its end meeting its start (a strip from 1.75 to 2.25, 151 tall, at pitch 150 and height 149.999999; where the end starts at or above the start's top, the message ends "its end touches its start" or "its side passes its start just before its end"):
 
 ```json
-{"code": "invalid_input", "message": "helix x0000001's turns meet: its height, 149.999999 mm, is all but 1e-6 mm of a turn of its pitch, 150 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 151 mm tall along the axis, so its end overlaps its start", "feature": "x0000001", "elements": [], "elements_total": 0, "parameter": "extent.pitch", "cause": null, "suggestion": "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start", "candidates": [], "ranking": [], "advice": null}
+{"code": "invalid_input", "message": "helix x0000001's turns meet: its height, 149.999999 mm, is all but 1e-6 mm of a turn of its pitch, 150 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 151 mm tall along the axis, so its end overlaps its start", "feature": "x0000001", "elements": [], "elements_total": 0, "parameter": "extent.height", "cause": null, "suggestion": "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start", "candidates": [], "ranking": [], "advice": null}
 ```
 
 The turn forms (`pitch_turns`, `height_turns`) word it their own way: the derived value is the form's, and so is the suggestion.

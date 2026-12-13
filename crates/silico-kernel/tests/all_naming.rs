@@ -10,6 +10,8 @@ mod close;
 mod fixture;
 #[path = "../../silico-core/tests/common/helices.rs"]
 mod helices;
+#[path = "common/helix_built.rs"]
+mod helix_built;
 #[path = "../../silico-core/tests/common/holes.rs"]
 mod holes;
 #[path = "common/imports.rs"]

@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::close;
+use super::helix_profiles::{Z, disc, line, rectangle, xz};
 use super::kernel::kernel;
 
 use std::f64::consts::PI;
@@ -31,41 +32,6 @@ const TEST_WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-test-worker");
 
 /// Pappus's volumes are held to this, relative, at scale 1 and above (section 7.8).
 const VOLUME: f64 = 1e-5;
-
-const Z: Axis = Axis {
-    origin: [0.0; 3],
-    direction: [0.0, 0.0, 1.0],
-};
-
-fn line(start: [f64; 2], end: [f64; 2]) -> Curve {
-    Curve::Line { start, end }
-}
-
-/// One region on the XZ plane, whose sketch x is model x and sketch y model z, so the Z axis
-/// lies in it, and the profile at positive x is where a helix about it starts.
-fn xz(outer: Vec<Curve>) -> FaceRegions {
-    FaceRegions {
-        plane: SketchPlane::Xz,
-        regions: vec![Region {
-            outer,
-            holes: vec![],
-        }],
-    }
-}
-
-/// A disc of radius `r` at `(x, z)`.
-fn disc(x: f64, z: f64, r: f64) -> FaceRegions {
-    xz(vec![Curve::Circle {
-        center: [x, z],
-        radius: r,
-    }])
-}
-
-/// The rectangle from `x0` to `x1` and `z0` to `z1`, counter-clockwise from its lowest corner.
-fn rectangle(x0: f64, z0: f64, x1: f64, z1: f64) -> FaceRegions {
-    let p = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-    xz((0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect())
-}
 
 /// The half of the unit disc about (10, 0) away from the axis, counter-clockwise: an arc from
 /// (10, −1) through (11, 0) to (10, 1), and the line back. A loop of two edges, each of its

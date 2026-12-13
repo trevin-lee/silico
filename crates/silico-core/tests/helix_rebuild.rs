@@ -384,7 +384,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
             rectangle("s0000001", "xz", [1.75, 0.0], 0.5, 151.0),
             spring("150", "149.999999"),
         ],
-        "extent.pitch",
+        "extent.height",
         "helix x0000001's turns meet: its height, 149.999999 mm, is all but 1e-6 mm of a turn of its pitch, 150 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 151 mm tall along the axis, so its end overlaps its start",
         "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start",
         &[],
@@ -395,7 +395,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
             rectangle("s0000001", "xz", [1.75, 0.0], 0.5, 150.0),
             spring("150.000001", "150"),
         ],
-        "extent.pitch",
+        "extent.height",
         "helix x0000001's turns meet: its height, 150 mm, is all but 1e-6 mm of a turn of its pitch, 150.000001 mm, so the last of its turn comes within 1e-7 mm of its start, and its profile is 150 mm tall along the axis, so its end touches its start",
         "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start",
         &[],
@@ -413,7 +413,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
             ],
         );
         let error = failure(&model, "x0000001");
-        assert_eq!(error.parameter(), Some("extent.pitch"), "{at}: {error:?}");
+        assert_eq!(error.parameter(), Some("extent.height"), "{at}: {error:?}");
         assert!(
             error
                 .message()
@@ -437,7 +437,7 @@ fn a_turn_short_of_whole_whose_end_comes_within_1e_7_of_its_start_is_refused() {
         ],
     );
     let error = failure(&model, "x0000001");
-    assert_eq!(error.parameter(), Some("extent.pitch"), "{error:?}");
+    assert_eq!(error.parameter(), Some("extent.height"), "{error:?}");
     assert!(
         error
             .message()
@@ -1020,6 +1020,67 @@ fn the_turn_forms_are_refused_in_their_own_words() {
         "helix x0000001's profile reaches up to 11 mm from its sketch's origin as it turns about its axis, and its height is 999999.9999 mm: together past the 1000000 mm (a kilometre) a model may reach",
         "make the turns fewer, or the pitch smaller, or move the profile and its axis nearer the origin",
         &[],
+    );
+}
+
+#[test]
+fn the_turns_meet_offers_part_the_turns_past_the_tolerance_not_the_extent_alone() {
+    // A pitch or turns is offered only where it parts the turns past the profile's extent
+    // and OCCT's 1e-7 both, the refusal's own margin. Each case lies where the extent alone
+    // would offer one.
+    let refused = |features: &[String], parameter: &str, suggestion: &str| {
+        let rebuild = engine();
+        let error = failure(&published(&rebuild, features), "x0000001");
+        assert_eq!(error.parameter(), Some(parameter), "{error:?}");
+        assert!(
+            error.message().starts_with("helix x0000001's turns meet:"),
+            "{error:?}"
+        );
+        assert_eq!(error.suggestion(), Some(suggestion), "{error:?}");
+    };
+    // `height_turns`: a strip 99999.99999995 tall, at H 1 in a turn. Fewer turns part them
+    // where their pitch, 1 / T, is past 100000.00000005, so T under 9.9999999999995e-6, a
+    // sliver: none offered. Past the extent alone, T 0.00001 (a pitch of 100000) would be.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.99999995),
+            Helix::height_turns("1", "1").text(),
+        ],
+        "extent.turns",
+        "make the profile shorter along the axis",
+    );
+    // `pitch_turns`: a strip 1.99999995 tall whose far corner is 999799.99995 out, at P 1
+    // in 100 turns. The least pitch a document can say past 2.00000005 is 2.000001, whose
+    // 100 turns rise 200.0001, and with the strip's reach, 999799.999952, pass a kilometre
+    // by 0.000052: none offered. Past the extent alone, 2 would be, its 200 within it.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [999790.0, 0.0], 9.99995, 1.99999995),
+            Helix::pitch_turns("1", "100").text(),
+        ],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    // A nanometre's more reach room, and the pitch is offered: the far corner at
+    // 999799.9998, reaching 999799.999802, and 200.0001 more is within a kilometre.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [999790.0, 0.0], 9.9998, 1.99999995),
+            Helix::pitch_turns("1", "100").text(),
+        ],
+        "extent.pitch",
+        // The extent to the nanometre, as the message gives it.
+        "make the pitch more than 2 mm, or the profile shorter along the axis",
+    );
+    // And a strip 1.5e-7 short of 100000 at H 1 in a turn: T 0.00001, a pitch of 100000,
+    // parts them past 99999.99999995, so fewer turns are offered.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.99999985),
+            Helix::height_turns("1", "1").text(),
+        ],
+        "extent.turns",
+        "make the turns fewer, so the pitch is more than 100000 mm, or the profile shorter along the axis",
     );
 }
 

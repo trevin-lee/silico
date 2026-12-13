@@ -30,18 +30,16 @@ fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> 
     super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
-/// A helix `x0000001` of `form` (`pitch_height`, `pitch_turns`, or `height_turns`) from an
-/// empty sketch on xz, about its y axis: `first` its pitch or height as the form gives it,
-/// `second` its height or turns.
+/// A helix `x0000001` of `form` (`pitch_height`, `pitch_turns`, or `height_turns`) from
+/// `s0000001`, about its y axis, as [`Helix`] writes it: `first` its pitch or height as the
+/// form gives it, `second` its height or turns.
 fn helix_text(form: &str, first: &str, second: &str) -> String {
-    let given = match form {
-        "pitch_height" => format!(r#""pitch": {first}, "height": {second}"#),
-        "pitch_turns" => format!(r#""pitch": {first}, "turns": {second}"#),
-        _ => format!(r#""height": {first}, "turns": {second}"#),
-    };
-    format!(
-        r#"{{"id": "x0000001", "type": "helix", "v": 1, "name": "H", "sketch": "s0000001", "axis": "y_axis", "extent": {{"type": "{form}", {given}, "reversed": false}}, "hand": "right"}}"#
-    )
+    match form {
+        "pitch_height" => Helix::new(first, second),
+        "pitch_turns" => Helix::pitch_turns(first, second),
+        _ => Helix::height_turns(first, second),
+    }
+    .text()
 }
 
 /// Whether the gate takes a helix of `form`, `first`, and `second`.
@@ -336,9 +334,9 @@ fn turns_at_the_proportions_limits_are_refused_without_a_panic() {
         },
     ] {
         let turns = extent.turns().unwrap();
-        assert!(turns.pitch.mm().is_finite() && turns.pitch.mm() > 0.0);
-        assert!(turns.height.mm().is_finite() && turns.height.mm() > 0.0);
-        assert!(!turns.pitch.text().is_empty() && !turns.height.text().is_empty());
+        assert!(turns.pitch().mm().is_finite() && turns.pitch().mm() > 0.0);
+        assert!(turns.height().mm().is_finite() && turns.height().mm() > 0.0);
+        assert!(!turns.pitch().text().is_empty() && !turns.height().text().is_empty());
     }
     for extent in [
         HelixExtent::PitchTurns {
@@ -426,11 +424,11 @@ proptest! {
             .map(|extent| {
                 let worked = extent.turns().unwrap();
                 (
-                    worked.whole,
-                    worked.rest > 0,
+                    worked.whole(),
+                    worked.part() > 0.0,
                     worked.part().to_bits(),
-                    worked.pitch.mm().to_bits(),
-                    worked.height.mm().to_bits(),
+                    worked.pitch().mm().to_bits(),
+                    worked.height().mm().to_bits(),
                 )
             })
             .collect();

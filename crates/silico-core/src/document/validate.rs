@@ -1390,7 +1390,10 @@ fn helix_turns(
     }
     let least = whole * per_turn + (per_turn + HELIX_PARTS - 1) / HELIX_PARTS;
     let word = if whole == 1 { "turn" } else { "turns" };
-    match extent {
+    // The turn forms' least part turn after the whole ones is offered only where the length
+    // it derives is one the gate takes: P · T within a kilometre, or H / T a nanometre at
+    // least. `pitch_height`'s refusal is its own.
+    let least_taken = match extent {
         HelixExtent::PitchHeight { pitch, .. } => {
             let p = pitch.nm();
             problems.add(|| {
@@ -1418,37 +1421,30 @@ fn helix_turns(
                     },
                 )
             });
+            return;
         }
-        HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => {
-            // The least part turn after the whole ones, offered only where the length it
-            // derives is one the gate takes: P · T within a kilometre, or H / T a
-            // nanometre at least.
-            let least_taken = match extent {
-                HelixExtent::PitchTurns { pitch, .. } => {
-                    i128::from(pitch.nm()) * i128::from(least) <= km * per
-                }
-                HelixExtent::HeightTurns { height, .. } => {
-                    i128::from(least) <= i128::from(height.nm()) * per
-                }
-                HelixExtent::PitchHeight { .. } => true,
-            };
-            let least = Proportion::from_billionths(least);
-            problems.add(|| {
-                refuse(
-                    "extent.turns",
-                    format!(
-                        "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
-                        part_of_turn(rest, per_turn)
-                    ),
-                    match (whole, least_taken) {
-                        (0, _) => format!("make the turns at least {least}"),
-                        (_, true) => format!("make the turns {whole}, or at least {least}"),
-                        (_, false) => format!("make the turns {whole}"),
-                    },
-                )
-            });
+        HelixExtent::PitchTurns { pitch, .. } => {
+            i128::from(pitch.nm()) * i128::from(least) <= km * per
         }
-    }
+        HelixExtent::HeightTurns { height, .. } => {
+            i128::from(least) <= i128::from(height.nm()) * per
+        }
+    };
+    let least = Proportion::from_billionths(least);
+    problems.add(|| {
+        refuse(
+            "extent.turns",
+            format!(
+                "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
+                part_of_turn(rest, per_turn)
+            ),
+            match (whole, least_taken) {
+                (0, _) => format!("make the turns at least {least}"),
+                (_, true) => format!("make the turns {whole}, or at least {least}"),
+                (_, false) => format!("make the turns {whole}"),
+            },
+        )
+    });
 }
 
 /// `rest` of a turn of `pitch`, `0 < rest < pitch` (in nanometres, or a turn's billionths),

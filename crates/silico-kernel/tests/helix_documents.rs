@@ -5,43 +5,17 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, chamfer, fillet, rod, spring};
-use super::pattern_docs::{self, failure, map, names, of, polar, summary};
+use super::helix_built::{VOLUME, built, id};
+use super::pattern_docs::{failure, map, names, of, polar, summary};
 use super::sweeps::{circles, rectangle};
 
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::document::FeatureId;
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::{ElementKind, ElementRef};
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::EdgeDescription;
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-/// A helix's volume against Pappus's, at scale 1 (section 7.8).
-const VOLUME: f64 = 1e-5;
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    pattern_docs::published(&engine(), features, HANG)
-}
-
-fn id(text: &str) -> FeatureId {
-    FeatureId::new(text).unwrap()
-}
 
 /// The plan's disc, r 1 at `[x, y]` on the xz sketch `s0000001`: its centre pc000001, its
 /// circle ca000001.
@@ -445,6 +419,45 @@ fn testhelix_circle_q1_by_its_pitch_and_turns() {
         "volume",
         summary(&model, "x0000001").volume,
         8.0 * PI * PI,
+        VOLUME,
+    );
+}
+
+#[test]
+fn section_seven_eights_turns_by_the_turn_forms_sweep_by_pappus() {
+    // Section 7.8's turns given as turns: each turn of the disc r 1 at 10 sweeps Pappus's
+    // 2π · 10 · π · 1² = 20π², whatever its pitch, so T turns are 20π² · T. A quarter at P 5,
+    // 5π²; 30 at P 3, 600π²; a tenth short of a turn at P 1.5 (its end 36° from its start),
+    // 18π²; a thousandth short at P 1.5 (its end 0.069 from its start, past the rule's
+    // 1e-7), 0.999 · 20π²; and a billionth short at P 3, its end above the disc's 2 at its
+    // start, 0.999999999 · 20π². And 100 turns of a disc r 0.5 at 5, by its height 150 at
+    // P 1.5: 2π · 5 · π · 0.25 = 2.5π² a turn, 250π².
+    for (pitch, turns, want) in [
+        ("5", "0.25", 5.0),
+        ("3", "30", 600.0),
+        ("1.5", "0.9", 18.0),
+        ("1.5", "0.999", 0.999 * 20.0),
+        ("3", "0.999999999", 0.999999999 * 20.0),
+    ] {
+        let model = built(&[
+            disc_at([10.0, 0.0]),
+            Helix::pitch_turns(pitch, turns).text(),
+        ]);
+        assert_close(
+            &format!("P {pitch} T {turns}"),
+            summary(&model, "x0000001").volume,
+            want * PI * PI,
+            VOLUME,
+        );
+    }
+    let model = built(&[
+        circles("s0000001", "xz", &[([5.0, 0.0], 0.5)]),
+        Helix::height_turns("150", "100").text(),
+    ]);
+    assert_close(
+        "H 150 T 100",
+        summary(&model, "x0000001").volume,
+        250.0 * PI * PI,
         VOLUME,
     );
 }

@@ -44,7 +44,8 @@ pub struct Helix {
 /// its height (`extent`); a helix that moves nothing, and a last part turn that moves its
 /// farthest point no more than OCCT's tolerance (`extent`); turns that meet (`extent.pitch`,
 /// or `height_turns`' `extent.turns`); a turn short of whole whose end meets its start
-/// (`extent.pitch` for `pitch_height`, `extent.turns` for the turn forms); and a pitch too
+/// (`extent.height` for `pitch_height`, `extent.turns` for the turn forms, each the value
+/// its suggestion changes); and a pitch too
 /// steep for its radius (`extent.pitch`, or `height_turns`' `extent.turns`), the radius
 /// measured as the kernel measures it, from the profile's box in model space on `plane`.
 /// Each suggestion names only values the gate takes. (Several regions are refused before
@@ -277,8 +278,11 @@ pub fn check(
         // height over that extent, in billionths of a turn, aren't a sliver.
         let clear = tall + tolerance;
         let (parameter, larger) = match extent {
-            HelixExtent::HeightTurns { height, .. } => {
-                let under = height.nm() as f64 / 1e6 / clear
+            HelixExtent::HeightTurns {
+                height: given_height,
+                ..
+            } => {
+                let under = given_height.nm() as f64 / 1e6 / clear
                     * crate::document::Proportion::ONE.billionths() as f64;
                 (
                     "extent.turns",
@@ -336,10 +340,10 @@ pub fn check(
             // leaves less of the turn beside the start), and so does a profile farther out.
             // How far short of a whole turn it is, as its form gives its turns.
             let (parameter, short, less) = match extent {
-                HelixExtent::PitchHeight { height, pitch, .. } => (
-                    "extent.pitch",
+                HelixExtent::PitchHeight { .. } => (
+                    "extent.height",
                     format!(
-                        "its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm",
+                        "its height, {height_text} mm, is all but {} mm of a turn of its pitch, {pitch_text} mm",
                         nanometres((per_turn - rest) as f64 / 1e6)
                     ),
                     "make the height smaller",
@@ -379,12 +383,15 @@ pub fn check(
         let steepest_nm = (MAX_STEEPNESS * radius * 1e6).floor();
         let steepest = steepest_nm.max(1.0) as i64;
         let (parameter, suggestion) = match extent {
-            HelixExtent::HeightTurns { height, .. } => (
+            HelixExtent::HeightTurns {
+                height: given_height,
+                ..
+            } => (
                 "extent.turns",
                 // The fewest turns that keep the pitch that steep at most: the height over
                 // the steepest pitch, in billionths, rounded up to turns the gate takes.
                 match crate::document::takeable_turns(
-                    (i128::from(height.nm())
+                    (i128::from(given_height.nm())
                         * i128::from(crate::document::Proportion::ONE.billionths())
                         + i128::from(steepest)
                         - 1)
@@ -397,10 +404,13 @@ pub fn check(
                     None => "move the profile farther from the axis".to_owned(),
                 },
             ),
-            HelixExtent::PitchHeight { height, .. } => (
+            HelixExtent::PitchHeight {
+                height: given_height,
+                ..
+            } => (
                 "extent.pitch",
                 // The largest pitch that steep at most that the gate takes at this height.
-                match crate::document::takeable_pitch(height.nm(), steepest) {
+                match crate::document::takeable_pitch(given_height.nm(), steepest) {
                     Some(most) => format!(
                         "make the pitch at most {} mm, or move the profile farther from the axis",
                         crate::document::Length::from_nm(most)
