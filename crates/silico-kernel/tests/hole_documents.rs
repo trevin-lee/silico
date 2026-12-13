@@ -228,7 +228,8 @@ fn roles(map: &ElementMap) -> BTreeSet<&'static str> {
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
             | Name::Copy { of: name, .. }
-            | Name::Role { point: name, .. } => vec![name.as_ref()],
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => vec![name.as_ref()],
         };
         for part in parts {
             walk(part, found);

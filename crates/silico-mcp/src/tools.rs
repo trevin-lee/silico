@@ -164,7 +164,8 @@ fn effect(command: Command) -> Effect {
         | Command::Meshes
         | Command::Sketch
         | Command::Pattern
-        | Command::HoleSizes => Effect::Reads,
+        | Command::HoleSizes
+        | Command::Plane => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -218,7 +219,7 @@ pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in 
 /// How to repeat or mirror what's built (docs/design/m6.0-patterns.md, section 8), extending
 /// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
 /// `pattern`'s descriptions.
-pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket.";
+pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. It names a `helix` or `helix_cut` as it names a pad or a pocket.";
 /// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
 /// said after [`PATTERNS`] in `initialize`'s instructions.
 pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
@@ -226,6 +227,15 @@ pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it who
 /// How to drill holes (docs/ports/hole.md, M6.12), extending [`SKETCH_FIRST`]: said after
 /// [`PATTERNS`] in `initialize`'s instructions.
 pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from, and a pattern or mirror copies a hole as it copies a pocket. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
+
+/// How to build on a plane of one's own (docs/ports/construction-planes.md), extending
+/// [`SKETCH_FIRST`]: said after [`HOLES`] in `initialize`'s instructions, and at the end of
+/// `add_feature`'s and `plane`'s descriptions.
+pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` with a `method` and `reversed` (which flips its normal), the `method`'s `type` one of `offset` (a `distance` `from` a plane), `angle` (an `angle` `from` a plane about a `hinge`, an edge or the axis `x`, `y`, or `z`), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length). Sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}`, its `x` left out for the plane's `default_x`; mirror about it with `plane: <its ID>`; and read where it landed with `plane`.";
+
+/// How to sweep a coil, a spring, or a thread (docs/ports/helix.md), extending
+/// [`SKETCH_FIRST`]: said after [`PLANES`] in `initialize`'s instructions.
+pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -406,6 +416,10 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a pattern",
             "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is.",
         ),
+        Command::Plane => (
+            "Read a construction plane",
+            "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, a plane past a sketch plane's reach, or a feature it uses that didn't build.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
@@ -420,7 +434,14 @@ fn words(command: Command) -> (&'static str, String) {
         ),
     };
     let tips: &[&str] = match command {
-        Command::AddFeature => &[SKETCH_FIRST, PATTERNS, IN_A_TRANSACTION, READ_CURRENT],
+        Command::AddFeature => &[
+            SKETCH_FIRST,
+            PATTERNS,
+            IN_A_TRANSACTION,
+            READ_CURRENT,
+            PLANES,
+        ],
+        Command::Plane => &[READ_CURRENT, PLANES],
         Command::Pattern => &[PATTERNS, READ_CURRENT],
         Command::Begin
         | Command::Commit
@@ -473,4 +494,20 @@ fn words(command: Command) -> (&'static str, String) {
         description.push_str(tip);
     }
     (title, description)
+}
+
+#[cfg(test)]
+mod tests {
+    use silico_core::document::MAX_DOCUMENT_HELIX_TURNS;
+
+    #[test]
+    fn the_helices_line_gives_the_gates_cap_on_turns() {
+        assert!(
+            super::HELICES.contains(&format!(
+                "it makes H/P turns, at most {MAX_DOCUMENT_HELIX_TURNS},"
+            )),
+            "{}",
+            super::HELICES
+        );
+    }
 }

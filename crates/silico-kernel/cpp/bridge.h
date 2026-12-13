@@ -70,6 +70,10 @@ struct CopyPlacement;
 enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
+struct DraftHow;
+struct DraftReport;
+struct HelixHow;
+struct HelixPlace;
 enum class PlacementKind : uint8_t;
 enum class SweepMode : uint8_t;
 struct SweepHow;
@@ -375,6 +379,29 @@ std::unique_ptr<Shape> sweep_revolution(const Shape &faces, Point3 origin, Point
                                         double start, double angle,
                                         rust::Vec<HistoryEntry> &history);
 
+// `faces`' one face swept along a helix about the axis through `origin` along `direction`,
+// in the face's plane: `how.whole` turns and then `how.part` of one, each advancing
+// `how.pitch`, left-handed or reversed as `how` says, by silico_helix::build_helix (FreeCAD
+// 1.1.3's angle-0 helix, the axis's point moved to the profile's height). The pipe is given a
+// copy of the face, so the faces given are left as they were. Appends the face's history as
+// input 0, numbered by turn (the path's edges in order, from 1): each element's start (on the
+// pipe's first face) Modified at 1; its side in each turn (BRepFill_Pipe's face of a profile
+// edge and a path edge, or edge of a profile vertex and a path edge) Generated at the turn's
+// number; and, for an edge or a vertex, its counterpart where each turn ends (the one its
+// sides there share, or its side and the last face share) Generated at the turn's number;
+// the face's end (the pipe's last face) at the last turn's, and the solid at 1; each through
+// ShapeFix_Solid's reshape. Throws where build_helix does, and where an element's counterpart
+// isn't one element.
+std::unique_ptr<Shape> sweep_helix(const Shape &faces, Point3 origin, Point3 direction,
+                                   HelixHow how, rust::Vec<HistoryEntry> &history);
+
+// Where the axis through `origin` along `direction` (a unit vector) lies against `faces`' one
+// face, as silico_helix::build_helix reads it: `radius`, how far the centre of the face's box
+// (silico_helix::profile_centre) lies from the axis along the direction the helix starts in,
+// direction x the face's normal (the path's radius over 100); and `off_plane`, how far
+// `origin` lies from the face's plane.
+HelixPlace helix_place(const Shape &faces, Point3 origin, Point3 direction);
+
 // Fuses, cuts, or intersects `base` and `tool` with OCCT's Boolean Operations, as FreeCAD
 // 1.1.3 does (non-destructive, its automatic fuzzy value: 1e-6 of the diagonal of the box
 // round both), but single-threaded. Appends the history of `base` as input 0 and of `tool`
@@ -452,6 +479,25 @@ std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3>
                                    rust::Slice<const FaceCurve> curves, SweepHow how,
                                    rust::Vec<HistoryEntry> &history, EndFaces &ends,
                                    SweepFacts &facts);
+
+// `shape`'s `faces` (numbered from 1 in TopExp::MapShapes order, given in increasing order)
+// drafted by OCCT's BRepOffsetAPI_DraftAngle: each `Add`ed in turn with the pull `how.pull`,
+// the angle `how.angle` (radians), the neutral plane through `how.point` square to
+// `how.normal`, and Flag true (FreeCAD 1.1.3's PartDesign Draft), then built. No face is
+// added after one is refused (docs/ports/draft.md, section 1). When OCCT refuses, returns
+// null and writes to `report` the stage (an Add, naming its face, or the Build), its
+// Status() by name (DraftStatus's numbers, 1000 and on for one this bridge doesn't know),
+// and the input's element ProblematicShape() names, by kind and number (0 where it names
+// none of the input's). When built, appends the history of `shape` as input 0 by
+// ModifiedShape: each face, edge, and vertex Kept where the result has it, else Modified
+// into its image at position 1 (0 where the result hasn't it); and to `drafted`, in
+// increasing order, each face of `shape` whose Generated list holds a face of the result.
+// After the adds, appends to `report.reached` each face they reached (ModifiedFaces: those listed
+// and their tangent chains), in increasing order; if any is among `pointed` (sorted), stops
+// there, unbuilt, its report's stage Reached. Throws if a face number isn't the shape's.
+std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> faces, DraftHow how,
+                             rust::Slice<const uint32_t> pointed, rust::Vec<HistoryEntry> &history,
+                             rust::Vec<uint32_t> &drafted, DraftReport &report);
 
 // How many distinct faces, edges, vertices, and solids the shape has.
 Counts count_elements(const Shape &shape);

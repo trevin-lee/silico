@@ -21,7 +21,8 @@ use silico_protocol::{
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
-use silico_protocol::{FaceOffset, LooseElements, OffsetStatus, ThickJoin};
+use silico_protocol::{DraftStatus, DraftedData, ImageFault};
+use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
 use silico_protocol::{PipeStatus, SweepOrientation, SweepPath};
 
 /// One request per operation. The match gives each variant its own index and every
@@ -412,6 +413,34 @@ fn every_op() -> Vec<Op> {
             thickness: 1.000_000_000_000_000_2e-7,
             join: ThickJoin::Intersection,
         },
+        // A draft, with values at the edges of what's allowed and past them.
+        Op::Draft {
+            shape: ShapeData::checked(Blob::inline(vec![4, 2]), true),
+            faces: vec![u32::MAX, 0, 6],
+            angle: -1.000_000_000_000_000_2e-4,
+            point: [-0.0, 1e-300, f64::MAX],
+            normal: [0.0, 0.0, 1.0],
+            pull: [f64::MIN_POSITIVE, f64::INFINITY, -1.0],
+        },
+        // A helix by each hand, with values at the edges of what's allowed and past them.
+        Op::HelixSweep {
+            faces: ShapeData::checked(Blob::inline(vec![4, 2]), true),
+            axis: AXIS,
+            pitch: 1.000_000_000_000_000_2e-7,
+            whole: u32::MAX,
+            part: 0.999_999_999,
+            hand: Hand::Right,
+            reversed: false,
+        },
+        Op::HelixSweep {
+            faces: ShapeData::unchecked(Blob::inline(vec![])),
+            axis: AXIS,
+            pitch: -0.0,
+            whole: 0,
+            part: 5e-324,
+            hand: Hand::Left,
+            reversed: true,
+        },
         // A sweep along a line, an arc, and a line, and one along a circle on a face's frame,
         // each orientation, with a placement at the edge of what's allowed and one past it.
         Op::Sweep {
@@ -541,17 +570,24 @@ fn every_op() -> Vec<Op> {
                 join: ThickJoin::Intersection,
                 ..
             } => 53,
+            Op::Draft { .. } => 54,
+            Op::HelixSweep {
+                hand: Hand::Right, ..
+            } => 55,
+            Op::HelixSweep {
+                hand: Hand::Left, ..
+            } => 56,
             Op::Sweep {
                 orientation: SweepOrientation::Follow,
                 ..
-            } => 54,
+            } => 57,
             Op::Sweep {
                 orientation: SweepOrientation::Fixed,
                 ..
-            } => 55,
+            } => 58,
         })
         .collect();
-    assert_eq!(indices, (0..56).collect(), "an operation has no case");
+    assert_eq!(indices, (0..59).collect(), "an operation has no case");
     ops
 }
 
@@ -868,6 +904,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         }),
         // A thick solid's refusals, each status kind among them.
         Err(Failure::new(Refusal::NotOneSolid {
+            operation: Operation::ThickSolid,
             solids: 0,
             loose: LooseElements {
                 faces: u32::MAX,
@@ -904,6 +941,86 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 },
             ],
             thickness: 6.0,
+        })),
+        // A draft's reply and refusals.
+        Ok(Reply::Drafted(DraftedData {
+            built: BuiltData {
+                shape: ShapeData::checked(Blob::inline(vec![7]), true),
+                history: History {
+                    inputs: vec![InputHistory {
+                        faces: vec![ElementFate {
+                            kept: None,
+                            modified: vec![Reported {
+                                element: ElementRef::face(1),
+                                position: 1,
+                            }],
+                            generated: vec![],
+                        }],
+                        edges: vec![],
+                        vertices: vec![],
+                    }],
+                    result: ElementCounts {
+                        faces: 1,
+                        edges: 0,
+                        vertices: 0,
+                        solids: 1,
+                    },
+                    ends: Ends::default(),
+                    topology: Topology {
+                        face_edges: vec![vec![]],
+                        outer_edges: vec![vec![]],
+                        edge_vertices: vec![],
+                        solid_faces: vec![vec![1]],
+                    },
+                    cells: vec![],
+                },
+            },
+            drafted: vec![1, u32::MAX],
+        })),
+        Err(Failure::new(Refusal::NotOneSolid {
+            operation: Operation::Draft,
+            solids: 2,
+            loose: LooseElements::default(),
+        })),
+        Err(Failure::new(Refusal::DraftAddRefused {
+            face: u32::MAX,
+            status: DraftStatus::Other { code: u32::MAX },
+            problem: None,
+        })),
+        Err(Failure::new(Refusal::DraftAddRefused {
+            face: 1,
+            status: DraftStatus::FaceRecomputation,
+            problem: Some(ElementRef::face(3)),
+        })),
+        Err(Failure::new(Refusal::DraftBuildRefused {
+            status: DraftStatus::VertexRecomputation,
+            problem: Some(ElementRef {
+                kind: ElementKind::Vertex,
+                index: 8,
+            }),
+        })),
+        Err(Failure::new(Refusal::DraftFaceComesToAPoint {
+            face: 1,
+            tip: 3,
+        })),
+        Err(Failure::new(Refusal::HistoryNotOneToOne {
+            fault: ImageFault::Shared {
+                element: ElementRef::edge(5),
+                other: 2,
+                image: u32::MAX,
+            },
+        })),
+        Err(Failure::new(Refusal::HistoryNotOneToOne {
+            fault: ImageFault::Unimaged {
+                element: ElementRef {
+                    kind: ElementKind::Vertex,
+                    index: 9,
+                },
+            },
+        })),
+        Err(Failure::new(Refusal::ResultNotOneSolid {
+            operation: Operation::Draft,
+            solids: 0,
         })),
         Ok(Reply::StepFile(Box::new(StepFile {
             step: Blob::inline(b"ISO-10303-21;\n".to_vec()),
@@ -955,6 +1072,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::StepFile(_)) => 23,
             Ok(Reply::DescribedAll(_)) => 24,
             Ok(Reply::MovedOnce(_)) => 25,
+            Ok(Reply::Drafted(_)) => 26,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -968,7 +1086,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..26).collect(),
+        (0..27).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1417,6 +1535,9 @@ fn every_op_has_its_own_name() {
             "CutCopies",
             "ThickSolid",
             "ThickSolid",
+            "Draft",
+            "HelixSweep",
+            "HelixSweep",
             "Sweep",
             "Sweep",
         ]

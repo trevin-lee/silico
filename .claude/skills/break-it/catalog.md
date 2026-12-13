@@ -27,6 +27,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Two results compared by their coordinates' bits where the same module elsewhere takes -0 as 0 (joining nodes, writing f32): a node at -0 in one and 0 in the other is called a different result
 - Fixed decimals presented as a relative precision (a volume to 6 decimals, "precise to a relative 1e-9"): the smallest solid the gate admits (a 1 µm cube, 1e-9 mm³) reads as 0 mm³, and everything under 500 mm³ is held to less than promised; push the gate's smallest values through every rounded output
 - Directions a request gives that are valid but tiny or huge (1e-160, 1e-200, 1e200, `f64::MAX`), used without scaling: their squares underflow to subnormals (an angle off by thousandths of a degree) or to 0, or overflow to infinity, so a direction is refused as zero or answered wrong; scale by the largest component first
+- One bound checked twice on different measures of one value: a plane taken when |d| ≤ the reach, its frame refused when |n·d| is past it, n a unit only to rounding, so a tilted normal an ulp long puts the origin an ulp out and what the rebuild placed reads as a bug; forge a face whose n·p plus an offset lands on the bound exactly, and measure both checks the same way
 
 - A point rotated about a centre far from the origin (5e5 mm) on a radius just above the floor (1.0000001e-7): the rounded coordinates move the radius by an ulp of the coordinate, a thousandth of the radius, below the floor; and turns of a few nanodegrees that leave the point the same bit for bit, taken as an edit that changed something
 
@@ -164,6 +165,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - An OCCT warning someone proposes refusing (`BOPAlgo_AlertIntersectionOfPairOfShapesFailed` was): hunt right results that raise it, contacts at singular points most of all. A rod resting on a pointed cone's tip (`radius2` 0) raises it, OCCT taking the cone-cylinder pair as not meeting, rightly. Give FreeCAD Silico's exact B-reps, binary, not text: text rounds coordinates, and a result can depend on the last bit (the cone-side crash of patch 0005 does)
 - A pattern's reference by name taken through a reflection (a face of a mirrored copy as a direction): its outward normal must survive the negative-determinant transform; check the copies' side by the bounding box, not the volume.
 - Offsets checked at one point of each face (the middle of its UV bounds) on faces whose curvature varies: a frustum's side offset inward toward its small end passes its apex only near the top, so the middle lies the thickness off and OCCT's valid result carries a second cavity up the cone's other nappe (0.116 mm³ on r 5 to 1, 10 tall, 2 in); work the hollow by hand
+- A draft of a face that comes to a point (a pointed cone's side, its tip a degenerated edge): OCCT's `BRepOffsetAPI_DraftAngle` adds it and its `Build` segfaults at any angle, as FreeCAD 1.1.3's Draft does; check every face a draft would modify (`ModifiedFaces()`, tangent chains included), not only those listed
 - A gap a check leaves to OCCT by design (a curvature passed by less than the offset tolerance): probe inside it; a cylinder shelled 4e-7 past its axis is built valid, a pinhole turned through the axis, where 1e-7 and 9e-7 are refused
 - Compounds of one solid and loose faces given to an operation that counts faces over the compound and hands OCCT the solid: a loose face "removed" removes none of the solid's, and the "at least one face" rule is passed (a thick solid made a closed hollow); booleans refuse faces, so read one from a text B-rep
 - Offsets exactly at a fillet's radius with the intersection join (a 20 cube's bottom edges filleted r 3, shelled 3 in): OCCT's offset never returns (FreeCAD 1.1.3 hangs too), where 3 − 1e-7 and the arc join are refused at once; run it through a worker with a short limit
@@ -172,6 +174,14 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Two tools a hair apart in one boolean (hole points 1e-6 and 1e-4 apart): FreeCAD's automatic fuzzy value (1e-6 of the box round every argument, a through-all tool's length included) merges them, far above a core's own 1e-7 "one place" rule; compare the removed volume with the union, and the names with one element each
 - Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
 - A sweep's profile with a vertex on an arc path's axis (S12b: a disc touching the axis at its seam vertex, or two half circles joined there): the vertex's rail is a point, its start and end one vertex, so a history rule of "each element reported once" calls OCCT's valid build the worker's protocol error
+- Axes checked by direction alone ("in the profile's plane"): keep the direction in the plane and move the point off it along the normal; a guard that measures the profile's distance in 3D (a helix's steepness) is fooled, and OCCT's pipe crashes or hangs on what it admits
+- Guards that read a planar face's bounding-box centre as if it lay in the face's plane: on a face frame tilted about no model axis, a thin triangle's box centre leaves the plane by 8 times its in-plane distance from an axis (search it numerically), so any in-plane vs 3D distance rule disagrees
+- History capture that asks OCCT per profile vertex on a face with a hole (`BRepFill_Pipe::Edge(spine, vertex)`): OCCT numbers a second wire's vertices globally and finds none ("Vertex not in the Profile"); sweep an annulus whenever a sweep's history is read element by element
+- A time cap measured on simple profiles only (a helix's turns on a disc and a square): the time grows with the profile's edges too; time a 100- or 200-gon at the cap
+- A rule that calls a circle whole when its ends meet within the tolerance: an arc shorter than the tolerance meets it too; give one 5e-8 long and see whether a quarter along it lands a quarter turn away
+- One rule checked twice, in the core and the kernel, on a "box centre" each takes in its own frame (the sketch's axes, the model's): they differ by factors, not last bits, on a face frame whose x is a projected model axis (a chamfer's corner face square to (1, 1, 1)), so a margin sized for rounding lets the kernel refuse what the core sent
+- A reach bound for a turn taken as the profile's distance from the sketch's origin plus a length: turned about an axis far from that origin (a line 600 m off), the solid reaches the axis's distance plus the profile's from it
+- A "turn short of whole" sliver rule that measures the end against the start moved one pitch (its axial shortfall, at least 1 nm in a nanometre document): with a profile taller than the pitch the start face itself is there, an angle of 2π(1 − f) away, under 1e-7 at a pitch past ~63 times the radius
 
 ## Feature tree and naming
 
@@ -348,6 +358,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Reads that redo a model's step against a model whose step failed transiently (a worker crash under the rebuild): the read answers a result the model never had, beside the envelope's fault naming the same feature
 - Rebuilds that iterate to a fixed point, one round per link of a chain (each sketch on a face of the last pad): per-round work over every item still waiting, each walking every feature before it, is n³; time chains of 100 and 200 links and compare the ratio (4 is n², 8 is n³)
 - A rebuild's per-item progress read in the window between a cancel being reported (`stopped`) and its recompute ending: an item still says running under a rebuild that says it isn't; read `status` right after the state flips, before waiting for the end
+- Rounds that look only at items naming something, where an item naming nothing depends on one looked at (a plane offset from a plane placed on a face): a chain alternating the two kinds takes a round a link; time it against a chain of the looked-at kind alone
 
 ## Oracles and comparisons
 
@@ -362,6 +373,9 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A reference program's default that isn't what its docs say (FreeCAD 1.1.3's `LinearPattern.Spacings2` is one 0.0, not empty, so a second direction's first copy sits on the original): read back every property the harness doesn't set, or set them all
 - A case the reference side builds from the other side's answer (an element described by Silico, found by geometry in FreeCAD) when that side refused it: the case must come back a difference, not abort the batch
 - Bounded point-to-face distances where the foot lands off the face (a hole's centre, in the hole): check OCCT's extrema against the point's distance from that face's mesh triangles, an independent answer to the mesh's deflection, for every hole centre against every flat face of a real part
+
+- Axis-angle values handed to another program that normalizes the axis itself (FreeCAD's `Rotation(axis, angle)` keeps +z when \|axis\| underflows or overflows: (1e-320, 0, 0) or (1e200, 0, 0) turn about z, without a word), and "whole turns" judged by `angle % 360 == 0` while the consumer turns degrees to radians and reduces by its own 2π (360 × 7e11° leaves 1e-3 rad): check both in the consumer's arithmetic
+- A case whose point is where something lands (a frame, a datum) but whose expected values are optional past the volume: a mirrored or turned frame keeps volume, area, and counts; require the centre for those cases at load
 
 ## Import
 
@@ -381,6 +395,8 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fake's refusal built by hand where the worker client words the real one (`failure_error` adds a suggestion to every refusal): send the same bad request to both and compare every field of the error, not only code, parameter, and message
 - A fake's measure that's exact only for frames whose axes each lie along one model axis (a box of a sketch's box's corners placed): a circle on a frame tilted about X matches the kernel, one tilted about (1, 1, 0) doesn't; test fakes on frames tilted about a diagonal
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
+- A fake's bytes read back checking the request's value rules but not the operation's own refusals that depend on the input (a helix's steepness from its faces' reach): forge a line `answer` would refuse and see the fake take it
+- `FakeKernel::refuse` adds a rule: `refuse(|_| None)` doesn't take back an earlier one, so a "kernel well again" step leaves it refusing; gate the rule on a flag the test turns off. The fake's box faces aren't planes unless a test forges them (`answer_instead`).
 
 ## Caches and files the core writes
 

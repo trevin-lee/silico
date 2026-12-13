@@ -59,9 +59,30 @@ fn initialize_answers_with_the_pinned_revision_whatever_the_client_asks() {
     // patterns, before the transaction rule.
     let shells = instructions.find("To hollow a solid into a wall").unwrap();
     let holes = instructions.find("To drill holes, sketch a point").unwrap();
+    // And how to build on a plane of one's own (construction planes), after the holes, and
+    // how to sweep a helix, after that.
+    let planes = instructions
+        .find("To sketch or mirror on a plane that isn't")
+        .unwrap();
+    let helices = instructions
+        .find("To sweep a coil, a spring, or a thread")
+        .unwrap();
     let transaction = instructions.find("Edit inside a transaction").unwrap();
     assert!(
-        sketch_first < patterns && patterns < shells && shells < holes && holes < transaction,
+        sketch_first < patterns
+            && patterns < shells
+            && shells < holes
+            && holes < planes
+            && planes < helices
+            && helices < transaction,
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("`plane: {\"feature\": <its ID>, \"reversed\": false}`"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("`Face(G turn2 <sketch>.sketch.Edge.<id>)`"),
         "{instructions}"
     );
     assert!(

@@ -319,9 +319,12 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
 #[test]
 fn each_feature_knows_whether_it_adds() {
     let adds: Vec<bool> = SweepFeature::ALL.iter().map(|k| k.adds()).collect();
-    assert_eq!(adds, [true, false, true, false]);
+    assert_eq!(adds, [true, false, true, false, true, false]);
     let words: Vec<&str> = SweepFeature::ALL.iter().map(|k| k.word()).collect();
-    assert_eq!(words, ["pad", "pocket", "revolve", "groove"]);
+    assert_eq!(
+        words,
+        ["pad", "pocket", "revolve", "groove", "helix", "helix_cut"]
+    );
 }
 
 // --- Decision 3 --------------------------------------------------------------------------

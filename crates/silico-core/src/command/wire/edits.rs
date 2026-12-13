@@ -477,17 +477,21 @@ impl JsonSchema for NewFeatureSchema {
     }
 }
 
-/// A new sketch's `plane`: an origin plane's word, or a face plane whose `x` may be left
-/// out ([`FacePlaneRequestSchema`]).
+/// A new sketch's `plane`: an origin plane's word, or a face plane or a plane feature's
+/// plane whose `x` may be left out ([`FacePlaneRequestSchema`],
+/// [`FeaturePlaneRequestSchema`]).
 fn plane_request(generator: &mut SchemaGenerator) -> serde_json::Value {
     let origin = generator.subschema_for::<crate::document::OriginPlane>();
     let face = generator.subschema_for::<FacePlaneRequestSchema>();
+    let feature = generator.subschema_for::<FeaturePlaneRequestSchema>();
     serde_json::json!({
-        "anyOf": [origin, face],
+        "anyOf": [origin, face, feature],
         "description": "The plane the sketch is drawn on: one of the origin's, by its word \
                         (D6), or a planar face of the model, by its name, with the axis the \
                         sketch's x follows, which may be left out for the face's default, \
-                        and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9).",
+                        and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9). \
+                        Or a construction plane, by its feature's ID, its x likewise left out \
+                        for the plane's default (docs/ports/construction-planes.md, 7.3).",
     })
 }
 
@@ -510,6 +514,26 @@ pub struct FacePlaneRequestSchema {
     pub x: Option<AxisToken>,
     /// Whether the sketch is flipped: its normal into the face's solid, not out of it, and
     /// its x against the axis's projection; its y kept.
+    pub reversed: bool,
+}
+
+/// A sketch's plane on a construction plane as `add_feature` takes it: the document's
+/// feature plane, but its `x` may be left out, or given as null, for the plane's default
+/// (F1's table for its normal), which the core works out from the model of the document the
+/// sketch is added to and writes; so the edit waits for that model. The document always
+/// holds `x`.
+#[derive(JsonSchema)]
+#[schemars(rename = "FeaturePlaneRequest", deny_unknown_fields)]
+pub struct FeaturePlaneRequestSchema {
+    /// The plane feature, by its ID, of a plane before the sketch: it must place, for its
+    /// default x to be known.
+    pub feature: FeatureId,
+    /// The global axis the sketch's x follows: projected onto the plane, it's the sketch's
+    /// x. Left out, or null, for the plane's default, which the core writes.
+    #[schemars(default)]
+    pub x: Option<AxisToken>,
+    /// Whether the sketch is flipped: its normal against the plane's, and its x against the
+    /// axis's projection; its y kept.
     pub reversed: bool,
 }
 

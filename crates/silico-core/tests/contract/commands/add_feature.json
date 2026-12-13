@@ -6,7 +6,7 @@
         "type": "number"
       },
       "Axis": {
-        "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+        "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
         "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|x_axis|y_axis)$",
         "type": "string"
       },
@@ -163,7 +163,7 @@
         "type": "string"
       },
       "ElementName": {
-        "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+        "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
         "minLength": 1,
         "type": "string"
       },
@@ -202,9 +202,77 @@
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
         "type": "string"
       },
+      "FeaturePlaneRequest": {
+        "additionalProperties": false,
+        "description": "A sketch's plane on a construction plane as `add_feature` takes it: the document's\nfeature plane, but its `x` may be left out, or given as null, for the plane's default\n(F1's table for its normal), which the core works out from the model of the document the\nsketch is added to and writes; so the edit waits for that model. The document always\nholds `x`.",
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The plane feature, by its ID, of a plane before the sketch: it must place, for its\ndefault x to be known."
+          },
+          "reversed": {
+            "description": "Whether the sketch is flipped: its normal against the plane's, and its x against the\naxis's projection; its y kept.",
+            "type": "boolean"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AxisToken"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The global axis the sketch's x follows: projected onto the plane, it's the sketch's\nx. Left out, or null, for the plane's default, which the core writes."
+          }
+        },
+        "required": [
+          "feature",
+          "reversed"
+        ],
+        "type": "object"
+      },
       "FeatureVersion": {
         "const": 1,
         "description": "The feature's version: changing a feature type's behaviour bumps it, and a document keeps the behaviour it was made with. 1 for every type so far."
+      },
+      "HelixExtent": {
+        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "$ref": "#/$defs/Length"
+              },
+              "pitch": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "pitch_height",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "pitch",
+              "height",
+              "reversed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "HelixHand": {
+        "description": "Which way a helix turns: `right`, counter-clockwise about its direction of advance seen\nwith that direction toward the eye (the right-hand rule, a right-hand thread's), or\n`left`. Turning a helix end for end (`reversed`) keeps its hand.",
+        "enum": [
+          "right",
+          "left"
+        ],
+        "type": "string"
       },
       "Hinge": {
         "anyOf": [
@@ -694,9 +762,12 @@
                   },
                   {
                     "$ref": "#/$defs/FacePlaneRequest"
+                  },
+                  {
+                    "$ref": "#/$defs/FeaturePlaneRequest"
                   }
                 ],
-                "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9)."
+                "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9). Or a construction plane, by its feature's ID, its x likewise left out for the plane's default (docs/ports/construction-planes.md, 7.3)."
               },
               "points": {
                 "description": "The sketch's points, which its curves share: two curves that meet name the same\npoint.",
@@ -1097,6 +1168,79 @@
               "type",
               "method",
               "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\nfused with `base`'s solid, if it has one (left out when it has none).",
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/Axis"
+              },
+              "base": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null is the same as left out."
+              },
+              "extent": {
+                "$ref": "#/$defs/HelixExtent"
+              },
+              "hand": {
+                "$ref": "#/$defs/HelixHand"
+              },
+              "sketch": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "type": {
+                "const": "helix",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "sketch",
+              "axis",
+              "extent",
+              "hand"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\ncut from `base`'s solid.",
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/Axis"
+              },
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "extent": {
+                "$ref": "#/$defs/HelixExtent"
+              },
+              "hand": {
+                "$ref": "#/$defs/HelixHand"
+              },
+              "sketch": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "type": {
+                "const": "helix_cut",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "base",
+              "sketch",
+              "axis",
+              "extent",
+              "hand"
             ],
             "type": "object"
           }
@@ -2248,7 +2392,7 @@
         "type": "number"
       },
       "Axis": {
-        "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+        "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
         "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|x_axis|y_axis)$",
         "type": "string"
       },
@@ -2455,7 +2599,7 @@
         "type": "string"
       },
       "ElementName": {
-        "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+        "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
         "minLength": 1,
         "type": "string"
       },
@@ -3232,6 +3376,71 @@
               "reversed"
             ],
             "type": "object"
+          },
+          {
+            "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\nfused with `base`'s solid, if it has one (left out when it has none).",
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/Axis"
+              },
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "extent": {
+                "$ref": "#/$defs/HelixExtent"
+              },
+              "hand": {
+                "$ref": "#/$defs/HelixHand"
+              },
+              "sketch": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "type": {
+                "const": "helix",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "sketch",
+              "axis",
+              "extent",
+              "hand"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\ncut from `base`'s solid.",
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/Axis"
+              },
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "extent": {
+                "$ref": "#/$defs/HelixExtent"
+              },
+              "hand": {
+                "$ref": "#/$defs/HelixHand"
+              },
+              "sketch": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "type": {
+                "const": "helix_cut",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "base",
+              "sketch",
+              "axis",
+              "extent",
+              "hand"
+            ],
+            "type": "object"
           }
         ],
         "properties": {
@@ -3350,6 +3559,44 @@
           "vertices"
         ],
         "type": "object"
+      },
+      "HelixExtent": {
+        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "$ref": "#/$defs/Length"
+              },
+              "pitch": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "pitch_height",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "pitch",
+              "height",
+              "reversed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "HelixHand": {
+        "description": "Which way a helix turns: `right`, counter-clockwise about its direction of advance seen\nwith that direction toward the eye (the right-hand rule, a right-hand thread's), or\n`left`. Turning a helix end for end (`reversed`) keeps its hand.",
+        "enum": [
+          "right",
+          "left"
+        ],
+        "type": "string"
       },
       "Hinge": {
         "anyOf": [

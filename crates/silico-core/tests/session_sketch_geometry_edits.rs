@@ -865,10 +865,10 @@ fn the_designs_unjoin_then_merge_on_the_bracket_are_their_results_and_refusals()
     );
     assert_eq!(envelope["session"]["revision"], 14);
     // The document is the one the unjoin began from, in canonical form, written under
-    // scheme 7 as every save is (N11).
+    // scheme 9 as every save is (N13).
     let text: Value = serde_json::from_str(&f.text()).unwrap();
     let mut began = serde_json::from_str::<Value>(&opened).unwrap();
-    began["naming"] = json!(8);
+    began["naming"] = json!(9);
     assert_eq!(text, began);
 }
 

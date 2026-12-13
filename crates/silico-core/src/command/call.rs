@@ -41,6 +41,7 @@ use super::wire::logs::ReadLogsRequest;
 use super::wire::measure::{MassPropertiesRequest, PairRequest};
 use super::wire::meshes::MeshesRequest;
 use super::wire::pattern::PatternRequest;
+use super::wire::plane::PlaneRequest;
 use super::wire::reads::{CheckRequest, DiffRequest, TextRequest, TimelineRequest};
 use super::wire::render::RenderRequest;
 use super::wire::schema::SchemaRequest;
@@ -111,13 +112,15 @@ pub enum Command {
     Diff,
     Pattern,
     HoleSizes,
+    Plane,
 }
 
 impl Command {
     /// Every command, in the design's order: M4.1's (section 7), then M5.0's (its section
     /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5), then
-    /// `hole_sizes` (docs/ports/hole.md, decision 4).
-    pub const ALL: [Command; 47] = [
+    /// `hole_sizes` (docs/ports/hole.md, decision 4), then `plane`
+    /// (docs/ports/construction-planes.md, decision 7).
+    pub const ALL: [Command; 48] = [
         Command::Version,
         Command::Open,
         Command::Close,
@@ -165,6 +168,7 @@ impl Command {
         Command::Diff,
         Command::Pattern,
         Command::HoleSizes,
+        Command::Plane,
     ];
 
     /// The command's name, as requests and tools give it.
@@ -217,6 +221,7 @@ impl Command {
             Command::Diff => "diff",
             Command::Pattern => "pattern",
             Command::HoleSizes => "hole_sizes",
+            Command::Plane => "plane",
         }
     }
 
@@ -281,7 +286,8 @@ impl Command {
             | Command::Undo
             | Command::Redo
             | Command::Diff
-            | Command::Pattern => false,
+            | Command::Pattern
+            | Command::Plane => false,
         }
     }
 }
@@ -808,6 +814,9 @@ impl<P: Clients + 'static> Sessions<P> {
             },
             Command::Pattern => typed(named, PatternRequest::read(request), |r| {
                 self.pattern(&r.session, r.model, r.pattern)
+            }),
+            Command::Plane => typed(named, PlaneRequest::read(request), |r| {
+                self.plane(&r.session, r.model, r.plane)
             }),
         }
     }

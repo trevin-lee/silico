@@ -12,9 +12,11 @@ mod classify;
 mod copies;
 mod describe;
 mod distance;
+mod draft;
 mod export;
 mod faces;
 pub mod frame;
+mod helix;
 mod history;
 mod path;
 mod primitive;
@@ -43,6 +45,9 @@ pub use describe::{
 pub use distance::{
     Distance, MAX_POINT_COORDINATE, check_distance, check_point_distance, witness, witness_within,
 };
+pub use draft::{
+    DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_refusal,
+};
 pub use export::{
     DEFAULT_EXPORT_TOLERANCE, ExportMesh, MAX_EXPORT_TOLERANCE, MAX_EXPORT_TRIANGLES,
     MIN_EXPORT_TOLERANCE, check_export_tolerance, check_export_triangles, export_angle,
@@ -51,11 +56,17 @@ pub use export::{
 pub use faces::{
     ArcEnd, AreaMoments, Curve, FACE_FRAME_SQUARENESS, FaceFrame, FaceFrameError, FaceRegions,
     MAX_ARC_ANGLE, MAX_FACE_CURVES, MAX_FRAME_ORIGIN, MIN_AXIS_OFF_NORMAL, Region, SizeProblem,
-    SketchPlane, area_and_perimeter, area_moments, distance, loop_area, on_circle, sliver,
+    SketchPlane, area_and_perimeter, area_moments, distance, loop_area, on_circle,
+    past_frame_reach, sliver,
 };
 pub use frame::{
     FrameError, FrameReader, MAX_FRAME_LEN, decode, encoded_len, write_message,
     write_message_within, write_started,
+};
+pub use helix::{
+    Hand, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_HELIX_STEEPNESS, MAX_HELIX_TURNS,
+    MIN_HELIX_PART, check_helix, check_helix_axis_in_plane, check_helix_axis_point,
+    check_helix_sides, check_helix_steepness, helix_turns,
 };
 pub use history::{
     ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported,
@@ -380,6 +391,40 @@ pub enum Op {
         orientation: SweepOrientation,
         placement: f64,
     },
+    /// `shape`, one solid, its `faces` (numbered from 1 in `TopExp::MapShapes` order, as a
+    /// fillet's edges) drafted by `angle` radians about the plane through `point` square to
+    /// the unit `normal`, pulled along the unit `pull` (docs/ports/draft.md, §7.1). OCCT's
+    /// `BRepOffsetAPI_DraftAngle`, each face added in increasing order, its tangent faces
+    /// drafted with it, and none added after a refusal. The values are checked by
+    /// [`check_draft`]. Replies with [`Reply::Drafted`], whose history maps every face, edge,
+    /// and vertex one for one onto the result's ([`History::draft_fault`]).
+    Draft {
+        shape: ShapeData,
+        faces: Vec<u32>,
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    },
+    /// `faces`, one face, swept along a helix about `axis` (its direction a unit vector, in
+    /// the face's plane), FreeCAD 1.1.3's angle-0 helix (docs/ports/helix.md, section 7.3):
+    /// `whole` turns and then `part` of one, each turn advancing `pitch` along the axis,
+    /// against its direction when `reversed`, turning by `hand` about the direction it
+    /// advances in. The axis's point is moved along the axis to the face's centre, which
+    /// changes no point of the solid. The values are checked by [`check_helix`]. Replies with
+    /// [`Reply::Built`], whose history has the face as its one input, numbered by turn
+    /// ([`History::helix_fault`]): each element's start `modified`; where each turn ends, its
+    /// counterpart `generated` at the turn's number; and its side in each turn `generated` at
+    /// the turn's number.
+    HelixSweep {
+        faces: ShapeData,
+        axis: Axis,
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        hand: Hand,
+        reversed: bool,
+    },
 }
 
 impl Op {
@@ -419,6 +464,8 @@ impl Op {
             Op::Revolution { .. } => "Revolution",
             Op::ThickSolid { .. } => "ThickSolid",
             Op::Sweep { .. } => "Sweep",
+            Op::Draft { .. } => "Draft",
+            Op::HelixSweep { .. } => "HelixSweep",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }
@@ -615,6 +662,8 @@ pub enum Reply {
     /// Every element of a shape ([`Op::DescribeAll`]), each described, from the first of each
     /// kind: its lists' lengths are its counts.
     DescribedAll(Description),
+    /// A draft's result ([`Op::Draft`]): the shape, its history, and the faces drafted.
+    Drafted(DraftedData),
 }
 
 impl Reply {
@@ -634,6 +683,7 @@ impl Reply {
             Reply::Classified { .. } => "Classified",
             Reply::MeshAt { .. } => "MeshAt",
             Reply::DescribedAll(_) => "DescribedAll",
+            Reply::Drafted(_) => "Drafted",
             Reply::Solved(_) => "Solved",
             Reply::DragStarted { .. } => "DragStarted",
             Reply::Moved(_) => "Moved",

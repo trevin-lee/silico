@@ -13,13 +13,13 @@ use std::time::Duration;
 
 pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
-    Distance, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind, ElementRef,
-    Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, History,
-    InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region, Reported,
-    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, SweepOrientation, SweepPath,
-    ThickJoin, Topology,
+    Distance, DraftedData, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind,
+    ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, Hand,
+    History, InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region,
+    Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, SweepOrientation,
+    SweepPath, ThickJoin, Topology,
 };
-use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
+use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
 
 use crate::pool::Pending;
 use crate::references::EdgeNames;
@@ -474,6 +474,39 @@ impl KernelRequest<BuiltData> {
         Ok(Self::new(op, read_sweep(SweepKind::of_turn(angle))))
     }
 
+    /// `faces`, one face (a profile's region), swept along a helix about `axis` (its direction
+    /// a unit vector, in the face's plane): `whole` turns and then `part` of one, each
+    /// advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
+    /// (docs/ports/helix.md, section 7.3). The core works out `whole` and `part` from the
+    /// document's integers, and the worker builds exactly them. The history has the face as its
+    /// one input, numbered by turn ([`History::helix_fault`]); a reply that breaks that is the
+    /// worker's fault. Values a helix can't take are refused, naming the parameter.
+    pub fn helix(
+        faces: &ShapeData,
+        axis: Axis,
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        hand: Hand,
+        reversed: bool,
+    ) -> Result<Self, Error> {
+        if let Err(invalid) =
+            silico_protocol::check_helix(axis.origin, axis.direction, pitch, whole, part)
+        {
+            return Err(refused("helix", None, invalid));
+        }
+        let op = Op::HelixSweep {
+            faces: faces.clone(),
+            axis,
+            pitch,
+            whole,
+            part,
+            hand,
+            reversed,
+        };
+        Ok(Self::new(op, read_helix(helix_turns(whole, part))))
+    }
+
     /// Fuses `tool` with `base`, cuts it from `base`, or keeps what they share, and says
     /// what became of both: `base` is the history's input 0, `tool` its input 1.
     pub fn boolean(op: BooleanOp, base: &ShapeData, tool: &ShapeData) -> Self {
@@ -616,6 +649,63 @@ fn copies_fault(history: &History, with_tool: bool) -> Option<String> {
                 named(1)
             )
         })
+}
+
+impl KernelRequest<DraftedData> {
+    /// `shape`, one solid, its `faces` (numbered from 1, as FreeCAD's `Face1`, ...) drafted
+    /// by `angle` (radians; its sign the side they lean to) about the plane through `point`
+    /// square to `normal`, pulled along `pull` (docs/ports/draft.md, §7.1). Every face tangent
+    /// to one listed is drafted with it, and `drafted` says which were. The history keeps every
+    /// element, one for one. Values a draft can't take (no face, a face twice, an angle at
+    /// OCCT's floor or a right angle, a point past reach, a normal or pull not a unit vector)
+    /// are refused, naming the parameter, before anything is sent.
+    pub fn draft(
+        shape: &ShapeData,
+        faces: &[u32],
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    ) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_draft(faces, angle, point, normal, pull) {
+            return Err(refused("draft", None, invalid));
+        }
+        let op = Op::Draft {
+            shape: shape.clone(),
+            faces: faces.to_vec(),
+            angle,
+            point,
+            normal,
+            pull,
+        };
+        Ok(Self::new(op, read_drafted))
+    }
+}
+
+/// Reads a draft's result: its history checked as any one-input operation's
+/// ([`read_built`]), then by a draft's own rule ([`DraftedData::fault`]: every element one
+/// for one, and `drafted` faces of the input's, in increasing order).
+fn read_drafted(name: &'static str, reply: Reply) -> Result<DraftedData, Error> {
+    match reply {
+        Reply::Drafted(drafted) => {
+            let problem = drafted
+                .built
+                .history
+                .validate(1)
+                .err()
+                .or_else(|| drafted.fault());
+            match problem {
+                None => Ok(drafted),
+                Some(problem) => Err(Error::new(
+                    ErrorCode::ProtocolError,
+                    format!("the kernel worker sent an inconsistent draft for {name}"),
+                )
+                .with_cause(problem)
+                .with_suggestion("start a new kernel worker")),
+            }
+        }
+        other => Err(unexpected(name, &other)),
+    }
 }
 
 impl KernelRequest<ShapeSummary> {
@@ -1292,6 +1382,24 @@ fn broken_rule(name: &str, rule: &str, problem: String) -> Error {
     .with_suggestion("start a new kernel worker")
 }
 
+/// Reads a helix's result: its history checked as any one-input operation's
+/// ([`read_built`]), and by the helix's own rule for `turns` turns ([`History::helix_fault`]).
+fn read_helix(turns: u32) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(1);
+    move |name, reply| {
+        let built = read(name, reply)?;
+        match built.history.helix_fault(turns) {
+            None => Ok(built),
+            Some(problem) => Err(Error::new(
+                ErrorCode::ProtocolError,
+                format!("the kernel worker sent a history that breaks the helix's rule for {name}"),
+            )
+            .with_cause(problem)
+            .with_suggestion("start a new kernel worker")),
+        }
+    }
+}
+
 /// What faces made from regions must be, to be read by curve and point: each region's
 /// loops, by their curves' numbers in the order sent (from 1), and how many points and
 /// circles there are.
@@ -1546,6 +1654,21 @@ impl KernelWorker {
             path,
             orientation,
             placement,
+        )?)
+    }
+
+    /// A draft ([`KernelRequest::draft`]).
+    pub fn draft(
+        &mut self,
+        shape: &ShapeData,
+        faces: &[u32],
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    ) -> Result<DraftedData, Error> {
+        self.run(KernelRequest::draft(
+            shape, faces, angle, point, normal, pull,
         )?)
     }
 
