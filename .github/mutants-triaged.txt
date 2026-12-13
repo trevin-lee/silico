@@ -881,8 +881,9 @@ crates/silico-core/src/hole.rs | slender | replace > with >= | #645
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "" | #649
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "xyzzy" | #649
 # A helix's turn short of whole, `rest > 0` as `>=`: equivalent. `whole == 0` is a height under
-# its pitch, so `rest` (the height mod the pitch, in integer nanometres) is the height itself,
-# a document's whole nanometres, which the gate keeps above 0.
+# its pitch (or, in the turn forms, turns' billionths under a turn's), so `rest` is that height
+# (or those billionths) itself, a whole number above 0: `HelixExtent::turns` gives none where it
+# isn't, and the gate refuses it.
 crates/silico-core/src/helix.rs | check | replace > with >= | #674
 # A part turn's nearest point from `low` where `low` is exactly OCCT's 1e-7: unreachable. A
 # file can put a profile exactly 1e-7 off the axis (a coordinate of 0.0000001 reads as 1e-7

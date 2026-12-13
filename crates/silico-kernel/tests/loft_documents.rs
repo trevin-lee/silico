@@ -13,9 +13,10 @@ use std::time::Duration;
 use silico_core::ErrorCode;
 use silico_core::elements::{Geometry, elements};
 use silico_core::fake::FakeSketches;
-use silico_core::kernel::{EdgeDescription, ElementKind};
+use silico_core::kernel::{EdgeDescription, ElementKind, Kernel};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_protocol::vec3::{cross, dot, sub};
 
 use super::pattern_docs::names;
 
@@ -33,7 +34,7 @@ fn engine() -> Recompute<KernelPool> {
     Recompute::new(pool).with_sketches(FakeSketches::new())
 }
 
-fn publish(engine: &Recompute<KernelPool>, features: &[String]) -> Arc<Model> {
+fn publish<K: Kernel + 'static>(engine: &Recompute<K>, features: &[String]) -> Arc<Model> {
     let features: Vec<&str> = features.iter().map(String::as_str).collect();
     match engine.start(checked_document(&features)).wait_timeout(HANG) {
         Ok(Ok(RunOutcome::Published(model))) => model,
@@ -956,18 +957,27 @@ fn spoke(sketch: String, plane: &str, angle: f64) -> Vec<String> {
     ]
 }
 
-/// Each face of built feature `feature` by its name, with its centroid.
-fn faces(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+/// Each element of built feature `feature` that `place` places, by its name, at its place.
+fn placed(
+    model: &Model,
+    feature: &str,
+    place: fn(&Geometry) -> Option<[f64; 3]>,
+) -> std::collections::BTreeMap<String, [f64; 3]> {
     let map = model.element_map(&id(feature)).unwrap();
     let described = model.description(&id(feature)).unwrap().clone();
     elements(map, described)
         .unwrap()
         .into_iter()
-        .filter_map(|e| match e.geometry {
-            Geometry::Face(face) => Some((e.name.to_string(), face.centroid)),
-            _ => None,
-        })
+        .filter_map(|e| Some((e.name.to_string(), place(&e.geometry)?)))
         .collect()
+}
+
+/// Each face of built feature `feature` by its name, with its centroid.
+fn faces(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+    placed(model, feature, |g| match g {
+        Geometry::Face(face) => Some(face.centroid),
+        _ => None,
+    })
 }
 
 #[test]
@@ -996,14 +1006,26 @@ fn a_closed_ruled_ring_of_three_squares_is_three_prisms_bent_round_z() {
     }
 }
 
+/// Each edge of built feature `feature` by its name, with its middle.
+fn middles(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
+    placed(model, feature, |g| match g {
+        Geometry::Edge(edge) => Some(edge.middle),
+        _ => None,
+    })
+}
+
 #[test]
 fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_section() {
     // A circle r 5 and two squares 10 turned alike, on the spokes at 0°, 120°, and 240°,
     // ruled and closed, then run the other way round (the squares' order swapped): each
     // wall joining the first section keeps its name, on the same wall, its cause the least
     // by ID (the circle's vertex, or the earlier-named square's corner); each wall between
-    // the squares, whose sections swap their order, is named otherwise, so a reference to it
-    // breaks (no old name is taken by another wall).
+    // the squares, whose sections swap their order in `sections`, is named otherwise, so a
+    // reference to it breaks (no old name is taken by another wall). So are the edges whose
+    // sources sit on both squares: the four side edges from corner to corner, the one
+    // between the cut points in the circle's vertex's column, and the four pieces of the
+    // squares' cut sides named from a wall between them; every other edge, and every
+    // vertex, keeps its name and its place.
     let engine = engine();
     let build = |order: [&str; 3]| {
         let mut features = spoke(
@@ -1024,10 +1046,14 @@ fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_sec
         features.push(loft("loft", &order, true, true));
         let model = publish(&engine, &features);
         assert!(built(&model, "k0000001").4, "{order:?}");
-        faces(&model, "k0000001")
+        (
+            faces(&model, "k0000001"),
+            middles(&model, "k0000001"),
+            vertices(&model, "k0000001"),
+        )
     };
-    let forward = build(["s0000001", "s0000002", "s0000003"]);
-    let back = build(["s0000001", "s0000003", "s0000002"]);
+    let (forward, forward_edges, forward_points) = build(["s0000001", "s0000002", "s0000003"]);
+    let (back, back_edges, back_points) = build(["s0000001", "s0000003", "s0000002"]);
     let first = |name: &String| name.contains("G s0000001.sketch.Edge");
     let joining: Vec<&String> = forward.keys().filter(|n| first(n)).collect();
     // Five columns (four corners and the circle's vertex), two spans touching the circle.
@@ -1044,6 +1070,87 @@ fn a_closed_ring_run_the_other_way_keeps_the_names_of_the_walls_on_its_first_sec
         assert!(!back.contains_key(name), "{name} kept: {back:#?}");
     }
     assert_eq!(forward.len(), back.len());
+
+    // Five columns on three sections: fifteen vertices, fifteen side edges, and each
+    // section's loop cut into five, so thirty edges.
+    assert_eq!((forward_points.len(), forward_edges.len()), (15, 30));
+    assert_eq!(back_points.len(), 15);
+    assert_eq!(back_edges.len(), 30);
+    for (name, point) in &forward_points {
+        let there = back_points
+            .get(name)
+            .unwrap_or_else(|| panic!("{name}: {back_points:#?}"));
+        assert!(close(*point, *there, 1e-6), "{name}");
+    }
+    // Each edge renamed, as it's named forward and back, and its middle by hand. A square's
+    // corner pa000001 is at height −5 and radius 25 on its spoke, pa000002 at 5 and 25,
+    // pa000003 at 5 and 15, pa000004 at −5 and 15; its side na000002 runs from pa000002 to
+    // pa000003, cut at radius 20 by the circle's vertex's column (the circle's point at
+    // angle 0, at height 5 and radius 20). A straight edge between the spokes at ±120°
+    // from radius r at height z has its middle at (−r/2, 0, z); a piece of a side on the
+    // spoke at ±120° from radius r₁ to r₂, at (−r/4, ±(√3/4) r, 5), r = r₁ + r₂.
+    let edge = |sources: String| format!("k0000001.loft.Edge({sources})");
+    let wall = |sources: String| format!("k0000001.loft.Face({sources})");
+    let corner = |s: &str, k: usize| format!("G {s}.sketch.Vertex.pa00000{k}");
+    let side = |s: &str| format!("G {s}.sketch.Edge.na000002");
+    let cause = "G s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
+    let circle = "G s0000001.sketch.Edge.ca000001";
+    let (two, three) = ("s0000002", "s0000003");
+    let mut renamed: Vec<(String, String, [f64; 3])> = Vec::new();
+    for (k, radius, height) in [
+        (1, 25.0, -5.0),
+        (2, 25.0, 5.0),
+        (3, 15.0, 5.0),
+        (4, 15.0, -5.0),
+    ] {
+        renamed.push((
+            edge(format!("{}, {}", corner(two, k), corner(three, k))),
+            edge(format!("{}, {}", corner(three, k), corner(two, k))),
+            [-radius / 2.0, 0.0, height],
+        ));
+    }
+    renamed.push((
+        edge(format!("{cause}, {}, {}", side(two), side(three))),
+        edge(format!("{cause}, {}, {}", side(three), side(two))),
+        [-10.0, 0.0, 5.0],
+    ));
+    // The piece from the circle's vertex's column (radius 20) to pa000003 (15) bounds the
+    // walls that start from that column; the piece from pa000002 (25) to it, the walls
+    // that start from pa000002, whose cause is the earlier sketch's corner.
+    for (start, radius) in [(cause.to_string(), 35.0), (corner(two, 2), 45.0)] {
+        let forward_wall = wall(format!("{start}, {}, {}", side(two), side(three)));
+        let back_wall = wall(format!("{start}, {}, {}", side(three), side(two)));
+        for (s, sign) in [(two, 1.0), (three, -1.0)] {
+            let to_circle = wall(format!("{start}, {circle}, {}", side(s)));
+            renamed.push((
+                edge(format!("U {to_circle}, {forward_wall}")),
+                edge(format!("U {to_circle}, {back_wall}")),
+                [-radius / 4.0, sign * SQRT3 / 4.0 * radius, 5.0],
+            ));
+        }
+    }
+    for (was, now, middle) in &renamed {
+        let at = forward_edges
+            .get(was)
+            .unwrap_or_else(|| panic!("no {was}: {forward_edges:#?}"));
+        assert!(close(*at, *middle, 1e-6), "{was}: {at:?}");
+        assert!(!back_edges.contains_key(was), "{was} kept");
+        let there = back_edges
+            .get(now)
+            .unwrap_or_else(|| panic!("no {now}: {back_edges:#?}"));
+        assert!(close(*there, *middle, 1e-6), "{now}: {there:?}");
+    }
+    let kept: Vec<&String> = forward_edges
+        .keys()
+        .filter(|n| !renamed.iter().any(|(was, _, _)| was == *n))
+        .collect();
+    assert_eq!(kept.len(), 21, "{forward_edges:#?}");
+    for name in kept {
+        let there = back_edges
+            .get(name)
+            .unwrap_or_else(|| panic!("{name}: {back_edges:#?}"));
+        assert!(close(forward_edges[name], *there, 1e-6), "{name}");
+    }
 }
 
 #[test]
@@ -1169,16 +1276,10 @@ fn radial(sketch: String, plane: &str, angle: f64) -> Vec<String> {
 
 /// Each vertex of built feature `feature` by its name, with its point.
 fn vertices(model: &Model, feature: &str) -> std::collections::BTreeMap<String, [f64; 3]> {
-    let map = model.element_map(&id(feature)).unwrap();
-    let described = model.description(&id(feature)).unwrap().clone();
-    elements(map, described)
-        .unwrap()
-        .into_iter()
-        .filter_map(|e| match e.geometry {
-            Geometry::Vertex(point) => Some((e.name.to_string(), point)),
-            _ => None,
-        })
-        .collect()
+    placed(model, feature, |g| match g {
+        Geometry::Vertex(point) => Some(*point),
+        _ => None,
+    })
 }
 
 #[test]
@@ -1332,4 +1433,1268 @@ fn a_reference_to_a_ring_wall_renamed_by_running_it_the_other_way_breaks_offerin
         Some(swapped),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones_seam() {
+    // A square 10 and a circle r 5 on XY, each ruled to a point 15 above its centre: a
+    // pyramid, 10² · 15 / 3 = 500, 5 faces, 8 edges, and 5 vertices; and a cone, 125π, its
+    // wall, its base, the base circle, the seam from the circle's vertex at angle 0, the
+    // apex's degenerate edge, and two vertices. Every name is written out by hand from
+    // docs/ports/loft.md, section 3: the apex `Vertex(G <point>)`, in every column and no
+    // cause; a ruled wall by both ends of its span, the apex and its curve; a side edge by
+    // its two ends, the corner (or the circle's vertex) and the apex; the cone's degenerate
+    // edge at the apex by the apex and its one wall, `Edge(G <point>, G <wall>)`. The pyramid
+    // has none: a flat wall meets the point at its corner alone. The real kernel names each
+    // element so, each found where the hand puts it, and the fake kernel gives the same
+    // names.
+    let real = engine();
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
+    let apex = [0.0, 0.0, 15.0];
+    let tip = "G s0000002.sketch.Vertex.pp000001";
+    let name = |kind: &str, sources: &str| format!("k0000001.loft.{kind}({sources})");
+
+    // The pyramid: its corners pa000001.. at (−5, −5), (5, −5), (5, 5), (−5, 5), its
+    // sides na00000k from corner k to corner k + 1.
+    let corners = [
+        [-5.0, -5.0, 0.0],
+        [5.0, -5.0, 0.0],
+        [5.0, 5.0, 0.0],
+        [-5.0, 5.0, 0.0],
+    ];
+    let pyramid = lofted(
+        vec![
+            (
+                square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+                "s0000001",
+                0.0,
+            ),
+            (point("s0000002"), "s0000002", 15.0),
+        ],
+        true,
+    );
+    let model = publish(&real, &pyramid);
+    let (volume, f, e, v, valid) = built(&model, "k0000001");
+    near("pyramid", volume, 500.0, 1e-9);
+    assert_eq!((f, e, v, valid), (5, 8, 5, true));
+    let mut expected = vec![name("Face", "M s0000001.sketch.Face1"), name("Vertex", tip)];
+    let Geometry::Vertex(at) = element(&model, "k0000001", &name("Vertex", tip)) else {
+        panic!("the apex isn't a vertex");
+    };
+    assert!(close(at, apex, 1e-9), "{at:?}");
+    for k in 0..4 {
+        let (from, to) = (corners[k], corners[(k + 1) % 4]);
+        let corner = format!("G s0000001.sketch.Vertex.pa00000{}", k + 1);
+        let side = format!("G s0000001.sketch.Edge.na00000{}", k + 1);
+        let Geometry::Vertex(at) = element(&model, "k0000001", &name("Vertex", &corner)) else {
+            panic!("{corner} isn't a vertex");
+        };
+        assert!(close(at, from, 1e-9), "{corner}: {at:?}");
+        let up = name("Edge", &format!("{tip}, {corner}"));
+        let Geometry::Edge(edge) = element(&model, "k0000001", &up) else {
+            panic!("{up} isn't an edge");
+        };
+        let ends = [edge.start, edge.end];
+        assert!(
+            ends.iter().any(|p| close(*p, from, 1e-9))
+                && ends.iter().any(|p| close(*p, apex, 1e-9)),
+            "{up}: {ends:?}"
+        );
+        // From a corner 5√2 off the axis to the apex 15 above: √(50 + 225).
+        near(&up, edge.length, 275f64.sqrt(), 1e-9);
+        let Geometry::Edge(edge) = element(&model, "k0000001", &name("Edge", &side)) else {
+            panic!("{side} isn't an edge");
+        };
+        let ends = [edge.start, edge.end];
+        assert!(
+            ends.iter().any(|p| close(*p, from, 1e-9)) && ends.iter().any(|p| close(*p, to, 1e-9)),
+            "{side}: {ends:?}"
+        );
+        // The wall over side k: its triangle's centroid, the mean of its corners.
+        let wall = name("Face", &format!("{tip}, {side}"));
+        let Geometry::Face(face) = element(&model, "k0000001", &wall) else {
+            panic!("{wall} isn't a face");
+        };
+        let centroid = [0, 1, 2].map(|i| (from[i] + to[i] + apex[i]) / 3.0);
+        assert!(close(face.centroid, centroid, 1e-9), "{side}: {face:?}");
+        expected.extend([name("Vertex", &corner), up, name("Edge", &side), wall]);
+    }
+    expected.sort();
+    let both = [(model.clone(), "real"), (publish(&fake, &pyramid), "fake")];
+    for (model, kernel) in &both {
+        let mut all: Vec<String> = names(model.element_map(&id("k0000001")).unwrap())
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        all.sort();
+        assert_eq!(all, expected, "the pyramid on the {kernel} kernel");
+    }
+
+    // The cone: its circle ca000001 about pc000001 at the origin, its vertex at angle 0
+    // at (5, 0, 0).
+    let cone = lofted(
+        vec![
+            (
+                circles("s0000001", "xy", &[([0.0, 0.0], 5.0)]),
+                "s0000001",
+                0.0,
+            ),
+            (point("s0000002"), "s0000002", 15.0),
+        ],
+        true,
+    );
+    let model = publish(&real, &cone);
+    let (volume, f, e, v, valid) = built(&model, "k0000001");
+    near("cone", volume, 125.0 * PI, 1e-9);
+    assert_eq!((f, e, v, valid), (2, 3, 2, true));
+    let start = [5.0, 0.0, 0.0];
+    let circle = "G s0000001.sketch.Edge.ca000001";
+    let vertex = "G s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
+    let wall = name("Face", &format!("{tip}, {circle}"));
+    let seam = name("Edge", &format!("{tip}, {vertex}"));
+    let degenerate = name("Edge", &format!("{tip}, G {wall}"));
+    for (at, expected) in [(name("Vertex", vertex), start), (name("Vertex", tip), apex)] {
+        let Geometry::Vertex(found) = element(&model, "k0000001", &at) else {
+            panic!("{at} isn't a vertex");
+        };
+        assert!(close(found, expected, 1e-9), "{at}: {found:?}");
+    }
+    let Geometry::Edge(edge) = element(&model, "k0000001", &seam) else {
+        panic!("{seam} isn't an edge");
+    };
+    let ends = [edge.start, edge.end];
+    assert!(
+        ends.iter().any(|p| close(*p, start, 1e-9)) && ends.iter().any(|p| close(*p, apex, 1e-9)),
+        "{seam}: {ends:?}"
+    );
+    near(&seam, edge.length, 250f64.sqrt(), 1e-9);
+    let Geometry::Edge(edge) = element(&model, "k0000001", &degenerate) else {
+        panic!("{degenerate} isn't an edge");
+    };
+    assert!(
+        close(edge.start, apex, 1e-9) && close(edge.end, apex, 1e-9),
+        "{degenerate}: {edge:?}"
+    );
+    let Geometry::Edge(edge) = element(&model, "k0000001", &name("Edge", circle)) else {
+        panic!("the base circle isn't an edge");
+    };
+    assert!(
+        close(edge.start, start, 1e-9) && close(edge.end, start, 1e-9),
+        "{edge:?}"
+    );
+    near("the base circle", edge.length, 10.0 * PI, 1e-9);
+    // The wall's centroid a third of the way up the axis; the base's at the origin.
+    let Geometry::Face(face) = element(&model, "k0000001", &wall) else {
+        panic!("{wall} isn't a face");
+    };
+    assert!(close(face.centroid, [0.0, 0.0, 5.0], 1e-9), "{face:?}");
+    let base = name("Face", "M s0000001.sketch.Face1");
+    let Geometry::Face(face) = element(&model, "k0000001", &base) else {
+        panic!("{base} isn't a face");
+    };
+    assert!(close(face.centroid, [0.0, 0.0, 0.0], 1e-9), "{face:?}");
+    let mut expected = vec![
+        name("Vertex", vertex),
+        name("Vertex", tip),
+        name("Edge", circle),
+        seam,
+        degenerate,
+        wall,
+        base,
+    ];
+    expected.sort();
+    let both = [(model, "real"), (publish(&fake, &cone), "fake")];
+    for (model, kernel) in &both {
+        let mut all: Vec<String> = names(model.element_map(&id("k0000001")).unwrap())
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        all.sort();
+        assert_eq!(all, expected, "the cone on the {kernel} kernel");
+    }
+}
+
+/// A point section `id`'s point at `centre`, on xy (moved up by [`at`]).
+fn point_at(id: &str, centre: [f64; 2]) -> String {
+    point(id).replace(
+        r#""x": 0, "y": 0"#,
+        &format!(r#""x": {}, "y": {}"#, centre[0], centre[1]),
+    )
+}
+
+/// Sketches each at its height, and the loft of them in `order`, `ruled` or smooth.
+fn lofted_in(sketches: &[(String, &str, f64)], order: &[&str], ruled: bool) -> Vec<String> {
+    let mut features: Vec<String> = Vec::new();
+    for (sketch, id, z) in sketches {
+        features.extend(at(sketch.clone(), id, *z));
+    }
+    features.push(loft("loft", order, ruled, false));
+    features
+}
+
+/// Every name of loft `k0000001`, sorted, as `model`'s map holds them.
+fn all_names(model: &Model) -> Vec<String> {
+    let mut all: Vec<String> = names(model.element_map(&id("k0000001")).unwrap())
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect();
+    all.sort();
+    all
+}
+
+/// Every element of loft `k0000001` by its name, at its place: a face's centroid, an
+/// edge's middle, a vertex's point.
+fn places(model: &Model) -> std::collections::BTreeMap<String, [f64; 3]> {
+    placed(model, "k0000001", |g| match g {
+        Geometry::Face(face) => Some(face.centroid),
+        Geometry::Edge(edge) => Some(edge.middle),
+        Geometry::Vertex(point) => Some(*point),
+    })
+}
+
+/// The errors a feature that failed for its references gives.
+fn errors_of(model: &Model, feature: &str) -> Vec<silico_core::Error> {
+    match model.outcome(&id(feature)) {
+        Some(FeatureOutcome::Failed(error)) => vec![error.clone()],
+        Some(FeatureOutcome::Broken { errors, .. }) => errors.clone(),
+        other => panic!("{feature}: {other:?}"),
+    }
+}
+
+/// Whether the edge named `edge` is among the edges of the face named `face`, in built
+/// feature `feature`'s topology as its kernel reported it.
+fn bounds(model: &Model, feature: &str, face: &str, edge: &str) -> bool {
+    let map = model.element_map(&id(feature)).unwrap();
+    let (face, edge) = (
+        map.element(&parsed(model, face)).unwrap(),
+        map.element(&parsed(model, edge)).unwrap(),
+    );
+    let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&id(feature)) else {
+        panic!("{feature} isn't built");
+    };
+    let topology = &built.history.as_ref().unwrap().topology;
+    topology.face_edges[face.index as usize - 1].contains(&edge.index)
+}
+
+/// Each degenerate edge's name among `names`, `Edge(G <apex>, G <wall>)`, with its wall's.
+fn degenerate(names: &[String]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let at = name.find(", G k0000001.loft.Face(")?;
+            let wall = name.get(at + 4..name.len() - 1)?;
+            Some((name.clone(), wall.to_string()))
+        })
+        .collect()
+}
+
+/// `text` read back as a name, each feature's type from `model`'s document.
+fn parsed(model: &Model, text: &str) -> silico_core::naming::Name {
+    silico_core::naming::Name::parse(text, &|f| {
+        model
+            .document()
+            .features
+            .iter()
+            .find(|x| &x.id == f)
+            .and_then(|x| silico_core::naming::Maker::of(&x.operation))
+    })
+    .unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+fn loft_name(kind: &str, sources: &str) -> String {
+    format!("k0000001.loft.{kind}({sources})")
+}
+
+fn tip(sketch: &str) -> String {
+    format!("G {sketch}.sketch.Vertex.pp000001")
+}
+
+fn corner_of(sketch: &str, k: usize) -> String {
+    format!("G {sketch}.sketch.Vertex.pa00000{k}")
+}
+
+fn side_of(sketch: &str, k: usize) -> String {
+    format!("G {sketch}.sketch.Edge.na00000{k}")
+}
+
+/// A point, a square 10, and a point at heights 0, 10, and 20, all centred on Z, lofted in
+/// `order`, ruled or smooth.
+fn point_square_point(order: &[&str], ruled: bool) -> Vec<String> {
+    lofted_in(
+        &[
+            (point("s0000001"), "s0000001", 0.0),
+            (
+                square("s0000002", 10.0, [0.0, 0.0], 0.0, 0, false),
+                "s0000002",
+                10.0,
+            ),
+            (point("s0000003"), "s0000003", 20.0),
+        ],
+        order,
+        ruled,
+    )
+}
+
+/// The names of a point, a square 10, and a point (s0000001, s0000002, s0000003), written
+/// by hand from N14: ruled, eight walls, each by its apex and the square's side, four rim
+/// edges, and eight side edges each from a corner to an apex, ends ordered by section as
+/// `forward` runs; smooth, four walls by their sides alone, two degenerate edges a wall,
+/// one at each apex, and four side edges from apex to apex, each with its corner as cause.
+fn point_square_point_names(ruled: bool, forward: bool) -> Vec<String> {
+    let (low, high) = ("s0000001", "s0000003");
+    let mut names = vec![
+        loft_name("Vertex", &tip(low)),
+        loft_name("Vertex", &tip(high)),
+    ];
+    for k in 1..=4 {
+        let (corner, side) = (corner_of("s0000002", k), side_of("s0000002", k));
+        if ruled {
+            names.extend([
+                loft_name("Face", &format!("{}, {side}", tip(low))),
+                loft_name("Face", &format!("{}, {side}", tip(high))),
+                loft_name("Edge", &side),
+                loft_name("Vertex", &corner),
+            ]);
+            names.extend([
+                loft_name("Edge", &format!("{}, {corner}", tip(low))),
+                loft_name("Edge", &format!("{}, {corner}", tip(high))),
+            ]);
+        } else {
+            let wall = loft_name("Face", &side);
+            let (first, last) = if forward { (low, high) } else { (high, low) };
+            names.extend([
+                loft_name("Edge", &format!("{}, G {wall}", tip(low))),
+                loft_name("Edge", &format!("{}, G {wall}", tip(high))),
+                loft_name("Edge", &format!("{}, {}, {corner}", tip(first), tip(last))),
+                wall,
+            ]);
+        }
+    }
+    names.sort();
+    names
+}
+
+/// A point-ended case: what it is, its features, its faces, edges, and vertices, its volume
+/// by hand where it has a closed form, and its names by hand.
+type Case = (
+    &'static str,
+    Vec<String>,
+    (u32, u32, u32),
+    Option<f64>,
+    Vec<String>,
+);
+
+/// A loft run both ways: what it is, its features each way, and each side edge's name each
+/// way.
+type Reversed = (
+    &'static str,
+    Vec<String>,
+    Vec<String>,
+    Vec<(String, String)>,
+);
+
+#[test]
+fn point_ended_lofts_name_each_wall_by_both_its_ends_and_each_degenerate_edge_by_its_apex() {
+    // Fable's ruling within scheme 10 (docs/design/m2.7-naming.md, N14): a ruled wall by both
+    // ends of its span, a face section's curve or a point section's point; a smooth wall by
+    // its curves alone; a degenerate edge (both ends at one apex) by the apex and its one
+    // wall, never `U` and a place. Each case's names written out by hand, its counts as the
+    // real kernel's rule has them (a degenerate edge only where a curved piece meets a
+    // point: a flat wall meets it at its corner alone), and its volume by hand where it has
+    // a closed form; the real kernel and the fake give the same names.
+    let real = engine();
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
+    let order = ["s0000001", "s0000002", "s0000003"];
+    let square_at = |id: &str, z: f64| {
+        (
+            square(id, 10.0, [0.0, 0.0], 0.0, 0, false),
+            id.to_string(),
+            z,
+        )
+    };
+    // Ruled point, circle r 5, square 10 at 0, 10, 20: the square's corners' rays cut the
+    // circle at 45°, 135°, 225°, and 315°, and the circle's vertex's at 0° cuts the square's
+    // side na000002, so five columns: five walls in the first span, each a piece of the
+    // circle to the apex, named alike but for its start column's cause; each a cone's piece
+    // and so with a degenerate edge at the apex.
+    let pcs = {
+        let mut names: Vec<String> = Vec::new();
+        let circle = "G s0000002.sketch.Edge.ca000001";
+        let vertex = "G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
+        let low = tip("s0000001");
+        let mut causes = vec![vertex.to_string()];
+        causes.extend((1..=4).map(|k| corner_of("s0000003", k)));
+        for cause in &causes {
+            let wall = loft_name("Face", &format!("{low}, {cause}, {circle}"));
+            names.push(loft_name("Edge", &format!("{low}, G {wall}")));
+            names.push(wall);
+        }
+        // The second span's walls on the square's uncut sides, named by their two curves.
+        let upper = |k: usize| loft_name("Face", &format!("{circle}, {}", side_of("s0000003", k)));
+        let cut_side = |start: &str| {
+            loft_name(
+                "Face",
+                &format!("{start}, {circle}, {}", side_of("s0000003", 2)),
+            )
+        };
+        let lower = |cause: &str| loft_name("Face", &format!("{low}, {cause}, {circle}"));
+        names.extend([
+            loft_name("Vertex", &low),
+            loft_name("Vertex", vertex),
+            loft_name("Vertex", &format!("{vertex}, {}", side_of("s0000003", 2))),
+            loft_name("Edge", &format!("{low}, {vertex}")),
+            loft_name("Edge", &format!("{vertex}, {}", side_of("s0000003", 2))),
+            loft_name("Face", "G s0000003.sketch.Face1"),
+            cut_side(vertex),
+            cut_side(&corner_of("s0000003", 2)),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", cut_side(vertex), lower(vertex)),
+            ),
+            loft_name(
+                "Edge",
+                &format!(
+                    "U {}, {}",
+                    cut_side(&corner_of("s0000003", 2)),
+                    lower(&corner_of("s0000003", 2))
+                ),
+            ),
+            loft_name(
+                "Edge",
+                &format!(
+                    "U k0000001.loft.Face(G s0000003.sketch.Face1), {}",
+                    cut_side(vertex)
+                ),
+            ),
+            loft_name(
+                "Edge",
+                &format!(
+                    "U k0000001.loft.Face(G s0000003.sketch.Face1), {}",
+                    cut_side(&corner_of("s0000003", 2))
+                ),
+            ),
+        ]);
+        for k in 1..=4 {
+            let corner = corner_of("s0000003", k);
+            names.extend([
+                loft_name("Vertex", &corner),
+                loft_name("Vertex", &format!("{corner}, {circle}")),
+                loft_name("Edge", &format!("{low}, {corner}, {circle}")),
+                loft_name("Edge", &format!("{corner}, {circle}")),
+            ]);
+            if k != 2 {
+                names.extend([
+                    upper(k),
+                    loft_name("Edge", &side_of("s0000003", k)),
+                    loft_name("Edge", &format!("U {}, {}", upper(k), lower(&corner))),
+                ]);
+            }
+        }
+        names.sort();
+        names
+    };
+    // A square 10 ruled to a point, either way: its walls name the point; smooth (two
+    // sections, which OCCT rules however asked) they don't.
+    let single = |point_first: bool, ruled: bool| {
+        let (square_end, apex) = if point_first {
+            ("G s0000002.sketch.Face1", tip("s0000001"))
+        } else {
+            ("M s0000002.sketch.Face1", tip("s0000003"))
+        };
+        let mut names = vec![loft_name("Face", square_end), loft_name("Vertex", &apex)];
+        for c in 1..=4 {
+            let (corner, side) = (corner_of("s0000002", c), side_of("s0000002", c));
+            let wall = if ruled {
+                format!("{apex}, {side}")
+            } else {
+                side.clone()
+            };
+            let up = format!("{apex}, {corner}");
+            names.extend([
+                loft_name("Face", &wall),
+                loft_name("Edge", &side),
+                loft_name("Edge", &up),
+                loft_name("Vertex", &corner),
+            ]);
+        }
+        names.sort();
+        names
+    };
+    let cases: Vec<Case> = vec![
+        (
+            "ruled point, square, point",
+            point_square_point(&order, true),
+            (8, 12, 6),
+            // Two pyramids of base 100 and height 10.
+            Some(2000.0 / 3.0),
+            point_square_point_names(true, true),
+        ),
+        (
+            "smooth point, square, point",
+            point_square_point(&order, false),
+            (4, 12, 2),
+            None,
+            point_square_point_names(false, true),
+        ),
+        (
+            "smooth point, circle, point",
+            lofted_in(
+                &[
+                    (point("s0000001"), "s0000001", 0.0),
+                    (
+                        circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+                        "s0000002",
+                        10.0,
+                    ),
+                    (point("s0000003"), "s0000003", 20.0),
+                ],
+                &order,
+                false,
+            ),
+            (1, 3, 2),
+            None,
+            {
+                let wall = loft_name("Face", "G s0000002.sketch.Edge.ca000001");
+                let mut names = vec![
+                    loft_name("Edge", &format!("{}, G {wall}", tip("s0000001"))),
+                    loft_name("Edge", &format!("{}, G {wall}", tip("s0000003"))),
+                    loft_name(
+                        "Edge",
+                        &format!(
+                            "{}, {}, G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)",
+                            tip("s0000001"),
+                            tip("s0000003")
+                        ),
+                    ),
+                    loft_name("Vertex", &tip("s0000001")),
+                    loft_name("Vertex", &tip("s0000003")),
+                    wall,
+                ];
+                names.sort();
+                names
+            },
+        ),
+        (
+            "ruled square, point",
+            lofted_in(
+                &[
+                    (square_at("s0000002", 10.0).0, "s0000002", 10.0),
+                    (point("s0000003"), "s0000003", 20.0),
+                ],
+                &["s0000002", "s0000003"],
+                true,
+            ),
+            (5, 8, 5),
+            Some(1000.0 / 3.0),
+            single(false, true),
+        ),
+        (
+            "ruled point, square",
+            lofted_in(
+                &[
+                    (point("s0000001"), "s0000001", 0.0),
+                    (square_at("s0000002", 10.0).0, "s0000002", 10.0),
+                ],
+                &["s0000001", "s0000002"],
+                true,
+            ),
+            (5, 8, 5),
+            Some(1000.0 / 3.0),
+            single(true, true),
+        ),
+        (
+            "smooth square, point",
+            lofted_in(
+                &[
+                    (square_at("s0000002", 10.0).0, "s0000002", 10.0),
+                    (point("s0000003"), "s0000003", 20.0),
+                ],
+                &["s0000002", "s0000003"],
+                false,
+            ),
+            (5, 8, 5),
+            Some(1000.0 / 3.0),
+            single(false, false),
+        ),
+        (
+            "ruled point, circle, square",
+            lofted_in(
+                &[
+                    (point("s0000001"), "s0000001", 0.0),
+                    (
+                        circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+                        "s0000002",
+                        10.0,
+                    ),
+                    (square_at("s0000003", 20.0).0, "s0000003", 20.0),
+                ],
+                &order,
+                true,
+            ),
+            (11, 25, 11),
+            // A cone, 25π · 10 / 3, and L6's prismatoid 10 high, (h/6)(A₀ + 4Aₘ + A₁) =
+            // (10/3)(100 + 25π + 200√2/π) (its middle section's area by hand, as L6's).
+            Some(250.0 * PI / 3.0 + 10.0 / 3.0 * (100.0 + 25.0 * PI + 200.0 * SQRT2 / PI)),
+            pcs,
+        ),
+    ];
+    for (what, features, counts, volume, expected) in &cases {
+        let model = publish(&real, features);
+        let (v, f, e, n, valid) = built(&model, "k0000001");
+        assert_eq!(
+            (f, e, n, valid),
+            (counts.0, counts.1, counts.2, true),
+            "{what}"
+        );
+        if let Some(volume) = volume {
+            near(what, v, *volume, 1e-9);
+        }
+        assert_eq!(&all_names(&model), expected, "{what} on the real kernel");
+        let faked = publish(&fake, features);
+        assert_eq!(&all_names(&faked), expected, "{what} on the fake kernel");
+        // Each degenerate edge is an edge of the wall its name gives, on either kernel: not
+        // another wall at the same apex. A curved piece beside a point has one, a flat
+        // triangle none: the smooth point, square, point's four walls two each, the smooth
+        // circle's one wall two, the ruled point, circle, square's five cone pieces one each.
+        let curved = match *what {
+            "smooth point, square, point" => 8,
+            "smooth point, circle, point" => 2,
+            "ruled point, circle, square" => 5,
+            _ => 0,
+        };
+        assert_eq!(degenerate(expected).len(), curved, "{what}");
+        for (edge, wall) in degenerate(expected) {
+            for (kernel, model) in [("real", &model), ("fake", &faked)] {
+                assert!(
+                    bounds(model, "k0000001", &wall, &edge),
+                    "{what} on the {kernel} kernel: {edge} isn't an edge of {wall}"
+                );
+            }
+        }
+        // Every name reads back as itself and finds its element.
+        let map = model.element_map(&id("k0000001")).unwrap();
+        for text in expected {
+            let name = parsed(&model, text);
+            assert_eq!(&name.to_string(), text);
+            assert!(map.element(&name).is_some(), "{what}: {text}");
+        }
+    }
+
+    // Each wall and degenerate edge where the hand puts it: the ruled point, square, point's
+    // walls below the square's plane (z = 10) name the low point, those above the high one;
+    // every degenerate edge lies at the apex it names.
+    for ruled in [true, false] {
+        let model = publish(&real, &point_square_point(&order, ruled));
+        let map = model.element_map(&id("k0000001")).unwrap();
+        for (name, at) in places(&model) {
+            assert!(!map.is_unstable(&parsed(&model, &name)), "{name}");
+            assert!(
+                !name.contains('~') && !name.contains('/') && !name.contains("(U"),
+                "{name}"
+            );
+            if ruled && name.starts_with("k0000001.loft.Face(G s0000001") {
+                assert!(at[2] < 10.0, "{name}: {at:?}");
+            }
+            if ruled && name.starts_with("k0000001.loft.Face(G s0000003") {
+                assert!(at[2] > 10.0, "{name}: {at:?}");
+            }
+            if name.contains(", G k0000001.loft.Face(") {
+                let z = if name.starts_with("k0000001.loft.Edge(G s0000001") {
+                    0.0
+                } else {
+                    20.0
+                };
+                assert!(close(at, [0.0, 0.0, z], 1e-9), "{name}: {at:?}");
+            }
+        }
+    }
+    // The old forms find nothing: the smooth wall's degenerate edges by their place among
+    // its edges.
+    let model = publish(&real, &point_square_point(&order, false));
+    let map = model.element_map(&id("k0000001")).unwrap();
+    for place in ["1/2", "2/2"] {
+        let old = format!(
+            "k0000001.loft.Edge(U{place} k0000001.loft.Face(G s0000002.sketch.Edge.na000001))"
+        );
+        assert!(map.element(&parsed(&model, &old)).is_none(), "{old}");
+    }
+}
+
+#[test]
+fn a_square_put_in_place_of_a_point_section_keeps_the_names_of_the_walls_to_the_other_point() {
+    // Squares 20 and 10 and a point at 0, 10, and 20, ruled, then the first square made a
+    // point: the walls from the square 10 to the high point name the point and the square's
+    // sides, whatever is at the first span's other end, so each keeps its name and place.
+    let engine = engine();
+    let ends = |first: String| {
+        publish(
+            &engine,
+            &lofted_in(
+                &[
+                    (first, "s0000001", 0.0),
+                    (
+                        square("s0000002", 10.0, [0.0, 0.0], 0.0, 0, false),
+                        "s0000002",
+                        10.0,
+                    ),
+                    (point("s0000003"), "s0000003", 20.0),
+                ],
+                &["s0000001", "s0000002", "s0000003"],
+                true,
+            ),
+        )
+    };
+    let before = places(&ends(square("s0000001", 20.0, [0.0, 0.0], 0.0, 0, false)));
+    let after = places(&ends(point("s0000001")));
+    for k in 1..=4 {
+        let wall = loft_name(
+            "Face",
+            &format!("{}, {}", tip("s0000003"), side_of("s0000002", k)),
+        );
+        let (a, b) = (before.get(&wall), after.get(&wall));
+        assert!(
+            a.zip(b).is_some_and(|(a, b)| close(*a, *b, 1e-9)),
+            "{wall}: {a:?} {b:?}"
+        );
+    }
+}
+
+#[test]
+fn a_point_ended_loft_run_the_other_way_renames_only_what_lists_two_sources_of_a_role() {
+    // Fable's order (2026-12-13, N14): a name's sources by role (a point section's point,
+    // then any other vertex, a curve, a face), then section, then name. Run the other way
+    // ([s3, s2, s1]), a name keeps itself unless it lists two sources of one role from two
+    // sections, is an end face, or is made from a renamed name; each rename is loud, no
+    // name it had naming any element after. By hand, on the real and the fake kernel:
+    // - a ruled point, square, point keeps all 8/12/6 names and places (its walls and side
+    //   edges each list one apex, then one corner or curve);
+    // - a smooth point, square, point renames its 4 side edges, `Edge(G low, G high, G
+    //   corner)` listing its two points the other way;
+    // - a smooth point, circle, point renames its seam alike;
+    // - a ruled point, circle, square keeps 5 faces, 18 edges, and 11 vertices, and renames
+    //   6 faces and 7 edges: the 5 walls between the circle and the square (two curves, or
+    //   a cause and two curves), the square's end face (G, the last section's, now M, the
+    //   first's), the circle's 5 arcs named from those walls above, and the cut side's 2
+    //   halves named from the end face and a wall.
+    let engine = engine();
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
+    let forward = ["s0000001", "s0000002", "s0000003"];
+    let back = ["s0000003", "s0000002", "s0000001"];
+    let (low, high) = (tip("s0000001"), tip("s0000003"));
+    let circle_between = |order: &[&str], last: String, ruled: bool| {
+        lofted_in(
+            &[
+                (point("s0000001"), "s0000001", 0.0),
+                (
+                    circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+                    "s0000002",
+                    10.0,
+                ),
+                (last, "s0000003", 20.0),
+            ],
+            order,
+            ruled,
+        )
+    };
+    let vertex = "G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
+    let circle = "G s0000002.sketch.Edge.ca000001";
+    // Each case: its two ways, and each name it renames, as named forward and back.
+    let mut cases: Vec<Reversed> = Vec::new();
+    for ruled in [true, false] {
+        let renamed = if ruled {
+            Vec::new()
+        } else {
+            (1..=4)
+                .map(|k| {
+                    let corner = corner_of("s0000002", k);
+                    (
+                        loft_name("Edge", &format!("{low}, {high}, {corner}")),
+                        loft_name("Edge", &format!("{high}, {low}, {corner}")),
+                    )
+                })
+                .collect()
+        };
+        cases.push((
+            if ruled {
+                "ruled point, square, point"
+            } else {
+                "smooth point, square, point"
+            },
+            point_square_point(&forward, ruled),
+            point_square_point(&back, ruled),
+            renamed,
+        ));
+    }
+    cases.push((
+        "smooth point, circle, point",
+        circle_between(&forward, point("s0000003"), false),
+        circle_between(&back, point("s0000003"), false),
+        vec![(
+            loft_name("Edge", &format!("{low}, {high}, {vertex}")),
+            loft_name("Edge", &format!("{high}, {low}, {vertex}")),
+        )],
+    ));
+    // The ruled point, circle, square's renames: its upper walls' curves swap their order,
+    // the end face is the first section's, and what's named from them follows.
+    let square_last = square("s0000003", 10.0, [0.0, 0.0], 0.0, 0, false);
+    let lower = |cause: &str| loft_name("Face", &format!("{low}, {cause}, {circle}"));
+    let end = |modified: bool| {
+        loft_name(
+            "Face",
+            if modified {
+                "M s0000003.sketch.Face1"
+            } else {
+                "G s0000003.sketch.Face1"
+            },
+        )
+    };
+    let side2 = side_of("s0000003", 2);
+    let cut_side = |start: &str, run: bool| {
+        if run {
+            loft_name("Face", &format!("{start}, {circle}, {side2}"))
+        } else {
+            loft_name("Face", &format!("{start}, {side2}, {circle}"))
+        }
+    };
+    let upper = |k: usize, run: bool| {
+        let side = side_of("s0000003", k);
+        if run {
+            loft_name("Face", &format!("{circle}, {side}"))
+        } else {
+            loft_name("Face", &format!("{side}, {circle}"))
+        }
+    };
+    let mut renamed = vec![(end(false), end(true))];
+    for start in [vertex.to_string(), corner_of("s0000003", 2)] {
+        renamed.push((cut_side(&start, true), cut_side(&start, false)));
+        renamed.push((
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", cut_side(&start, true), lower(&start)),
+            ),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", cut_side(&start, false), lower(&start)),
+            ),
+        ));
+        renamed.push((
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", end(false), cut_side(&start, true)),
+            ),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", end(true), cut_side(&start, false)),
+            ),
+        ));
+    }
+    for k in [1, 3, 4] {
+        let corner = corner_of("s0000003", k);
+        renamed.push((upper(k, true), upper(k, false)));
+        renamed.push((
+            loft_name("Edge", &format!("U {}, {}", upper(k, true), lower(&corner))),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", upper(k, false), lower(&corner)),
+            ),
+        ));
+    }
+    cases.push((
+        "ruled point, circle, square",
+        circle_between(&forward, square_last.clone(), true),
+        circle_between(&back, square_last, true),
+        renamed,
+    ));
+    for (what, there, back_again, renamed) in &cases {
+        let faces = renamed
+            .iter()
+            .filter(|(was, _)| was.starts_with("k0000001.loft.Face("))
+            .count();
+        let edges = renamed
+            .iter()
+            .filter(|(was, _)| was.starts_with("k0000001.loft.Edge("))
+            .count();
+        let expected = match *what {
+            "ruled point, square, point" => (0, 0),
+            "smooth point, square, point" => (0, 4),
+            "smooth point, circle, point" => (0, 1),
+            _ => (6, 7),
+        };
+        assert_eq!((faces, edges), expected, "{what}");
+        for (kernel, engine_names) in [
+            (
+                "real",
+                (
+                    all_names(&publish(&engine, there)),
+                    all_names(&publish(&engine, back_again)),
+                ),
+            ),
+            (
+                "fake",
+                (
+                    all_names(&publish(&fake, there)),
+                    all_names(&publish(&fake, back_again)),
+                ),
+            ),
+        ] {
+            let (a, b) = engine_names;
+            let mut after: Vec<String> = a
+                .iter()
+                .map(|name| match renamed.iter().find(|(was, _)| was == name) {
+                    Some((_, now)) => now.clone(),
+                    None => name.clone(),
+                })
+                .collect();
+            after.sort();
+            assert_eq!(b, after, "{what} run the other way on the {kernel} kernel");
+            for (was, now) in renamed {
+                assert!(a.contains(was), "{what} on the {kernel} kernel: no {was}");
+                assert!(
+                    !b.contains(was),
+                    "{what} on the {kernel} kernel: {was} kept"
+                );
+                assert!(b.contains(now), "{what} on the {kernel} kernel: no {now}");
+            }
+        }
+        // Each name, kept or renamed, at its place on the real kernel.
+        let (a, b) = (
+            places(&publish(&engine, there)),
+            places(&publish(&engine, back_again)),
+        );
+        assert_eq!(a.len(), b.len(), "{what}");
+        for (name, at) in &a {
+            let now = renamed
+                .iter()
+                .find(|(was, _)| was == name)
+                .map_or(name, |(_, now)| now);
+            let moved = b
+                .get(now)
+                .unwrap_or_else(|| panic!("{what}: no {now}: {b:#?}"));
+            assert!(close(*at, *moved, 1e-9), "{what}: {now}");
+        }
+    }
+    // The point, square, point's names each way, written by hand, on both kernels.
+    for ruled in [true, false] {
+        for (order, forward_names) in [(&forward, true), (&back, false)] {
+            let features = point_square_point(order, ruled);
+            let hand = point_square_point_names(ruled, forward_names);
+            for (kernel, names) in [
+                ("real", all_names(&publish(&engine, &features))),
+                ("fake", all_names(&publish(&fake, &features))),
+            ] {
+                assert_eq!(names, hand, "ruled {ruled}, {order:?}, the {kernel} kernel");
+            }
+        }
+    }
+    // A chamfer of 0.5 on the ruled loft's side edge from the low point to corner pa000001,
+    // (0, 0, 0) to (-5, -5, 10), `Edge(G <low point>, G <corner>)` either way: built both
+    // ways, valid, and the same. It's the solid cut by the plane through the two lines, one
+    // in each wall at the edge, parallel to it and 0.5 from it (normal -(1, 1, 1)/sqrt 3,
+    // 0.316228 from the origin), cutting off the edge's two ends and leaving a hexagon: 9
+    // faces, 17 edges, and 10 vertices, of volume 665.1940527945421 and centre of mass
+    // (0.0053329047757306, 0.0053329047757306, 10.0106658095515), by half-spaces and
+    // tetrahedra in Python, no Silico code (/tmp/loft10/py/chamfer.py). Every side edge's
+    // chamfer leaves that volume, by the pyramids' symmetry; the centre, moved off the
+    // chamfered corner, says which edge it was.
+    let edge = loft_name(
+        "Edge",
+        &format!("{}, {}", tip("s0000001"), corner_of("s0000002", 1)),
+    );
+    let chamfer = format!(
+        r#"{{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "k0000001", "edges": ["{edge}"], "size": {{"distance": 0.5}}}}"#
+    );
+    for order in [&forward, &back] {
+        let mut features = point_square_point(order, true);
+        features.push(chamfer.clone());
+        let model = publish(&engine, &features);
+        let (volume, f, e, v, valid) = built(&model, "c0000001");
+        assert_eq!((f, e, v, valid), (9, 17, 10, true), "{order:?}");
+        near("the chamfer", volume, 665.1940527945421, 1e-9);
+        let Some(FeatureOutcome::Built {
+            built: chamfered, ..
+        }) = model.outcome(&id("c0000001"))
+        else {
+            panic!("{order:?}: the chamfer isn't built");
+        };
+        let centre = chamfered.summary().unwrap().center;
+        assert!(
+            close(
+                centre,
+                [0.0053329047757306, 0.0053329047757306, 10.0106658095515],
+                1e-9
+            ),
+            "{order:?}: {centre:?}"
+        );
+    }
+}
+
+#[test]
+fn a_side_edge_between_two_squares_is_renamed_loudly_when_they_swap() {
+    // Squares 10 at z 0 and 10, ruled, a box: the side edge from the first's corner
+    // pa000001 to the second's lists two corners, sources of one role, by section, so with
+    // the sections swapped it's named with its ends swapped (N14's residual), and a chamfer
+    // of 0.5 on it, which removes a prism of a right triangle with legs 0.5 along the edge's
+    // 10, 1,000 - 10 x 0.5^2 / 2 = 998.75 left, breaks as `reference_broken`, never
+    // re-pointed, the swapped edge its first candidate.
+    let engine = engine();
+    let sketches = [
+        (
+            square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+            "s0000001",
+            0.0,
+        ),
+        (
+            square("s0000002", 10.0, [0.0, 0.0], 0.0, 0, false),
+            "s0000002",
+            10.0,
+        ),
+    ];
+    let edge = loft_name(
+        "Edge",
+        &format!("{}, {}", corner_of("s0000001", 1), corner_of("s0000002", 1)),
+    );
+    let swapped = loft_name(
+        "Edge",
+        &format!("{}, {}", corner_of("s0000002", 1), corner_of("s0000001", 1)),
+    );
+    let chamfer = format!(
+        r#"{{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "k0000001", "edges": ["{edge}"], "size": {{"distance": 0.5}}}}"#
+    );
+    let mut there = lofted_in(&sketches, &["s0000001", "s0000002"], true);
+    there.push(chamfer.clone());
+    let model = publish(&engine, &there);
+    let (volume, f, e, v, valid) = built(&model, "c0000001");
+    assert_eq!((f, e, v, valid), (7, 15, 10, true));
+    near("the chamfer", volume, 998.75, 1e-9);
+    let mut back_again = lofted_in(&sketches, &["s0000002", "s0000001"], true);
+    back_again.push(chamfer);
+    let model = publish(&engine, &back_again);
+    assert!(all_names(&model).contains(&swapped), "{swapped}");
+    let errors = errors_of(&model, "c0000001");
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.code(), ErrorCode::ReferenceBroken, "{error:?}");
+    assert_eq!(
+        error.candidates().first().map(String::as_str),
+        Some(swapped.as_str()),
+        "{error:?}"
+    );
+}
+
+/// The double pyramid's wall below the square's side na000001, from the low point.
+fn lower_wall(low: &str) -> String {
+    loft_name("Face", &format!("{}, {}", tip(low), side_of("s0000002", 1)))
+}
+
+/// A point at `low` (z = 0), the square 10 at `z`, and a point at the origin of z = 20,
+/// sketches `low`, s0000002, and s0000003, ruled in `order`, and `more` after.
+fn double_pyramid(low: &str, at: [f64; 2], z: f64, order: &[&str], more: &[String]) -> Vec<String> {
+    let mut features = lofted_in(
+        &[
+            (point_at(low, at), low, 0.0),
+            (
+                square("s0000002", 10.0, [0.0, 0.0], 0.0, 0, false),
+                "s0000002",
+                z,
+            ),
+            (point("s0000003"), "s0000003", 20.0),
+        ],
+        order,
+        true,
+    );
+    features.extend(more.iter().cloned());
+    features
+}
+
+#[test]
+fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_and_moves() {
+    // The double pyramid (a point, a square 10 at 10, a point at 20, ruled) and its wall
+    // below the square's side na000001, `Face(G s0000001…pp000001, G s0000002…na000001)`:
+    // shelled away inside, a sketch on it, and the loft mirrored about it, as drawn, with
+    // the sections run the other way, the square moved to 12, and the low point moved to
+    // (1, 0): the wall keeps its name, and each feature is on that wall, by hand.
+    // - The sketch's plane is the wall's: through the low point and the corners (±5, -5, z),
+    //   so square to (0, z, 5) (the cross product of the corners less the point, by hand):
+    //   (0, 2, 1)/√5 with the square at 10, whichever way and wherever the point is on the
+    //   x axis, and (0, 12, 5)/13 at 12. The opposite wall's is (0, -2, 1)/√5.
+    // - The mirror is the loft and its copy, twice the loft's volume, 2 · 2,000/3, the copy
+    //   wholly on the wall's far side; its box by hand, each vertex p reflected as
+    //   p - 2((p - a) · m / |m|²) m, m the wall's normal above and a the low point: at 10,
+    //   the top point (0, 0, 20) goes to (0, -16, 12) and the far corners (±5, 5, 10) to
+    //   (±5, -11, 2), the near ones staying, so the box is x -5 to 5, y -16 to 5, and z 0 to
+    //   20; at 12, the top point goes to (0, -2,400/169, 20 - 1,000/169) and the far corners
+    //   to (±5, 5 - 2,880/169, 12 - 1,200/169), y from -2,400/169.
+    // - The shell finds its face, but OCCT can't hollow a solid whose walls meet at a point
+    //   (each a ruled Bezier patch with one side shrunk to it), wall 1 joined by
+    //   intersection or by arc, or 0.5 joined by intersection: its refusal is the kernel's,
+    //   never the reference's, OCCT's solid back unchanged, or, with the point moved and
+    //   joined by intersection, not valid. What a shell 1 would give by hand, 325.589905 as
+    //   drawn, 320.649667 with the square at 12, and 325.878592 with the point moved (by
+    //   half-spaces and the divergence theorem in Python), is recorded for when it can.
+    // Then the low point's sketch replaced in the loft by another's: each reference is
+    // `reference_broken`, never re-pointed, offering the two walls on the same side, tied,
+    // by name: the one above, then the one from the new point.
+    let engine = engine();
+    let shell = |low: &str, thickness: &str, join: &str| {
+        super::shells::shell(
+            "h0000001",
+            "k0000001",
+            &[&lower_wall(low)],
+            thickness,
+            "inside",
+            join,
+        )
+    };
+    let on = |low: &str| {
+        format!(
+            r#"{{"id": "s0000009", "type": "sketch", "v": 1, "name": "On the wall", "plane": {{"face": "{}", "x": "+x", "reversed": false}}, "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []}}"#,
+            lower_wall(low)
+        )
+    };
+    let mirror = |low: &str| {
+        super::pattern_docs::mirror(
+            "m0000001",
+            "k0000001",
+            r#"{"type": "solid"}"#,
+            &lower_wall(low),
+        )
+    };
+    let forward = ["s0000001", "s0000002", "s0000003"];
+    let back = ["s0000003", "s0000002", "s0000001"];
+    let at_10 = (
+        [0.0, 2.0 / 5f64.sqrt(), 1.0 / 5f64.sqrt()],
+        [[-5.0, -16.0, 0.0], [5.0, 5.0, 20.0]],
+    );
+    let at_12 = (
+        [0.0, 12.0 / 13.0, 5.0 / 13.0],
+        [[-5.0, -2400.0 / 169.0, 0.0], [5.0, 5.0, 20.0]],
+    );
+    for (what, at, z, order, (normal, bounds), moved) in [
+        ("as drawn", [0.0, 0.0], 10.0, forward, at_10, false),
+        ("run the other way", [0.0, 0.0], 10.0, back, at_10, false),
+        ("the square at 12", [0.0, 0.0], 12.0, forward, at_12, false),
+        (
+            "the low point at (1, 0)",
+            [1.0, 0.0],
+            10.0,
+            forward,
+            at_10,
+            true,
+        ),
+    ] {
+        for (thickness, join) in [("1", "intersection"), ("1", "arc"), ("0.5", "intersection")] {
+            let model = publish(
+                &engine,
+                &double_pyramid(
+                    "s0000001",
+                    at,
+                    z,
+                    &order,
+                    &[shell("s0000001", thickness, join)],
+                ),
+            );
+            let error = failure(&model, "h0000001");
+            let refused = if moved && join == "intersection" {
+                ErrorCode::InvalidResult
+            } else {
+                ErrorCode::KernelFailed
+            };
+            assert_eq!(
+                error.code(),
+                refused,
+                "{what}, {thickness} {join}: {error:?}"
+            );
+            assert!(error.candidates().is_empty(), "{what}: {error:?}");
+        }
+        let model = publish(
+            &engine,
+            &double_pyramid("s0000001", at, z, &order, &[on("s0000001")]),
+        );
+        assert!(
+            matches!(
+                model.outcome(&id("s0000009")),
+                Some(FeatureOutcome::Sketch(_))
+            ),
+            "{what}: {:?}",
+            model.outcome(&id("s0000009"))
+        );
+        let frame = model.frame(&id("s0000009")).unwrap();
+        let square = cross(frame.x, frame.y);
+        assert!(
+            (dot(square, normal).abs() - 1.0).abs() <= 1e-9,
+            "{what}: {frame:?}"
+        );
+        let low = [at[0], at[1], 0.0];
+        assert!(
+            dot(sub(frame.origin, low), normal).abs() <= 1e-9,
+            "{what}: {frame:?}"
+        );
+        let model = publish(
+            &engine,
+            &double_pyramid("s0000001", at, z, &order, &[mirror("s0000001")]),
+        );
+        near(what, built(&model, "m0000001").0, 4000.0 / 3.0, 1e-9);
+        let Some(FeatureOutcome::Built {
+            built: mirrored, ..
+        }) = model.outcome(&id("m0000001"))
+        else {
+            panic!("{what}: the mirror isn't built");
+        };
+        let [lowest, highest] = mirrored.summary().unwrap().bounds.unwrap();
+        assert!(
+            close(lowest, bounds[0], 1e-6) && close(highest, bounds[1], 1e-6),
+            "{what}: {lowest:?} {highest:?}"
+        );
+    }
+    // The low point's sketch replaced in the loft by s0000004's, at the same place, s0000001
+    // still drawn after it (so each name still reads, and only its look-up fails).
+    let replaced = ["s0000004", "s0000002", "s0000003"];
+    let offered = lower_wall("s0000004");
+    let upper = loft_name(
+        "Face",
+        &format!("{}, {}", tip("s0000003"), side_of("s0000002", 1)),
+    );
+    for (feature, more) in [
+        ("h0000001", shell("s0000001", "1", "intersection")),
+        ("s0000009", on("s0000001")),
+        ("m0000001", mirror("s0000001")),
+    ] {
+        let model = publish(
+            &engine,
+            &double_pyramid(
+                "s0000004",
+                [0.0, 0.0],
+                10.0,
+                &replaced,
+                &[point("s0000001"), more],
+            ),
+        );
+        let errors = errors_of(&model, feature);
+        let [error] = errors.as_slice() else {
+            panic!("{feature}: {errors:?}");
+        };
+        assert_eq!(
+            error.code(),
+            ErrorCode::ReferenceBroken,
+            "{feature}: {error:?}"
+        );
+        // The two walls on the same side, below from the new point and above from the top
+        // one, each share the side and lack the old point, so they tie, and the ranking,
+        // which has no place to go by, lists them by name: the wall above first, then the
+        // one from the new point.
+        assert_eq!(
+            error.candidates(),
+            [upper.as_str(), offered.as_str()],
+            "{feature}: {error:?}"
+        );
+        // Tied, and seen to be: both share the side and lack the old point alike.
+        let [first, second] = error.ranking() else {
+            panic!("{feature}: {error:?}");
+        };
+        assert_eq!(first, second, "{feature}: {error:?}");
+    }
 }

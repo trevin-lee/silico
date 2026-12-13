@@ -973,6 +973,43 @@
             "type": "object"
           },
           {
+            "description": "`base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned\nabout its line on the plane until it makes `angle` with the plane's normal, the pull,\nleaning away from the pull's side, or toward it where `reversed`; every face tangent to\none listed drafted with it (docs/ports/draft.md, section 7.2).",
+            "properties": {
+              "angle": {
+                "$ref": "#/$defs/Angle"
+              },
+              "base": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "faces": {
+                "items": {
+                  "$ref": "#/$defs/ElementName"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "neutral": {
+                "$ref": "#/$defs/NeutralPlane"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "draft",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "base",
+              "faces",
+              "angle",
+              "neutral",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
             "properties": {
               "base": {
@@ -1277,7 +1314,7 @@
         "type": "object"
       },
       "HelixExtent": {
-        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.",
+        "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1300,6 +1337,56 @@
               "type",
               "pitch",
               "height",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pitch": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "pitch_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "pitch",
+              "turns",
+              "reversed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "$ref": "#/$defs/Length"
+              },
+              "reversed": {
+                "type": "boolean"
+              },
+              "turns": {
+                "$ref": "#/$defs/Proportion"
+              },
+              "type": {
+                "const": "height_turns",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "height",
+              "turns",
               "reversed"
             ],
             "type": "object"
@@ -1579,6 +1666,17 @@
           "gap"
         ],
         "type": "object"
+      },
+      "NeutralPlane": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginPlane"
+          },
+          {
+            "$ref": "#/$defs/ElementName"
+          }
+        ],
+        "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull."
       },
       "OriginAxis": {
         "description": "One of the model's axes from the origin, along +X, +Y, or +Z, as the origin's planes are\n`xy`, `xz`, `yz`; its sense is a pattern's `reversed`'s alone. Not a revolve's `x_axis`,\nwhich is its sketch's, nor a face sketch's `+x`.",

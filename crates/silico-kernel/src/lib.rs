@@ -241,6 +241,46 @@ mod ffi {
         diagonal: f64,
     }
 
+    /// How a sweep along a path turns its profile (`silico_protocol::SweepOrientation`).
+    #[repr(u8)]
+    enum SweepMode {
+        Follow,
+        Fixed,
+    }
+
+    /// How a sweep along a path is made: the path's sketch plane, its orientation, and
+    /// whether the path is closed.
+    struct SweepHow {
+        plane: FacePlane,
+        orientation: SweepMode,
+        closed: bool,
+    }
+
+    /// Where OCCT would place each of a profile's loops along a path, its outer first, as a
+    /// distance along the path from its first point, and the path's length as OCCT's law
+    /// measures it; or, `moved`, nothing, the face reversed or moved, not as `make_faces`
+    /// makes it.
+    struct SweepPlaces {
+        moved: bool,
+        placements: Vec<f64>,
+        length: f64,
+    }
+
+    /// A sweep's start and end faces, by their numbers in its result (an open path's, on
+    /// OCCT's first and last shapes; a closed path's none).
+    struct EndFaces {
+        start: Vec<u32>,
+        end: Vec<u32>,
+    }
+
+    /// What a sweep along a path found when it built nothing: the first loop whose pipe
+    /// wasn't done (from 0, or -1), with OCCT's status by the bridge's number
+    /// (`silico_protocol::PipeStatus::from_code`).
+    struct SweepFacts {
+        not_done: i32,
+        status: u32,
+    }
+
     /// How a draft drafts: by `angle` (radians) about the plane through `point` square to
     /// `normal`, pulled along `pull`.
     struct DraftHow {
@@ -580,6 +620,21 @@ mod ffi {
             region_loops: &[u32],
             history: &mut Vec<HistoryEntry>,
         ) -> Result<UniquePtr<Shape>>;
+        fn sweep_places(
+            faces: &Shape,
+            points: &[Point3],
+            curves: &[FaceCurve],
+            how: SweepHow,
+        ) -> Result<SweepPlaces>;
+        fn sweep_along(
+            faces: &Shape,
+            points: &[Point3],
+            curves: &[FaceCurve],
+            how: SweepHow,
+            history: &mut Vec<HistoryEntry>,
+            ends: &mut EndFaces,
+            facts: &mut SweepFacts,
+        ) -> Result<UniquePtr<Shape>>;
         fn extrude(
             face: &Shape,
             dx: f64,
@@ -776,12 +831,14 @@ use silico_protocol::{
     check_export_tolerance, check_export_triangles, export_angle, export_deflection,
 };
 
+mod along;
 mod draft;
 mod dressing;
 mod loft;
 mod thick;
 pub mod worker;
 
+pub use along::sweep_along;
 pub use draft::{Drafted, draft};
 pub use dressing::{chamfer, fillet};
 pub use loft::{LoftPart, loft};
@@ -1817,6 +1874,90 @@ pub fn revolution(
     swept(faces, solid, Operation::Revolve, &entries)
 }
 
+/// A count or an index as the bridge takes it (the request's checks keep every one far
+/// below `u32::MAX`).
+fn number(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// `curve`, on `plane`, as the bridge takes it, from point `start` to point `end` (numbered
+/// from 0 in the points sent): its start point placed in model space (none for a circle), and
+/// its curve. An arc runs counter-clockwise about the plane's normal, or clockwise: about the
+/// reversed normal, whose angles from the x axis run the other way. A circle runs
+/// counter-clockwise about the normal when `forward`, clockwise when not.
+///
+/// The plane the points are placed on: through the plane's origin, spanned by its x and y
+/// axes, its normal the plane's one normal, x × y normalized (`SketchPlane::normal`), which
+/// every sweep of the faces reads too: an origin plane's exactly its axis. OCCT takes x as it
+/// comes and makes its own y, n × x; a face frame's x and y are square to 16ε
+/// (`FaceFrame::check`), so a point placed a kilometre along the frame's y is within about
+/// 3.6e-9 of OCCT's, inside its tolerance.
+fn face_curve(
+    plane: SketchPlane,
+    curve: &Curve,
+    start: u32,
+    end: u32,
+    forward: bool,
+) -> (Option<ffi::Point3>, ffi::FaceCurve) {
+    let normal = plane.normal();
+    let reversed = normal.map(|c| -c);
+    match *curve {
+        Curve::Line { start: from, .. } => (
+            Some(point3(plane.place(from))),
+            ffi::FaceCurve {
+                kind: ffi::CurveKind::Line,
+                start,
+                end,
+                center: point3([0.0; 3]),
+                axis: point3(normal),
+                radius: 0.0,
+                first: 0.0,
+                last: 0.0,
+            },
+        ),
+        Curve::Arc {
+            center,
+            start: from,
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let (axis, first, last) = if end_angle > start_angle {
+                (normal, start_angle, end_angle)
+            } else {
+                (reversed, -start_angle, -end_angle)
+            };
+            (
+                Some(point3(plane.place(from))),
+                ffi::FaceCurve {
+                    kind: ffi::CurveKind::Arc,
+                    start,
+                    end,
+                    center: point3(plane.place(center)),
+                    axis: point3(axis),
+                    radius,
+                    first,
+                    last,
+                },
+            )
+        }
+        Curve::Circle { center, radius } => (
+            None,
+            ffi::FaceCurve {
+                kind: ffi::CurveKind::Circle,
+                start: 0,
+                end: 0,
+                center: point3(plane.place(center)),
+                axis: point3(if forward { normal } else { reversed }),
+                radius,
+                first: 0.0,
+                last: 0.0,
+            },
+        ),
+    }
+}
+
 /// `faces`, one face (a profile's region, [`make_faces`]), swept along a helix about `axis`
 /// (its direction a unit vector, in the face's plane): `whole` turns and then `part` of one,
 /// each advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
@@ -1923,20 +2064,11 @@ fn helix_fault_refusal(fault: &str) -> KernelError {
 pub fn make_faces(regions: &FaceRegions) -> Result<Built, KernelError> {
     regions.check().map_err(|invalid| refused(None, invalid))?;
     let plane = regions.plane;
-    let point3 = |[x, y, z]: [f64; 3]| ffi::Point3 { x, y, z };
-    // The plane the points are placed on: through the plane's origin, spanned by its x and y
-    // axes, its normal the plane's one normal, x × y normalized (`SketchPlane::normal`),
-    // which every sweep of the faces reads too: an origin plane's exactly its axis. OCCT
-    // takes x as it comes and makes its own y, n × x; a face frame's x and y are square to
-    // 16ε (`FaceFrame::check`), so a point placed a kilometre along the frame's y is within
-    // about 3.6e-9 of OCCT's, inside its tolerance.
     let normal = plane.normal();
-    let reversed = normal.map(|c| -c);
     let mut points = Vec::new();
     let mut curves = Vec::new();
     let mut loop_curves = Vec::new();
     let mut region_loops = Vec::new();
-    let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     for region in &regions.regions {
         region_loops.push(number(1 + region.holes.len()));
         for (contour, loop_) in region.loops().enumerate() {
@@ -1947,59 +2079,9 @@ pub fn make_faces(regions: &FaceRegions) -> Result<Built, KernelError> {
             for (i, curve) in loop_.iter().enumerate() {
                 let start = number(first + i);
                 let end = number(first + (i + 1) % loop_.len());
-                let made = match *curve {
-                    Curve::Line { start: from, .. } => {
-                        points.push(point3(plane.place(from)));
-                        ffi::FaceCurve {
-                            kind: ffi::CurveKind::Line,
-                            start,
-                            end,
-                            center: point3([0.0; 3]),
-                            axis: point3(normal),
-                            radius: 0.0,
-                            first: 0.0,
-                            last: 0.0,
-                        }
-                    }
-                    Curve::Arc {
-                        center,
-                        start: from,
-                        radius,
-                        start_angle,
-                        end_angle,
-                        ..
-                    } => {
-                        points.push(point3(plane.place(from)));
-                        // Counter-clockwise about the normal, or clockwise: about the
-                        // reversed normal, whose angles from the x axis run the other way.
-                        let (axis, first, last) = if end_angle > start_angle {
-                            (normal, start_angle, end_angle)
-                        } else {
-                            (reversed, -start_angle, -end_angle)
-                        };
-                        ffi::FaceCurve {
-                            kind: ffi::CurveKind::Arc,
-                            start,
-                            end,
-                            center: point3(plane.place(center)),
-                            axis: point3(axis),
-                            radius,
-                            first,
-                            last,
-                        }
-                    }
-                    Curve::Circle { center, radius } => ffi::FaceCurve {
-                        kind: ffi::CurveKind::Circle,
-                        start: 0,
-                        end: 0,
-                        center: point3(plane.place(center)),
-                        // Counter-clockwise as an outer loop, clockwise as a hole.
-                        axis: point3(if contour == 0 { normal } else { reversed }),
-                        radius,
-                        first: 0.0,
-                        last: 0.0,
-                    },
-                };
+                // A circle counter-clockwise as an outer loop, clockwise as a hole.
+                let (point, made) = face_curve(plane, curve, start, end, contour == 0);
+                points.extend(point);
                 curves.push(made);
             }
         }

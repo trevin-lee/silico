@@ -603,6 +603,7 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::PolarPattern { .. }
         | Operation::Mirror { .. }
         | Operation::Shell { .. }
+        | Operation::Draft { .. }
         | Operation::Hole { .. }
         | Operation::Loft { .. }
         | Operation::LoftCut { .. } => {

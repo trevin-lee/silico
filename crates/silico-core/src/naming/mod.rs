@@ -96,6 +96,11 @@ pub enum OpCode {
     /// revolve's are (S4), each side's turn written as a role, and its fuse or cut.
     Helix,
     HelixCut,
+    /// A draft's step (docs/ports/draft.md, section 7.5): its input bitten, and every element
+    /// of its result kept or modified one from one, so each keeps its base's name (N7) and no
+    /// name a draft gives writes its word, which no name reads ([`OpCode::ALL`] leaves it
+    /// out). After the helix's, so the naming keys of those before it are as they were.
+    Draft,
     /// A loft's or loft cut's steps (docs/ports/loft.md, section 3): the loft of its
     /// sections' profiles, every element of it named from its sections' elements and its
     /// columns' causes, and its fuse with its base or its cut from it, as a pad's or
@@ -148,6 +153,8 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
+    /// Every operation whose word a name writes, and reads: all but a draft's, whose names
+    /// are its base's (docs/ports/draft.md, section 7.5).
     pub const ALL: [OpCode; 19] = [
         OpCode::Fuse,
         OpCode::Cut,
@@ -188,10 +195,11 @@ impl OpCode {
             OpCode::Mirror => "mirror",
             OpCode::Shell => "shell",
             OpCode::Hole => "hole",
-            OpCode::Loft => "loft",
-            OpCode::LoftCut => "loft_cut",
             OpCode::Helix => "helix",
             OpCode::HelixCut => "helix_cut",
+            OpCode::Draft => "draft",
+            OpCode::Loft => "loft",
+            OpCode::LoftCut => "loft_cut",
         }
     }
 
@@ -214,16 +222,19 @@ impl OpCode {
             | OpCode::Sketch
             | OpCode::Shell
             | OpCode::Hole
+            | OpCode::Helix
+            | OpCode::HelixCut
+            | OpCode::Draft
             | OpCode::Loft
             | OpCode::LoftCut => None,
-            OpCode::Helix | OpCode::HelixCut => None,
         }
     }
 
     /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
-    /// helix cut's), or a hole's, whose revolution of its profile is a sweep too: the only
-    /// tools a pattern copies (N10: a copy marked `C` is of one), each named from its profile
-    /// in one level.
+    /// helix cut's), a hole's, whose revolution of its profile is a sweep too, or a loft's or
+    /// loft cut's: the only tools a pattern copies (N10: a copy marked `C` is of one), each
+    /// named in one level, a sweep's and a hole's from its profile, a loft's from its
+    /// sections' (N14).
     pub fn sweeps(self) -> bool {
         matches!(
             self,
@@ -232,10 +243,10 @@ impl OpCode {
                 | OpCode::Revolve
                 | OpCode::Groove
                 | OpCode::Hole
-                | OpCode::Loft
-                | OpCode::LoftCut
                 | OpCode::Helix
                 | OpCode::HelixCut
+                | OpCode::Loft
+                | OpCode::LoftCut
         )
     }
 
@@ -282,10 +293,11 @@ impl OpCode {
                 | OpCode::Mirror
                 | OpCode::Shell
                 | OpCode::Hole
-                | OpCode::Loft
-                | OpCode::LoftCut
                 | OpCode::Helix
-                | OpCode::HelixCut,
+                | OpCode::HelixCut
+                | OpCode::Draft
+                | OpCode::Loft
+                | OpCode::LoftCut,
                 _,
             ) => Side::Outside,
         }
@@ -319,13 +331,16 @@ impl OpCode {
             // it names, its cut's too (M6.12's pinning of FreeCAD's form, which numbers a
             // hole's faces by their place in its prototype: docs/ports/hole.md, 7.6).
             OpCode::Hole => "RVL",
-            // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
-            // as a pad's `XTR` names its fuse or cut (S4).
-            OpCode::Loft | OpCode::LoftCut => "LFT",
             // FreeCAD 1.1.3's helix keeps no element map (its pipe is OCCT's, unnamed: an
             // AdditiveHelix's shape has ElementMapSize 0), so this is the operation's own
             // code, `TopoShapeOpCode.h`'s pipe's.
             OpCode::Helix | OpCode::HelixCut => "PIP",
+            // `makeElementDraft`'s (docs/ports/draft.md, section 3), which only FreeCAD's form
+            // of a draft's moved elements writes (`;:M;DFT`): Silico's names them as its base.
+            OpCode::Draft => "DFT",
+            // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
+            // as a pad's `XTR` names its fuse or cut (S4).
+            OpCode::Loft | OpCode::LoftCut => "LFT",
         }
     }
 }

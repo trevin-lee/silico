@@ -29,6 +29,7 @@ use std::time::Duration;
 use super::meshes::MeshesRead;
 use super::render::Rendering;
 use super::session::WeakSessions;
+use super::wire::draft::DraftRequest;
 use super::wire::drag::{DragBeginRequest, DragEndRequest, DragMoveRequest};
 use super::wire::edits::{
     AddFeatureRequest, MoveFeatureRequest, RemoveFeatureRequest, ReplaceTextRequest,
@@ -113,14 +114,16 @@ pub enum Command {
     Pattern,
     HoleSizes,
     Plane,
+    Draft,
 }
 
 impl Command {
     /// Every command, in the design's order: M4.1's (section 7), then M5.0's (its section
     /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5), then
     /// `hole_sizes` (docs/ports/hole.md, decision 4), then `plane`
-    /// (docs/ports/construction-planes.md, decision 7).
-    pub const ALL: [Command; 48] = [
+    /// (docs/ports/construction-planes.md, decision 7), then `draft` (M6.16,
+    /// docs/ports/draft.md, decision 4).
+    pub const ALL: [Command; 49] = [
         Command::Version,
         Command::Open,
         Command::Close,
@@ -169,6 +172,7 @@ impl Command {
         Command::Pattern,
         Command::HoleSizes,
         Command::Plane,
+        Command::Draft,
     ];
 
     /// The command's name, as requests and tools give it.
@@ -222,6 +226,7 @@ impl Command {
             Command::Pattern => "pattern",
             Command::HoleSizes => "hole_sizes",
             Command::Plane => "plane",
+            Command::Draft => "draft",
         }
     }
 
@@ -287,7 +292,8 @@ impl Command {
             | Command::Redo
             | Command::Diff
             | Command::Pattern
-            | Command::Plane => false,
+            | Command::Plane
+            | Command::Draft => false,
         }
     }
 }
@@ -817,6 +823,9 @@ impl<P: Clients + 'static> Sessions<P> {
             }),
             Command::Plane => typed(named, PlaneRequest::read(request), |r| {
                 self.plane(&r.session, r.model, r.plane)
+            }),
+            Command::Draft => typed(named, DraftRequest::read(request), |r| {
+                self.draft(&r.session, r.model, r.draft)
             }),
         }
     }

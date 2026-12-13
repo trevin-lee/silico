@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
-    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, format_number,
+    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
+    format_number, loop_name,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -203,6 +204,22 @@ pub enum Refusal {
         offsets: Vec<FaceOffset>,
         thickness: f64,
     },
+    /// OCCT's sweep of the profile's loop `profile_loop` (0 its outer, then its holes, as the
+    /// face holds them) along the path isn't done: `status`, `GetStatus()` as it said it.
+    SweepNotDone {
+        profile_loop: u32,
+        status: PipeStatus,
+    },
+    /// OCCT would place the profile's loop `profile_loop` `abscissa` mm along the path from
+    /// its first point, not `expected`, where the core finds the path crosses the profile's
+    /// plane inside it (docs/ports/sweep.md, decision 6): OCCT takes the crossing nearest the
+    /// loop's centre, which may be another. Refused before anything is swept, as no check of
+    /// the result can see it.
+    LoopMisplaced {
+        profile_loop: u32,
+        abscissa: f64,
+        expected: f64,
+    },
     /// OCCT's loft isn't done: `chain`, the loops it was lofting (0 the outer loops, 1 the
     /// hole's), and `status`, OCCT's status for it.
     LoftNotDone { chain: u32, status: LoftStatus },
@@ -267,6 +284,8 @@ pub enum Operation {
     MakeFaces,
     /// A solid hollowed into a wall (a shell's).
     ThickSolid,
+    /// A profile swept along a path.
+    Sweep,
     /// A solid through sections (a loft's).
     Loft,
     /// Faces of a solid tapered about a neutral plane (a draft's).
@@ -375,6 +394,12 @@ const FACES_INVALID: &str = "OCCT finds the profile's curves crossing or touchin
 const OFFSET: &str = "move the shape by a finite offset, no more than a kilometre each way";
 /// What to try when OCCT couldn't build a thick solid.
 const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
+/// What to try when OCCT couldn't sweep a profile along its path.
+const SWEEP: &str = "OCCT couldn't sweep this profile along its path: keep the profile's corners and edges off the axes of the path's arcs";
+/// What to try when a sweep along a path was refused as invalid.
+const SWEEP_INVALID: &str = "the sweep crosses itself or holds no volume: make each arc of the path wider than the profile reaches toward its centre, and keep a fixed sweep from turning back toward the profile's plane";
+/// What to try when OCCT would place a loop elsewhere than the path crosses it.
+const LOOP_MISPLACED: &str = "make the path cross the profile's plane only once near the profile, or move the profile so the path crosses it nearest its centre";
 /// What to try when OCCT couldn't sweep a helix.
 const HELIX: &str = "try another pitch, or a profile further from the axis: OCCT sweeps a helix's profile along a path a hundred times as far out, and a helix very fine against its size, or very steep, is past what it can build";
 /// What to try when a helix was refused as invalid.
@@ -411,7 +436,8 @@ impl Refusal {
             | Refusal::ElementMissing { .. }
             | Refusal::ReplyTooLarge { .. }
             | Refusal::NotOneSolid { .. }
-            | Refusal::EveryFaceRemoved { .. } => FailureKind::InvalidInput,
+            | Refusal::EveryFaceRemoved { .. }
+            | Refusal::LoopMisplaced { .. } => FailureKind::InvalidInput,
             Refusal::ResultInvalid { .. } | Refusal::DescriptionImpossible { .. } => {
                 FailureKind::InvalidResult
             }
@@ -429,6 +455,7 @@ impl Refusal {
             | Refusal::OffsetNotDone { .. }
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
+            | Refusal::SweepNotDone { .. }
             | Refusal::LoftNotDone { .. }
             | Refusal::LoftNoEndFace { .. }
             | Refusal::DraftAddRefused { .. }
@@ -530,6 +557,7 @@ impl Refusal {
             | Refusal::DraftFaceComesToAPoint { .. } => Some("faces"),
             Refusal::DraftBuildRefused { .. } => Some("angle"),
             Refusal::NothingOffset | Refusal::OffsetsOff { .. } => Some("thickness"),
+            Refusal::LoopMisplaced { .. } => Some("path"),
             _ => None,
         }
     }
@@ -1029,6 +1057,32 @@ impl Refusal {
                         .to_owned(),
                 ),
             ),
+            Refusal::SweepNotDone {
+                profile_loop,
+                status,
+            } => (
+                format!(
+                    "OCCT couldn't sweep {} along the path ({})",
+                    loop_name(*profile_loop),
+                    status.name()
+                ),
+                Some(SWEEP.to_owned()),
+            ),
+            Refusal::LoopMisplaced {
+                profile_loop,
+                abscissa,
+                expected,
+            } => (
+                format!(
+                    "OCCT would place {} {} mm along the path, not {} mm, where the path crosses the profile's plane inside it: OCCT takes the crossing nearest the loop's centre",
+                    loop_name(*profile_loop),
+                    // Exactly: the check refuses a tenth of a nanometre apart, so rounding
+                    // could print one place twice.
+                    format_number(*abscissa),
+                    format_number(*expected)
+                ),
+                Some(LOOP_MISPLACED.to_owned()),
+            ),
             Refusal::SweepFlat { parameter, message } => (
                 message.clone(),
                 Some(
@@ -1062,6 +1116,7 @@ impl Operation {
             Operation::Other => "do it".to_owned(),
             Operation::MakeFaces => "make the profile's faces".to_owned(),
             Operation::ThickSolid => "build the thick solid".to_owned(),
+            Operation::Sweep => "sweep the profile along its path".to_owned(),
             Operation::Loft => "loft the sections".to_owned(),
             Operation::Draft => "build the draft".to_owned(),
             Operation::Helix => "sweep the helix".to_owned(),
@@ -1081,6 +1136,7 @@ impl Operation {
             Operation::Other => "operation".to_owned(),
             Operation::MakeFaces => "profile's faces".to_owned(),
             Operation::ThickSolid => "thick solid".to_owned(),
+            Operation::Sweep => "sweep".to_owned(),
             Operation::Loft => "loft".to_owned(),
             Operation::Draft => "draft".to_owned(),
             Operation::Helix => "helix".to_owned(),
@@ -1148,6 +1204,7 @@ fn occt_advice(
         Operation::Tessellate => Some(UNUSABLE_GEOMETRY.to_owned()),
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
+        Operation::Sweep => Some(SWEEP.to_owned()),
         Operation::Loft => Some(LOFT_ADVICE.to_owned()),
         Operation::Draft => Some(DRAFT.to_owned()),
         Operation::Helix => Some(HELIX.to_owned()),
@@ -1170,6 +1227,7 @@ fn invalid_result_advice(
         Operation::Dressing { dressing } => Some(blame(*dressing, edges, false, edge)),
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
+        Operation::Sweep => Some(SWEEP_INVALID.to_owned()),
         Operation::Loft => Some(LOFT_INVALID.to_owned()),
         Operation::Draft => Some(DRAFT_INVALID.to_owned()),
         Operation::Helix => Some(HELIX_INVALID.to_owned()),
@@ -1498,6 +1556,15 @@ mod tests {
                 }],
                 thickness: 6.0,
             },
+            Refusal::SweepNotDone {
+                profile_loop: 1,
+                status: PipeStatus::NotDone,
+            },
+            Refusal::LoopMisplaced {
+                profile_loop: 0,
+                abscissa: 65.707963,
+                expected: 45.707963,
+            },
             Refusal::LoftNotDone {
                 chain: 0,
                 status: LoftStatus::Done,
@@ -1687,6 +1754,82 @@ mod tests {
         assert_eq!(
             off(f64::NAN),
             "the thick solid's wall isn't 6 mm from every face it offsets: Face1's couldn't be measured against it and Face3's lies 5 mm from it, so the thickness passes the face's curvature"
+        );
+    }
+
+    #[test]
+    fn a_sweeps_refusals_name_the_loop_and_say_what_to_try() {
+        let said = |refusal: Refusal| {
+            let d = refusal.describe(None, &|e| e.to_string());
+            (d.message, d.suggestion.unwrap_or_default())
+        };
+        assert_eq!(
+            said(Refusal::SweepNotDone {
+                profile_loop: 0,
+                status: PipeStatus::NotDone,
+            }),
+            (
+                "OCCT couldn't sweep the profile's outer loop along the path (PipeNotDone)"
+                    .to_owned(),
+                SWEEP.to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::SweepNotDone {
+                profile_loop: 2,
+                status: PipeStatus::from_code(7),
+            })
+            .0,
+            "OCCT couldn't sweep the profile's hole 2 along the path (status 7, unknown to Silico)"
+        );
+        assert_eq!(
+            said(Refusal::LoopMisplaced {
+                profile_loop: 1,
+                abscissa: 65.707_963_267_948_97,
+                expected: 45.707_963_267_948_97,
+            }),
+            (
+                "OCCT would place the profile's hole 1 65.70796326794897 mm along the path, not 45.70796326794897 mm, where the path crosses the profile's plane inside it: OCCT takes the crossing nearest the loop's centre"
+                    .to_owned(),
+                LOOP_MISPLACED.to_owned()
+            )
+        );
+        for (code, status, name) in [
+            (1, PipeStatus::NotDone, "PipeNotDone"),
+            (
+                2,
+                PipeStatus::PlaneNotIntersectGuide,
+                "PlaneNotIntersectGuide",
+            ),
+            (3, PipeStatus::ImpossibleContact, "ImpossibleContact"),
+        ] {
+            assert_eq!(PipeStatus::from_code(code), status);
+            assert_eq!(status.name(), name);
+        }
+        assert_eq!(PipeStatus::from_code(0), PipeStatus::Unknown { code: 0 });
+        assert_eq!(PipeStatus::from_code(1004), PipeStatus::Unknown { code: 4 });
+        assert_eq!(
+            PipeStatus::from_code(999),
+            PipeStatus::Unknown { code: 999 }
+        );
+        // OCCT's throw and an invalid result, as any operation's, with the sweep's advice.
+        assert_eq!(
+            said(Refusal::Occt {
+                operation: Operation::Sweep,
+                edges: Vec::new(),
+            })
+            .1,
+            SWEEP
+        );
+        assert_eq!(
+            said(Refusal::ResultInvalid {
+                operation: Operation::Sweep,
+                edges: Vec::new(),
+            }),
+            (
+                "the sweep's result isn't a valid solid".to_owned(),
+                SWEEP_INVALID.to_owned()
+            )
         );
     }
 
@@ -2052,6 +2195,8 @@ mod tests {
             KernelFailed,      // OffsetNotDone
             KernelFailed,      // NothingOffset
             KernelFailed,      // OffsetsOff
+            KernelFailed,      // SweepNotDone
+            InvalidInput,      // LoopMisplaced
             KernelFailed,      // LoftNotDone (new with M6.L2)
             KernelFailed,      // LoftNoEndFace (new with M6.L2)
             KernelFailed,      // DraftAddRefused (new with M6.15)
@@ -2119,6 +2264,8 @@ mod tests {
             None,               // OffsetNotDone
             Some("thickness"),  // NothingOffset
             Some("thickness"),  // OffsetsOff
+            None,               // SweepNotDone
+            Some("path"),       // LoopMisplaced
             None,               // LoftNotDone
             None,               // LoftNoEndFace
             Some("faces"),      // DraftAddRefused
