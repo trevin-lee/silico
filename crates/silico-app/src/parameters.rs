@@ -1328,7 +1328,8 @@ mod tests {
         // primitives, which the app makes none of, the patterns and mirror (M6.2), whose
         // rows come with their rebuild and their dialogs, past M6.3, the shell (M6.10), whose
         // rows come with its dialog (M6.11), the hole (M6.12), whose rows come with its
-        // dialog (M6.13), the construction plane, whose rows come with its dialog
+        // dialog (M6.13), the draft (M6.16), whose rows come with its dialog (M6.17), the
+        // construction plane, whose rows come with its dialog
         // (docs/ports/construction-planes.md, Planes 4), and the helix and helix cut, whose
         // rows come with their dialog (docs/ports/helix.md, Helix 5).
         let none = [
@@ -1341,6 +1342,7 @@ mod tests {
             "polar_pattern",
             "mirror",
             "shell",
+            "draft",
             "hole",
             "plane",
             "helix",

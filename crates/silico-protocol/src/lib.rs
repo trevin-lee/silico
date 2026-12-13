@@ -47,6 +47,7 @@ pub use distance::{
 };
 pub use draft::{
     DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_refusal,
+    drafted_fault,
 };
 pub use export::{
     DEFAULT_EXPORT_TOLERANCE, ExportMesh, MAX_EXPORT_TOLERANCE, MAX_EXPORT_TRIANGLES,

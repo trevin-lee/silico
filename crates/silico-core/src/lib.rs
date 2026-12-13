@@ -21,6 +21,7 @@ pub mod cache;
 pub mod command;
 pub mod disk;
 pub mod document;
+mod draft;
 pub mod drag;
 pub mod elements;
 mod error;

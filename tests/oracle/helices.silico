@@ -1,0 +1,804 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 9,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "spring_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pa000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pa000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "ca000001", "center": "pa000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000001",
+      "type": "helix",
+      "v": 1,
+      "name": "spring",
+      "sketch": "s0000001",
+      "axis": "na000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false},
+      "hand": "right",
+      "note": "H1, the plan's spring: a disc r 1 at 10 on xz about a construction line on its sketch's y axis, at its height, 4 turns at pitch 5; Pappus, pi x 2 pi x 10 x 4 = 80 pi^2; an edge a turn, 4 side faces and 2 ends, 9 edges, 5 vertices; its box x and y to 11, z -1 to 21; its centre on the axis, halfway up. By its pitch and height (FreeCAD's Mode 0). Expected: volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10.",
+      "fingerprint": {"volume": 789.568539, "area": 1587.923461, "center": [0.000004, 0, 10], "bbox": [-10.999988, -10.999999, -1, 11, 10.999999, 21], "faces": 6, "edges": 9, "vertices": 5}
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "spring_pitch_turns_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pb000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pb000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pb000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cb000001", "center": "pb000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000002",
+      "type": "helix",
+      "v": 1,
+      "name": "spring_pitch_turns",
+      "sketch": "s0000002",
+      "axis": "nb000001",
+      "extent": {"type": "pitch_turns", "pitch": 5, "turns": 4, "reversed": false},
+      "hand": "right",
+      "note": "H1, the plan's spring: a disc r 1 at 10 on xz about a construction line on its sketch's y axis, at its height, 4 turns at pitch 5; Pappus, pi x 2 pi x 10 x 4 = 80 pi^2; an edge a turn, 4 side faces and 2 ends, 9 edges, 5 vertices; its box x and y to 11, z -1 to 21; its centre on the axis, halfway up. By its pitch and turns (Mode 1), its height 20 derived. Expected: volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10.",
+      "fingerprint": {"volume": 789.568539, "area": 1587.923461, "center": [0.000004, 0, 10], "bbox": [-10.999988, -10.999999, -1, 11, 10.999999, 21], "faces": 6, "edges": 9, "vertices": 5}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "spring_height_turns_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pc000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pc000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pc000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nc000001", "from": "pc000001", "to": "pc000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cc000001", "center": "pc000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000003",
+      "type": "helix",
+      "v": 1,
+      "name": "spring_height_turns",
+      "sketch": "s0000003",
+      "axis": "nc000001",
+      "extent": {"type": "height_turns", "height": 20, "turns": 4, "reversed": false},
+      "hand": "right",
+      "note": "H1, the plan's spring: a disc r 1 at 10 on xz about a construction line on its sketch's y axis, at its height, 4 turns at pitch 5; Pappus, pi x 2 pi x 10 x 4 = 80 pi^2; an edge a turn, 4 side faces and 2 ends, 9 edges, 5 vertices; its box x and y to 11, z -1 to 21; its centre on the axis, halfway up. By its height and turns (Mode 2), its pitch 5 derived. Expected: volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10.",
+      "fingerprint": {"volume": 789.568539, "area": 1587.923461, "center": [0.000004, 0, 10], "bbox": [-10.999988, -10.999999, -1, 11, 10.999999, 21], "faces": 6, "edges": 9, "vertices": 5}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "hand_right_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pd000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pd000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pd000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nd000001", "from": "pd000001", "to": "pd000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cd000001", "center": "pd000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000004",
+      "type": "helix",
+      "v": 1,
+      "name": "hand_right",
+      "sketch": "s0000004",
+      "axis": "nd000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 12.5, "reversed": false},
+      "hand": "right",
+      "note": "HAND: H1 at 2.5 turns, pitch 5, height 12.5: 50 pi^2, 5 faces, 7 edges, 4 vertices; its centre of mass rv x the mean of (cos, sin) over 5 pi, rv = (10^2 + 1/4) / 10 = 10.025 for the volume, so x 0 and y 10.025 x 2 / (5 pi) = 1.276422644, + right-handed (counter-clockwise about +z as it rises, FreeCAD's LeftHanded False); z 6.25. Expected: volume 493.480220054; faces 5; edges 7; vertices 4; box -11 -11 -1 11 11 13.5; center 0 1.276422644 6.25.",
+      "fingerprint": {"volume": 493.480279, "area": 994.808271, "center": [0.000003, 1.276422, 6.249999], "bbox": [-11, -10.999999, -1, 11, 10.999999, 13.5], "faces": 5, "edges": 7, "vertices": 4}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "hand_left_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pe000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pe000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pe000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "ne000001", "from": "pe000001", "to": "pe000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "ce000001", "center": "pe000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000005",
+      "type": "helix",
+      "v": 1,
+      "name": "hand_left",
+      "sketch": "s0000005",
+      "axis": "ne000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 12.5, "reversed": false},
+      "hand": "left",
+      "note": "HAND: H1 at 2.5 turns, pitch 5, height 12.5: 50 pi^2, 5 faces, 7 edges, 4 vertices; its centre of mass rv x the mean of (cos, sin) over 5 pi, rv = (10^2 + 1/4) / 10 = 10.025 for the volume, so x 0 and y 10.025 x 2 / (5 pi) = 1.276422644, - left-handed (its mirror in xz); z 6.25. Expected: volume 493.480220054; faces 5; edges 7; vertices 4; box -11 -11 -1 11 11 13.5; center 0 -1.276422644 6.25.",
+      "fingerprint": {"volume": 493.480279, "area": 994.808271, "center": [0.000003, -1.276422, 6.249999], "bbox": [-11, -10.999999, -1, 11, 10.999999, 13.5], "faces": 5, "edges": 7, "vertices": 4}
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "hand_right_reversed_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pf000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pf000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pf000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nf000001", "from": "pf000001", "to": "pf000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cf000001", "center": "pf000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000006",
+      "type": "helix",
+      "v": 1,
+      "name": "hand_right_reversed",
+      "sketch": "s0000006",
+      "axis": "nf000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 12.5, "reversed": true},
+      "hand": "right",
+      "note": "HAND: H1 at 2.5 turns, pitch 5, height 12.5: 50 pi^2, 5 faces, 7 edges, 4 vertices; its centre of mass rv x the mean of (cos, sin) over 5 pi, rv = (10^2 + 1/4) / 10 = 10.025 for the volume, so x 0 and y 10.025 x 2 / (5 pi) = 1.276422644, right-handed and reversed: the helix turned end for end, its hand kept (a half turn about the profile's radial line, +x, taking y to -y and z to -z), so y -1.276422644 and z -6.25, running down to -13.5. Expected: volume 493.480220054; faces 5; edges 7; vertices 4; box -11 -11 -13.5 11 11 1; center 0 -1.276422644 -6.25.",
+      "fingerprint": {"volume": 493.480279, "area": 994.808271, "center": [0.000003, -1.276422, -6.249999], "bbox": [-11, -10.999999, -13.5, 11, 10.999999, 1], "faces": 5, "edges": 7, "vertices": 4}
+    },
+    {
+      "id": "s0000007",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_turn_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pg000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pg000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pg000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "ng000001", "from": "pg000001", "to": "pg000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cg000001", "center": "pg000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000007",
+      "type": "helix",
+      "v": 1,
+      "name": "quarter_turn",
+      "sketch": "s0000007",
+      "axis": "ng000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 1.25, "reversed": false},
+      "hand": "right",
+      "note": "H12: H1 at a quarter turn, height 1.25: 5 pi^2, one side face and 2 ends, 3 edges, 2 vertices; its centre 10.025 x (sin, 1 - cos) of pi/2 over pi/2 = 6.382 each, z 0.625; its box from the start's x 0 to 11, y 0 (the end, in yz) to 11, z -1 to 2.25. Expected: volume 49.348022005; faces 3; edges 3; vertices 2; box 0 0 -1 11 11 2.25; center 6.382113218 6.382113218 0.625.",
+      "fingerprint": {"volume": 49.348028, "area": 105.135694, "center": [6.382114, 6.382114, 0.625], "bbox": [0, 0, -1, 11, 11, 2.25], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000008",
+      "type": "sketch",
+      "v": 1,
+      "name": "thirty_turns_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "ph000001", "x": 0, "y": 0, "construction": true},
+        {"id": "ph000002", "x": 0, "y": 1, "construction": true},
+        {"id": "ph000003", "x": 10, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nh000001", "from": "ph000001", "to": "ph000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "ch000001", "center": "ph000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000008",
+      "type": "helix",
+      "v": 1,
+      "name": "thirty_turns",
+      "sketch": "s0000008",
+      "axis": "nh000001",
+      "extent": {"type": "pitch_height", "pitch": 3, "height": 90, "reversed": false},
+      "hand": "right",
+      "note": "H13: H1 at pitch 3, 30 turns, the most a case takes: 600 pi^2, 32 faces, 61 edges, 31 vertices; centre z 45. Expected: volume 5921.762640654; faces 32; edges 61; vertices 31; box -11 -11 -1 11 11 91; center 0 0 45.",
+      "fingerprint": {"volume": 5921.764041, "area": 11856.574616, "center": [0.000004, 0, 45], "bbox": [-10.999988, -10.999999, -1, 11, 10.999999, 91], "faces": 32, "edges": 61, "vertices": 31}
+    },
+    {
+      "id": "s0000009",
+      "type": "sketch",
+      "v": 1,
+      "name": "square_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pj000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pj000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pj000003", "x": 9.5, "y": -0.5, "construction": false},
+        {"id": "pj000004", "x": 10.5, "y": -0.5, "construction": false},
+        {"id": "pj000005", "x": 10.5, "y": 0.5, "construction": false},
+        {"id": "pj000006", "x": 9.5, "y": 0.5, "construction": false}
+      ],
+      "lines": [
+        {"id": "nj000001", "from": "pj000001", "to": "pj000002", "construction": true},
+        {"id": "nj000002", "from": "pj000003", "to": "pj000004", "construction": false},
+        {"id": "nj000003", "from": "pj000004", "to": "pj000005", "construction": false},
+        {"id": "nj000004", "from": "pj000005", "to": "pj000006", "construction": false},
+        {"id": "nj000005", "from": "pj000006", "to": "pj000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000009",
+      "type": "helix",
+      "v": 1,
+      "name": "square",
+      "sketch": "s0000009",
+      "axis": "nj000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false},
+      "hand": "right",
+      "note": "H4: a unit square centred 10 out, pitch 5, height 20: 1 x 2 pi x 10 x 4 = 80 pi; 4 side faces a turn and 2 ends, 18 faces, 36 edges, 20 vertices; box x and y to 10.5, z -0.5 to 20.5; centre z 10. Expected: volume 251.327412287; faces 18; edges 36; vertices 20; box -10.5 -10.5 -0.5 10.5 10.5 20.5; center 0 0 10.",
+      "fingerprint": {"volume": 251.327472, "area": 1008.900181, "center": [0.000004, 0, 10], "bbox": [-10.499989, -10.499999, -0.5, 10.5, 10.499999, 20.5], "faces": 18, "edges": 36, "vertices": 20}
+    },
+    {
+      "id": "s0000010",
+      "type": "sketch",
+      "v": 1,
+      "name": "circle_q1_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pk000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pk000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pk000003", "x": 2, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nk000001", "from": "pk000001", "to": "pk000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "ck000001", "center": "pk000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000010",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_circle_q1",
+      "sketch": "s0000010",
+      "axis": "nk000001",
+      "extent": {"type": "pitch_turns", "pitch": 3, "turns": 2, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testCircleQ1 at angle 0: a circle r 1 at 2, pitch 3, 2 turns (Mode 1): pi x 2 pi x 2 x 2 = 8 pi^2, as the test has it (78.957); box x and y to 3, z -1 to 7; centre z 3. Expected: volume 78.956835209; faces 4; edges 5; vertices 3; box -3 -3 -1 3 3 7; center 0 0 3.",
+      "fingerprint": {"volume": 78.95688, "area": 166.577508, "center": [0.000002, 0, 3], "bbox": [-2.999997, -3.000017, -1, 3, 3.000017, 7], "faces": 4, "edges": 5, "vertices": 3}
+    },
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "rectangle_sketch",
+      "plane": "xy",
+      "points": [
+        {"id": "pm000001", "x": 0, "y": 2.5, "construction": true},
+        {"id": "pm000002", "x": 0, "y": 3.5, "construction": true},
+        {"id": "pm000003", "x": 1, "y": 0, "construction": false},
+        {"id": "pm000004", "x": 6, "y": 0, "construction": false},
+        {"id": "pm000005", "x": 6, "y": 5, "construction": false},
+        {"id": "pm000006", "x": 1, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "nm000001", "from": "pm000001", "to": "pm000002", "construction": true},
+        {"id": "nm000002", "from": "pm000003", "to": "pm000004", "construction": false},
+        {"id": "nm000003", "from": "pm000004", "to": "pm000005", "construction": false},
+        {"id": "nm000004", "from": "pm000005", "to": "pm000006", "construction": false},
+        {"id": "nm000005", "from": "pm000006", "to": "pm000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000011",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_rectangle",
+      "sketch": "s0000011",
+      "axis": "nm000001",
+      "extent": {"type": "pitch_height", "pitch": 50, "height": 150, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testRectangle, moved off the axis (decision 7): (1, 0) to (6, 5) on xy about its y axis, pitch 50, height 150, 3 turns: 25 x 2 pi x 3.5 x 3 = 525 pi; 14 faces, 28 edges, 16 vertices; box x and z to 6, y 0 to 155; centre y 2.5 + 75 = 77.5. Expected: volume 1649.336143135; faces 14; edges 28; vertices 16; box -6 0 -6 6 155 6; center 0 77.5 0.",
+      "fingerprint": {"volume": 1649.337073, "area": 2367.284162, "center": [0.000004, 77.5, 0], "bbox": [-5.999994, 0, -6.000034, 6, 155, 6.000034], "faces": 14, "edges": 28, "vertices": 16}
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "helical_tube_sketch",
+      "plane": "xy",
+      "points": [
+        {"id": "pn000001", "x": 0, "y": 0, "construction": true},
+        {"id": "pn000002", "x": 0, "y": 1, "construction": true},
+        {"id": "pn000003", "x": -40, "y": 0, "construction": false},
+        {"id": "pn000004", "x": -40, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "nn000001", "from": "pn000001", "to": "pn000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cn000001", "center": "pn000003", "radius": 10, "construction": false},
+        {"id": "cn000002", "center": "pn000004", "radius": 7.5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000012",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_helical_tube",
+      "sketch": "s0000012",
+      "axis": "nn000001",
+      "extent": {"type": "pitch_height", "pitch": 35, "height": 100, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testHelicalTubeCase: the annulus r 7.5 to 10 about (-40, 0) on xy about its y axis, pitch 35, height 100, 20/7 turns: 43.75 pi x 2 pi x 40 x 20/7 = 10000 pi^2; each circle a side face a segment (3) and 2 ends, 8 faces, 14 edges, 8 vertices; its centre rv = (1600 A + pi (10^4 - 7.5^4)/4) / (40 A) times the mean of (-sin, 1 - cos) over Theta = 2 pi x 20/7 from the start at -x, turning right-handed about +y, and y 50. Expected: volume 98696.044010894; faces 8; edges 14; vertices 8; center 1.784583418 50 0.859410079.",
+      "fingerprint": {"volume": 98696.045186, "area": 79618.080549, "center": [1.784583, 50, 0.85941], "bbox": [-50, -10, -49.999997, 50.000003, 110, 49.999999], "faces": 8, "edges": 14, "vertices": 8}
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "giant_0_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pp000001", "x": 0, "y": 0.5, "construction": true},
+        {"id": "pp000002", "x": 0, "y": 1.5, "construction": true},
+        {"id": "pp000003", "x": 10, "y": 0, "construction": false},
+        {"id": "pp000004", "x": 11, "y": 0, "construction": false},
+        {"id": "pp000005", "x": 11, "y": 1, "construction": false},
+        {"id": "pp000006", "x": 10, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "np000001", "from": "pp000001", "to": "pp000002", "construction": true},
+        {"id": "np000002", "from": "pp000003", "to": "pp000004", "construction": false},
+        {"id": "np000003", "from": "pp000004", "to": "pp000005", "construction": false},
+        {"id": "np000004", "from": "pp000005", "to": "pp000006", "construction": false},
+        {"id": "np000005", "from": "pp000006", "to": "pp000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000013",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_giant_0",
+      "sketch": "s0000013",
+      "axis": "np000001",
+      "extent": {"type": "pitch_height", "pitch": 2, "height": 4, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testGiantHelix at e = 10^0: an e x e square from (10e, 0) on xz, pitch 2e, height 4e, 2 turns: e^2 x 2 pi x 10.5e x 2 = 42 pi e^3; 10 faces, 20 edges, 12 vertices; box x and y to 11e, z 0 to 5e; centre z 2.5e. Expected: volume 131.946891451; faces 10; edges 20; vertices 12; box -11 -11 0 11 11 5; center 0 0 2.5.",
+      "fingerprint": {"volume": 131.946923, "area": 529.908984, "center": [0.000004, 0, 2.5], "bbox": [-10.999988, -10.999999, 0, 11, 10.999999, 5], "faces": 10, "edges": 20, "vertices": 12}
+    },
+    {
+      "id": "s0000014",
+      "type": "sketch",
+      "v": 1,
+      "name": "giant_1_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pq000001", "x": 0, "y": 5, "construction": true},
+        {"id": "pq000002", "x": 0, "y": 6, "construction": true},
+        {"id": "pq000003", "x": 100, "y": 0, "construction": false},
+        {"id": "pq000004", "x": 110, "y": 0, "construction": false},
+        {"id": "pq000005", "x": 110, "y": 10, "construction": false},
+        {"id": "pq000006", "x": 100, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "nq000001", "from": "pq000001", "to": "pq000002", "construction": true},
+        {"id": "nq000002", "from": "pq000003", "to": "pq000004", "construction": false},
+        {"id": "nq000003", "from": "pq000004", "to": "pq000005", "construction": false},
+        {"id": "nq000004", "from": "pq000005", "to": "pq000006", "construction": false},
+        {"id": "nq000005", "from": "pq000006", "to": "pq000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000014",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_giant_1",
+      "sketch": "s0000014",
+      "axis": "nq000001",
+      "extent": {"type": "pitch_height", "pitch": 20, "height": 40, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testGiantHelix at e = 10^1: an e x e square from (10e, 0) on xz, pitch 2e, height 4e, 2 turns: e^2 x 2 pi x 10.5e x 2 = 42 pi e^3; 10 faces, 20 edges, 12 vertices; box x and y to 11e, z 0 to 5e; centre z 2.5e. Expected: volume 131946.891450771; faces 10; edges 20; vertices 12; box -110 -110 0 110 110 50; center 0 0 25.",
+      "fingerprint": {"volume": 131946.891873, "area": 52990.889178, "center": [0, 0, 25], "bbox": [-110, -109.999992, 0, 110, 109.999992, 50], "faces": 10, "edges": 20, "vertices": 12}
+    },
+    {
+      "id": "s0000015",
+      "type": "sketch",
+      "v": 1,
+      "name": "giant_2_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pr000001", "x": 0, "y": 50, "construction": true},
+        {"id": "pr000002", "x": 0, "y": 51, "construction": true},
+        {"id": "pr000003", "x": 1000, "y": 0, "construction": false},
+        {"id": "pr000004", "x": 1100, "y": 0, "construction": false},
+        {"id": "pr000005", "x": 1100, "y": 100, "construction": false},
+        {"id": "pr000006", "x": 1000, "y": 100, "construction": false}
+      ],
+      "lines": [
+        {"id": "nr000001", "from": "pr000001", "to": "pr000002", "construction": true},
+        {"id": "nr000002", "from": "pr000003", "to": "pr000004", "construction": false},
+        {"id": "nr000003", "from": "pr000004", "to": "pr000005", "construction": false},
+        {"id": "nr000004", "from": "pr000005", "to": "pr000006", "construction": false},
+        {"id": "nr000005", "from": "pr000006", "to": "pr000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000015",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_giant_2",
+      "sketch": "s0000015",
+      "axis": "nr000001",
+      "extent": {"type": "pitch_height", "pitch": 200, "height": 400, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testGiantHelix at e = 10^2: an e x e square from (10e, 0) on xz, pitch 2e, height 4e, 2 turns: e^2 x 2 pi x 10.5e x 2 = 42 pi e^3; 10 faces, 20 edges, 12 vertices; box x and y to 11e, z 0 to 5e; centre z 2.5e. Expected: volume 131946891.450771317; faces 10; edges 20; vertices 12; box -1100 -1100 0 1100 1100 500; center 0 0 250.",
+      "fingerprint": {"volume": 131946891.643746, "area": 5299088.91181, "center": [0, 0, 250], "bbox": [-1100, -1100, 0, 1100, 1100, 500], "faces": 10, "edges": 20, "vertices": 12}
+    },
+    {
+      "id": "a0000001",
+      "type": "cylinder",
+      "v": 1,
+      "name": "giant_additive_rod",
+      "position": [0, 0, 0],
+      "radius": 10,
+      "height": 8,
+      "note": "TestHelix testGiantHelixAdditive's cylinder at e = 1: r 10, h 8.",
+      "fingerprint": {"volume": 2513.274123, "area": 1130.973355, "center": [0, 0, 4], "bbox": [-10, -10, 0, 10, 10, 8], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000016",
+      "type": "sketch",
+      "v": 1,
+      "name": "giant_additive_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "ps000001", "x": 0, "y": 0.5, "construction": true},
+        {"id": "ps000002", "x": 0, "y": 1.5, "construction": true},
+        {"id": "ps000003", "x": 10, "y": 0, "construction": false},
+        {"id": "ps000004", "x": 11, "y": 0, "construction": false},
+        {"id": "ps000005", "x": 11, "y": 1, "construction": false},
+        {"id": "ps000006", "x": 10, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "ns000001", "from": "ps000001", "to": "ps000002", "construction": true},
+        {"id": "ns000002", "from": "ps000003", "to": "ps000004", "construction": false},
+        {"id": "ns000003", "from": "ps000004", "to": "ps000005", "construction": false},
+        {"id": "ns000004", "from": "ps000005", "to": "ps000006", "construction": false},
+        {"id": "ns000005", "from": "ps000006", "to": "ps000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000016",
+      "type": "helix",
+      "v": 1,
+      "name": "testhelix_giant_additive",
+      "base": "a0000001",
+      "sketch": "s0000016",
+      "axis": "ns000001",
+      "extent": {"type": "pitch_height", "pitch": 2, "height": 5, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testGiantHelixAdditive at e = 1: the square from (10, 0) to (11, 1) on xz, pitch 2, 2.5 turns, fused onto the cylinder r 10 h 8 it lies against: 800 pi + 2 pi x 10.5 x 2.5 = 852.5 pi; the centre the two's, the helix's rv = (331/3) / 10.5, its (x, y) the mean of (cos, sin) over 5 pi, its z 0.5 + 2.5. Expected: volume 2678.207737185; center 0 0.082393409 3.938416422.",
+      "fingerprint": {"volume": 2678.20782, "area": 1478.700253, "center": [0.000001, 0.082393, 3.938416], "bbox": [-11, -10.999999, 0, 11, 10.999999, 8], "faces": 16, "edges": 31, "vertices": 17}
+    },
+    {
+      "id": "a0000002",
+      "type": "cylinder",
+      "v": 1,
+      "name": "giant_subtractive_rod",
+      "position": [0, 0, 0],
+      "radius": 11,
+      "height": 8,
+      "note": "TestHelix testGiantHelixSubtractive's cylinder at e = 1: r 11, h 8.",
+      "fingerprint": {"volume": 3041.061689, "area": 1313.185729, "center": [0, 0, 4], "bbox": [-11, -11, 0, 11, 11, 8], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000017",
+      "type": "sketch",
+      "v": 1,
+      "name": "giant_subtractive_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pt000001", "x": 0, "y": 0.5, "construction": true},
+        {"id": "pt000002", "x": 0, "y": 1.5, "construction": true},
+        {"id": "pt000003", "x": 10, "y": 0, "construction": false},
+        {"id": "pt000004", "x": 11, "y": 0, "construction": false},
+        {"id": "pt000005", "x": 11, "y": 1, "construction": false},
+        {"id": "pt000006", "x": 10, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "nt000001", "from": "pt000001", "to": "pt000002", "construction": true},
+        {"id": "nt000002", "from": "pt000003", "to": "pt000004", "construction": false},
+        {"id": "nt000003", "from": "pt000004", "to": "pt000005", "construction": false},
+        {"id": "nt000004", "from": "pt000005", "to": "pt000006", "construction": false},
+        {"id": "nt000005", "from": "pt000006", "to": "pt000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "y0000001",
+      "type": "helix_cut",
+      "v": 1,
+      "name": "testhelix_giant_subtractive",
+      "base": "a0000002",
+      "sketch": "s0000017",
+      "axis": "nt000001",
+      "extent": {"type": "pitch_height", "pitch": 2, "height": 5, "reversed": false},
+      "hand": "right",
+      "note": "TestHelix testGiantHelixSubtractive at e = 1: the same square cut from the cylinder r 11 h 8 it lies within: 968 pi - 52.5 pi = 915.5 pi; the centre the cylinder's less the helix's. Expected: volume 2876.128074361; center 0 -0.076723519 4.057345713.",
+      "fingerprint": {"volume": 2876.12813, "area": 1629.496699, "center": [0, -0.076724, 4.057346], "bbox": [-11, -11, 0, 11, 11, 8], "faces": 16, "edges": 31, "vertices": 17}
+    },
+    {
+      "id": "a0000003",
+      "type": "cylinder",
+      "v": 1,
+      "name": "thread_rod",
+      "position": [0, 0, 0],
+      "radius": 10,
+      "height": 30,
+      "note": "H7's rod: r 10, h 30.",
+      "fingerprint": {"volume": 9424.777961, "area": 2513.274123, "center": [0, 0, 15], "bbox": [-10, -10, 0, 10, 10, 30], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000018",
+      "type": "sketch",
+      "v": 1,
+      "name": "thread_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pv000001", "x": 0, "y": 5, "construction": true},
+        {"id": "pv000002", "x": 0, "y": 6, "construction": true},
+        {"id": "pv000003", "x": 9, "y": 4.5, "construction": false},
+        {"id": "pv000004", "x": 11, "y": 4.5, "construction": false},
+        {"id": "pv000005", "x": 11, "y": 5.5, "construction": false},
+        {"id": "pv000006", "x": 9, "y": 5.5, "construction": false}
+      ],
+      "lines": [
+        {"id": "nv000001", "from": "pv000001", "to": "pv000002", "construction": true},
+        {"id": "nv000002", "from": "pv000003", "to": "pv000004", "construction": false},
+        {"id": "nv000003", "from": "pv000004", "to": "pv000005", "construction": false},
+        {"id": "nv000004", "from": "pv000005", "to": "pv000006", "construction": false},
+        {"id": "nv000005", "from": "pv000006", "to": "pv000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "y0000002",
+      "type": "helix_cut",
+      "v": 1,
+      "name": "thread",
+      "base": "a0000003",
+      "sketch": "s0000018",
+      "axis": "nv000001",
+      "extent": {"type": "pitch_height", "pitch": 3, "height": 15, "reversed": false},
+      "hand": "right",
+      "note": "H7: a rectangle 9 to 11 out, 4.5 to 5.5 up, cut from a rod r 10 h 30 at pitch 3, 5 turns: its part within the rod, 9 to 10, area 1 at 9.5, removes 2 pi x 9.5 x 5 = 95 pi, so 3000 pi - 95 pi = 2905 pi; the removed part's centre on the axis, z 5 + 7.5. Expected: volume 9126.326658678; center 0 0 15.081755594.",
+      "fingerprint": {"volume": 9126.32696, "area": 3081.514342, "center": [0, 0, 15.081756], "bbox": [-10, -10, 0, 10, 10, 30], "faces": 25, "edges": 49, "vertices": 26}
+    },
+    {
+      "id": "a0000004",
+      "type": "cylinder",
+      "v": 1,
+      "name": "sub_rod",
+      "position": [0, 0, 0],
+      "radius": 11,
+      "height": 8,
+      "note": "SUB's rod: r 11, h 8.",
+      "fingerprint": {"volume": 3041.061689, "area": 1313.185729, "center": [0, 0, 4], "bbox": [-11, -11, 0, 11, 11, 8], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000019",
+      "type": "sketch",
+      "v": 1,
+      "name": "sub_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "pw000001", "x": 0, "y": 0.5, "construction": true},
+        {"id": "pw000002", "x": 0, "y": 1.5, "construction": true},
+        {"id": "pw000003", "x": 10, "y": 0, "construction": false},
+        {"id": "pw000004", "x": 11, "y": 0, "construction": false},
+        {"id": "pw000005", "x": 11, "y": 1, "construction": false},
+        {"id": "pw000006", "x": 10, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "nw000001", "from": "pw000001", "to": "pw000002", "construction": true},
+        {"id": "nw000002", "from": "pw000003", "to": "pw000004", "construction": false},
+        {"id": "nw000003", "from": "pw000004", "to": "pw000005", "construction": false},
+        {"id": "nw000004", "from": "pw000005", "to": "pw000006", "construction": false},
+        {"id": "nw000005", "from": "pw000006", "to": "pw000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "y0000003",
+      "type": "helix_cut",
+      "v": 1,
+      "name": "sub",
+      "base": "a0000004",
+      "sketch": "s0000019",
+      "axis": "nw000001",
+      "extent": {"type": "pitch_height", "pitch": 2, "height": 4, "reversed": false},
+      "hand": "right",
+      "note": "SUB: a square 10 to 11 out, 0 to 1 up, cut from a rod r 11 h 8 at pitch 2, 2 turns: 968 pi - 2 pi x 10.5 x 2 = 926 pi; the removed part's centre on the axis, z 0.5 + 2. Expected: volume 2909.114797224; center 0 0 4.068034557.",
+      "fingerprint": {"volume": 2909.114886, "area": 1566.634543, "center": [0, 0, 4.068035], "bbox": [-11, -11, 0, 11, 11, 8], "faces": 13, "edges": 24, "vertices": 13}
+    },
+    {
+      "id": "a0000005",
+      "type": "cylinder",
+      "v": 1,
+      "name": "fuse_rod",
+      "position": [0, 0, 0],
+      "radius": 9.5,
+      "height": 30,
+      "note": "H11's rod: r 9.5, h 30.",
+      "fingerprint": {"volume": 8505.86211, "area": 2357.765287, "center": [0, 0, 15], "bbox": [-9.5, -9.5, 0, 9.5, 9.5, 30], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000020",
+      "type": "sketch",
+      "v": 1,
+      "name": "fuse_sketch",
+      "plane": "xz",
+      "points": [
+        {"id": "px000001", "x": 0, "y": 5, "construction": true},
+        {"id": "px000002", "x": 0, "y": 6, "construction": true},
+        {"id": "px000003", "x": 10, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "nx000001", "from": "px000001", "to": "px000002", "construction": true}
+      ],
+      "circles": [
+        {"id": "cx000001", "center": "px000003", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "x0000017",
+      "type": "helix",
+      "v": 1,
+      "name": "fuse",
+      "base": "a0000005",
+      "sketch": "s0000020",
+      "axis": "nx000001",
+      "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false},
+      "hand": "right",
+      "note": "H11: H1's disc at (10, 5), 4 turns at pitch 5, fused onto a rod r 9.5 h 30: the disc's segment inside the rod (half-angle pi/3) has area pi/3 - sqrt 3 / 4 and first moment 10 pi / 3 - 11 sqrt 3 / 4 about the axis, so 2707.5 pi + 2 pi x 4 x (20 pi / 3 + 11 sqrt 3 / 4) = 2707.5 pi + (160/3) pi^2 + 22 sqrt 3 pi; the rod's centre and the helix's both at z 15. Expected: volume 9151.951769025; center 0 0 15.",
+      "fingerprint": {"volume": 9151.952387, "area": 3047.541792, "center": [0.000001, 0, 15], "bbox": [-10.999988, -10.999999, 0, 11, 10.999999, 30], "faces": 17, "edges": 32, "vertices": 17}
+    },
+    {
+      "id": "b0000001",
+      "type": "box",
+      "v": 1,
+      "name": "subhelix_box",
+      "position": [0, 0, 0],
+      "length": 10,
+      "width": 10,
+      "height": 10,
+      "note": "TNP testPartDesignElementMapSubHelix's AdditiveBox: 10 mm.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000021",
+      "type": "sketch",
+      "v": 1,
+      "name": "subhelix_sketch",
+      "plane": "xy",
+      "points": [
+        {"id": "py000001", "x": 0, "y": 5.5, "construction": true},
+        {"id": "py000002", "x": 0, "y": 6.5, "construction": true},
+        {"id": "py000003", "x": 5, "y": 5, "construction": false},
+        {"id": "py000004", "x": 6, "y": 5, "construction": false},
+        {"id": "py000005", "x": 6, "y": 6, "construction": false},
+        {"id": "py000006", "x": 5, "y": 6, "construction": false}
+      ],
+      "lines": [
+        {"id": "ny000001", "from": "py000001", "to": "py000002", "construction": true},
+        {"id": "ny000002", "from": "py000003", "to": "py000004", "construction": false},
+        {"id": "ny000003", "from": "py000004", "to": "py000005", "construction": false},
+        {"id": "ny000004", "from": "py000005", "to": "py000006", "construction": false},
+        {"id": "ny000005", "from": "py000006", "to": "py000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "y0000004",
+      "type": "helix_cut",
+      "v": 1,
+      "name": "tnp_subhelix",
+      "base": "b0000001",
+      "sketch": "s0000021",
+      "axis": "ny000001",
+      "extent": {"type": "pitch_height", "pitch": 10, "height": 30, "reversed": true},
+      "hand": "right",
+      "note": "TNP testPartDesignElementMapSubHelix: a unit square from (5, 5) on xy, cut reversed from a 10 mm box with the helix's defaults, pitch 10, height 30, about the sketch's y axis (here a construction line at the square's height, the same solid); the helix leaves the box, so its volume isn't by hand: FreeCAD's test asserts 991.3606 to 4 places, and 10 faces, 24 edges, 16 vertices. Expected: volume 991.3606; faces 10; edges 24; vertices 16.",
+      "fingerprint": {"volume": 991.360633, "area": 633.26814, "center": [5.012976, 5.006536, 5.012976], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    }
+  ]
+}
