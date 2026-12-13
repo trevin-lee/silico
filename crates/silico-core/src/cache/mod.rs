@@ -70,7 +70,7 @@ pub(crate) use at::{open_dir, path_of};
 
 /// The first bytes of every entry, naming its format: a change to the format changes it.
 /// It's part of every entry's key too, so an entry of another format is never looked for.
-const MAGIC: &[u8] = b"silico cache 11\n";
+const MAGIC: &[u8] = b"silico cache 12\n";
 
 /// What the cache's directory holds besides its entries: it ignores itself.
 const GITIGNORE: &[u8] =
@@ -210,6 +210,9 @@ struct Entry {
     /// feature's solid is measured once it's made), or the kernel's refusal to measure it,
     /// for its values.
     measure: Measure,
+    /// A draft step's drafted faces, as [`Built::drafted`] gives them; none for any other
+    /// step.
+    drafted: Option<Vec<u32>>,
 }
 
 /// An entry's measure.
@@ -359,7 +362,7 @@ impl Cache {
                 return None;
             }
         };
-        match read_entry(&bytes, secret, &key).map(built_of) {
+        match read_entry(&bytes, secret, &key).and_then(built_of) {
             Some(built) => {
                 renew(&dir, &name);
                 Some(built)
@@ -418,6 +421,7 @@ impl Cache {
                 },
                 _ => Measure::Unmeasured,
             },
+            drafted: built.drafted().map(<[u32]>::to_vec),
         };
         let payload = match postcard::to_allocvec(&entry) {
             Ok(payload) => payload,
@@ -1430,10 +1434,23 @@ fn lasting(refused: &crate::Error) -> bool {
 /// measure to make again, a description a worker couldn't send (a value out of range, or
 /// more or fewer of a kind than the summary counts) a description to ask for again, and a
 /// refusal is worded now, by this core, and kept only if the cache would keep it (this core
-/// may judge it otherwise than the one that wrote it).
-fn built_of(entry: Entry) -> Built {
+/// may judge it otherwise than the one that wrote it). A draft's drafted faces that break
+/// their promises (`silico_protocol::drafted_fault`: not in increasing order, a face the
+/// input hasn't, or kept with no history to hold them to) can't be had again without the
+/// kernel: none, so the entry is a miss, rebuilt.
+fn built_of(entry: Entry) -> Option<Built> {
+    let drafted = match entry.drafted {
+        Some(drafted) => {
+            let history = entry.history.as_ref()?;
+            if silico_protocol::drafted_fault(&drafted, history).is_some() {
+                return None;
+            }
+            Some(drafted)
+        }
+        None => None,
+    };
     let shape = ShapeData::checked(Blob::inline(entry.brep), entry.valid);
-    match entry.measure {
+    let built = match entry.measure {
         Measure::Measured {
             summary,
             description,
@@ -1466,7 +1483,11 @@ fn built_of(entry: Entry) -> Built {
             }
         }
         Measure::Unmeasured | Measure::Measured { .. } => Built::new(shape, entry.history, None),
-    }
+    };
+    Some(match drafted {
+        Some(drafted) => built.with_drafted(drafted),
+        None => built,
+    })
 }
 
 /// The entry `bytes` hold for `key`, if they hold together: the format's magic, a seal

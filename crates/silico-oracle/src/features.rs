@@ -38,6 +38,13 @@
 //! `MapReversed`, is written by hand in its note ([`Attachment`]), from section 7.3's frame
 //! worked by hand, never read from Silico's model; a sketch's offset may move it only within
 //! its datum's plane, which the harness checks here and again in FreeCAD's build.
+//!
+//! Draft cases (M6.16, docs/ports/draft.md, section 7.7) are a sixth document, [`DRAFTS`]:
+//! each draft is a case, built by FreeCAD as PartDesign's `Draft` (`Refine = False`, no
+//! `PullDirection`, so the pull is the neutral plane's normal), its faces, and a neutral
+//! face, found in FreeCAD's build of its base by their geometry, and `Reversed` turned round
+//! where a neutral face's surface axis points into the solid, against Silico's outward
+//! normal (decision 1).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,10 +53,10 @@ use serde::Serialize;
 use silico_core::Error;
 use silico_core::command::rebuild;
 use silico_core::document::{
-    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
-    HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
-    Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution, Position, ShellDirection,
-    ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
+    Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HelixExtent,
+    HelixHand, HoleExtent, HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName,
+    OriginPlane, PadExtent, Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution,
+    Position, ShellDirection, ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -75,6 +82,10 @@ pub const SHELLS: &str = "shells.silico";
 /// The file of hole cases in an oracle directory (M6.12): a Silico document, whose holes,
 /// and patterns and mirrors of them, are cases as its pads are.
 pub const HOLES: &str = "holes.silico";
+
+/// The file of helix cases in an oracle directory (Helix 4): a Silico document, whose
+/// helices and helix cuts are cases as its pads are.
+pub const HELICES: &str = "helices.silico";
 
 /// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
 /// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
@@ -171,6 +182,10 @@ impl Attachment {
         self.offset[2] == 0.0 && (self.angle == 0.0 || (x == 0.0 && y == 0.0))
     }
 }
+
+/// The file of draft cases in an oracle directory (M6.16): a Silico document, whose drafts
+/// are cases as its pads are.
+pub const DRAFTS: &str = "drafts.silico";
 
 /// What a case's note says its feature's solid measures, after `Expected: `: `volume V`,
 /// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0
@@ -311,6 +326,17 @@ pub fn load_holes(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, HOLES)
 }
 
+/// The helix cases in `dir`, as [`load`] the sketch-feature cases.
+pub fn load_helices(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, HELICES)
+}
+
+/// The cases in `dir`'s [`DRAFTS`], as [`load`] reads [`FILE`]'s, each draft a case too;
+/// none if it has none.
+pub fn load_drafts(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, DRAFTS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -351,7 +377,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, shell, or draft, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -397,8 +423,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
-/// polar pattern, or mirror, or a shell: what a case is.
+/// A pad, pocket, revolve, groove, hole, helix, or helix cut (each a feature of a sketch), a
+/// linear pattern, polar pattern, or mirror, a shell, or a draft: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -407,10 +433,11 @@ fn is_case(operation: &Operation) -> bool {
                 | Operation::PolarPattern { .. }
                 | Operation::Mirror { .. }
                 | Operation::Shell { .. }
+                | Operation::Draft { .. }
         )
 }
 
-/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, or pattern `id` of
+/// The PartDesign body FreeCAD builds the pad, pocket, revolve, groove, helix, or pattern `id` of
 /// `features` (a gated document's) as, as a case's model is: its chain, in FreeCAD's terms,
 /// its references by name not yet described ([`describe_model`]).
 pub(crate) fn part_design_model(
@@ -453,9 +480,9 @@ fn chain<'a>(
             wanted.insert(place(sketch)?);
         }
         at = match &feature.operation {
-            Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-                base.as_ref().map(place).transpose()?
-            }
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Helix { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -464,6 +491,7 @@ fn chain<'a>(
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
+            | Operation::Draft { base, .. }
             | Operation::Hole { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -541,7 +569,9 @@ fn chain<'a>(
 /// fraction of a millimetre off pass on its centre (docs/ports/hole.md, section 7.10, has
 /// the agreement measured). A hole cut on a base that's a curved boolean already stays one;
 /// a hole whose wall met a curved face would be held too tight, and fail loudly rather than
-/// pass.
+/// pass. A chain holding a helix or helix cut is held to [`Tolerance::HELIX`], whatever else
+/// it holds: its sides are B-spline sweeps (docs/ports/helix.md, section 7.8), and `HELIX`
+/// is no tighter than any other tolerance this gives.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -557,7 +587,7 @@ fn tolerance(
             .get(id)
             .is_some_and(|&i| matches!(features[i].operation, Operation::Hole { .. }))
     };
-    let (mut curved, mut curved_boolean) = (false, false);
+    let (mut curved, mut curved_boolean, mut helix) = (false, false, false);
     for feature in chain {
         let exact_cut = match &feature.operation {
             Operation::Hole { .. } => true,
@@ -584,10 +614,16 @@ fn tolerance(
             // The arc join rounds where offset faces part with tubes and balls; the
             // intersection join extends planes into planes.
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
+            // A draft turns planes into planes, and cylinders and cones into cones: what it
+            // drafts is as curved as its base, already counted.
+            Operation::Draft { .. } => false,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
             // A helix's sides are swept surfaces, approximated.
-            Operation::Helix { .. } | Operation::HelixCut { .. } => true,
+            Operation::Helix { .. } | Operation::HelixCut { .. } => {
+                helix = true;
+                true
+            }
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }
@@ -606,7 +642,9 @@ fn tolerance(
         }
         curved |= own;
     }
-    if curved_boolean {
+    if helix {
+        Tolerance::HELIX
+    } else if curved_boolean {
         Tolerance::CURVED_BOOLEAN
     } else if curved {
         Tolerance::CURVED
@@ -648,6 +686,9 @@ pub enum PartDesignFeature {
     Thickness(Thickness),
     /// A Hole (M6.12): `BaseProfileType` 7, threads off, untapered, unrefined.
     Hole(Hole),
+    /// An AdditiveHelix or SubtractiveHelix (Helix 4): at angle 0, unrefined.
+    AdditiveHelix(Helix),
+    SubtractiveHelix(Helix),
     /// A construction plane, as a `PartDesign::Plane` (docs/ports/construction-planes.md,
     /// section 7.8).
     Datum(Datum),
@@ -660,6 +701,27 @@ pub enum PartDesignFeature {
         attachment: Attachment,
         geometry: Vec<SketchGeometry>,
     },
+    /// A Draft (M6.16): no `PullDirection`, unrefined.
+    Draft(Draft),
+}
+
+/// An AdditiveHelix or SubtractiveHelix, in FreeCAD's terms (docs/ports/helix.md, section
+/// 7.8): its sketch; `ReferenceAxis` a construction line of it (`axis`, by its ID), which
+/// starts at the profile's height so FreeCAD's start offset is 0, as Silico's is; `Mode`
+/// (`pitch-height-angle`, `pitch-turns-angle`, or `height-turns-angle`, the extent's form)
+/// with the two values it takes, the third `None` for FreeCAD to derive; `Angle` and
+/// `Growth` 0; `LeftHanded`; and `Reversed`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Helix {
+    pub id: String,
+    pub sketch: String,
+    pub axis: String,
+    pub mode: &'static str,
+    pub pitch: Option<f64>,
+    pub height: Option<f64>,
+    pub turns: Option<f64>,
+    pub left_handed: bool,
+    pub reversed: bool,
 }
 
 /// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
@@ -672,6 +734,20 @@ pub struct Datum {
     pub support: Vec<Reference>,
     pub at: Option<f64>,
     pub attachment: Attachment,
+}
+
+/// A Draft, in FreeCAD's terms: the faces it drafts (each an element of its base, the
+/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, or a
+/// planar face of its base), and `Reversed`, as Silico stores it: the harness turns it round
+/// where FreeCAD's neutral face's axis points against Silico's outward normal (`neutral`'s
+/// `corrected`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Draft {
+    pub id: String,
+    pub faces: Vec<Reference>,
+    pub angle: f64,
+    pub neutral: Reference,
+    pub reversed: bool,
 }
 
 /// A Hole, in FreeCAD's terms (docs/ports/hole.md, section 1): its sketch, `Diameter`,
@@ -1126,6 +1202,27 @@ fn part_design(
                 ShellJoin::Intersection => "Intersection",
             },
         })),
+        Operation::Draft {
+            base,
+            faces,
+            angle,
+            neutral,
+            reversed,
+        } => Ok(PartDesignFeature::Draft(Draft {
+            id,
+            faces: faces
+                .iter()
+                .map(|face| element(base, face.as_str()))
+                .collect(),
+            angle: angle.degrees(),
+            neutral: match neutral {
+                OriginOrName::Origin(plane) => Reference::Origin {
+                    role: origin_plane(*plane),
+                },
+                OriginOrName::Name(name) => element(base, name.as_str()),
+            },
+            reversed: *reversed,
+        })),
         Operation::Hole {
             sketch,
             diameter,
@@ -1187,6 +1284,85 @@ fn part_design(
                 drill_for_depth,
                 reversed,
             }))
+        }
+        Operation::Helix {
+            sketch,
+            axis,
+            extent,
+            hand,
+            ..
+        }
+        | Operation::HelixCut {
+            sketch,
+            axis,
+            extent,
+            hand,
+            ..
+        } => {
+            let s = sketch_of(sketch)?;
+            // FreeCAD's start offset is 0 only about an axis that starts at the profile's
+            // height (oracle.py checks it); the sketch's own axes start at its origin.
+            let axis = match axis {
+                Axis::Line(line) if s.lines.iter().any(|l| &l.id == line && l.construction) => {
+                    line.as_str().to_owned()
+                }
+                _ => {
+                    return Err(format!(
+                        "{}'s axis isn't a construction line of {sketch}: a helix case turns about one, starting at its profile's height (docs/ports/helix.md, section 7.8)",
+                        feature.id
+                    ));
+                }
+            };
+            let (mode, pitch, height, turns, reversed) = match *extent {
+                HelixExtent::PitchHeight {
+                    pitch,
+                    height,
+                    reversed,
+                } => (
+                    "pitch-height-angle",
+                    Some(pitch.mm()),
+                    Some(height.mm()),
+                    None,
+                    reversed,
+                ),
+                HelixExtent::PitchTurns {
+                    pitch,
+                    turns: t,
+                    reversed,
+                } => (
+                    "pitch-turns-angle",
+                    Some(pitch.mm()),
+                    None,
+                    Some(t.fraction()),
+                    reversed,
+                ),
+                HelixExtent::HeightTurns {
+                    height,
+                    turns: t,
+                    reversed,
+                } => (
+                    "height-turns-angle",
+                    None,
+                    Some(height.mm()),
+                    Some(t.fraction()),
+                    reversed,
+                ),
+            };
+            let helix = Helix {
+                id,
+                sketch: sketch.as_str().to_owned(),
+                axis,
+                mode,
+                pitch,
+                height,
+                turns,
+                left_handed: *hand == HelixHand::Left,
+                reversed,
+            };
+            Ok(match feature.operation {
+                Operation::Helix { .. } => PartDesignFeature::AdditiveHelix(helix),
+                _ => PartDesignFeature::SubtractiveHelix(helix),
+            })
         }
         Operation::Plane { method, .. } => {
             let DatumAttacher { mode, support, at } = DatumAttacher::of(method)?;
@@ -1456,7 +1632,7 @@ pub(crate) fn describe_model(
 
 impl PartDesignFeature {
     /// A pattern's direction, axis, or plane references, a thickness's faces removed, or a
-    /// datum's support; none for any other feature.
+    /// datum's support, or a draft's faces and its neutral plane; none for any other feature.
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             PartDesignFeature::LinearPattern(p) => {
@@ -1466,6 +1642,7 @@ impl PartDesignFeature {
             PartDesignFeature::Mirrored(m) => vec![&m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter().collect(),
             PartDesignFeature::Datum(d) => d.support.iter().collect(),
+            PartDesignFeature::Draft(d) => d.faces.iter().chain([&d.neutral]).collect(),
             _ => Vec::new(),
         }
     }
@@ -1479,6 +1656,7 @@ impl PartDesignFeature {
             PartDesignFeature::Mirrored(m) => vec![&mut m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter_mut().collect(),
             PartDesignFeature::Datum(d) => d.support.iter_mut().collect(),
+            PartDesignFeature::Draft(d) => d.faces.iter_mut().chain([&mut d.neutral]).collect(),
             _ => Vec::new(),
         }
     }

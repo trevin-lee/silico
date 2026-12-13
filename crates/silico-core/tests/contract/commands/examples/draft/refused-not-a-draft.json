@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "p0000001 is a pad, not a draft", "feature": null, "elements": [], "elements_total": 0, "parameter": "draft", "cause": null, "suggestion": "name a draft of the document, by its ID", "candidates": ["d0000001", "d0000002"], "ranking": [], "advice": null}
