@@ -46,6 +46,8 @@ mod adversarial_described;
 mod adversarial_entries;
 #[path = "adversarial_helix_features.rs"]
 mod adversarial_helix_features;
+#[path = "adversarial_helix_turns.rs"]
+mod adversarial_helix_turns;
 #[path = "adversarial_hole.rs"]
 mod adversarial_hole;
 #[path = "adversarial_measure_refusal.rs"]
