@@ -670,6 +670,35 @@ fn a_closed_rings_last_and_first_holes_centred_alike_are_refused_before_the_kern
     );
 }
 
+#[test]
+fn a_closed_ring_whose_holes_share_their_sketch_place_on_three_planes_is_lofted() {
+    // Review, M6.L3: the closing pair's holes are judged where they're placed, each on its
+    // own plane. Three spokes about z, at 0°, 120°, and −120° from xz, each a disc of radius
+    // 5 with a bore of radius 1, both centred 20 out along the spoke (each sketch's
+    // (20, 0)): the bores' centres are 20 apart around the ring, never alike.
+    let spoke = |plane: &str, angle: f64, sketch: &str| {
+        let x = if libm::cos(angle.to_radians()) > 0.0 {
+            "+x"
+        } else {
+            "-x"
+        };
+        vec![
+            format!(
+                r#"{{"id": "{plane}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "angle", "from": "xz", "hinge": "z", "angle": {angle}}}, "reversed": false}}"#
+            ),
+            circles(sketch, "xy", &[([20.0, 0.0], 5.0), ([20.0, 0.0], 1.0)]).replace(
+                r#""plane": "xy""#,
+                &format!(r#""plane": {{"feature": "{plane}", "x": "{x}", "reversed": false}}"#),
+            ),
+        ]
+    };
+    let mut features = spoke("w0000001", 0.0, "s0000001");
+    features.extend(spoke("w0000002", 120.0, "s0000002"));
+    features.extend(spoke("w0000003", -120.0, "s0000003"));
+    features.push(ruled(&["s0000001", "s0000002", "s0000003"], true));
+    assert_eq!(lofts_sent_by(&features).len(), 1);
+}
+
 /// The lofts a fresh fake kernel is sent rebuilding `features`.
 fn lofts_sent_by(features: &[String]) -> Vec<(Vec<bool>, bool, bool)> {
     let engine = engine();

@@ -364,7 +364,80 @@ pub fn read(
             ),
         }
     })?;
+    beyond_reach(&what, feature, inputs, &read, &matched)?;
     Ok(Sections { read, matched })
+}
+
+/// The refusal of the first face section that, as the matching cuts and sends it, has a
+/// point past [`MAX_LENGTH`](silico_protocol::MAX_LENGTH) on any axis, on its plane or
+/// placed in the model: the points the faces request checks (each line's ends, each arc's
+/// centre and ends, each circle's centre), so a cut the document never wrote (a circle cut
+/// where another section's vertex falls, out past its centre's reach) is refused naming its
+/// section and its curve, as `face_plane::beyond_reach` refuses a profile on a face, never
+/// by the request's own check.
+fn beyond_reach(
+    what: &str,
+    feature: &FeatureId,
+    inputs: &[Input<'_>],
+    read: &[Read],
+    matched: &[Matched],
+) -> Result<(), Error> {
+    let within = |c: &f64| c.is_finite() && c.abs() <= silico_protocol::MAX_LENGTH;
+    for (k, (matched, read)) in matched.iter().zip(read).enumerate() {
+        let (
+            Matched::Face {
+                regions,
+                outer_from,
+                hole_from,
+                ..
+            },
+            Read::Face { outer, hole },
+        ) = (matched, read)
+        else {
+            continue;
+        };
+        for region in &regions.regions {
+            let loops = std::iter::once((&region.outer, outer_from, outer))
+                .chain(region.holes.iter().map(|h| (h, hole_from, hole)));
+            for (curves, from, ids) in loops {
+                for (i, curve) in curves.iter().enumerate() {
+                    let points: &[[f64; 2]] = match curve {
+                        Curve::Line { start, end } => &[*start, *end],
+                        Curve::Arc {
+                            center, start, end, ..
+                        } => &[*center, *start, *end],
+                        Curve::Circle { center, .. } => &[*center],
+                    };
+                    for &point in points {
+                        let placed = regions.plane.place(point);
+                        if point.iter().all(within) && placed.iter().all(within) {
+                            continue;
+                        }
+                        let curve = from.get(i).and_then(|&f| ids.get(f));
+                        let named =
+                            curve.map_or("a curve".to_owned(), |c| format!("its curve {c}"));
+                        let error = Error::new(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "{what}'s section {k}, sketch {}, would be sent with a point of {named} at {point:?} on its plane, {placed:?} in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be",
+                                inputs[k].sketch
+                            ),
+                        )
+                        .with_feature(feature.as_str())
+                        .with_parameter(format!("sections.{k}"))
+                        .with_suggestion(
+                            "draw the sketch's circles and arcs within a kilometre of its plane's origin and the model's, or loft between other sections",
+                        );
+                        return Err(match curve {
+                            Some(c) => error.with_elements([c.to_string()]),
+                            None => error,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A section's centre, as the matching takes it: its outer loop's, or its point.

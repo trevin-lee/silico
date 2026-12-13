@@ -746,7 +746,10 @@ fn a_point_section_placed_past_a_kilometre_is_refused_naming_its_section_before_
     ];
     let model = published(&engine, &near);
     assert!(
-        matches!(model.outcome(&id("k0000001")), Some(FeatureOutcome::Built { .. })),
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
         "{:?}",
         model.outcome(&id("k0000001"))
     );
@@ -813,4 +816,76 @@ fn a_loft_blocked_by_a_failed_section_is_an_error_in_the_timeline() {
         .find(|e| e.id.as_str() == "k0000001")
         .unwrap();
     assert_eq!((entry.health, entry.problems), (Health::Error, 0));
+}
+
+#[test]
+fn a_point_section_within_a_kilometre_on_every_axis_is_lofted_however_far_it_lies() {
+    // Review, M6.L3: the reach is each axis's, as the kernel's request takes it, never the
+    // distance: (999,000, −999,000, 999,000) lies 1,730,320 mm off the origin, and is lofted.
+    let engine = engine();
+    let features = vec![
+        square("s0000001", 10.0),
+        offset_from("w0000001", "xy", 999_000.0),
+        on(point("s0000002", [999_000.0, -999_000.0]), "w0000001"),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &features);
+    assert!(
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
+    assert_eq!(lofts_sent(engine.kernel()), 1);
+}
+
+#[test]
+fn a_circle_section_cut_past_a_kilometre_is_refused_naming_its_section_and_curve() {
+    // Review, M6.L3: a circle centred (999,000, 0), radius 1,500, is within the sketch's
+    // reach (its centre and radius are), but lofted to a square the matching cuts it at
+    // its vertex at angle 0, (1,000,500, 0): a point the document never wrote, past the
+    // kilometre, refused in the loft's words before the faces request's own check.
+    let engine = engine();
+    let mut features = vec![circles("s0000001", "xy", &[([999_000.0, 0.0], 1_500.0)])];
+    features.extend(at(
+        rectangle("s0000002", "xy", [998_000.0, -1_000.0], 2_000.0, 2_000.0),
+        "s0000002",
+        30.0,
+    ));
+    features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let model = published(&engine, &features);
+    let error = failure(&model, "k0000001");
+    assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+    assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
+    assert_eq!(error.elements(), ["ca000001"], "{error:?}");
+    assert_eq!(
+        error.message(),
+        "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [1000500.0, 0.0] on its plane, [1000500.0, 0.0, 0.0] in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "draw the sketch's circles and arcs within a kilometre of its plane's origin and the model's, or loft between other sections"
+        )
+    );
+    // The same circle radius 1,000, reaching (1,000,000, 0) at its vertex: within, lofted.
+    let mut within = vec![circles("s0000001", "xy", &[([999_000.0, 0.0], 1_000.0)])];
+    within.extend(at(
+        rectangle("s0000002", "xy", [998_000.0, -1_000.0], 2_000.0, 2_000.0),
+        "s0000002",
+        30.0,
+    ));
+    within.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let model = published(&engine, &within);
+    assert!(
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
 }

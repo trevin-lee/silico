@@ -316,6 +316,7 @@ The matching (`silico_core::loft`) is decision 3(a) as matchprobe2 has it, but f
 | A section's profile (open, crossing, several regions), as a pad's | as M3.5's | `sections.N` | its curves |
 | A point section anywhere but first or last, or in a closed loft | `invalid_input` | `sections.N` | the point |
 | A point section placed past 1e6 mm (a kilometre) of the model's origin, as a sketch on a face is (`face_plane::beyond_reach`) | `invalid_input` | `sections.N` | the point |
+| A face section, as the matching cuts and sends it, with a point (a line's ends, an arc's centre and ends, a circle's centre) past 1e6 mm on any axis, on its plane or in the model: a circle cut where another section's vertex falls, out past its centre's reach, the request's own check would refuse | `invalid_input` | `sections.N` | the curve |
 | Sections with different hole counts | `invalid_input` | `sections.N` | none; the counts in the message |
 | Two consecutive sections on one plane, or centred alike (a point too, and a hole centred on the hole before it), a closed loft's last and first among them, their holes too | `invalid_input` | `sections.N` | none |
 | The sections cut where each other's vertices fall would send more than 10,000 edges in all (`MAX_LOFT_EDGES`, a face's most curves; FreeCAD has no such limit) | `invalid_input` | `sections` | none |
