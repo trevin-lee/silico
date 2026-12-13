@@ -802,9 +802,12 @@ fn a_hole_bounded_by_a_shallow_arc_reaches_freecad_after_its_outer_loop() {
     // The D's arc boxed by its whole circle would rank the hole first, and FreeCAD would loft
     // it to the next section's outer square, crosswise, an invalid 738.23; by its sweep, the
     // D lies inside the square, and the square goes first, so FreeCAD lofts hole to hole and
-    // builds a valid solid. Not compared with Silico's: the D (a line and an arc) lofted to a
-    // circle is cut into columns by FreeCAD's matching otherwise than by Silico's (decision
-    // 3), 8 faces against 9, 977.01 against 977.30, and no hand value settles it.
+    // builds a valid solid. Not compared with Silico's, a recorded divergence (docs/ports/
+    // loft.md, section 2 and decision 3): the D (a line and an arc) lofted to a circle is cut
+    // by the core at every loop's vertex rays, merged only within 1e-7, so the circle's
+    // vertex ray and the D's two vertices make three hole walls, 9 faces, 977.30; OCCT's 10%
+    // snap makes two, 8 faces, 977.01. No hand value settles it, so it isn't in lofts.silico;
+    // both counts are pinned here.
     let cases = loaded(vec![
         square_round_shallow_d("s0000001", "square_round_d", json!("xy")),
         datum("w0000001", "top_plane", 10.0),
@@ -830,6 +833,14 @@ fn a_hole_bounded_by_a_shallow_arc_reaches_freecad_after_its_outer_loop() {
         panic!("{:?}", theirs[0]);
     };
     assert!(built.valid && built.volume > 950.0, "{built:?}");
+    assert_eq!(built.faces, 8, "FreeCAD's snap: {built:?}");
+    let model = features::rebuilt(&cases).unwrap();
+    let ours = features::silico(&cases, &model).unwrap();
+    let Ours::Built(silico) = &ours[0] else {
+        panic!("{:?}", ours[0]);
+    };
+    assert_eq!(silico.faces, 9, "the core's three hole columns: {silico:?}");
+    assert!((silico.volume - 977.30).abs() < 5e-3, "{silico:?}");
 }
 
 #[test]
