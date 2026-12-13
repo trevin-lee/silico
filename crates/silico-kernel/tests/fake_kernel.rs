@@ -706,3 +706,71 @@ fn helix_refusal<K: Kernel>(
         .unwrap_err();
     (error.code(), error.parameter().map(str::to_owned))
 }
+
+#[test]
+fn the_fakes_helix_box_reaches_its_farthest_corner_and_its_steepness_reads_its_centre() {
+    // The fake's helix, worked by hand from its own rule (mutants of #667 survived both):
+    // its box is its centre ± (the profile box's farthest corner from the axis's point, plus
+    // half the height), its centre on the axis, half the height up from the profile's; and
+    // its steepness is measured from the profile box's centre to the axis.
+    use silico_core::kernel::{Axis, Hand};
+    let fake = FakeKernel::new(2).unwrap();
+    let square = |x: [f64; 2], y: [f64; 2]| {
+        let line = |start, end| Curve::Line { start, end };
+        FaceRegions {
+            plane: SketchPlane::Xz,
+            regions: vec![Region {
+                outer: vec![
+                    line([x[0], y[0]], [x[1], y[0]]),
+                    line([x[1], y[0]], [x[1], y[1]]),
+                    line([x[1], y[1]], [x[0], y[1]]),
+                    line([x[0], y[1]], [x[0], y[0]]),
+                ],
+                holes: vec![],
+            }],
+        }
+    };
+    let sweep = |sent: &FaceRegions, axis: Axis, pitch: f64| {
+        let faces = done(fake.submit(fake.generation(), KernelRequest::make_faces(sent).unwrap()));
+        let request =
+            KernelRequest::helix(&faces.shape, axis, pitch, 4, 0.0, Hand::Right, false).unwrap();
+        fake.submit(fake.generation(), request)
+            .wait_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no outcome within a minute"))
+            .done()
+            .expect("superseded")
+    };
+    let z = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    // A square x 9 to 11 on xz, z 2 to 4 (its farthest corner (11, 0, 4), all its highs) and
+    // z -4 to -2 (its farthest (11, 0, -4), high in x and low in z), 4 turns at pitch 5: the
+    // height 20, the reach √(11² + 4²) + 10, the centre z 3 + 10 and -3 + 10.
+    let reach = 137f64.sqrt() + 10.0;
+    for (y, centre) in [([2.0, 4.0], 13.0), ([-4.0, -2.0], 7.0)] {
+        let swept = sweep(&square([9.0, 11.0], y), z, 5.0).unwrap();
+        let summary = done(fake.submit(fake.generation(), KernelRequest::summarize(&swept.shape)));
+        let [low, high] = summary.bounds.unwrap();
+        let want = [
+            [-reach, -reach, centre - reach],
+            [reach, reach, centre + reach],
+        ];
+        for k in 0..3 {
+            assert!(
+                (low[k] - want[0][k]).abs() <= 1e-12 && (high[k] - want[1][k]).abs() <= 1e-12,
+                "z {y:?}: the box [{low:?}, {high:?}], by hand {want:?}"
+            );
+        }
+    }
+    // A square x 9 to 11, z -1 to 1, about the z axis through (2, 0, 0): its centre 8 from the
+    // axis, so a pitch of 150 × 8 = 1200 at most: 1199 builds, 1201 is too steep.
+    let off = Axis {
+        origin: [2.0, 0.0, 0.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let centred = square([9.0, 11.0], [-1.0, 1.0]);
+    assert!(sweep(&centred, off, 1199.0).is_ok());
+    let error = sweep(&centred, off, 1201.0).unwrap_err();
+    assert_eq!(error.parameter(), Some("pitch"), "{error:?}");
+}
