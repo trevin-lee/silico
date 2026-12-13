@@ -181,11 +181,8 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
                 });
             }
             Some(Err(error)) => problems.add(error.clone()),
-            // A plane not placed: the draft is blocked on it, which its problems say.
-            None if problems.total == 0 => problems.add(bug(
-                id,
-                "the draft's neutral plane wasn't placed, nor was the draft blocked on it",
-            )),
+            // A plane not placed: the draft is blocked on it (it's among the plane's users,
+            // `Operation::planes`), which its problems say already.
             None => {}
         }
         let drafted = if draft_built {
