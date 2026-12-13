@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::primitive::{InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, format_number};
-use crate::{ElementCounts, ElementRef, Refusal, Topology};
+use crate::{ElementCounts, ElementRef, Operation, Refusal, Topology};
 
 /// The tolerance a thick solid is built to, in mm: FreeCAD's (`Precision::Confusion()`, which
 /// `PartDesign::Thickness` passes OCCT).
@@ -135,10 +135,19 @@ pub fn check_thick_solid(faces: &[u32], thickness: f64) -> Result<(), InvalidPar
             ),
         });
     }
+    check_face_set(
+        faces,
+        "a thick solid removes at least one face: OCCT's thick solid of none is the solid offset, not hollowed",
+    )
+}
+
+/// That `faces` names at least one face (else refused in `empty_message`'s words) and none
+/// twice: an operation's faces, a set, as a thick solid's and a draft's are.
+pub(crate) fn check_face_set(faces: &[u32], empty_message: &str) -> Result<(), InvalidParameter> {
     if faces.is_empty() {
         return Err(InvalidParameter {
             parameter: "faces",
-            message: "a thick solid removes at least one face: OCCT's thick solid of none is the solid offset, not hollowed".to_owned(),
+            message: empty_message.to_owned(),
         });
     }
     let mut seen = BTreeSet::new();
@@ -202,24 +211,39 @@ pub fn thick_solid_refusal(
     loose: LooseElements,
     faces: &[u32],
 ) -> Option<Refusal> {
+    one_solid_refusal(Operation::ThickSolid, counts, loose, faces).or_else(|| {
+        // The faces are distinct (checked first), so as many as the solid has are all of it.
+        (faces.len() >= counts.faces as usize).then_some(Refusal::EveryFaceRemoved {
+            faces: counts.faces,
+        })
+    })
+}
+
+/// The refusal of `operation` on `faces` of a shape of `counts` with `loose` elements in no
+/// solid ([`loose_elements`]), an operation on one solid and some of its faces (a thick
+/// solid's, a draft's): a shape that isn't one solid and nothing else, then the first face
+/// listed that it hasn't.
+pub(crate) fn one_solid_refusal(
+    operation: Operation,
+    counts: ElementCounts,
+    loose: LooseElements,
+    faces: &[u32],
+) -> Option<Refusal> {
     if counts.solids != 1 || loose.any() {
         Some(Refusal::NotOneSolid {
+            operation,
             solids: counts.solids,
             loose,
         })
-    } else if let Some(&face) = faces.iter().find(|&&f| f == 0 || f > counts.faces) {
-        Some(Refusal::ElementMissing {
-            parameter: "faces".to_owned(),
-            element: ElementRef::face(face),
-            count: counts.faces,
-        })
-    } else if faces.len() >= counts.faces as usize {
-        // The faces are distinct (checked first), so as many as the solid has are all of it.
-        Some(Refusal::EveryFaceRemoved {
-            faces: counts.faces,
-        })
     } else {
-        None
+        faces
+            .iter()
+            .find(|&&f| f == 0 || f > counts.faces)
+            .map(|&face| Refusal::ElementMissing {
+                parameter: "faces".to_owned(),
+                element: ElementRef::face(face),
+                count: counts.faces,
+            })
     }
 }
 
@@ -251,6 +275,10 @@ mod tests {
     #[test]
     fn faces_are_at_least_one_and_none_twice() {
         assert_eq!(check_thick_solid(&[], 2.0).unwrap_err().parameter, "faces");
+        assert_eq!(
+            check_thick_solid(&[], 2.0).unwrap_err().message,
+            "a thick solid removes at least one face: OCCT's thick solid of none is the solid offset, not hollowed"
+        );
         let twice = check_thick_solid(&[3, 6, 3], 2.0).unwrap_err();
         assert_eq!(twice.parameter, "faces");
         assert_eq!(twice.message, "face 3 is listed twice");
@@ -338,6 +366,7 @@ mod tests {
         assert_eq!(
             thick_solid_refusal(counts(12, 24, 16, 2), none, &[99]),
             Some(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 2,
                 loose: none
             }),
@@ -371,7 +400,11 @@ mod tests {
         ] {
             assert_eq!(
                 thick_solid_refusal(counts(6, 13, 9, 1), loose, &[6]),
-                Some(Refusal::NotOneSolid { solids: 1, loose }),
+                Some(Refusal::NotOneSolid {
+                    operation: Operation::ThickSolid,
+                    solids: 1,
+                    loose
+                }),
                 "{what}"
             );
         }
