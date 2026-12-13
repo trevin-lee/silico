@@ -1272,3 +1272,64 @@ fn a_closed_rings_column_cause_is_the_least_by_id_then_sketch_whichever_way_it_r
         }
     }
 }
+
+#[test]
+fn a_reference_to_a_ring_wall_renamed_by_running_it_the_other_way_breaks_offering_that_wall() {
+    // The ring of a_closed_ring_run_the_other_way...: the outer wall between the two squares
+    // (each side na000001 at radius 25, so the wall is flat) carries a sketch. Run the other
+    // way round, the squares swap their order in `sections`, so that wall's name lists their
+    // sides the other way: the sketch's face is `reference_broken`, never re-pointed, the
+    // same wall (its two curves swapped) offered first (docs/design/m2.7-naming.md, the
+    // loft's residual).
+    let engine = engine();
+    let wall =
+        "k0000001.loft.Face(G s0000002.sketch.Edge.na000001, G s0000003.sketch.Edge.na000001)";
+    let swapped =
+        "k0000001.loft.Face(G s0000003.sketch.Edge.na000001, G s0000002.sketch.Edge.na000001)";
+    let build = |order: [&str; 3]| {
+        let mut features = spoke(
+            circles("s0000001", "xy", &[([0.0, -20.0], 5.0)]),
+            "w0000001",
+            0.0,
+        );
+        features.extend(spoke(
+            square("s0000002", 10.0, [0.0, -20.0], 0.0, 0, false),
+            "w0000002",
+            120.0,
+        ));
+        features.extend(spoke(
+            square("s0000003", 10.0, [0.0, -20.0], 0.0, 0, false),
+            "w0000003",
+            -120.0,
+        ));
+        features.push(loft("loft", &order, true, true));
+        features.push(format!(
+            r#"{{"id": "s0000009", "type": "sketch", "v": 1, "name": "On the wall", "plane": {{"face": "{wall}", "x": "+z", "reversed": false}}, "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []}}"#
+        ));
+        publish(&engine, &features)
+    };
+    let forward = build(["s0000001", "s0000002", "s0000003"]);
+    assert!(
+        matches!(
+            forward.outcome(&id("s0000009")),
+            Some(FeatureOutcome::Sketch(_))
+        ),
+        "{:?}",
+        forward.outcome(&id("s0000009"))
+    );
+    let back = build(["s0000001", "s0000003", "s0000002"]);
+    let errors = match back.outcome(&id("s0000009")) {
+        Some(FeatureOutcome::Failed(error)) => vec![error.clone()],
+        Some(FeatureOutcome::Broken { errors, .. }) => errors.clone(),
+        other => panic!("{other:?}"),
+    };
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.code(), ErrorCode::ReferenceBroken, "{error:?}");
+    assert_eq!(
+        error.candidates().first().map(String::as_str),
+        Some(swapped),
+        "{error:?}"
+    );
+}
