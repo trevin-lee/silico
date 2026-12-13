@@ -316,6 +316,70 @@ Read from the 2026 help on 2026-12-12 for docs/ports/construction-planes.md, thr
 
 The help doesn't say which way the normal points before *Flip Normal*, which side a positive offset goes, what a plane does when one of its own references is deleted or changes, or what the Message box says.
 
+### Helix and spiral, and swept threads
+
+Read from the 2026 help on 2026-12-12 for docs/ports/helix.md, as the planes were.
+
+- **A curve, not a solid:** "In a part, select a sketch that contains a circle. Click Helix and Spiral (Curves toolbar) or Insert > Curve > Helix/Spiral" ([Helix/Spiral PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_HELIX.htm)); "The diameter of the circle controls the starting diameter of the helix or spiral" ([Creating a Helix or Spiral](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Helix_or_Spiral_-_Creating.htm)); "The curve can be used as a path or guide curve for a swept feature" ([Helix and Spiral](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Helix_and_Spiral.htm)), whose examples are a bottle's threads by a boss-sweep and a worm gear by a cut-sweep.
+- **Defined By:** "Pitch and Revolution", "Height and Revolution", "Height and Pitch", and "Spiral" ([Helix/Spiral PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_HELIX.htm)). Its parameters: *Constant pitch* or *Variable pitch*; "Height (Helix only.) Sets the height"; Pitch, "For helixes: Sets the distance between turns"; "Revolutions Sets the number of turns"; *Reverse direction*, "For helixes: Extends the helix backwards from the point of origin"; "Start angle Sets where to start the first turn on the sketched circle"; and "Clockwise" or "Counterclockwise". *Taper Helix* "Creates a tapered helix. (Available only for constant pitch helixes.)", with *Taper Angle* and *Taper outward* (the same page).
+- **The direction, in the API:** Reversed false "creates a constant-pitch helix or spiral in the direction of the circle's normal vector" ([`IModelDoc2::InsertHelix`](https://help.solidworks.com/2026/english/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.IModelDoc2~InsertHelix.html)).
+- **The sweep:** "The profile must be closed for a base or boss sweep feature", "The start point of the path must lie on the plane of the profile", and "Neither the section, the path, nor the resulting solid can be self-intersecting" ([Swept Boss/Base PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_swept_boss_base_property_manager.htm)). The help's one sweep along a helix uses *Follow Path* and *Natural* twist, "As the profile sweeps along the path, it pivots to maintain the same angle relative to the curvature in the path" ([Creating a Bidirectional Sweep](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_create_bidirectional_sweep.htm), and the PropertyManager's page).
+- **Threads:** the Thread feature's *Revolutions* "must be positive and greater than 0.00"; *Cut Thread* "Creates a swept cut using the profile", *Extrude Thread* "a swept boss"; "Right-hand thread Creates threads in a clockwise direction", "Left-hand thread … counterclockwise" ([Thread PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_thread_propertymanager.htm)). **The pitch:** "The height of the pitch must be greater than the profile between the revolutions. If it is not, revolutions might intersect with each other", and "Creating more than one closed contour in a sketch causes an error" ([Thread Guidelines](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_thread_guidelines.htm)).
+
+**What Silico takes** (docs/ports/helix.md, *What Silico does*): a solid feature from a profile sketch and an axis in it, as FreeCAD's and Fusion's are, not a curve swept afterwards; *Defined By*'s three helix forms, constant pitch; *Reverse direction* as `reversed`; the hand, named as threads name it; one closed region; and the Thread Guidelines' rule, a pitch no greater than the profile's height along the axis refused once the helix makes a whole turn (decision 6). *Variable pitch*, *Taper Helix*, *Start angle*, and the spiral wait (*Not in the first cut*).
+
+The help doesn't say which *Defined By*, direction, or hand is the default, what the start angle is measured from (the API: "Start angle rotation from base axis in radians"), any value's limits, or any error a helix gives.
+
+### Draft
+
+Read from the 2026 help on 2026-12-12 for docs/ports/draft.md. The pages render their text in JavaScript, so they were read as a browser loads them.
+
+- **What it does:** "Draft tapers faces using a specified angle to selected faces in the model. One application is to make a molded part easier to remove from the mold" ([Drafts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_drafts_overview.htm)). Its types are Neutral plane, Parting line, and Step draft (the same page).
+- **The PropertyManager** is opened by "Draft (Features toolbar) or Insert > Features > Draft", and it "remembers its last used state". For a neutral plane draft its rows are ([Draft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT.htm)):
+  - *Type of Draft*: "Neutral plane, Parting line, or Step draft";
+  - *Draft Angle*: "Sets the draft angle, measured perpendicular to the neutral plane";
+  - *Neutral Plane*: "Select a planar face or a plane feature. If necessary, select Reverse direction to slant the draft in the opposite direction";
+  - *Faces to Draft*: "Select the faces to draft in the graphics area";
+  - *Face Propagation*: *None*, "Drafts only the selected faces"; *Along Tangent*, "Extends the draft to all faces that are tangent to the selected face"; *All Faces*; *Inner Faces*, "Drafts all inner faces extruded from the neutral plane"; *Outer Faces*, "Drafts all outer faces next to the neutral plane".
+
+  *Direction of Pull* is a row of the parting line and step drafts only: "Select an edge or face in the graphics area" (the same page). A neutral plane draft has no pull of its own.
+- **The pull is the neutral plane's:** "The Neutral Plane is the plane or face that you choose to determine the pull direction when creating a mold. The Z axis direction of this chosen plane is the direction in which the part ejects from the mold. Reverse direction changes the direction of the draft, not the direction of the pull" ([Example: Face Propagation Using Neutral Plane as Type of Draft](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_example_face_propagation_neutral_plane.htm)). The same page's *Along Tangent* example is faces "that meet with filleted corners", and *All Faces* drafts "all faces next to the neutral plane and extruded from the neutral plane".
+- **The steps,** in order: the type, "Under Draft Angle, set a value for the number of degrees", "Select a face or a plane for Neutral plane. If necessary, select Reverse direction to slant the draft in the opposite direction", the faces, then "Select an item in Face Propagation if you want to propagate the draft across additional faces" ([Neutral Plane Draft](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_neutral_plane_draft.htm)).
+- **DraftXpert,** for neutral plane drafts only, manages "the structure of the underlying features" ([Draft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT.htm)): its Add tab takes the same *Draft Angle*, *Neutral Plane*, and *Faces to Draft*, and its *Draft Analysis* colours faces by "positive draft, requiring draft, and with negative draft" ([DraftXpert PropertyManager - Add](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_DRAFT_MGR_ADD.htm)).
+- **What Silico takes** (docs/ports/draft.md, section 7): a neutral plane draft only, its pull the neutral plane's normal, one positive angle, and *Reverse direction* as `reversed`. OCCT's draft always extends a face's draft to the faces tangent to it, so Silico's propagation is *Along Tangent*, whatever the dialog shows; *None* can't be built, and *All Faces*, *Inner Faces*, and *Outer Faces* wait (draft.md, decision 4). Parting line and step drafts, DraftXpert, and the analysis wait.
+- **The help doesn't say** whether the angle may be negative or its largest value, which kinds of face may be drafted, what a draft does to a face already tilted from the pull, or what happens when a face can't be drafted.
+
+### Sweep
+
+Read from the 2026 help on 2026-12-12 for docs/ports/sweep.md, as a browser loads the pages.
+
+- **What it needs:** "The profile must be closed for a base or boss sweep feature"; "The path may be open or closed"; "The path may be a set of sketched curves contained in one sketch, a curve, or a set of model edges"; "The path must intersect the plane of the profile"; and "Neither the section, the path, nor the resulting solid can be self-intersecting" ([Sweeps](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_sweep_rules.htm)). A basic sweep starts from "a closed, non-intersecting profile on a plane or a face" ([Creating a Basic Sweep](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Creating_a_Sweep.htm)).
+- **Where the path starts:** "The start point of the path must lie on the plane of the profile" ([Swept Boss/Base PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_swept_boss_base_property_manager.htm)).
+- **Profile orientation:** *Follow Path*, "Section remains at same angle with respect to path at all times", and *Keep Normal Constant*, "Section remains parallel to the beginning section" (the same page).
+- **Profile twist:** *None*, "(For 2D paths only.) Aligns the profile normal to the path. No correction is applied"; *Minimum Twist*, for 3D paths; *Specify Twist Angle*, "For closed paths, twist values must be equivalent to a multiple of a complete revolution"; *Specify Direction Vector*, *Tangent to Adjacent Faces*, and *Natural* (the same page).
+- **Its other options:** *Bidirectional* (the sweep both ways from the profile), *Merge tangent faces*, start and end tangency (*None*, *Path Tangent*), *Circular Profile* with a diameter, guide curves, and a thin feature (the same page).
+- **Sweep with a solid body as the tool:** "the path must be tangent within itself (no sharp corners)" ([Sweeps](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_sweep_rules.htm)); the swept cut has the boss's options and *Feature Scope* ([Swept Cut PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/r_swept_cut_property_manager.htm)).
+
+**What Silico takes** (docs/ports/sweep.md, §7): a closed profile and a path that's one chain of one sketch's curves, open or closed, starting on the profile's plane (decision 3: an open path at the end that lies on the plane, or, when both do, at the one inside the profile's outer loop, and refused when both or neither are inside; a closed path crossing the plane exactly once inside the outer loop), never too tight for the profile, the core checking it exactly on the path's arcs (decision 6); *Follow Path* and *Keep Normal Constant* as `follow` and `fixed`; twist, guide curves, bidirectional, and model edges as later fields. A path's corner is refused for now, as SolidWorks refuses one for a solid tool (decision 5).
+
+The help doesn't say what a profile sweep does at a sharp corner of its path, what the default orientation is, or what a sweep whose profile is wider than the path's radius of curvature reports.
+
+### Loft
+
+Read from the 2026 help on 2026-12-12 for docs/ports/loft.md.
+
+- **The order:** "Lofts are created based on the order of profile selection. For each profile, select the point from which you want the path of the loft to travel" ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Points:** "Only the first, last, or first and last profiles can be points" ([Lofts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Lofts_top.htm)).
+- **Closed:** *Close loft* "connects the last sketch and the first sketch automatically" ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Start and end constraints:** *Default* (with three profiles or more), *None*, *Direction Vector*, *Normal to Profile*, *Tangency to Face*, *Curvature to Face* (the same page).
+- **Matching:** connectors show which points of each profile join; they can be added and dragged to change the twist ([Loft Synchronization](https://help.solidworks.com/2026/english/SolidWorks/sldworks/c_Loft_Synchronization_Overview.htm), [Adding Connectors to Lofts](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Adding_Connectors_to_Lofts.htm), [Controlling Connectors](https://help.solidworks.com/2026/english/SolidWorks/sldworks/t_Controlling_Connectors_Loft.htm)).
+- **Its other options:** guide curves, a centerline, *Merge tangent faces*, *Micro tolerance*, and a thin feature ([Loft PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/HIDD_DVE_FEAT_LOFT.htm)).
+- **Planes for profiles:** the Plane PropertyManager's *Offset distance* "Creates a plane parallel to a plane or face, offset by a specified distance", with *Flip Normal* ([Plane PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/sldworks/hidd_dve_create_plane.htm)).
+
+**What Silico takes** (docs/ports/loft.md, §7): sections in order, a point only first or last, *Close loft* as `closed`; the start points the core sets by geometry rather than by where the user clicked (decision 3), a section's own start a later field; end constraints, guide curves, and connectors later. Its sections' planes wait for an offset plane (open decision 9).
+
+The help doesn't say what a loft does with profiles of different edge counts, how it pairs a profile's inner loops, or what happens when profiles lie out of order.
+
 ## 6. Undo, saving, and changes on disk
 
 - Ctrl+Z undoes the last action "when possible"; the Undo List undoes a chosen action and every one after it; Ctrl+Y redoes, when the undo can be reversed ([Basic Commands](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_basic_commands.htm)).
@@ -362,6 +426,11 @@ What this note looked for and couldn't source from the help:
 - Combine: whether a selection made before it fills its boxes, whether its boxes hand the focus on, and what a click on a body's face puts in one (§5, *Combine*).
 - Patterns: which way a planar face or a circular edge sets a direction, what a skipped instance's coordinates become when a count changes, and what a boss instance off the body does (§5, *Patterns and mirror*).
 - The Hole Wizard: the default of Depth to Shoulder and Depth to Tip, whether a circle's or an arc's centre is a position, a hole off the part or one that cuts nothing, and what Edit Feature reopens on (§5, *Hole Wizard*).
+- Reference planes: which way a plane's normal points before Flip Normal, which side a positive offset goes, and what a plane does when its own reference is deleted (§5, *Reference planes*).
+- Helices: the defaults, the start angle's zero, value limits, and errors (§5, *Helix and spiral, and swept threads*).
+- Draft: a negative angle and the largest angle, which faces may be drafted, a face already tilted from the pull, and a face that can't be drafted (§5, *Draft*).
+- Sweep: a profile sweep's sharp corner, its default orientation, and a sweep too tight for its profile (§5, *Sweep*).
+- Loft: profiles of different edge counts, inner loops' pairing, and profiles out of order (§5, *Loft*).
 - What a feature downstream of a failed one is built on.
 - What is undoable, and whether undo crosses a save, a rebuild, leaving a sketch, or a feature's OK.
 - What happens when a document open for writing changes on disk, beyond SolidWorks' own one-writer locking.
