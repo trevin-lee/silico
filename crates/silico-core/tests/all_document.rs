@@ -84,8 +84,12 @@ mod adversarial_measures;
 mod adversarial_meshes_read;
 #[path = "adversarial_meshes_wire.rs"]
 mod adversarial_meshes_wire;
+#[path = "adversarial_plane_read.rs"]
+mod adversarial_plane_read;
 #[path = "adversarial_planes.rs"]
 mod adversarial_planes;
+#[path = "adversarial_planes_placed.rs"]
+mod adversarial_planes_placed;
 #[path = "adversarial_read_logs.rs"]
 mod adversarial_read_logs;
 #[path = "adversarial_references.rs"]
@@ -164,6 +168,8 @@ mod meshes_read_worker_faults;
 mod pattern_read;
 #[path = "patterns.rs"]
 mod patterns;
+#[path = "plane_read.rs"]
+mod plane_read;
 #[path = "planes.rs"]
 mod planes;
 #[path = "reach.rs"]

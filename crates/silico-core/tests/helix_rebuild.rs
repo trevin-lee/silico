@@ -583,6 +583,19 @@ fn more_curves_or_side_faces_than_a_helix_makes_are_refused() {
 }
 
 #[test]
+fn exactly_the_side_faces_a_helix_makes_build() {
+    // 40 curves: 50 whole turns, or 49 and a half (a part turn is a turn of faces), make
+    // 2000 side faces, the most a helix makes: built, not refused.
+    for height in ["250", "247.5"] {
+        let rebuild = engine();
+        summary(
+            &published(&rebuild, &[comb(40), spring("5", height)]),
+            "x0000001",
+        );
+    }
+}
+
+#[test]
 fn a_profile_whose_reach_and_height_pass_a_kilometre_is_refused() {
     // A disc r 1 at 999990 reaches 999991 from the origin; 20 up is past 1000000, and 9 up
     // is at it.
