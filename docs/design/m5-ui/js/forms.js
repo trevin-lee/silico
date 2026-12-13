@@ -24,7 +24,8 @@
   const has = (kind) => !!SAMPLES[kind];
   const sk = (id, name, plane, inputs = []) => ({ id, type: 'sketch', name, plane, inputs });
   function features(kind, bare) {
-    if (kind === 'tray') return [sk('s0000001', 'Tray outline', 'XY'), { id: 'p0000001', type: 'pad', name: 'Tray', inputs: ['s0000001'] }]
+    if (kind === 'tray') return [sk('s0000001', 'Tray outline', 'XY'), { id: 'p0000001', type: 'pad', name: 'Tray', inputs: ['s0000001'] },
+      { id: 'w0000001', type: 'plane', name: 'Parting plane', inputs: [] }]
       .concat(bare ? [] : [{ id: 'd0000001', type: 'draft', name: 'Draft', inputs: ['p0000001'] }]);
     if (kind === 'pipe') return [sk('s0000001', 'Flange outline', 'XY'), { id: 'p0000001', type: 'pad', name: 'Flange', inputs: ['s0000001'] },
       sk('s0000002', 'Tube section', 'XY'), sk('s0000003', 'Bend', 'XZ'), sk('s0000004', 'Sharp bend', 'XZ')]
@@ -49,6 +50,8 @@
   }
   // The transition's planes, as planes.js stores them (construction-planes.md §7.1).
   function planes(kind) {
+    // The tray's parting plane, halfway up its sides: a draft's Pull Direction may be a construction plane (D7, as taken).
+    if (kind === 'tray') return { w0000001: { method: { type: 'offset', from: 'xy', distance: 7.5 }, reversed: false } };
     if (kind !== 'transition') return {};
     return { w0000001: { method: { type: 'offset', from: 'xy', distance: 20 }, reversed: false }, w0000002: { method: { type: 'offset', from: 'xy', distance: 40 }, reversed: false } };
   }
@@ -356,8 +359,11 @@
   // ───────── The stand-in core ─────────
   const NANO = (x) => Math.round(x * 1e9);
   // A draft's neutral plane as the stand-in places it: its height and the pull's sense along z.
-  function neutralOf(n) {
+  // A construction plane's normal is the pull, its height the plane's (the stand-in takes planes square to z only).
+  function neutralOf(n, cplanes) {
     if (n === 'xy') return { zn: 0, pz: 1, label: 'XY' };
+    const p = cplanes && cplanes[n];
+    if (p) return Math.abs(Math.abs(p.n[2]) - 1) < 1e-12 ? { zn: p.d * p.n[2], pz: p.n[2], label: n } : null;
     if (n === TRAY_TOP) return { zn: TRAY.h, pz: 1, label: 'the top' };
     if (n === TRAY_BOTTOM) return { zn: 0, pz: -1, label: 'the bottom' };
     return null;
@@ -376,8 +382,10 @@
   }
   function evaluate(d, health, problems) {
     const ok = (id) => health[id] === 'healthy';
-    // The transition's planes are offsets of XY, placed first; any other part's planes after its solid, from it.
-    let cplanes = d.kind === 'transition' ? PL.evaluate(d, health, problems, null) : {};
+    // Planes offset from an origin plane are placed first, as the sections and the draft use them; a part with a
+    // plane on its solid's elements places its planes after the solid, from it.
+    const early = d.features.filter((f) => f.type === 'plane').every((f) => { const m = d.cp[f.id] && d.cp[f.id].method; return m && m.type === 'offset' && ['xy', 'xz', 'yz'].includes(m.from); });
+    let cplanes = early ? PL.evaluate(d, health, problems, null) : {};
     const fail = (id, pr) => { health[id] = 'error'; problems.push(Object.assign({ feature: id, severity: 'error', elements: [], param: null }, pr)); };
     const geo = { kind: d.kind, unstable: d.scenario === 'unstable', solid: false, info: {} };
     for (const f of d.features) {
@@ -389,7 +397,7 @@
       const P = d.fm[f.id]; if (!P) continue;
       if (f.type === 'draft') {
         const g = draftGate(f, P); if (g.length) { health[f.id] = 'error'; g.forEach((x) => problems.push(Object.assign({ feature: f.id, severity: 'error', elements: [], gate: true }, x))); continue; }
-        const N = neutralOf(P.neutral);
+        const N = neutralOf(P.neutral, cplanes);
         const flatOnes = P.faces.map((x, i) => [x, i]).filter(([x]) => x === TRAY_TOP || x === TRAY_BOTTOM);
         if (flatOnes.length) {
           const [x, i] = flatOnes[0];
@@ -436,20 +444,24 @@
         continue;
       }
       if (f.type === 'loft' || f.type === 'loft_cut') {
-        const id = f.id; const secs = P.sections; const gate = [];
-        if (secs.length < 2) gate.push({ code: 'invalid_input', title: `${f.name} has ${secs.length} section${secs.length === 1 ? '' : 's'}`, message: `loft ${id} has ${secs.length} section${secs.length === 1 ? '' : 's'}: a loft joins two or more`, param: 'sections', fix: 'add a section' });
-        if (P.closed && secs.length < 3) gate.push({ code: 'invalid_input', title: `${f.name} is closed with ${secs.length} sections`, message: `loft ${id} is closed with ${secs.length} sections: a closed loft joins its last section back to its first, which takes 3 or more`, param: 'closed', fix: 'add a section, or set closed to false' });
-        if (P.closed && !P.ruled) gate.push({ code: 'invalid_input', title: `${f.name} is closed and smooth`, message: `loft ${id} is closed and smooth: OCCT smooths a closed loft with a surface that isn't periodic, creased where it closes`, param: 'closed', fix: 'set ruled, or open the loft' });
+        // In the core's words (origin/m6-loft-feature: validate.rs's gate, loft_sections.rs's rebuild), `what` its "loft l0000001".
+        const id = f.id; const secs = P.sections; const gate = []; const w = `${f.type} ${id}`; const n = secs.length;
+        if (n < 2) gate.push({ code: 'invalid_input', title: `${f.name} has ${n} section${n === 1 ? '' : 's'}`, message: `${w} has ${n} section${n === 1 ? '' : 's'}: a loft joins 2 sections or more`, param: 'sections', fix: 'add a sketch to sections' });
+        if (P.closed && n < 3) gate.push({ code: 'invalid_input', title: `${f.name} is closed with ${n} section${n === 1 ? '' : 's'}`, message: `${w} is closed with ${n} section${n === 1 ? '' : 's'}: a closed loft joins its last section back to its first, which takes 3 or more`, param: 'closed', fix: 'add a section, or set closed to false' });
+        if (P.closed && !P.ruled) gate.push({ code: 'invalid_input', title: `${f.name} is closed and smooth`, message: `${w} is closed and smooth: OCCT smooths a closed loft with a surface that isn't periodic, creased where it closes`, param: 'closed', fix: 'set ruled to true, or set closed to false' });
         if (gate.length) { health[id] = 'error'; gate.forEach((x) => problems.push(Object.assign({ feature: id, severity: 'error', elements: [], gate: true }, x))); continue; }
         const L = secs.map((sid) => { const K = sketchOf(d, sid); return { id: sid, R: K.region, F: frameOf(K, cplanes), K }; });
+        const said = (h) => (h === 0 ? 'none' : h === 1 ? '1 hole' : `${h} holes`);
         const h0 = holesOf(L[0].K); const odd = L.findIndex((x) => holesOf(x.K) !== h0);
-        if (odd >= 0) { fail(id, { code: 'invalid_input', title: `${f.name}'s sections don't match`, message: `loft ${id}'s sections don't match: ${L[0].id} has ${h0 ? '1 hole' : 'no hole'} and ${L[odd].id} has ${holesOf(L[odd].K) ? '1 hole' : 'none'}, and a loft joins each section's holes to the next's`, param: `sections.${odd}`, fix: 'give every section the same number of holes, or loft the outer shape and cut the hole after' }); continue; }
+        if (odd >= 0) { fail(id, { code: 'invalid_input', title: `${f.name}'s sections don't match`, message: `${w}'s sections don't match: ${L[0].id} has ${said(h0)} and ${L[odd].id} has ${said(holesOf(L[odd].K))}, and a loft joins each section's holes to the next's`, param: `sections.${odd}`, fix: 'give every section the same number of holes, or loft the outer shape and cut the hole after' }); continue; }
         const z = (x) => x.F.o[2];
-        const same = L.findIndex((x, i) => i > 0 && Math.abs(z(x) - z(L[i - 1])) < 1e-7);
-        if (same >= 0) { fail(id, { code: 'invalid_input', title: `${f.name}'s sections ${L[same - 1].id} and ${L[same].id} lie on one plane`, message: `loft ${id}'s sections ${L[same - 1].id} and ${L[same].id} lie on one plane: consecutive sections must lie apart`, param: `sections.${same}`, fix: 'put a section between them, or move one to another plane' }); continue; }
+        const pairs = L.slice(1).map((_, k) => [k, k + 1]).concat(P.closed && n > 2 ? [[n - 1, 0]] : []);
+        const same = pairs.find(([a, b]) => Math.abs(z(L[a]) - z(L[b])) <= 1e-7);
+        if (same) { const [a, b] = same; fail(id, { code: 'invalid_input', title: `${f.name}'s sections ${a} and ${b} lie on one plane`, message: `${w}'s sections ${a} and ${b}, sketches ${L[a].id} and ${L[b].id}, lie on one plane: a loft joins sections across the space between them`, param: `sections.${b}`, fix: 'move one of the sketches onto another plane, or loft between other sections' }); continue; }
         // A section whose two neighbours lie wholly on one side of its plane: the loft doubles back through it (L18).
-        const back = L.findIndex((x, i) => { const nb = P.closed ? [L[(i + L.length - 1) % L.length], L[(i + 1) % L.length]] : i === 0 || i === L.length - 1 ? null : [L[i - 1], L[i + 1]]; return nb && Math.sign(z(nb[0]) - z(x)) === Math.sign(z(nb[1]) - z(x)); });
-        if (back >= 0) { fail(id, { code: 'invalid_input', title: `${f.name} doubles back through ${A().featName(d, L[back].id)}`, message: `loft ${id} doubles back through section ${L[back].id}: both its neighbours lie on one side of its plane, so the loft would pass through itself`, param: `sections.${back}`, fix: 'reorder the sections so the loft runs one way through each, or open it' }); continue; }
+        const nbOf = (k) => (k > 0 && k < n - 1 ? [k - 1, k + 1] : P.closed && n > 2 ? [(k + n - 1) % n, (k + 1) % n] : null);
+        const back = L.findIndex((x, k) => { const nb = nbOf(k); return nb && Math.sign(z(L[nb[0]]) - z(x)) === Math.sign(z(L[nb[1]]) - z(x)); });
+        if (back >= 0) { const [b0, b1] = nbOf(back); fail(id, { code: 'invalid_input', title: `${f.name} doubles back through ${A().featName(d, L[back].id)}`, message: `${w}'s section ${back}, sketch ${L[back].id}, has both its neighbours, sketches ${L[b0].id} and ${L[b1].id}, on one side of its plane: the loft would double back through it and overlap itself`, param: `sections.${back}`, fix: 'reorder the sections so the loft runs through them in turn, or move the sketch' }); continue; }
         geo.loft = { sections: L.map(({ id: sid, R, F }) => ({ id: sid, R, F })), ruled: P.ruled, word: f.type };
         continue;
       }
@@ -473,7 +485,7 @@
       }
     }
     const any = geo.solid || geo.loft || geo.helix || (geo.sweep && geo.sweep.op === 'join');
-    if (d.kind !== 'transition') cplanes = PL.evaluate(d, health, problems, () => (any ? build(geo) : null));
+    if (!early) cplanes = PL.evaluate(d, health, problems, () => (any ? build(geo) : null));
     return { gp: any ? geo : null, cplanes };
   }
   function children(d) {
@@ -579,7 +591,7 @@
     ex.reversed = v.reversed;
     return Object.assign(b, { sketch: v.sketch, axis: v.axis, extent: ex, hand: v.hand });
   }
-  const inputsOf = (D, P) => [P.base].concat(D.type === 'draft' ? [] : D.type === 'sweep' ? [P.sketch, P.path] : D.type === 'loft' ? P.sections : [P.sketch]).filter(Boolean);
+  const inputsOf = (D, P) => [P.base].concat(D.type === 'draft' ? (PL.isPlane(A().doc(), P.neutral) ? [P.neutral] : []) : D.type === 'sweep' ? [P.sketch, P.path] : D.type === 'loft' ? P.sections : [P.sketch]).filter(Boolean);
   function apply() {
     const app = A(); const D = S().dialog; if (!D || !D.fm) return;
     if (Object.values(D.bad).some(Boolean)) { app.render(); return; }
@@ -614,7 +626,17 @@
     const fname = (id) => app.featName(d, id);
     if (D.type === 'draft') {
       if (what.word && what.word.length === 1) { say(`The ${what.word.toUpperCase()} axis can't go in ${BOX_LABEL[D.activeBox] || 'a box'}: a draft takes a plane or a flat face for its pull, and faces to draft.`); return; }
-      if (what.cplane) { say(`${fname(what.cplane)} can't be the pull: a draft's neutral plane is XY, XZ, YZ, or a flat face of the body. A construction plane waits on the core, as the draft is built today.`); return; }
+      if (what.cplane) {
+        // A construction plane goes into Pull Direction (D7, as taken), its bare ID written; refused only where the gate
+        // would refuse it, or where it isn't placed.
+        const at = d.features.findIndex((x) => x.id === D.featureId), j = d.features.findIndex((x) => x.id === what.cplane);
+        const shownName = (id) => `${id} ("${fname(id)}")`;
+        if (at >= 0 && j > at) { say(`neutral, ${what.cplane}, is ${shownName(what.cplane)}, a plane after this one: a feature may use only features before it. Move ${what.cplane} before this draft, or use another plane.`); return; }
+        const cp = d.next && d.next.cplanes && d.next.cplanes[what.cplane];
+        if (!cp) { say(`${fname(what.cplane)} isn't placed: fix it first, or pick another plane.`); return; }
+        if (!neutralOf(what.cplane, d.next.cplanes)) { say(`${fname(what.cplane)}: this prototype drafts the tray about planes square to Z. The app takes any construction plane.`); return; }
+        D.v.neutral = what.cplane; D.activeBox = 'faces'; apply(); return;
+      }
       if (what.feature) { const f = d.features.find((x) => x.id === what.feature); say(`${f ? f.name : what.feature} is a ${(app.FEATURE_KIND[f && f.type] || 'feature').toLowerCase()}: Pull Direction takes a plane or a flat face, and Faces faces of the body.`); return; }
       if (what.word) {
         if (what.word !== 'xy') { say(`${ORIGIN_WORD[what.word]}: this prototype drafts the tray's sides about XY, its top, or its bottom. The app takes any origin plane.`); return; }
@@ -783,7 +805,7 @@
     const v = D.v; const info = d.next && d.next.geoParams && d.next.geoParams.info && d.next.geoParams.info[D.featureId];
     // Fusion's Type, Angle Mode, Draft Sides, and Tangent Chain aren't drawn until Silico builds what they choose (draft.md §7.8).
     let rows = A().sectionHtml('Inputs');
-    const N = v.neutral ? (v.neutral === 'xy' ? chip('XY plane', 'plane', 'xy', 'An origin plane: its normal, +Z, is the pull', 'neutral') : chip(faceLabel(v.neutral), 'selFace', v.neutral, "The face's stable name, as the draft stores it: its outward normal is the pull", 'neutral')) : '';
+    const N = v.neutral ? (v.neutral === 'xy' ? chip('XY plane', 'plane', 'xy', 'An origin plane: its normal, +Z, is the pull', 'neutral') : PL.isPlane(d, v.neutral) ? chip(A().featName(d, v.neutral), 'plane', v.neutral, 'A construction plane, by its ID: its normal is the pull', 'neutral') : chip(faceLabel(v.neutral), 'selFace', v.neutral, "The face's stable name, as the draft stores it: its outward normal is the pull", 'neutral')) : '';
     rows += `<div class="prop"><span class="k">Pull Direction</span><div style="display:flex;gap:4px;min-width:0;align-items:center"><div class="selbox ${D.activeBox === 'neutral' ? 'active' : ''}" style="flex:1;min-width:0" data-act="activateBox" data-box="neutral" data-tip="Selection box" data-tipd="The neutral plane: XY, XZ, or YZ under Origin, or a flat face in the canvas. Each face turns about its line on it, and its normal is the pull">${N || '<span class="subdued">Select a plane or a flat face</span>'}</div>
       <button class="ab-btn flip ${v.reversed ? 'on' : ''}" data-act="fmFlip" aria-pressed="${v.reversed}" aria-label="Flip Pull Direction" data-tip="Flip Pull Direction" data-tipd="The faces lean the other way: the part gains material on the pull's side of the plane and loses it on the other (writes reversed). The pull's arrow in the canvas flips it too">${icon('flip')}</button></div></div>`;
     const chips = v.faces.map((s, i) => chip(faceLabel(s), 'selFace', s, "The face's stable name, as the draft stores it", 'faces', i)).join('');
@@ -880,7 +902,7 @@
     const D = S().dialog; const d = A().doc(); if (!D || !D.fm || !d || S().sketch) return '';
     let s = '';
     if (D.type === 'draft' && D.v.neutral && d.next && d.next.geoParams && d.next.geoParams.draft) {
-      const N = neutralOf(D.v.neutral); if (!N) return '';
+      const N = neutralOf(D.v.neutral, d.next.cplanes); if (!N) return '';
       const o = V3(0, -TRAY.hh - 6, N.zn); const g = dirOnScreen(o, V3(0, 0, N.pz * (D.v.reversed ? -1 : 1)));
       if (g) { const r = arrowSvg(g.a, g.ux, g.uy, '#4676ff'); s += r.svg + tag(r.tip.x + 4, r.tip.y + 4, 'Pull'); hits.push({ k: 'flip', x: r.tip.x, y: r.tip.y, r: 14 }); }
     }
@@ -947,7 +969,7 @@
     if (!P) return '';
     if (f.type === 'draft') {
       const info = d.built && d.built.geoParams && d.built.geoParams.info && d.built.geoParams.info[f.id];
-      return prop('Pull Direction', P.neutral === 'xy' ? 'XY plane' : esc(faceLabel(P.neutral))) + prop('Faces', `${P.faces.length} picked${info ? ` <span class="subdued">· ${info.tangent} tangent drafted with them</span>` : ''}`) + prop('Angle', fmt(P.angle) + '°') + prop('Flip Pull Direction', P.reversed ? 'On' : 'Off') + prop('Base', link(P.base));
+      return prop('Pull Direction', P.neutral === 'xy' ? 'XY plane' : PL.isPlane(d, P.neutral) ? `<span class="link" data-act="selectFeature" data-id="${P.neutral}">${esc(app.featName(d, P.neutral))}</span>` : esc(faceLabel(P.neutral))) + prop('Faces', `${P.faces.length} picked${info ? ` <span class="subdued">· ${info.tangent} tangent drafted with them</span>` : ''}`) + prop('Angle', fmt(P.angle) + '°') + prop('Flip Pull Direction', P.reversed ? 'On' : 'Off') + prop('Base', link(P.base));
     }
     const op = /_cut$/.test(f.type) ? 'Cut' : 'Join';
     if (TYPE_OF[f.type] === 'sweep') return prop('Profile', link(P.sketch)) + prop('Path', link(P.path)) + prop('Orientation', P.orientation === 'follow' ? 'Perpendicular' : 'Parallel') + prop('Operation', op);
@@ -968,7 +990,7 @@
   const faceBy = (stable) => { const m = VP.model(); return m && m.faces.find((f) => f.stable === stable || f.stable === stable + '~2'); };
   const pickFace = (stable) => { const f = faceBy(stable); if (f) pick({ kind: 'face', id: f.id, ref: f }); };
   function protoState(k) {
-    if (!/^1[3-6][a-g]?$/.test(k)) return false;
+    if (!/^1[3-6][a-h]?$/.test(k)) return false;
     const menuAt = (act, fn) => at(300, () => { const r = document.querySelector(`[data-act="${act}"]`).getBoundingClientRect(); fn(r); });
     if (k === '13') { openSample('tray', true); menuAt('modifyMenu', (r) => window.PROTO.modifyMenu(r)); return true; }
     if (k === '13a') { openSample('tray', true); at(300, () => open('draft', 'd0000001')); return true; }
@@ -982,6 +1004,7 @@
       at(300, () => { open('draft', null); pick({ word: 'xy' }); at(250, () => pickFace(TRAY_FACE('na000002'))); });
       return true;
     }
+    if (k === '13h') { openSample('tray', true, true); at(300, () => { open('draft', null); pick({ cplane: 'w0000001' }); at(250, () => { pickFace(TRAY_FACE('na000002')); }); }); return true; }
     if (k === '14') { openSample('pipe', true); menuAt('createMenu', (r) => window.PROTO.createMenu(r)); return true; }
     if (k === '14a') { openSample('pipe', true); at(300, () => open('sweep', 'e0000001')); return true; }
     if (k === '14b') { openSample('pipe', true, true); at(300, () => open('sweep', null)); return true; }
