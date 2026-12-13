@@ -30,7 +30,7 @@ fn report(found: &[String]) -> String {
 
 /// The draft cases, by name, in the file's order: the three F solids that T at 5°, T at 15°,
 /// and the sloped neutral face are drafted again from are cases too.
-const DRAFTS: [&str; 16] = [
+const DRAFTS: [&str; 19] = [
     "draft_cube_sides_5",
     "draft_cube_sides_5_reversed",
     "draft_cube_sides_about_bottom",
@@ -47,6 +47,9 @@ const DRAFTS: [&str; 16] = [
     "draft_cone_side",
     "draft_tangent_chain",
     "draft_hole_walls",
+    "draft_about_plane",
+    "draft_about_plane_reversed",
+    "draft_about_plane_draft_reversed",
 ];
 
 fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
@@ -68,9 +71,10 @@ fn spoiled(mut case: FeatureCase, spoil: impl FnOnce(&mut Draft)) -> FeatureCase
 
 #[test]
 fn the_draft_file_holds_every_case_of_the_step() {
-    // Every draft case, and nothing else is a draft: the sixteen drafts and the fourteen
-    // solids they're built on, each used once (twelve pads, nine of a square, two of a
-    // circle, and one of a rounded square; a revolve; and a pocket), each a case of its own.
+    // Every draft case, and nothing else is a draft: the nineteen drafts and the seventeen
+    // solids they're built on, each used once (fifteen pads, twelve of a square, two of a
+    // circle, and one of a rounded square; a revolve; and a pocket), each a case of its own;
+    // the three construction planes D7's drafts are drafted about are no cases.
     let cases = cases();
     let drafts: Vec<&str> = cases
         .cases
@@ -79,7 +83,7 @@ fn the_draft_file_holds_every_case_of_the_step() {
         .map(|c| c.name.as_str())
         .collect();
     assert_eq!(drafts, DRAFTS);
-    assert_eq!(cases.cases.len(), 30);
+    assert_eq!(cases.cases.len(), 36);
     // Each case's volume is the one draft.md section 2 works by hand, read as the harness
     // reads it (to the 12 figures the note writes).
     let t = libm::tan(5.0_f64.to_radians());
@@ -105,9 +109,33 @@ fn the_draft_file_holds_every_case_of_the_step() {
         ("draft_cone_seed", 490.0 * pi / 3.0),
         ("draft_rounded_seed", 10.0 * (84.0 + 4.0 * pi)),
         ("draft_holed_cube_seed", 840.0),
+        // D7 (section 7.13): about z = 5, 1000 + 1000t²/3 either way; about z = 10
+        // reversed, A upside down.
+        ("draft_about_plane", 1000.0 + 1000.0 * t * t / 3.0),
+        ("draft_about_plane_reversed", 835.228_361_275_555_2),
+        (
+            "draft_about_plane_draft_reversed",
+            1000.0 + 1000.0 * t * t / 3.0,
+        ),
     ] {
         let got = case(&cases.cases, name).expected.volume;
         assert!((got - want).abs() < 1e-8 * want, "{name}: {got} for {want}");
+    }
+    // D7's centres: about z = 5, z̄ = 5 ∓ (10000t/3) / V; about z = 10 reversed, 10 − A's.
+    let mid = 1000.0 + 1000.0 * t * t / 3.0;
+    for (name, want) in [
+        ("draft_about_plane", 5.0 - 10_000.0 * t / 3.0 / mid),
+        ("draft_about_plane_reversed", 10.0 - 4.681_386_947_64),
+        (
+            "draft_about_plane_draft_reversed",
+            5.0 + 10_000.0 * t / 3.0 / mid,
+        ),
+    ] {
+        let [x, y, z] = case(&cases.cases, name).expected.center.unwrap();
+        assert!(
+            x == 5.0 && y == 5.0 && (z - want).abs() < 1e-9,
+            "{name}: {z} for {want}"
+        );
     }
     // The sloped face's centre, from the profile's moments (section 7.7's
     // (4.462714, 5, 4.827155)).
@@ -175,6 +203,11 @@ fn the_harness_catches_a_freecad_draft_built_otherwise_than_the_document_says() 
             d.faces.pop();
         }),
         bottom_uncorrected,
+        // About a plane, reversed, or about xy, not the plane (A's 835.228361).
+        spoiled(case(&described, "draft_about_plane"), |d| d.reversed = true),
+        spoiled(case(&described, "draft_about_plane"), |d| {
+            d.neutral = Reference::Origin { role: "XY_Plane" };
+        }),
     ];
     let theirs = features::freecad(&wrong).unwrap();
     for (case, outcome) in wrong.iter().zip(&theirs) {
@@ -228,6 +261,19 @@ fn a_draft_is_freecads_draft_as_the_port_note_maps_it() {
     assert_eq!(
         d.neutral,
         element("p0000013", "p0000013.pad.Face(M s0000013.sketch.Face1)")
+    );
+    assert!(!d.reversed);
+    // A plane feature by its ID, as a datum (FeatureDraft.cpp:235 takes a PartDesign::Plane),
+    // never turned round: the plane's own reversed is in its placement.
+    let planed = case(&cases.cases, "draft_about_plane_reversed");
+    let PartDesignFeature::Draft(d) = planed.model.last().unwrap() else {
+        panic!();
+    };
+    assert_eq!(
+        d.neutral,
+        Reference::Datum {
+            of: "w0000002".to_owned()
+        }
     );
     assert!(!d.reversed);
     let reversed = case(&cases.cases, "draft_cylinder_side_reversed");
