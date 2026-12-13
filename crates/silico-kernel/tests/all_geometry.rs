@@ -16,6 +16,8 @@ mod chamfer_sizes;
 mod close;
 #[path = "common/cube_elements.rs"]
 mod cube_elements;
+#[path = "common/drafting.rs"]
+mod drafting;
 #[path = "../../silico-core/tests/common/profile.rs"]
 mod draw;
 #[path = "common/exported.rs"]
@@ -73,6 +75,8 @@ mod adversarial_copies_cells;
 mod adversarial_describe;
 #[path = "adversarial_distance.rs"]
 mod adversarial_distance;
+#[path = "adversarial_draft.rs"]
+mod adversarial_draft;
 #[path = "adversarial_export.rs"]
 mod adversarial_export;
 #[path = "adversarial_face_frames.rs"]
@@ -121,6 +125,8 @@ mod copies_cells;
 mod describe;
 #[path = "distance.rs"]
 mod distance;
+#[path = "draft.rs"]
+mod draft;
 #[path = "export.rs"]
 mod export;
 #[path = "extruded_bsplines.rs"]

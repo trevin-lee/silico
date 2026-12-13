@@ -2354,3 +2354,314 @@ fn a_thick_solid_as_a_booleans_tool_reads_back_as_built() {
     let summary = run(&kernel, KernelRequest::summarize(&fused.shape));
     assert_eq!(summary.faces, 17);
 }
+
+/// 5° in radians, as `f64` rounds it.
+const FIVE_DEGREES: f64 = 0.087_266_462_599_716_47;
+const UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+fn draft_request(
+    shape: &ShapeData,
+    faces: &[u32],
+    angle: f64,
+) -> KernelRequest<silico_protocol::DraftedData> {
+    KernelRequest::draft(shape, faces, angle, [0.0; 3], UP, UP).unwrap()
+}
+
+#[test]
+fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_listed() {
+    // A 20 cube's four sides (docs/ports/draft.md, §7.1), listed out of order: written in
+    // increasing order; every face, edge, and vertex kept as itself; the four drafted (the
+    // fake has no tangency, so no other); the cube's counts, topology, and measures.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let made = run(&kernel, draft_request(&cube, &[4, 1, 3, 2], FIVE_DEGREES));
+    assert_eq!(
+        std::str::from_utf8(made.built.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 20 20 20\ndraft 0 0.08726646259971647 0 0 0 0 0 1 0 0 1 1,2,3,4\n"
+    );
+    assert_eq!(
+        FakeKernel::describe(&made.built.shape).as_deref(),
+        Some(
+            "draft(box(20, 20, 20), 0.08726646259971647, [0, 0, 0], [0, 0, 1], [0, 0, 1], [1, 2, 3, 4])"
+        )
+    );
+    assert_eq!(made.drafted, [1, 2, 3, 4]);
+    let history = &made.built.history;
+    assert_eq!(history.result, counts(6, 12, 8, 1));
+    let input = &history.inputs[0];
+    assert_eq!(
+        (input.faces.len(), input.edges.len(), input.vertices.len()),
+        (6, 12, 8)
+    );
+    for fates in [&input.faces, &input.edges, &input.vertices] {
+        for (n, fate) in (1u32..).zip(fates.iter()) {
+            assert_eq!(fate.kept, Some(n));
+            assert!(fate.modified.is_empty() && fate.generated.is_empty());
+        }
+    }
+    history.validate(1).unwrap();
+    assert_eq!(history.draft_fault(), None);
+    assert_eq!(made.fault(), None);
+    // The cube's topology: as the cube's own history (a move by nothing has none, so a
+    // fillet's, which keeps it, is the witness).
+    let dressed = run(&kernel, KernelRequest::fillet(&cube, &[1], 1.0).unwrap());
+    assert_eq!(history.topology, dressed.history.topology);
+    let summary = run(&kernel, KernelRequest::summarize(&made.built.shape));
+    assert_eq!(summary.volume, 8000.0);
+    assert_eq!((summary.faces, summary.edges, summary.vertices), (6, 12, 8));
+    // Reversed: the angle's sign, written as it is.
+    let reversed = run(&kernel, draft_request(&cube, &[6], -FIVE_DEGREES));
+    assert_eq!(
+        std::str::from_utf8(reversed.built.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 20 20 20\ndraft 0 -0.08726646259971647 0 0 0 0 0 1 0 0 1 6\n"
+    );
+    assert_eq!(reversed.drafted, [6]);
+}
+
+#[test]
+fn a_draft_request_sends_its_point_normal_and_pull_as_given() {
+    // Each of the plane's point and normal and the pull in its own place, none the origin's
+    // or another's: the fake writes them as the request carried them.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let made = run(
+        &kernel,
+        KernelRequest::draft(
+            &cube,
+            &[1],
+            FIVE_DEGREES,
+            [1.0, 2.0, 3.0],
+            [0.0, 1.0, 0.0],
+            [0.6, 0.0, 0.8],
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        std::str::from_utf8(made.built.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 20 20 20\ndraft 0 0.08726646259971647 1 2 3 0 1 0 0.6 0 0.8 1\n"
+    );
+}
+
+#[test]
+fn a_draft_the_kernel_refuses_the_fake_refuses() {
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    // Values the request refuses never reach the kernel, each naming its parameter.
+    let calls = kernel.calls().len();
+    let tilted = [0.6, 0.0, 0.8];
+    for (faces, angle, point, normal, pull, parameter) in [
+        (vec![], FIVE_DEGREES, [0.0; 3], UP, UP, "faces"),
+        (vec![1, 1], FIVE_DEGREES, [0.0; 3], UP, UP, "faces"),
+        (vec![1], 1e-4, [0.0; 3], UP, UP, "angle"),
+        (vec![1], -1e-4, [0.0; 3], UP, UP, "angle"),
+        (
+            vec![1],
+            std::f64::consts::FRAC_PI_2,
+            [0.0; 3],
+            UP,
+            UP,
+            "angle",
+        ),
+        (vec![1], f64::NAN, [0.0; 3], UP, UP, "angle"),
+        (
+            vec![1],
+            FIVE_DEGREES,
+            [f64::INFINITY, 0.0, 0.0],
+            UP,
+            UP,
+            "point",
+        ),
+        (
+            vec![1],
+            FIVE_DEGREES,
+            [0.0; 3],
+            [0.0, 0.0, 2.0],
+            UP,
+            "normal",
+        ),
+        (vec![1], FIVE_DEGREES, [0.0; 3], UP, [0.0; 3], "pull"),
+    ] {
+        let error = KernelRequest::draft(&cube, &faces, angle, point, normal, pull)
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{parameter}");
+        assert_eq!(error.parameter(), Some(parameter));
+    }
+    assert_eq!(kernel.calls().len(), calls);
+    // A pull and a plane apart are a request's to make: taken.
+    run(
+        &kernel,
+        KernelRequest::draft(&cube, &[1], FIVE_DEGREES, [0.0; 3], UP, tilted).unwrap(),
+    );
+    // What the kernel refuses against the shape, the fake refuses too.
+    for faces in [vec![7], vec![0], vec![6, 7]] {
+        let outcome = kernel
+            .submit(Generation(0), draft_request(&cube, &faces, FIVE_DEGREES))
+            .wait();
+        let Outcome::Done(Err(error)) = outcome else {
+            panic!("{faces:?}: {outcome:?}")
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{faces:?}");
+        assert_eq!(error.parameter(), Some("faces"), "{faces:?}");
+    }
+    // Faces made from a profile's regions are no solid: refused as the kernel refuses them.
+    let square = regions(SketchPlane::Xy, vec![(rectangle(10.0, 10.0), vec![])]);
+    let faces = run(&kernel, KernelRequest::make_faces(&square).unwrap());
+    let outcome = kernel
+        .submit(
+            Generation(0),
+            draft_request(&faces.shape, &[1], FIVE_DEGREES),
+        )
+        .wait();
+    let Outcome::Done(Err(error)) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("shape"));
+    assert!(
+        error.message().contains("a draft is made of one solid"),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn a_draft_reads_back_only_as_a_request_could_have_made_it() {
+    let kernel = FakeKernel::new(1).unwrap();
+    let read = |text: &str| {
+        let shape = ShapeData::checked(Blob::inline(text.as_bytes().to_vec()), true);
+        kernel
+            .submit(Generation(0), KernelRequest::summarize(&shape))
+            .wait()
+    };
+    assert!(matches!(
+        read("silico fake shape 1\nbox 20 20 20\ndraft 0 -0.5 1 2 3 0 1 0 1 0 0 5,6\n"),
+        Outcome::Done(Ok(_))
+    ));
+    for line in [
+        "draft 0 0.0001 0 0 0 0 0 1 0 0 1 6",
+        "draft 0 1.5707963267948966 0 0 0 0 0 1 0 0 1 6",
+        "draft 0 NaN 0 0 0 0 0 1 0 0 1 6",
+        "draft 0 0.1 0 0 0 0 0 2 0 0 1 6",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 0 6",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1 7",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1 0",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1 6,6",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1 6,5",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1 ",
+        "draft 0 0.1 0 0 0 0 0 1 0 0 1",
+        "draft 0 0.10 0 0 0 0 0 1 0 0 1 6",
+        "draft 1 0.1 0 0 0 0 0 1 0 0 1 6",
+    ] {
+        let text = format!("silico fake shape 1\nbox 20 20 20\n{line}\n");
+        let outcome = read(&text);
+        let Outcome::Done(Err(error)) = outcome else {
+            panic!("{line}: {outcome:?}")
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{line}");
+    }
+}
+
+#[test]
+fn a_draft_as_a_booleans_tool_reads_back_as_built() {
+    let kernel = FakeKernel::new(1).unwrap();
+    let base = run(
+        &kernel,
+        KernelRequest::make(block(40.0, 40.0, 10.0)).unwrap(),
+    );
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let drafted = run(&kernel, draft_request(&cube, &[2], 0.5));
+    let fused = run(
+        &kernel,
+        KernelRequest::boolean(BooleanOp::Fuse, &base, &drafted.built.shape),
+    );
+    assert_eq!(
+        std::str::from_utf8(fused.shape.brep().as_bytes()).unwrap(),
+        "silico fake shape 1\nbox 40 40 10\nbox 20 20 20\ndraft 1 0.5 0 0 0 0 0 1 0 0 1 2\nfuse 0 2\n"
+    );
+    let summary = run(&kernel, KernelRequest::summarize(&fused.shape));
+    assert_eq!(summary.faces, 12);
+}
+
+#[test]
+fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
+    // The core reads a draft's reply by its rule (docs/ports/draft.md, §7.1): a history that
+    // isn't one for one, or drafted faces out of order or not the input's, is a worker at
+    // fault, never a result; and so is a reply of another kind.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cube = run(
+        &kernel,
+        KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+    );
+    let good = run(&kernel, draft_request(&cube, &[1], FIVE_DEGREES));
+    let mut shared = good.clone();
+    // Face 2 kept as face 1, which face 1 is too; face 2 of the result no one's image.
+    shared.built.history.inputs[0].faces[1].kept = Some(1);
+    let mut unordered = good.clone();
+    unordered.drafted = vec![2, 1];
+    let mut foreign = good.clone();
+    foreign.drafted = vec![7];
+    // Face 1 modified into an edge: an image of another kind, which `validate` refuses
+    // before the draft's own rule, which reads only the image's number.
+    let mut wrong_kind = good.clone();
+    wrong_kind.built.history.inputs[0].faces[0] = silico_protocol::ElementFate {
+        kept: None,
+        modified: vec![silico_protocol::Reported {
+            element: silico_protocol::ElementRef::edge(1),
+            position: 1,
+        }],
+        generated: vec![],
+    };
+    // Two inputs, where a draft has one.
+    let mut two_inputs = good.clone();
+    let first = two_inputs.built.history.inputs[0].clone();
+    two_inputs.built.history.inputs.push(first);
+    let built = good.built.clone();
+    for (answer, cause) in [
+        (
+            silico_protocol::Reply::Drafted(shared),
+            "Face1 and Face2 have one image in the result, its face 1",
+        ),
+        (
+            silico_protocol::Reply::Drafted(unordered),
+            "the drafted faces aren't in increasing order, or repeat one",
+        ),
+        (
+            silico_protocol::Reply::Drafted(foreign),
+            "the drafted faces name face 7, which the input, of 6 faces, hasn't",
+        ),
+        (silico_protocol::Reply::Drafted(wrong_kind), ""),
+        (silico_protocol::Reply::Drafted(two_inputs), ""),
+        (silico_protocol::Reply::Built(built), ""),
+    ] {
+        let faulty = FakeKernel::new(1).unwrap();
+        let cube = run(
+            &faulty,
+            KernelRequest::make(block(20.0, 20.0, 20.0)).unwrap(),
+        );
+        let reply = answer.clone();
+        faulty.answer_instead(move |op| matches!(op, Op::Draft { .. }).then(|| reply.clone()));
+        let outcome = faulty
+            .submit(Generation(0), draft_request(&cube, &[1], FIVE_DEGREES))
+            .wait();
+        let Outcome::Done(Err(error)) = outcome else {
+            panic!("{answer:?}: {outcome:?}")
+        };
+        assert_eq!(error.code(), ErrorCode::ProtocolError, "{answer:?}");
+        if !cause.is_empty() {
+            assert_eq!(error.cause(), Some(cause));
+        }
+    }
+}
