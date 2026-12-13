@@ -1,8 +1,8 @@
 //! A loft's sections matched and cut (docs/ports/loft.md, decision 3(a)): which point of each
-//! section joins which of the next, decided by geometry (and, between walks alike to the last
-//! bit, by the IDs, which travel with the points), so the drawing's order can't twist the
-//! solid, and every section sent to the kernel with the same number of edges, each walk
-//! starting in the same column.
+//! section joins which of the next, decided by geometry (and, between walks whose twists and
+//! midsections are alike, by the IDs, which travel with the points), so the drawing's order
+//! can't twist the solid, and every section sent to the kernel with the same number of
+//! edges, each walk starting in the same column.
 //!
 //! Each loop's centre is OCCT's (`PlaneOfWire`): a lone circle's centre, or else its curves'
 //! centroid weighted by their lengths, summed in the order of each curve's least end ID (then
@@ -22,10 +22,11 @@
 //! Where every loop has as many curves as the others and not every loop is a circle's or an
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
 //! start whose points lie nearest the walk before, carried (the least sum of squared
-//! distances); a tie, to 1e-9 of the sum's scale, goes to the twist counter-clockwise about
-//! the loft's direction, and between twists exactly alike, to the last bit, to the least start
-//! ID (twists that differ by a rounding, as a dart's tip and notch turned off the model's axes,
-//! go to the greater, the rounding deciding, though never the drawing's order). Otherwise the
+//! distances). A tie, to 1e-9 of the sum's scale, goes to the greatest twist counter-clockwise
+//! about the loft's direction and every walk whose start lies on its ray (to 1e-9 as a sine,
+//! as a dart's tip and notch); of those, to the greatest midsection (the signed area of the
+//! polygon through the midpoints of each carried point and the point it joins, to 1e-9 of the
+//! scale), the same for ruled and smooth; and of those, to the least start ID. Otherwise the
 //! loops are cut: each carried onto the first loop's plane, each is cut where the rays from its
 //! centre through every loop's vertices meet it, two columns whose points lie within 1e-7 of
 //! each other on any loop being one (keeping each loop's vertex there), and each walked from the
@@ -61,6 +62,11 @@ const SQUARE: f64 = 1e-9;
 /// |u × v|, is no more than this are opposite: a loft turning back, carried by the half turn
 /// about the axis it bends about. Inclusive, and of no scale (both are unit).
 const OPPOSITE: f64 = 1e-9;
+
+/// Two walks' starts whose directions from their loop's centre point the same way (a positive
+/// cosine) and whose sine, |a × b| over |a| |b|, is no more than this lie on one ray: their
+/// twists are alike, π and −π too. Inclusive, the turn-back band's form.
+const ONE_RAY: f64 = 1e-9;
 
 /// Two sections whose centres lie this close are centred alike: OCCT's confusion, as
 /// FreeCAD's `makeElementLoft` refuses neighbours whose centres of gravity are within it
@@ -534,27 +540,24 @@ fn chain(
             let best = sums.iter().map(|(s, _)| *s).fold(f64::INFINITY, f64::min);
             let scale: f64 = carried.iter().map(|c| square(sub(*c, cb))).sum();
             let along = normalized(sub(centres[b], centres[a]));
-            let mut pick: Option<(f64, &ElementId, Walk)> = None;
+            let u = sub(carried[0], cb);
+            let normal = frame(b).normal();
+            let mut tied: Vec<Tied<'_>> = Vec::new();
             for (sum, w) in sums {
                 if sum - best > TIE * scale {
                     continue;
                 }
-                let u = sub(carried[0], cb);
-                let v = sub(frame(b).place(w.points[0]), cb);
-                let twist = libm::atan2(dot(cross(u, v), along), dot(u, v));
-                // Twists exactly alike (two starts on one ray from the centre, as a dart's tip
-                // and notch) go to the walk from the least start ID, as the first loop's walk
-                // starts: the IDs travel with the points, so the drawing's order never decides,
-                // and they never tie (each start is a vertex of its own).
-                let id = &lb.segs[w.along[0]].start_id;
-                if pick
-                    .as_ref()
-                    .is_none_or(|(t, least, _)| twist > *t || (twist == *t && id < *least))
-                {
-                    pick = Some((twist, id, w));
-                }
+                let placed: Vec<Xyz> = w.points.iter().map(|&p| frame(b).place(p)).collect();
+                let ray = sub(placed[0], cb);
+                tied.push(Tied {
+                    twist: libm::atan2(dot(cross(u, ray), along), dot(u, ray)),
+                    ray,
+                    midsection: midsection(&carried, &placed, cb, normal),
+                    id: &lb.segs[w.along[0]].start_id,
+                    walk: w,
+                });
             }
-            walks[b] = pick.map(|(_, _, w)| w);
+            walks[b] = settle(tied, scale);
         }
     } else {
         let cut = cut(&looped, &loops, &frame, &to_first, &centre3, hole, spent)?;
@@ -1205,6 +1208,69 @@ fn reverse(curve: Curve) -> Curve {
 }
 
 const IDENTITY: Rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// A walk whose sum ties the least, with what settles the tie.
+struct Tied<'a> {
+    /// The turn from the carried first point to the walk's start, counter-clockwise about the
+    /// loft's direction, in (−π, π].
+    twist: f64,
+    /// The walk's start from its loop's centre.
+    ray: Xyz,
+    /// Its midsection's signed area ([`midsection`]).
+    midsection: f64,
+    /// Its start's ID.
+    id: &'a ElementId,
+    walk: Walk,
+}
+
+/// The walk a tie goes to: of the greatest twist and every walk whose start lies on its ray
+/// ([`ONE_RAY`]), those whose midsection is the greatest to within [`TIE`] of `scale`, and of
+/// them the walk from the least start ID. The IDs travel with the points, so the drawing's
+/// order never decides; the greatest twist is itself taken from the least ID among twists
+/// exactly alike, so it doesn't either.
+fn settle(tied: Vec<Tied<'_>>, scale: f64) -> Option<Walk> {
+    let lead = (0..tied.len()).max_by(|&i, &j| {
+        tied[i]
+            .twist
+            .total_cmp(&tied[j].twist)
+            .then_with(|| tied[j].id.cmp(tied[i].id))
+    })?;
+    let ray = tied[lead].ray;
+    let on_ray: Vec<usize> = (0..tied.len())
+        .filter(|&i| i == lead || one_ray(ray, tied[i].ray))
+        .collect();
+    let most = on_ray
+        .iter()
+        .map(|&i| tied[i].midsection)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let chosen = on_ray
+        .into_iter()
+        .filter(|&i| most - tied[i].midsection <= TIE * scale)
+        .min_by(|&i, &j| tied[i].id.cmp(tied[j].id))
+        .unwrap_or(lead);
+    tied.into_iter().nth(chosen).map(|t| t.walk)
+}
+
+/// Whether `a` and `b` point along one ray: a positive cosine and a sine within [`ONE_RAY`].
+fn one_ray(a: Xyz, b: Xyz) -> bool {
+    dot(a, b) > 0.0 && norm(cross(a, b)) <= ONE_RAY * norm(a) * norm(b)
+}
+
+/// The signed area, about `normal`, of the polygon through the midpoints of each carried
+/// point and the walk's point it joins, taken about `centre`: the midsection of a ruled loft
+/// between them, which a smooth loft's matching reads alike.
+fn midsection(carried: &[Xyz], placed: &[Xyz], centre: Xyz, normal: Xyz) -> f64 {
+    let mids: Vec<Xyz> = carried
+        .iter()
+        .zip(placed)
+        .map(|(&c, &p)| add(sub(c, centre), sub(p, centre)).map(|x| x * 0.5))
+        .collect();
+    let m = mids.len();
+    let twice: f64 = (0..m)
+        .map(|k| dot(cross(mids[k], mids[(k + 1) % m]), normal))
+        .sum();
+    twice * 0.5
+}
 
 /// The carry from the unit normal `u` to the unit normal `v`. Where they lie opposite to
 /// within [`OPPOSITE`] (a loft turning back), every half turn about an axis square to `u` is
@@ -1891,7 +1957,7 @@ mod tests {
     }
 
     #[test]
-    fn twists_exactly_alike_go_to_the_least_start_id_however_the_loop_is_drawn() {
+    fn twists_alike_go_to_the_greater_midsection_however_the_loop_is_drawn() {
         // The first loop, (0, 0), (−12, 5), (4, −7), (4, 3) (its sides 13, 20, 10, and 5 long),
         // is centred at (−9/4, 0), on the line y = 0 through its first point. The second, a
         // dart pointing along +x, T (10, 0), W1 (−6, 6), N (4, 0), W3 (−6, −6), is centred on
@@ -1899,9 +1965,11 @@ mod tests {
         // their centre, the walk from T exceeds the walk from N by −2(a0 − a2)·(T − N) − 2(a1 −
         // a3)·(W1 − W3) = −2(−4, 7)·(6, 0) − 2(−16, 2)·(0, 12) = 48 − 48 = 0: they tie (the walks
         // from W1 and W3 are 132 and 492 farther). The carried first point, T, and N all lie
-        // along +x from the centre, so the two twists are both 0 exactly. The walk goes to the
-        // least start ID, T's, whichever corner the dart is drawn from, and so does every curve
-        // sent.
+        // along +x from the centre, so the two starts lie on one ray. The midsections: from T,
+        // (5, 0), (−9, 5.5), (4, −3.5), (−1, −1.5), of area 17.5; from N, (2, 0), (−9, −0.5),
+        // (7, −3.5), (−1, 4.5), of area 26.5. The walk goes to N's, the greater, though T's
+        // start ID is the least, whichever corner the dart is drawn from, and so does every
+        // curve sent.
         let first = drawn(
             &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
             &[1, 2, 3, 4],
@@ -1921,7 +1989,7 @@ mod tests {
             };
             assert_eq!(
                 start(&regions.regions[0].outer[0]),
-                [10.0, 0.0],
+                [4.0, 0.0],
                 "from {from}"
             );
             match &seen {
@@ -1932,9 +2000,9 @@ mod tests {
     }
 
     #[test]
-    fn twists_exactly_alike_follow_the_ids_not_the_places() {
+    fn twists_alike_follow_the_midsection_under_either_deal_of_ids() {
         // The tie above with the dart's IDs dealt otherwise, its notch N's the least: the walk
-        // starts at N, (4, 0), from every corner, though T lies farther along +x.
+        // still starts at N, (4, 0), from every corner, its midsection the greater.
         let first = drawn(
             &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
             &[1, 2, 3, 4],
@@ -1959,10 +2027,11 @@ mod tests {
     }
 
     #[test]
-    fn twists_exactly_alike_on_a_reversed_frame_follow_the_ids() {
+    fn twists_alike_on_a_reversed_frame_follow_the_midsection() {
         // The dart on a frame whose y runs down, so its loop is reversed to run counter-clockwise
         // about the loft's direction and each curve's start ID is the end it had as drawn: the
-        // tie still goes to the least start ID, T's or N's as the IDs are dealt, from every corner.
+        // tie still goes to N's walk, the greater midsection, under either deal of the IDs, from
+        // every corner.
         let first = drawn(
             &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
             &[1, 2, 3, 4],
@@ -1974,7 +2043,7 @@ mod tests {
             y: [0.0, -1.0, 0.0],
         });
         let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
-        for (ids, want) in [([5, 6, 7, 8], [10.0, 0.0]), ([7, 6, 5, 8], [4.0, 0.0])] {
+        for (ids, want) in [([5, 6, 7, 8], [4.0, 0.0]), ([7, 6, 5, 8], [4.0, 0.0])] {
             for from in 0..4 {
                 let second = drawn(&dart, &ids, from);
                 let matched =
@@ -1989,6 +2058,392 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The first loop of the dart's ties, numbered 1 to 4 from its first point.
+    const KITE: [Xy; 4] = [[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]];
+    /// The dart: T, W1, N, W3.
+    const DART: [Xy; 4] = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+
+    /// The start of the walk sent for the second of two face sections, `first` at z 0 and
+    /// `second` at z 10.
+    fn second_start(first: Vec<LoopCurve>, second: Vec<LoopCurve>) -> Xy {
+        start_between(level(0.0), first, level(10.0), second)
+    }
+
+    /// The start of the walk sent for the second of two face sections, on the planes given.
+    fn start_between(
+        a: SketchPlane,
+        first: Vec<LoopCurve>,
+        b: SketchPlane,
+        second: Vec<LoopCurve>,
+    ) -> Xy {
+        let matched = match_sections(&[face(a, first), face(b, second)]).unwrap();
+        let Matched::Face { regions, .. } = &matched[1] else {
+            panic!("{matched:?}")
+        };
+        start(&regions.regions[0].outer[0])
+    }
+
+    #[test]
+    fn twists_alike_turned_off_the_axes_still_follow_the_midsection() {
+        // The dart's loft turned about z and moved off the origin: as rounded, T's twist and
+        // N's then differ, one way or the other as the turn falls (where they differed, the
+        // greater twist took the walk, T's at some of these turns), but both starts lie on
+        // one ray to within a rounding, so the midsection still decides: N's walk, at every
+        // turn, under either deal of the IDs, from every corner.
+        for turn in [0.3, 0.7, 1.1, 1.9, 2.6, 3.4, 4.2, 5.0, 5.8] {
+            let (c, s) = (libm::cos(turn), libm::sin(turn));
+            let place = |[x, y]: Xy| [c * x - s * y + 3.75, s * x + c * y - 1.5];
+            let first = KITE.map(place);
+            let dart = DART.map(place);
+            for ids in [[5, 6, 7, 8], [7, 6, 5, 8]] {
+                for from in 0..4 {
+                    assert_eq!(
+                        second_start(drawn(&first, &[1, 2, 3, 4], 0), drawn(&dart, &ids, from)),
+                        dart[2],
+                        "turn {turn}, {ids:?} from {from}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_start_off_the_ray_by_a_sine_within_1e_9_is_alike_and_past_it_isnt() {
+        // N moved below the ray from the dart's centre through T, by a sine of about 1e-10 and
+        // then 1e-8, and back along it so the two walks' sums stay tied (to within a quarter
+        // of 1e-9 of the scale, 261.25: checked here). T's twist is then the greater. Within
+        // 1e-9 the starts are alike and the midsection decides, N's, though T's twist is the
+        // greater and T's ID the least; past it the twist decides, T's, though N's midsection
+        // is the greater and N's ID the least.
+        let first = drawn(&KITE, &[1, 2, 3, 4], 0);
+        let cp = loop_centre(&first);
+        let about = |p: Xy, c: Xy| [p[0] - c[0], p[1] - c[1], 0.0];
+        let scale: f64 = KITE.iter().map(|&p| super::square(about(p, cp))).sum();
+        assert_eq!(scale, 261.25);
+        for (n, ids, sine, want) in [
+            ([4.0 - 6.3e-10, -3.6e-10], [5, 6, 7, 8], 1e-10, 2),
+            ([4.0 - 6.3e-8, -3.6e-8], [7, 6, 5, 8], 1e-8, 0),
+        ] {
+            let dart = [DART[0], DART[1], n, DART[3]];
+            let cq = loop_centre(&drawn(&dart, &ids, 0));
+            let (t, m) = (about(dart[0], cq), about(n, cq));
+            let off = -cross(t, m)[2] / (norm(t) * norm(m));
+            assert!(off > 0.9 * sine && off < 1.1 * sine, "{off}");
+            let sum = |from: usize| -> f64 {
+                (0..4)
+                    .map(|k| {
+                        super::square(sub(about(KITE[k], cp), about(dart[(k + from) % 4], cq)))
+                    })
+                    .sum()
+            };
+            assert!(
+                (sum(0) - sum(2)).abs() <= 0.25 * TIE * scale,
+                "{} {}",
+                sum(0),
+                sum(2)
+            );
+            for from in 0..4 {
+                assert_eq!(
+                    second_start(first.clone(), drawn(&dart, &ids, from)),
+                    dart[want],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn twists_and_midsections_alike_go_to_the_least_start_id() {
+        // (0, −4), (2, 0), (0, 2), (−8, 0) to the dart: from T and from N the sums tie (the walks
+        // from W1 and W3 are 288 and 24 farther), the starts lie on one ray, and the midsections
+        // tie too, (5, −2), (−2, 3), (2, 1), (−7, −3) from T and (2, −2), (−2, −3), (5, 1),
+        // (−7, 3) from N, both of area 16.5. So the least start ID decides, T's or N's as dealt,
+        // from every corner.
+        let first = drawn(
+            &[[0.0, -4.0], [2.0, 0.0], [0.0, 2.0], [-8.0, 0.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        for (ids, want) in [([5, 6, 7, 8], DART[0]), ([7, 6, 5, 8], DART[2])] {
+            for from in 0..4 {
+                assert_eq!(
+                    second_start(first.clone(), drawn(&DART, &ids, from)),
+                    want,
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn midsections_within_1e_9_of_the_scale_tie_and_past_it_dont() {
+        // Two walks whose starts lie on one ray, the one from the greater ID with the greater
+        // midsection, at the sum's scale 8e9, 1e-9 of which is 8 as rounded. Midsections 8
+        // apart tie, so the least ID's walk; the next value past 8 apart doesn't, so the
+        // greater midsection's.
+        assert_eq!(TIE * 8e9, 8.0);
+        let (one, two) = (id('p', 1), id('p', 2));
+        let settled = |lesser: f64, greater: f64| {
+            let walk = |x: f64| Walk {
+                points: vec![[x, 0.0]],
+                along: vec![0],
+                vertex: vec![Some(0)],
+            };
+            settle(
+                vec![
+                    Tied {
+                        twist: 0.0,
+                        ray: X,
+                        midsection: lesser,
+                        id: &one,
+                        walk: walk(1.0),
+                    },
+                    Tied {
+                        twist: 0.0,
+                        ray: [2.0, 0.0, 0.0],
+                        midsection: greater,
+                        id: &two,
+                        walk: walk(2.0),
+                    },
+                ],
+                8e9,
+            )
+            .map(|w| w.points[0])
+        };
+        assert_eq!(settled(100.0, 108.0), Some([1.0, 0.0]));
+        assert_eq!(settled(100.0, 108.0_f64.next_up()), Some([2.0, 0.0]));
+    }
+
+    #[test]
+    fn a_ray_is_one_with_a_sine_of_1e_9_and_a_positive_cosine() {
+        // (1, 1e-9, 0) is 1 long as rounded, so its sine against x is 1e-9 exactly: one ray,
+        // inclusive; the next value past it isn't, nor x's opposite, nor the centre itself.
+        assert!(one_ray(X, [1.0, 1e-9, 0.0]));
+        assert!(!one_ray(X, [1.0, 1e-9_f64.next_up(), 0.0]));
+        assert!(!one_ray(X, [-1.0, 0.0, 0.0]));
+        assert!(!one_ray(X, [0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn midsections_within_the_band_tie_end_to_end() {
+        // The tie of (0, −4), (2, 0), (0, 2), (−8, 0) to the dart, its first point moved by
+        // (2t, 0) and its second by (0, −t). The walks from T and N differ in their sums by
+        // −2[(p0 − p2)·(T − N) + (p1 − p3)·(W1 − W3)] = −2[(2t, −6)·(6, 0) + (10, −t)·(0, 12)]
+        // = −2(12t − 12t) = 0, so they stay tied, and in their midsections by
+        // ¼[(p0 − p2) × (W1 − W3) − (p1 − p3) × (T − N)] = ¼[24t − 6t] = 4.5t (at t = 1, 18.5
+        // from T against 14 from N). With t half the band's width over 4.5, the midsections
+        // tie and the least start ID decides; with twice it, the greater midsection, T's for
+        // t > 0 and N's for t < 0, against the IDs. The band's scale is the moved loop's, as
+        // the matching takes it, which t moves by less than a millionth. The same with the
+        // dart moved 99 sideways, so the loft runs between centres (102.3, 0.64, 10) apart, its
+        // cosine with the planes' normal about 0.1: the midsection is taken about the normal,
+        // so nothing changes (taken about the loft's direction, it would shrink by that cosine,
+        // twice the band's width to about a fifth of it, and the IDs would decide). And the
+        // same with the dart on a plane tilted about x, its y (0, 0.1, √0.99): the carry from z
+        // to its normal is the least turn about x, which takes Y onto its y, so the case is the
+        // level one turned, and the midsection is taken about the later section's normal
+        // (taken about the earlier's, it would shrink by the planes' cosine, about 0.1).
+        let base: [Xy; 4] = [[0.0, -4.0], [2.0, 0.0], [0.0, 2.0], [-8.0, 0.0]];
+        let scale_of = |points: &[Xy; 4]| -> f64 {
+            let c = loop_centre(&drawn(points, &[1, 2, 3, 4], 0));
+            points
+                .iter()
+                .map(|&p| super::square([p[0] - c[0], p[1] - c[1], 0.0]))
+                .sum()
+        };
+        let scale = scale_of(&base);
+        let sideways = SketchPlane::Face(FaceFrame {
+            origin: [99.0, 0.0, 10.0],
+            x: X,
+            y: Y,
+        });
+        let tilted = SketchPlane::Face(FaceFrame {
+            origin: [0.0, 0.0, 10.0],
+            x: X,
+            y: [0.0, 0.1, libm::sqrt(0.99)],
+        });
+        for second in [level(10.0), sideways, tilted] {
+            for (factor, ids, want) in [
+                (0.5, [7, 6, 5, 8], DART[2]),
+                (0.5, [5, 6, 7, 8], DART[0]),
+                (2.0, [7, 6, 5, 8], DART[0]),
+                (-2.0, [5, 6, 7, 8], DART[2]),
+            ] {
+                let t = factor * TIE * scale / 4.5;
+                let q: [Xy; 4] = [[2.0 * t, -4.0], [2.0, -t], [0.0, 2.0], [-8.0, 0.0]];
+                assert!((scale_of(&q) - scale).abs() <= 1e-6 * scale);
+                let first = drawn(&q, &[1, 2, 3, 4], 0);
+                for from in 0..4 {
+                    assert_eq!(
+                        start_between(level(0.0), first.clone(), second, drawn(&DART, &ids, from)),
+                        want,
+                        "{second:?} {factor} {ids:?} from {from}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tie_whose_greater_midsection_is_the_lesser_in_size() {
+        // Two hexagons, the first (15, 12), (−9, −7), (−5, −7), (3, 0), (7, −5), (5, 4) (area
+        // 45), the second T (13, 0), (0, 2), (−5, 4), N (4, 0), (−5, −4), (0, −2) (area 20).
+        // The walks from T and N differ in their sums by −2 Σ p_k · (h_k − h_(k+3)), with
+        // h_k − h_(k+3) = (9, 0), (5, 6), (−5, 6), (−9, 0), (−5, −6), (5, −6):
+        // −2(135 − 87 − 17 − 27 − 5 + 1) = 0, so they tie (641.965399 each; the next walk,
+        // from (−5, 4), is 156 farther). T and N lie on the x axis, the second's centre on it
+        // (its loop is symmetric about it), so on one ray. Their midsections, through the
+        // midpoints of p_k and the walk's k-th point: from T (14, 6), (−4.5, −2.5), (−5, −1.5),
+        // (3.5, 0), (1, −4.5), (2.5, 1), of area −5.5; from N (9.5, 6), (−7, −5.5),
+        // (−2.5, −4.5), (8, 0), (3.5, −1.5), (0, 4), of area 3.75. So N's, the greater, though
+        // −5.5 is the larger in size and T's ID is the least under the first deal. (Between
+        // quadrilaterals the sign never decides: the tied walks start two apart, so their
+        // midsections sum to half the two loops' areas, and the greater is the larger.)
+        let first = drawn(
+            &[
+                [15.0, 12.0],
+                [-9.0, -7.0],
+                [-5.0, -7.0],
+                [3.0, 0.0],
+                [7.0, -5.0],
+                [5.0, 4.0],
+            ],
+            &[1, 2, 3, 4, 5, 6],
+            0,
+        );
+        let hex: [Xy; 6] = [
+            [13.0, 0.0],
+            [0.0, 2.0],
+            [-5.0, 4.0],
+            [4.0, 0.0],
+            [-5.0, -4.0],
+            [0.0, -2.0],
+        ];
+        for ids in [[7, 8, 9, 10, 11, 12], [10, 8, 9, 7, 11, 12]] {
+            for from in 0..6 {
+                assert_eq!(
+                    second_start(first.clone(), drawn(&hex, &ids, from)),
+                    hex[3],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dart_lofted_down_takes_the_greater_midsection_about_its_own_normal() {
+        // The dart's tie lofted along −z: each frame's y is reversed so its normal runs along
+        // the loft, and the loft is the mirror in z = 0 of the one lofted up, so it matches
+        // the mirror's way: N's walk, its midsection 26.5 about the frame's normal against
+        // T's 17.5 (taken about +z, they'd be −26.5 and −17.5, and T's would win).
+        let first = drawn(&KITE, &[1, 2, 3, 4], 0);
+        for ids in [[5, 6, 7, 8], [7, 6, 5, 8]] {
+            for from in 0..4 {
+                assert_eq!(
+                    start_between(
+                        level(0.0),
+                        first.clone(),
+                        level(-10.0),
+                        drawn(&DART, &ids, from)
+                    ),
+                    DART[2],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dart_lofted_along_y_from_xz_takes_the_greater_midsection() {
+        // The dart's tie on the XZ plane (x along x, y along z, so its normal x × z is −y),
+        // lofted 10 along +y: each frame's y is reversed so its normal runs along +y. A sketch
+        // point (u, v) at level h lofted up sits at (u, v, h); here at (u, h, v): the swap of
+        // y and z, a mirror, so it matches the mirror's way, N's walk, its midsection 26.5
+        // about y against T's 17.5 (about z, both 0, and the least ID would decide).
+        let on_xz = |y: f64| {
+            SketchPlane::Face(FaceFrame {
+                origin: [0.0, y, 0.0],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 0.0, 1.0],
+            })
+        };
+        let first = drawn(&KITE, &[1, 2, 3, 4], 0);
+        for ids in [[5, 6, 7, 8], [7, 6, 5, 8]] {
+            for from in 0..4 {
+                assert_eq!(
+                    start_between(
+                        on_xz(0.0),
+                        first.clone(),
+                        on_xz(10.0),
+                        drawn(&DART, &ids, from)
+                    ),
+                    DART[2],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    /// Two tied walks for `settle`, from the walk with ID 1 and the walk with ID 2, each
+    /// (twist, ray, midsection), at the scale 8e9: which one's start, 1 or 2.
+    fn settled_of(one: (f64, Xyz, f64), two: (f64, Xyz, f64)) -> Option<f64> {
+        let (a, b) = (id('p', 1), id('p', 2));
+        settle(
+            vec![
+                Tied {
+                    twist: one.0,
+                    ray: one.1,
+                    midsection: one.2,
+                    id: &a,
+                    walk: Walk {
+                        points: vec![[1.0, 0.0]],
+                        along: vec![0],
+                        vertex: vec![Some(0)],
+                    },
+                },
+                Tied {
+                    twist: two.0,
+                    ray: two.1,
+                    midsection: two.2,
+                    id: &b,
+                    walk: Walk {
+                        points: vec![[2.0, 0.0]],
+                        along: vec![0],
+                        vertex: vec![Some(0)],
+                    },
+                },
+            ],
+            8e9,
+        )
+        .map(|w| w.points[0][0])
+    }
+
+    #[test]
+    fn twists_of_pi_and_minus_pi_lie_on_one_ray() {
+        // Starts along −x from the centre twist π and −π (atan2's two signs of zero): on one
+        // ray, so the greater midsection decides, the walk from ID 2, though π is the greater
+        // twist.
+        assert_eq!(
+            settled_of((PI, [-1.0, 0.0, 0.0], 10.0), (-PI, [-2.0, 0.0, 0.0], 20.0)),
+            Some(2.0)
+        );
+    }
+
+    #[test]
+    fn the_greater_midsection_is_the_greater_signed() {
+        // Midsections −10 and 5 on one ray: 5 is the greater, though −10 is the larger.
+        assert_eq!(settled_of((0.0, X, -10.0), (0.0, X, 5.0)), Some(2.0));
+        // A loop walked clockwise about the normal has a negative midsection: the square
+        // (1, 0), (0, −1), (−1, 0), (0, 1), of area 2, joined to itself, about z is −2, and
+        // about −z 2.
+        let square: Vec<Xyz> = vec![X, [0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], Y];
+        assert_eq!(midsection(&square, &square, [0.0; 3], Z), -2.0);
+        assert_eq!(
+            midsection(&square, &square, [0.0; 3], [0.0, 0.0, -1.0]),
+            2.0
+        );
     }
 
     #[test]
