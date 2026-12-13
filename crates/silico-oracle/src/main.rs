@@ -287,6 +287,7 @@ fn cases() -> Result<Asked, String> {
                     .chain(silico_oracle::features::load_shells(&dir)?)
                     .chain(silico_oracle::features::load_holes(&dir)?)
                     .chain(silico_oracle::features::load_planes(&dir)?)
+                    .chain(silico_oracle::features::load_lofts(&dir)?)
                     .collect(),
                 silico_oracle::measures::load(&dir)?,
                 sketch_edit::load(&dir)?,

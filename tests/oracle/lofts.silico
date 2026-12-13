@@ -1,0 +1,443 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 8,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "simple_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "simple_section",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 2, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 2, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000001",
+      "type": "loft",
+      "v": 1,
+      "name": "loft_simple_additive",
+      "sections": ["s0000001", "s0000002"],
+      "ruled": false,
+      "closed": false,
+      "note": "TestLoft.testSimpleAdditiveLoftCase (L1): the unit square on XY lofted to the one on XZ from (0, 1) to (1, 2), each point (x, y, 0) ruled to (x, 0, 1 + y): the triangle (y, z) = (0, 0), (1, 0), (0, 2) along x, 1 long. Expected: volume 1; area 7.23606797749979; faces 6; edges 12; vertices 8; box 0 0 0 1 1 2; center 0.5 0.3333333333333333 0.6666666666666666.",
+      "fingerprint": {"volume": 1, "area": 7.236068, "center": [0.5, 0.333333, 0.666667], "bbox": [0, 0, 0, 1, 1, 2], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "subtractive_pad_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "loft_subtractive_pad",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": 2, "reversed": false},
+      "note": "TestLoft.testSimpleSubtractiveLoftCase's pad: the unit square padded 2. Expected: volume 2; area 10; faces 6; edges 12; vertices 8; box 0 0 0 1 1 2; center 0.5 0.5 1.",
+      "fingerprint": {"volume": 2, "area": 10, "center": [0.5, 0.5, 1], "bbox": [0, 0, 0, 1, 1, 2], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "subtractive_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "subtractive_section",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 2, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 2, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000002",
+      "type": "loft_cut",
+      "v": 1,
+      "name": "loft_simple_subtractive",
+      "base": "p0000001",
+      "sections": ["s0000004", "s0000005"],
+      "ruled": false,
+      "closed": false,
+      "note": "TestLoft.testSimpleSubtractiveLoftCase: the simple loft cut from the 1 x 1 x 2 pad, leaving the triangle (y, z) = (1, 0), (1, 2), (0, 2) along x, 1 long. Expected: volume 1; area 7.23606797749979; faces 5; edges 9; vertices 6; box 0 0 0 1 1 2; center 0.5 0.6666666666666666 1.3333333333333333.",
+      "fingerprint": {"volume": 1, "area": 7.236068, "center": [0.5, 0.666667, 1.333333], "bbox": [0, 0, 0, 1, 1, 2], "faces": 5, "edges": 9, "vertices": 6}
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "closed_xz_left",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": -40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 10, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000007",
+      "type": "sketch",
+      "v": 1,
+      "name": "closed_yz_front",
+      "plane": "yz",
+      "points": [
+        {"id": "pa000001", "x": -40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 10, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000008",
+      "type": "sketch",
+      "v": 1,
+      "name": "closed_xz_right",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 10, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000009",
+      "type": "sketch",
+      "v": 1,
+      "name": "closed_yz_back",
+      "plane": "yz",
+      "points": [
+        {"id": "pa000001", "x": 40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 10, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000003",
+      "type": "loft",
+      "v": 1,
+      "name": "loft_closed_ruled",
+      "sections": ["s0000006", "s0000007", "s0000008", "s0000009"],
+      "ruled": true,
+      "closed": true,
+      "note": "TestLoft.testClosedAdditiveLoftCase, ruled (L10r; smoothed it's refused at the gate, decision 6): four circles r 10, 40 from Z, ruled round in a ring, each span the disc's area times 40 (Pappus), 16,000 pi. FreeCAD 1.1.3 measures it 50,265.482521 (loft.md §2). Expected: volume 50265.48245743669; faces 8; edges 16; vertices 8; box -50 -50 -10 50 50 10; center 0 0 0.",
+      "fingerprint": {"volume": 50265.48252, "area": 12224.632929, "center": [0, 0, 0], "bbox": [-50, -50, -10, 50, 50, 10], "faces": 8, "edges": 16, "vertices": 8}
+    },
+    {
+      "id": "s0000010",
+      "type": "sketch",
+      "v": 1,
+      "name": "cones_bottom",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 12.5, "construction": false},
+        {"id": "ca000002", "center": "pa000001", "radius": 20, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000001",
+      "type": "plane",
+      "v": 1,
+      "name": "cones_top_plane",
+      "method": {"type": "offset", "from": "xy", "distance": 20},
+      "reversed": false,
+      "note": "TestLoft.testPadOnLoftBetweenCones's top sketch's AttachmentOffset, 20 up from XY: FreeCAD's datum FlatFace on XY_Plane moved 20 along z. FreeCAD: offset 0 0 20; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "cones_top",
+      "plane": {"feature": "w0000001", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 4, "construction": false},
+        {"id": "ca000002", "center": "pa000001", "radius": 7.5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 20), x +X, y +Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "k0000004",
+      "type": "loft",
+      "v": 1,
+      "name": "loft_cones",
+      "sections": ["s0000010", "s0000011"],
+      "ruled": false,
+      "closed": false,
+      "note": "TestLoft.testPadOnLoftBetweenCones: the frustum r 20 to 7.5, 20 high, less the frustum r 12.5 to 4: (20 pi / 3)(606.25 - 222.25) = 2,560 pi; its faces the bottom ring (243.75 pi), the top ring (40.25 pi), and the two cones; its edges the four circles and each cone's seam; its vertices one on each circle. Expected: volume 8042.47719318987; area 4056.276404758122; faces 4; edges 6; vertices 4; box -20 -20 0 20 20 20; center 0 0 7.350260416666666.",
+      "fingerprint": {"volume": 8042.477193, "area": 4056.276405, "center": [0, 0, 7.35026], "bbox": [-20, -20, 0, 20, 20, 20], "faces": 4, "edges": 6, "vertices": 4}
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "cones_pad_profile",
+      "plane": {"feature": "w0000001", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 4, "construction": false},
+        {"id": "ca000002", "center": "pa000001", "radius": 7.5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": [],
+      "note": "The cones' top ring again, for the pad, as TestLoft pads the loft's top face. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "loft_cones_pad",
+      "base": "k0000004",
+      "sketch": "s0000012",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "TestLoft.testPadOnLoftBetweenCones's pad: the top ring r 4 to 7.5 padded 10 onto the loft, 402.5 pi more, 2,962.5 pi; the loft's top ring is inside the pad, and the pad adds its two cylinders (150 pi and 80 pi) and its top ring: 6 faces, the 6 circles and 4 seams, and a vertex on each circle. Expected: volume 9306.968236259761; area 4778.842715083775; faces 6; edges 10; vertices 6; box -20 -20 0 20 20 30; center 0 0 9.748241912798875.",
+      "fingerprint": {"volume": 9306.968236, "area": 4778.842715, "center": [0, 0, 9.748242], "bbox": [-20, -20, 0, 20, 20, 30], "faces": 6, "edges": 10, "vertices": 6}
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "tnp_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000002",
+      "type": "plane",
+      "v": 1,
+      "name": "tnp_plane",
+      "method": {"type": "offset", "from": "xy", "distance": 3},
+      "reversed": false,
+      "note": "testPartDesignElementMapLoft's second sketch moved 3 up: FreeCAD's datum FlatFace on XY_Plane moved 3 along z. FreeCAD: offset 0 0 3; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "s0000014",
+      "type": "sketch",
+      "v": 1,
+      "name": "tnp_section",
+      "plane": {"feature": "w0000002", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 2, "construction": false},
+        {"id": "pa000002", "x": 2, "y": 2, "construction": false},
+        {"id": "pa000003", "x": 2, "y": 0, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 3), x +X, y +Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "k0000005",
+      "type": "loft",
+      "v": 1,
+      "name": "loft_tnp",
+      "sections": ["s0000013", "s0000014"],
+      "ruled": false,
+      "closed": false,
+      "note": "TestTopologicalNamingProblem.testPartDesignElementMapLoft: the unit square lofted to the 2 square 3 above it, each slice a square from the origin of side 1 + z/3. Expected: volume 7; area 23.486832980505138; faces 6; edges 12; vertices 8; box 0 0 0 2 2 3; center 0.8035714285714286 0.8035714285714286 1.8214285714285714.",
+      "fingerprint": {"volume": 7, "area": 23.486833, "center": [0.803571, 0.803571, 1.821429], "bbox": [0, 0, 0, 2, 2, 3], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "b0000001",
+      "type": "box",
+      "v": 1,
+      "name": "tnp_sub_box",
+      "position": [0, 0, 0],
+      "length": 10,
+      "width": 10,
+      "height": 10,
+      "note": "testPartDesignElementMapSubLoft's AdditiveBox: a 10 mm cube from the origin.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000015",
+      "type": "sketch",
+      "v": 1,
+      "name": "tnp_sub_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 1, "y": 2, "construction": false},
+        {"id": "pa000002", "x": 2, "y": 2, "construction": false},
+        {"id": "pa000003", "x": 2, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 1, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000016",
+      "type": "sketch",
+      "v": 1,
+      "name": "tnp_sub_section",
+      "plane": {"feature": "w0000002", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 1, "y": 3, "construction": false},
+        {"id": "pa000002", "x": 3, "y": 3, "construction": false},
+        {"id": "pa000003", "x": 3, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 1, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 3), x +X, y +Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "k0000006",
+      "type": "loft_cut",
+      "v": 1,
+      "name": "loft_tnp_sub",
+      "base": "b0000001",
+      "sections": ["s0000015", "s0000016"],
+      "ruled": false,
+      "closed": false,
+      "note": "TestTopologicalNamingProblem.testPartDesignElementMapSubLoft: the loft from the unit square at (1, 1) to the 2 square 3 above it, cut from the 10 mm cube: 1,000 - 7. Expected: volume 993; area 621.4868329805051; faces 11; edges 24; vertices 16; box 0 0 0 10 10 10; center 5.022532729103726 5.022532729103726 5.022406847935549.",
+      "fingerprint": {"volume": 993, "area": 621.486833, "center": [5.022533, 5.022533, 5.022407], "bbox": [0, 0, 0, 10, 10, 10], "faces": 11, "edges": 24, "vertices": 16}
+    }
+  ]
+}

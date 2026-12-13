@@ -38,6 +38,16 @@
 //! `MapReversed`, is written by hand in its note ([`Attachment`]), from section 7.3's frame
 //! worked by hand, never read from Silico's model; a sketch's offset may move it only within
 //! its datum's plane, which the harness checks here and again in FreeCAD's build.
+//!
+//! Loft cases (M6.L3, docs/ports/loft.md, section 5) are a sixth document, [`LOFTS`]: each
+//! loft and loft cut is a case, built by FreeCAD as PartDesign's `AdditiveLoft` or
+//! `SubtractiveLoft` (`Refine = False`), its first section the `Profile` and the rest its
+//! `Sections`, with `Ruled` and `Closed` as the document has them. Every FreeCAD section is
+//! drawn from the case file alone, its curves in ID order, as any sketch is, never from
+//! Silico's matching, which would make the oracle's input depend on the code under test:
+//! FreeCAD walks each section from how its first one is drawn, so a case's sketches are drawn
+//! as FreeCAD's own test draws them, and its expected values, worked by hand, say what the
+//! untwisted loft measures.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -75,6 +85,10 @@ pub const SHELLS: &str = "shells.silico";
 /// The file of hole cases in an oracle directory (M6.12): a Silico document, whose holes,
 /// and patterns and mirrors of them, are cases as its pads are.
 pub const HOLES: &str = "holes.silico";
+
+/// The file of loft cases in an oracle directory (M6.L3): a Silico document, whose lofts and
+/// loft cuts are cases as its pads are.
+pub const LOFTS: &str = "lofts.silico";
 
 /// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
 /// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
@@ -311,6 +325,12 @@ pub fn load_holes(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, HOLES)
 }
 
+/// The cases in `dir`'s [`LOFTS`], as [`load`] reads [`FILE`]'s, each loft and loft cut a
+/// case too; none if it has none.
+pub fn load_lofts(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, LOFTS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -351,7 +371,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, shell, or loft, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -398,7 +418,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
 }
 
 /// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
-/// polar pattern, or mirror, or a shell: what a case is.
+/// polar pattern, or mirror, a shell, or a loft or loft cut: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -407,6 +427,8 @@ fn is_case(operation: &Operation) -> bool {
                 | Operation::PolarPattern { .. }
                 | Operation::Mirror { .. }
                 | Operation::Shell { .. }
+                | Operation::Loft { .. }
+                | Operation::LoftCut { .. }
         )
 }
 
@@ -429,10 +451,11 @@ pub(crate) fn part_design_model(
 }
 
 /// The features `id` is built from, and it, in timeline order: its bases, back to a
-/// primitive or a sweep with none, the sketches each sweep uses, and the construction
-/// planes its sketches lie on and its mirrors mirror about, with the planes those are
-/// built on. A case's bases are one line, as a PartDesign body's features are; a plane on
-/// a solid off that line is refused, since FreeCAD would fuse that solid into the body.
+/// primitive or a sweep or loft with none, the sketches each sweep or loft uses, and the
+/// construction planes its sketches lie on and its mirrors mirror about, with the planes
+/// those are built on. A case's bases are one line, as a PartDesign body's features are; a
+/// plane on a solid off that line is refused, since FreeCAD would fuse that solid into the
+/// body.
 fn chain<'a>(
     features: &'a [Feature],
     index: &BTreeMap<&FeatureId, usize>,
@@ -452,10 +475,13 @@ fn chain<'a>(
         if let Some(sketch) = feature.operation.sketch() {
             wanted.insert(place(sketch)?);
         }
+        for section in feature.operation.sections() {
+            wanted.insert(place(section)?);
+        }
         at = match &feature.operation {
-            Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-                base.as_ref().map(place).transpose()?
-            }
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -463,7 +489,8 @@ fn chain<'a>(
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
-            | Operation::Hole { base, .. } => Some(place(base)?),
+            | Operation::Hole { base, .. }
+            | Operation::LoftCut { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -659,6 +686,20 @@ pub enum PartDesignFeature {
         attachment: Attachment,
         geometry: Vec<SketchGeometry>,
     },
+    /// An AdditiveLoft or SubtractiveLoft (M6.L3), unrefined.
+    Loft(Loft),
+}
+
+/// A loft in FreeCAD's terms: an `AdditiveLoft`, or a `SubtractiveLoft` where `subtractive`,
+/// its `Profile` the first of `sections` and its `Sections` the rest, in order, each a sketch
+/// by its ID; `Ruled` and `Closed` as the document has them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Loft {
+    pub id: String,
+    pub sections: Vec<String>,
+    pub ruled: bool,
+    pub closed: bool,
+    pub subtractive: bool,
 }
 
 /// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
@@ -1195,6 +1236,29 @@ fn part_design(
                 support,
                 at,
                 attachment: attachment(feature)?,
+            }))
+        }
+        Operation::Loft {
+            sections,
+            ruled,
+            closed,
+            ..
+        }
+        | Operation::LoftCut {
+            sections,
+            ruled,
+            closed,
+            ..
+        } => {
+            for section in sections {
+                sketch_of(section)?;
+            }
+            Ok(PartDesignFeature::Loft(Loft {
+                id,
+                sections: sections.iter().map(|s| s.as_str().to_owned()).collect(),
+                ruled: *ruled,
+                closed: *closed,
+                subtractive: matches!(feature.operation, Operation::LoftCut { .. }),
             }))
         }
         other => Err(format!(
