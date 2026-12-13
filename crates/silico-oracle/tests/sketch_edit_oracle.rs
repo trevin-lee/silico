@@ -7164,8 +7164,17 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
     // The nightly sweep's edit_229_361 (seed 229, 2026-11-28): merging p0000026 and p0000027
     // would make the symmetric k0000028 mirror an end of n0000005 about n0000005 itself, which
     // Silico's gate refuses by design (#se-a-symmetric-about-its-own-line). FreeCAD 1.1.3 makes
-    // the merge, its solve succeeding (0), in 9 of 9 runs alone on the CI VM and the 3 of its
-    // night: Silico's refusal agrees with that, and with FreeCAD's rollback of a worse solve.
+    // the merge, its solve succeeding (0), in 9 of 9 runs alone on the CI VM, the 3 of its
+    // night, and 12,000 of 12,000 on the CI VM since; but its solve's path follows the heap
+    // addresses of its unknowns (docs/ports/sketcher.md, "Determinism"), so where its
+    // allocator lays them out otherwise, its merge's solve is worse (-2) and its Coincident
+    // command rolls the merge back: once on a hosted runner (gate run 49091797634,
+    // 2026-12-13: 14 constraints redundant, 42 degrees of freedom), and on the CI VM with
+    // glibc's malloc tuned otherwise (`GLIBC_TUNABLES` `glibc.malloc.tcache_count` 0, 1, or 2,
+    // or `glibc.malloc.top_pad=0`, 200 runs each): that diagnosis, to the bit, in 320 of 800,
+    // and -2 with one constraint redundant in 267 more. Silico's refusal agrees with either,
+    // so the live run is judged by whichever it gave, and the rest of the test by FreeCAD's
+    // merge made clean, which no run of FreeCAD changes.
     let (p, fc) = swept(229, 361);
     let Some(Rule::MergeHoldsOwn(named)) = rule(&p) else {
         panic!("{:?}", p.silico);
@@ -7182,24 +7191,50 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
     let Some(Theirs::Edited(edited)) = &fc else {
         panic!("{fc:?}");
     };
-    assert_eq!(edited.after.code, 0, "{edited:?}");
+    // The live run: FreeCAD's merge made, its solve clean, excused by the rule; or rolled back
+    // as a worse solve, which agrees with Silico's refusal outright. Nothing else is either.
+    let excused = |v: &Verdict| {
+        agrees(v);
+        assert!(!v.refused, "{v:?}");
+        assert_eq!(v.excused.len(), 1, "{v:?}");
+        assert!(
+            v.excused[0].contains("symmetric k0000028")
+                && v.excused[0].contains("#se-a-symmetric-about-its-own-line"),
+            "{v:?}"
+        );
+    };
+    let rolled_back = |v: &Verdict| {
+        agrees(v);
+        assert!(v.refused && v.excused.is_empty(), "{v:?}");
+    };
     let v = verdict(&p, fc.as_ref());
-    agrees(&v);
-    assert!(!v.refused, "{v:?}");
-    assert_eq!(v.excused.len(), 1, "{v:?}");
-    assert!(
-        v.excused[0].contains("symmetric k0000028")
-            && v.excused[0].contains("#se-a-symmetric-about-its-own-line"),
-        "{v:?}"
-    );
-    // Its merge rolled back as a worse solve instead, as in other runs of its kind: agrees.
-    let worse = doctored(&fc, |fc| {
+    if edited.after.code == 0 {
+        excused(&v);
+    } else {
+        assert!(
+            sketch_edit::rolled_back_worse(&p, fc.as_ref()),
+            "{edited:?}"
+        );
+        rolled_back(&v);
+    }
+    // FreeCAD's merge made clean, from the live run whichever it gave: its solve as before the
+    // merge, its coincidences at one place. Excused, as the live run's is when it's made.
+    let made = Some(merged_clean(&p, &fc));
+    excused(&verdict(&p, made.as_ref()));
+    // Its merge rolled back as a worse solve instead, as in other runs of its kind: agrees. So
+    // does the hosted runner's rollback, its diagnosis as gate run 49091797634 gave it.
+    let worse = doctored(&made, |fc| {
         fc.after.code = -2;
         fc.after.redundant = vec![1];
     });
-    let v = verdict(&p, Some(&worse));
-    agrees(&v);
-    assert!(v.refused, "{v:?}");
+    rolled_back(&verdict(&p, Some(&worse)));
+    let hosted = doctored(&made, |fc| {
+        fc.after.code = -2;
+        fc.after.dof = 42;
+        fc.after.redundant = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15];
+        fc.after.partially_redundant = vec![13];
+    });
+    rolled_back(&verdict(&p, Some(&hosted)));
     // FreeCAD otherwise: its merge's places apart, its coincidence missing, a geometry made,
     // a constraint of the case's made a reference, its solve failing as it did before the
     // merge (nothing for the command to roll back), or its edit raising: a difference each.
@@ -7255,7 +7290,7 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
         ),
     ];
     for (what, change) in changes {
-        let v = verdict(&p, Some(&doctored(&fc, |fc| change(fc))));
+        let v = verdict(&p, Some(&doctored(&made, |fc| change(fc))));
         assert!(
             !v.refused && v.excused.is_empty() && v.how.len() == 1,
             "{what}: {v:?}"
@@ -7275,7 +7310,7 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
         ..p.clone()
     };
     assert_eq!(rule(&other), None);
-    let v = verdict(&other, fc.as_ref());
+    let v = verdict(&other, made.as_ref());
     assert!(v.how.len() == 1 && v.excused.is_empty(), "{v:?}");
     // The rule for another of its constraints than a symmetric (an `on` holding an arc's own
     // centre on it), FreeCAD's merge made clean by hand: not the measured merge, a difference.
@@ -7320,7 +7355,7 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
         "{v:?}"
     );
     // The same doctoring of edit_229_361's own merge agrees: the `on` alone is why.
-    let v = verdict(&p, Some(&merged_clean(&p, &fc)));
+    let v = verdict(&p, made.as_ref());
     agrees(&v);
     assert_eq!(v.excused.len(), 1, "{v:?}");
 }
