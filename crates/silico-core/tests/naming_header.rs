@@ -86,8 +86,9 @@ fn fixture_9() -> String {
 /// fmt` on the real kernel, fingerprints and all: a square lofted to a point; a closed ruled
 /// ring of a circle and two squares drawn with the same point IDs, with a plane through three
 /// of the circle's cut points, each named by its column's cause, the earlier square's corner;
-/// and a ruled point, square, point, with a sketch on a lower wall by both the wall's ends. That every name finds its element, in either ring order, and every feature
-/// rebuilds to its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
+/// and a ruled point, square, point, with a sketch on a lower wall by both the wall's ends.
+/// That every name finds its element, in either ring order, and every feature rebuilds to
+/// its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
 fn fixture_10() -> String {
     let path = format!(
         "{}/tests/contract/naming-scheme-10.silico",

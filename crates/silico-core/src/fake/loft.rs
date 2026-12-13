@@ -117,18 +117,14 @@ impl Numbers {
         let sides = loops;
         let apexes = sides + rows * columns;
         // A point's apex edge in column c: every column smoothed; ruled, where the piece
-        // of the section beside the point is curved.
+        // of the section beside the point is curved. A loft with a point has no hole (the
+        // rebuild refuses one, `crate::loft_sections`), so its columns are the outer loop's.
         let curved = |k: usize, c: u32| match sections.get(k) {
             Some(Section::Face(regions)) => regions.regions.first().is_some_and(|region| {
-                let piece = if c < outer {
-                    region.outer.get(c as usize)
-                } else {
-                    region
-                        .holes
-                        .first()
-                        .and_then(|h| h.get((c - outer) as usize))
-                };
-                piece.is_some_and(|curve| !matches!(curve, Curve::Line { .. }))
+                region
+                    .outer
+                    .get(c as usize)
+                    .is_some_and(|curve| !matches!(curve, Curve::Line { .. }))
             }),
             _ => false,
         };

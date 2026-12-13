@@ -16,6 +16,7 @@ use silico_core::fake::FakeSketches;
 use silico_core::kernel::{EdgeDescription, ElementKind, Kernel};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_protocol::vec3::{cross, dot, sub};
 
 use super::pattern_docs::names;
 
@@ -1661,6 +1662,33 @@ fn errors_of(model: &Model, feature: &str) -> Vec<silico_core::Error> {
     }
 }
 
+/// Whether the edge named `edge` is among the edges of the face named `face`, in built
+/// feature `feature`'s topology as its kernel reported it.
+fn bounds(model: &Model, feature: &str, face: &str, edge: &str) -> bool {
+    let map = model.element_map(&id(feature)).unwrap();
+    let (face, edge) = (
+        map.element(&parsed(model, face)).unwrap(),
+        map.element(&parsed(model, edge)).unwrap(),
+    );
+    let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&id(feature)) else {
+        panic!("{feature} isn't built");
+    };
+    let topology = &built.history.as_ref().unwrap().topology;
+    topology.face_edges[face.index as usize - 1].contains(&edge.index)
+}
+
+/// Each degenerate edge's name among `names`, `Edge(G <apex>, G <wall>)`, with its wall's.
+fn degenerate(names: &[String]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let at = name.find(", G k0000001.loft.Face(")?;
+            let wall = name.get(at + 4..name.len() - 1)?;
+            Some((name.clone(), wall.to_string()))
+        })
+        .collect()
+}
+
 /// `text` read back as a name, each feature's type from `model`'s document.
 fn parsed(model: &Model, text: &str) -> silico_core::naming::Name {
     silico_core::naming::Name::parse(text, &|f| {
@@ -2035,11 +2063,27 @@ fn point_ended_lofts_name_each_wall_by_both_its_ends_and_each_degenerate_edge_by
             near(what, v, *volume, 1e-9);
         }
         assert_eq!(&all_names(&model), expected, "{what} on the real kernel");
-        assert_eq!(
-            &all_names(&publish(&fake, features)),
-            expected,
-            "{what} on the fake kernel"
-        );
+        let faked = publish(&fake, features);
+        assert_eq!(&all_names(&faked), expected, "{what} on the fake kernel");
+        // Each degenerate edge is an edge of the wall its name gives, on either kernel: not
+        // another wall at the same apex. A curved piece beside a point has one, a flat
+        // triangle none: the smooth point, square, point's four walls two each, the smooth
+        // circle's one wall two, the ruled point, circle, square's five cone pieces one each.
+        let curved = match *what {
+            "smooth point, square, point" => 8,
+            "smooth point, circle, point" => 2,
+            "ruled point, circle, square" => 5,
+            _ => 0,
+        };
+        assert_eq!(degenerate(expected).len(), curved, "{what}");
+        for (edge, wall) in degenerate(expected) {
+            for (kernel, model) in [("real", &model), ("fake", &faked)] {
+                assert!(
+                    bounds(model, "k0000001", &wall, &edge),
+                    "{what} on the {kernel} kernel: {edge} isn't an edge of {wall}"
+                );
+            }
+        }
         // Every name reads back as itself and finds its element.
         let map = model.element_map(&id("k0000001")).unwrap();
         for text in expected {
@@ -2200,7 +2244,26 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
         circle_ends(&back),
         vec![(seam("s0000001", "s0000003"), seam("s0000003", "s0000001"))],
     ));
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
     for (what, there, back_again, swapped) in &cases {
+        // On the fake kernel too: its names each way are the real kernel's, the side edges
+        // swapped and the rest kept.
+        let (a, b) = (
+            all_names(&publish(&fake, there)),
+            all_names(&publish(&fake, back_again)),
+        );
+        let mut renamed: Vec<String> = a
+            .iter()
+            .map(|name| match swapped.iter().find(|(was, _)| was == name) {
+                Some((_, now)) => now.clone(),
+                None => name.clone(),
+            })
+            .collect();
+        renamed.sort();
+        assert_eq!(b, renamed, "{what} on the fake kernel");
+        assert_eq!(a, all_names(&publish(&engine, there)), "{what}");
+        assert_eq!(b, all_names(&publish(&engine, back_again)), "{what}");
         let (a, b) = (
             places(&publish(&engine, there)),
             places(&publish(&engine, back_again)),
@@ -2224,10 +2287,30 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
             }
         }
     }
-    // A chamfer of 0.5 on the ruled loft's side edge from the low point to corner pa000001
-    // (a Bezier on the real kernel, so no plane is made square to it): built forward, valid,
-    // its volume below the loft's 2,000/3, and run the other way, `reference_broken`, the
-    // edge its ends swapped offered first.
+    // The point, square, point's names each way, written by hand, on both kernels.
+    for ruled in [true, false] {
+        for (order, forward_names) in [(&forward, true), (&back, false)] {
+            let features = point_square_point(order, ruled);
+            let hand = point_square_point_names(ruled, forward_names);
+            for (kernel, names) in [
+                ("real", all_names(&publish(&engine, &features))),
+                ("fake", all_names(&publish(&fake, &features))),
+            ] {
+                assert_eq!(names, hand, "ruled {ruled}, {order:?}, the {kernel} kernel");
+            }
+        }
+    }
+    // A chamfer of 0.5 on the ruled loft's side edge from the low point to corner pa000001,
+    // (0, 0, 0) to (-5, -5, 10) (a Bezier on the real kernel, so no plane is made square to
+    // it): built forward, valid, and run the other way, `reference_broken`, the edge its ends
+    // swapped offered first. Built, it's the solid cut by the plane through the two lines,
+    // one in each wall at the edge, parallel to it and 0.5 from it (normal -(1, 1, 1)/sqrt 3,
+    // 0.316228 from the origin), cutting off the edge's two ends and leaving a hexagon: 9
+    // faces, 17 edges, and 10 vertices, of volume 665.1940527945421 and centre of mass
+    // (0.0053329047757306, 0.0053329047757306, 10.0106658095515), by half-spaces and
+    // tetrahedra in Python, no Silico code (/tmp/loft10/py/chamfer.py). Every side edge's
+    // chamfer leaves that volume, by the pyramids' symmetry; the centre, moved off the
+    // chamfered corner, says which edge it was.
     let edge = loft_name(
         "Edge",
         &format!("{}, {}", tip("s0000001"), corner_of("s0000002", 1)),
@@ -2237,10 +2320,24 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
     );
     let mut there = point_square_point(&forward, true);
     there.push(chamfer.clone());
-    let (volume, .., valid) = built(&publish(&engine, &there), "c0000001");
+    let model = publish(&engine, &there);
+    let (volume, f, e, v, valid) = built(&model, "c0000001");
+    assert_eq!((f, e, v, valid), (9, 17, 10, true));
+    near("the chamfer", volume, 665.1940527945421, 1e-9);
+    let Some(FeatureOutcome::Built {
+        built: chamfered, ..
+    }) = model.outcome(&id("c0000001"))
+    else {
+        panic!("the chamfer isn't built");
+    };
+    let centre = chamfered.summary().unwrap().center;
     assert!(
-        valid && volume < 2000.0 / 3.0 && volume > 600.0,
-        "{volume} {valid}"
+        close(
+            centre,
+            [0.0053329047757306, 0.0053329047757306, 10.0106658095515],
+            1e-9
+        ),
+        "{centre:?}"
     );
     let mut back_again = point_square_point(&back, true);
     back_again.push(chamfer);
@@ -2289,28 +2386,39 @@ fn double_pyramid(low: &str, at: [f64; 2], z: f64, order: &[&str], more: &[Strin
 fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_and_moves() {
     // The double pyramid (a point, a square 10 at 10, a point at 20, ruled) and its wall
     // below the square's side na000001, `Face(G s0000001…pp000001, G s0000002…na000001)`:
-    // shelled away 1 inside (join intersection), a sketch on it, and the loft mirrored
-    // about it, as drawn, with the sections run the other way, the square moved to 12, and
-    // the low point moved to (1, 0): the wall keeps its name. The sketch is placed and the
-    // mirror built, twice the loft's volume, 2 · 2,000/3, the copy wholly on the far side of
-    // the wall's plane. The shell finds its face, but OCCT can't hollow a solid whose walls
-    // meet at a point (each a ruled Bezier patch with one side shrunk to it), with either
-    // join or a thinner wall (the hand's volumes, 325.589905 as drawn, 320.649667 with the
-    // square at 12, and 325.878592 with the point moved, by half-spaces and the divergence
-    // theorem in Python, are what a shell would give): its refusal is the kernel's, never
-    // the reference's, OCCT's solid back unchanged, or, with the point moved, not valid.
+    // shelled away inside, a sketch on it, and the loft mirrored about it, as drawn, with
+    // the sections run the other way, the square moved to 12, and the low point moved to
+    // (1, 0): the wall keeps its name, and each feature is on that wall, by hand.
+    // - The sketch's plane is the wall's: through the low point and the corners (±5, -5, z),
+    //   so square to (0, z, 5) (the cross product of the corners less the point, by hand):
+    //   (0, 2, 1)/√5 with the square at 10, whichever way and wherever the point is on the
+    //   x axis, and (0, 12, 5)/13 at 12. The opposite wall's is (0, -2, 1)/√5.
+    // - The mirror is the loft and its copy, twice the loft's volume, 2 · 2,000/3, the copy
+    //   wholly on the wall's far side; its box by hand, each vertex p reflected as
+    //   p - 2((p - a) · m / |m|²) m, m the wall's normal above and a the low point: at 10,
+    //   the top point (0, 0, 20) goes to (0, -16, 12) and the far corners (±5, 5, 10) to
+    //   (±5, -11, 2), the near ones staying, so the box is x -5 to 5, y -16 to 5, and z 0 to
+    //   20; at 12, the top point goes to (0, -2,400/169, 20 - 1,000/169) and the far corners
+    //   to (±5, 5 - 2,880/169, 12 - 1,200/169), y from -2,400/169.
+    // - The shell finds its face, but OCCT can't hollow a solid whose walls meet at a point
+    //   (each a ruled Bezier patch with one side shrunk to it), wall 1 joined by
+    //   intersection or by arc, or 0.5 joined by intersection: its refusal is the kernel's,
+    //   never the reference's, OCCT's solid back unchanged, or, with the point moved and
+    //   joined by intersection, not valid. What a shell 1 would give by hand, 325.589905 as
+    //   drawn, 320.649667 with the square at 12, and 325.878592 with the point moved (by
+    //   half-spaces and the divergence theorem in Python), is recorded for when it can.
     // Then the low point's sketch replaced in the loft by another's: each reference is
     // `reference_broken`, never re-pointed, offering the two walls on the same side, tied,
     // by name: the one above, then the one from the new point.
     let engine = engine();
-    let shell = |low: &str| {
+    let shell = |low: &str, thickness: &str, join: &str| {
         super::shells::shell(
             "h0000001",
             "k0000001",
             &[&lower_wall(low)],
-            "1",
+            thickness,
             "inside",
-            "intersection",
+            join,
         )
     };
     let on = |low: &str| {
@@ -2329,43 +2437,51 @@ fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_an
     };
     let forward = ["s0000001", "s0000002", "s0000003"];
     let back = ["s0000003", "s0000002", "s0000001"];
-    for (what, at, z, order, refused) in [
-        (
-            "as drawn",
-            [0.0, 0.0],
-            10.0,
-            forward,
-            ErrorCode::KernelFailed,
-        ),
-        (
-            "run the other way",
-            [0.0, 0.0],
-            10.0,
-            back,
-            ErrorCode::KernelFailed,
-        ),
-        (
-            "the square at 12",
-            [0.0, 0.0],
-            12.0,
-            forward,
-            ErrorCode::KernelFailed,
-        ),
+    let at_10 = (
+        [0.0, 2.0 / 5f64.sqrt(), 1.0 / 5f64.sqrt()],
+        [[-5.0, -16.0, 0.0], [5.0, 5.0, 20.0]],
+    );
+    let at_12 = (
+        [0.0, 12.0 / 13.0, 5.0 / 13.0],
+        [[-5.0, -2400.0 / 169.0, 0.0], [5.0, 5.0, 20.0]],
+    );
+    for (what, at, z, order, (normal, bounds), moved) in [
+        ("as drawn", [0.0, 0.0], 10.0, forward, at_10, false),
+        ("run the other way", [0.0, 0.0], 10.0, back, at_10, false),
+        ("the square at 12", [0.0, 0.0], 12.0, forward, at_12, false),
         (
             "the low point at (1, 0)",
             [1.0, 0.0],
             10.0,
             forward,
-            ErrorCode::InvalidResult,
+            at_10,
+            true,
         ),
     ] {
-        let model = publish(
-            &engine,
-            &double_pyramid("s0000001", at, z, &order, &[shell("s0000001")]),
-        );
-        let error = failure(&model, "h0000001");
-        assert_eq!(error.code(), refused, "{what}: {error:?}");
-        assert!(error.candidates().is_empty(), "{what}: {error:?}");
+        for (thickness, join) in [("1", "intersection"), ("1", "arc"), ("0.5", "intersection")] {
+            let model = publish(
+                &engine,
+                &double_pyramid(
+                    "s0000001",
+                    at,
+                    z,
+                    &order,
+                    &[shell("s0000001", thickness, join)],
+                ),
+            );
+            let error = failure(&model, "h0000001");
+            let refused = if moved && join == "intersection" {
+                ErrorCode::InvalidResult
+            } else {
+                ErrorCode::KernelFailed
+            };
+            assert_eq!(
+                error.code(),
+                refused,
+                "{what}, {thickness} {join}: {error:?}"
+            );
+            assert!(error.candidates().is_empty(), "{what}: {error:?}");
+        }
         let model = publish(
             &engine,
             &double_pyramid("s0000001", at, z, &order, &[on("s0000001")]),
@@ -2378,11 +2494,33 @@ fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_an
             "{what}: {:?}",
             model.outcome(&id("s0000009"))
         );
+        let frame = model.frame(&id("s0000009")).unwrap();
+        let square = cross(frame.x, frame.y);
+        assert!(
+            (dot(square, normal).abs() - 1.0).abs() <= 1e-9,
+            "{what}: {frame:?}"
+        );
+        let low = [at[0], at[1], 0.0];
+        assert!(
+            dot(sub(frame.origin, low), normal).abs() <= 1e-9,
+            "{what}: {frame:?}"
+        );
         let model = publish(
             &engine,
             &double_pyramid("s0000001", at, z, &order, &[mirror("s0000001")]),
         );
         near(what, built(&model, "m0000001").0, 4000.0 / 3.0, 1e-9);
+        let Some(FeatureOutcome::Built {
+            built: mirrored, ..
+        }) = model.outcome(&id("m0000001"))
+        else {
+            panic!("{what}: the mirror isn't built");
+        };
+        let [lowest, highest] = mirrored.summary().unwrap().bounds.unwrap();
+        assert!(
+            close(lowest, bounds[0], 1e-6) && close(highest, bounds[1], 1e-6),
+            "{what}: {lowest:?} {highest:?}"
+        );
     }
     // The low point's sketch replaced in the loft by s0000004's, at the same place, s0000001
     // still drawn after it (so each name still reads, and only its look-up fails).
@@ -2393,7 +2531,7 @@ fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_an
         &format!("{}, {}", tip("s0000003"), side_of("s0000002", 1)),
     );
     for (feature, more) in [
-        ("h0000001", shell("s0000001")),
+        ("h0000001", shell("s0000001", "1", "intersection")),
         ("s0000009", on("s0000001")),
         ("m0000001", mirror("s0000001")),
     ] {
