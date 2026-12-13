@@ -946,34 +946,48 @@ fn part_design(
             radius1,
             radius2,
         } => primitive("torus", position, vec![radius1.mm(), radius2.mm()]),
-        Operation::Sketch(sketch) => match &sketch.plane {
-            Plane::Origin(plane) => Ok(PartDesignFeature::Sketch {
-                id,
-                plane: origin_plane(*plane),
-                geometry: geometry(sketch)?,
-            }),
-            // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
-            // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
-            Plane::Face(_) => Err(format!(
-                "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
-                feature.id
-            )),
-            Plane::Feature(on) => {
-                let attachment = attachment(feature)?;
-                if !attachment.in_plane() {
-                    return Err(format!(
-                        "{}'s FreeCAD attachment moves it off its datum's plane: a sketch on a plane is moved only within it, by an offset with no z and a turn about z",
-                        feature.id
-                    ));
+        Operation::Sketch(sketch) => {
+            // A loft's section gives FreeCAD its lone point as a point of its own even where
+            // only construction curves hold it, as Silico's point section reads it.
+            let section = features
+                .iter()
+                .any(|f| f.operation.sections().contains(&feature.id));
+            let curves = |sketch| {
+                if section {
+                    section_geometry(sketch)
+                } else {
+                    geometry(sketch)
                 }
-                Ok(PartDesignFeature::SketchOnDatum {
+            };
+            match &sketch.plane {
+                Plane::Origin(plane) => Ok(PartDesignFeature::Sketch {
                     id,
-                    datum: on.feature.as_str().to_owned(),
-                    attachment,
-                    geometry: geometry(sketch)?,
-                })
+                    plane: origin_plane(*plane),
+                    geometry: curves(sketch)?,
+                }),
+                // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
+                // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
+                Plane::Face(_) => Err(format!(
+                    "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
+                    feature.id
+                )),
+                Plane::Feature(on) => {
+                    let attachment = attachment(feature)?;
+                    if !attachment.in_plane() {
+                        return Err(format!(
+                            "{}'s FreeCAD attachment moves it off its datum's plane: a sketch on a plane is moved only within it, by an offset with no z and a turn about z",
+                            feature.id
+                        ));
+                    }
+                    Ok(PartDesignFeature::SketchOnDatum {
+                        id,
+                        datum: on.feature.as_str().to_owned(),
+                        attachment,
+                        geometry: curves(sketch)?,
+                    })
+                }
             }
-        },
+        }
         Operation::Pad { sketch, extent, .. } => {
             sketch_of(sketch)?;
             let (side_type, length, length2, reversed) = match *extent {
@@ -1606,6 +1620,49 @@ fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
         });
     }
     Ok(geometry)
+}
+
+/// A loft section's curves in FreeCAD's terms, as [`geometry`] gives a sketch's, and each
+/// point that isn't construction which only construction curves hold, as a point of its own:
+/// FreeCAD's sketch leaves construction out of its shape, so a point section whose point a
+/// construction line holds would reach its loft as nothing, where Silico's rebuild lofts to
+/// the point (docs/ports/loft.md, decision 5: a sketch whose one element that isn't
+/// construction is a point).
+fn section_geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
+    let mut found = geometry(sketch)?;
+    let held = held(sketch);
+    let drawn: BTreeSet<&ElementId> = sketch
+        .lines
+        .iter()
+        .filter(|l| !l.construction)
+        .flat_map(|l| [&l.from, &l.to])
+        .chain(
+            sketch
+                .circles
+                .iter()
+                .filter(|c| !c.construction)
+                .map(|c| &c.center),
+        )
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .filter(|a| !a.construction)
+                .flat_map(|a| [&a.center, &a.start, &a.end]),
+        )
+        .collect();
+    for p in sketch
+        .points
+        .iter()
+        .filter(|p| !p.construction && held.contains(&p.id) && !drawn.contains(&p.id))
+    {
+        found.push(SketchGeometry::Point {
+            id: p.id.as_str().to_owned(),
+            at: [p.x.mm(), p.y.mm()],
+            construction: false,
+        });
+    }
+    Ok(found)
 }
 
 /// A case as `oracle.py` takes it.
