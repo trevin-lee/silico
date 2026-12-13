@@ -14,12 +14,12 @@ use std::time::Duration;
 pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
     Distance, DraftedData, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind,
-    ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation,
+    ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, Hand,
     History, InputHistory, LoftSection, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive,
     Profile, Region, Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin,
     Topology,
 };
-use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
+use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
 
 use crate::pool::Pending;
 use crate::references::EdgeNames;
@@ -472,6 +472,39 @@ impl KernelRequest<BuiltData> {
             angle,
         };
         Ok(Self::new(op, read_sweep(SweepKind::of_turn(angle))))
+    }
+
+    /// `faces`, one face (a profile's region), swept along a helix about `axis` (its direction
+    /// a unit vector, in the face's plane): `whole` turns and then `part` of one, each
+    /// advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
+    /// (docs/ports/helix.md, section 7.3). The core works out `whole` and `part` from the
+    /// document's integers, and the worker builds exactly them. The history has the face as its
+    /// one input, numbered by turn ([`History::helix_fault`]); a reply that breaks that is the
+    /// worker's fault. Values a helix can't take are refused, naming the parameter.
+    pub fn helix(
+        faces: &ShapeData,
+        axis: Axis,
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        hand: Hand,
+        reversed: bool,
+    ) -> Result<Self, Error> {
+        if let Err(invalid) =
+            silico_protocol::check_helix(axis.origin, axis.direction, pitch, whole, part)
+        {
+            return Err(refused("helix", None, invalid));
+        }
+        let op = Op::HelixSweep {
+            faces: faces.clone(),
+            axis,
+            pitch,
+            whole,
+            part,
+            hand,
+            reversed,
+        };
+        Ok(Self::new(op, read_helix(helix_turns(whole, part))))
     }
 
     /// Fuses `tool` with `base`, cuts it from `base`, or keeps what they share, and says
@@ -1308,6 +1341,24 @@ fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<Bui
             Some(problem) => Err(Error::new(
                 ErrorCode::ProtocolError,
                 format!("the kernel worker sent a history that breaks the sweep's rule for {name}"),
+            )
+            .with_cause(problem)
+            .with_suggestion("start a new kernel worker")),
+        }
+    }
+}
+
+/// Reads a helix's result: its history checked as any one-input operation's
+/// ([`read_built`]), and by the helix's own rule for `turns` turns ([`History::helix_fault`]).
+fn read_helix(turns: u32) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(1);
+    move |name, reply| {
+        let built = read(name, reply)?;
+        match built.history.helix_fault(turns) {
+            None => Ok(built),
+            Some(problem) => Err(Error::new(
+                ErrorCode::ProtocolError,
+                format!("the kernel worker sent a history that breaks the helix's rule for {name}"),
             )
             .with_cause(problem)
             .with_suggestion("start a new kernel worker")),

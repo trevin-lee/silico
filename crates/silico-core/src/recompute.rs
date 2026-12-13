@@ -2896,6 +2896,19 @@ enum Step {
         start: f64,
         angle: f64,
     },
+    /// A helix's sweep of `faces` (docs/ports/helix.md, 7.3): about the axis through
+    /// `origin` along `direction`, `pitch` a turn, `whole` turns and `part` of one, its
+    /// hand, and `reversed`, as the kernel's `HelixSweep` takes them.
+    Helix {
+        faces: Key,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        hand: silico_protocol::Hand,
+        reversed: bool,
+    },
     /// A fillet or chamfer of `base`'s solid: of the edges its feature names, which the
     /// plan holds (`Plan::dresses`), found by name in the base feature's element map when
     /// the step runs. `names` is the digest of what decides which edges those are: the base
@@ -3108,6 +3121,26 @@ impl Step {
                 bits(direction),
                 bits(&[*start, *angle])
             ),
+            Step::Helix {
+                faces,
+                origin,
+                direction,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+            } => format!(
+                "helix {faces}{}{}{} {whole}{} {} {reversed}",
+                bits(origin),
+                bits(direction),
+                bits(&[*pitch]),
+                bits(&[*part]),
+                match hand {
+                    silico_protocol::Hand::Right => "right",
+                    silico_protocol::Hand::Left => "left",
+                }
+            ),
             Step::Dress {
                 dressing,
                 base,
@@ -3231,7 +3264,9 @@ impl Step {
             Step::Copies { base, tool, .. } => std::iter::once(base).chain(tool).collect(),
             Step::HoleThrough { base, .. } => vec![base],
             Step::HoleCut { base, tool, .. } => vec![base, tool],
-            Step::Prism { faces, .. } | Step::Revolution { faces, .. } => vec![faces],
+            Step::Prism { faces, .. }
+            | Step::Revolution { faces, .. }
+            | Step::Helix { faces, .. } => vec![faces],
             // The base only sizes the prism.
             Step::PrismThroughAll { faces, base, .. } => vec![faces, base],
         }
@@ -3259,7 +3294,8 @@ impl Step {
             | Step::Faces(_)
             | Step::Prism { .. }
             | Step::PrismThroughAll { .. }
-            | Step::Revolution { .. } => 1,
+            | Step::Revolution { .. }
+            | Step::Helix { .. } => 1,
         }
     }
 
@@ -3268,6 +3304,8 @@ impl Step {
         match *self {
             Step::Prism { .. } | Step::PrismThroughAll { .. } => Some(SweepKind::Prism),
             Step::Revolution { angle, .. } => Some(SweepKind::of_turn(angle)),
+            // A helix's history holds its own rule, read with its reply
+            // (`History::helix_fault`).
             Step::Make(_)
             | Step::Translate { .. }
             | Step::Boolean { .. }
@@ -3277,7 +3315,8 @@ impl Step {
             | Step::Faces(_)
             | Step::HoleThrough { .. }
             | Step::HoleCut { .. }
-            | Step::Loft { .. } => None,
+            | Step::Loft { .. }
+            | Step::Helix { .. } => None,
         }
     }
 }
@@ -3719,6 +3758,35 @@ fn sweep_step(
         },
         angle,
     })
+}
+
+/// A helix's sweep of `faces`, as `helix` says, its axis placed on its sketch's `plane` as a
+/// revolve's is ([`sweep_step`]): its direction the sketch's along the plane's axes,
+/// normalized on a face frame, and never negated, the kernel taking `reversed` itself.
+fn helix_step(
+    plane: silico_protocol::SketchPlane,
+    helix: &crate::helix::Helix,
+    faces: Key,
+) -> Step {
+    let (x, y) = (plane.x_axis(), plane.y_axis());
+    let line = helix.direction;
+    let along = [0, 1, 2].map(|k| x[k] * line[0] + y[k] * line[1]);
+    let along = match plane {
+        silico_protocol::SketchPlane::Face(_) => silico_protocol::vec3::normalize(along),
+        silico_protocol::SketchPlane::Xy
+        | silico_protocol::SketchPlane::Xz
+        | silico_protocol::SketchPlane::Yz => along,
+    };
+    Step::Helix {
+        faces,
+        origin: plane.place(helix.origin),
+        direction: along.map(plus_zero),
+        pitch: helix.pitch,
+        whole: helix.whole,
+        part: helix.part,
+        hand: helix.hand,
+        reversed: helix.reversed,
+    }
 }
 
 /// A sketch's solve's key: SHA-256 of a domain line (`silico sketch 1`), its feature's ID
@@ -4399,15 +4467,6 @@ impl Plan {
                 Err(error) => return SweepPlan::Refused(error),
             }
         }
-        // The base's solid, if it has one: a base that can't be planned has failed, and
-        // blocks it.
-        let base = match uses.first() {
-            Some(&b) => match self.features.get(b).and_then(Planned::key) {
-                Some(key) => Some((b, key)),
-                None => return SweepPlan::Waits,
-            },
-            None => None,
-        };
         // The sketch's plane as resolved: an origin plane's, or its face's frame. A sketch on
         // a face not resolved yet, or whose face couldn't be, makes it wait or blocks it.
         let Some(plane) = document
@@ -4417,10 +4476,30 @@ impl Plan {
         else {
             return SweepPlan::Waits;
         };
+        // A helix is checked on its plane, which its steepness's box is taken in.
+        let mut helix = None;
+        if matches!(kind, SweepFeature::Helix | SweepFeature::HelixCut) {
+            match crate::helix::check(document, &feature.id, &solved.solution, profile, plane) {
+                Ok(checked) => helix = Some(checked),
+                Err(error) => return SweepPlan::Refused(error),
+            }
+        }
+        // The base's solid, if it has one: a base that can't be planned has failed, and
+        // blocks it.
+        let base = match uses.first() {
+            Some(&b) => match self.features.get(b).and_then(Planned::key) {
+                Some(key) => Some((b, key)),
+                None => return SweepPlan::Waits,
+            },
+            None => None,
+        };
         let faces = self.add(Step::Faces(Arc::new(profile.faces(plane))), &feature.id);
-        let step = match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
-            Ok(step) => step,
-            Err(error) => return SweepPlan::Refused(error),
+        let step = match helix {
+            Some(helix) => helix_step(plane, &helix, faces),
+            None => match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
+                Ok(step) => step,
+                Err(error) => return SweepPlan::Refused(error),
+            },
         };
         let sweep = self.add(step, &feature.id);
         let mut steps = vec![faces, sweep];
@@ -5616,7 +5695,8 @@ impl Plan {
 /// other step a history of as many inputs as it has ([`Step::history_inputs`]: one for a
 /// faces step, which takes no step's result, and one for a through-all prism, whose base
 /// only sizes it) that holds together, and, for a sweep, keeps the sweep's rule
-/// (`History::sweep_fault`).
+/// (`History::sweep_fault`), and for a helix, the helix's, by its turns
+/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it.
 fn fits(step: &Step, built: &Built) -> bool {
     // The identity passes its base through, history and all: its base's, whatever its
     // step, which holds together.
@@ -5633,6 +5713,12 @@ fn fits(step: &Step, built: &Built) -> bool {
                 && step
                     .sweep_kind()
                     .is_none_or(|kind| history.sweep_fault(kind).is_none())
+                && match step {
+                    Step::Helix { whole, part, .. } => history
+                        .helix_fault(silico_protocol::helix_turns(*whole, *part))
+                        .is_none(),
+                    _ => true,
+                }
         }
         _ => false,
     }
@@ -8175,6 +8261,25 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
                 None => missing(),
             },
+            Step::Helix {
+                origin,
+                direction,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+                ..
+            } => match shape(0) {
+                Some(faces) => {
+                    let axis = crate::kernel::Axis { origin, direction };
+                    match KernelRequest::helix(faces, axis, pitch, whole, part, hand, reversed) {
+                        Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
+                        Err(e) => Outcome::Done(Err(e)),
+                    }
+                }
+                None => missing(),
+            },
         }
     }
 }
@@ -8895,14 +9000,23 @@ fn placeable(
         return Some(error);
     }
     document.document().features.iter().find_map(|feature| {
+        let made = feature.operation.made();
         let turns = matches!(
-            feature.operation.made(),
+            made,
             Made::Sweep(SweepFeature::Revolve | SweepFeature::Groove)
         );
-        if feature.suppressed || !turns || feature.operation.sketch() != Some(sketch) {
+        let helix = matches!(
+            made,
+            Made::Sweep(SweepFeature::Helix | SweepFeature::HelixCut)
+        );
+        if feature.suppressed || !(turns || helix) || feature.operation.sketch() != Some(sketch) {
             return None;
         }
-        let line = crate::sweep::check_axis(document, &feature.id, &swept.solution, profile).ok()?;
+        let line = if helix {
+            crate::sweep::axis_line(document, &feature.id, &swept.solution).ok()?
+        } else {
+            crate::sweep::check_axis(document, &feature.id, &swept.solution, profile).ok()?
+        };
         let at = plane.place(line.origin);
         let within = at
             .iter()
@@ -9449,7 +9563,12 @@ fn swept_map(
             ),
         ),
     };
-    ElementMap::swept(id.clone(), sweep.operation, &faces, swept)
+    match sweep.operation {
+        OpCode::Helix | OpCode::HelixCut => {
+            ElementMap::helix(id.clone(), sweep.operation, &faces, swept)
+        }
+        _ => ElementMap::swept(id.clone(), sweep.operation, &faces, swept),
+    }
 }
 
 /// `map`, kept in `known` by its naming key; or the one kept there first, so a map named in
@@ -12353,7 +12472,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 8`, M6.12's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 9`, the helix's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -12376,7 +12495,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "6647233bd81924259d72c4ec20c141070f5137f9a127eb895357da27d0dcef52"
+            "5b025cafad4b00bbdd6c6c49f9ede59d942df7e8875fb41b11a69da0241c130b"
         );
         let cut = naming_key(
             made,
@@ -12386,7 +12505,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "6b2b085feb85f72cf82da3ccb0259732f5dff392ba538e7c6b5e10bacc35098e"
+            "58adefb0cb4bd766f87c0ccffba6c008ce82539a1ff2f448be6184dc796d809e"
         );
         let shell = naming_key(
             made,
@@ -12396,7 +12515,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "ceed3fec7898f9835a66925ad00ffb6d288635950b8ef6e915b2879e1831f4dd"
+            "e5aa0951adc9d7d97627ece2332bdadfe5cd57c40d74ce68ba833e160325ca07"
         );
     }
 
@@ -12449,8 +12568,30 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "2f303e22ab17fda24385191e5445249532f8b91e3c892e63e0b310a28d6383fe"
+            "c2185f08d818be6a785d106505a9d21be72b10be792664824359e55ca7198531"
         );
+        // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
+        for (operation, want) in [
+            (
+                OpCode::Helix,
+                "d18b4c4f454d5ddb777f1d1e6d594d449a450ff50bdc19538a5122705aa27a76",
+            ),
+            (
+                OpCode::HelixCut,
+                "7dc2f9c154ba62fb0829538158981264761b4d16e7ae92466a0fff17ae3f0f02",
+            ),
+        ] {
+            let helix = Naming::Sweep(Arc::new(SweepNaming {
+                operation,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
     }
 
     /// A pattern's naming key, pinned as a sweep's is (M6.3's mutants: no test held its
@@ -12479,7 +12620,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "2c3a1052f05ec9dc6d7add0ef2b3e14a0efd81c19b66ce3daf10981d43772bc6"
+            "e1a0a9f3b01b9212ae34bdc632b48808c6002ab91eca1a5d93584c8aaa695f4f"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -12507,7 +12648,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "e04e8bd32574fd2f2887c3ab75bdd8b80139628fdf2c7a88243947d1b1dbc4f1"
+            "236b7a7fa2cb90532c409cbacb5f10b384c39453aabcd03c084b8de2794aebd8"
         );
     }
 
@@ -12534,7 +12675,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "260c31a173275da5fb1f6f193116ea9856a4e59643a1d4c42bd7b9785d7e799c"
+            "977b8d1a233b5141c00c9b58ef3ea782fcdb79cb3df48731f98ee6f3a6fc82a4"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -13064,7 +13205,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 9, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

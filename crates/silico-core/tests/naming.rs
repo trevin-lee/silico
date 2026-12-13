@@ -1332,9 +1332,9 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
         assert!(op.bites(0), "{op:?}");
     }
     // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
-    // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), and the loft's scheme
-    // the loft and loft cut (docs/ports/loft.md, section 3): every type word the document
-    // writes.
+    // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), scheme 9 the helix
+    // and helix cut (docs/ports/helix.md, section 7.5), and the loft's scheme the loft and
+    // loft cut (docs/ports/loft.md, section 3): every type word the document writes.
     let words: Vec<&str> = OpCode::ALL.iter().map(|op| op.word()).collect();
     assert_eq!(
         words,
@@ -1354,6 +1354,8 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
             "mirror",
             "shell",
             "hole",
+            "helix",
+            "helix_cut",
             "loft",
             "loft_cut"
         ]
@@ -1371,7 +1373,15 @@ fn what_each_step_keeps_of_each_input_is_the_designs_three_valued_table() {
     // and its own sweep; a pocket's and a groove's cut bites both too, unlike a `cut`
     // feature's tool. And M2's operations as N9 has them, whatever the step is called.
     use silico_core::naming::{Side, Stage};
-    for op in [OpCode::Pad, OpCode::Pocket, OpCode::Revolve, OpCode::Groove] {
+    // A helix's sweep and its fuse or cut are a revolve's and a groove's (helix.md, 7.5).
+    for op in [
+        OpCode::Pad,
+        OpCode::Pocket,
+        OpCode::Revolve,
+        OpCode::Groove,
+        OpCode::Helix,
+        OpCode::HelixCut,
+    ] {
         assert_eq!(op.side(Stage::Sweep, 0), Side::Neither, "{op:?}");
         assert_eq!(op.side(Stage::Last, 0), Side::Outside, "{op:?}");
         assert_eq!(op.side(Stage::Last, 1), Side::Outside, "{op:?}");

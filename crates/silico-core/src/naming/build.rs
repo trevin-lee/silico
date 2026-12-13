@@ -85,6 +85,32 @@ impl ElementMap {
         Self::step(feature, operation, Stage::Sweep, &[faces], history)
     }
 
+    /// The map of a helix's or helix cut's sweep of its profile's faces (`faces`, the
+    /// sketch's map), by `history`, which the core has checked (`History::helix_fault`): a
+    /// sweep's map ([`ElementMap::swept`]), but that what each sketch element swept in each
+    /// turn, and where each turn ends but the last, is named by its turn
+    /// (docs/ports/helix.md, 7.5): `x.helix.Face(G turn4 s.sketch.Edge.c)`, a curve's side
+    /// in turn 4; `x.helix.Edge(G turn4 s.sketch.Edge.c)`, where turn 4 meets turn 5 over
+    /// it. The start (`M`) and the end (`G`, the last turn's) have no turn, so a reference
+    /// to the end follows it when the turns change. The turns are the history's: the end
+    /// face's position.
+    pub fn helix(
+        feature: FeatureId,
+        operation: OpCode,
+        faces: &ElementMap,
+        history: &History,
+    ) -> Self {
+        let mut builder = Builder::new(feature, operation, Stage::Sweep);
+        builder.turned(faces, history);
+        builder.kept(&[faces], history);
+        builder.derived(&[faces], history);
+        builder.named_from_above(history);
+        builder.named_from_below(history);
+        builder.by_number(history);
+        builder.settle(&[faces]);
+        builder.map
+    }
+
     fn step(
         feature: FeatureId,
         operation: OpCode,
@@ -690,6 +716,55 @@ impl Builder {
             let name = self.bounded(element, name);
             self.inputs.entry(element).or_insert(first_input);
             self.set(element, name);
+        }
+    }
+
+    /// A helix's first step ([`ElementMap::helix`]): each element a sketch element (of the
+    /// one input, `faces`) generated in a turn, named by the turn, its position: a curve's
+    /// side face, a point's side edge, and each one's counterpart where a turn ends, but
+    /// the last turn's, which is the end's. The profile face's end, and every start, are
+    /// left to [`derived`](Self::derived), which names them as a sweep's.
+    fn turned(&mut self, faces: &ElementMap, history: &History) {
+        let Some(input) = history.inputs.first() else {
+            return;
+        };
+        let last = input
+            .faces
+            .iter()
+            .flat_map(|fate| &fate.generated)
+            .filter(|r| r.element.kind == ElementKind::Face)
+            .map(|r| r.position)
+            .max()
+            .unwrap_or(0);
+        for kind in [ElementKind::Edge, ElementKind::Vertex] {
+            for (n, fate) in fates(input, kind).iter().enumerate() {
+                let source = element(kind, n);
+                for r in &fate.generated {
+                    let Some(turn) = NonZeroU32::new(r.position) else {
+                        continue;
+                    };
+                    let end = r.element.kind == kind && r.position == last;
+                    if r.element.kind == ElementKind::Solid || end || self.is_named(r.element) {
+                        continue;
+                    }
+                    let of = self.source_name(faces, source);
+                    let name = Name::Derived {
+                        feature: self.map.feature.clone(),
+                        operation: self.operation,
+                        kind: r.element.kind,
+                        first: Source {
+                            relation: Relation::Generated,
+                            place: None,
+                            position: Raw(Some(turn)),
+                            name: Arc::new(Name::Turn { turn, of }),
+                        },
+                        more: Vec::new(),
+                    };
+                    let name = self.bounded(r.element, name);
+                    self.inputs.entry(r.element).or_insert(0);
+                    self.set(r.element, name);
+                }
+            }
         }
     }
 
