@@ -4781,6 +4781,17 @@ mod tests {
         let length = start[1] + 2.5 * PI + 10.0;
         assert!((summary.volume - 4.0 * length).abs() < 1e-9);
         assert!((summary.area - (8.0 * length + 8.0)).abs() < 1e-9);
+        // The fake's centre is its box's: the face's, (0, 0, 0) to (2, 2, 0), with the
+        // path's on XZ, x from 1 to 16 and z from 0 to 15 (the quarter arc's extremes its
+        // ends, (1, 10) and (6, 15)): (8, 1, 7.5).
+        assert_eq!(summary.bounds, Some([[0.0, 0.0, 0.0], [16.0, 2.0, 15.0]]));
+        for (k, want) in [8.0, 1.0, 7.5].into_iter().enumerate() {
+            assert!(
+                (summary.center[k] - want).abs() < 1e-9,
+                "{:?}",
+                summary.center
+            );
+        }
         // Wall (e, c) is face (c − 1)·4 + e, reported by edge e at position c and by curve c
         // at position e: the arc's wall of edge 3 is face 7.
         let wall = ElementRef {
@@ -4975,6 +4986,54 @@ mod tests {
         .shape();
         let e = refused(two, line, 0.0);
         assert_eq!(e.parameter(), Some("faces"));
+        // Along a line in the face's own plane, following it: the face slides within its
+        // plane and sweeps no volume, which the kernel refuses as an invalid result.
+        let in_plane = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![Curve::Line {
+                start: [0.0, 0.0],
+                end: [10.0, 0.0],
+            }],
+        };
+        let e = refused(
+            profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            in_plane,
+            0.0,
+        );
+        assert_eq!(e.code(), ErrorCode::InvalidResult, "{}", e.message());
+    }
+
+    #[test]
+    fn a_sweep_fused_into_another_shape_reads_back_with_its_face_found() {
+        let path = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Line {
+                start: [1.0, 0.0],
+                end: [1.0, 10.0],
+            }],
+        };
+        let Reply::Built(swept) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path,
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        let base = Symbolic::primitive(Primitive::Sphere { radius: 1.0 }).shape();
+        let Reply::Built(fused) = answer(&Op::Boolean {
+            op: BooleanOp::Fuse,
+            base,
+            tool: swept.shape,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        // The sweep's steps follow the sphere's, its face now step 1 and the sweep along
+        // it step 2.
+        let read = Symbolic::read(&fused.shape).unwrap();
+        assert!(matches!(read.0.get(2), Some(Step::Along { input: 1, .. })));
     }
 
     #[test]
@@ -5004,11 +5063,20 @@ mod tests {
             "along 0 follow 0 xz path line 0 0 0 10 line 0 11 0 12",
             "along 1 follow 0 xz path line 0 0 0 10",
             "along 0 follow 0 qq path line 0 0 0 10",
-            // No volume: fixed along a line in the face's plane.
+            // No volume: fixed along a line in the face's plane, or following it.
             "along 0 fixed 0 xy path line 0 0 10 0",
+            "along 0 follow 0 xy path line 0 0 10 0",
         ] {
             assert!(!read(refused), "{refused:?} was read");
         }
+        // A sweep with no step before it to sweep.
+        let first = ShapeData::checked(
+            Blob::inline(
+                format!("{HEADER}\nalong 0 follow 0 xz path line 0 0 0 10\n").into_bytes(),
+            ),
+            true,
+        );
+        assert!(Symbolic::read(&first).is_err());
     }
 
     /// Measures with the box from `low` to `high`, worked by hand.
