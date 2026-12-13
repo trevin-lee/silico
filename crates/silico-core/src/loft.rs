@@ -3026,4 +3026,71 @@ mod tests {
         assert!(c[0].abs() < 1e-12, "{c:?}");
         assert!((c[1] - 4.0 / (PI + 2.0)).abs() < 1e-12, "{c:?}");
     }
+
+    /// Every place `each_hit` tells of, the ray from `o` along `d` against `shape` alone.
+    fn met(shape: Shape, o: Xy, d: Xy) -> Vec<Xy> {
+        let seg = Seg {
+            start: [0.0, 0.0],
+            start_id: id('p', 1),
+            from: 0,
+            shape,
+        };
+        let mut out = Vec::new();
+        each_hit(&[seg], o, d, |p, _| {
+            out.push(p);
+            ControlFlow::Continue(())
+        });
+        out
+    }
+
+    #[test]
+    fn a_line_all_but_along_the_ray_is_met_where_it_crosses_and_one_closer_to_it_is_passed() {
+        // The ray from (−1, 0) along x, and a line from the origin to (1, k): the ray meets it
+        // at the origin, at its start (along 0, t 1, both by hand), however small k is, until
+        // the cross product of the ray's direction and the line, k itself, is below 1e-300,
+        // where the line is taken as parallel and passed. At k = 1e-200, t's numerator and
+        // denominator are both 1e-200: their quotient is 1, their product 0.
+        for k in [1e-200, 1e-300] {
+            let line = Shape::Line {
+                from: [0.0, 0.0],
+                to: [1.0, k],
+            };
+            assert_eq!(met(line, [-1.0, 0.0], [1.0, 0.0]), vec![[0.0, 0.0]], "{k}");
+        }
+        let line = Shape::Line {
+            from: [0.0, 0.0],
+            to: [1.0, 1e-301],
+        };
+        assert!(met(line, [-1.0, 0.0], [1.0, 0.0]).is_empty());
+    }
+
+    #[test]
+    fn a_curve_through_the_rays_own_start_is_not_met_there() {
+        // The ray from the origin along x, and the line from (0, −1) to (0, 1) through the
+        // origin: t is 0 there (by hand: (0, −1) × (0, 2) over 2), not ahead of the ray.
+        let line = Shape::Line {
+            from: [0.0, -1.0],
+            to: [0.0, 1.0],
+        };
+        assert!(met(line, [0.0, 0.0], [1.0, 0.0]).is_empty());
+    }
+
+    #[test]
+    fn an_arc_the_ray_touches_is_met_at_the_touch_and_a_circle_it_misses_never() {
+        // The circle r 1 about (0, 1) and the ray from (−1, 0) along x: b = −1, c = 1, so the
+        // discriminant is exactly 0 and the ray touches it at the origin, a quarter turn from
+        // its angle 0, once for each root.
+        let circle = |center: Xy| Shape::Arc {
+            center,
+            radius: 1.0,
+            start_angle: 0.0,
+            span: std::f64::consts::TAU,
+        };
+        assert_eq!(
+            met(circle([0.0, 1.0]), [-1.0, 0.0], [1.0, 0.0]),
+            vec![[0.0, 0.0], [0.0, 0.0]]
+        );
+        // A circle the ray passes 9 from: no hit, not one where the root isn't a number.
+        assert!(met(circle([10.0, 10.0]), [0.0, 0.0], [1.0, 0.0]).is_empty());
+    }
 }
