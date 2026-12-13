@@ -957,3 +957,32 @@ fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
         .collect();
     assert_eq!(described, [(1, silico_protocol::DESCRIBE_BATCH)]);
 }
+
+#[test]
+fn a_description_that_fails_is_asked_once_not_again_for_each_face() {
+    // Found by review: the seam search's batch, refused, was asked again for every face it
+    // looked at (32 requests on the cube, each a whole base, each a hang's wait where it
+    // hung). A request that failed fails again at once.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| match op {
+        Op::Draft { .. } | Op::Describe { .. } => Some(Failure::new(Refusal::Occt {
+            operation: silico_protocol::Operation::Draft,
+            edges: Vec::new(),
+        })),
+        _ => None,
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    let described = engine
+        .kernel()
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call.op, Op::Describe { .. }))
+        .count();
+    assert_eq!(described, 1);
+}

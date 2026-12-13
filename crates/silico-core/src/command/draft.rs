@@ -219,9 +219,9 @@ fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems>
     const DRAFT: Kind = Kind {
         read: "draft",
         is: |operation| matches!(operation, Operation::Draft { .. }),
-        a: "a draft",
-        none: "the document has no draft: add a draft, and read it by its ID",
-        name_one: "name a draft of the document, by its ID",
+        with_article: "a draft",
+        none_suggestion: "the document has no draft: add a draft, and read it by its ID",
+        some_suggestion: "name a draft of the document, by its ID",
         suppressed_does: "drafts no faces",
     };
     let feature = feature_of(model, id, &DRAFT)?;

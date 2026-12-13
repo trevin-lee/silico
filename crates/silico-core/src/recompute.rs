@@ -7380,15 +7380,20 @@ impl<K: Kernel + 'static> Engine<K> {
         };
         // The base's faces described as the step needs them, each kept once described: face
         // `face`, asked of the kernel with the `count` faces from `first` (at most
-        // DESCRIBE_BATCH) in one request where it isn't kept, or why not: `None` if it was
-        // superseded.
+        // DESCRIBE_BATCH, holding `face`) in one request where it isn't kept, each request
+        // asked once (one that failed, or hung, fails again at once), or why not: `None` if
+        // it was superseded.
         let mut described: BTreeMap<u32, silico_protocol::FaceDescription> = BTreeMap::new();
+        let mut failed: BTreeMap<(u32, u32), Error> = BTreeMap::new();
         let mut describe = |face: u32,
                             first: u32,
                             count: u32|
          -> Option<Result<silico_protocol::FaceDescription, Error>> {
             if let Some(known) = described.get(&face) {
                 return Some(Ok(known.clone()));
+            }
+            if let Some(error) = failed.get(&(first, count)) {
+                return Some(Err(error.clone()));
             }
             let request = match KernelRequest::describe(&on.shape, ElementKind::Face, first, count)
             {
@@ -7405,7 +7410,11 @@ impl<K: Kernel + 'static> Engine<K> {
                             .ok_or_else(|| silico_bug("the kernel described no face of a draft's")),
                     )
                 }
-                Outcome::Done(Err(error)) => Some(Err(kept_if_hung(error, Hang::Draft))),
+                Outcome::Done(Err(error)) => {
+                    let error = kept_if_hung(error, Hang::Draft);
+                    failed.insert((first, count), error.clone());
+                    Some(Err(error))
+                }
                 Outcome::Superseded => None,
             }
         };
@@ -7453,15 +7462,14 @@ impl<K: Kernel + 'static> Engine<K> {
                 // Two faces in one plane joined along an edge, where OCCT failed, if the
                 // base's topology and its faces' planes show one: the faces described a batch
                 // at a time, in one request for a base of at most DESCRIBE_BATCH faces, each
-                // batch asked once; a description superseded supersedes the step.
+                // batch asked once; a description superseded supersedes the step, asking
+                // nothing more.
                 let mut superseded = false;
-                let mut failed: BTreeSet<u32> = BTreeSet::new();
                 let mut plane = |face: u32| {
-                    let first = face.checked_sub(1)? / DESCRIBE_BATCH * DESCRIBE_BATCH + 1;
-                    if failed.contains(&first) {
+                    if superseded {
                         return None;
                     }
-                    match describe(face, first, DESCRIBE_BATCH) {
+                    match describe(face, crate::draft::batch_start(face)?, DESCRIBE_BATCH) {
                         Some(Ok(description)) => match description.surface {
                             silico_protocol::Surface::Plane { normal, location } => {
                                 Some(crate::draft::Plane {
@@ -7471,10 +7479,7 @@ impl<K: Kernel + 'static> Engine<K> {
                             }
                             _ => None,
                         },
-                        Some(Err(_)) => {
-                            failed.insert(first);
-                            None
-                        }
+                        Some(Err(_)) => None,
                         None => {
                             superseded = true;
                             None

@@ -20,11 +20,11 @@ pub(super) struct Kind {
     /// Whether an operation is of the type.
     pub(super) is: fn(&Operation) -> bool,
     /// The type with its article, as a message names it (`a pattern`).
-    pub(super) a: &'static str,
+    pub(super) with_article: &'static str,
     /// What a suggestion says where the document has none of the type.
-    pub(super) none: &'static str,
+    pub(super) none_suggestion: &'static str,
     /// What a suggestion says where it has some.
-    pub(super) name_one: &'static str,
+    pub(super) some_suggestion: &'static str,
     /// What one suppressed does nothing of (`places no instances`).
     pub(super) suppressed_does: &'static str,
 }
@@ -49,9 +49,9 @@ pub(super) fn feature_of<'m>(
             .map(|f| f.id.as_str().to_owned())
             .collect();
         let suggestion = if candidates.is_empty() {
-            kind.none
+            kind.none_suggestion
         } else {
-            kind.name_one
+            kind.some_suggestion
         };
         Problems::from(
             Error::new(ErrorCode::InvalidInput, message)
@@ -67,7 +67,7 @@ pub(super) fn feature_of<'m>(
         return Err(refused(format!(
             "{id} is {}, not {}",
             crate::error::article(feature.operation.type_name()),
-            kind.a
+            kind.with_article
         )));
     }
     if feature.suppressed {
@@ -80,7 +80,7 @@ pub(super) fn feature_of<'m>(
             .with_parameter(kind.read)
             .with_suggestion(format!(
                 "unsuppress {id} first (suppress_feature with suppressed false), or name {} that isn't suppressed",
-                kind.a
+                kind.with_article
             )),
         ));
     }

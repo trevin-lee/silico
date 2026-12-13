@@ -143,6 +143,14 @@ pub(crate) fn neutral_face(
     }
 }
 
+/// The first face of the batch of [`DESCRIBE_BATCH`](silico_protocol::DESCRIBE_BATCH) that
+/// holds face `face`, as a seam's search asks the base's faces: 1 for faces 1 to 1000, 1001
+/// for 1001 to 2000, and so on; none for 0, which numbers no face.
+pub(crate) fn batch_start(face: u32) -> Option<u32> {
+    let batch = silico_protocol::DESCRIBE_BATCH;
+    Some(face.checked_sub(1)? / batch * batch + 1)
+}
+
 /// The cosine past which two faces' unit normals are one direction, for a seam: about
 /// 1.4e-6 rad between them. A seam only words a refusal OCCT has already made, never decides
 /// a result, so it's looser than OCCT's angular tolerance (`ANGULAR_TOLERANCE`, 1e-12 rad),
@@ -357,7 +365,7 @@ impl Draft<'_> {
                     ErrorCode::KernelFailed,
                     format!(
                         "OCCT failed drafting {} of {base}'s solid {}° off the pull",
-                        first_said(&named),
+                        crate::pattern::first_said(&named),
                         self.angle
                     ),
                 )
@@ -462,7 +470,7 @@ impl Draft<'_> {
             ErrorCode::KernelFailed,
             format!(
                 "the draft changes nothing: {} already {verb} {}° with the pull",
-                first_said(&named),
+                crate::pattern::first_said(&named),
                 self.angle
             ),
         )
@@ -510,14 +518,6 @@ impl Draft<'_> {
             "draft each solid before they're joined flush, or make the flush faces one: sketch the whole outline and pad it once",
         )
     }
-}
-
-/// Faces as a message lists them: the first [`SAID`](crate::pattern::SAID), the rest counted.
-fn first_said(named: &[String]) -> String {
-    crate::error::listed_first(
-        named.get(..crate::pattern::SAID).unwrap_or(named),
-        named.len(),
-    )
 }
 
 /// A draft's neutral face refused for what it is (docs/ports/draft.md, section 7.4):
@@ -862,6 +862,23 @@ mod tests {
         find_seam(&refused(refusal), &[1], &topology, &mut |face| {
             planes[usize::try_from(face).unwrap() - 1]
         })
+    }
+
+    #[test]
+    fn a_faces_batch_starts_at_the_first_face_of_its_thousand() {
+        assert_eq!(silico_protocol::DESCRIBE_BATCH, 1000);
+        for (face, first) in [
+            (0, None),
+            (1, Some(1)),
+            (999, Some(1)),
+            (1000, Some(1)),
+            (1001, Some(1001)),
+            (2000, Some(1001)),
+            (2001, Some(2001)),
+            (u32::MAX, Some(4_294_967_001)),
+        ] {
+            assert_eq!(batch_start(face), first, "{face}");
+        }
     }
 
     #[test]

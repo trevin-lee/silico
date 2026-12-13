@@ -861,6 +861,11 @@ pub(crate) fn verdict(
 /// holds the first [`PROBLEMS_LISTED`].
 pub(crate) const SAID: usize = 10;
 
+/// `items` as a message lists them: the first [`SAID`], the rest counted (`…, and 989 more`).
+pub(crate) fn first_said(items: &[String]) -> String {
+    listed_first(items.get(..SAID).unwrap_or(items), items.len())
+}
+
 /// `the copy of instance 3` or `the copies of instances 3 and 4`, of `original`'s where a
 /// pattern copies several, and whether it's plural.
 fn copies_of(instances: &[Instance], original: Option<&FeatureId>) -> (String, bool) {
@@ -869,10 +874,7 @@ fn copies_of(instances: &[Instance], original: Option<&FeatureId>) -> (String, b
     match texts.as_slice() {
         [one] => (format!("the copy of {whose}instance {one}"), false),
         _ => (
-            format!(
-                "the copies of {whose}instances {}",
-                listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
-            ),
+            format!("the copies of {whose}instances {}", first_said(&texts)),
             true,
         ),
     }
@@ -1047,7 +1049,7 @@ fn step_clauses(step: &StepWords<'_>, original: Option<&FeatureId>) -> Vec<Strin
                 )),
                 _ => clauses.push(format!(
                     "the copies of {whose}hole at point {point} in instances {} {verb} ({why})",
-                    listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
+                    first_said(&texts)
                 )),
             }
         }

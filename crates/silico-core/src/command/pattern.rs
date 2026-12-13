@@ -237,9 +237,9 @@ fn pattern_of<'m>(
     const PATTERN: Kind = Kind {
         read: "pattern",
         is: |operation| matches!(operation.made(), Made::Pattern(_)),
-        a: "a pattern",
-        none: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
-        name_one: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
+        with_article: "a pattern",
+        none_suggestion: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
+        some_suggestion: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
         suppressed_does: "places no instances",
     };
     let feature = feature_of(model, id, &PATTERN)?;
