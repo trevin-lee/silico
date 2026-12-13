@@ -894,3 +894,6 @@ crates/silico-core/src/helix.rs | check | replace > with >= | #674
 # divides is at least the pitch), so at least one significant digit is written by then, the
 # loop ends within three more, and the zeros it writes are trimmed.
 crates/silico-core/src/document/validate.rs | part_of_turn | replace > with >= | #674
+crates/silico-oracle/src/features.rs | arc_box | replace > with >= | #684
+crates/silico-oracle/src/features.rs | arc_box | replace > with >= | #684
+crates/silico-oracle/src/features.rs | loop_ranks | replace * with + | #684
