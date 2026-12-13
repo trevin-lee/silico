@@ -7221,8 +7221,10 @@ fn a_symmetric_a_merge_would_mirror_about_its_own_line_is_refused_where_freecad_
     // merge, its coincidences at one place. Excused, as the live run's is when it's made.
     let made = Some(merged_clean(&p, &fc));
     excused(&verdict(&p, made.as_ref()));
-    // Its merge rolled back as a worse solve instead, as in other runs of its kind: agrees. So
-    // does the hosted runner's rollback, its diagnosis as gate run 49091797634 gave it.
+    // Its merge rolled back as a worse solve instead, as in other runs of its kind: agrees. The
+    // hosted runner's rollback too, its diagnosis as gate run 49091797634 gave it, kept as the
+    // record of that run: the rule reads only the code and what's newly redundant, conflicting,
+    // or malformed, so its degrees of freedom and partial redundancy change nothing here.
     let worse = doctored(&made, |fc| {
         fc.after.code = -2;
         fc.after.redundant = vec![1];
