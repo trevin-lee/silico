@@ -1543,6 +1543,78 @@
     "summary": "bdcc4adede74625c",
     "topology": "24e6ef92cb7923ed"
   },
+  "loft_closed_ruled": {
+    "brep": "5e1526091525b172",
+    "cameras": "66202c83f54e286d",
+    "history": "9b73566ccda4c787",
+    "measures": "9d8636ee3f60d060",
+    "mesh": "b4774a499a20ec06",
+    "summary": "74b2877aaa0a8d76",
+    "topology": "dd7fad7ae07fa0a4"
+  },
+  "loft_cones": {
+    "brep": "eb1c9aabca8cda32",
+    "cameras": "5af943fb97a96a69",
+    "history": "f523ad66f42c33a7",
+    "measures": "ee15e1984bcee688",
+    "mesh": "618392cfe6bca86d",
+    "summary": "afd40856f9e3c8f8",
+    "topology": "00cb917106cf4204"
+  },
+  "loft_cones_pad": {
+    "brep": "0c79407c67bbd1b2",
+    "cameras": "499298935f8956f1",
+    "history": "ce06a5d036dbd565",
+    "measures": "7ff67b51fadebd7b",
+    "mesh": "b759d8ae6b0d1e56",
+    "summary": "5b38b1719509cd3e",
+    "topology": "4a622e0b7956b0ad"
+  },
+  "loft_simple_additive": {
+    "brep": "3b3e4aef714542fc",
+    "cameras": "a991f57d0d127c23",
+    "history": "1ed9cfce85d5d956",
+    "measures": "d18673cf59da54b1",
+    "mesh": "dcb19516200e1280",
+    "summary": "aa97df49d6739a54",
+    "topology": "f7c50eed85271865"
+  },
+  "loft_simple_subtractive": {
+    "brep": "37bb2eb390654844",
+    "cameras": "a991f57d0d127c23",
+    "history": "7fc1e49839145606",
+    "measures": "736a1ffe112aba71",
+    "mesh": "1663f87635dee46a",
+    "summary": "8e2b988cb5c5bb9a",
+    "topology": "2991bc3a3c0c1286"
+  },
+  "loft_subtractive_pad": {
+    "brep": "c2e1733ae380176d",
+    "cameras": "4220fe558d28459b",
+    "history": "f8233f40d30f41a9",
+    "measures": "433658264cbf2de5",
+    "mesh": "c09a8817af8e7b85",
+    "summary": "07962fd90da6a32a",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "loft_tnp": {
+    "brep": "59864230a66b7087",
+    "cameras": "143c6ccba96f5924",
+    "history": "1ed9cfce85d5d956",
+    "measures": "eb5d914f3a7c24bb",
+    "mesh": "c44d5a916d2b7a7d",
+    "summary": "b9c734ae24ad4294",
+    "topology": "f7c50eed85271865"
+  },
+  "loft_tnp_sub": {
+    "brep": "4623c1f4363c13bb",
+    "cameras": "068c6b0690e603a4",
+    "history": "747d360abba4ad0b",
+    "measures": "7b2c25e2dc49a82f",
+    "mesh": "a0ddf5175f867755",
+    "summary": "43f658f0060956db",
+    "topology": "b25e287bbb2f6173"
+  },
   "mirror_about_plane": {
     "brep": "4ee3e5328ab9be3f",
     "cameras": "68dd8b9147af8ef8",
