@@ -161,6 +161,10 @@ pub enum Problem {
     NotStarShaped { hole: bool },
     /// Two of the loop's vertices fall in one column.
     VerticesInOneColumn { hole: bool },
+    /// An arc of the loop turns no angle, or a turn or more, between its angles, which
+    /// `Profile::check` refuses of every profile (the matching reads its way from their
+    /// order, so it refuses the arc too, whoever calls it).
+    ArcSweep { hole: bool },
 }
 
 impl Refused {
@@ -192,6 +196,10 @@ impl Refused {
             ),
             Problem::VerticesInOneColumn { hole } => format!(
                 "section {k}'s {} has two vertices within 1e-7 mm of one column: they would join one point of each other section",
+                loop_(hole)
+            ),
+            Problem::ArcSweep { hole } => format!(
+                "section {k}'s {} has an arc whose angles are alike or a turn or more apart: an arc turns more than 0 and less than a turn",
                 loop_(hole)
             ),
         }
@@ -277,6 +285,32 @@ struct Walk {
 /// The sections matched and cut, or the first one that can't be.
 pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
     let n = sections.len();
+    // Every arc turning more than 0 and less than a turn, as `Profile::check` has it.
+    for (section, s) in sections.iter().enumerate() {
+        let Section::Face { outer, hole, .. } = s else {
+            continue;
+        };
+        let loops = std::iter::once((outer, false)).chain(hole.iter().map(|h| (h, true)));
+        for (curves, hole) in loops {
+            let turns = |c: &LoopCurve| match c.sent {
+                Curve::Arc {
+                    start_angle,
+                    end_angle,
+                    ..
+                } => {
+                    let sweep = (end_angle - start_angle).abs();
+                    sweep > 0.0 && sweep < std::f64::consts::TAU
+                }
+                Curve::Line { .. } | Curve::Circle { .. } => true,
+            };
+            if !curves.iter().all(turns) {
+                return Err(Refused::Section {
+                    section,
+                    problem: Problem::ArcSweep { hole },
+                });
+            }
+        }
+    }
     // Each section's centre (its outer loop's, or its point), on its sketch.
     let centres: Vec<Xyz> = sections
         .iter()
@@ -3341,5 +3375,76 @@ mod tests {
         let c = loop_centre(&two);
         assert!((c[0] - 3.0).abs() <= 1e-12 && c[1] == 0.0, "{c:?}");
         assert_eq!(loop_centre(&[]), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_arc_turning_no_angle_or_a_turn_is_refused_naming_its_section_and_loop() {
+        // `Profile::check` refuses such an arc of every profile; the matching, which reads an
+        // arc's way from its angles' order, refuses it too, whoever calls it. A unit square's
+        // right side as an arc of radius 1 about (0, 0.5) whose angles are the given ones (its
+        // ends aren't checked here, so only the angles decide).
+        let with_arc = |start_angle: f64, end_angle: f64, first: usize| {
+            let mut curves = polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], first);
+            curves[1].sent = Curve::Arc {
+                center: [0.0, 0.5],
+                start: [1.0, 0.0],
+                end: [1.0, 1.0],
+                radius: 1.0,
+                start_angle,
+                end_angle,
+            };
+            curves
+        };
+        let face = |z: f64, outer: Vec<LoopCurve>, hole: Option<Vec<LoopCurve>>| Section::Face {
+            plane: level(z),
+            outer,
+            hole,
+        };
+        let square =
+            |first: usize| polygon(&[[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]], first);
+        let tau = std::f64::consts::TAU;
+        for (start, end) in [(0.5, 0.5), (0.0, tau), (0.0, -tau), (1.0, 1.0 - tau - 0.5)] {
+            // In the second section's outer loop.
+            let refused = match_sections(&[
+                face(0.0, square(1), None),
+                face(10.0, with_arc(start, end, 11), None),
+            ]);
+            assert_eq!(
+                refused.unwrap_err(),
+                Refused::Section {
+                    section: 1,
+                    problem: Problem::ArcSweep { hole: false }
+                },
+                "{start} {end}"
+            );
+            // In the first section's hole.
+            let refused = match_sections(&[
+                face(0.0, square(1), Some(with_arc(start, end, 21))),
+                face(
+                    10.0,
+                    square(11),
+                    Some(polygon(
+                        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                        31,
+                    )),
+                ),
+            ]);
+            assert_eq!(
+                refused.unwrap_err(),
+                Refused::Section {
+                    section: 0,
+                    problem: Problem::ArcSweep { hole: true }
+                },
+                "{start} {end}"
+            );
+        }
+        assert_eq!(
+            Refused::Section {
+                section: 1,
+                problem: Problem::ArcSweep { hole: true }
+            }
+            .message(),
+            "section 1's hole has an arc whose angles are alike or a turn or more apart: an arc turns more than 0 and less than a turn"
+        );
     }
 }
