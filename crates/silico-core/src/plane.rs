@@ -1313,11 +1313,11 @@ mod tests {
         // The reach is a bound a plane may be at, as a face sketch's frame takes it.
         let at = PlaneAt {
             normal: [0.0, 0.0, 1.0],
-            offset: MAX_FRAME_ORIGIN,
+            offset: silico_protocol::MAX_FRAME_ORIGIN,
         };
         assert_eq!(within_reach(&id("w0000002"), at), Ok(at));
         let frame = at.frame(AxisToken::PlusX, false).unwrap();
-        assert_eq!(frame.origin, [0.0, 0.0, MAX_FRAME_ORIGIN]);
+        assert_eq!(frame.origin, [0.0, 0.0, silico_protocol::MAX_FRAME_ORIGIN]);
     }
 
     #[test]
