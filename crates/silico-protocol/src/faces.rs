@@ -126,6 +126,20 @@ impl FaceFrame {
                 ))));
             }
         }
+        let n = FaceFrame::unit_normal(n).map_err(FaceFrameError::Invalid)?;
+        let offset = vec3::dot(n, on_plane);
+        FaceFrame::framed(n, offset, axis)
+    }
+
+    /// `n` made a unit, as [`from_normal`](Self::from_normal) makes a face's normal one
+    /// before its frame: each component divided by its length. Refused, naming the face's
+    /// normal, if it isn't finite or isn't a unit to [`NORMAL_LENGTH_TOLERANCE`].
+    pub fn unit_normal(n: [f64; 3]) -> Result<[f64; 3], InvalidParameter> {
+        if !n.iter().all(|c| c.is_finite()) {
+            return Err(frame_invalid(format!(
+                "the face's normal must be finite, got {n:?}"
+            )));
+        }
         let length = vec3::norm(n);
         let off_unit = (length - 1.0).abs();
         if off_unit.is_nan() || off_unit > NORMAL_LENGTH_TOLERANCE {
@@ -138,13 +152,49 @@ impl FaceFrame {
             } else {
                 0.0
             };
-            return Err(FaceFrameError::Invalid(frame_invalid(format!(
+            return Err(frame_invalid(format!(
                 "the face's normal must be a unit vector to {}, got {n:?}, {} long",
                 format_number(NORMAL_LENGTH_TOLERANCE),
                 format_number(length)
+            )));
+        }
+        Ok(n.map(|c| c / length))
+    }
+
+    /// The frame of a sketch on the plane of unit normal `n` and offset `offset`, every point
+    /// p with n·p = `offset` (a construction plane's, docs/ports/construction-planes.md,
+    /// section 7.3), its x following `axis`, as [`from_normal`](Self::from_normal) makes a
+    /// face's from n and n·p: o = n · `offset`, and x and y as there. `n` is taken as given,
+    /// not made a unit again, so a plane whose n and offset are a face's normal made a unit
+    /// ([`unit_normal`](Self::unit_normal)) and n·p has the frame of a sketch on that face,
+    /// exactly. Refused as `from_normal` refuses, and as invalid if `offset` isn't finite.
+    pub fn on_plane(n: [f64; 3], offset: f64, axis: [f64; 3]) -> Result<FaceFrame, FaceFrameError> {
+        for (what, v) in [("normal", n), ("axis", axis)] {
+            if !v.iter().all(|c| c.is_finite()) {
+                return Err(FaceFrameError::Invalid(frame_invalid(format!(
+                    "the plane's {what} must be finite, got {v:?}"
+                ))));
+            }
+        }
+        if !offset.is_finite() {
+            return Err(FaceFrameError::Invalid(frame_invalid(format!(
+                "the plane's offset must be finite, got {offset:?}"
             ))));
         }
-        let n = n.map(|c| c / length);
+        let off_unit = (vec3::norm(n) - 1.0).abs();
+        if off_unit > NORMAL_LENGTH_TOLERANCE {
+            return Err(FaceFrameError::Invalid(frame_invalid(format!(
+                "the plane's normal must be a unit vector to {}, got {n:?}",
+                format_number(NORMAL_LENGTH_TOLERANCE)
+            ))));
+        }
+        FaceFrame::framed(n, offset, axis)
+    }
+
+    /// The frame on the plane of unit normal `n` (as given) and offset `offset`, its x
+    /// following `axis`: [`from_normal`](Self::from_normal)'s rule, once n is a unit and
+    /// n·p is had.
+    fn framed(n: [f64; 3], offset: f64, axis: [f64; 3]) -> Result<FaceFrame, FaceFrameError> {
         let project = |v: [f64; 3]| {
             let along = vec3::dot(n, v);
             [0, 1, 2].map(|k| v[k] - n[k] * along)
@@ -156,7 +206,6 @@ impl FaceFrame {
         }
         let x = vec3::normalize(project(off.map(|c| c / off_length)));
         let y = vec3::normalize(vec3::cross(n, x));
-        let offset = vec3::dot(n, on_plane);
         let plus = |v: [f64; 3]| v.map(|c| c + 0.0);
         let frame = FaceFrame {
             origin: plus(n.map(|c| c * offset)),
@@ -1574,5 +1623,59 @@ mod tests {
                 [0.0, 1.0]
             ]
         );
+    }
+
+    /// The refusal `on_plane` gives, its message.
+    fn on_plane_refused(n: [f64; 3], offset: f64, axis: [f64; 3]) -> String {
+        match FaceFrame::on_plane(n, offset, axis) {
+            Err(FaceFrameError::Invalid(invalid)) => {
+                assert_eq!(invalid.parameter, "plane");
+                invalid.message
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_frame_on_a_plane_refuses_a_value_not_finite_or_a_normal_not_a_unit() {
+        let z = [0.0, 0.0, 1.0];
+        let x = [1.0, 0.0, 0.0];
+        assert_eq!(
+            on_plane_refused([0.0, f64::NAN, 1.0], 0.0, x),
+            "the plane's normal must be finite, got [0.0, NaN, 1.0]"
+        );
+        assert_eq!(
+            on_plane_refused(z, 0.0, [f64::INFINITY, 0.0, 0.0]),
+            "the plane's axis must be finite, got [inf, 0.0, 0.0]"
+        );
+        assert_eq!(
+            on_plane_refused(z, f64::NAN, x),
+            "the plane's offset must be finite, got NaN"
+        );
+        // 5e-7 from a unit is taken, and 2e-6 past it refused (`NORMAL_LENGTH_TOLERANCE`).
+        assert_eq!(
+            on_plane_refused([0.0, 0.0, 1.1], 0.0, x),
+            "the plane's normal must be a unit vector to 1e-6, got [0.0, 0.0, 1.1]"
+        );
+        assert_eq!(
+            on_plane_refused([0.0, 0.0, 1.0 + 2e-6], 0.0, x),
+            format!(
+                "the plane's normal must be a unit vector to 1e-6, got [0.0, 0.0, {:?}]",
+                1.0 + 2e-6
+            )
+        );
+        let taken = FaceFrame::on_plane([0.0, 0.0, 1.0 + 5e-7], 2.0, x).unwrap();
+        assert_eq!(taken.x, [1.0, 0.0, 0.0]);
+        // The plane z = 2: its origin n·d, +X, +Y.
+        let frame = FaceFrame::on_plane(z, 2.0, x).unwrap();
+        assert_eq!(
+            (frame.origin, frame.x, frame.y),
+            ([0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        );
+        // Its axis along the normal: none.
+        assert!(matches!(
+            FaceFrame::on_plane(z, 2.0, z),
+            Err(FaceFrameError::AxisAlongNormal(off)) if off == 0.0
+        ));
     }
 }

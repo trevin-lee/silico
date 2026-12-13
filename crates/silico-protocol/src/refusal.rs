@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BooleanOp, ElementKind, ElementRef, FaceOffset, FailureKind, LENGTH_TOLERANCE, LoftStatus,
-    LooseElements, OFFSET_FIELD, OffsetStatus, format_number,
+    BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
+    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, format_number,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -177,11 +177,16 @@ pub enum Refusal {
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
     ReplyTooLarge { bytes: u64, limit: u64 },
-    /// A thick solid's shape that isn't one solid and nothing else: it has `solids`, and
-    /// `loose` faces, edges, and vertices in no solid (docs/ports/shell.md, §7; FreeCAD's
-    /// Part Thickness takes exactly one solid, `a1bf6277f1`). OCCT would offset the solid
-    /// alone, dropping the rest, and a loose face removed would leave the solid closed.
-    NotOneSolid { solids: u32, loose: LooseElements },
+    /// The shape of an operation on one solid (a thick solid's, a draft's) that isn't one
+    /// solid and nothing else: it has `solids`, and `loose` faces, edges, and vertices in no
+    /// solid (docs/ports/shell.md, §7; FreeCAD's Part Thickness takes exactly one solid,
+    /// `a1bf6277f1`; docs/ports/draft.md, §7.1). OCCT would offset the solid alone, dropping
+    /// the rest, and a loose face removed would leave the solid closed.
+    NotOneSolid {
+        operation: Operation,
+        solids: u32,
+        loose: LooseElements,
+    },
     /// A thick solid that removes every one of the solid's `faces`: none is left to offset,
     /// and OCCT gives the solid back unchanged.
     EveryFaceRemoved { faces: u32 },
@@ -204,6 +209,30 @@ pub enum Refusal {
     /// OCCT lofted `chain`'s loops (0 the outer loops, 1 the hole's) but left an end that
     /// isn't a point without its face: it found no plane for that end's loop.
     LoftNoEndFace { chain: u32 },
+    /// OCCT's draft refused to add `face` (numbered from 1 in the input): `status`, as
+    /// `BRepOffsetAPI_DraftAngle::Status()` said it, and `problem`, the input's element it
+    /// blamed (`ProblematicShape()`), or none where it blamed nothing of the input's. A face
+    /// other than `face` is one its tangent chain reached (docs/ports/draft.md, §2's I).
+    DraftAddRefused {
+        face: u32,
+        status: DraftStatus,
+        problem: Option<ElementRef>,
+    },
+    /// OCCT's draft added every face but couldn't build: `status`, and `problem`, the input's
+    /// element it blamed, or none (docs/ports/draft.md, §2's L′).
+    DraftBuildRefused {
+        status: DraftStatus,
+        problem: Option<ElementRef>,
+    },
+    /// A face OCCT's draft would draft (numbered from 1 in the input, listed or reached by
+    /// tangency) comes to a point at edge `tip`, a degenerated edge (a cone's tip): its build
+    /// would crash, as FreeCAD 1.1.3's does, so it's refused before it's built.
+    DraftFaceComesToAPoint { face: u32, tip: u32 },
+    /// A result whose history doesn't map its input's faces, edges, and vertices one for one
+    /// onto its own (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
+    HistoryNotOneToOne { fault: ImageFault },
+    /// An operation on one solid whose result has `solids` solids, not one.
+    ResultNotOneSolid { operation: Operation, solids: u32 },
 }
 
 /// What OCCT gave back nothing of.
@@ -240,6 +269,8 @@ pub enum Operation {
     ThickSolid,
     /// A solid through sections (a loft's).
     Loft,
+    /// Faces of a solid tapered about a neutral plane (a draft's).
+    Draft,
 }
 
 /// A boolean's input.
@@ -344,6 +375,12 @@ const OFFSET: &str = "move the shape by a finite offset, no more than a kilometr
 const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
 /// What to try when a thick solid was refused as invalid.
 const THICK_SOLID_INVALID: &str = "try another thickness: a wall as thick as half the solid's width, or as thin as OCCT's tolerance, isn't a solid";
+/// What to try when OCCT couldn't build a draft.
+const DRAFT: &str = "make the angle smaller: drafted faces that would meet across the part, or shrink a face to nothing, can't be built";
+/// What to try when a draft was refused as invalid.
+const DRAFT_INVALID: &str = "make the angle smaller, or lean the faces the other way: drafted faces that meet or cross where the solid had room make no solid";
+/// What to try when a draft's result changed what a draft keeps.
+const REPORT_DRAFT: &str = "report it with the document: a draft keeps the solid's faces, edges, and vertices, each modified into one of its own, and OCCT's result didn't";
 
 impl Refusal {
     /// What kind of failure it is.
@@ -387,7 +424,12 @@ impl Refusal {
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
             | Refusal::LoftNotDone { .. }
-            | Refusal::LoftNoEndFace { .. } => FailureKind::KernelFailed,
+            | Refusal::LoftNoEndFace { .. }
+            | Refusal::DraftAddRefused { .. }
+            | Refusal::DraftBuildRefused { .. }
+            | Refusal::DraftFaceComesToAPoint { .. }
+            | Refusal::HistoryNotOneToOne { .. }
+            | Refusal::ResultNotOneSolid { .. } => FailureKind::KernelFailed,
             Refusal::NoAdapter { .. } => FailureKind::Unavailable,
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
                 FailureKind::UnknownOp
@@ -433,6 +475,17 @@ impl Refusal {
                 .iter()
                 .map(|off| ElementRef::face(off.face))
                 .collect(),
+            Refusal::DraftAddRefused { face, problem, .. } => {
+                let face = ElementRef::face(*face);
+                std::iter::once(face)
+                    .chain(problem.filter(|&p| p != face))
+                    .collect()
+            }
+            Refusal::DraftBuildRefused { problem, .. } => problem.iter().copied().collect(),
+            Refusal::DraftFaceComesToAPoint { face, tip } => {
+                vec![ElementRef::face(*face), ElementRef::edge(*tip)]
+            }
+            Refusal::HistoryNotOneToOne { fault } => fault.input_elements(),
             _ => Vec::new(),
         }
     }
@@ -466,7 +519,10 @@ impl Refusal {
             }
             Refusal::BooleanInputEmpty { role, .. } => Some(role.name()),
             Refusal::NotOneSolid { .. } => Some("shape"),
-            Refusal::EveryFaceRemoved { .. } => Some("faces"),
+            Refusal::EveryFaceRemoved { .. }
+            | Refusal::DraftAddRefused { .. }
+            | Refusal::DraftFaceComesToAPoint { .. } => Some("faces"),
+            Refusal::DraftBuildRefused { .. } => Some("angle"),
             Refusal::NothingOffset | Refusal::OffsetsOff { .. } => Some("thickness"),
             _ => None,
         }
@@ -792,7 +848,11 @@ impl Refusal {
                 ),
                 Some("export with a coarser tolerance, which makes fewer".to_owned()),
             ),
-            Refusal::NotOneSolid { solids, loose } => {
+            Refusal::NotOneSolid {
+                operation,
+                solids,
+                loose,
+            } => {
                 let counted = |n: u32, one: &str, many: &str| match n {
                     0 => None,
                     1 => Some(format!("1 {one}")),
@@ -806,17 +866,23 @@ impl Refusal {
                 .into_iter()
                 .flatten()
                 .collect();
+                let noun = operation.noun();
+                let each = match operation {
+                    Operation::ThickSolid => "hollow",
+                    Operation::Draft => "draft",
+                    _ => "work on",
+                };
                 (
                     match outside.is_empty() {
                         true => format!(
-                            "a thick solid is made of one solid, and the shape has {solids}"
+                            "a {noun} is made of one solid, and the shape has {solids}"
                         ),
                         false => format!(
-                            "a thick solid is made of one solid and nothing else, and the shape has {solids} and {} in no solid",
+                            "a {noun} is made of one solid and nothing else, and the shape has {solids} and {} in no solid",
                             listed(&outside)
                         ),
                     },
-                    Some("hollow each solid on its own, with nothing loose beside it".to_owned()),
+                    Some(format!("{each} each solid on its own, with nothing loose beside it")),
                 )
             }
             Refusal::EveryFaceRemoved { faces } => (
@@ -876,6 +942,76 @@ impl Refusal {
                     Some("make the wall thinner than the face's least radius of curvature on the side it's thickened to, or thicken it the other way".to_owned()),
                 )
             }
+            Refusal::DraftAddRefused {
+                face,
+                status,
+                problem,
+            } => {
+                let listed = name(ElementRef::face(*face));
+                let status = status.name();
+                match problem {
+                    Some(p) if *p != ElementRef::face(*face) && p.kind == ElementKind::Face => (
+                        format!(
+                            "OCCT can't draft {listed}: {}, a face tangent to it, which a draft drafts with it, can't be drafted ({status})",
+                            name(*p)
+                        ),
+                        Some(format!(
+                            "draft the faces before what joins {listed} smoothly to {}, or leave {listed} out",
+                            name(*p)
+                        )),
+                    ),
+                    Some(p) if *p != ElementRef::face(*face) => (
+                        format!(
+                            "OCCT can't draft {listed}: it couldn't recompute {} ({status})",
+                            name(*p)
+                        ),
+                        Some(format!("leave {listed} out, or make the angle smaller")),
+                    ),
+                    _ => (
+                        format!("OCCT can't draft {listed} ({status})"),
+                        Some(format!(
+                            "leave {listed} out, or change the neutral plane: OCCT drafts only planes not parallel to the neutral plane, and cylinders and cones whose axis is the pull"
+                        )),
+                    ),
+                }
+            }
+            Refusal::DraftBuildRefused { status, problem } => (
+                match problem {
+                    Some(p) => format!(
+                        "OCCT couldn't build the draft: it couldn't recompute {} ({}), where drafted faces meet before their ends",
+                        name(*p),
+                        status.name()
+                    ),
+                    None => format!("OCCT couldn't build the draft ({})", status.name()),
+                },
+                Some(DRAFT.to_owned()),
+            ),
+            Refusal::DraftFaceComesToAPoint { face, tip } => {
+                let face = name(ElementRef::face(*face));
+                (
+                    format!(
+                        "OCCT can't draft {face}: it comes to a point at {}, as a cone's tip does, where OCCT's draft fails",
+                        name(ElementRef::edge(*tip))
+                    ),
+                    Some(format!(
+                        "leave {face} out, and any face that joins it smoothly, or end it short of its point with a face across it"
+                    )),
+                )
+            }
+            Refusal::HistoryNotOneToOne { fault } => (
+                format!(
+                    "the result doesn't map the solid's elements one for one: {}",
+                    fault.words(name)
+                ),
+                Some(REPORT_DRAFT.to_owned()),
+            ),
+            Refusal::ResultNotOneSolid { operation, solids } => (
+                format!("the {} made {solids} solids, not one", operation.noun()),
+                Some(format!(
+                    "report it with the document: a {} of one solid is one solid",
+                    operation.noun()
+                )),
+            ),
             Refusal::ReplyTooLarge { bytes, limit } => (
                 format!(
                     "the worker's reply would be {bytes} bytes, more than the {limit} a reply may \
@@ -921,6 +1057,7 @@ impl Operation {
             Operation::MakeFaces => "make the profile's faces".to_owned(),
             Operation::ThickSolid => "build the thick solid".to_owned(),
             Operation::Loft => "loft the sections".to_owned(),
+            Operation::Draft => "build the draft".to_owned(),
         }
     }
 
@@ -938,6 +1075,7 @@ impl Operation {
             Operation::MakeFaces => "profile's faces".to_owned(),
             Operation::ThickSolid => "thick solid".to_owned(),
             Operation::Loft => "loft".to_owned(),
+            Operation::Draft => "draft".to_owned(),
         }
     }
 }
@@ -1003,6 +1141,7 @@ fn occt_advice(
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
         Operation::Loft => Some(LOFT_ADVICE.to_owned()),
+        Operation::Draft => Some(DRAFT.to_owned()),
         Operation::Primitive { .. } | Operation::Translate | Operation::Other => None,
     }
 }
@@ -1023,6 +1162,7 @@ fn invalid_result_advice(
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
         Operation::Loft => Some(LOFT_INVALID.to_owned()),
+        Operation::Draft => Some(DRAFT_INVALID.to_owned()),
         Operation::Translate | Operation::Tessellate | Operation::Other => None,
     }
 }
@@ -1332,6 +1472,7 @@ mod tests {
                 limit: 536_870_912,
             },
             Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 2,
                 loose: LooseElements::default(),
             },
@@ -1352,6 +1493,26 @@ mod tests {
                 status: LoftStatus::Done,
             },
             Refusal::LoftNoEndFace { chain: 1 },
+            Refusal::DraftAddRefused {
+                face: 1,
+                status: DraftStatus::FaceRecomputation,
+                problem: Some(ElementRef::face(3)),
+            },
+            Refusal::DraftBuildRefused {
+                status: DraftStatus::EdgeRecomputation,
+                problem: Some(ElementRef::edge(2)),
+            },
+            Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 },
+            Refusal::HistoryNotOneToOne {
+                fault: ImageFault::NotOneImage {
+                    element: ElementRef::edge(4),
+                    images: 2,
+                },
+            },
+            Refusal::ResultNotOneSolid {
+                operation: Operation::Draft,
+                solids: 2,
+            },
         ]
     }
 
@@ -1411,6 +1572,7 @@ mod tests {
         let alone = "hollow each solid on its own, with nothing loose beside it";
         assert_eq!(
             said(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 2,
                 loose: LooseElements::default()
             }),
@@ -1421,6 +1583,7 @@ mod tests {
         );
         assert_eq!(
             said(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 1,
                 loose: LooseElements {
                     faces: 1,
@@ -1433,6 +1596,7 @@ mod tests {
         );
         assert_eq!(
             said(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
                 solids: 0,
                 loose: LooseElements {
                     faces: 0,
@@ -1514,6 +1678,148 @@ mod tests {
             off(f64::NAN),
             "the thick solid's wall isn't 6 mm from every face it offsets: Face1's couldn't be measured against it and Face3's lies 5 mm from it, so the thickness passes the face's curvature"
         );
+    }
+
+    #[test]
+    fn a_drafts_refusals_say_what_was_wrong_and_what_to_try() {
+        let said = |refusal: Refusal| {
+            let d = refusal.describe(None, &|e| e.to_string());
+            (d.message, d.suggestion.unwrap_or_default())
+        };
+        let add = |face: u32, problem: Option<ElementRef>| Refusal::DraftAddRefused {
+            face,
+            status: DraftStatus::FaceRecomputation,
+            problem,
+        };
+        let only = "OCCT drafts only planes not parallel to the neutral plane, and cylinders and cones whose axis is the pull";
+        // The face itself, or nothing of the input's: what OCCT drafts.
+        for problem in [Some(ElementRef::face(6)), None] {
+            assert_eq!(
+                said(add(6, problem)),
+                (
+                    "OCCT can't draft Face6 (FaceRecomputation)".to_owned(),
+                    format!("leave Face6 out, or change the neutral plane: {only}")
+                )
+            );
+        }
+        // Another face: one its tangent chain reached (section 2's I), both named.
+        assert_eq!(
+            said(add(1, Some(ElementRef::face(3)))),
+            (
+                "OCCT can't draft Face1: Face3, a face tangent to it, which a draft drafts with it, can't be drafted (FaceRecomputation)".to_owned(),
+                "draft the faces before what joins Face1 smoothly to Face3, or leave Face1 out"
+                    .to_owned()
+            )
+        );
+        // An edge or a vertex it couldn't recompute.
+        assert_eq!(
+            said(add(1, Some(ElementRef::edge(4)))).0,
+            "OCCT can't draft Face1: it couldn't recompute Edge4 (FaceRecomputation)"
+        );
+        assert_eq!(
+            said(Refusal::DraftBuildRefused {
+                status: DraftStatus::EdgeRecomputation,
+                problem: Some(ElementRef::edge(2)),
+            }),
+            (
+                "OCCT couldn't build the draft: it couldn't recompute Edge2 (EdgeRecomputation), where drafted faces meet before their ends".to_owned(),
+                DRAFT.to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::DraftBuildRefused {
+                status: DraftStatus::Other { code: 7 },
+                problem: None,
+            })
+            .0,
+            "OCCT couldn't build the draft (error 7, unknown to Silico)"
+        );
+        // A face that comes to a point: refused before its build, which crashes.
+        let tip = Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 };
+        assert_eq!(
+            said(tip.clone()),
+            (
+                "OCCT can't draft Face1: it comes to a point at Edge3, as a cone's tip does, where OCCT's draft fails".to_owned(),
+                "leave Face1 out, and any face that joins it smoothly, or end it short of its point with a face across it".to_owned()
+            )
+        );
+        assert_eq!(tip.elements(), [ElementRef::face(1), ElementRef::edge(3)]);
+        // A build refused names the element OCCT blamed; a history not one for one, the
+        // input's elements at fault, earlier first.
+        assert_eq!(
+            Refusal::DraftBuildRefused {
+                status: DraftStatus::EdgeRecomputation,
+                problem: Some(ElementRef::edge(2)),
+            }
+            .elements(),
+            [ElementRef::edge(2)]
+        );
+        assert_eq!(
+            Refusal::HistoryNotOneToOne {
+                fault: ImageFault::Shared {
+                    element: ElementRef::face(2),
+                    other: 1,
+                    image: 1,
+                },
+            }
+            .elements(),
+            [ElementRef::face(1), ElementRef::face(2)]
+        );
+        assert_eq!(
+            said(Refusal::HistoryNotOneToOne {
+                fault: ImageFault::Shared {
+                    element: ElementRef::face(2),
+                    other: 1,
+                    image: 1,
+                },
+            }),
+            (
+                "the result doesn't map the solid's elements one for one: Face1 and Face2 have one image in the result, its face 1".to_owned(),
+                REPORT_DRAFT.to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::ResultNotOneSolid {
+                operation: Operation::Draft,
+                solids: 2,
+            }),
+            (
+                "the draft made 2 solids, not one".to_owned(),
+                "report it with the document: a draft of one solid is one solid".to_owned()
+            )
+        );
+        assert_eq!(
+            said(Refusal::NotOneSolid {
+                operation: Operation::Draft,
+                solids: 2,
+                loose: LooseElements::default(),
+            }),
+            (
+                "a draft is made of one solid, and the shape has 2".to_owned(),
+                "draft each solid on its own, with nothing loose beside it".to_owned()
+            )
+        );
+        // The elements at fault: the face and the one blamed, once each.
+        assert_eq!(
+            add(1, Some(ElementRef::face(3))).elements(),
+            [ElementRef::face(1), ElementRef::face(3)]
+        );
+        assert_eq!(
+            add(6, Some(ElementRef::face(6))).elements(),
+            [ElementRef::face(6)]
+        );
+        assert_eq!(add(6, None).elements(), [ElementRef::face(6)]);
+        // A failed or invalid draft's advice.
+        let occt = Refusal::Occt {
+            operation: Operation::Draft,
+            edges: Vec::new(),
+        };
+        assert_eq!(said(occt).1, DRAFT);
+        let invalid = Refusal::ResultInvalid {
+            operation: Operation::Draft,
+            edges: Vec::new(),
+        };
+        assert_eq!(said(invalid).1, DRAFT_INVALID);
     }
 
     #[test]
@@ -1738,6 +2044,11 @@ mod tests {
             KernelFailed,      // OffsetsOff
             KernelFailed,      // LoftNotDone (new with M6.L2)
             KernelFailed,      // LoftNoEndFace (new with M6.L2)
+            KernelFailed,      // DraftAddRefused (new with M6.15)
+            KernelFailed,      // DraftBuildRefused
+            KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
+            KernelFailed,      // HistoryNotOneToOne (docs/ports/draft.md, §7.4)
+            KernelFailed,      // ResultNotOneSolid
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -1800,6 +2111,11 @@ mod tests {
             Some("thickness"),  // OffsetsOff
             None,               // LoftNotDone
             None,               // LoftNoEndFace
+            Some("faces"),      // DraftAddRefused
+            Some("angle"),      // DraftBuildRefused
+            Some("faces"),      // DraftFaceComesToAPoint
+            None,               // HistoryNotOneToOne
+            None,               // ResultNotOneSolid
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

@@ -16,6 +16,8 @@ SWEEP = len(KINDS)  # the sweeps after the helices, keyed by name (sweep_S1, swe
 KINDS.append("sweep")
 LOFT = len(KINDS)  # the kernel's lofts after the sweeps, keyed by name (loft_L3r, loft000)
 KINDS.append("loft (kernel)")
+DRAFT = len(KINDS)  # the drafts after the lofts, keyed by name (draft_A, draft_occt_G8, draft000)
+KINDS.append("draft")
 
 
 def kind_of(case):
@@ -25,6 +27,8 @@ def kind_of(case):
         return SWEEP
     if case.startswith("loft"):
         return LOFT
+    if case.startswith("draft"):
+        return DRAFT
     return int(case.split("kind")[1])
 
 
