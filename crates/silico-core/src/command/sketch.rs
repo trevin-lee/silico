@@ -13,13 +13,12 @@
 //! (M5.0's A8: "`sketch` and `timeline` need none").
 
 use super::elements::{built, worded};
+use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{ElementId, ElementKind, FeatureId, Operation, Plane, Sketch};
 use crate::kernel::Clients;
 use crate::profile::{self, Profile};
 use crate::recompute::{FeatureOutcome, Model};
-use crate::references::CANDIDATES;
-use crate::sketch::suppressed_sketch;
 use crate::sketch_states::{self, SketchStates};
 use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
@@ -239,46 +238,20 @@ fn unsolved(model: &Model, id: &FeatureId) -> Error {
     }
 }
 
-/// The sketch `id` of `model`'s document, or why there's none: a feature the document
-/// doesn't have, or one that isn't a sketch, each `invalid_input` naming `sketch`, the
-/// document's first [`CANDIDATES`] sketches, in timeline order, the candidates (as a chain's
-/// edit offers its bases); or a suppressed sketch, which its rebuild never solved, refused
-/// naming `sketch` and the feature, as a read of a suppressed feature's solid is.
+/// The sketch `id` of `model`'s document, or why there's none ([`feature_of`]'s
+/// refusals; a suppressed sketch is one its rebuild never solved).
 fn sketch_of<'m>(model: &'m Model, id: &FeatureId) -> Result<&'m Sketch, Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let sketches: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation, Operation::Sketch(_)))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if sketches.is_empty() {
-            "the document has no sketch: add one, and read it by its ID"
-        } else {
-            "name a sketch of the document, by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("sketch")
-                .with_suggestion(suggestion)
-                .with_candidates(sketches),
-        )
+    let kind = Kind {
+        field: "sketch",
+        noun: "a sketch",
+        suppressed: "isn't solved",
+        none: "the document has no sketch: add one, and read it by its ID",
+        some: "name a sketch of the document, by its ID",
     };
-    match document.features.iter().find(|f| &f.id == id) {
-        None => Err(refused(format!("the document has no feature {id}"))),
-        Some(feature) => match &feature.operation {
-            Operation::Sketch(_) if feature.suppressed => {
-                Err(Problems::from(suppressed_sketch(id)))
-            }
-            Operation::Sketch(sketch) => Ok(sketch),
-            other => Err(refused(format!(
-                "{id} is a {}, not a sketch",
-                other.type_name()
-            ))),
-        },
-    }
+    feature_of(model, id, &kind, |f| match &f.operation {
+        Operation::Sketch(sketch) => Some(sketch),
+        _ => None,
+    })
 }
 
 /// `profile`'s regions, each loop by its curves' IDs in walking order.

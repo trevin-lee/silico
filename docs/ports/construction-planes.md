@@ -270,7 +270,37 @@ A plane on a plane on a face is allowed, to any depth; each level is placed in t
 
 **`timeline`** shows a plane as a feature with no solid: its inputs the features its references name, its health built (placed), failed, or blocked. **Suppressing** a plane suppresses what uses it (sketches on it, planes on it, mirrors about it, and what they make), as M5.1's dependents. **Removing** a plane something uses is refused, naming both, as a sketch's removal is (A9); **moving** it after a user, or before a feature its references name, is refused as a cycle.
 
-**The `plane` read** (decision 7), a published read on the session's read lane, answered from the model's kept data, asking no worker: the plane's n and d, its frame for drawing (origin n·d, its `default_x` token, x and y), and `plane` null with the refusal in `plane_problem` when it wasn't placed, as `sketch` reports a face sketch. The app draws and picks planes from it, and an agent can check where a plane landed before sketching on it.
+**The `plane` read** (decision 7), a published read on the session's read lane, answered from the model's kept data, asking no worker: the plane's n and d, its frame for drawing (origin n·d, its `default_x` token, x and y), and `placed` null with the refusal in `plane_problem` when it wasn't placed, as `sketch` reports a face sketch's plane (`plane` is the request's field and the result's ID, as `sketch` and `pattern` name theirs). The app draws and picks planes from it, and an agent can check where a plane landed before sketching on it. A plane that isn't one, or is suppressed, is refused, naming `plane`, as `sketch` and `pattern` refuse theirs.
+
+Its examples (`commands/examples/plane/`), on a document of a sketch `s0000001`; P10r, `offset` 20 from `yz` `reversed`, as `w0000001`; a plane `w0000002` offset 1000000 from `xy`, and `w0000003` offset 1000000 from it, past the reach; and a plane `w0000004` offset 5 from `xy`, suppressed. The request, P10r read (its values section 7.3's table's), `w0000003` read, and the refusals of `s0000001` and `w0000004`:
+
+```json
+{"session": "s1", "model": "current", "plane": "w0000001"}
+```
+
+```json
+{
+  "plane": "w0000001",
+  "placed": {"normal": [-1, 0, 0], "offset": -20, "origin": [20, 0, 0], "default_x": "-y", "x": [0, -1, 0], "y": [0, 0, 1]},
+  "plane_problem": null
+}
+```
+
+```json
+{
+  "plane": "w0000003",
+  "placed": null,
+  "plane_problem": {"code": "invalid_input", "message": "plane w0000003 is 2000000 mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be", "feature": "w0000003", "elements": [], "elements_total": 0, "parameter": "method", "cause": null, "suggestion": "build the plane nearer the model's origin", "candidates": [], "ranking": [], "advice": null}
+}
+```
+
+```json
+{"code": "invalid_input", "message": "s0000001 is a sketch, not a construction plane", "feature": null, "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "name a construction plane of the document, by its ID", "candidates": ["w0000001", "w0000002", "w0000003", "w0000004"], "ranking": [], "advice": null}
+```
+
+```json
+{"code": "invalid_input", "message": "w0000004 is suppressed, so it isn't placed", "feature": "w0000004", "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "unsuppress w0000004 first (suppress_feature with suppressed false), or name a plane that isn't suppressed", "candidates": [], "ranking": [], "advice": null}
+```
 
 ### 7.5 Refusals
 
@@ -301,7 +331,7 @@ No error code is added. Each example is one member of an envelope's `errors`, in
 | A hinge that crosses `from`: \|h · n_from\| above 1e-7 | `invalid_input` | `method.hinge` | SolidWorks' two cases, and no third |
 | Two of the three points within 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "coincident" (P4b), by distance |
 | Three points on one line: the triangle's least height, twice its area over its longest side, at most 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "collinear" (P4), by distance, not FreeCAD's sine (decision 9) |
-| A plane more than √3 · 1e6 mm from the origin (\|d\|) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
+| A plane more than √3 · 1e6 mm from the origin (the length of n·d, measured as a frame's origin is) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
 | A referenced solid's feature failed or blocked | blocked | | M2.4 |
 
 Three points on one line:
