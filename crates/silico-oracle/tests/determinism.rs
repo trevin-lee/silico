@@ -209,7 +209,7 @@ fn run(cases: &[Case]) -> Digests {
 }
 
 /// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
-/// case's (M6.10), and every hole case's (M6.12): each
+/// case's (M6.10), every hole case's (M6.12), and every draft case's (M6.16): each
 /// document rebuilt by recompute on a fresh pool and sketch worker, each case's solid as its
 /// feature built it (its last step's history), digested on a fresh worker, under the case's
 /// name.
@@ -219,7 +219,13 @@ fn run_features() -> Digests {
     let patterns = digests_of_cases(&features::load_patterns(dir).unwrap().unwrap());
     let shells = digests_of_cases(&features::load_shells(dir).unwrap().unwrap());
     let holes = digests_of_cases(&features::load_holes(dir).unwrap().unwrap());
-    for (name, found) in patterns.into_iter().chain(shells).chain(holes) {
+    let drafts = digests_of_cases(&features::load_drafts(dir).unwrap().unwrap());
+    for (name, found) in patterns
+        .into_iter()
+        .chain(shells)
+        .chain(holes)
+        .chain(drafts)
+    {
         assert!(
             digests.insert(name.clone(), found).is_none(),
             "{name} is a case twice"

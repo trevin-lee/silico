@@ -13,6 +13,8 @@ mod cache_format;
 mod cpu_work;
 #[path = "common/describing.rs"]
 mod describing;
+#[path = "common/drafts.rs"]
+mod drafts;
 #[path = "common/example.rs"]
 mod example;
 #[path = "common/holes.rs"]
@@ -62,6 +64,10 @@ mod adversarial_shell;
 mod adversarial_validate;
 #[path = "described.rs"]
 mod described;
+#[path = "draft_document.rs"]
+mod draft_document;
+#[path = "draft_rebuild.rs"]
+mod draft_rebuild;
 #[path = "entries.rs"]
 mod entries;
 #[path = "hole_rebuild.rs"]

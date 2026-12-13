@@ -686,6 +686,13 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             )?,
             join: word(fields, "join", &ShellJoin::ALL.map(|j| (j.as_str(), j)))?,
         },
+        "draft" => Operation::Draft {
+            base: reference(fields, "base")?,
+            faces: element_names(fields, "faces")?,
+            angle: angle(fields, "angle")?,
+            neutral: origin_or_name(fields, "neutral", super::pattern::origin_plane)?,
+            reversed: boolean(fields, "reversed")?,
+        },
         "hole" => Operation::Hole {
             base: reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
@@ -1945,7 +1952,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 21] = [
+    const FEATURES: [&str; 22] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -1965,6 +1972,7 @@ mod tests {
         r#"{"id": "b000000h", "type": "polar_pattern", "v": 1, "name": "P", "suppressed": true, "base": "b000000c", "copies": {"type": "solid"}, "axis": "z", "reversed": false, "distribution": {"type": "spacing", "angle": 30}, "count": 4, "skip": [], "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000j", "type": "mirror", "v": 1, "name": "M", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "plane": "yz", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
+        r#"{"id": "b000000p", "type": "draft", "v": 1, "name": "D", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face1"], "angle": 5, "neutral": "xy", "reversed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000m", "type": "hole", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "diameter": 6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "blind", "depth": 10, "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"}, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 9, "edges": 18, "vertices": 12}}"#,
         r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
     ];

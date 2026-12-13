@@ -231,7 +231,7 @@ fn wrong(id: &FeatureId, field: &str, name: &ElementName, is: &str, suggestion: 
 }
 
 /// What an element is, in a refusal's words: `a circle`, `a cylinder face`.
-fn what(geometry: &Geometry) -> String {
+pub(crate) fn what(geometry: &Geometry) -> String {
     match geometry {
         Geometry::Edge(EdgeDescription {
             curve: EdgeCurve::Other,

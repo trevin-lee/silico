@@ -6,6 +6,8 @@
 // Shared by the files below, each loaded once.
 #[path = "common/close.rs"]
 mod close;
+#[path = "../../silico-core/tests/common/drafts.rs"]
+mod drafts;
 #[path = "../../silico-core/tests/common/sketch.rs"]
 mod fixture;
 #[path = "../../silico-core/tests/common/holes.rs"]
@@ -47,6 +49,8 @@ mod adversarial_shell_documents;
 mod adversarial_sweep_faces;
 #[path = "adversarial_type_words.rs"]
 mod adversarial_type_words;
+#[path = "draft_documents.rs"]
+mod draft_documents;
 #[path = "face_sketches.rs"]
 mod face_sketches;
 #[path = "history.rs"]

@@ -89,6 +89,11 @@ pub enum OpCode {
     /// hole point, as a revolve's are from its sketch's IDs (S4), and the cut of every hole
     /// from its base, which bites every input.
     Hole,
+    /// A draft's step (docs/ports/draft.md, section 7.5): its input bitten, and every element
+    /// of its result kept or modified one from one, so each keeps its base's name (N7) and no
+    /// name a draft gives writes its word, which no name reads ([`OpCode::ALL`] leaves it
+    /// out). Last, so the naming keys of the others are as they were.
+    Draft,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -133,6 +138,8 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
+    /// Every operation whose word a name writes, and reads: all but a draft's, whose names
+    /// are its base's (docs/ports/draft.md, section 7.5).
     pub const ALL: [OpCode; 15] = [
         OpCode::Fuse,
         OpCode::Cut,
@@ -169,6 +176,7 @@ impl OpCode {
             OpCode::Mirror => "mirror",
             OpCode::Shell => "shell",
             OpCode::Hole => "hole",
+            OpCode::Draft => "draft",
         }
     }
 
@@ -190,7 +198,8 @@ impl OpCode {
             | OpCode::Groove
             | OpCode::Sketch
             | OpCode::Shell
-            | OpCode::Hole => None,
+            | OpCode::Hole
+            | OpCode::Draft => None,
         }
     }
 
@@ -246,7 +255,8 @@ impl OpCode {
                 | OpCode::PolarPattern
                 | OpCode::Mirror
                 | OpCode::Shell
-                | OpCode::Hole,
+                | OpCode::Hole
+                | OpCode::Draft,
                 _,
             ) => Side::Outside,
         }
@@ -280,6 +290,9 @@ impl OpCode {
             // it names, its cut's too (M6.12's pinning of FreeCAD's form, which numbers a
             // hole's faces by their place in its prototype: docs/ports/hole.md, 7.6).
             OpCode::Hole => "RVL",
+            // `makeElementDraft`'s (docs/ports/draft.md, section 3), which only FreeCAD's form
+            // of a draft's moved elements writes (`;:M;DFT`): Silico's names them as its base.
+            OpCode::Draft => "DFT",
         }
     }
 }

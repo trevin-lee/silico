@@ -1,0 +1,591 @@
+//! What a draft's rebuild says when its faces can't be drafted (docs/ports/draft.md, section
+//! 7.4, *The rebuild's refusals*): its neutral face refused for what it is, the kernel's draft
+//! refusals worded as the draft's, and a draft that drafts nothing, each face named as the
+//! document names it.
+//!
+//! The kernel's draft (M6.15) refuses as data, naming faces, edges, and vertices by number;
+//! the draft's step words each refusal, naming them by their names in the base feature's
+//! solid, whose element map the step found its faces in, and says why a face can't be drafted
+//! where `describe` can tell it: not a plane, a cylinder, or a cone; a plane parallel to the
+//! neutral plane; a cylinder or cone whose axis isn't the pull. The words are kept with the
+//! step's result, by its key, which holds the base's naming key but not the draft's own ID,
+//! so they say "the draft", never its ID: the error's `feature` names it when it's reported.
+
+use silico_protocol::{
+    DraftStatus, ElementKind, ElementRef, FaceDescription, Failure, Refusal, Surface, vec3,
+};
+
+use crate::document::{Angle, ElementName, FeatureId};
+use crate::naming::ElementMap;
+use crate::references::{EdgeNames, cut_short};
+use crate::{Error, ErrorCode};
+
+/// What a draft whose step hung suggests, beside asking again.
+pub(crate) const HUNG: &str = "check with fresh (silico check --fresh) to ask the kernel again; if the draft hangs again, draft fewer faces at once, or make the angle smaller";
+
+/// What a face the kernel couldn't draft is, as `describe` tells it: why OCCT's draft
+/// refused it, where its surface says (docs/ports/draft.md, section 7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// Not a plane, a cylinder, or a cone: OCCT drafts only those. Its surface's word.
+    NotDraftable(&'static str),
+    /// A plane parallel to the neutral plane: no line on it to turn about.
+    Parallel,
+    /// A cylinder or a cone (its word) whose axis isn't along the pull.
+    AxisOffPull(&'static str),
+    /// None of those: OCCT's status says all there is.
+    Unknown,
+}
+
+/// Why `face` can't be drafted along `pull` (a unit vector), as its description tells it.
+pub(crate) fn why(face: &FaceDescription, pull: [f64; 3]) -> Why {
+    match &face.surface {
+        Surface::Plane { normal, .. } => {
+            if crate::pattern::parallel(vec3::normalize(*normal), pull) {
+                Why::Parallel
+            } else {
+                Why::Unknown
+            }
+        }
+        Surface::Cylinder { axis, .. } | Surface::Cone { axis, .. } => {
+            let word = match face.surface {
+                Surface::Cylinder { .. } => "cylinder",
+                _ => "cone",
+            };
+            if crate::pattern::parallel(vec3::normalize(axis.direction), pull) {
+                Why::Unknown
+            } else {
+                Why::AxisOffPull(word)
+            }
+        }
+        other => Why::NotDraftable(crate::elements::surface_type(other).word()),
+    }
+}
+
+/// The face whose description says why an `Add` refused, if `error` is one: the face OCCT
+/// blamed, where it's a face, or else the face listed.
+pub(crate) fn blamed_face(error: &Error) -> Option<u32> {
+    let Some(("Draft", failure)) = error.worker_failure() else {
+        return None;
+    };
+    match failure.refusal {
+        Refusal::DraftAddRefused {
+            problem:
+                Some(ElementRef {
+                    kind: ElementKind::Face,
+                    index,
+                }),
+            ..
+        } => Some(index),
+        Refusal::DraftAddRefused { face, .. } => Some(face),
+        _ => None,
+    }
+}
+
+/// The draft being worded for: its base feature (whose solid it drafts), its angle as
+/// written, its base's element map, which names the elements the kernel numbers, and its
+/// listed faces by number, each with its place in `faces` and its name as written.
+pub(crate) struct Draft<'a> {
+    pub(crate) base: &'a FeatureId,
+    pub(crate) angle: Angle,
+    pub(crate) map: &'a ElementMap,
+    pub(crate) faces: &'a EdgeNames,
+}
+
+impl Draft<'_> {
+    /// Element `element` of the base's solid by its name: a listed face's as written, any
+    /// other's as the map names it, or by its number where the map has none; cut short as
+    /// an error shows a name (`references::cut_short`).
+    fn name(&self, element: ElementRef) -> String {
+        if element.kind == ElementKind::Face
+            && let Some((_, written)) = self.faces.get(element.index)
+        {
+            return cut_short(written);
+        }
+        self.map.name(element).map_or_else(
+            || element.to_string(),
+            |name| cut_short(ElementName::from(&*name).as_str()),
+        )
+    }
+
+    /// Where listed face `face` is in `faces` (`faces.N`), if it's listed.
+    fn place(&self, face: u32) -> Option<String> {
+        self.faces
+            .get(face)
+            .map(|(position, _)| format!("faces.{position}"))
+    }
+
+    /// `error`, the kernel's refusal of the draft, worded as the draft's: the refusals a
+    /// document can come to (docs/ports/draft.md, section 7.4), each with its code,
+    /// parameter, and elements; `why` is what the blamed face's description says
+    /// ([`blamed_face`]), where it was described. Any other error (a crash, a hang, a refusal
+    /// the gate rules out) is the kernel's, as it said it.
+    pub(crate) fn refused(&self, error: Error, why: Option<Why>) -> Error {
+        let Some(("Draft", failure)) = error.worker_failure() else {
+            return error;
+        };
+        let failure: Failure = failure.clone();
+        let base = self.base;
+        match failure.refusal {
+            Refusal::DraftAddRefused {
+                face,
+                status,
+                problem,
+            } => self.not_added(face, status, problem, why.unwrap_or(Why::Unknown)),
+            Refusal::DraftBuildRefused { status, problem } => {
+                let angle = self.angle;
+                let message = match problem {
+                    Some(p) => format!(
+                        "the draft can't make {base}'s faces {angle}° off the pull: OCCT couldn't recompute {} ({}), where faces meet before their ends",
+                        self.name(p),
+                        status.name()
+                    ),
+                    None => format!(
+                        "the draft can't make {base}'s faces {angle}° off the pull: OCCT couldn't build it ({})",
+                        status.name()
+                    ),
+                };
+                Error::new(ErrorCode::KernelFailed, message)
+                    .with_parameter("angle")
+                    .with_elements(problem.map(|p| self.name(p)))
+                    .with_cause(format!("BRepOffsetAPI_DraftAngle::Build: {}", status.name()))
+                    .with_suggestion(
+                        "make the angle smaller: drafted faces that would meet across the part, or shrink a face to nothing, can't be built",
+                    )
+            }
+            Refusal::DraftFaceComesToAPoint { face, tip } => {
+                let (named, tip) = (self.name(ElementRef::face(face)), self.name(ElementRef::edge(tip)));
+                let (how, parameter) = match self.place(face) {
+                    Some(place) => (String::new(), place),
+                    None => (", a face tangent to one listed, which a draft drafts with it".to_owned(), "faces".to_owned()),
+                };
+                Error::new(
+                    ErrorCode::KernelFailed,
+                    format!(
+                        "the draft can't draft {named}{how}: it comes to a point at {tip}, as a cone's tip does, where OCCT's draft fails"
+                    ),
+                )
+                .with_parameter(parameter)
+                .with_elements([named.clone(), tip])
+                .with_suggestion(format!(
+                    "leave {named} out, and any face that joins it smoothly, or end it short of its point with a face across it"
+                ))
+            }
+            Refusal::NotOneSolid { solids, loose, .. } => {
+                let what = if loose.any() {
+                    format!("{solids} solids and elements in none")
+                } else {
+                    format!("{solids} solids")
+                };
+                Error::new(
+                    ErrorCode::InvalidInput,
+                    format!("the draft drafts one solid, and {base}'s result is {what}"),
+                )
+                .with_parameter("base")
+                .with_suggestion(
+                    "draft a feature whose result is one solid: join the solids first, or draft each before they meet",
+                )
+            }
+            Refusal::ResultNotOneSolid { solids, .. } => Error::new(
+                ErrorCode::KernelFailed,
+                format!("the kernel's draft of {base}'s solid made {solids} solids, not one"),
+            )
+            .with_suggestion(
+                "make the angle smaller: a draft of one solid is one solid unless faces turned through it",
+            ),
+            Refusal::ResultInvalid { .. } => Error::new(
+                ErrorCode::InvalidResult,
+                format!("the kernel's draft of {base}'s solid isn't a valid solid"),
+            )
+            .with_cause(
+                failure
+                    .refusal
+                    .describe(failure.cause.as_deref(), &|e| e.to_string())
+                    .message,
+            )
+            .with_suggestion(
+                "make the angle smaller, or set reversed: a face turned until it meets another, as a top turned 45° about one side meets the bottom at the other, leaves no valid solid",
+            ),
+            Refusal::HistoryNotOneToOne { fault } => Error::new(
+                ErrorCode::KernelFailed,
+                format!(
+                    "the kernel's draft of {base}'s solid doesn't map its elements one for one: {}",
+                    fault.words(&|e| self.name(e))
+                ),
+            )
+            .with_elements(fault.input_elements().into_iter().map(|e| self.name(e)))
+            .with_suggestion(
+                "report it with the document: a draft keeps the solid's faces, edges, and vertices, each modified into one of its own, and OCCT's result didn't",
+            ),
+            // A face missing, or a value the gate takes but the kernel doesn't: the step
+            // found the faces in the base's map, and the gate held the values to the
+            // kernel's rules, so the kernel's words stand.
+            _ => error,
+        }
+    }
+
+    /// OCCT's refusal to add listed face `face`: by `status`, blaming `problem`, the face
+    /// itself or one its tangent chain reached, an edge, or a vertex, or nothing; `why` the
+    /// blamed face's description says.
+    fn not_added(
+        &self,
+        face: u32,
+        status: DraftStatus,
+        problem: Option<ElementRef>,
+        why: Why,
+    ) -> Error {
+        let listed = self.name(ElementRef::face(face));
+        let status = status.name();
+        let reason = |it: &str| match why {
+            Why::NotDraftable(surface) => {
+                format!("{it} a {surface} face, and OCCT drafts only planes, cylinders, and cones")
+            }
+            Why::Parallel => format!(
+                "{it} a plane parallel to the neutral plane, so there's no line on it to turn it about"
+            ),
+            Why::AxisOffPull(kind) => format!("{it} a {kind} whose axis isn't the pull"),
+            Why::Unknown => format!("OCCT couldn't recompute {} ({status})", it_of(it)),
+        };
+        let (message, elements, suggestion) = match problem {
+            Some(p) if p.kind == ElementKind::Face && p.index != face => {
+                let reached = self.name(p);
+                (
+                    format!(
+                        "the draft can't draft {listed}: {reached} is tangent to it, so it's drafted too, and {}",
+                        reason("it's")
+                    ),
+                    vec![listed.clone(), reached.clone()],
+                    format!(
+                        "draft the faces before the feature that joins {listed} smoothly to {reached}, or leave {listed} out"
+                    ),
+                )
+            }
+            Some(p) if p.kind != ElementKind::Face => (
+                format!(
+                    "the draft can't draft {listed}: OCCT couldn't recompute {} ({status})",
+                    self.name(p)
+                ),
+                vec![listed.clone(), self.name(p)],
+                format!("leave {listed} out, or make the angle smaller"),
+            ),
+            _ => (
+                format!("the draft can't draft {listed}: {}", reason("it's")),
+                vec![listed.clone()],
+                match why {
+                    Why::Parallel => {
+                        format!("leave {listed} out, or draft it about a neutral plane it crosses")
+                    }
+                    Why::AxisOffPull(_) => format!(
+                        "leave {listed} out, or draft it about a neutral plane square to its axis"
+                    ),
+                    Why::NotDraftable(_) | Why::Unknown => {
+                        format!("leave {listed} out, or make the angle smaller")
+                    }
+                },
+            ),
+        };
+        let error = Error::new(ErrorCode::KernelFailed, message)
+            .with_elements(elements)
+            .with_cause(format!("BRepOffsetAPI_DraftAngle::Add: {status}"))
+            .with_suggestion(suggestion);
+        match self.place(face) {
+            Some(place) => error.with_parameter(place),
+            None => error.with_parameter("faces"),
+        }
+    }
+
+    /// A draft that drafted nothing (docs/ports/draft.md, section 2's T2): every listed face,
+    /// `faces` in increasing order, already makes the angle with the pull, so OCCT kept every
+    /// element. Read from the history's `drafted`, never from the volume, which a draft can
+    /// keep (section 2's S).
+    pub(crate) fn nothing_drafted(&self, faces: &[u32]) -> Error {
+        let named: Vec<String> = faces
+            .iter()
+            .map(|&face| self.name(ElementRef::face(face)))
+            .collect();
+        let verb = if named.len() == 1 { "makes" } else { "make" };
+        Error::new(
+            ErrorCode::KernelFailed,
+            format!(
+                "the draft changes nothing: {} already {verb} {}° with the pull",
+                crate::error::listed(&named),
+                self.angle
+            ),
+        )
+        .with_parameter("angle")
+        .with_elements(named)
+        .with_suggestion(
+            "the draft angle is measured from the pull, not added to the face's own: give the angle the face should end at",
+        )
+    }
+}
+
+/// How `it`, a reason's subject (`it's`), is said as an object: `it`.
+fn it_of(it: &str) -> &str {
+    it.strip_suffix("'s").unwrap_or(it)
+}
+
+/// A draft's neutral face refused for what it is (docs/ports/draft.md, section 7.4):
+/// `invalid_input`, naming the face; `what` is what the face is (`a cylinder face`), or none
+/// where it's planar but has no outside.
+pub(crate) fn neutral_refused(name: &ElementName, base: &FeatureId, what: Option<&str>) -> Error {
+    let shown = crate::document::json::shown(name.as_str());
+    let (message, suggestion) = match what {
+        Some(what) => (
+            format!("neutral, {shown}, is {what}: a draft's neutral plane is a planar face"),
+            format!("name a planar face of {base}'s solid, or give xy, xz, or yz"),
+        ),
+        None => (
+            format!(
+                "neutral, {shown}, is a face with no outside: the solid holds it within itself, so its normal points no way to pull along"
+            ),
+            format!("name a face of {base}'s solid's boundary, or give xy, xz, or yz"),
+        ),
+    };
+    Error::new(ErrorCode::InvalidInput, message)
+        .with_parameter("neutral")
+        .with_element(cut_short(name.as_str()))
+        .with_suggestion(suggestion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use silico_protocol::{Axis, FaceOrientation};
+
+    fn face(surface: Surface) -> FaceDescription {
+        FaceDescription {
+            surface,
+            area: 1.0,
+            centroid: [0.0; 3],
+            orientation: FaceOrientation::Forward,
+        }
+    }
+
+    fn axis(direction: [f64; 3]) -> Axis {
+        Axis {
+            origin: [0.0; 3],
+            direction,
+        }
+    }
+
+    const UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+    #[test]
+    fn why_a_face_cant_be_drafted_is_read_from_its_surface_and_the_pull() {
+        let plane = |normal| {
+            face(Surface::Plane {
+                normal,
+                location: [0.0; 3],
+            })
+        };
+        // A plane facing along the pull, either way, unnormalized too: parallel to the
+        // neutral plane. One leaning off it: OCCT's status says the rest.
+        assert_eq!(why(&plane([0.0, 0.0, 2.0]), UP), Why::Parallel);
+        assert_eq!(why(&plane([0.0, 0.0, -1.0]), UP), Why::Parallel);
+        assert_eq!(why(&plane([1.0, 0.0, 0.0]), UP), Why::Unknown);
+        assert_eq!(why(&plane([0.0, 1e-3, 1.0]), UP), Why::Unknown);
+        // A cylinder or cone whose axis isn't the pull, either way: OCCT drafts none.
+        let cylinder = |direction| {
+            face(Surface::Cylinder {
+                axis: axis(direction),
+                radius: 1.0,
+            })
+        };
+        let cone = |direction| {
+            face(Surface::Cone {
+                axis: axis(direction),
+                radius: 1.0,
+                half_angle: 0.2,
+            })
+        };
+        assert_eq!(
+            why(&cylinder([1.0, 0.0, 0.0]), UP),
+            Why::AxisOffPull("cylinder")
+        );
+        assert_eq!(why(&cone([0.0, 1.0, 1.0]), UP), Why::AxisOffPull("cone"));
+        assert_eq!(why(&cylinder([0.0, 0.0, -3.0]), UP), Why::Unknown);
+        assert_eq!(why(&cone([0.0, 0.0, 1.0]), UP), Why::Unknown);
+        // Anything else isn't a plane, a cylinder, or a cone.
+        assert_eq!(
+            why(
+                &face(Surface::Sphere {
+                    axis: axis(UP),
+                    radius: 1.0
+                }),
+                UP
+            ),
+            Why::NotDraftable("sphere")
+        );
+        assert_eq!(
+            why(&face(Surface::Bspline), UP),
+            Why::NotDraftable(crate::elements::surface_type(&Surface::Bspline).word())
+        );
+    }
+
+    fn refused(refusal: Refusal) -> Error {
+        crate::worker::failure_error("Draft", Failure::new(refusal))
+    }
+
+    #[test]
+    fn the_face_described_for_an_add_refused_is_the_face_blamed_or_else_the_face_listed() {
+        let add = |problem| {
+            refused(Refusal::DraftAddRefused {
+                face: 2,
+                status: DraftStatus::FaceRecomputation,
+                problem,
+            })
+        };
+        assert_eq!(blamed_face(&add(Some(ElementRef::face(5)))), Some(5));
+        assert_eq!(blamed_face(&add(Some(ElementRef::edge(5)))), Some(2));
+        assert_eq!(blamed_face(&add(None)), Some(2));
+        // Another refusal, or another operation's, describes nothing.
+        assert_eq!(
+            blamed_face(&refused(Refusal::DraftBuildRefused {
+                status: DraftStatus::EdgeRecomputation,
+                problem: Some(ElementRef::face(1)),
+            })),
+            None
+        );
+        let shell = crate::worker::failure_error(
+            "ThickSolid",
+            Failure::new(Refusal::DraftAddRefused {
+                face: 2,
+                status: DraftStatus::FaceRecomputation,
+                problem: None,
+            }),
+        );
+        assert_eq!(blamed_face(&shell), None);
+        assert_eq!(
+            blamed_face(&Error::new(ErrorCode::WorkerTimeout, "timed out")),
+            None
+        );
+    }
+
+    fn words(map: &ElementMap, faces: &EdgeNames) -> Error {
+        let base = FeatureId::new("bbbbbbbb").unwrap();
+        let draft = Draft {
+            base: &base,
+            angle: Angle::from_ndeg(5_000_000_000),
+            map,
+            faces,
+        };
+        draft.refused(
+            refused(Refusal::DraftAddRefused {
+                face: 3,
+                status: DraftStatus::FaceRecomputation,
+                problem: None,
+            }),
+            Some(Why::Parallel),
+        )
+    }
+
+    #[test]
+    fn a_listed_face_is_named_as_written_and_another_by_the_bases_map_or_its_number() {
+        let base = FeatureId::new("bbbbbbbb").unwrap();
+        let map = ElementMap::primitive(
+            base,
+            &silico_protocol::Primitive::Box {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            },
+        );
+        let mut faces = EdgeNames::default();
+        faces.insert(3, 1, "bbbbbbbb.box.Face3");
+        let error = words(&map, &faces);
+        assert_eq!(
+            error.message(),
+            "the draft can't draft bbbbbbbb.box.Face3: it's a plane parallel to the neutral plane, so there's no line on it to turn it about"
+        );
+        assert_eq!(error.parameter(), Some("faces.1"));
+        assert_eq!(error.elements(), ["bbbbbbbb.box.Face3"]);
+        assert_eq!(
+            error.cause(),
+            Some("BRepOffsetAPI_DraftAngle::Add: FaceRecomputation")
+        );
+        assert_eq!(
+            error.suggestion(),
+            Some("leave bbbbbbbb.box.Face3 out, or draft it about a neutral plane it crosses")
+        );
+        // Unlisted, the face is the map's, and the parameter the list's.
+        let error = words(&map, &EdgeNames::default());
+        assert_eq!(error.parameter(), Some("faces"));
+        assert_eq!(error.elements(), ["bbbbbbbb.box.Face3"]);
+        // A face the map hasn't is named by its number.
+        let base = FeatureId::new("bbbbbbbb").unwrap();
+        let draft = Draft {
+            base: &base,
+            angle: Angle::from_ndeg(5_000_000_000),
+            map: &map,
+            faces: &EdgeNames::default(),
+        };
+        assert_eq!(draft.name(ElementRef::face(9)), "Face9");
+    }
+
+    #[test]
+    fn an_invalid_result_and_one_of_not_one_solid_are_the_drafts() {
+        let base = FeatureId::new("bbbbbbbb").unwrap();
+        let map = ElementMap::primitive(
+            base.clone(),
+            &silico_protocol::Primitive::Box {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            },
+        );
+        let faces = EdgeNames::default();
+        let draft = Draft {
+            base: &base,
+            angle: Angle::from_ndeg(45_000_000_000),
+            map: &map,
+            faces: &faces,
+        };
+        let invalid = draft.refused(
+            refused(Refusal::ResultInvalid {
+                operation: silico_protocol::Operation::Draft,
+                edges: Vec::new(),
+            }),
+            None,
+        );
+        assert_eq!(invalid.code(), ErrorCode::InvalidResult);
+        assert_eq!(
+            invalid.message(),
+            "the kernel's draft of bbbbbbbb's solid isn't a valid solid"
+        );
+        assert_eq!(invalid.parameter(), None);
+        assert!(invalid.elements().is_empty());
+        let loose = draft.refused(
+            refused(Refusal::NotOneSolid {
+                operation: silico_protocol::Operation::Draft,
+                solids: 2,
+                loose: silico_protocol::LooseElements::default(),
+            }),
+            None,
+        );
+        assert_eq!(loose.code(), ErrorCode::InvalidInput);
+        assert_eq!(
+            loose.message(),
+            "the draft drafts one solid, and bbbbbbbb's result is 2 solids"
+        );
+        assert_eq!(loose.parameter(), Some("base"));
+        // A build refused with no element blamed.
+        let build = draft.refused(
+            refused(Refusal::DraftBuildRefused {
+                status: DraftStatus::NoError,
+                problem: None,
+            }),
+            None,
+        );
+        assert_eq!(
+            build.message(),
+            "the draft can't make bbbbbbbb's faces 45° off the pull: OCCT couldn't build it (NoError)"
+        );
+        assert!(build.elements().is_empty());
+        assert_eq!(build.parameter(), Some("angle"));
+        // Another operation's refusal is left as it was.
+        let other =
+            crate::worker::failure_error("ThickSolid", Failure::new(Refusal::NothingOffset));
+        assert_eq!(draft.refused(other.clone(), None), other);
+    }
+}

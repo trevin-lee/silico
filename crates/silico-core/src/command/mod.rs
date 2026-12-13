@@ -568,8 +568,11 @@ pub fn outline(document: &Document) -> String {
         for (field, stored) in operation.stored_names() {
             let label = match field {
                 document::NameField::Edge(_) => "edge".to_owned(),
-                document::NameField::Face | document::NameField::Removed(_) => "face".to_owned(),
+                document::NameField::Face
+                | document::NameField::Removed(_)
+                | document::NameField::Drafted(_) => "face".to_owned(),
                 document::NameField::Along(_)
+                | document::NameField::Neutral
                 | document::NameField::Axis
                 | document::NameField::Plane
                 | document::NameField::From
@@ -692,6 +695,21 @@ fn values(operation: &Operation) -> String {
             direction.as_str(),
             join.as_str()
         ),
+        // Its faces follow, a line each, and its neutral face, where it names one.
+        Operation::Draft {
+            base,
+            angle,
+            neutral,
+            reversed,
+            ..
+        } => {
+            let mut values = vec![format!("base {base}"), format!("angle {angle}")];
+            if neutral.name().is_none() {
+                values.push(format!("neutral {}", neutral.as_str()));
+            }
+            values.push(format!("reversed {reversed}"));
+            values.join(", ")
+        }
         Operation::Pad { .. }
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
