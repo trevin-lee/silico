@@ -226,6 +226,8 @@ struct Frame {
 }
 
 impl Frame {
+    /// Its unit normal, x × y divided by its length: the axes are unit only to the slack
+    /// `FaceFrame::check` allows, so x × y may miss unit by a few ε.
     fn normal(&self) -> Xyz {
         let n = cross(self.x, self.y);
         let length = norm(n);
@@ -1612,6 +1614,32 @@ mod tests {
             let r = least_rotation(Z, [s, 0.0, -1.0], [0.0, 20.0, -10.0]);
             assert!(close(apply(r, Y), y), "sine {s}: {r:?}");
         }
+    }
+
+    #[test]
+    fn a_frames_normal_is_unit_though_its_axes_miss_unit_by_the_checks_slack() {
+        // x = (1 + 4ε, 0, 0) and y = (0, 1 + 4ε, 0), each 4ε (2⁻⁵⁰) long past 1, the most
+        // `FaceFrame::check` allows. x × y = (0, 0, (1 + 4ε)²) = (0, 0, 1 + 8ε + 16ε²), 1 + 8ε as
+        // rounded: 8ε off unit, and its square 16ε off. Its length divided out, 1 exactly.
+        let long = 1.0 + 4.0 * f64::EPSILON;
+        let (x, y) = ([long, 0.0, 0.0], [0.0, long, 0.0]);
+        FaceFrame {
+            origin: [0.0; 3],
+            x,
+            y,
+        }
+        .check()
+        .unwrap();
+        assert_eq!(cross(x, y), [0.0, 0.0, 1.0 + 8.0 * f64::EPSILON]);
+        let n = Frame {
+            origin: [0.0; 3],
+            x,
+            y,
+            flipped: false,
+        }
+        .normal();
+        assert!((norm(n) - 1.0).abs() <= 2.0 * f64::EPSILON, "{n:?}");
+        assert_eq!(n, Z);
     }
 
     #[test]
