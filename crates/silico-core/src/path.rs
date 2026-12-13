@@ -434,69 +434,176 @@ fn occt_centre(outer: &[Curve], plane: SketchPlane) -> [f64; 2] {
 /// A loop's curves on `plane` as OCCT's one B-spline of them has its spans: the wire's
 /// edges added in turn, each after the last, and the last before the first, since it meets
 /// both (`GeomConvert_CompCurveToBSplineCurve::Add`, `After` false), each joining knot
-/// removed where the curve keeps its shape to the edges' 1e-7 without it ([`joined_in_line`]).
-/// Two lines meeting in line may lose their knot; a line and an arc, or two arcs, keep
-/// theirs, as an arc's weights, 1 at its ends and below 1 inside, make it no one polynomial
-/// with what it meets (but for an arc turning so little it's all but a line, which this
-/// doesn't model). The joint between the last two edges is the B-spline's seam, never a
-/// knot, so its lines stay two spans. The B-spline is of degree 1 until an arc is added,
-/// and 2 from then on, which changes the test: the curves added before each joint say which.
+/// removed where the curve keeps its shape to the edges' 1e-7 without it
+/// (`Geom_BSplineCurve::RemoveKnot`). Two lines meeting in line may lose their knot; a line
+/// and an arc, or two arcs, keep theirs, as an arc's weights, 1 at its ends and below 1
+/// inside, make it no one polynomial with what it meets (but for an arc turning so little
+/// it's all but a line, which this doesn't model). The joint between the last two edges is
+/// the B-spline's seam, never a knot, so its lines stay two spans. The B-spline is of degree
+/// 1 until an arc is added, a polyline whose knots are removed once each ([`in_line`]); from
+/// then on of degree 2, its lines' knots removed twice, each test reading the poles and
+/// knots the last left ([`Run`]). The last edge, added before the first, meets a span with
+/// its own poles, a polyline's or an arc's, never a run's.
 fn occt_spans(outer: &[Curve], plane: SketchPlane) -> Vec<Curve> {
     let n = outer.len();
     let mut spans: Vec<Curve> = Vec::with_capacity(n);
     let mut quadratic = false;
+    let mut run: Option<Run> = None;
     for (i, &curve) in outer.iter().enumerate() {
-        quadratic |= !matches!(curve, Curve::Line { .. });
-        if i + 1 < n
-            && let Some(last) = spans.last_mut()
-            && let Some(joined) = joined_in_line(last, &curve, quadratic, plane)
-        {
-            *last = joined;
+        let Curve::Line { start, end } = curve else {
+            quadratic = true;
+            run = None;
+            spans.push(curve);
             continue;
+        };
+        if i + 1 == n {
+            spans.push(curve);
+            break;
         }
-        spans.push(curve);
+        let (s, e, l) = (plane.place(start), plane.place(end), length(&curve));
+        let joined = match run.as_mut() {
+            Some(run) => run.joined(e, l),
+            None if quadratic => {
+                run = Some(Run::new(s, e, l));
+                false
+            }
+            None => spans
+                .last()
+                .is_some_and(|last| in_line(last, &curve, plane)),
+        };
+        match spans.last_mut() {
+            Some(Curve::Line { end: last, .. }) if joined => *last = end,
+            _ => spans.push(curve),
+        }
     }
     if spans.len() > 1
         && let (Some(&last), Some(&first)) = (spans.last(), spans.first())
-        && let Some(joined) = joined_in_line(&last, &first, quadratic, plane)
+        && let (Curve::Line { start, end: joint }, Curve::Line { end, .. }) = (last, first)
     {
-        spans[0] = joined;
-        spans.pop();
+        let joined = if quadratic {
+            let place = |p| plane.place(p);
+            Run::new(place(start), place(joint), length(&last)).joined(place(end), length(&first))
+        } else {
+            in_line(&last, &first, plane)
+        };
+        if joined {
+            spans[0] = Curve::Line { start, end };
+            spans.pop();
+        }
     }
     spans
 }
 
-/// Lines `a` then `b` on `plane` as one, where OCCT's `RemoveKnot` removes the knot between
-/// them (BSplCLib.cxx:1092–1172, `AntiBoorScheme`), testing each coordinate of their model
-/// space points to the 1e-7 apart, as it does. With `x` and `y` the shares of `b`'s length
-/// and `a`'s in the two together: of degree 1, the joint where the one line from `a`'s
-/// start `s` to `b`'s end `e` would be as far along as `a` is long, `x s + y e`. Of degree
-/// 2 (`quadratic`), each line's poles its ends and their midpoint, `m1` and `m2`, and the
-/// knot, of multiplicity 2, removed twice: once, the joint where `x m1 + y m2` is; and then,
-/// with the joint's pole gone, `(m1 − x s) / y` where `(m2 − y e) / x` is. A joint off the
-/// line by `h` across it is off by `h` at degree 1, but by `h / 2` and then
-/// `h (a + b) |b − a| / 2ab` at degree 2, so either may join where the other doesn't.
-fn joined_in_line(a: &Curve, b: &Curve, quadratic: bool, plane: SketchPlane) -> Option<Curve> {
+/// Whether lines `a` then `b` on `plane`, as OCCT's B-spline of degree 1 has them, lose
+/// their knot (`RemoveKnot`, `AntiBoorScheme`'s one-pole case, BSplCLib.cxx:1105–1121):
+/// the joint where the one line from `a`'s start to `b`'s end would be as far along as `a`
+/// is long, each coordinate of their model space points to the 1e-7 apart, as OCCT tests.
+fn in_line(a: &Curve, b: &Curve, plane: SketchPlane) -> bool {
     let (Curve::Line { start, end: joint }, Curve::Line { end, .. }) = (*a, *b) else {
-        return None;
+        return false;
     };
-    let (first, second) = (length(a), length(b));
-    let x = second / (first + second);
-    let y = 1.0 - x;
+    let x = length(b) / (length(a) + length(b));
     let (s, j, e) = (plane.place(start), plane.place(joint), plane.place(end));
-    let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() <= LENGTH_TOLERANCE);
-    let joined = if quadratic {
-        let m1: [f64; 3] = std::array::from_fn(|k| (s[k] + j[k]) / 2.0);
-        let m2: [f64; 3] = std::array::from_fn(|k| (j[k] + e[k]) / 2.0);
-        near(std::array::from_fn(|k| x * m1[k] + y * m2[k]), j)
-            && near(
-                std::array::from_fn(|k| (m1[k] - x * s[k]) / y),
-                std::array::from_fn(|k| (m2[k] - y * e[k]) / x),
-            )
-    } else {
-        near(std::array::from_fn(|k| x * s[k] + y * e[k]), j)
-    };
-    joined.then_some(Curve::Line { start, end })
+    near(blend(s, e, x), j)
+}
+
+/// Whether model space points `p` and `q` are the same to OCCT's 1e-7, coordinate by
+/// coordinate, as `AntiBoorScheme` compares them.
+fn near(p: [f64; 3], q: [f64; 3]) -> bool {
+    (0..3).all(|k| (p[k] - q[k]).abs() <= LENGTH_TOLERANCE)
+}
+
+/// `x p + (1 − x) q`.
+fn blend(p: [f64; 3], q: [f64; 3], x: f64) -> [f64; 3] {
+    std::array::from_fn(|k| x * p[k] + (1.0 - x) * q[k])
+}
+
+/// Lines in a row as OCCT's B-spline of degree 2 holds them, from a knot it keeps whole (an
+/// arc's end, or a fresh line's start): its knots, each line's parameter its length (OCCT
+/// scales each to the speed of what it follows, which in a row of lines is one speed), their
+/// multiplicities, the ends 3, and its poles in model space. Each line is added after the
+/// last, its joint a knot of multiplicity 2, and the knot removed as far as `RemoveKnot`
+/// removes it, once and then again (GeomConvert_CompCurveToBSplineCurve.cxx:240–248): what
+/// one removal leaves, a pole averaged off the line or a knot left at 1, is what the next
+/// joint is tested against, as OCCT tests it.
+struct Run {
+    knots: Vec<f64>,
+    multiplicities: Vec<usize>,
+    poles: Vec<[f64; 3]>,
+}
+
+impl Run {
+    /// The line from `s` to `e`, `length` long, raised to degree 2: its ends and their
+    /// midpoint.
+    fn new(s: [f64; 3], e: [f64; 3], length: f64) -> Self {
+        Run {
+            knots: vec![0.0, length],
+            multiplicities: vec![3, 3],
+            poles: vec![s, blend(s, e, 0.5), e],
+        }
+    }
+
+    /// The index of the first pole of the span that knot `k` starts (`BSplCLib::PoleIndex`).
+    fn pole_index(&self, k: usize) -> usize {
+        self.multiplicities
+            .iter()
+            .take(k + 1)
+            .sum::<usize>()
+            .saturating_sub(3)
+    }
+
+    /// The line from the run's end to `e`, `length` long, added after it, and whether its
+    /// joint's knot is removed entirely, the two lines one span (BSplCLib.cxx:1092–1172,
+    /// `AntiBoorScheme`, with `RemoveKnot`'s knots and poles, :2316–2410).
+    fn joined(&mut self, e: [f64; 3], length: f64) -> bool {
+        let (Some(&j), Some(&end)) = (self.poles.last(), self.knots.last()) else {
+            return false;
+        };
+        if let Some(m) = self.multiplicities.last_mut() {
+            *m = 2;
+        }
+        self.knots.push(end + length);
+        self.multiplicities.push(3);
+        self.poles.extend([blend(j, e, 0.5), e]);
+        let k = self.knots.len() - 2;
+        let (before, at, after) = (self.knots[k - 1], self.knots[k], self.knots[k + 1]);
+        // 2 → 1: the joint's pole where its neighbours, with the knots each side, put it;
+        // removed, they stay.
+        let p = self.pole_index(k - 1) + 1;
+        let x = (after - at) / (after - before);
+        if !near(
+            blend(self.poles[p], self.poles[p + 2], x),
+            self.poles[p + 1],
+        ) {
+            return false;
+        }
+        self.poles.remove(p + 1);
+        self.multiplicities[k] = 1;
+        // 1 → 0: the pole each side's knots and outer pole put between the two inner poles,
+        // the same from both sides; the span before reaching back past its own start where
+        // that knot is left at 1. The line just added ends the run, its end 3.
+        let p = self.pole_index(k - 1);
+        let reach = if self.multiplicities[k - 1] >= 2 {
+            before
+        } else {
+            self.knots[k - 2]
+        };
+        let (x1, x2) = (
+            (after - at) / (after - reach),
+            (after - at) / (after - before),
+        );
+        let [outer_before, q1, q2, outer_after] = [p, p + 1, p + 2, p + 3].map(|i| self.poles[i]);
+        let left: [f64; 3] = std::array::from_fn(|c| (q1[c] - x1 * outer_before[c]) / (1.0 - x1));
+        let right: [f64; 3] = std::array::from_fn(|c| (q2[c] - (1.0 - x2) * outer_after[c]) / x2);
+        if !near(left, right) {
+            return false;
+        }
+        self.poles[p + 1] = blend(left, right, 0.5);
+        self.poles.remove(p + 2);
+        self.knots.remove(k);
+        self.multiplicities.remove(k);
+        true
+    }
 }
 
 /// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against
@@ -1128,7 +1235,7 @@ mod tests {
     fn after_an_arc_two_lines_join_as_occts_knot_removed_twice_at_degree_two_says() {
         let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
         // The top split 0.4 from its end, its joint h above: at degree 2 off by h / 2 and
-        // then by h (a + b) |b − a| / 2ab = h 4 · 3.2 / 0.32 = 40h / 9, so joined to h 2.25e-8,
+        // then by h (a + b) |b − a| / 2ab = h 4 · 3.2 / 2.88 = 40h / 9, so joined to h 2.25e-8,
         // where at degree 1 it would be to h 1e-7.
         assert_eq!(spans(&probe([0.868, 1.0])), 4);
         assert_eq!(spans(&probe([0.868, 1.0 + 2.0e-8])), 4);
@@ -1153,6 +1260,73 @@ mod tests {
         let mut first = probe([-0.732, 1.0 + 0.9e-7]);
         first.rotate_left(1);
         assert_eq!(spans(&first), 4);
+    }
+
+    /// A D of r 1 about (c, 0), its half circle first, then its top from (c, 1) to
+    /// (c − 4, 1) through `joints`, and its back and bottom.
+    fn d_through(c: f64, joints: &[[f64; 2]]) -> Vec<Curve> {
+        let mut top = vec![[c, 1.0]];
+        top.extend_from_slice(joints);
+        top.push([c - 4.0, 1.0]);
+        let mut curves = vec![arc([c, 0.0], -FRAC_PI_2, FRAC_PI_2)];
+        curves.extend(top.windows(2).map(|w| line(w[0], w[1])));
+        curves.push(line([c - 4.0, 1.0], [c - 4.0, -1.0]));
+        curves.push(line([c - 4.0, -1.0], [c, -1.0]));
+        curves
+    }
+
+    #[test]
+    fn each_joint_of_a_row_of_lines_is_tested_against_what_the_last_removal_left() {
+        // Each count as a transcription of OCCT's RemoveKnot and AntiBoorScheme into
+        // Python, apart from this code, has it; each but the first two differs from testing
+        // every joint as if the lines either side were fresh.
+        let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
+        // Three lines in line: one span.
+        assert_eq!(spans(&d_through(1.268, &[[1.068, 1.0], [0.868, 1.0]])), 4);
+        // The first joint 1.5e-7 above, joined (the lines alike, off by 7.5e-8 and then
+        // nothing), its pole averaged to 1.5e-7 above the line; so the second joint, 0.9 of
+        // the way along, is 1.35e-7 off its blend, and kept.
+        assert_eq!(
+            spans(&d_through(1.268, &[[1.068, 1.0 + 1.5e-7], [0.868, 1.0]])),
+            5
+        );
+        // The first joint 1.5e-7 above, 0.4 and 0.8 long, its knot left at 1 (off by
+        // 7.5e-8, then 1.1e-7); the second joint, in line, tested reaching back past it,
+        // joined, where between fresh lines it wouldn't be.
+        assert_eq!(
+            spans(&d_through(1.268, &[[0.868, 1.0 + 1.5e-7], [0.068, 1.0]])),
+            5
+        );
+        assert_eq!(
+            spans(&d_through(
+                1.268,
+                &[[0.868, 1.0 + 1.5e-7], [0.068, 1.0 - 1.5e-7]]
+            )),
+            6
+        );
+        // The first joint 1.5e-7 above at the middle of 0.8, joined; the second, 1.5e-7
+        // above too, kept, where between fresh lines it would be joined.
+        assert_eq!(
+            spans(&d_through(
+                1.268,
+                &[[0.868, 1.0 + 1.5e-7], [0.468, 1.0 + 1.5e-7]]
+            )),
+            5
+        );
+    }
+
+    #[test]
+    fn the_last_line_is_joined_to_the_first_at_the_degree_the_whole_loop_has() {
+        // The probe started at its top's second line: the top's first line is added last,
+        // before the second, after the arc, so at degree 2: split at its middle, joined
+        // 1.5e-7 off (where degree 1 keeps it past 1e-7), kept 2.1e-7 off.
+        let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
+        let mut wrap = probe([-0.732, 1.0 + 1.5e-7]);
+        wrap.rotate_left(2);
+        assert_eq!(spans(&wrap), 4);
+        let mut wrap = probe([-0.732, 1.0 + 2.1e-7]);
+        wrap.rotate_left(2);
+        assert_eq!(spans(&wrap), 5);
     }
 
     #[test]

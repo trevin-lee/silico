@@ -597,29 +597,52 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
     let (left_in, left_out) = (left(1.1e-7), left(1.2e-7));
     // The port review's probe: a D of r 1 about (c, 0), its half circle first, then its top
     // to (c − 4, 1) through a point h above it, and its back and bottom. After the arc the
-    // B-spline is of degree 2, its knot removed twice (`joined_in_line`). Split 0.4 from
+    // B-spline is of degree 2, its knot removed twice (`path`'s `Run`). Split 0.4 from
     // its end, about (1.268, 0): joined, its centre x −0.079, at the joint; split 5e-8 above,
     // off by 2.2e-7 at the second removal though by 5e-8 at degree 1, so kept, its centre x
     // +0.079, at the crossing. Split at its middle, about (1.398, 0): 1.5e-7 above, off by
     // 7.5e-8 and then nothing, so joined though past 1e-7 at degree 1, its centre x +0.051,
     // at the crossing; 2.1e-7 above, kept, x −0.058, at the joint.
-    let probe = |c: f64, split: f64, h: f64| {
+    let through = |c: f64, joints: &[(f64, f64)], second_first: bool| {
         let mut p = Draw::new();
         let (centre, low, high) = (p.point(c, 0.0), p.point(c, -1.0), p.point(c, 1.0));
-        let (mid, top, bottom) = (
-            p.point(split, 1.0 + h),
-            p.point(c - 4.0, 1.0),
-            p.point(c - 4.0, -1.0),
-        );
+        let mut top = vec![high.clone()];
+        top.extend(joints.iter().map(|&(x, h)| p.point(x, 1.0 + h)));
+        top.push(p.point(c - 4.0, 1.0));
+        let bottom = p.point(c - 4.0, -1.0);
         p.arc(&centre, &low, &high);
-        p.line(&high, &mid);
-        p.line(&mid, &top);
-        p.line(&top, &bottom);
+        for (k, pair) in top.windows(2).enumerate() {
+            // Its top's second line named first, the loop is walked from it, so its first
+            // line is added last, before it.
+            if second_first && k == 1 {
+                p.line_named("a0000000", &pair[0], &pair[1]);
+            } else {
+                p.line(&pair[0], &pair[1]);
+            }
+        }
+        p.line(&top[top.len() - 1], &bottom);
         p.line(&bottom, &low);
         p
     };
+    let probe = |c: f64, split: f64, h: f64| through(c, &[(split, h)], false);
     let (probe_joined, probe_kept) = (probe(1.268, 0.868, 0.0), probe(1.268, 0.868, 5e-8));
-    let (middle_joined, middle_kept) = (probe(1.398, -0.602, 1.5e-7), probe(1.398, -0.602, 2.1e-7));
+    let middle_joined = probe(1.398, -0.602, 1.5e-7);
+    let middle_kept = probe(1.398, -0.602, 2.1e-7);
+    // Its top's first line added last, before the second, at degree 2 as the second is
+    // after the arc: split at its middle, joined 1.5e-7 above, kept 2.1e-7 above, as above.
+    let wrap_joined = through(1.398, &[(-0.602, 1.5e-7)], true);
+    let wrap_kept = through(1.398, &[(-0.602, 2.1e-7)], true);
+    // Its top in three lines, each joint tested against what the last removal left (the
+    // port review's probe and its kin; `path`'s `Run`, whose counts the core's unit test
+    // holds to a transcription of OCCT's into Python): 0.2, 0.2, and 3.6 long, the first
+    // joint 1.5e-7 above, joined with its pole averaged 1.5e-7 above the line, so the
+    // second is kept, x +0.079, at the crossing (between fresh lines, joined, x −0.079, at
+    // the joint); about (1.19, 0), 0.4, 0.8, and 2.8 long, the first joint 1.5e-7 above,
+    // its knot left at 1, so the second, in line, is joined, x +0.0008, at the crossing
+    // (between fresh lines, kept, x −0.0007, at the joint).
+    let row_in_line = through(1.268, &[(1.068, 0.0), (0.868, 0.0)], false);
+    let row_averaged = through(1.268, &[(1.068, 1.5e-7), (0.868, 0.0)], false);
+    let row_reaching = through(1.19, &[(0.79, 1.5e-7), (-0.01, 0.0)], false);
     let crossing = joint + d / cos;
     let mut k = kernel();
     for (what, profile, want) in [
@@ -643,6 +666,27 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
             "probe split at its middle, 2.1e-7 above",
             &middle_kept,
             joint,
+        ),
+        (
+            "probe from its top's second line, 1.5e-7 above",
+            &wrap_joined,
+            crossing,
+        ),
+        (
+            "probe from its top's second line, 2.1e-7 above",
+            &wrap_kept,
+            joint,
+        ),
+        ("probe's top in three, in line", &row_in_line, joint),
+        (
+            "probe's top in three, a pole averaged off the line",
+            &row_averaged,
+            crossing,
+        ),
+        (
+            "probe's top in three, a knot left at 1",
+            &row_reaching,
+            crossing,
         ),
     ] {
         let made = profile.made();
