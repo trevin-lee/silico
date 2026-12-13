@@ -3096,6 +3096,7 @@ mod tests {
             start: [0.0, 0.0],
             start_id: id('p', 1),
             from: 0,
+            whole_circle: false,
             shape,
         };
         let mut out = Vec::new();

@@ -1357,13 +1357,14 @@
       "type": "string"
     },
     "NamingScheme": {
-      "description": "The naming scheme the document's element names were written under: 5, 6, 7, 8, or 9, and every save writes 9. A document without it was saved before Silico recorded it, and is read as scheme 5.",
+      "description": "The naming scheme the document's element names were written under: 5, 6, 7, 8, 9, or 10, and every save writes 10. A document without it was saved before Silico recorded it, and is read as scheme 5.",
       "enum": [
         5,
         6,
         7,
         8,
-        9
+        9,
+        10
       ]
     },
     "OriginAxis": {

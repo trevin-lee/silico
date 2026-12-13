@@ -308,11 +308,11 @@ fn a_shell_name_under_scheme_5_or_6_reads_and_is_written_as_7() {
             "inside",
             "arc",
         )))
-        .replace("\"naming\": 9", &format!("\"naming\": {scheme}"));
+        .replace("\"naming\": 10", &format!("\"naming\": {scheme}"));
         assert!(text.contains(&format!("\"naming\": {scheme},")), "{text}");
         let document = read(text.as_bytes()).unwrap();
         validate(&document).unwrap();
-        assert!(write(&document).unwrap().contains("\"naming\": 9,"));
+        assert!(write(&document).unwrap().contains("\"naming\": 10,"));
     }
 }
 

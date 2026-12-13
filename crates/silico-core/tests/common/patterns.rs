@@ -92,15 +92,15 @@ pub fn with(mut features: Vec<String>, more: &[String]) -> Vec<String> {
     features
 }
 
-/// A document of these features, under naming scheme 9.
+/// A document of these features, under naming scheme 10.
 pub fn document(features: &[String]) -> String {
     format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 9, \"features\": [{}]}}",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 10, \"features\": [{}]}}",
         features.join(", ")
     )
 }
 
-/// A document of these features, under naming scheme 9, checked.
+/// A document of these features, under naming scheme 10, checked.
 pub fn checked(features: &[String]) -> Checked {
     Checked::new(read(document(features).as_bytes()).unwrap()).unwrap()
 }

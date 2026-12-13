@@ -12472,7 +12472,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 9`, the helix's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 10`, the loft's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -12495,7 +12495,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "5b025cafad4b00bbdd6c6c49f9ede59d942df7e8875fb41b11a69da0241c130b"
+            "206675125b203c082b65e87ab349b0ef2b289f1407cc8e60d4059bf42fb5de51"
         );
         let cut = naming_key(
             made,
@@ -12505,7 +12505,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "58adefb0cb4bd766f87c0ccffba6c008ce82539a1ff2f448be6184dc796d809e"
+            "3d8d6909e900f89646f1eb46e604664daeb291f99e2eaf7397eb37f8f4b663a2"
         );
         let shell = naming_key(
             made,
@@ -12515,7 +12515,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "e5aa0951adc9d7d97627ece2332bdadfe5cd57c40d74ce68ba833e160325ca07"
+            "a06e47bfc8cad236871747b8d6c43746b7408a98f6dfea1ca4789805a0b52784"
         );
     }
 
@@ -12568,17 +12568,17 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "c2185f08d818be6a785d106505a9d21be72b10be792664824359e55ca7198531"
+            "3b558a78d0d3c61d35345a922d20f68f725d540dcafd815193faf6189e23449c"
         );
         // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
         for (operation, want) in [
             (
                 OpCode::Helix,
-                "d18b4c4f454d5ddb777f1d1e6d594d449a450ff50bdc19538a5122705aa27a76",
+                "03e3a5d5f91c1b8827696b21b473a464735e79fb86b06f362d3a30137ff05463",
             ),
             (
                 OpCode::HelixCut,
-                "7dc2f9c154ba62fb0829538158981264761b4d16e7ae92466a0fff17ae3f0f02",
+                "29dbec7a38da4ddd05c9becf3b0f6096d9d6b8db1462e5570927da1aebc52e79",
             ),
         ] {
             let helix = Naming::Sweep(Arc::new(SweepNaming {
@@ -12590,6 +12590,23 @@ mod tests {
                 faces: NamingKey([2; 32]),
             }));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
+        // A loft's and a loft cut's, 17 and 18, so 18 and 19, then the digest of its names
+        // (docs/ports/loft.md, section 3): the scheme's line, `loft` and a newline, ruled and
+        // closed as bytes (1, 0), and its sections' count, 0 here, a u64 big-endian.
+        for (operation, want) in [
+            (
+                OpCode::Loft,
+                "a47abe7c33e8e1caf819d22db42fbb5921786c7d8bdb85cabbb4b88a7f3d45e5",
+            ),
+            (
+                OpCode::LoftCut,
+                "ff26c9c06ac1c802e5462edff838fdd4038faebaaf487e72d188e360a2153c70",
+            ),
+        ] {
+            let loft = Naming::Loft(Arc::new(LoftNaming::of(operation, Vec::new(), true, false)));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &loft, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
         }
     }
@@ -12620,7 +12637,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "e1a0a9f3b01b9212ae34bdc632b48808c6002ab91eca1a5d93584c8aaa695f4f"
+            "f0d2bad90145e4800acb9d2a377741836b0c0398a02265e74c8c9d93e27c52d2"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -12648,7 +12665,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "236b7a7fa2cb90532c409cbacb5f10b384c39453aabcd03c084b8de2794aebd8"
+            "4005fae8fdb214aaba662b1ce062579c4a872af4ca929f871b7cb6239eb1f1ca"
         );
     }
 
@@ -12675,7 +12692,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "977b8d1a233b5141c00c9b58ef3ea782fcdb79cb3df48731f98ee6f3a6fc82a4"
+            "10ea665c0e841211d49badf7df6e6495f55d74733a97104decce96ff36a557ff"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -13205,7 +13222,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 9, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 10, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

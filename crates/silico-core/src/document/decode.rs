@@ -365,7 +365,7 @@ fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
     ))
 }
 
-/// The schemes this Silico reads, as a message lists them: `5, 6, 7, 8, and 9`.
+/// The schemes this Silico reads, as a message lists them: `5, 6, 7, 8, 9, and 10`.
 fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
     crate::error::listed(&words)
