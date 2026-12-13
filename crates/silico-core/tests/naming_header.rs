@@ -83,10 +83,10 @@ fn fixture_9() -> String {
 }
 
 /// The document saved under scheme 10 (M6.L3, protected, with the maintainer), by `silico
-/// fmt` on the real kernel, fingerprints and all: a square lofted to a point, and a closed
-/// ruled ring of a circle and two squares drawn with the same point IDs, with a plane through
-/// three of the circle's cut points, each named by its column's cause, the earlier square's
-/// corner. That every name finds its element, in either ring order, and every feature
+/// fmt` on the real kernel, fingerprints and all: a square lofted to a point; a closed ruled
+/// ring of a circle and two squares drawn with the same point IDs, with a plane through three
+/// of the circle's cut points, each named by its column's cause, the earlier square's corner;
+/// and a ruled point, square, point, with a sketch on a lower wall by both the wall's ends. That every name finds its element, in either ring order, and every feature
 /// rebuilds to its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
 fn fixture_10() -> String {
     let path = format!(
@@ -609,7 +609,7 @@ fn the_scheme_10_fixture_reads_and_writes_back_byte_for_byte_and_is_valid_by_the
         .count(),
         1
     );
-    for (kind, count) in [("loft", 2), ("sketch", 5), ("plane", 5)] {
+    for (kind, count) in [("loft", 3), ("sketch", 9), ("plane", 7)] {
         assert_eq!(
             document
                 .features
@@ -620,11 +620,19 @@ fn the_scheme_10_fixture_reads_and_writes_back_byte_for_byte_and_is_valid_by_the
             "{kind}"
         );
     }
-    assert_eq!(document.features.len(), 12);
+    assert_eq!(document.features.len(), 19);
     // The pyramid, open, to a point section; the ring, closed and ruled, its two squares
     // drawn alike.
     assert!(text.contains("\"sections\": [\"s0000001\", \"s0000002\"],\n      \"ruled\": true,\n      \"closed\": false"));
     assert!(text.contains("\"sections\": [\"s0000003\", \"s0000004\", \"s0000005\"],\n      \"ruled\": true,\n      \"closed\": true"));
+    // The double pyramid, ruled, a point at each end, and a sketch on its lower wall by both
+    // the wall's ends: the point below and the square's side (Fable, 2026-12-13, N14).
+    assert!(text.contains("\"sections\": [\"s0000006\", \"s0000007\", \"s0000008\"],\n      \"ruled\": true,\n      \"closed\": false"));
+    assert_eq!(
+        text.matches("\"plane\": {\"face\": \"k0000003.loft.Face(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Edge.na000001)\", \"x\": \"+x\", \"reversed\": false}")
+            .count(),
+        1
+    );
     Checked::new(document).unwrap();
     let schema: serde_json::Value = serde_json::from_str(&schema().unwrap()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();

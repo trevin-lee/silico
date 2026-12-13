@@ -1155,7 +1155,15 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
     //       (the field (0, 0, z) gives the same, 4833.246763043),
     //     area = sum of the integral of |P_s x P_t| = 2882.028847032,
     //     x of the centre = (sum of the integral of (x^2 / 2) n_x) / V = -0.792401654,
-    //   the same in either ring order; its y and z 0 by its symmetries.
+    //   the same in either ring order; its y and z 0 by its symmetries;
+    // - the double pyramid, ruled: a point at (40, 0, 0), a square of side 10 about
+    //   (40, 0, 10), and a point at (40, 0, 20), two pyramids of base 100 and height 10:
+    //   volume 2 x 100 x 10 / 3 = 2000/3; area eight triangles of base 10 and slant height
+    //   sqrt(10^2 + 5^2) = sqrt(125), 8 x 5 sqrt(125) = 200 sqrt(5) = 447.213595; centre
+    //   (40, 0, 10) by its symmetry; box [35, -5, 0, 45, 5, 20]; 8 faces (four walls to each
+    //   point, flat triangles with no degenerate edge), 12 edges (four sides and eight to
+    //   the points), and 6 vertices. A sketch on its lower wall by the wall's name, both its
+    //   ends (Fable, 2026-12-13, N14).
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../silico-core/tests/contract/naming-scheme-10.silico");
     let committed = std::fs::read_to_string(&fixture).unwrap();
@@ -1216,6 +1224,39 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
             ring["vertices"].as_u64()
         ),
         (Some(15), Some(30), Some(15))
+    );
+    let double = fingerprint("k0000003");
+    near(
+        &double["volume"],
+        2000.0 / 3.0,
+        "the double pyramid's volume",
+    );
+    near(
+        &double["area"],
+        200.0 * 5f64.sqrt(),
+        "the double pyramid's area",
+    );
+    for (axis, hand) in [40.0, 0.0, 10.0].into_iter().enumerate() {
+        near(&double["center"][axis], hand, "the double pyramid's centre");
+    }
+    for (place, hand) in [35.0, -5.0, 0.0, 45.0, 5.0, 20.0].into_iter().enumerate() {
+        near(&double["bbox"][place], hand, "the double pyramid's box");
+    }
+    assert_eq!(
+        (
+            double["faces"].as_u64(),
+            double["edges"].as_u64(),
+            double["vertices"].as_u64()
+        ),
+        (Some(8), Some(12), Some(6))
+    );
+    let lower_wall =
+        "k0000003.loft.Face(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Edge.na000001)";
+    assert_eq!(
+        committed
+            .matches(&format!("\"plane\": {{\"face\": \"{lower_wall}\""))
+            .count(),
+        1
     );
 
     // The plane through three of the circle's cut points names each by its column's cause, the
@@ -1286,4 +1327,22 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
             "{out}"
         );
     }
+    // And the wall's name as a smooth loft would give it, its side alone, without the point
+    // at its end, names nothing: a `reference_broken` of the sketch on it.
+    let smooth = committed.replacen(
+        lower_wall,
+        "k0000003.loft.Face(G s0000007.sketch.Edge.na000001)",
+        1,
+    );
+    assert_ne!(smooth, committed);
+    std::fs::write(&file, &smooth).unwrap();
+    let broken = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&broken.stdout);
+    assert_eq!(broken.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(r#""code":"reference_broken""#)
+            && out.contains(r#""feature":"s0000009""#)
+            && out.contains(r#""total":1"#),
+        "{out}"
+    );
 }

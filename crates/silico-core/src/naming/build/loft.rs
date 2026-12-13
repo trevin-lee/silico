@@ -3,10 +3,13 @@
 //! name doesn't hang on which way a curve was drawn, where its arcs begin, or the loft's
 //! direction.
 //!
-//! - **A wall face** by the curves it joins: ruled, its curves on the two sections it joins;
-//!   smooth, on the first and last; and, where two walls would be named alike (pieces of one
-//!   cut curve), the cause of the column each starts from, walking each loop
-//!   counter-clockwise as the first face section's sketch sees it.
+//! - **A wall face** by the ends of what it joins: ruled, both ends of its span, a face
+//!   section's curve or a point section's point (the apex on its boundary), so a wall's
+//!   name never hangs on what's at the span's other end; smooth, its curves on the first and
+//!   last face sections; and, where two walls would be named alike (pieces of one cut
+//!   curve), the cause of the column each starts from, walking each loop counter-clockwise
+//!   as the first face section's sketch sees it. Toggling `ruled` on a loft with a point
+//!   section renames its walls, loudly (N14's residual).
 //! - **A side edge** by its two ends, each a corner (its section's own vertex in the column)
 //!   or else the curve that end cuts (a point section's apex its point), and, where neither
 //!   end is a corner, the column's cause.
@@ -15,6 +18,9 @@
 //!   apex by its point.
 //! - **A section's edge**: an uncut curve's by the curve; a cut curve's piece from the faces
 //!   it bounds, as the builder names an edge from above.
+//! - **A degenerate edge** (both its ends at one apex): by the apex and the one wall it
+//!   bounds, that wall's whole name a source, found by the topology's sets, never by a place
+//!   among the wall's edges, which reversing the sections would swap.
 //! - **The end faces**: the first section's face modified, the last's generated, as a pad's.
 //!
 //! A column's cause is its corner on the first section, if it has one there; or else, open,
@@ -27,7 +33,7 @@ use std::sync::Arc;
 
 use super::{Builder, MOST_SOURCES, element, element_ref, rank};
 use crate::document::{ElementId, FeatureId};
-use crate::kernel::{ElementKind, ElementRef, History};
+use crate::kernel::{ElementKind, ElementRef, History, Topology};
 use crate::loft::Corner;
 use crate::naming::{ElementMap, Name, OpCode, Raw, Relation, Source, Stage, TypeWord};
 
@@ -136,12 +142,38 @@ impl ElementMap {
                 }
             }
         }
+        // Each point section's apex, by the section it is, found by what the history says
+        // the point became.
+        let apexes: BTreeMap<ElementRef, usize> = from
+            .iter()
+            .filter(|(result, _)| result.kind == ElementKind::Vertex)
+            .filter_map(|(&result, parts)| {
+                parts
+                    .iter()
+                    .find_map(|&(k, part, _)| (part == Part::Apex).then_some((result, k)))
+            })
+            .collect();
+        let topology = &lofted.topology;
         // Each element's name; the walls' last, so those named alike are found together.
         let mut walls: Vec<(ElementRef, Vec<Keyed>, (Chain, usize))> = Vec::new();
         for (&result, parts) in &from {
             let keyed = match result.kind {
                 ElementKind::Face => match namer.wall(parts) {
-                    Some((keyed, start)) => {
+                    Some((mut keyed, start)) => {
+                        // A ruled wall joins the two ends of its span: a point section's
+                        // point too, the apex on its boundary.
+                        if ruled {
+                            for k in apexes_on(topology, result, &apexes) {
+                                if let Some(apex) = namer.apex(k) {
+                                    keyed.push((
+                                        rank(ElementKind::Vertex),
+                                        k,
+                                        apex,
+                                        Relation::Generated,
+                                    ));
+                                }
+                            }
+                        }
                         walls.push((result, keyed, start));
                         continue;
                     }
@@ -171,6 +203,40 @@ impl ElementMap {
             if let Some(name) = derived(&feature, operation, ElementKind::Face, keyed) {
                 let name = builder.bounded(result, name);
                 builder.set(result, name);
+            }
+        }
+        // Each edge with both ends at one apex (a wall's degenerate edge there): by the apex
+        // and the one wall it bounds, never by a place among the wall's edges, which the
+        // sections reversed would swap.
+        for (e, ends) in topology.edge_vertices.iter().enumerate() {
+            let ends: BTreeSet<u32> = ends.iter().copied().collect();
+            let mut ends = ends.into_iter();
+            let (Some(end), None) = (ends.next(), ends.next()) else {
+                continue;
+            };
+            let Some(&k) = apexes.get(&element_ref(ElementKind::Vertex, end)) else {
+                continue;
+            };
+            let edge = element(ElementKind::Edge, e);
+            let mut bounding = topology
+                .face_edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edges)| edges.contains(&edge.index))
+                .map(|(f, _)| element(ElementKind::Face, f));
+            let (Some(wall), None) = (bounding.next(), bounding.next()) else {
+                continue;
+            };
+            let (Some(apex), Some(wall)) = (namer.apex(k), builder.primary(wall)) else {
+                continue;
+            };
+            let keyed = vec![
+                (rank(ElementKind::Vertex), k, apex, Relation::Generated),
+                (rank(ElementKind::Face), k, wall, Relation::Generated),
+            ];
+            if let Some(name) = derived(&feature, operation, ElementKind::Edge, keyed) {
+                let name = builder.bounded(edge, name);
+                builder.set(edge, name);
             }
         }
         builder.named_from_above(lofted);
@@ -252,6 +318,30 @@ fn shape_parts(
     }
     parts.insert(element(ElementKind::Face, 0), Part::Face);
     parts
+}
+
+/// The sections whose apex lies on face `face`'s boundary, by `topology`'s sets alone.
+fn apexes_on(
+    topology: &Topology,
+    face: ElementRef,
+    apexes: &BTreeMap<ElementRef, usize>,
+) -> BTreeSet<usize> {
+    let Some(edges) = face
+        .index
+        .checked_sub(1)
+        .and_then(|f| topology.face_edges.get(f as usize))
+    else {
+        return BTreeSet::new();
+    };
+    edges
+        .iter()
+        .filter_map(|&e| {
+            e.checked_sub(1)
+                .and_then(|e| topology.edge_vertices.get(e as usize))
+        })
+        .flatten()
+        .filter_map(|&v| apexes.get(&element_ref(ElementKind::Vertex, v)).copied())
+        .collect()
 }
 
 /// What a loft's names are made of: its sections, and each column's corner on each.

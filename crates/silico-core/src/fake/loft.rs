@@ -8,14 +8,15 @@
 //! and only its end sections' loops. Each column is a side edge in each span (or one through
 //! a smoothed loft), each end face section an end face (none when closed), each point a
 //! vertex, and a point meets each wall at a degenerate edge of its own, OCCT's edge at a
-//! cone's apex: in a smoothed loft at every column, in a ruled one only where the loop is one
-//! edge (a circle), a ruled pyramid's walls meeting at the point alone.
+//! cone's apex: in a smoothed loft at every column, in a ruled one only where the next
+//! section's piece in that column is curved (a circle, or an arc of one cut), a ruled
+//! pyramid's flat walls meeting at the point alone.
 //!
 //! Numbered: the first end face, the walls span by span (each span's outer columns, then its
 //! hole's), the last end face; the loops' edges section by section (outer, then hole), then
 //! the side edges span by span, then the apex edges; the loops' vertices, then the points'.
 
-use silico_protocol::{FaceFacts, LoopFacts, area_and_perimeter, vec3};
+use silico_protocol::{Curve, FaceFacts, LoopFacts, area_and_perimeter, vec3};
 
 use super::{
     ElementCounts, ElementFate, ElementRef, FaceRegions, FacesLayout, InputHistory, Measured,
@@ -77,8 +78,9 @@ struct Numbers {
     points: Vec<usize>,
     first_end: Option<u32>,
     last_end: Option<u32>,
-    /// Whether each point has an apex edge in each column (see the module's note).
-    apexed: bool,
+    /// Each point's columns that have an apex edge (see the module's note), by the point's
+    /// place among the points, in the order the apex edges are numbered.
+    apexed: Vec<(u32, u32)>,
     /// Where the walls, side edges, apex edges, and points' vertices start, less one.
     walls: u32,
     sides: u32,
@@ -114,12 +116,33 @@ impl Numbers {
         let loops = number(looped.len()) * columns;
         let sides = loops;
         let apexes = sides + rows * columns;
-        let apexed = !ruled || (outer == 1 && hole == 0);
-        let apex_count = if apexed {
-            number(points.len()) * columns
-        } else {
-            0
+        // A point's apex edge in column c: every column smoothed; ruled, where the piece
+        // of the section beside the point is curved.
+        let curved = |k: usize, c: u32| match sections.get(k) {
+            Some(Section::Face(regions)) => regions.regions.first().is_some_and(|region| {
+                let piece = if c < outer {
+                    region.outer.get(c as usize)
+                } else {
+                    region
+                        .holes
+                        .first()
+                        .and_then(|h| h.get((c - outer) as usize))
+                };
+                piece.is_some_and(|curve| !matches!(curve, Curve::Line { .. }))
+            }),
+            _ => false,
         };
+        let apexed: Vec<(u32, u32)> = points
+            .iter()
+            .enumerate()
+            .flat_map(|(p, &k)| (0..columns).map(move |c| (p, k, c)))
+            .filter(|&(_, k, c)| {
+                let beside = if k == 0 { 1 } else { k.saturating_sub(1) };
+                !ruled || curved(beside, c)
+            })
+            .map(|(p, _, c)| (number(p), c))
+            .collect();
+        let apex_count = number(apexed.len());
         Numbers {
             n,
             ruled,
@@ -216,8 +239,8 @@ impl Numbers {
     /// The apex edge of the point section `k` in column `c`, if it has one.
     fn apex(&self, k: usize, c: u32) -> Option<u32> {
         let p = self.point_place(k)?;
-        self.apexed
-            .then_some(self.apexes + p * self.columns() + c + 1)
+        let at = self.apexed.iter().position(|&a| a == (p, c))?;
+        Some(self.apexes + number(at) + 1)
     }
 }
 

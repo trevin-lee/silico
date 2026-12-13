@@ -434,12 +434,14 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
         "x0000001.helix.Vertex(G turn1 s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001))",
         "x0000001.helix.Face(G s0000001.sketch.Face1)",
         "y0000001.helix_cut.Edge(G turn2 s0000002.sketch.Vertex.pb000003)",
-        // The loft's (N14): a point section's apex; the first end face; a cut point on the
+        // The loft's (N14): a point section's apex; a ruled wall to it by its side and the
+        // point (Fable, 2026-12-13); the first end face; a cut point on the
         // circle by its column's cause, the earlier square's corner (the two squares share
         // their IDs, so the least sketch ID decides); the square's point at angle 0 by the
         // circle's vertex there and the side it cuts; and a loft cut's wall by its two
         // sections' sides and its side edge by their corners.
         "k0000001.loft.Vertex(G s0000002.sketch.Vertex.pp000001)",
+        "k0000001.loft.Face(G s0000002.sketch.Vertex.pp000001, G s0000001.sketch.Edge.na000001)",
         "k0000001.loft.Face(M s0000001.sketch.Face1)",
         "k0000002.loft.Vertex(G s0000004.sketch.Vertex.pa000001, G s0000003.sketch.Edge.ca000001)",
         "k0000002.loft.Vertex(G s0000003.sketch.Vertex(U s0000003.sketch.Edge.ca000001), G s0000004.sketch.Edge.na000002)",
@@ -460,7 +462,7 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
             "silico naming 10\n",
-            "8339212ba67c15ff912eb7d90b38f0d5104ca72dc53be16299f034f7b5f85dda"
+            "7dca4d63fd869658073590a5ed29b0b6d346d609287db055389955f9893e1172"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
     );
