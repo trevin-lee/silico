@@ -863,12 +863,12 @@ fn a_circle_section_cut_past_a_kilometre_is_refused_naming_its_section_and_curve
     assert_eq!(error.elements(), ["ca000001"], "{error:?}");
     assert_eq!(
         error.message(),
-        "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [1000500.0, 0.0] on its plane, [1000500.0, 0.0, 0.0] in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be"
+        "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [1000500.0, 0.0] in its sketch, [1000500.0, 0.0, 0.0] in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be"
     );
     assert_eq!(
         error.suggestion(),
         Some(
-            "draw the sketch's circles and arcs within a kilometre of its plane's origin and the model's, or loft between other sections"
+            "draw the sketch within a kilometre of its plane's origin and the model's, or loft between other sections"
         )
     );
     // The same circle radius 1,000, reaching (1,000,000, 0) at its vertex: within, lofted.
@@ -888,4 +888,141 @@ fn a_circle_section_cut_past_a_kilometre_is_refused_naming_its_section_and_curve
         "{:?}",
         model.outcome(&id("k0000001"))
     );
+}
+
+/// A stadium `id` on xy: lines at x = ±1000 from y − 300 to y + 300, closed by arcs
+/// aa000001 (above, centred (0, y + 300)) and aa000002 (below), each of radius 1000.
+fn far_stadium(id: &str, y: f64) -> String {
+    let (lo, hi) = (y - 300.0, y + 300.0);
+    format!(
+        r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "Stadium", "plane": "xy", "points": [{{"id": "pa000001", "x": 1000, "y": {lo}, "construction": false}}, {{"id": "pa000002", "x": 1000, "y": {hi}, "construction": false}}, {{"id": "pa000003", "x": -1000, "y": {hi}, "construction": false}}, {{"id": "pa000004", "x": -1000, "y": {lo}, "construction": false}}, {{"id": "pc000001", "x": 0, "y": {hi}, "construction": false}}, {{"id": "pc000002", "x": 0, "y": {lo}, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}, {{"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false}}], "circles": [], "arcs": [{{"id": "aa000001", "center": "pc000001", "start": "pa000002", "end": "pa000003", "construction": false}}, {{"id": "aa000002", "center": "pc000002", "start": "pa000004", "end": "pa000001", "construction": false}}], "constraints": []}}"#
+    )
+}
+
+/// A triangle `id` on xy about (0, y), its vertex 500 out toward the stadium's bulging arc
+/// (up for y > 0, down for y < 0).
+fn far_triangle(id: &str, y: f64) -> String {
+    let s = y.signum();
+    polygon(
+        id,
+        "xy",
+        &[
+            [0.0, y + s * 500.0],
+            [433.0, y - s * 250.0],
+            [-433.0, y - s * 250.0],
+        ],
+    )
+}
+
+#[test]
+fn an_arc_cut_past_a_kilometre_is_refused_naming_its_own_section_and_curve() {
+    // Review round 3, M6.L3: the stadium's arc toward the far side, cut where the
+    // triangle's vertex falls (y ± 1300 past ±999,000), is named, whichever section the
+    // stadium is, and never the loop's first curve.
+    for (y, arc) in [(999_000.0, "aa000001"), (-999_000.0, "aa000002")] {
+        for triangle_first in [false, true] {
+            let engine = engine();
+            let mut features = vec![];
+            let (a, b) = if triangle_first {
+                (far_triangle("s0000001", y), far_stadium("s0000002", y))
+            } else {
+                (far_stadium("s0000001", y), far_triangle("s0000002", y))
+            };
+            features.push(a);
+            features.extend(at(b, "s0000002", 30.0));
+            features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+            let model = published(&engine, &features);
+            let error = failure(&model, "k0000001");
+            let k = usize::from(triangle_first);
+            assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+            assert_eq!(
+                error.parameter(),
+                Some(format!("sections.{k}").as_str()),
+                "{error:?}"
+            );
+            assert_eq!(error.elements(), [arc], "{error:?}");
+            assert!(
+                error
+                    .message()
+                    .contains(&format!("section {k}, sketch s000000{}", k + 1)),
+                "{error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_circle_within_reach_on_its_plane_but_placed_past_it_in_the_model_is_refused() {
+    // Review round 3, M6.L3: the faces request judges a section on its plane alone, so
+    // the model's reach is the loft's own check. Planes 999,000 and 999,030 below one
+    // turned 45° about x, the circle at (400,000, 0), radius 20,000, in a sketch whose x
+    // runs along +y: its vertex (420,000, 0) is within reach in the sketch, at about
+    // (0, 1,003,384, −409,415) in the model.
+    let engine = engine();
+    let x_y = |s: String, plane: &str| {
+        s.replace(
+            r#""plane": "xy""#,
+            &format!(r#""plane": {{"feature": "{plane}", "x": "+y", "reversed": false}}"#),
+        )
+    };
+    let features = vec![
+        tilted("w0000001", 45.0),
+        offset_from("w0000002", "w0000001", -999_000.0),
+        offset_from("w0000003", "w0000001", -999_030.0),
+        x_y(
+            circles("s0000001", "xy", &[([400_000.0, 0.0], 20_000.0)]),
+            "w0000002",
+        ),
+        x_y(
+            rectangle("s0000002", "xy", [399_000.0, -1_000.0], 2_000.0, 2_000.0),
+            "w0000003",
+        ),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &features);
+    let error = failure(&model, "k0000001");
+    assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+    assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
+    assert_eq!(error.elements(), ["ca000001"], "{error:?}");
+    // The section runs against its sketch's normal, so it's sent flipped: the point is
+    // said as the sketch has it.
+    assert!(
+        error.message().starts_with(
+            "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [420000.0, 0.0] in its sketch, ["
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_hole_cut_past_a_kilometre_is_refused_naming_the_hole() {
+    // Review round 3, M6.L3: the hole is cut where the triangle hole's vertex falls,
+    // (0, 1,000,300), its outer loop all within reach.
+    let engine = engine();
+    let first = circles(
+        "s0000001",
+        "xy",
+        &[([0.0, 999_000.0], 1_500.0), ([0.0, 999_800.0], 500.0)],
+    );
+    let second = polygon(
+        "s0000002",
+        "xy",
+        &[[0.0, 999_950.0], [-130.0, 999_725.0], [130.0, 999_725.0]],
+    )
+    .replace(
+        r#""points": ["#,
+        r#""points": [{"id": "pc000001", "x": 0, "y": 999000, "construction": false}, "#,
+    )
+    .replace(
+        r#""circles": []"#,
+        r#""circles": [{"id": "ca000001", "center": "pc000001", "radius": 1500, "construction": false}]"#,
+    );
+    let mut features = vec![first];
+    features.extend(at(second, "s0000002", 30.0));
+    features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let model = published(&engine, &features);
+    let error = failure(&model, "k0000001");
+    assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+    assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
+    assert_eq!(error.elements(), ["ca000002"], "{error:?}");
 }

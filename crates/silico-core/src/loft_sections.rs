@@ -370,7 +370,7 @@ pub fn read(
 
 /// The refusal of the first face section that, as the matching cuts and sends it, has a
 /// point past [`MAX_LENGTH`](silico_protocol::MAX_LENGTH) on any axis, on its plane or
-/// placed in the model: the points the faces request checks (each line's ends, each arc's
+/// placed in the model (said in its sketch's terms, a flipped section's y turned back): the points the faces request checks (each line's ends, each arc's
 /// centre and ends, each circle's centre), so a cut the document never wrote (a circle cut
 /// where another section's vertex falls, out past its centre's reach) is refused naming its
 /// section and its curve, as `face_plane::beyond_reach` refuses a profile on a face, never
@@ -389,6 +389,7 @@ fn beyond_reach(
                 regions,
                 outer_from,
                 hole_from,
+                flipped,
                 ..
             },
             Read::Face { outer, hole },
@@ -414,19 +415,26 @@ fn beyond_reach(
                             continue;
                         }
                         let curve = from.get(i).and_then(|&f| ids.get(f));
+                        // In the sketch's own terms: a flipped section is sent with its y
+                        // reversed.
+                        let drawn = if *flipped {
+                            [point[0], 0.0 - point[1]]
+                        } else {
+                            point
+                        };
                         let named =
                             curve.map_or("a curve".to_owned(), |c| format!("its curve {c}"));
                         let error = Error::new(
                             ErrorCode::InvalidInput,
                             format!(
-                                "{what}'s section {k}, sketch {}, would be sent with a point of {named} at {point:?} on its plane, {placed:?} in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be",
+                                "{what}'s section {k}, sketch {}, would be sent with a point of {named} at {drawn:?} in its sketch, {placed:?} in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be",
                                 inputs[k].sketch
                             ),
                         )
                         .with_feature(feature.as_str())
                         .with_parameter(format!("sections.{k}"))
                         .with_suggestion(
-                            "draw the sketch's circles and arcs within a kilometre of its plane's origin and the model's, or loft between other sections",
+                            "draw the sketch within a kilometre of its plane's origin and the model's, or loft between other sections",
                         );
                         return Err(match curve {
                             Some(c) => error.with_elements([c.to_string()]),
