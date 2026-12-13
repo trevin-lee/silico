@@ -78,7 +78,8 @@ use crate::kernel::{
     Axis, Blob, BooleanOp, BuiltData, ClientId, Clients, CopiesOp, Curve, ElementCounts,
     ElementFate, ElementKind, ElementRef, Ends, FaceRegions, Generation, Hand, History,
     InputHistory, Kernel, KernelRequest, Op, Placement, Primitive, Region, Reported, ShapeData,
-    SketchPlane, SweepKind, ThickJoin, Topology, cone_caps, primitive_counts,
+    SketchPlane, SweepKind, SweepOrientation, SweepPath, ThickJoin, Topology, cone_caps,
+    primitive_counts,
 };
 use crate::pool::{ClientQueues, ClientTask, MAX_WORKERS, Outcome, Pending, deliver};
 use crate::sketch::{DragStarted, SketchSolver, SolveStopper};
@@ -1026,6 +1027,12 @@ fn answer(op: &Op) -> Result<Reply, Error> {
                 },
             )
         }
+        Op::Sweep {
+            faces,
+            path,
+            orientation,
+            placement,
+        } => along(faces, path, *orientation, *placement),
         Op::Revolution {
             faces,
             axis,
@@ -1995,6 +2002,358 @@ impl SweepNumbers {
     }
 }
 
+/// The fake's sweep of `faces`, one face a fake kernel made from a region, along `path`,
+/// refused as the kernel refuses it (its `Refusal`s, worded by the path a worker's reply
+/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, and
+/// a result with no volume (the fake's measures, [`Measured::along`]). The fake has no OCCT
+/// to ask where a loop goes, so it places each at `placement`. Numbered as [`AlongNumbers`]
+/// says.
+fn along(
+    faces: &ShapeData,
+    path: &SweepPath,
+    orientation: SweepOrientation,
+    placement: f64,
+) -> Result<Reply, Error> {
+    use silico_protocol::Refusal;
+    let refused =
+        |refusal| crate::worker::failure_error("Sweep", silico_protocol::Failure::new(refusal));
+    if let Err(invalid) = silico_protocol::check_sweep(path, placement) {
+        return Err(refused(Refusal::InvalidParameter {
+            parameter: invalid.name(None),
+            message: invalid.message,
+        }));
+    }
+    let regions = swept_faces(faces)?;
+    let [_] = regions.regions.as_slice() else {
+        return Err(refused(Refusal::InvalidParameter {
+            parameter: "faces".to_owned(),
+            message: format!(
+                "a sweep along a path takes one face, a profile's region, got {}",
+                regions.regions.len()
+            ),
+        }));
+    };
+    if Measured::along(&regions, path, orientation).volume == 0.0 {
+        return Err(refused(Refusal::ResultInvalid {
+            operation: silico_protocol::Operation::Sweep,
+            edges: Vec::new(),
+        }));
+    }
+    let layout = FacesLayout::of(&regions);
+    let numbers = AlongNumbers::of(&layout, path);
+    let (inputs, ends) = numbers.raw();
+    let history = History {
+        inputs,
+        result: numbers.counts(),
+        ends,
+        topology: numbers.topology(&layout),
+        cells: Vec::new(),
+    };
+    let made = Symbolic(vec![
+        Step::Faces(Box::new(regions)),
+        Step::Along {
+            input: 0,
+            path: Box::new(path.clone()),
+            orientation,
+            placement,
+        },
+    ]);
+    Ok(Reply::Built(BuiltData {
+        shape: made.shape(),
+        history,
+    }))
+}
+
+/// How the fake numbers a sweep along a path's result, from its face's E edges and V
+/// vertices and its path's C curves and P points (an open path's C + 1, a closed one's C; a
+/// circle's one). Along curve c (from 1): the wall of edge e is face (c − 1)E + e, the rail of
+/// vertex v edge (c − 1)V + v. At point k (from 0): the section of edge e is edge CV + kE + e,
+/// and vertex v's is vertex kV + v. An open path's start face is CE + 1 and its end CE + 2;
+/// its start and end are its points 0 and P − 1. The one solid is 1. Reported as the
+/// kernel's worker reports them, OCCT's history alone ([`AlongNumbers::raw`]), which the
+/// core pairs ([`History::paired_path_sweep`]) into what [`AlongNumbers::fates`] has, with
+/// OCCT's positions: a profile element's along the path by curve, at a joint by the joint's
+/// number along the path (a closed path's point k its k + 1), and at the ends 1; a path
+/// element's by the profile element's number.
+struct AlongNumbers {
+    curves: u32,
+    edges: u32,
+    vertices: u32,
+    closed: bool,
+}
+
+impl AlongNumbers {
+    fn of(layout: &FacesLayout, path: &SweepPath) -> Self {
+        Self {
+            curves: u32::try_from(path.curves.len()).unwrap_or(u32::MAX),
+            edges: layout.counts.edges,
+            vertices: layout.counts.vertices,
+            closed: path.is_closed(),
+        }
+    }
+
+    fn points(&self) -> u32 {
+        if self.closed {
+            self.curves
+        } else {
+            self.curves.saturating_add(1)
+        }
+    }
+
+    fn counts(&self) -> ElementCounts {
+        let (c, e, v, p) = (self.curves, self.edges, self.vertices, self.points());
+        let ends = if self.closed { 0 } else { 2 };
+        ElementCounts {
+            faces: c.saturating_mul(e).saturating_add(ends),
+            edges: c.saturating_mul(v).saturating_add(p.saturating_mul(e)),
+            vertices: p.saturating_mul(v),
+            solids: 1,
+        }
+    }
+
+    fn wall(&self, edge: u32, curve: u32) -> u32 {
+        (curve - 1) * self.edges + edge
+    }
+
+    fn rail(&self, vertex: u32, curve: u32) -> u32 {
+        (curve - 1) * self.vertices + vertex
+    }
+
+    fn section(&self, point: u32, edge: u32) -> u32 {
+        self.curves * self.vertices + point * self.edges + edge
+    }
+
+    fn vertex(&self, point: u32, vertex: u32) -> u32 {
+        point * self.vertices + vertex
+    }
+
+    /// The point curve c (from 1) ends at.
+    fn end_of(&self, curve: u32) -> u32 {
+        curve % self.points()
+    }
+
+    /// Whether point k is one of an open path's two ends.
+    #[cfg(test)]
+    fn is_end(&self, point: u32) -> bool {
+        !self.closed && (point == 0 || point + 1 == self.points())
+    }
+
+    /// The position the core's pairing gives what lies at point k: an end's 1, a joint's its number
+    /// along the path.
+    #[cfg(test)]
+    fn at(&self, point: u32) -> u32 {
+        match (self.closed, self.is_end(point)) {
+            (true, _) => point + 1,
+            (false, true) => 1,
+            (false, false) => point,
+        }
+    }
+
+    /// The history as the kernel's worker reports it, OCCT's alone (its raw form,
+    /// [`History::paired_path_sweep`]): the profile's face (input 0) reporting nothing, each
+    /// profile edge generating its walls along curves 1 to C at positions 1 to C, each
+    /// profile vertex its rails so, each path curve the walls along it at the positions of
+    /// their edges, and each path point (an open path's ends too) its section edges at the
+    /// positions of their edges; and an open path's start and end faces as the ends.
+    fn raw(&self) -> (Vec<InputHistory>, Ends) {
+        use ElementKind::{Edge, Face};
+        let (c, e, v, p) = (self.curves, self.edges, self.vertices, self.points());
+        let r = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        let fate = |mut generated: Vec<Reported>| {
+            generated.sort();
+            ElementFate {
+                kept: None,
+                modified: Vec::new(),
+                generated,
+            }
+        };
+        let profile = InputHistory {
+            faces: vec![ElementFate::default()],
+            edges: (1..=e)
+                .map(|i| fate((1..=c).map(|k| r(Face, self.wall(i, k), k)).collect()))
+                .collect(),
+            vertices: (1..=v)
+                .map(|j| fate((1..=c).map(|k| r(Edge, self.rail(j, k), k)).collect()))
+                .collect(),
+        };
+        let path = InputHistory {
+            faces: Vec::new(),
+            edges: (1..=c)
+                .map(|k| fate((1..=e).map(|i| r(Face, self.wall(i, k), i)).collect()))
+                .collect(),
+            vertices: (0..p)
+                .map(|k| fate((1..=e).map(|i| r(Edge, self.section(k, i), i)).collect()))
+                .collect(),
+        };
+        let ends = if self.closed {
+            Ends::default()
+        } else {
+            Ends {
+                start: vec![c * e + 1],
+                end: vec![c * e + 2],
+            }
+        };
+        (vec![profile, path], ends)
+    }
+
+    /// The profile's face's history (input 0) and the path's (input 1), paired as the core
+    /// pairs the kernel's: by the numbering alone, so a test can hold the core's pairing of
+    /// [`AlongNumbers::raw`] to it.
+    #[cfg(test)]
+    fn fates(&self) -> Vec<InputHistory> {
+        use ElementKind::{Edge, Face, Solid, Vertex};
+        let (c, e, v, p) = (self.curves, self.edges, self.vertices, self.points());
+        let r = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        let fate = |modified: Vec<Reported>, mut generated: Vec<Reported>| {
+            generated.sort();
+            ElementFate {
+                kept: None,
+                modified,
+                generated,
+            }
+        };
+        let open = !self.closed;
+        let last = p - 1;
+        let joints: Vec<u32> = (0..p).filter(|&k| !self.is_end(k)).collect();
+        let face = {
+            let mut generated = vec![r(Solid, 1, 1)];
+            if open {
+                generated.push(r(Face, c * e + 2, 1));
+            }
+            let modified = if open {
+                vec![r(Face, c * e + 1, 1)]
+            } else {
+                Vec::new()
+            };
+            fate(modified, generated)
+        };
+        let edges = (1..=e)
+            .map(|i| {
+                let mut generated: Vec<Reported> =
+                    (1..=c).map(|k| r(Face, self.wall(i, k), k)).collect();
+                generated.extend(
+                    joints
+                        .iter()
+                        .map(|&k| r(Edge, self.section(k, i), self.at(k))),
+                );
+                let mut modified = Vec::new();
+                if open {
+                    modified.push(r(Edge, self.section(0, i), 1));
+                    generated.push(r(Edge, self.section(last, i), 1));
+                }
+                fate(modified, generated)
+            })
+            .collect();
+        let vertices = (1..=v)
+            .map(|j| {
+                let mut generated: Vec<Reported> =
+                    (1..=c).map(|k| r(Edge, self.rail(j, k), k)).collect();
+                generated.extend(
+                    joints
+                        .iter()
+                        .map(|&k| r(Vertex, self.vertex(k, j), self.at(k))),
+                );
+                let mut modified = Vec::new();
+                if open {
+                    modified.push(r(Vertex, self.vertex(0, j), 1));
+                    generated.push(r(Vertex, self.vertex(last, j), 1));
+                }
+                fate(modified, generated)
+            })
+            .collect();
+        let profile = InputHistory {
+            faces: vec![face],
+            edges,
+            vertices,
+        };
+        let path = InputHistory {
+            faces: Vec::new(),
+            edges: (1..=c)
+                .map(|k| {
+                    let walls = (1..=e).map(|i| r(Face, self.wall(i, k), i));
+                    let rails = (1..=v).map(|j| r(Edge, self.rail(j, k), j));
+                    fate(Vec::new(), walls.chain(rails).collect())
+                })
+                .collect(),
+            vertices: (0..p)
+                .map(|k| {
+                    if self.is_end(k) {
+                        return ElementFate::default();
+                    }
+                    let sections = (1..=e).map(|i| r(Edge, self.section(k, i), i));
+                    let at = (1..=v).map(|j| r(Vertex, self.vertex(k, j), j));
+                    fate(Vec::new(), sections.chain(at).collect())
+                })
+                .collect(),
+        };
+        vec![profile, path]
+    }
+
+    /// How the result's elements bound each other, by the numbering above, from the face's.
+    fn topology(&self, layout: &FacesLayout) -> Topology {
+        let (c, p) = (self.curves, self.points());
+        let input = &layout.topology;
+        let sorted = |mut list: Vec<u32>| {
+            list.sort_unstable();
+            list.dedup();
+            list
+        };
+        let ends_of = |i: u32| -> &[u32] {
+            input
+                .edge_vertices
+                .get(i as usize - 1)
+                .map_or(&[], Vec::as_slice)
+        };
+        let mut topology = Topology::default();
+        // Each wall: its edge's sections where its curve starts and ends, and its edge's
+        // vertices' rails along its curve.
+        for k in 1..=c {
+            for i in 1..=self.edges {
+                let mut edges = vec![self.section(k - 1, i), self.section(self.end_of(k), i)];
+                edges.extend(ends_of(i).iter().map(|&j| self.rail(j, k)));
+                let edges = sorted(edges);
+                topology.face_edges.push(edges.clone());
+                topology.outer_edges.push(edges);
+            }
+        }
+        // An open path's start and end: the face's own, at its first and last points.
+        if !self.closed {
+            for point in [0, p - 1] {
+                for (all, outer) in input.face_edges.iter().zip(&input.outer_edges) {
+                    let at = |list: &Vec<u32>| {
+                        sorted(list.iter().map(|&i| self.section(point, i)).collect())
+                    };
+                    topology.face_edges.push(at(all));
+                    topology.outer_edges.push(at(outer));
+                }
+            }
+        }
+        for k in 1..=c {
+            for j in 1..=self.vertices {
+                topology.edge_vertices.push(sorted(vec![
+                    self.vertex(k - 1, j),
+                    self.vertex(self.end_of(k), j),
+                ]));
+            }
+        }
+        for point in 0..p {
+            for i in 1..=self.edges {
+                topology.edge_vertices.push(sorted(
+                    ends_of(i).iter().map(|&j| self.vertex(point, j)).collect(),
+                ));
+            }
+        }
+        topology.solid_faces = vec![(1..=self.counts().faces).collect()];
+        topology
+    }
+}
+
 /// The fake's copies of `tool` at `placements`, with `base`: every element of the base and
 /// of each copy kept, the base's numbered first, then each copy's after the copy before it,
 /// as the fake's boolean keeps its inputs'; with `with_tool`, the tool where it is first, as
@@ -2502,6 +2861,13 @@ enum Step {
         input: usize,
         sweep: Sweep,
     },
+    /// A sweep of the one face of the step before it along `path` ([`along`]).
+    Along {
+        input: usize,
+        path: Box<SweepPath>,
+        orientation: SweepOrientation,
+        placement: f64,
+    },
     /// Copies of `tool` at `placements`, fused into or cut from `base`, as a boolean's
     /// inputs are laid out: the base's steps, then the tool's, which end just before it.
     /// With `with_tool`, the tool where it is is combined too, before its copies.
@@ -2664,6 +3030,17 @@ impl Symbolic {
                 input: input + shift,
                 sweep,
             },
+            Step::Along {
+                input,
+                path,
+                orientation,
+                placement,
+            } => Step::Along {
+                input: input + shift,
+                path,
+                orientation,
+                placement,
+            },
             Step::Dress {
                 chamfer,
                 input,
@@ -2747,6 +3124,12 @@ impl Symbolic {
                         text.push_str(&format!(" {value}"));
                     }
                 }
+                Step::Along {
+                    input,
+                    path,
+                    orientation,
+                    placement,
+                } => text.push_str(&along_line(*input, path, *orientation, *placement)),
                 Step::Dress {
                     chamfer,
                     input,
@@ -2857,6 +3240,21 @@ impl Symbolic {
                 | Step::Draft { input, .. } => (index > 0 && *input == index - 1)
                     .then(|| sizes.get(*input).map(|s| s + 1))
                     .flatten(),
+                // One face, swept along a path: the step just before, made into something
+                // with a volume.
+                Step::Along {
+                    input,
+                    path,
+                    orientation,
+                    placement: _,
+                } => (index > 0
+                    && *input == index - 1
+                    && matches!(
+                        steps.get(*input),
+                        Some(Step::Faces(regions)) if regions.regions.len() == 1
+                            && Measured::along(regions, path, *orientation).volume != 0.0
+                    ))
+                .then_some(2),
                 // Faces, and only faces, are swept: the step just before.
                 Step::Sweep { input, sweep } => (index > 0
                     && *input == index - 1
@@ -3043,6 +3441,14 @@ impl Symbolic {
                     }
                     _ => Default::default(),
                 },
+                Step::Along { input, path, .. } => match self.0.get(*input) {
+                    Some(Step::Faces(regions)) => {
+                        let layout = FacesLayout::of(regions);
+                        let numbers = AlongNumbers::of(&layout, path);
+                        (numbers.topology(&layout), numbers.counts())
+                    }
+                    _ => Default::default(),
+                },
                 Step::Boolean { op, base, tool } => {
                     let ((mut topology, a), (tool, b)) = (of(*base), of(*tool));
                     let counts = boolean_counts(*op, a, b);
@@ -3150,6 +3556,15 @@ impl Symbolic {
                     Some(Step::Faces(regions)) => Measured::swept(regions, sweep),
                     _ => Measured::default(),
                 },
+                Step::Along {
+                    input,
+                    path,
+                    orientation,
+                    ..
+                } => match self.0.get(*input) {
+                    Some(Step::Faces(regions)) => Measured::along(regions, path, *orientation),
+                    _ => Measured::default(),
+                },
             };
             measured.push(made);
         }
@@ -3226,6 +3641,22 @@ impl Symbolic {
                         let values: Vec<String> =
                             sweep.values().iter().map(f64::to_string).collect();
                         parts.push(Part::Text(format!(", {})", values.join(", "))));
+                        parts.push(Part::Step(*input));
+                    }
+                    Some(Step::Along {
+                        input,
+                        path,
+                        orientation,
+                        placement,
+                    }) => {
+                        out.push_str("along(");
+                        parts.push(Part::Text(format!(
+                            ", {}, {} {} curves, at {})",
+                            orientation_word(*orientation),
+                            path.plane.word(),
+                            path.curves.len(),
+                            placement + 0.0
+                        )));
                         parts.push(Part::Step(*input));
                     }
                     Some(Step::Dress {
@@ -3362,6 +3793,12 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
             Some(Step::Faces(regions)) => sweep.numbering(&FacesLayout::of(regions)).counts(),
             _ => ElementCounts::default(),
         },
+        Step::Along { input, path, .. } => match steps.get(*input) {
+            Some(Step::Faces(regions)) => {
+                AlongNumbers::of(&FacesLayout::of(regions), path).counts()
+            }
+            _ => ElementCounts::default(),
+        },
     }
 }
 
@@ -3453,20 +3890,74 @@ impl Measured {
                 area += loop_area(curves, contour == 0);
             }
         }
-        // On an origin plane, whose axes point along model space's, the box of the curves in
-        // the sketch's coordinates, its corners placed; on a face frame, in model space.
-        let bounds = match regions.plane {
-            SketchPlane::Face(frame) => frame_box(frame, regions),
-            plane @ (SketchPlane::Xy | SketchPlane::Xz | SketchPlane::Yz) => {
-                let [low, high] = sketch_box(regions);
-                [plane.place(low), plane.place(high)]
-            }
-        };
         Measured {
             volume: 0.0,
             area,
             moment: [0.0; 3],
-            bounds,
+            bounds: curves_bounds(regions),
+        }
+    }
+
+    /// A sweep along a path's measures, the fake's own model, by formula from its face's
+    /// area A and perimeter P and its path's length L. Following the path, by Pappus's
+    /// theorems: A·L, and P·L (and 2A, an open path's ends). Fixed: A times how far the path
+    /// rises out of the face's plane from its first point to its last (a closed path's
+    /// none), and P·L (and 2A). A path in the face's own plane (its plane the face's) has
+    /// none, as the kernel refuses it. Its box the face's and the path's curves' together, and its
+    /// centre that box's.
+    fn along(regions: &FaceRegions, path: &SweepPath, orientation: SweepOrientation) -> Self {
+        let faces = Measured::faces(regions);
+        let mut perimeter = 0.0;
+        for region in &regions.regions {
+            for curves in region.loops() {
+                perimeter += area_and_perimeter(curves).1;
+            }
+        }
+        // The path's length: its curves' lengths summed, as a loop's perimeter is.
+        let length = area_and_perimeter(&path.curves).1;
+        let closed = path.is_closed();
+        let ends = if closed { 0.0 } else { 2.0 * faces.area };
+        // A path in the face's own plane slides the face within it: no volume, either way.
+        let normal = regions.plane.normal();
+        let across = cross(normal, path.plane.normal());
+        let apart = dot(
+            normal,
+            sub(
+                path.plane.place([0.0, 0.0]),
+                regions.plane.place([0.0, 0.0]),
+            ),
+        );
+        let in_plane = dot(across, across) == 0.0 && apart == 0.0;
+        let volume = match orientation {
+            _ if in_plane => 0.0,
+            SweepOrientation::Follow => faces.area * length,
+            SweepOrientation::Fixed => {
+                let points = path.points();
+                match (points.first(), points.last()) {
+                    (Some(&first), Some(&last)) if !closed => {
+                        let rise = sub(path.plane.place(last), path.plane.place(first));
+                        faces.area * dot(rise, regions.plane.normal()).abs()
+                    }
+                    _ => 0.0,
+                }
+            }
+        };
+        let route = FaceRegions {
+            plane: path.plane,
+            regions: vec![Region {
+                outer: path.curves.clone(),
+                holes: Vec::new(),
+            }],
+        };
+        let [a_low, a_high] = faces.bounds;
+        let [b_low, b_high] = curves_bounds(&route);
+        let low = [0, 1, 2].map(|k| a_low[k].min(b_low[k]));
+        let high = [0, 1, 2].map(|k| a_high[k].max(b_high[k]));
+        Measured {
+            volume,
+            area: perimeter * length + ends,
+            moment: [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0 * volume),
+            bounds: [low, high],
         }
     }
 
@@ -3857,6 +4348,28 @@ fn parse_step(line: &str) -> Option<Step> {
     if name == "faces" {
         return parse_faces(&words).map(|regions| Step::Faces(Box::new(regions)));
     }
+    if let ("along", [input, orientation, placement, rest @ ..]) = (name, words.as_slice()) {
+        let orientation = [SweepOrientation::Follow, SweepOrientation::Fixed]
+            .into_iter()
+            .find(|o| orientation_word(*o) == *orientation)?;
+        let placement = number(placement)?;
+        let (plane, rest) = parse_plane(rest)?;
+        let ("path", curves) = rest.split_first().map(|(w, r)| (*w, r))? else {
+            return None;
+        };
+        let path = SweepPath {
+            plane,
+            curves: parse_curves(curves)?,
+        };
+        // Only what a request could have asked.
+        silico_protocol::check_sweep(&path, placement).ok()?;
+        return Some(Step::Along {
+            input: index(input)?,
+            path: Box::new(path),
+            orientation,
+            placement,
+        });
+    }
     if let ("copies", [op, base, tool, rest @ ..]) = (name, words.as_slice()) {
         let op = match parse_boolean(op)? {
             BooleanOp::Fuse => CopiesOp::Fuse,
@@ -4039,6 +4552,19 @@ impl FacesLayout {
     }
 }
 
+/// The box in model space around faces' curves: on an origin plane, whose axes point along
+/// model space's, the box of the curves in the sketch's coordinates, its corners placed; on
+/// a face frame, in model space.
+fn curves_bounds(regions: &FaceRegions) -> [[f64; 3]; 2] {
+    match regions.plane {
+        SketchPlane::Face(frame) => frame_box(frame, regions),
+        plane @ (SketchPlane::Xy | SketchPlane::Xz | SketchPlane::Yz) => {
+            let [low, high] = sketch_box(regions);
+            [plane.place(low), plane.place(high)]
+        }
+    }
+}
+
 /// The box around faces' curves in the sketch's own coordinates: each line's and arc's
 /// ends, each circle's square, and each quarter turn an arc passes, where it reaches
 /// furthest along an axis. On an origin plane, whose axes point along model space's, its
@@ -4174,44 +4700,72 @@ fn faces_line(regions: &FaceRegions) -> String {
         line.push_str(" region");
         for curves in region.loops() {
             line.push_str(" loop");
-            for curve in curves {
-                let (word, values): (&str, Vec<f64>) = match *curve {
-                    Curve::Line { start, end } => {
-                        ("line", vec![start[0], start[1], end[0], end[1]])
-                    }
-                    Curve::Arc {
-                        center,
-                        start,
-                        end,
-                        radius,
-                        start_angle,
-                        end_angle,
-                    } => (
-                        "arc",
-                        vec![
-                            center[0],
-                            center[1],
-                            start[0],
-                            start[1],
-                            end[0],
-                            end[1],
-                            radius,
-                            start_angle,
-                            end_angle,
-                        ],
-                    ),
-                    Curve::Circle { center, radius } => {
-                        ("circle", vec![center[0], center[1], radius])
-                    }
-                };
-                line.push(' ');
-                line.push_str(word);
-                // A zero of either sign as 0, as the kernel places points: one shape's
-                // bytes whatever the sign of its zeros.
-                for value in values {
-                    line.push_str(&format!(" {}", value + 0.0));
-                }
-            }
+            line.push_str(&curves_words(curves));
+        }
+    }
+    line
+}
+
+/// A sweep along a path as a line of a shape's bytes: `along 0 follow 2.5 xz path line 0 0
+/// 0 10 arc ...`, every number as Rust writes it (a zero of either sign written as 0).
+fn along_line(
+    input: usize,
+    path: &SweepPath,
+    orientation: SweepOrientation,
+    placement: f64,
+) -> String {
+    format!(
+        "along {input} {} {} {} path{}",
+        orientation_word(orientation),
+        placement + 0.0,
+        plane_line(path.plane),
+        curves_words(&path.curves)
+    )
+}
+
+fn orientation_word(orientation: SweepOrientation) -> &'static str {
+    match orientation {
+        SweepOrientation::Follow => "follow",
+        SweepOrientation::Fixed => "fixed",
+    }
+}
+
+/// Curves as words of a shape's bytes, each with a space before it: ` line 0 0 4 0`, ` arc
+/// ...`, ` circle 2 1.5 0.5`.
+fn curves_words(curves: &[Curve]) -> String {
+    let mut line = String::new();
+    for curve in curves {
+        let (word, values): (&str, Vec<f64>) = match *curve {
+            Curve::Line { start, end } => ("line", vec![start[0], start[1], end[0], end[1]]),
+            Curve::Arc {
+                center,
+                start,
+                end,
+                radius,
+                start_angle,
+                end_angle,
+            } => (
+                "arc",
+                vec![
+                    center[0],
+                    center[1],
+                    start[0],
+                    start[1],
+                    end[0],
+                    end[1],
+                    radius,
+                    start_angle,
+                    end_angle,
+                ],
+            ),
+            Curve::Circle { center, radius } => ("circle", vec![center[0], center[1], radius]),
+        };
+        line.push(' ');
+        line.push_str(word);
+        // A zero of either sign as 0, as the kernel places points: one shape's bytes
+        // whatever the sign of its zeros.
+        for value in values {
+            line.push_str(&format!(" {}", value + 0.0));
         }
     }
     line
@@ -4230,8 +4784,36 @@ fn faces_text(regions: &FaceRegions) -> String {
 /// The regions a `faces` line's words (after `faces`) say, if the protocol's check accepts
 /// them: the fake reads only what a request could have made.
 fn parse_faces(words: &[&str]) -> Option<FaceRegions> {
+    let (plane, rest) = parse_plane(words)?;
+    let mut regions = Vec::new();
+    // Each region's words, after the "region" that starts it.
+    let mut parts = rest.split(|w| *w == "region");
+    if !parts.next()?.is_empty() {
+        return None;
+    }
+    for region in parts {
+        let mut loops = region.split(|w| *w == "loop");
+        if !loops.next()?.is_empty() {
+            return None;
+        }
+        let mut contours: Vec<Vec<Curve>> = Vec::new();
+        for words in loops {
+            contours.push(parse_curves(words)?);
+        }
+        let mut contours = contours.into_iter();
+        regions.push(Region {
+            outer: contours.next()?,
+            holes: contours.collect(),
+        });
+    }
+    let regions = FaceRegions { plane, regions };
+    regions.check().is_ok().then_some(regions)
+}
+
+/// A plane, as [`plane_line`] writes it, at the start of `words`, and the words after it.
+fn parse_plane<'a, 'b>(words: &'a [&'b str]) -> Option<(SketchPlane, &'a [&'b str])> {
     let number = |w: &str| w.parse::<f64>().ok().filter(|v| v.is_finite());
-    let (plane, rest) = match words.split_first()? {
+    Some(match words.split_first()? {
         (&"frame", rest) => {
             let (values, rest) = rest.split_first_chunk::<9>()?;
             let mut values = values.iter().map(|w| number(w));
@@ -4251,65 +4833,48 @@ fn parse_faces(words: &[&str]) -> Option<FaceRegions> {
                 .find(|p| p.word() == *plane)?,
             rest,
         ),
-    };
+    })
+}
+
+/// Curves, as [`curves_words`] writes them, filling `words`.
+fn parse_curves(words: &[&str]) -> Option<Vec<Curve>> {
+    let number = |w: &str| w.parse::<f64>().ok().filter(|v| v.is_finite());
     let point = |x: &str, y: &str| Some([number(x)?, number(y)?]);
-    let mut regions = Vec::new();
-    // Each region's words, after the "region" that starts it.
-    let mut parts = rest.split(|w| *w == "region");
-    if !parts.next()?.is_empty() {
-        return None;
+    let mut curves = Vec::new();
+    let mut rest = words;
+    while let Some((&word, after)) = rest.split_first() {
+        let (curve, used) = match (word, after) {
+            ("line", [sx, sy, ex, ey, ..]) => (
+                Curve::Line {
+                    start: point(sx, sy)?,
+                    end: point(ex, ey)?,
+                },
+                4,
+            ),
+            ("arc", [cx, cy, sx, sy, ex, ey, r, a0, a1, ..]) => (
+                Curve::Arc {
+                    center: point(cx, cy)?,
+                    start: point(sx, sy)?,
+                    end: point(ex, ey)?,
+                    radius: number(r)?,
+                    start_angle: number(a0)?,
+                    end_angle: number(a1)?,
+                },
+                9,
+            ),
+            ("circle", [cx, cy, r, ..]) => (
+                Curve::Circle {
+                    center: point(cx, cy)?,
+                    radius: number(r)?,
+                },
+                3,
+            ),
+            _ => return None,
+        };
+        curves.push(curve);
+        rest = after.get(used..)?;
     }
-    for region in parts {
-        let mut loops = region.split(|w| *w == "loop");
-        if !loops.next()?.is_empty() {
-            return None;
-        }
-        let mut contours: Vec<Vec<Curve>> = Vec::new();
-        for words in loops {
-            let mut curves = Vec::new();
-            let mut rest = words;
-            while let Some((&word, after)) = rest.split_first() {
-                let (curve, used) = match (word, after) {
-                    ("line", [sx, sy, ex, ey, ..]) => (
-                        Curve::Line {
-                            start: point(sx, sy)?,
-                            end: point(ex, ey)?,
-                        },
-                        4,
-                    ),
-                    ("arc", [cx, cy, sx, sy, ex, ey, r, a0, a1, ..]) => (
-                        Curve::Arc {
-                            center: point(cx, cy)?,
-                            start: point(sx, sy)?,
-                            end: point(ex, ey)?,
-                            radius: number(r)?,
-                            start_angle: number(a0)?,
-                            end_angle: number(a1)?,
-                        },
-                        9,
-                    ),
-                    ("circle", [cx, cy, r, ..]) => (
-                        Curve::Circle {
-                            center: point(cx, cy)?,
-                            radius: number(r)?,
-                        },
-                        3,
-                    ),
-                    _ => return None,
-                };
-                curves.push(curve);
-                rest = after.get(used..)?;
-            }
-            contours.push(curves);
-        }
-        let mut contours = contours.into_iter();
-        regions.push(Region {
-            outer: contours.next()?,
-            holes: contours.collect(),
-        });
-    }
-    let regions = FaceRegions { plane, regions };
-    regions.check().is_ok().then_some(regions)
+    Some(curves)
 }
 
 #[cfg(test)]
@@ -4481,6 +5046,860 @@ mod tests {
             true,
         );
         assert!(Symbolic::read(&common).is_err());
+    }
+
+    fn square(low: f64, high: f64) -> Vec<Curve> {
+        let corners = [[low, low], [high, low], [high, high], [low, high]];
+        (0..4)
+            .map(|i| Curve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect()
+    }
+
+    fn profile(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> ShapeData {
+        Symbolic::faces(&FaceRegions {
+            plane,
+            regions: vec![Region { outer, holes }],
+        })
+        .shape()
+    }
+
+    fn arc(center: [f64; 2], radius: f64, from: f64, to: f64) -> Curve {
+        let at = |angle: f64| {
+            [
+                center[0] + radius * libm::cos(angle),
+                center[1] + radius * libm::sin(angle),
+            ]
+        };
+        Curve::Arc {
+            center,
+            start: at(from),
+            end: at(to),
+            radius,
+            start_angle: from,
+            end_angle: to,
+        }
+    }
+
+    /// The fake's sweep along `path`, checked as the core reads the kernel's (a history for
+    /// the face and the path, its topology sound, and the sweep's rule kept), with its
+    /// history paired: unlike the core's reader, which keeps the raw history, this returns
+    /// the pairs, as whatever names a sweep's elements will read them.
+    fn swept_along(
+        faces: ShapeData,
+        path: SweepPath,
+        orientation: SweepOrientation,
+        placement: f64,
+    ) -> Result<(BuiltData, ShapeSummary), Error> {
+        let closed = path.is_closed();
+        let reply = answer(&Op::Sweep {
+            faces,
+            path: path.clone(),
+            orientation,
+            placement,
+        })?;
+        let Reply::Built(built) = reply else {
+            panic!("not built: {reply:?}");
+        };
+        built.history.validate(2).unwrap();
+        built
+            .history
+            .topology
+            .validate(built.history.result)
+            .unwrap();
+        // The worker's raw history, paired as the core pairs it, is the fake's numbering's.
+        let paired = built.history.checked_path_sweep(closed).unwrap();
+        let Some(Step::Faces(regions)) = Symbolic::read(&built.shape).unwrap().0.first().cloned()
+        else {
+            panic!("not a sweep of faces");
+        };
+        let layout = FacesLayout::of(&regions);
+        assert_eq!(paired.inputs, AlongNumbers::of(&layout, &path).fates());
+        let built = BuiltData {
+            shape: built.shape,
+            history: paired,
+        };
+        let made = Symbolic::read(&built.shape).unwrap();
+        assert_eq!(made.counts(), built.history.result);
+        assert_eq!(made.topology(), built.history.topology);
+        let summary = made.summary();
+        Ok((built, summary))
+    }
+
+    fn counts(faces: u32, edges: u32, vertices: u32) -> ElementCounts {
+        ElementCounts {
+            faces,
+            edges,
+            vertices,
+            solids: 1,
+        }
+    }
+
+    /// A 2 mm square on XY swept along three lines on XZ (C = 3, E = V = 4): open, up,
+    /// across, and up again; or closed, round a triangle. The worker's raw history, as the
+    /// fake reports it.
+    fn raw_sweep(closed: bool) -> (SweepPath, History) {
+        let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+        let path = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: if closed {
+                vec![
+                    line([0.0, 0.0], [0.0, 10.0]),
+                    line([0.0, 10.0], [10.0, 0.0]),
+                    line([10.0, 0.0], [0.0, 0.0]),
+                ]
+            } else {
+                vec![
+                    line([0.0, 0.0], [0.0, 10.0]),
+                    line([0.0, 10.0], [5.0, 10.0]),
+                    line([5.0, 10.0], [5.0, 20.0]),
+                ]
+            },
+        };
+        let Reply::Built(built) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path: path.clone(),
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        (path, built.history)
+    }
+
+    /// `r` of `kind`, at `position`.
+    fn at(kind: ElementKind, index: u32, position: u32) -> Reported {
+        Reported {
+            element: ElementRef { kind, index },
+            position,
+        }
+    }
+
+    /// Replaces `from` by `to` (at `from`'s position) in a sorted list.
+    fn swap(list: &mut [Reported], from: u32, to: u32) {
+        let r = list.iter_mut().find(|r| r.element.index == from).unwrap();
+        r.element.index = to;
+        list.sort();
+    }
+
+    #[test]
+    fn the_core_pairs_only_what_occt_could_have_said() {
+        for closed in [false, true] {
+            let (_, raw) = raw_sweep(closed);
+            assert!(raw.paired_path_sweep(closed).is_ok());
+            let refused = |change: &dyn Fn(&mut History), fragment: &str| {
+                let mut h = raw.clone();
+                change(&mut h);
+                let error = h.paired_path_sweep(closed).unwrap_err();
+                assert!(error.contains(fragment), "{closed}: {error}");
+            };
+            refused(&|h| h.inputs.truncate(1), "isn't for a profile and a path");
+            refused(
+                &|h| h.inputs.push(InputHistory::default()),
+                "isn't for a profile and a path",
+            );
+            refused(
+                &|h| h.inputs[0].faces.push(ElementFate::default()),
+                "has 2 faces, not one",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].vertices.pop();
+                },
+                "which isn't a",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].edges[0]
+                        .modified
+                        .push(at(ElementKind::Edge, 1, 1))
+                },
+                "the profile's Edge1 is modified",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].edges[1]
+                        .generated
+                        .insert(0, at(ElementKind::Edge, 1, 9))
+                },
+                "the profile's Edge2 generates Edge1, but OCCT's sweep gives it only faces",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].vertices[0]
+                        .generated
+                        .push(at(ElementKind::Face, 1, 9))
+                },
+                "the profile's Vertex1 generates Face1, but OCCT's sweep gives it only edges",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].edges[2]
+                        .generated
+                        .insert(0, at(ElementKind::Edge, 1, 9))
+                },
+                "the path's Edge3 generates Edge1",
+            );
+            refused(
+                &|h| {
+                    h.inputs[1].vertices[1]
+                        .generated
+                        .push(at(ElementKind::Face, 1, 9))
+                },
+                "the path's Vertex2 generates Face1",
+            );
+            refused(
+                &|h| h.inputs[1].edges[0].kept = Some(1),
+                "the path's Edge1 is kept",
+            );
+            refused(
+                &|h| {
+                    h.inputs[0].faces[0]
+                        .generated
+                        .push(at(ElementKind::Solid, 1, 1))
+                },
+                "the profile's face reports what it became",
+            );
+            refused(
+                &|h| h.topology.face_edges.truncate(1),
+                "isn't in the result's topology",
+            );
+            refused(
+                &|h| h.topology.edge_vertices.truncate(1),
+                "isn't in the result's topology",
+            );
+            if closed {
+                refused(
+                    &|h| h.ends.start.push(1),
+                    "a sweep along a closed path reports a start or an end face",
+                );
+            }
+        }
+        // An open path's history read as a closed one's, and the other way: the points don't
+        // fit.
+        assert!(raw_sweep(false).1.paired_path_sweep(true).is_err());
+        assert!(raw_sweep(true).1.paired_path_sweep(false).is_err());
+    }
+
+    #[test]
+    fn a_raw_profile_element_kept_is_kept_through_the_pairing_and_refused() {
+        // OCCT never keeps a profile's face, edge, or vertex in a sweep: the pairing carries
+        // a raw `kept` through, and the rule refuses it (the tests review's probe: dropped in
+        // the pairing, the reply was taken).
+        for closed in [false, true] {
+            let (_, raw) = raw_sweep(closed);
+            for (which, kind) in ["Face1", "Edge1", "Vertex1"].into_iter().enumerate() {
+                let mut h = raw.clone();
+                match which {
+                    0 => h.inputs[0].faces[0].kept = Some(1),
+                    1 => h.inputs[0].edges[0].kept = Some(1),
+                    _ => h.inputs[0].vertices[0].kept = Some(1),
+                }
+                let paired = h.paired_path_sweep(closed).unwrap();
+                let fates = [
+                    &paired.inputs[0].faces[0],
+                    &paired.inputs[0].edges[0],
+                    &paired.inputs[0].vertices[0],
+                ];
+                assert_eq!(fates[which].kept, Some(1), "{closed} {kind}");
+                assert_eq!(
+                    h.checked_path_sweep(closed),
+                    Err(format!(
+                        "the profile's {kind} is kept: a sweep's start is modified, never kept"
+                    )),
+                    "{closed} {kind}"
+                );
+            }
+            // Nor a path's curve or point: the pairing refuses it, naming it, a point by
+            // its own number after the curves.
+            let mut h = raw.clone();
+            h.inputs[1].vertices[0].kept = Some(1);
+            assert_eq!(
+                h.paired_path_sweep(closed),
+                Err("the path's Vertex1 is kept".to_owned())
+            );
+            let mut h = raw.clone();
+            h.inputs[1].edges[0].kept = Some(1);
+            assert_eq!(
+                h.paired_path_sweep(closed),
+                Err("the path's Edge1 is kept".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn the_sweeps_rule_refuses_every_way_off_it() {
+        use ElementKind::{Edge, Face, Vertex};
+        // C = 3, E = V = 4. Open (points 0 to 3): wall (i, k) is face 4(k − 1) + i, rail
+        // (j, k) edge 4(k − 1) + j, section (k, i) edge 12 + 4k + i, vertex (k, j) 4k + j.
+        let (_, raw) = raw_sweep(false);
+        let good = raw.paired_path_sweep(false).unwrap();
+        assert_eq!(good.path_sweep_fault(false), None);
+        let fault = |change: &dyn Fn(&mut History), fragment: &str| {
+            let mut h = good.clone();
+            change(&mut h);
+            let fault = h.path_sweep_fault(false);
+            assert!(
+                fault.as_deref().is_some_and(|f| f.contains(fragment)),
+                "{fragment}: {fault:?}"
+            );
+        };
+        fault(&|h| h.inputs.truncate(1), "isn't for a profile and a path");
+        fault(&|h| h.ends.start.push(1), "reports whole-shape ends");
+        fault(
+            &|h| h.inputs[0].faces.push(ElementFate::default()),
+            "the sweep's profile has 2 faces, not one",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].vertices.pop();
+            },
+            "the path's history has 3 curves and 3 points, which isn't an open path",
+        );
+        fault(
+            &|h| h.inputs[1].edges[0].kept = Some(1),
+            "the path's Edge1 is kept or modified",
+        );
+        fault(
+            &|h| h.inputs[1].vertices[1].modified.push(at(Edge, 17, 1)),
+            "the path's Vertex2 is kept or modified",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].edges[0].generated.pop();
+            },
+            "the path's Edge1 generates 7 elements, not 4 faces and 4 edges",
+        );
+        // As many as it should, but a wall swapped for an edge.
+        fault(
+            &|h| {
+                let wall = h.inputs[1].edges[0]
+                    .generated
+                    .iter_mut()
+                    .find(|r| r.element.kind == Face);
+                if let Some(wall) = wall {
+                    wall.element.kind = Edge;
+                }
+            },
+            "the path's Edge1 generates 8 elements, not 4 faces and 4 edges",
+        );
+        fault(
+            &|h| {
+                h.inputs[1].vertices[1]
+                    .generated
+                    .retain(|r| r.element.kind != Edge || r.element.index != 17);
+            },
+            "the path's Vertex2 generates 7 elements",
+        );
+        // An end reporting what lies there.
+        fault(
+            &|h| h.inputs[1].vertices[0].generated.push(at(Edge, 13, 1)),
+            "the path's Vertex1 generates 1 elements, not 0 edges and 0 vertices",
+        );
+        // Curve 2 claiming curve 1's walls and rails.
+        fault(
+            &|h| h.inputs[1].edges[1].generated = h.inputs[1].edges[0].generated.clone(),
+            "is reported for the path's Edge2 and for another of its elements",
+        );
+        fault(
+            &|h| h.inputs[0].edges[0].kept = Some(1),
+            "the profile's Edge1 is kept: a sweep's start is modified, never kept",
+        );
+        // A wall dropped: one fewer along the path than curves.
+        fault(
+            &|h| {
+                h.inputs[0].edges[0]
+                    .generated
+                    .retain(|r| r != &at(Face, 1, 1));
+            },
+            "the profile's Edge1 has 1 start, 1 end, 2 along the path, 2 at its joints, and 0 solids, of 5 generated",
+        );
+        // No start for the face, or two solids.
+        fault(
+            &|h| h.inputs[0].faces[0].modified.clear(),
+            "the profile's Face1 has 0 start",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].faces[0]
+                    .generated
+                    .insert(0, at(ElementKind::Solid, 1, 2))
+            },
+            "the profile's Face1",
+        );
+        // A profile vertex: no start, a rail missing, a rail between the wrong vertices, and
+        // its rail along curve 1 made a point where it has a vertex of its own.
+        fault(
+            &|h| h.inputs[0].vertices[0].modified.clear(),
+            "the profile's Vertex1 has no vertex where the path starts",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].vertices[0]
+                    .generated
+                    .retain(|r| r != &at(Edge, 5, 2));
+            },
+            "the profile's Vertex1 has no rail along the path's Edge2",
+        );
+        fault(
+            &|h| h.topology.edge_vertices[0] = vec![1, 9],
+            "the profile's Vertex1 has its rail Edge1 not from Vertex1 to Vertex5",
+        );
+        fault(
+            &|h| h.topology.edge_vertices[0] = vec![1],
+            "the profile's Vertex1 has a vertex of its own at the path's point 2, though its rail there, Edge1, is a point",
+        );
+        fault(
+            &|h| h.topology.edge_vertices.clear(),
+            "the profile's Vertex1 has a rail, Edge1, the topology doesn't have",
+        );
+        fault(
+            &|h| {
+                h.inputs[0].vertices[0]
+                    .generated
+                    .retain(|r| r != &at(Vertex, 5, 1));
+            },
+            "the profile's Vertex1 has no vertex at the path's point 2 where its rail Edge1 ends",
+        );
+        // The start a joint's: the path's point 2 and the profile's edge 1 both take the
+        // start's section, edge 13, for the joint's, edge 17, so every count holds.
+        fault(
+            &|h| {
+                swap(&mut h.inputs[1].vertices[1].generated, 17, 13);
+                swap(&mut h.inputs[0].edges[0].generated, 17, 13);
+            },
+            "the profile's Edge1 starts at Edge13, which the path reports too",
+        );
+        // Edge 2 taking edge 1's wall along curve 1 for its own.
+        fault(
+            &|h| swap(&mut h.inputs[0].edges[1].generated, 2, 1),
+            "Face1 is reported for the profile's Edge2 and for another of its elements",
+        );
+        // Edge 1 and curve 1 the sources of two walls: edge 1 takes edge 2's wall along curve
+        // 1 for its own along curve 2, edge 2 the other way.
+        fault(
+            &|h| {
+                swap(&mut h.inputs[0].edges[0].generated, 5, 2);
+                swap(&mut h.inputs[0].edges[1].generated, 2, 5);
+            },
+            "the profile's Edge1 and the path's Edge1 are both the sources of two elements",
+        );
+        fault(
+            &|h| h.result.faces += 1,
+            "the sweep has (15, 28, 16, 1) faces, edges, vertices, and solids, but its profile and path make (14, 28, 16, 1)",
+        );
+        // Closed: the profile's vertex's last rail must come back to its first vertex.
+        let (_, raw) = raw_sweep(true);
+        let mut closed = raw.paired_path_sweep(true).unwrap();
+        assert_eq!(closed.path_sweep_fault(true), None);
+        // Rail (1, 3), edge 9, from vertex (2, 1), 9, back to vertex (0, 1), 1.
+        closed.topology.edge_vertices[8] = vec![5, 9];
+        assert!(
+            closed.path_sweep_fault(true).is_some_and(
+                |f| f.contains("has its last rail, Edge9, not from Vertex9 back to Vertex1")
+            ),
+            "{:?}",
+            closed.path_sweep_fault(true)
+        );
+        // An open history read as a closed one's.
+        assert!(good.path_sweep_fault(true).is_some());
+    }
+
+    #[test]
+    fn the_cores_reader_takes_a_sweeps_history_only_if_it_pairs_and_keeps_the_rule() {
+        // The core's request for a sweep along a path reads the worker's raw reply, pairs it,
+        // and checks the pairs by the path sweep's rule, open or closed as the path is: the
+        // fake's history is read; one the core can't pair, or whose pairs break the rule, or
+        // a closed path's read as an open one's, is the worker's fault.
+        let faces = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
+        let read = |path: &SweepPath, history: History| {
+            crate::kernel::KernelRequest::sweep_along(&faces, path, SweepOrientation::Follow, 0.0)
+                .unwrap()
+                .answer(Ok(Reply::Built(BuiltData {
+                    shape: ShapeData::checked(Blob::inline(vec![]), true),
+                    history,
+                })))
+        };
+        let (open, raw) = raw_sweep(false);
+        // Read, the worker's raw history kept as it came (so the cache holds the worker's
+        // alone, and naming pairs it as the running core does).
+        let read_back = read(&open, raw.clone()).unwrap();
+        assert_eq!(read_back.history, raw);
+        let broken = |error: Error| {
+            assert_eq!(error.code(), ErrorCode::ProtocolError);
+            assert_eq!(
+                error.message(),
+                "the kernel worker sent a history that breaks a sweep along a path's rule for Sweep"
+            );
+            assert!(error.cause().is_some_and(|cause| !cause.is_empty()));
+            assert_eq!(error.suggestion(), Some("start a new kernel worker"));
+        };
+        // Can't be paired: the path's curve 1 generating an edge.
+        let mut unpaired = raw.clone();
+        unpaired.inputs[1].edges[0].generated.insert(
+            0,
+            Reported {
+                element: ElementRef {
+                    kind: ElementKind::Edge,
+                    index: 1,
+                },
+                position: 9,
+            },
+        );
+        broken(read(&open, unpaired).unwrap_err());
+        // Paired, but off the rule: a profile edge's wall along curve 1 missing.
+        let mut short = raw.clone();
+        short.inputs[0].edges[0].generated.remove(0);
+        broken(read(&open, short).unwrap_err());
+        // A closed path's history, read as the open path's request reads it.
+        let (ring, closed) = raw_sweep(true);
+        assert!(read(&ring, closed.clone()).is_ok());
+        broken(read(&open, closed).unwrap_err());
+    }
+
+    #[test]
+    fn a_sweep_along_a_path_is_numbered_by_the_kernels_rule_and_measured_by_pappus() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        // A 2 mm square along a line, a quarter arc of radius 5, and a line: C = 3, E = V =
+        // 4, so by the rule CE + 2 faces, CV + (J + 2)E edges, (J + 2)V vertices, J = 2.
+        let path = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![
+                Curve::Line {
+                    start: [1.0, 0.0],
+                    end: [1.0, 10.0],
+                },
+                arc([6.0, 10.0], 5.0, PI, FRAC_PI_2),
+                Curve::Line {
+                    start: [6.0, 15.0],
+                    end: [16.0, 15.0],
+                },
+            ],
+        };
+        // The arc's ends as its angles put them, the lines' meeting them exactly.
+        let Curve::Arc { start, end, .. } = path.curves[1] else {
+            unreachable!()
+        };
+        let mut path = path;
+        path.curves[0] = Curve::Line {
+            start: [1.0, 0.0],
+            end: start,
+        };
+        path.curves[2] = Curve::Line {
+            start: end,
+            end: [end[0] + 10.0, end[1]],
+        };
+        let (built, summary) = swept_along(
+            profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path.clone(),
+            SweepOrientation::Follow,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(built.history.result, counts(14, 28, 16));
+        // A = 4, P = 8, L = start[1] + 5π/2 + 10 (the first line's length its arc's start).
+        let length = start[1] + 2.5 * PI + 10.0;
+        assert!((summary.volume - 4.0 * length).abs() < 1e-9);
+        assert!((summary.area - (8.0 * length + 8.0)).abs() < 1e-9);
+        // The fake's centre is its box's: the face's, (0, 0, 0) to (2, 2, 0), with the
+        // path's on XZ, x from 1 to 16 and z from 0 to 15 (the quarter arc's extremes its
+        // ends, (1, 10) and (6, 15)): (8, 1, 7.5).
+        assert_eq!(summary.bounds, Some([[0.0, 0.0, 0.0], [16.0, 2.0, 15.0]]));
+        for (k, want) in [8.0, 1.0, 7.5].into_iter().enumerate() {
+            assert!(
+                (summary.center[k] - want).abs() < 1e-9,
+                "{:?}",
+                summary.center
+            );
+        }
+        // Wall (e, c) is face (c − 1)·4 + e, reported by edge e at position c and by curve c
+        // at position e: the arc's wall of edge 3 is face 7.
+        let wall = ElementRef {
+            kind: ElementKind::Face,
+            index: 7,
+        };
+        let by = |input: usize, kind, n: usize| -> Vec<(ElementRef, u32)> {
+            let fates = &built.history.inputs[input];
+            let fate = match kind {
+                ElementKind::Edge => &fates.edges[n - 1],
+                _ => &fates.vertices[n - 1],
+            };
+            fate.generated
+                .iter()
+                .map(|r| (r.element, r.position))
+                .collect()
+        };
+        assert!(by(0, ElementKind::Edge, 3).contains(&(wall, 2)));
+        assert!(by(1, ElementKind::Edge, 2).contains(&(wall, 3)));
+        // The second joint (point 2, between the arc and the last line): edge 1's section
+        // is edge CV + 2E + 1 = 21, at position 2; the path's point 3 reports it at 1.
+        let section = ElementRef {
+            kind: ElementKind::Edge,
+            index: 21,
+        };
+        assert!(by(0, ElementKind::Edge, 1).contains(&(section, 2)));
+        assert!(by(1, ElementKind::Vertex, 3).contains(&(section, 1)));
+        // The path's two ends report nothing.
+        assert!(by(1, ElementKind::Vertex, 1).is_empty());
+        assert!(by(1, ElementKind::Vertex, 4).is_empty());
+        // Fixed, the face rises out of its plane as far as the path does along z: 15.
+        let (_, fixed) = swept_along(
+            profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path,
+            SweepOrientation::Fixed,
+            0.0,
+        )
+        .unwrap();
+        assert!((fixed.volume - 4.0 * end[1]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_holed_face_and_closed_paths_are_numbered_by_the_rule() {
+        use std::f64::consts::PI;
+        let line = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Line {
+                start: [0.0, 0.0],
+                end: [0.0, 10.0],
+            }],
+        };
+        // A square with a square hole along a line: E = V = 8, C = 1: 10, 24, 16. The hole
+        // runs clockwise.
+        let hole: Vec<Curve> = square(-1.0, 1.0)
+            .into_iter()
+            .rev()
+            .map(|c| match c {
+                Curve::Line { start, end } => Curve::Line {
+                    start: end,
+                    end: start,
+                },
+                other => other,
+            })
+            .collect();
+        let (built, summary) = swept_along(
+            profile(SketchPlane::Xy, square(-2.0, 2.0), vec![hole]),
+            line,
+            SweepOrientation::Follow,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(built.history.result, counts(10, 24, 16));
+        assert!((summary.volume - 12.0 * 10.0).abs() < 1e-9);
+        // A disc round a circle: E = V = C = 1, closed: 1, 2, 1, no ends.
+        let ring = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 20.0,
+            }],
+        };
+        let disc = vec![Curve::Circle {
+            center: [20.0, 0.0],
+            radius: 2.0,
+        }];
+        let (built, summary) = swept_along(
+            profile(SketchPlane::Xz, disc, Vec::new()),
+            ring,
+            SweepOrientation::Follow,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(built.history.result, counts(1, 2, 1));
+        assert!((summary.volume - 4.0 * PI * 40.0 * PI).abs() < 1e-9);
+        assert!((summary.area - 4.0 * PI * 40.0 * PI).abs() < 1e-9);
+        // A square round two half circles: C = 2, closed: CE, CV + CE, CV: 8, 16, 8.
+        let first = arc([0.0, 0.0], 20.0, 0.0, PI);
+        let Curve::Arc { start, end, .. } = first else {
+            unreachable!()
+        };
+        let second = Curve::Arc {
+            center: [0.0, 0.0],
+            start: end,
+            end: start,
+            radius: 20.0,
+            start_angle: PI,
+            end_angle: 2.0 * PI,
+        };
+        let halves = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![first, second],
+        };
+        let (built, _) = swept_along(
+            profile(
+                SketchPlane::Xz,
+                square(-1.0, 1.0)
+                    .into_iter()
+                    .map(|c| match c {
+                        Curve::Line { start, end } => Curve::Line {
+                            start: [start[0] + 20.0, start[1]],
+                            end: [end[0] + 20.0, end[1]],
+                        },
+                        other => other,
+                    })
+                    .collect(),
+                Vec::new(),
+            ),
+            halves.clone(),
+            SweepOrientation::Follow,
+            20.0 * PI,
+        )
+        .unwrap();
+        assert_eq!(built.history.result, counts(8, 16, 8));
+        // Fixed round a closed path, the face comes back where it started: no volume, the
+        // kernel's refusal.
+        let e = swept_along(
+            profile(SketchPlane::Xz, square(-1.0, 1.0), Vec::new()),
+            halves,
+            SweepOrientation::Fixed,
+            0.0,
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::InvalidResult);
+    }
+
+    #[test]
+    fn a_sweep_the_kernel_refuses_is_refused_as_it_refuses_it() {
+        let line = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Line {
+                start: [0.0, 0.0],
+                end: [0.0, 10.0],
+            }],
+        };
+        let one = profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new());
+        let refused = |faces: ShapeData, path: SweepPath, placement: f64| {
+            answer(&Op::Sweep {
+                faces,
+                path,
+                orientation: SweepOrientation::Follow,
+                placement,
+            })
+            .unwrap_err()
+        };
+        // A placement not a distance along the path.
+        let e = refused(one.clone(), line.clone(), -1.0);
+        assert_eq!(e.code(), ErrorCode::InvalidInput);
+        assert_eq!(e.parameter(), Some("placement"));
+        let e = refused(one.clone(), line.clone(), f64::NAN);
+        assert_eq!(e.parameter(), Some("placement"));
+        let mut gap = line.clone();
+        gap.curves.push(Curve::Line {
+            start: [0.0, 10.5],
+            end: [5.0, 10.5],
+        });
+        let e = refused(one, gap, 0.0);
+        assert_eq!(e.parameter(), Some("path"));
+        // Two faces: a sweep along a path takes one.
+        let two = Symbolic::faces(&FaceRegions {
+            plane: SketchPlane::Xy,
+            regions: vec![
+                Region {
+                    outer: square(0.0, 1.0),
+                    holes: Vec::new(),
+                },
+                Region {
+                    outer: square(2.0, 3.0),
+                    holes: Vec::new(),
+                },
+            ],
+        })
+        .shape();
+        let e = refused(two, line, 0.0);
+        assert_eq!(e.parameter(), Some("faces"));
+        // Along a line in the face's own plane, following it: the face slides within its
+        // plane and sweeps no volume, which the kernel refuses as an invalid result.
+        let in_plane = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![Curve::Line {
+                start: [0.0, 0.0],
+                end: [10.0, 0.0],
+            }],
+        };
+        let e = refused(
+            profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            in_plane,
+            0.0,
+        );
+        assert_eq!(e.code(), ErrorCode::InvalidResult, "{}", e.message());
+    }
+
+    #[test]
+    fn a_sweep_fused_into_another_shape_reads_back_with_its_face_found() {
+        let path = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Line {
+                start: [1.0, 0.0],
+                end: [1.0, 10.0],
+            }],
+        };
+        let Reply::Built(swept) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xy, square(0.0, 2.0), Vec::new()),
+            path,
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        let base = Symbolic::primitive(Primitive::Sphere { radius: 1.0 }).shape();
+        let Reply::Built(fused) = answer(&Op::Boolean {
+            op: BooleanOp::Fuse,
+            base,
+            tool: swept.shape,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        // The sweep's steps follow the sphere's, its face now step 1 and the sweep along
+        // it step 2.
+        let read = Symbolic::read(&fused.shape).unwrap();
+        assert!(matches!(read.0.get(2), Some(Step::Along { input: 1, .. })));
+    }
+
+    #[test]
+    fn a_sweeps_shape_reads_only_as_written_and_as_a_request_could_have_made_it() {
+        let text = |along: &str| {
+            ShapeData::checked(
+                Blob::inline(
+                    format!(
+                        "{HEADER}\nfaces xy region loop line 0 0 2 0 line 2 0 2 2 line 2 2 0 2 line 0 2 0 0\n{along}\n"
+                    )
+                    .into_bytes(),
+                ),
+                true,
+            )
+        };
+        let read = |along: &str| Symbolic::read(&text(along)).is_ok();
+        assert!(read("along 0 follow 0 xz path line 0 0 0 10"));
+        assert!(read("along 0 fixed 2.5 xz path line 0 0 0 10"));
+        for refused in [
+            "along 0 sideways 0 xz path line 0 0 0 10",
+            "along 0 follow 0,0 xz path line 0 0 0 10",
+            "along 0 follow -1 xz path line 0 0 0 10",
+            "along 0 follow -0 xz path line 0 0 0 10",
+            "along 0 follow NaN xz path line 0 0 0 10",
+            "along 0 follow 0 xz line 0 0 0 10",
+            "along 0 follow 0 xz path",
+            "along 0 follow 0 xz path line 0 0 0 10 line 0 11 0 12",
+            "along 1 follow 0 xz path line 0 0 0 10",
+            "along 0 follow 0 qq path line 0 0 0 10",
+            // No volume: fixed along a line in the face's plane, or following it.
+            "along 0 fixed 0 xy path line 0 0 10 0",
+            "along 0 follow 0 xy path line 0 0 10 0",
+        ] {
+            assert!(!read(refused), "{refused:?} was read");
+        }
+        // A sweep with no step before it to sweep.
+        let first = ShapeData::checked(
+            Blob::inline(
+                format!("{HEADER}\nalong 0 follow 0 xz path line 0 0 0 10\n").into_bytes(),
+            ),
+            true,
+        );
+        assert!(Symbolic::read(&first).is_err());
     }
 
     /// Measures with the box from `low` to `high`, worked by hand.

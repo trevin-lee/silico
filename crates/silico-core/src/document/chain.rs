@@ -878,6 +878,7 @@ fn names_instead(operation: &Operation) -> &'static str {
         Operation::PolarPattern { .. } => "axis to names of other features' elements",
         Operation::Mirror { .. } => "plane to names of other features' elements",
         Operation::Shell { .. } => "faces to names of other features' elements",
+        Operation::Draft { .. } => "faces and neutral to names of other features' elements",
         Operation::Plane { .. } => "method's names to names of other features' elements",
         Operation::Fillet { .. }
         | Operation::Chamfer { .. }
@@ -1030,6 +1031,7 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::PolarPattern { base, .. }
         | Operation::Mirror { base, .. }
         | Operation::Shell { base, .. }
+        | Operation::Draft { base, .. }
         | Operation::Hole { base, .. } => vec![("base", Some(base))],
         Operation::Pad { base, .. }
         | Operation::Revolve { base, .. }
@@ -1061,6 +1063,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
+            | Operation::Draft { base, .. }
             | Operation::Hole { base, .. },
             "base",
         ) => {

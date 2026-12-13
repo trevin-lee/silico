@@ -1,8 +1,11 @@
 // A helix's sweep: FreeCAD 1.1.3's angle-0 AdditiveHelix (FeatureHelix.cpp's execute and
-// generateHelixPath, TopoShape::makeSpiralHelix), step for step but for one departure:
+// generateHelixPath, TopoShape::makeSpiralHelix), step for step but for two departures:
 // the axis's point is moved along the axis to the profile's height, so FreeCAD's start
 // offset, 10000 times the profile's height above the axis's point, is 0 and costs no
-// digits (docs/ports/helix.md, section 7.3, decision 8). The stress test's helices
+// digits (docs/ports/helix.md, section 7.3, decision 8); and the axis's direction is a
+// unit one, where FreeCAD's is its sketch line's end less its start, so its path's radius,
+// start offset, and tolerances grow with the line's length (section 7.3, the axis's
+// length). The stress test's helices
 // (tests/determinism/stress.cpp) build through this, and the kernel's request (Helix 2) will
 // too, so the stress test proves the kernel's own recipe.
 //

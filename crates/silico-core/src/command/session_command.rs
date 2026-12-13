@@ -52,12 +52,14 @@ pub enum SessionCommand {
     Diff,
     Pattern,
     Plane,
+    Draft,
 }
 
 impl SessionCommand {
     /// Every command that runs in a session, in the design's order (M4.1's, then M5.0's, then
-    /// `diff`, Fable's of 2026-11-04, then `pattern`, M6.5's, then `plane`, Planes 2's).
-    pub const ALL: [SessionCommand; 41] = [
+    /// `diff`, Fable's of 2026-11-04, then `pattern`, M6.5's, then `plane`, Planes 2's, then
+    /// `draft`, M6.16's).
+    pub const ALL: [SessionCommand; 42] = [
         SessionCommand::Close,
         SessionCommand::Begin,
         SessionCommand::Commit,
@@ -99,6 +101,7 @@ impl SessionCommand {
         SessionCommand::Diff,
         SessionCommand::Pattern,
         SessionCommand::Plane,
+        SessionCommand::Draft,
     ];
 
     /// The command it is, of every command ([`Command`]).
@@ -145,6 +148,7 @@ impl SessionCommand {
             SessionCommand::Diff => Command::Diff,
             SessionCommand::Pattern => Command::Pattern,
             SessionCommand::Plane => Command::Plane,
+            SessionCommand::Draft => Command::Draft,
         }
     }
 
@@ -265,12 +269,13 @@ pub enum ReadCommand {
     Timeline,
     Pattern,
     Plane,
+    Draft,
 }
 
 impl ReadCommand {
     /// Every command that reads a model, in the design's order (that of
     /// [`SessionCommand::ALL`]).
-    pub const ALL: [ReadCommand; 12] = [
+    pub const ALL: [ReadCommand; 13] = [
         ReadCommand::Check,
         ReadCommand::Elements,
         ReadCommand::Query,
@@ -283,6 +288,7 @@ impl ReadCommand {
         ReadCommand::Sketch,
         ReadCommand::Pattern,
         ReadCommand::Plane,
+        ReadCommand::Draft,
     ];
 
     /// The session command it is.
@@ -300,6 +306,7 @@ impl ReadCommand {
             ReadCommand::Timeline => SessionCommand::Timeline,
             ReadCommand::Pattern => SessionCommand::Pattern,
             ReadCommand::Plane => SessionCommand::Plane,
+            ReadCommand::Draft => SessionCommand::Draft,
         }
     }
 

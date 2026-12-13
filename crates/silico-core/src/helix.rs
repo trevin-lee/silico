@@ -10,7 +10,9 @@ use silico_protocol::{
     LENGTH_TOLERANCE, MAX_HELIX_PROFILE_EDGES, MAX_HELIX_SIDES, MAX_LENGTH, SketchPlane,
 };
 
-use crate::document::{Checked, FeatureId, HelixExtent, HelixHand, Operation, PROBLEMS_LISTED};
+use crate::document::{
+    Checked, FeatureId, HelixExtent, HelixHand, HelixTurns, Operation, PROBLEMS_LISTED,
+};
 use crate::profile::{Edge, Profile};
 use crate::sketch::SketchSolution;
 use crate::{Error, ErrorCode};
@@ -39,10 +41,14 @@ pub struct Helix {
 /// the feature, in section 7.2's order: an axis of no length (`axis`); a profile that
 /// reaches its axis (`axis`, its curves that do); more curves than a helix sweeps
 /// (`sketch`); more side faces than it makes (`extent`); a profile past the kilometre with
-/// its height (`extent`); turns that meet, a turn short of whole's end meeting its start
-/// among them (`extent.pitch`); and a pitch too steep for its radius (`extent.pitch`), the radius
+/// its height (`extent`); a helix that moves nothing, and a last part turn that moves its
+/// farthest point no more than OCCT's tolerance (`extent`); turns that meet (`extent.pitch`,
+/// or `height_turns`' `extent.turns`); a turn short of whole whose end meets its start
+/// (`extent.pitch` for `pitch_height`, `extent.turns` for the turn forms); and a pitch too
+/// steep for its radius (`extent.pitch`, or `height_turns`' `extent.turns`), the radius
 /// measured as the kernel measures it, from the profile's box in model space on `plane`.
-/// (Several regions are refused before this, as every sweep's.)
+/// Each suggestion names only values the gate takes. (Several regions are refused before
+/// this, as every sweep's.)
 pub fn check(
     document: &Checked,
     feature: &FeatureId,
@@ -52,19 +58,18 @@ pub fn check(
 ) -> Result<Helix, Error> {
     let _span = tracing::debug_span!("check_helix", feature = feature.as_str()).entered();
     let found = document.feature(feature)?;
-    let (pitch, height, reversed, hand) = match &found.operation {
+    let found_turns = match &found.operation {
         Operation::Helix { extent, hand, .. } | Operation::HelixCut { extent, hand, .. } => {
-            let HelixExtent::PitchHeight {
-                pitch,
-                height,
-                reversed,
-            } = *extent;
-            (pitch, height, reversed, *hand)
+            extent.turns().map(|turns| (*extent, turns, *hand))
         }
-        _ => {
+        _ => None,
+    };
+    let (extent, turns, hand) = match found_turns {
+        Some(found) => found,
+        None => {
             return Err(Error::new(
                 ErrorCode::Internal,
-                format!("feature {feature} was checked as a helix, which it isn't"),
+                format!("feature {feature} was checked as a helix with its turns, which it isn't"),
             )
             .with_feature(feature.as_str())
             .with_suggestion(crate::worker::SILICO_BUG));
@@ -137,12 +142,15 @@ pub fn check(
         .with_elements_total(reaching.len() as u64));
     }
 
-    // The turns, from the document's nanometres: n whole, and the part of one after them.
-    let (p, h) = (pitch.nm(), height.nm());
-    let (whole, rest) = (h / p, h % p);
-    let whole = u32::try_from(whole).unwrap_or(u32::MAX);
-    let part = rest as f64 / p as f64;
-    let turns = u64::from(whole) + u64::from(rest > 0);
+    // The turns, from the document's integers: n whole, and the part of one after them; and
+    // the pitch and height, the derived one exact.
+    let reversed = extent.reversed();
+    let HelixTurns { rest, per_turn, .. } = turns;
+    let whole = u32::try_from(turns.whole).unwrap_or(u32::MAX);
+    let part = turns.part();
+    let (pitch, height) = (turns.pitch.mm(), turns.height.mm());
+    let (pitch_text, height_text) = (turns.pitch.text(), turns.height.text());
+    let turn_count = u64::from(whole) + u64::from(rest > 0);
 
     let curves = edges.len() as u64;
     if curves > u64::from(MAX_HELIX_PROFILE_EDGES) {
@@ -154,12 +162,12 @@ pub fn check(
             format!("draw the profile with at most {MAX_HELIX_PROFILE_EDGES} curves"),
         ));
     }
-    let sides = curves * turns;
+    let sides = curves * turn_count;
     if sides > MAX_HELIX_SIDES {
         return Err(refused(
             "extent",
             format!(
-                "{word} {feature} would make {sides} side faces, its profile's {curves} curves in each of its {turns} turns, more than the {MAX_HELIX_SIDES} a helix makes"
+                "{word} {feature} would make {sides} side faces, its profile's {curves} curves in each of its {turn_count} turns, more than the {MAX_HELIX_SIDES} a helix makes"
             ),
             "make fewer turns, or draw the profile with fewer curves".to_owned(),
         ));
@@ -181,24 +189,67 @@ pub fn check(
             .iter()
             .map(|edge| farthest_from(edge, foot))
             .fold(0.0, f64::max);
-    if turning_reach + height.mm() > MAX_LENGTH {
+    if turning_reach + height > MAX_LENGTH {
         return Err(refused(
             "extent",
             format!(
-                "{word} {feature}'s profile reaches up to {} mm from its sketch's origin as it turns about its axis, and its height is {height} mm: together past the {} mm (a kilometre) a model may reach",
+                "{word} {feature}'s profile reaches up to {} mm from its sketch's origin as it turns about its axis, and its height is {height_text} mm: together past the {} mm (a kilometre) a model may reach",
                 silico_protocol::format_number(turning_reach),
                 silico_protocol::format_number(MAX_LENGTH)
             ),
-            "make the height smaller, or move the profile and its axis nearer the origin"
-                .to_owned(),
+            format!(
+                "{}, or move the profile and its axis nearer the origin",
+                advance_less(extent)
+            ),
         ));
     }
 
-    // Section 7.2's checks of a helix that moves nothing, and of a last part of a turn that
-    // moves its farthest point no more than OCCT's 1e-7, can't fail for `pitch_height`: its
-    // point's travel along the axis alone is its height, and the part's is its height's
-    // rest (H mod P), each a whole number of nanometres, at least 1 nm, ten times 1e-7 mm.
-    // They come with the turn forms, whose proportion's nine decimals can say less.
+    // A helix that moves nothing, and a last part of a turn that moves its farthest point
+    // no more than OCCT's 1e-7 (section 7.2): for `pitch_height` each travels at least a
+    // nanometre along the axis alone (the height, and its rest H mod P), but the turn forms'
+    // nine decimals can say less.
+    let farthest = low.abs().max(high.abs());
+    let travel =
+        |turned: f64| libm::hypot(std::f64::consts::TAU * farthest * turned, pitch * turned);
+    let all = f64::from(whole) + part;
+    // The turns as the file gives them: the turn forms' proportion, or H/P.
+    let (all_text, part_text) = match extent {
+        HelixExtent::PitchTurns { turns: t, .. } | HelixExtent::HeightTurns { turns: t, .. } => (
+            t.to_string(),
+            crate::document::Proportion::from_billionths(rest).to_string(),
+        ),
+        HelixExtent::PitchHeight { .. } => (
+            silico_protocol::format_number(all),
+            silico_protocol::format_number(part),
+        ),
+    };
+    if travel(all) <= tolerance {
+        return Err(refused(
+            "extent",
+            format!(
+                "{word} {feature} moves nothing: its farthest point travels {} mm in its {} turns, within OCCT's {} mm",
+                silico_protocol::format_number(travel(all)),
+                all_text,
+                silico_protocol::format_number(tolerance)
+            ),
+            format!(
+                "{}, or move the profile farther from the axis",
+                advance_more(extent)
+            ),
+        ));
+    }
+    if rest > 0 && travel(part) <= tolerance {
+        return Err(refused(
+            "extent",
+            format!(
+                "{word} {feature}'s last part turn, {} of a turn, moves its farthest point {} mm, within OCCT's {} mm, a sliver OCCT builds wrong",
+                part_text,
+                silico_protocol::format_number(travel(part)),
+                silico_protocol::format_number(tolerance)
+            ),
+            "make the turns whole, or their last part larger".to_owned(),
+        ));
+    }
 
     // Turns that meet: a whole turn or more, with a pitch no more than the profile's extent
     // along the axis (and OCCT's tolerance).
@@ -212,21 +263,48 @@ pub fn check(
             (b.min(l), t.max(h))
         });
     let tall = top - bottom;
-    if whole >= 1 && pitch.mm() <= tall + tolerance {
+    if whole >= 1 && pitch <= tall + tolerance {
         let tall_text = nanometres(tall);
-        let meets = if pitch.mm() < tall - tolerance {
+        let meets = if pitch < tall - tolerance {
             "overlaps"
         } else {
             "touches"
         };
+        // A larger pitch or fewer turns is offered only where the gate takes one that parts
+        // them: a pitch past the profile's extent and the tolerance keeps `pitch_turns`'
+        // height, with the profile's reach, within a kilometre (the reach check's own sum,
+        // which a height within a kilometre alone can still pass); and `height_turns`' fewer turns, strictly under the
+        // height over that extent, in billionths of a turn, aren't a sliver.
+        let clear = tall + tolerance;
+        let (parameter, larger) = match extent {
+            HelixExtent::HeightTurns { height, .. } => {
+                let under = height.nm() as f64 / 1e6 / clear
+                    * crate::document::Proportion::ONE.billionths() as f64;
+                (
+                    "extent.turns",
+                    crate::document::takeable_turns(under.ceil() as i128 - 1, false)
+                        .map(|_| "make the turns fewer, so the pitch is"),
+                )
+            }
+            HelixExtent::PitchTurns { .. } => (
+                "extent.pitch",
+                // The least pitch a document can say past the extent: the next nanometre.
+                (turning_reach + ((clear * 1e6).floor() + 1.0) / 1e6 * all <= MAX_LENGTH)
+                    .then_some("make the pitch"),
+            ),
+            HelixExtent::PitchHeight { .. } => ("extent.pitch", Some("make the pitch")),
+        };
         return Err(refused(
-            "extent.pitch",
+            parameter,
             format!(
-                "{word} {feature}'s turns meet: its profile is {tall_text} mm tall along the axis, and its pitch is {pitch} mm, so each turn {meets} the next"
+                "{word} {feature}'s turns meet: its profile is {tall_text} mm tall along the axis, and its pitch is {pitch_text} mm, so each turn {meets} the next"
             ),
-            format!(
-                "make the pitch more than {tall_text} mm, or the profile shorter along the axis"
-            ),
+            match larger {
+                Some(larger) => format!(
+                    "{larger} more than {tall_text} mm, or the profile shorter along the axis"
+                ),
+                None => "make the profile shorter along the axis".to_owned(),
+            },
         ));
     }
 
@@ -242,28 +320,48 @@ pub fn check(
     // only a boolean check finds it touching itself, as FreeCAD builds it (section 7.2).
     if whole == 0 && rest > 0 {
         let nearest = if low > tolerance { low } else { -high };
-        let short_of_whole = (p - rest) as f64 / p as f64;
-        if short_turns_gap(nearest, pitch.mm(), tall, short_of_whole) <= tolerance {
+        let short_of_whole = (per_turn - rest) as f64 / per_turn as f64;
+        if short_turns_gap(nearest, pitch, tall, short_of_whole) <= tolerance {
             let tall_text = nanometres(tall);
             // Where the end starts above the start's top, it's the turn's side, just before
             // the end, that passes the start.
-            let meets = if height.mm() < tall - tolerance {
+            let meets = if height < tall - tolerance {
                 "its end overlaps its start"
-            } else if height.mm() <= tall + tolerance {
+            } else if height <= tall + tolerance {
                 "its end touches its start"
             } else {
                 "its side passes its start just before its end"
             };
             // A smaller height only widens the gap (it starts the end farther back, and
             // leaves less of the turn beside the start), and so does a profile farther out.
+            // How far short of a whole turn it is, as its form gives its turns.
+            let (parameter, short, less) = match extent {
+                HelixExtent::PitchHeight { height, pitch, .. } => (
+                    "extent.pitch",
+                    format!(
+                        "its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm",
+                        nanometres((per_turn - rest) as f64 / 1e6)
+                    ),
+                    "make the height smaller",
+                ),
+                HelixExtent::PitchTurns { turns, .. } | HelixExtent::HeightTurns { turns, .. } => (
+                    "extent.turns",
+                    format!(
+                        "its turns, {turns}, are all but {} of one, at a pitch of {pitch_text} mm",
+                        crate::document::Proportion::from_billionths(per_turn - rest)
+                    ),
+                    "make the turns fewer",
+                ),
+            };
             return Err(refused(
-                "extent.pitch",
+                parameter,
                 format!(
-                    "{word} {feature}'s turns meet: its height, {height} mm, is all but {} mm of a turn of its pitch, {pitch} mm, so the last of its turn comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so {meets}",
-                    nanometres((p - rest) as f64 / 1e6),
+                    "{word} {feature}'s turns meet: {short}, so the last of its turn comes within {} mm of its start, and its profile is {tall_text} mm tall along the axis, so {meets}",
                     silico_protocol::format_number(tolerance)
                 ),
-                "make the height smaller, or move the profile farther from the axis, so the last of its turn stays clear of its start".to_owned(),
+                format!(
+                    "{less}, or move the profile farther from the axis, so the last of its turn stays clear of its start"
+                ),
             ));
         }
     }
@@ -276,26 +374,69 @@ pub fn check(
     let radius = (axis.direction[0] * (centre[1] - axis.origin[1])
         - axis.direction[1] * (centre[0] - axis.origin[0]))
         .abs();
-    if pitch.mm() > MAX_STEEPNESS * radius {
+    if pitch > MAX_STEEPNESS * radius {
+        // The steepest pitch a document can hold: whole nanometres, rounded down.
+        let steepest_nm = (MAX_STEEPNESS * radius * 1e6).floor();
+        let steepest = steepest_nm.max(1.0) as i64;
+        let (parameter, suggestion) = match extent {
+            HelixExtent::HeightTurns { height, .. } => (
+                "extent.turns",
+                // The fewest turns that keep the pitch that steep at most: the height over
+                // the steepest pitch, in billionths, rounded up to turns the gate takes.
+                match crate::document::takeable_turns(
+                    (i128::from(height.nm())
+                        * i128::from(crate::document::Proportion::ONE.billionths())
+                        + i128::from(steepest)
+                        - 1)
+                        / i128::from(steepest),
+                    true,
+                ) {
+                    Some(fewest) => format!(
+                        "make the turns at least {fewest}, or move the profile farther from the axis"
+                    ),
+                    None => "move the profile farther from the axis".to_owned(),
+                },
+            ),
+            HelixExtent::PitchHeight { height, .. } => (
+                "extent.pitch",
+                // The largest pitch that steep at most that the gate takes at this height.
+                match crate::document::takeable_pitch(height.nm(), steepest) {
+                    Some(most) => format!(
+                        "make the pitch at most {} mm, or move the profile farther from the axis",
+                        crate::document::Length::from_nm(most)
+                    ),
+                    None => format!(
+                        "make the height at most {} mm and the pitch at most {} mm, or move the profile farther from the axis",
+                        crate::document::Length::from_nm(
+                            i64::from(crate::document::MAX_DOCUMENT_HELIX_TURNS) * steepest
+                        ),
+                        crate::document::Length::from_nm(steepest)
+                    ),
+                },
+            ),
+            HelixExtent::PitchTurns { .. } => (
+                "extent.pitch",
+                format!(
+                    "make the pitch at most {} mm, or move the profile farther from the axis",
+                    silico_protocol::format_number(steepest_nm / 1e6)
+                ),
+            ),
+        };
         return Err(refused(
-            "extent.pitch",
+            parameter,
             format!(
-                "{word} {feature}'s pitch, {pitch} mm, is more than {} times its profile's radius, {} mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
+                "{word} {feature}'s pitch, {pitch_text} mm, is more than {} times its profile's radius, {} mm (its box's centre's distance from the axis): OCCT's sweep of a helix that steep can fail or crash",
                 silico_protocol::format_number(MAX_STEEPNESS),
                 nanometres(radius)
             ),
-            format!(
-                "make the pitch at most {} mm, or move the profile farther from the axis",
-                // The steepest pitch a document can hold: whole nanometres, rounded down.
-                silico_protocol::format_number((MAX_STEEPNESS * radius * 1e6).floor() / 1e6)
-            ),
+            suggestion,
         ));
     }
 
     Ok(Helix {
         origin: axis.origin,
         direction: axis.direction,
-        pitch: pitch.mm(),
+        pitch,
         whole,
         part,
         hand: match hand {
@@ -304,6 +445,24 @@ pub fn check(
         },
         reversed,
     })
+}
+
+/// How a helix's form makes it advance less along its axis.
+fn advance_less(extent: HelixExtent) -> &'static str {
+    match extent {
+        HelixExtent::PitchHeight { .. } | HelixExtent::HeightTurns { .. } => {
+            "make the height smaller"
+        }
+        HelixExtent::PitchTurns { .. } => "make the turns fewer, or the pitch smaller",
+    }
+}
+
+/// How a helix's form makes it turn and advance more.
+fn advance_more(extent: HelixExtent) -> &'static str {
+    match extent {
+        HelixExtent::PitchHeight { .. } => "make the height larger",
+        HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => "make the turns more",
+    }
 }
 
 /// A lower bound of how near the last of a turn short of whole comes to its start face, the

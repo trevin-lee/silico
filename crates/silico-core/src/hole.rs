@@ -836,7 +836,6 @@ pub fn changed_nothing_message(
     missed: &[&ElementId],
     landed: &[&ElementId],
 ) -> String {
-    use crate::pattern::SAID;
     let clause = |points: &[&ElementId], landed: bool| -> Option<String> {
         let texts: Vec<String> = points.iter().map(ToString::to_string).collect();
         let why = match (landed, texts.len() > 1) {
@@ -856,7 +855,7 @@ pub fn changed_nothing_message(
             )),
             _ => Some(format!(
                 "the holes at points {} of sketch {sketch} remove nothing ({why})",
-                crate::error::listed_first(texts.get(..SAID).unwrap_or(&texts), texts.len())
+                crate::pattern::first_said(&texts)
             )),
         }
     };

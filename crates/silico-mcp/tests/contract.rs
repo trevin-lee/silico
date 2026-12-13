@@ -123,6 +123,7 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         "pattern",
         "hole_sizes",
         "plane",
+        "draft",
     ];
     let destructive = [
         "commit",
@@ -211,6 +212,13 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
             "{name}"
         );
     }
+    // What the draft read says of tangent faces, where an agent reads a draft.
+    assert!(said("draft", "`tangent`"));
+    assert!(said(
+        "draft",
+        "OCCT drafts every face tangent to a listed one"
+    ));
+    assert!(said("draft", "`model: \"current\"`"));
     for name in [
         "sketch_split",
         "sketch_trim",
@@ -416,8 +424,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // (a linear pattern, a polar pattern, and a mirror), and its two refusals; and the
     // hole's `hole_sizes`, its request and its result; and M6.12's warning,
     // `holes_changed_nothing`; and Planes 2's 5, plane's: its request, its two results (a
-    // plane placed and one not), and its two refusals.
-    assert_eq!(seen, 212);
+    // plane placed and one not), and its two refusals; and M6.16's 5, draft's: its request,
+    // its two results (a tangent chain, and a face unchanged), and its two refusals.
+    assert_eq!(seen, 217);
 }
 
 #[test]
