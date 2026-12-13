@@ -1491,7 +1491,7 @@ fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones
             panic!("{corner} isn't a vertex");
         };
         assert!(close(at, from, 1e-9), "{corner}: {at:?}");
-        let up = name("Edge", &format!("{corner}, {tip}"));
+        let up = name("Edge", &format!("{tip}, {corner}"));
         let Geometry::Edge(edge) = element(&model, "k0000001", &up) else {
             panic!("{up} isn't an edge");
         };
@@ -1552,7 +1552,7 @@ fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones
     let circle = "G s0000001.sketch.Edge.ca000001";
     let vertex = "G s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
     let wall = name("Face", &format!("{tip}, {circle}"));
-    let seam = name("Edge", &format!("{vertex}, {tip}"));
+    let seam = name("Edge", &format!("{tip}, {vertex}"));
     let degenerate = name("Edge", &format!("{tip}, G {wall}"));
     for (at, expected) in [(name("Vertex", vertex), start), (name("Vertex", tip), apex)] {
         let Geometry::Vertex(found) = element(&model, "k0000001", &at) else {
@@ -1756,24 +1756,17 @@ fn point_square_point_names(ruled: bool, forward: bool) -> Vec<String> {
                 loft_name("Edge", &side),
                 loft_name("Vertex", &corner),
             ]);
-            if forward {
-                names.extend([
-                    loft_name("Edge", &format!("{}, {corner}", tip(low))),
-                    loft_name("Edge", &format!("{corner}, {}", tip(high))),
-                ]);
-            } else {
-                names.extend([
-                    loft_name("Edge", &format!("{corner}, {}", tip(low))),
-                    loft_name("Edge", &format!("{}, {corner}", tip(high))),
-                ]);
-            }
+            names.extend([
+                loft_name("Edge", &format!("{}, {corner}", tip(low))),
+                loft_name("Edge", &format!("{}, {corner}", tip(high))),
+            ]);
         } else {
             let wall = loft_name("Face", &side);
             let (first, last) = if forward { (low, high) } else { (high, low) };
             names.extend([
                 loft_name("Edge", &format!("{}, G {wall}", tip(low))),
                 loft_name("Edge", &format!("{}, G {wall}", tip(high))),
-                loft_name("Edge", &format!("{}, {corner}, {}", tip(first), tip(last))),
+                loft_name("Edge", &format!("{}, {}, {corner}", tip(first), tip(last))),
                 wall,
             ]);
         }
@@ -1918,11 +1911,7 @@ fn point_ended_lofts_name_each_wall_by_both_its_ends_and_each_degenerate_edge_by
             } else {
                 side.clone()
             };
-            let up = if point_first {
-                format!("{apex}, {corner}")
-            } else {
-                format!("{corner}, {apex}")
-            };
+            let up = format!("{apex}, {corner}");
             names.extend([
                 loft_name("Face", &wall),
                 loft_name("Edge", &side),
@@ -1974,7 +1963,7 @@ fn point_ended_lofts_name_each_wall_by_both_its_ends_and_each_degenerate_edge_by
                     loft_name(
                         "Edge",
                         &format!(
-                            "{}, G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001), {}",
+                            "{}, {}, G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)",
                             tip("s0000001"),
                             tip("s0000003")
                         ),
@@ -2173,17 +2162,29 @@ fn a_square_put_in_place_of_a_point_section_keeps_the_names_of_the_walls_to_the_
 }
 
 #[test]
-fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
-    // A point, a square, and a point, ruled and smooth, and a point, a circle, and a point,
-    // smooth, then run the other way ([s3, s2, s1]): every wall, degenerate edge, rim edge,
-    // and vertex keeps its name and place. A side edge, whose ends are both points ordered
-    // by their sections, is named with its ends swapped (N14's section-order residual):
-    // loudly, since no name it had is any element's after, and a chamfer on one breaks as
-    // `reference_broken`, offering the same edge, never re-pointed.
+fn a_point_ended_loft_run_the_other_way_renames_only_what_lists_two_sources_of_a_role() {
+    // Fable's order (2026-12-13, N14): a name's sources by role (a point section's point,
+    // then any other vertex, a curve, a face), then section, then name. Run the other way
+    // ([s3, s2, s1]), a name keeps itself unless it lists two sources of one role from two
+    // sections, is an end face, or is made from a renamed name; each rename is loud, no
+    // name it had naming any element after. By hand, on the real and the fake kernel:
+    // - a ruled point, square, point keeps all 8/12/6 names and places (its walls and side
+    //   edges each list one apex, then one corner or curve);
+    // - a smooth point, square, point renames its 4 side edges, `Edge(G low, G high, G
+    //   corner)` listing its two points the other way;
+    // - a smooth point, circle, point renames its seam alike;
+    // - a ruled point, circle, square keeps 5 faces, 18 edges, and 11 vertices, and renames
+    //   6 faces and 7 edges: the 5 walls between the circle and the square (two curves, or
+    //   a cause and two curves), the square's end face (G, the last section's, now M, the
+    //   first's), the circle's 5 arcs named from those walls above, and the cut side's 2
+    //   halves named from the end face and a wall.
     let engine = engine();
+    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
+        .with_sketches(FakeSketches::new());
     let forward = ["s0000001", "s0000002", "s0000003"];
     let back = ["s0000003", "s0000002", "s0000001"];
-    let circle_ends = |order: &[&str]| {
+    let (low, high) = (tip("s0000001"), tip("s0000003"));
+    let circle_between = |order: &[&str], last: String, ruled: bool| {
         lofted_in(
             &[
                 (point("s0000001"), "s0000001", 0.0),
@@ -2192,99 +2193,187 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
                     "s0000002",
                     10.0,
                 ),
-                (point("s0000003"), "s0000003", 20.0),
+                (last, "s0000003", 20.0),
             ],
             order,
-            false,
+            ruled,
         )
     };
-    let seam = |first: &str, last: &str| {
-        loft_name(
-            "Edge",
-            &format!(
-                "{}, G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001), {}",
-                tip(first),
-                tip(last)
-            ),
-        )
-    };
-    // Each case: its two ways, and each side edge as named forward and back, by hand.
+    let vertex = "G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
+    let circle = "G s0000002.sketch.Edge.ca000001";
+    // Each case: its two ways, and each name it renames, as named forward and back.
     let mut cases: Vec<Reversed> = Vec::new();
     for ruled in [true, false] {
-        let mut swapped = Vec::new();
-        for k in 1..=4 {
-            let corner = corner_of("s0000002", k);
-            let (low, high) = (tip("s0000001"), tip("s0000003"));
-            if ruled {
-                swapped.push((
-                    loft_name("Edge", &format!("{low}, {corner}")),
-                    loft_name("Edge", &format!("{corner}, {low}")),
-                ));
-                swapped.push((
-                    loft_name("Edge", &format!("{corner}, {high}")),
-                    loft_name("Edge", &format!("{high}, {corner}")),
-                ));
-            } else {
-                swapped.push((
-                    loft_name("Edge", &format!("{low}, {corner}, {high}")),
-                    loft_name("Edge", &format!("{high}, {corner}, {low}")),
-                ));
-            }
-        }
+        let renamed = if ruled {
+            Vec::new()
+        } else {
+            (1..=4)
+                .map(|k| {
+                    let corner = corner_of("s0000002", k);
+                    (
+                        loft_name("Edge", &format!("{low}, {high}, {corner}")),
+                        loft_name("Edge", &format!("{high}, {low}, {corner}")),
+                    )
+                })
+                .collect()
+        };
         cases.push((
-            if ruled { "ruled" } else { "smooth" },
+            if ruled {
+                "ruled point, square, point"
+            } else {
+                "smooth point, square, point"
+            },
             point_square_point(&forward, ruled),
             point_square_point(&back, ruled),
-            swapped,
+            renamed,
         ));
     }
     cases.push((
-        "smooth circle",
-        circle_ends(&forward),
-        circle_ends(&back),
-        vec![(seam("s0000001", "s0000003"), seam("s0000003", "s0000001"))],
+        "smooth point, circle, point",
+        circle_between(&forward, point("s0000003"), false),
+        circle_between(&back, point("s0000003"), false),
+        vec![(
+            loft_name("Edge", &format!("{low}, {high}, {vertex}")),
+            loft_name("Edge", &format!("{high}, {low}, {vertex}")),
+        )],
     ));
-    let fake = Recompute::new(silico_core::fake::FakeKernel::new(2).unwrap())
-        .with_sketches(FakeSketches::new());
-    for (what, there, back_again, swapped) in &cases {
-        // On the fake kernel too: its names each way are the real kernel's, the side edges
-        // swapped and the rest kept.
-        let (a, b) = (
-            all_names(&publish(&fake, there)),
-            all_names(&publish(&fake, back_again)),
-        );
-        let mut renamed: Vec<String> = a
+    // The ruled point, circle, square's renames: its upper walls' curves swap their order,
+    // the end face is the first section's, and what's named from them follows.
+    let square_last = square("s0000003", 10.0, [0.0, 0.0], 0.0, 0, false);
+    let lower = |cause: &str| loft_name("Face", &format!("{low}, {cause}, {circle}"));
+    let end = |modified: bool| {
+        loft_name(
+            "Face",
+            if modified {
+                "M s0000003.sketch.Face1"
+            } else {
+                "G s0000003.sketch.Face1"
+            },
+        )
+    };
+    let side2 = side_of("s0000003", 2);
+    let cut_side = |start: &str, run: bool| {
+        if run {
+            loft_name("Face", &format!("{start}, {circle}, {side2}"))
+        } else {
+            loft_name("Face", &format!("{start}, {side2}, {circle}"))
+        }
+    };
+    let upper = |k: usize, run: bool| {
+        let side = side_of("s0000003", k);
+        if run {
+            loft_name("Face", &format!("{circle}, {side}"))
+        } else {
+            loft_name("Face", &format!("{side}, {circle}"))
+        }
+    };
+    let mut renamed = vec![(end(false), end(true))];
+    for start in [vertex.to_string(), corner_of("s0000003", 2)] {
+        renamed.push((cut_side(&start, true), cut_side(&start, false)));
+        renamed.push((
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", cut_side(&start, true), lower(&start)),
+            ),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", cut_side(&start, false), lower(&start)),
+            ),
+        ));
+        renamed.push((
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", end(false), cut_side(&start, true)),
+            ),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", end(true), cut_side(&start, false)),
+            ),
+        ));
+    }
+    for k in [1, 3, 4] {
+        let corner = corner_of("s0000003", k);
+        renamed.push((upper(k, true), upper(k, false)));
+        renamed.push((
+            loft_name("Edge", &format!("U {}, {}", upper(k, true), lower(&corner))),
+            loft_name(
+                "Edge",
+                &format!("U {}, {}", upper(k, false), lower(&corner)),
+            ),
+        ));
+    }
+    cases.push((
+        "ruled point, circle, square",
+        circle_between(&forward, square_last.clone(), true),
+        circle_between(&back, square_last, true),
+        renamed,
+    ));
+    for (what, there, back_again, renamed) in &cases {
+        let faces = renamed
             .iter()
-            .map(|name| match swapped.iter().find(|(was, _)| was == name) {
-                Some((_, now)) => now.clone(),
-                None => name.clone(),
-            })
-            .collect();
-        renamed.sort();
-        assert_eq!(b, renamed, "{what} on the fake kernel");
-        assert_eq!(a, all_names(&publish(&engine, there)), "{what}");
-        assert_eq!(b, all_names(&publish(&engine, back_again)), "{what}");
+            .filter(|(was, _)| was.starts_with("k0000001.loft.Face("))
+            .count();
+        let edges = renamed
+            .iter()
+            .filter(|(was, _)| was.starts_with("k0000001.loft.Edge("))
+            .count();
+        let expected = match *what {
+            "ruled point, square, point" => (0, 0),
+            "smooth point, square, point" => (0, 4),
+            "smooth point, circle, point" => (0, 1),
+            _ => (6, 7),
+        };
+        assert_eq!((faces, edges), expected, "{what}");
+        for (kernel, engine_names) in [
+            (
+                "real",
+                (
+                    all_names(&publish(&engine, there)),
+                    all_names(&publish(&engine, back_again)),
+                ),
+            ),
+            (
+                "fake",
+                (
+                    all_names(&publish(&fake, there)),
+                    all_names(&publish(&fake, back_again)),
+                ),
+            ),
+        ] {
+            let (a, b) = engine_names;
+            let mut after: Vec<String> = a
+                .iter()
+                .map(|name| match renamed.iter().find(|(was, _)| was == name) {
+                    Some((_, now)) => now.clone(),
+                    None => name.clone(),
+                })
+                .collect();
+            after.sort();
+            assert_eq!(b, after, "{what} run the other way on the {kernel} kernel");
+            for (was, now) in renamed {
+                assert!(a.contains(was), "{what} on the {kernel} kernel: no {was}");
+                assert!(
+                    !b.contains(was),
+                    "{what} on the {kernel} kernel: {was} kept"
+                );
+                assert!(b.contains(now), "{what} on the {kernel} kernel: no {now}");
+            }
+        }
+        // Each name, kept or renamed, at its place on the real kernel.
         let (a, b) = (
             places(&publish(&engine, there)),
             places(&publish(&engine, back_again)),
         );
         assert_eq!(a.len(), b.len(), "{what}");
         for (name, at) in &a {
-            match swapped.iter().find(|(was, _)| was == name) {
-                Some((was, now)) => {
-                    assert!(!b.contains_key(was), "{what}: {was} kept");
-                    let moved = b
-                        .get(now)
-                        .unwrap_or_else(|| panic!("{what}: no {now}: {b:#?}"));
-                    assert!(close(*at, *moved, 1e-9), "{what}: {now}");
-                }
-                None => {
-                    let kept = b
-                        .get(name)
-                        .unwrap_or_else(|| panic!("{what}: no {name}: {b:#?}"));
-                    assert!(close(*at, *kept, 1e-9), "{what}: {name}");
-                }
-            }
+            let now = renamed
+                .iter()
+                .find(|(was, _)| was == name)
+                .map_or(name, |(_, now)| now);
+            let moved = b
+                .get(now)
+                .unwrap_or_else(|| panic!("{what}: no {now}: {b:#?}"));
+            assert!(close(*at, *moved, 1e-9), "{what}: {now}");
         }
     }
     // The point, square, point's names each way, written by hand, on both kernels.
@@ -2301,10 +2390,9 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
         }
     }
     // A chamfer of 0.5 on the ruled loft's side edge from the low point to corner pa000001,
-    // (0, 0, 0) to (-5, -5, 10) (a Bezier on the real kernel, so no plane is made square to
-    // it): built forward, valid, and run the other way, `reference_broken`, the edge its ends
-    // swapped offered first. Built, it's the solid cut by the plane through the two lines,
-    // one in each wall at the edge, parallel to it and 0.5 from it (normal -(1, 1, 1)/sqrt 3,
+    // (0, 0, 0) to (-5, -5, 10), `Edge(G <low point>, G <corner>)` either way: built both
+    // ways, valid, and the same. It's the solid cut by the plane through the two lines, one
+    // in each wall at the edge, parallel to it and 0.5 from it (normal -(1, 1, 1)/sqrt 3,
     // 0.316228 from the origin), cutting off the edge's two ends and leaving a hexagon: 9
     // faces, 17 edges, and 10 vertices, of volume 665.1940527945421 and centre of mass
     // (0.0053329047757306, 0.0053329047757306, 10.0106658095515), by half-spaces and
@@ -2318,38 +2406,78 @@ fn a_point_ended_loft_run_the_other_way_keeps_every_name_but_its_side_edges() {
     let chamfer = format!(
         r#"{{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "k0000001", "edges": ["{edge}"], "size": {{"distance": 0.5}}}}"#
     );
-    let mut there = point_square_point(&forward, true);
+    for order in [&forward, &back] {
+        let mut features = point_square_point(order, true);
+        features.push(chamfer.clone());
+        let model = publish(&engine, &features);
+        let (volume, f, e, v, valid) = built(&model, "c0000001");
+        assert_eq!((f, e, v, valid), (9, 17, 10, true), "{order:?}");
+        near("the chamfer", volume, 665.1940527945421, 1e-9);
+        let Some(FeatureOutcome::Built {
+            built: chamfered, ..
+        }) = model.outcome(&id("c0000001"))
+        else {
+            panic!("{order:?}: the chamfer isn't built");
+        };
+        let centre = chamfered.summary().unwrap().center;
+        assert!(
+            close(
+                centre,
+                [0.0053329047757306, 0.0053329047757306, 10.0106658095515],
+                1e-9
+            ),
+            "{order:?}: {centre:?}"
+        );
+    }
+}
+
+#[test]
+fn a_side_edge_between_two_squares_is_renamed_loudly_when_they_swap() {
+    // Squares 10 at z 0 and 10, ruled, a box: the side edge from the first's corner
+    // pa000001 to the second's lists two corners, sources of one role, by section, so with
+    // the sections swapped it's named with its ends swapped (N14's residual), and a chamfer
+    // of 0.5 on it, which removes a prism of a right triangle with legs 0.5 along the edge's
+    // 10, 1,000 - 10 x 0.5^2 / 2 = 998.75 left, breaks as `reference_broken`, never
+    // re-pointed, the swapped edge its first candidate.
+    let engine = engine();
+    let sketches = [
+        (
+            square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+            "s0000001",
+            0.0,
+        ),
+        (
+            square("s0000002", 10.0, [0.0, 0.0], 0.0, 0, false),
+            "s0000002",
+            10.0,
+        ),
+    ];
+    let edge = loft_name(
+        "Edge",
+        &format!("{}, {}", corner_of("s0000001", 1), corner_of("s0000002", 1)),
+    );
+    let swapped = loft_name(
+        "Edge",
+        &format!("{}, {}", corner_of("s0000002", 1), corner_of("s0000001", 1)),
+    );
+    let chamfer = format!(
+        r#"{{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "k0000001", "edges": ["{edge}"], "size": {{"distance": 0.5}}}}"#
+    );
+    let mut there = lofted_in(&sketches, &["s0000001", "s0000002"], true);
     there.push(chamfer.clone());
     let model = publish(&engine, &there);
     let (volume, f, e, v, valid) = built(&model, "c0000001");
-    assert_eq!((f, e, v, valid), (9, 17, 10, true));
-    near("the chamfer", volume, 665.1940527945421, 1e-9);
-    let Some(FeatureOutcome::Built {
-        built: chamfered, ..
-    }) = model.outcome(&id("c0000001"))
-    else {
-        panic!("the chamfer isn't built");
-    };
-    let centre = chamfered.summary().unwrap().center;
-    assert!(
-        close(
-            centre,
-            [0.0053329047757306, 0.0053329047757306, 10.0106658095515],
-            1e-9
-        ),
-        "{centre:?}"
-    );
-    let mut back_again = point_square_point(&back, true);
+    assert_eq!((f, e, v, valid), (7, 15, 10, true));
+    near("the chamfer", volume, 998.75, 1e-9);
+    let mut back_again = lofted_in(&sketches, &["s0000002", "s0000001"], true);
     back_again.push(chamfer);
-    let errors = errors_of(&publish(&engine, &back_again), "c0000001");
+    let model = publish(&engine, &back_again);
+    assert!(all_names(&model).contains(&swapped), "{swapped}");
+    let errors = errors_of(&model, "c0000001");
     let [error] = errors.as_slice() else {
         panic!("{errors:?}");
     };
     assert_eq!(error.code(), ErrorCode::ReferenceBroken, "{error:?}");
-    let swapped = loft_name(
-        "Edge",
-        &format!("{}, {}", corner_of("s0000002", 1), tip("s0000001")),
-    );
     assert_eq!(
         error.candidates().first().map(String::as_str),
         Some(swapped.as_str()),
@@ -2563,5 +2691,10 @@ fn a_shell_a_sketch_and_a_mirror_on_a_point_lofts_lower_wall_survive_reversal_an
             [upper.as_str(), offered.as_str()],
             "{feature}: {error:?}"
         );
+        // Tied, and seen to be: both share the side and lack the old point alike.
+        let [first, second] = error.ranking() else {
+            panic!("{feature}: {error:?}");
+        };
+        assert_eq!(first, second, "{feature}: {error:?}");
     }
 }

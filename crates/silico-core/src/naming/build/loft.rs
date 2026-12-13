@@ -26,6 +26,13 @@
 //! A column's cause is its corner on the first section, if it has one there; or else, open,
 //! its corner on the earliest section that has one; closed, its corner least by the ID
 //! that names it (a point first on equal IDs), then by its sketch's ID.
+//!
+//! A name's sources are ordered by their role, then their section, then their name: a point
+//! section's point first, then any other vertex (a corner, a circle's vertex, a cause), a
+//! curve, a face (Fable, 2026-12-13, N14). So a name with one source of each role it has
+//! keeps its order when the sections run the other way; one with two of a role from two
+//! sections (a wall between two face sections, a corner-to-corner or cut-to-cut side edge,
+//! a smooth side edge between two points) lists them the other way, a loud rename.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -165,12 +172,7 @@ impl ElementMap {
                         if ruled {
                             for k in apexes_on(topology, result, &apexes) {
                                 if let Some(apex) = namer.apex(k) {
-                                    keyed.push((
-                                        rank(ElementKind::Vertex),
-                                        k,
-                                        apex,
-                                        Relation::Generated,
-                                    ));
+                                    keyed.push((APEX, k, apex, Relation::Generated));
                                 }
                             }
                         }
@@ -198,7 +200,7 @@ impl ElementMap {
             if alike.get(&sorted(keyed.clone())).is_some_and(|&n| n > 1)
                 && let Some((k, cause)) = namer.cause(chain, column)
             {
-                keyed.push((rank(ElementKind::Vertex), k, cause, Relation::Generated));
+                keyed.push((role(ElementKind::Vertex), k, cause, Relation::Generated));
             }
             if let Some(name) = derived(&feature, operation, ElementKind::Face, keyed) {
                 let name = builder.bounded(result, name);
@@ -231,8 +233,8 @@ impl ElementMap {
                 continue;
             };
             let keyed = vec![
-                (rank(ElementKind::Vertex), k, apex, Relation::Generated),
-                (rank(ElementKind::Face), k, wall, Relation::Generated),
+                (APEX, k, apex, Relation::Generated),
+                (role(ElementKind::Face), k, wall, Relation::Generated),
             ];
             if let Some(name) = derived(&feature, operation, ElementKind::Edge, keyed) {
                 let name = builder.bounded(edge, name);
@@ -496,7 +498,7 @@ impl<'a> Namer<'a> {
             .map(|&(k, chain, piece)| {
                 let p = self.piece(k, chain, piece)?;
                 Some((
-                    rank(ElementKind::Edge),
+                    role(ElementKind::Edge),
                     k,
                     self.curve(k, &p.curve)?,
                     Relation::Generated,
@@ -524,7 +526,7 @@ impl<'a> Namer<'a> {
         } else {
             Relation::Generated
         };
-        Some(vec![(rank(ElementKind::Face), k, self.face(k)?, relation)])
+        Some(vec![(role(ElementKind::Face), k, self.face(k)?, relation)])
     }
 
     /// An edge's sources: a section's whole curve's by the curve (a cut curve's pieces are
@@ -541,7 +543,7 @@ impl<'a> Namer<'a> {
                 return None;
             }
             return Some(vec![(
-                rank(ElementKind::Edge),
+                role(ElementKind::Edge),
                 k,
                 self.curve(k, &p.curve)?,
                 Relation::Generated,
@@ -578,32 +580,27 @@ impl<'a> Namer<'a> {
                         Some(corner) => {
                             cornered = true;
                             keyed.push((
-                                rank(ElementKind::Vertex),
+                                role(ElementKind::Vertex),
                                 k,
                                 self.corner(k, corner)?,
                                 Relation::Generated,
                             ));
                         }
                         None => keyed.push((
-                            rank(ElementKind::Edge),
+                            role(ElementKind::Edge),
                             k,
                             self.curve(k, &p.curve)?,
                             Relation::Generated,
                         )),
                     }
                 }
-                Part::Apex => keyed.push((
-                    rank(ElementKind::Vertex),
-                    k,
-                    self.apex(k)?,
-                    Relation::Generated,
-                )),
+                Part::Apex => keyed.push((APEX, k, self.apex(k)?, Relation::Generated)),
                 Part::Edge { .. } | Part::Face => {}
             }
         }
         if !cornered {
             let (k, cause) = self.cause(chain, column)?;
-            keyed.push((rank(ElementKind::Vertex), k, cause, Relation::Generated));
+            keyed.push((role(ElementKind::Vertex), k, cause, Relation::Generated));
         }
         Some(keyed)
     }
@@ -615,17 +612,12 @@ impl<'a> Namer<'a> {
             .iter()
             .find(|(_, part, _)| matches!(part, Part::Vertex { .. } | Part::Apex))?;
         match part {
-            Part::Apex => Some(vec![(
-                rank(ElementKind::Vertex),
-                k,
-                self.apex(k)?,
-                Relation::Generated,
-            )]),
+            Part::Apex => Some(vec![(APEX, k, self.apex(k)?, Relation::Generated)]),
             Part::Vertex { chain, piece } => {
                 let p = self.piece(k, chain, piece)?;
                 match &p.corner {
                     Some(corner) => Some(vec![(
-                        rank(ElementKind::Vertex),
+                        role(ElementKind::Vertex),
                         k,
                         self.corner(k, corner)?,
                         Relation::Generated,
@@ -633,9 +625,9 @@ impl<'a> Namer<'a> {
                     None => {
                         let (ck, cause) = self.cause(chain, p.column)?;
                         Some(vec![
-                            (rank(ElementKind::Vertex), ck, cause, Relation::Generated),
+                            (role(ElementKind::Vertex), ck, cause, Relation::Generated),
                             (
-                                rank(ElementKind::Edge),
+                                role(ElementKind::Edge),
                                 k,
                                 self.curve(k, &p.curve)?,
                                 Relation::Generated,
@@ -649,9 +641,20 @@ impl<'a> Namer<'a> {
     }
 }
 
-/// A source as the builder orders it (vertices before edges, then by section, then by
-/// name), and how its element came of it.
+/// A source as the builder orders it (by its role, then by section, then by name), and how
+/// its element came of it.
 type Keyed = (u8, usize, Arc<Name>, Relation);
+
+/// The role of a point section's point, an apex: the first a name's sources are ordered by
+/// (Fable, 2026-12-13, N14), so a name with one apex lists it first whichever way the
+/// sections run, never tied with a corner of the first section.
+const APEX: u8 = 0;
+
+/// The role of any other source of `kind`, after an apex: a vertex (a corner, a circle's
+/// vertex, a column's cause), then a curve, then a face.
+fn role(kind: ElementKind) -> u8 {
+    rank(kind) + 1
+}
 
 fn sorted(mut keyed: Vec<Keyed>) -> Vec<Keyed> {
     keyed.sort();
