@@ -1024,9 +1024,10 @@ fn the_turn_forms_are_refused_in_their_own_words() {
 }
 
 #[test]
-fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_the_gate_takes_it() {
+fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken() {
     // A pitch or turns is offered only where it parts the turns past the profile's extent
-    // and OCCT's 1e-7 both, the refusal's own margin, and the gate takes it. The first
+    // and OCCT's 1e-7 both, the refusal's own margin, and the gate and the steepness check
+    // take it: a pitch at most a kilometre and 100 times the profile's radius. The first
     // cases lie where the extent alone would offer one.
     let refused = |features: &[String], parameter: &str, suggestion: &str| {
         let rebuild = engine();
@@ -1038,12 +1039,13 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_the_gate
         );
         assert_eq!(error.suggestion(), Some(suggestion), "{error:?}");
     };
-    // `height_turns`: a strip 99999.99999995 tall, at H 1 in a turn. Fewer turns part them
+    // `height_turns`: a strip 99999.99999995 tall, 1000.5 from the axis at its box's centre
+    // (so a pitch up to 100050 is steep enough), at H 1 in a turn. Fewer turns part them
     // where their pitch, 1 / T, is past 100000.00000005, so T under 9.9999999999995e-6, a
     // sliver: none offered. Past the extent alone, T 0.00001 (a pitch of 100000) would be.
     refused(
         &[
-            rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.99999995),
+            rectangle("s0000001", "xz", [1000.0, 0.0], 1.0, 99999.99999995),
             Helix::height_turns("1", "1").text(),
         ],
         "extent.turns",
@@ -1074,18 +1076,43 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_the_gate
     );
     // And a strip 1.5e-7 short of 100000 at H 1 in a turn: T 0.00001, a pitch of 100000,
     // parts them past 99999.99999995, so fewer turns are offered.
+    let shorter = || rectangle("s0000001", "xz", [1000.0, 0.0], 1.0, 99999.99999985);
+    refused(
+        &[shorter(), Helix::height_turns("1", "1").text()],
+        "extent.turns",
+        "make the turns fewer, so the pitch is more than 100000 mm, or the profile shorter along the axis",
+    );
+    // The same 10 from the axis: a pitch past 100000 is more than 100 times its radius of
+    // 10.5, which the steepness check refuses, so no fewer turns are offered.
     refused(
         &[
             rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.99999985),
             Helix::height_turns("1", "1").text(),
         ],
         "extent.turns",
-        "make the turns fewer, so the pitch is more than 100000 mm, or the profile shorter along the axis",
+        "make the profile shorter along the axis",
     );
-    // `pitch_height`: a strip 300 tall at P 0.001 and H 0.003. Its height stays, so a pitch
-    // past 300.0000001 makes its 0.003 a part turn, at least 1e-5 of the pitch only where the
-    // pitch is at most 300: no pitch the gate takes parts them, and none is offered.
-    let strip = || rectangle("s0000001", "xz", [1.0, 0.0], 1.0, 300.0);
+    // A strip 1000002 tall, every point within a kilometre of the origin (its corner at
+    // (10000, -500001), 10000.5 from the axis): any pitch past it is past the kilometre a
+    // pitch may be. `pitch_height` at P 1 and H 100 is offered no pitch, and `height_turns`
+    // at H 100 in a turn no fewer turns (its most below the extent, 0.000099999, make a
+    // pitch of 1000010.0001).
+    let tall = || rectangle("s0000001", "xz", [10000.0, -500001.0], 1.0, 1000002.0);
+    refused(
+        &[tall(), spring("1", "100")],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    refused(
+        &[tall(), Helix::height_turns("100", "1").text()],
+        "extent.turns",
+        "make the profile shorter along the axis",
+    );
+    // `pitch_height`: a strip 300 tall, 10.5 from the axis (a pitch up to 1050 steep
+    // enough), at P 0.001 and H 0.003. Its height stays, so a pitch past 300.0000001 makes
+    // its 0.003 a part turn, at least 1e-5 of the pitch only where the pitch is at most 300:
+    // no pitch the gate takes parts them, and none is offered.
+    let strip = || rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 300.0);
     refused(
         &[strip(), spring("0.001", "0.003")],
         "extent.pitch",
@@ -1097,6 +1124,22 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_the_gate
         &[strip(), spring("0.001", "0.003001")],
         "extent.pitch",
         "make the pitch more than 300 mm, or the profile shorter along the axis",
+    );
+    // And followed, it builds.
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[strip(), spring("300.000001", "0.003001")]),
+        "x0000001",
+    );
+    // The same strip 1.5 from the axis: a pitch past 300 is more than 100 times its radius,
+    // so none is offered.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [1.0, 0.0], 1.0, 300.0),
+            spring("0.001", "0.003001"),
+        ],
+        "extent.pitch",
+        "make the profile shorter along the axis",
     );
 }
 

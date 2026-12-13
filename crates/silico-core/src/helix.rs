@@ -264,6 +264,19 @@ pub fn check(
             (b.min(l), t.max(h))
         });
     let tall = top - bottom;
+
+    // The profile's box's centre's distance from the axis, which the steepness check below
+    // holds the pitch to, and the turns' offers too: the box the kernel takes (and FreeCAD's
+    // getProfileCenterPoint), the profile's, square to the model's axes, on the sketch's
+    // plane, its centre taken back into the sketch's plane, where the kernel measures it,
+    // along the direction the helix starts in. The steepest pitch a document can hold is
+    // its whole nanometres, rounded down.
+    let centre = box_centre(&edges, plane);
+    let radius = (axis.direction[0] * (centre[1] - axis.origin[1])
+        - axis.direction[1] * (centre[0] - axis.origin[0]))
+        .abs();
+    let steepest_nm = (MAX_STEEPNESS * radius * 1e6).floor();
+
     if whole >= 1 && pitch <= tall + tolerance {
         let tall_text = nanometres(tall);
         let meets = if pitch < tall - tolerance {
@@ -271,16 +284,22 @@ pub fn check(
         } else {
             "touches"
         };
-        // A larger pitch or fewer turns is offered only where the gate takes one that parts
-        // them: a pitch past the profile's extent and the tolerance keeps `pitch_turns`'
-        // height, with the profile's reach, within a kilometre (the reach check's own sum,
-        // which a height within a kilometre alone can still pass); `height_turns`' fewer
-        // turns, strictly under the height over that extent, in billionths of a turn, aren't
-        // a sliver; and `pitch_height`'s least pitch past it is at most 100000 times its
-        // height, so some pitch from it on is one the gate takes there (the height itself,
-        // one whole turn, where it's at least that pitch; that pitch otherwise, a part turn
-        // of at least 1e-5).
+        // A larger pitch or fewer turns is offered only where one parts them that the gate
+        // and the steepness check below both take: its pitch past the profile's extent and
+        // the tolerance, and at most a kilometre and 100 times the radius (`most`). Besides
+        // that, `pitch_turns`' height, with the profile's reach, stays within a kilometre
+        // (the reach check's own sum, which a height within a kilometre alone can still
+        // pass); `height_turns`' fewer turns, strictly under the height over that extent, in
+        // billionths of a turn, aren't a sliver, and the most of those makes the least pitch;
+        // and `pitch_height`'s least pitch past it is at most 100000 times its height, so
+        // some pitch from it on is one the gate takes there (the height itself, one whole
+        // turn, where it's at least that pitch; that pitch otherwise, a part turn of at
+        // least 1e-5).
         let clear = tall + tolerance;
+        // The least pitch a document can say past the extent, and the most it may be, in
+        // nanometres.
+        let least = (clear * 1e6).floor() + 1.0;
+        let most = steepest_nm.min(MAX_LENGTH * 1e6);
         let (parameter, larger) = match extent {
             HelixExtent::HeightTurns {
                 height: given_height,
@@ -291,13 +310,17 @@ pub fn check(
                 (
                     "extent.turns",
                     crate::document::takeable_turns(under.ceil() as i128 - 1, false)
+                        .filter(|fewer| {
+                            given_height.nm() as f64
+                                * crate::document::Proportion::ONE.billionths() as f64
+                                <= fewer.billionths() as f64 * most
+                        })
                         .map(|_| "make the turns fewer, so the pitch is"),
                 )
             }
             HelixExtent::PitchTurns { .. } => (
                 "extent.pitch",
-                // The least pitch a document can say past the extent: the next nanometre.
-                (turning_reach + ((clear * 1e6).floor() + 1.0) / 1e6 * all <= MAX_LENGTH)
+                (least <= most && turning_reach + least / 1e6 * all <= MAX_LENGTH)
                     .then_some("make the pitch"),
             ),
             HelixExtent::PitchHeight {
@@ -305,9 +328,8 @@ pub fn check(
                 ..
             } => (
                 "extent.pitch",
-                // The least pitch a document can say past the extent, in nanometres.
-                (((clear * 1e6).floor() + 1.0)
-                    <= (given_height.nm() as f64) * crate::document::HELIX_PARTS as f64)
+                (least <= most
+                    && least <= (given_height.nm() as f64) * crate::document::HELIX_PARTS as f64)
                     .then_some("make the pitch"),
             ),
         };
@@ -383,17 +405,9 @@ pub fn check(
         }
     }
 
-    // Steepness: the pitch against the profile's box's centre's distance from the axis, the
-    // box the kernel takes (and FreeCAD's getProfileCenterPoint): the profile's, square to
-    // the model's axes, on the sketch's plane. Its centre is taken back into the sketch's
-    // plane, where the kernel measures it, along the direction the helix starts in.
-    let centre = box_centre(&edges, plane);
-    let radius = (axis.direction[0] * (centre[1] - axis.origin[1])
-        - axis.direction[1] * (centre[0] - axis.origin[0]))
-        .abs();
+    // Steepness: the pitch against the profile's box's centre's distance from the axis
+    // (`radius`, worked out above).
     if pitch > MAX_STEEPNESS * radius {
-        // The steepest pitch a document can hold: whole nanometres, rounded down.
-        let steepest_nm = (MAX_STEEPNESS * radius * 1e6).floor();
         let steepest = steepest_nm.max(1.0) as i64;
         let (parameter, suggestion) = match extent {
             HelixExtent::HeightTurns {
