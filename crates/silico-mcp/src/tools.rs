@@ -165,7 +165,8 @@ fn effect(command: Command) -> Effect {
         | Command::Sketch
         | Command::Pattern
         | Command::HoleSizes
-        | Command::Plane => Effect::Reads,
+        | Command::Plane
+        | Command::Draft => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -420,6 +421,10 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a construction plane",
             "A construction plane (a `plane` feature) as the model placed it: its unit `normal` (its `reversed` taken) and `offset` from the origin, every point p with normal · p = offset; and the frame a sketch on it takes when `add_feature` leaves its `plane.x` out: its `origin` (normal times offset), its `default_x` token, and its `x` and `y`. Where the rebuild didn't place it, `placed` is null and `plane_problem` says why, as `check` would: a reference broken, with candidates, one that can't make a plane, a plane past a sketch plane's reach, or a feature it uses that didn't build.",
         ),
+        Command::Draft => (
+            "Read a draft",
+            "A draft as the model built it: its `angle` and `reversed` as stored; its neutral plane as the rebuild resolved it (`neutral`: a `point` on it and its unit `normal`, the pull, as sent to the kernel); and every face it lists or drafted, in its base's face order, each by its `name` with its `state`: `named` (listed and drafted), `tangent` (drafted though not listed: OCCT drafts every face tangent to a listed one, and theirs), `unchanged` (listed, but already at the angle from the pull, so given no new surface), or `null` where the draft didn't build; and the draft's problems.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
@@ -465,6 +470,7 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::Timeline
         | Command::Meshes
         | Command::Sketch
+        | Command::Draft
         | Command::Undo
         | Command::Redo => &[READ_CURRENT],
         Command::Open => &[UNTITLED],

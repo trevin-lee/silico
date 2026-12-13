@@ -6,6 +6,7 @@
 pub mod chain;
 mod decode;
 mod diff;
+mod draft;
 mod fingerprint;
 mod hole;
 mod index;
@@ -30,6 +31,7 @@ pub(crate) use decode::{
 
 pub(crate) use decode::optional_members;
 pub use diff::{Change, diff, diff_until};
+pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
@@ -235,6 +237,7 @@ fn smaller(feature: &Feature) -> &'static str {
             "name fewer edges, or shorten this feature's name or note"
         }
         Operation::Shell { .. } => "remove fewer faces, or shorten this feature's name or note",
+        Operation::Draft { .. } => "draft fewer faces, or shorten this feature's name or note",
         Operation::Plane { .. } => "shorten this plane's names, its name, or its note",
         Operation::LinearPattern { .. } | Operation::PolarPattern { .. } => {
             "skip fewer instances, or shorten this feature's name or note"

@@ -407,6 +407,51 @@ fn the_three_forms_of_the_spring_build_the_same_bytes() {
 }
 
 #[test]
+fn an_axis_line_one_or_ten_long_builds_the_same_bytes_and_fingerprint() {
+    // Section 7.3, the axis's length: FreeCAD's direction is its line's end less its start,
+    // so its path's radius, start offset, and tolerances grow with the line's length;
+    // Silico's is a unit one, so the spring about a construction line 1 long, one 10 long,
+    // and the sketch's own y axis is one solid, byte for byte, with one fingerprint: 80π².
+    let about = |axis: &'static str, to: &str| {
+        vec![
+            format!(
+                r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Sketch", "plane": "xz", "points": [{{"id": "pa000001", "x": 0, "y": 0, "construction": true}}, {{"id": "pa000002", "x": 0, "y": {to}, "construction": true}}, {{"id": "pc000001", "x": 10, "y": 0, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}}], "circles": [{{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}}], "arcs": [], "constraints": []}}"#
+            ),
+            Helix {
+                axis,
+                ..Helix::new("5", "20")
+            }
+            .text(),
+        ]
+    };
+    let helix = id("x0000001");
+    let shape = |model: &Model| match model.outcome(&helix) {
+        Some(FeatureOutcome::Built { built, .. }) => built.shape.brep().as_bytes().to_vec(),
+        other => panic!("{other:?}"),
+    };
+    let one = built(&about("na000001", "1"));
+    assert_close(
+        "volume",
+        summary(&one, "x0000001").volume,
+        80.0 * PI * PI,
+        VOLUME,
+    );
+    for (what, other) in [
+        ("a line 10 long", built(&about("na000001", "10"))),
+        ("the sketch's y axis", built(&about("y_axis", "1"))),
+    ] {
+        assert_eq!(shape(&other), shape(&one), "{what}");
+        assert_eq!(other.fingerprint(&helix), one.fingerprint(&helix), "{what}");
+        assert!(one.fingerprint(&helix).is_some());
+        assert_eq!(
+            names(&map(&other, "x0000001")),
+            names(&map(&one, "x0000001")),
+            "{what}"
+        );
+    }
+}
+
+#[test]
 fn testhelix_circle_q1_by_its_pitch_and_turns() {
     // TestHelix's testCircleQ1, FreeCAD's one test of a mode that derives a value (`Mode` 1,
     // pitch and turns): a disc r 1 at 2, P 3, T 2, its height 6 derived; Pappus's 2π · 2 ·

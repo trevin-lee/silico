@@ -8,6 +8,7 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 
+use super::draft::{NeutralPlane, NeutralPlaneSchema};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
 use super::pattern::{
@@ -500,6 +501,10 @@ pub enum NameField {
     Face,
     /// A shell's face removed, `faces.N`.
     Removed(usize),
+    /// A draft's face drafted, `faces.N`.
+    Drafted(usize),
+    /// A draft's neutral plane, where it's a face, `neutral`.
+    Neutral,
     Along(usize),
     Axis,
     Plane,
@@ -523,9 +528,12 @@ impl NameField {
             NameField::Edge(_) | NameField::Axis | NameField::Hinge | NameField::SquareTo => {
                 &[ElementKind::Edge]
             }
-            NameField::Face | NameField::Removed(_) | NameField::Plane | NameField::From => {
-                &[ElementKind::Face]
-            }
+            NameField::Face
+            | NameField::Removed(_)
+            | NameField::Drafted(_)
+            | NameField::Neutral
+            | NameField::Plane
+            | NameField::From => &[ElementKind::Face],
             NameField::Along(_) => &[ElementKind::Edge, ElementKind::Face],
             NameField::Point(_) => &[ElementKind::Vertex],
         }
@@ -537,7 +545,8 @@ impl fmt::Display for NameField {
         match self {
             NameField::Edge(i) => write!(f, "edges.{i}"),
             NameField::Face => f.write_str("plane.face"),
-            NameField::Removed(i) => write!(f, "faces.{i}"),
+            NameField::Removed(i) | NameField::Drafted(i) => write!(f, "faces.{i}"),
+            NameField::Neutral => f.write_str("neutral"),
             NameField::Along(i) => write!(f, "directions.{i}.along"),
             NameField::Axis => f.write_str("axis"),
             NameField::Plane => f.write_str("plane"),
@@ -685,6 +694,19 @@ pub enum Operation {
         thickness: Length,
         direction: ShellDirection,
         join: ShellJoin,
+    },
+    /// `base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned
+    /// about its line on the plane until it makes `angle` with the plane's normal, the pull,
+    /// leaning away from the pull's side, or toward it where `reversed`; every face tangent to
+    /// one listed drafted with it (docs/ports/draft.md, section 7.2).
+    Draft {
+        base: FeatureId,
+        #[schemars(length(min = 1))]
+        faces: Vec<ElementName>,
+        angle: Angle,
+        #[schemars(with = "NeutralPlaneSchema")]
+        neutral: NeutralPlane,
+        reversed: bool,
     },
     /// Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points
     /// that isn't construction, with the `head` cut and to the `extent` given
@@ -1226,6 +1248,9 @@ pub enum Made {
     /// Its `base` feature's solid hollowed into a wall: `thickness` signed as the kernel
     /// takes it, negative into the solid (a shell `inside`), and the join.
     Shell { thickness: f64, join: ShellJoin },
+    /// Its `base` feature's solid with faces drafted: `angle` in radians, negative where the
+    /// draft is `reversed`, as the kernel takes it (docs/ports/draft.md, section 7.1).
+    Draft { angle: f64 },
     /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
     Hole,
     /// No solid: a construction plane, placed by the rebuild (Planes 2).
@@ -1335,6 +1360,14 @@ impl Operation {
                 },
                 join,
             },
+            Operation::Draft {
+                angle, reversed, ..
+            } => {
+                let radians = angle.degrees().to_radians();
+                Made::Draft {
+                    angle: if reversed { -radians } else { radians },
+                }
+            }
             Operation::Hole { .. } => Made::Hole,
             Operation::Plane { .. } => Made::Plane,
         }
@@ -1352,6 +1385,7 @@ impl Operation {
             | Made::Sweep(_)
             | Made::Pattern(_)
             | Made::Shell { .. }
+            | Made::Draft { .. }
             | Made::Hole
             | Made::Plane => None,
         }
@@ -1381,6 +1415,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1421,6 +1456,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => parameter,
         }
@@ -1445,6 +1481,7 @@ impl Operation {
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
+            | Operation::Draft { base, .. }
             | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
@@ -1610,6 +1647,15 @@ impl Operation {
                         .map(|(i, face)| (NameField::Removed(i), face)),
                 );
             }
+            Operation::Draft { faces, neutral, .. } => {
+                found.extend(
+                    faces
+                        .iter()
+                        .enumerate()
+                        .map(|(i, face)| (NameField::Drafted(i), face)),
+                );
+                found.extend(neutral.name().map(|name| (NameField::Neutral, name)));
+            }
             Operation::Plane { method, .. } => match method {
                 PlaneMethod::Offset { from, .. } => {
                     found.extend(from.name().map(|name| (NameField::From, name)));
@@ -1658,6 +1704,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => &[],
         }
@@ -1689,6 +1736,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -1717,6 +1765,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1749,6 +1798,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1782,6 +1832,7 @@ impl Operation {
             Operation::PolarPattern { .. } => "polar_pattern",
             Operation::Mirror { .. } => "mirror",
             Operation::Shell { .. } => "shell",
+            Operation::Draft { .. } => "draft",
             Operation::Hole { .. } => "hole",
             Operation::Plane { .. } => "plane",
             Operation::Helix { .. } => "helix",
@@ -1791,7 +1842,7 @@ impl Operation {
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 23] = [
+pub const FEATURE_TYPES: [&str; 24] = [
     "box",
     "cylinder",
     "sphere",
@@ -1811,6 +1862,7 @@ pub const FEATURE_TYPES: [&str; 23] = [
     "polar_pattern",
     "mirror",
     "shell",
+    "draft",
     "hole",
     "plane",
     "helix",

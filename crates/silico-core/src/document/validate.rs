@@ -23,6 +23,7 @@
 
 use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset, format_number};
 
+use super::draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG};
 use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
@@ -444,6 +445,55 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 });
             }
         }
+        // A draft's angle, above OCCT's floor of 1e-4 radians and below a right angle, in
+        // the file's nanodegrees; its faces, at least one; and its neutral face, if it names
+        // one, not among them: a face drafted about its own plane, which OCCT refuses as
+        // parallel (docs/ports/draft.md, section 7.3).
+        if let Operation::Draft {
+            base,
+            faces,
+            angle,
+            neutral,
+            ..
+        } = &feature.operation
+        {
+            if !(MIN_DRAFT_NDEG..=MAX_DRAFT_NDEG).contains(&angle.ndeg()) {
+                problems.add(|| {
+                    refuse(
+                        "angle",
+                        format!(
+                            "draft angle must be above 1e-4 radians (0.005729578°) and below 90°, got {angle}"
+                        ),
+                        "give the draft an angle between 0.005729578° and 90°; to lean the faces the other way, set reversed".to_owned(),
+                    )
+                });
+            }
+            if faces.is_empty() {
+                problems.add(|| {
+                    refuse(
+                        "faces",
+                        format!("draft {} drafts no face", feature.id),
+                        format!(
+                            "name at least one face of {base}'s solid to draft, as query or elements gives it"
+                        ),
+                    )
+                });
+            }
+            if let Some(name) = neutral.name()
+                && let Some(i) = faces.iter().position(|face| face == name)
+            {
+                problems.add(|| {
+                    refuse(
+                        "neutral",
+                        format!(
+                            "neutral, {}, is faces.{i}, a face the draft drafts: a face can't turn about its own plane",
+                            shown(name.as_str())
+                        ),
+                        "draft the face about another plane, or leave it out of faces".to_owned(),
+                    )
+                });
+            }
+        }
         // A plane's values on their own (docs/ports/construction-planes.md, section 7.5); and
         // no fingerprint, since it makes no solid to measure.
         if let Operation::Plane { method, .. } = &feature.operation {
@@ -535,6 +585,9 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 None if matches!(field, NameField::Removed(_)) => {
                     "write the face's name as Silico names it (feature.type.Face(...)), of the face of the base's solid to remove"
                 }
+                None if matches!(field, NameField::Drafted(_)) => {
+                    "write the face's name as Silico names it (feature.type.Face(...)), of a face of the base's solid to draft"
+                }
                 None if matches!(field, NameField::Point(_)) => {
                     "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it"
                 }
@@ -551,6 +604,25 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
+                continue;
+            }
+            // A feature's ID as a draft's neutral plane: a plane feature's comes after
+            // construction planes are placed (Fable, 2026-12-13), so none is taken yet.
+            if field == NameField::Neutral
+                && let Some(at) = FeatureId::new(stored.as_str()).and_then(|id| holder(&id))
+            {
+                problems.add(|| {
+                    refuse(
+                        &parameter,
+                        format!(
+                            "neutral, {}, is {}, a {}: a draft's neutral plane is xy, xz, yz, or a planar face by its name, not a feature",
+                            shown(stored.as_str()),
+                            label(at),
+                            features[at].operation.type_name()
+                        ),
+                        "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid".to_owned(),
+                    )
+                });
                 continue;
             }
             // An element of a plane, which has none: a plane is named by its ID. A name that
@@ -684,7 +756,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             let (i, list, kind) = match field {
                 NameField::Edge(i) => (i, "edges", "edge"),
-                NameField::Removed(i) => (i, "faces", "face"),
+                NameField::Removed(i) | NameField::Drafted(i) => (i, "faces", "face"),
                 _ => continue,
             };
             if let Some(&j) = first_place.get(stored.as_str()) {
@@ -998,9 +1070,15 @@ impl PatternField {
                 "give x, y, or z (the model's axes through the origin), or name a straight edge",
                 "name a straight edge, as elements or query gives it, or give x, y, or z",
             ),
+            NameField::Neutral => (
+                "xy, xz, or yz",
+                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid",
+                "name a planar face, as elements or query gives it, or give xy, xz, or yz",
+            ),
             NameField::Edge(_)
             | NameField::Face
             | NameField::Removed(_)
+            | NameField::Drafted(_)
             | NameField::Point(_)
             | NameField::SquareTo => return None,
         };
@@ -1041,12 +1119,18 @@ impl PatternField {
                     format!("give the plane's normal, {normal}, or {named}"),
                 ))
             }
-            NameField::Plane | NameField::From => {
+            NameField::Plane | NameField::From | NameField::Neutral => {
                 let square = super::OriginAxis::new(text)?.square_plane();
-                let is = if self.field == NameField::Plane {
-                    "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
-                } else {
-                    "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
+                let is = match self.field {
+                    NameField::Plane => {
+                        "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
+                    }
+                    NameField::Neutral => {
+                        "a neutral plane is xy, xz, yz, or a planar face by its name"
+                    }
+                    _ => {
+                        "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
+                    }
                 };
                 Some((
                     format!("{parameter}, {shown}, is an origin axis: {is}"),
@@ -1068,6 +1152,7 @@ impl PatternField {
             NameField::Edge(_)
             | NameField::Face
             | NameField::Removed(_)
+            | NameField::Drafted(_)
             | NameField::Point(_)
             | NameField::SquareTo => None,
         }

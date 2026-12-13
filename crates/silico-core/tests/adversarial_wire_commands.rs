@@ -1054,7 +1054,8 @@ fn schema_refuses_names_that_arent_names_safely_and_briefly() {
                 "diff",
                 "pattern",
                 "hole_sizes",
-                "plane"
+                "plane",
+                "draft"
             ]
         );
         assert!(printable(error.message()), "{of:?}: {:?}", error.message());
