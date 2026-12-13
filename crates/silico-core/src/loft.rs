@@ -1,7 +1,8 @@
 //! A loft's sections matched and cut (docs/ports/loft.md, decision 3(a)): which point of each
-//! section joins which of the next, decided by geometry alone, so neither the drawing's order
-//! nor its IDs' chance can twist the solid, and every section sent to the kernel with the
-//! same number of edges, each walk starting in the same column.
+//! section joins which of the next, decided by geometry (and, between walks alike to the last
+//! bit, by the IDs, which travel with the points), so the drawing's order can't twist the
+//! solid, and every section sent to the kernel with the same number of edges, each walk
+//! starting in the same column.
 //!
 //! Each loop's centre is OCCT's (`PlaneOfWire`): a lone circle's centre, or else its curves'
 //! centroid weighted by their lengths, summed in the order of each curve's least end ID (then
@@ -22,7 +23,9 @@
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
 //! start whose points lie nearest the walk before, carried (the least sum of squared
 //! distances); a tie, to 1e-9 of the sum's scale, goes to the twist counter-clockwise about
-//! the loft's direction, and between twists exactly alike to the least start ID. Otherwise the
+//! the loft's direction, and between twists exactly alike, to the last bit, to the least start
+//! ID (twists that differ by a rounding, as a dart's tip and notch turned off the model's axes,
+//! go to the greater, the rounding deciding, though never the drawing's order). Otherwise the
 //! loops are cut: each carried onto the first loop's plane, each is cut where the rays from its
 //! centre through every loop's vertices meet it, two columns whose points lie within 1e-7 of
 //! each other on any loop being one (keeping each loop's vertex there), and each walked from the
@@ -1680,6 +1683,11 @@ mod tests {
         let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 3e-10, -0.1]);
         assert!(close(apply(r, X), X), "{r:?}");
         assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+        // z × (0, 1e-8, −5) is (−1e-8, 0, 0): a sine of 2e-9 against 5 (the bound 5e-9 as a
+        // length, not 2.5e-8 as its square), past 1e-9, so toward it, about −x.
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 1e-8, -5.0]);
+        assert!(close(apply(r, X), X), "{r:?}");
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
     }
 
     #[test]
@@ -1888,6 +1896,39 @@ mod tests {
                 [4.0, 0.0],
                 "from {from}"
             );
+        }
+    }
+
+    #[test]
+    fn twists_exactly_alike_on_a_reversed_frame_follow_the_ids() {
+        // The dart on a frame whose y runs down, so its loop is reversed to run counter-clockwise
+        // about the loft's direction and each curve's start ID is the end it had as drawn: the
+        // tie still goes to the least start ID, T's or N's as the IDs are dealt, from every corner.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        let down = SketchPlane::Face(FaceFrame {
+            origin: [0.0, 0.0, 10.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, -1.0, 0.0],
+        });
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        for (ids, want) in [([5, 6, 7, 8], [10.0, 0.0]), ([7, 6, 5, 8], [4.0, 0.0])] {
+            for from in 0..4 {
+                let second = drawn(&dart, &ids, from);
+                let matched =
+                    match_sections(&[face(level(0.0), first.clone()), face(down, second)]).unwrap();
+                let Matched::Face { regions, .. } = &matched[1] else {
+                    panic!("{matched:?}")
+                };
+                assert_eq!(
+                    start(&regions.regions[0].outer[0]),
+                    want,
+                    "{ids:?} from {from}"
+                );
+            }
         }
     }
 
