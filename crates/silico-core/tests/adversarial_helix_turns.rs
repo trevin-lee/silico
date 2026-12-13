@@ -432,6 +432,10 @@ proptest! {
                 )
             })
             .collect();
+        // Each form's turns and lengths are the ones it was built from, not only the others'.
+        prop_assert_eq!(bits[0].0, t / 1_000_000_000, "whole turns of T {}", turns);
+        prop_assert_eq!(bits[0].3, pitch.mm().to_bits(), "pitch of T {}", turns);
+        prop_assert_eq!(bits[0].4, height.mm().to_bits(), "height of T {}", turns);
         prop_assert_eq!(&bits[0], &bits[1], "P {} H {} T {}", pitch, height, turns);
         prop_assert_eq!(&bits[0], &bits[2], "P {} H {} T {}", pitch, height, turns);
         let verdicts = [

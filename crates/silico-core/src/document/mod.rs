@@ -69,7 +69,7 @@ pub(crate) use sketch_gate::{
 };
 pub use sketch_gate::{MAX_ANGLE_DEGREES, MAX_REFERENCE_LENGTH};
 pub use validate::{Checked, Invalid, MAX_DOCUMENT_HELIX_TURNS, PROBLEMS_LISTED, validate};
-pub(crate) use validate::{takeable_pitch, takeable_turns};
+pub(crate) use validate::{HELIX_PARTS, takeable_pitch, takeable_turns};
 pub(crate) use write::sketch_elements;
 
 use schemars::generate::SchemaSettings;

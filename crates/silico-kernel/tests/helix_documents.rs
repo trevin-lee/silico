@@ -424,42 +424,45 @@ fn testhelix_circle_q1_by_its_pitch_and_turns() {
 }
 
 #[test]
-fn section_seven_eights_turns_by_the_turn_forms_sweep_by_pappus() {
+fn section_7_8s_turns_given_as_turns_sweep_by_pappus_to_their_heights() {
     // Section 7.8's turns given as turns: each turn of the disc r 1 at 10 sweeps Pappus's
-    // 2π · 10 · π · 1² = 20π², whatever its pitch, so T turns are 20π² · T. A quarter at P 5,
-    // 5π²; 30 at P 3, 600π²; a tenth short of a turn at P 1.5 (its end 36° from its start),
-    // 18π²; a thousandth short at P 1.5 (its end 0.069 from its start, past the rule's
-    // 1e-7), 0.999 · 20π²; and a billionth short at P 3, its end above the disc's 2 at its
-    // start, 0.999999999 · 20π². And 100 turns of a disc r 0.5 at 5, by its height 150 at
-    // P 1.5: 2π · 5 · π · 0.25 = 2.5π² a turn, 250π².
-    for (pitch, turns, want) in [
-        ("5", "0.25", 5.0),
-        ("3", "30", 600.0),
-        ("1.5", "0.9", 18.0),
-        ("1.5", "0.999", 0.999 * 20.0),
-        ("3", "0.999999999", 0.999999999 * 20.0),
+    // 2π · 10 · π · 1² = 20π², whatever its pitch, so T turns are 20π² · T, and the solid
+    // rises from the start disc's bottom, −1, to the end disc's top, P · T + 1. A quarter at
+    // P 5, 5π², to 2.25; 30 at P 3, 600π², to 91; a tenth short of a turn at P 1.5 (its end
+    // 36° from its start), 18π², to 2.35; a thousandth short at P 1.5 (its end 0.069 from
+    // its start, past the rule's 1e-7), 0.999 · 20π², to 2.4985; and a billionth short at
+    // P 3, its end above the disc's 2 at its start, 0.999999999 · 20π², to 3.999999997.
+    for (pitch, turns, want, top) in [
+        ("5", "0.25", 5.0, 2.25),
+        ("3", "30", 600.0, 91.0),
+        ("1.5", "0.9", 18.0, 2.35),
+        ("1.5", "0.999", 0.999 * 20.0, 2.4985),
+        ("3", "0.999999999", 0.999999999 * 20.0, 3.999999997),
     ] {
+        let what = format!("P {pitch} T {turns}");
         let model = built(&[
             disc_at([10.0, 0.0]),
             Helix::pitch_turns(pitch, turns).text(),
         ]);
-        assert_close(
-            &format!("P {pitch} T {turns}"),
-            summary(&model, "x0000001").volume,
-            want * PI * PI,
-            VOLUME,
-        );
+        let s = summary(&model, "x0000001");
+        assert_close(&what, s.volume, want * PI * PI, VOLUME);
+        let within = 1e-5 * diagonal(&model, "x0000001");
+        let [lo, hi] = s.bounds.unwrap();
+        assert!((lo[2] + 1.0).abs() <= within, "{what}: bottom {}", lo[2]);
+        assert!((hi[2] - top).abs() <= within, "{what}: top {}", hi[2]);
     }
+    // 100 turns of a disc r 0.5 at 5, by its height 150 at P 1.5: 2π · 5 · π · 0.25 = 2.5π²
+    // a turn, 250π², from −0.5 to 150.5.
     let model = built(&[
         circles("s0000001", "xz", &[([5.0, 0.0], 0.5)]),
         Helix::height_turns("150", "100").text(),
     ]);
-    assert_close(
-        "H 150 T 100",
-        summary(&model, "x0000001").volume,
-        250.0 * PI * PI,
-        VOLUME,
-    );
+    let s = summary(&model, "x0000001");
+    assert_close("H 150 T 100", s.volume, 250.0 * PI * PI, VOLUME);
+    let within = 1e-5 * diagonal(&model, "x0000001");
+    let [lo, hi] = s.bounds.unwrap();
+    assert!((lo[2] + 0.5).abs() <= within, "bottom {}", lo[2]);
+    assert!((hi[2] - 150.5).abs() <= within, "top {}", hi[2]);
 }
 
 #[test]

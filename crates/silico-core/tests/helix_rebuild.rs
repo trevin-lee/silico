@@ -1024,10 +1024,10 @@ fn the_turn_forms_are_refused_in_their_own_words() {
 }
 
 #[test]
-fn the_turns_meet_offers_part_the_turns_past_the_tolerance_not_the_extent_alone() {
+fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_the_gate_takes_it() {
     // A pitch or turns is offered only where it parts the turns past the profile's extent
-    // and OCCT's 1e-7 both, the refusal's own margin. Each case lies where the extent alone
-    // would offer one.
+    // and OCCT's 1e-7 both, the refusal's own margin, and the gate takes it. The first
+    // cases lie where the extent alone would offer one.
     let refused = |features: &[String], parameter: &str, suggestion: &str| {
         let rebuild = engine();
         let error = failure(&published(&rebuild, features), "x0000001");
@@ -1081,6 +1081,22 @@ fn the_turns_meet_offers_part_the_turns_past_the_tolerance_not_the_extent_alone(
         ],
         "extent.turns",
         "make the turns fewer, so the pitch is more than 100000 mm, or the profile shorter along the axis",
+    );
+    // `pitch_height`: a strip 300 tall at P 0.001 and H 0.003. Its height stays, so a pitch
+    // past 300.0000001 makes its 0.003 a part turn, at least 1e-5 of the pitch only where the
+    // pitch is at most 300: no pitch the gate takes parts them, and none is offered.
+    let strip = || rectangle("s0000001", "xz", [1.0, 0.0], 1.0, 300.0);
+    refused(
+        &[strip(), spring("0.001", "0.003")],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    // At H 0.003001 the least pitch past it, 300.000001, makes 0.003001 a part turn of
+    // 1.00033e-5 of it, which the gate takes: the pitch is offered.
+    refused(
+        &[strip(), spring("0.001", "0.003001")],
+        "extent.pitch",
+        "make the pitch more than 300 mm, or the profile shorter along the axis",
     );
 }
 
