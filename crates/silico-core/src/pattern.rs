@@ -205,7 +205,7 @@ pub(crate) enum Resolved {
 }
 
 /// An origin axis's unit direction.
-fn unit(axis: OriginAxis) -> [f64; 3] {
+pub(crate) fn unit(axis: OriginAxis) -> [f64; 3] {
     match axis {
         OriginAxis::X => [1.0, 0.0, 0.0],
         OriginAxis::Y => [0.0, 1.0, 0.0],
@@ -219,7 +219,13 @@ fn negated(v: [f64; 3]) -> [f64; 3] {
 
 /// A reference refused for what it is: `invalid_input`, naming the feature, the field, and
 /// the element (decision 3, section 4.2).
-fn wrong(id: &FeatureId, field: &str, name: &ElementName, is: &str, suggestion: &str) -> Error {
+pub(crate) fn wrong(
+    id: &FeatureId,
+    field: &str,
+    name: &ElementName,
+    is: &str,
+    suggestion: &str,
+) -> Error {
     Error::new(
         ErrorCode::InvalidInput,
         format!("{field}, {}, {is}", shown(name.as_str())),
@@ -386,10 +392,14 @@ pub(crate) fn parallel(a: [f64; 3], b: [f64; 3]) -> bool {
 /// `geometry` describes it (found in the base's map, which the caller has done: a name that
 /// finds nothing is `reference_broken` before this). An origin word is exact; a name is read
 /// from its element's description and checked for its kind (decision 3); `reversed` negates
-/// a linear direction or a polar axis; two parallel directions are refused (decision 11).
+/// a linear direction or a polar axis; two parallel directions are refused (decision 11). A
+/// mirror about a plane feature mirrors about `placed`, that plane as placed: its origin n·d
+/// and its normal, which way it points changing nothing (docs/ports/construction-planes.md,
+/// section 7.2).
 pub(crate) fn resolve(
     id: &FeatureId,
     operation: &Operation,
+    placed: Option<crate::plane::PlaneAt>,
     geometry: &mut dyn FnMut(&ElementName) -> Result<Geometry, Error>,
 ) -> Result<Resolved, Error> {
     match operation {
@@ -446,9 +456,17 @@ pub(crate) fn resolve(
             let (origin, normal) = match plane {
                 PlaneReference::Origin(plane) => ([0.0; 3], SketchPlane::from(*plane).normal()),
                 PlaneReference::Face(name) => plane_of(id, name, &geometry(name)?)?,
-                PlaneReference::Feature(plane) => {
-                    return Err(crate::plane::not_placed(plane, "plane").with_feature(id.as_str()));
-                }
+                PlaneReference::Feature(feature) => match placed {
+                    Some(at) => (at.origin(), at.normal),
+                    None => {
+                        return Err(Error::new(
+                            ErrorCode::Internal,
+                            format!("a mirror about plane {feature} was resolved before the plane was placed"),
+                        )
+                        .with_feature(id.as_str())
+                        .with_suggestion(crate::worker::SILICO_BUG));
+                    }
+                },
             };
             Ok(Resolved::Mirror { origin, normal })
         }

@@ -60,7 +60,8 @@ fn the_commands_are_one_list_in_one_order() {
     // The design's section 7, in its order, written out by hand (read_logs comes with its
     // command), then M5.0's section 7's, in its order (M5.1's, M5.3's, M5.5's, then M5.10's), then
     // `diff` (Fable's decision of 2026-11-04), then M6.5's `pattern`, then the hole's
-    // `hole_sizes` (docs/ports/hole.md, decision 4), then M6.16's `draft`.
+    // `hole_sizes` (docs/ports/hole.md, decision 4), then Planes 2's `plane`, then M6.16's
+    // `draft`.
     assert_eq!(
         names,
         [
@@ -111,6 +112,7 @@ fn the_commands_are_one_list_in_one_order() {
             "diff",
             "pattern",
             "hole_sizes",
+            "plane",
             "draft",
         ]
     );

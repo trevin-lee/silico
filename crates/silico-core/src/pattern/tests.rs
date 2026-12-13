@@ -274,7 +274,7 @@ fn a_polar_instance_turns_by_a_whole_turn_over_count_or_an_extent_over_count_les
         4,
         true,
     );
-    let resolved = resolve(&id("t0000002"), &pattern, &mut |_| unreachable!()).unwrap();
+    let resolved = resolve(&id("t0000002"), &pattern, None, &mut |_| unreachable!()).unwrap();
     assert_eq!(
         resolved,
         Resolved::Polar(Axis {
@@ -313,7 +313,7 @@ fn a_named_direction_is_its_edge_from_start_to_end_or_its_faces_outward_normal_r
     );
     // The front bottom edge from (−50, −30, 0) to (50, −30, 0); the front face's outward
     // normal −Y, reversed into the plate, +Y (section 2.3).
-    let resolved = resolve(&id("t0000003"), &pattern, &mut |n| {
+    let resolved = resolve(&id("t0000003"), &pattern, None, &mut |n| {
         Ok(if *n == along {
             line([-50.0, -30.0, 0.0], [50.0, -30.0, 0.0])
         } else {
@@ -344,7 +344,7 @@ fn a_circle_as_a_direction_is_refused_in_the_designs_words() {
         )],
         &[],
     );
-    let error = resolve(&id("t0000001"), &pattern, &mut |_| {
+    let error = resolve(&id("t0000001"), &pattern, None, &mut |_| {
         Ok(Geometry::Edge(EdgeDescription {
             curve: EdgeCurve::Circle {
                 axis: Axis {
@@ -379,17 +379,23 @@ fn a_face_with_no_outside_is_refused_as_a_direction_in_the_designs_words() {
         skip: Vec::new(),
     };
     for orientation in [FaceOrientation::Internal, FaceOrientation::External] {
-        let error = resolve(&id("t0000010"), &pattern(membrane.as_str()), &mut |_| {
-            Ok(plane([-1.0, 0.0, 0.0], [0.0; 3], orientation))
-        })
+        let error = resolve(
+            &id("t0000010"),
+            &pattern(membrane.as_str()),
+            None,
+            &mut |_| Ok(plane([-1.0, 0.0, 0.0], [0.0; 3], orientation)),
+        )
         .unwrap_err();
         assert_eq!(wire(&error), rebuild_examples()[2], "{orientation:?}");
     }
     for orientation in [FaceOrientation::Forward, FaceOrientation::Reversed] {
         assert_eq!(
-            resolve(&id("t0000010"), &pattern(membrane.as_str()), &mut |_| {
-                Ok(plane([-1.0, 0.0, 0.0], [0.0; 3], orientation))
-            }),
+            resolve(
+                &id("t0000010"),
+                &pattern(membrane.as_str()),
+                None,
+                &mut |_| { Ok(plane([-1.0, 0.0, 0.0], [0.0; 3], orientation)) }
+            ),
             Ok(Resolved::Linear(vec![[-1.0, 0.0, 0.0]]))
         );
     }
@@ -418,7 +424,7 @@ fn two_parallel_directions_either_way_are_refused_in_the_designs_words() {
         ([50.0, -30.0, 0.0], [-50.0, -30.0, 0.0]),
     ] {
         for reversed in [false, true] {
-            let error = resolve(&id("t0000001"), &pattern(reversed), &mut |_| {
+            let error = resolve(&id("t0000001"), &pattern(reversed), None, &mut |_| {
                 Ok(line(start, end))
             })
             .unwrap_err();
@@ -456,7 +462,7 @@ fn an_instance_two_directions_place_past_a_kilometre_is_refused_in_the_designs_w
         ],
         &[],
     );
-    let resolved = resolve(&id("t0000001"), &pattern, &mut |_| {
+    let resolved = resolve(&id("t0000001"), &pattern, None, &mut |_| {
         Ok(line([0.0; 3], [10.0, 10.0, 0.0]))
     })
     .unwrap();
@@ -473,7 +479,7 @@ fn a_mirror_plane_on_a_face_passes_through_the_origin_projected_onto_it() {
         copies: Copies::Solid,
         plane: PlaneReference::Face(back),
     };
-    let resolved = resolve(&id("m0000002"), &mirror, &mut |_| {
+    let resolved = resolve(&id("m0000002"), &mirror, None, &mut |_| {
         Ok(plane(
             [0.0, 1.0, 0.0],
             [7.0, 30.0, 2.0],
@@ -489,7 +495,7 @@ fn a_mirror_plane_on_a_face_passes_through_the_origin_projected_onto_it() {
         }
     );
     // A curved face is no plane.
-    let error = resolve(&id("m0000002"), &mirror, &mut |_| {
+    let error = resolve(&id("m0000002"), &mirror, None, &mut |_| {
         Ok(Geometry::Face(FaceDescription {
             surface: Surface::Cylinder {
                 axis: Axis {
@@ -830,7 +836,7 @@ fn a_polar_axis_on_a_named_edge_runs_from_its_start_to_its_end_and_a_circle_alon
         (&down, false, [10.0, 0.0, 10.0], [0.0, 0.0, -1.0]),
         (&up, true, [10.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
     ] {
-        let resolved = resolve(&id("t0000002"), &about(reversed), &mut |_| {
+        let resolved = resolve(&id("t0000002"), &about(reversed), None, &mut |_| {
             Ok(geometry.clone())
         });
         assert_eq!(
@@ -853,7 +859,9 @@ fn a_polar_axis_on_a_named_edge_runs_from_its_start_to_its_end_and_a_circle_alon
         middle: [1.0, 4.0, 5.0],
     });
     assert_eq!(
-        resolve(&id("t0000002"), &about(false), &mut |_| Ok(rim.clone())),
+        resolve(&id("t0000002"), &about(false), None, &mut |_| Ok(
+            rim.clone()
+        )),
         Ok(Resolved::Polar(Axis {
             origin: [3.0, 4.0, 5.0],
             direction: [0.0, -1.0, 0.0]
@@ -923,7 +931,8 @@ fn a_reversed_axis_and_a_mirror_planes_origin_hold_no_negative_zero() {
         4,
         true,
     );
-    let Ok(Resolved::Polar(axis)) = resolve(&id("t0000002"), &pattern, &mut |_| unreachable!())
+    let Ok(Resolved::Polar(axis)) =
+        resolve(&id("t0000002"), &pattern, None, &mut |_| unreachable!())
     else {
         panic!("not resolved");
     };
@@ -933,13 +942,15 @@ fn a_reversed_axis_and_a_mirror_planes_origin_hold_no_negative_zero() {
         copies: Copies::Solid,
         plane: PlaneReference::Face(name("p0000001.pad.Face(G s0000001.sketch.Edge.na000001)")),
     };
-    let Ok(Resolved::Mirror { origin, normal }) = resolve(&id("m0000002"), &mirror, &mut |_| {
-        Ok(plane(
-            [0.0, 1.0, 0.0],
-            [-7.0, -30.0, 2.0],
-            FaceOrientation::Forward,
-        ))
-    }) else {
+    let Ok(Resolved::Mirror { origin, normal }) =
+        resolve(&id("m0000002"), &mirror, None, &mut |_| {
+            Ok(plane(
+                [0.0, 1.0, 0.0],
+                [-7.0, -30.0, 2.0],
+                FaceOrientation::Forward,
+            ))
+        })
+    else {
         panic!("not resolved");
     };
     assert_eq!(bits(origin), bits([0.0, -30.0, 0.0]));

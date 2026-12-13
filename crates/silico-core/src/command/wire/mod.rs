@@ -39,7 +39,7 @@
 //! `distance`, and `angle`; [`render`]; [`export`]; [`drag`], for `drag_begin`,
 //! `drag_move`, and `drag_end`; [`meshes`]; [`sketch`]; and [`sketch_edits`], for `sketch_add`,
 //! `sketch_remove`, `sketch_split`, `sketch_trim`, `sketch_unjoin`, `sketch_merge`,
-//! `sketch_extend`, and `sketch_join`; [`pattern`]; and [`draft`]).
+//! `sketch_extend`, and `sketch_join`; [`pattern`]; [`hole_sizes`]; [`plane`]; and [`draft`]).
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -2060,6 +2060,7 @@ const fn snapshot_of(command: Command) -> MakeSnapshot {
         Command::HoleSizes => {
             command_schema::<hole_sizes::HoleSizesRequestSchema, hole_sizes::HoleSizesResultSchema>
         }
+        Command::Plane => command_schema::<plane::PlaneRequestSchema, plane::PlaneResultSchema>,
         Command::Draft => command_schema::<draft::DraftRequestSchema, draft::DraftResultSchema>,
     }
 }
@@ -2160,6 +2161,7 @@ pub mod logs;
 pub mod measure;
 pub mod meshes;
 pub mod pattern;
+pub mod plane;
 pub mod reads;
 pub mod render;
 pub mod schema;

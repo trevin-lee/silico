@@ -140,6 +140,7 @@
           "meshes",
           "sketch",
           "pattern",
+          "plane",
           "draft"
         ],
         "type": "string"
@@ -274,6 +275,7 @@
           "redo",
           "diff",
           "pattern",
+          "plane",
           "draft",
           "reload"
         ],

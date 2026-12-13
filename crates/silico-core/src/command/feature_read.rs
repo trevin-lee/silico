@@ -1,91 +1,16 @@
-//! What the reads of one feature (`pattern`, M6.5; `draft`, M6.16) share: the feature they
-//! read, found by its ID and type or refused with candidates; the problems they gather; and
-//! their points, rounded to the nanometre.
+//! What the reads of one feature (`pattern`, M6.5; `draft`, M6.16) share beyond the feature
+//! they read ([`of_kind`](super::of_kind)): the problems they gather, and their points,
+//! rounded to the nanometre.
 
 use super::Problems;
 use super::elements::built;
-use crate::document::{Feature, FeatureId, Length, Operation, PROBLEMS_LISTED};
+use crate::document::{FeatureId, Length, PROBLEMS_LISTED};
 use crate::recompute::Model;
-use crate::references::CANDIDATES;
 use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
 /// A point in global coordinates, each coordinate rounded to the nanometre.
 pub type Point = [Length; 3];
-
-/// The type a read reads, as it says it.
-pub(super) struct Kind {
-    /// The read's own name, its request's parameter naming the feature (`pattern`).
-    pub(super) read: &'static str,
-    /// Whether an operation is of the type.
-    pub(super) is: fn(&Operation) -> bool,
-    /// The type with its article, as a message names it (`a pattern`).
-    pub(super) with_article: &'static str,
-    /// What a suggestion says where the document has none of the type.
-    pub(super) none_suggestion: &'static str,
-    /// What a suggestion says where it has some.
-    pub(super) some_suggestion: &'static str,
-    /// What one suppressed does nothing of (`places no instances`).
-    pub(super) suppressed_does: &'static str,
-}
-
-/// Feature `id` of `model`'s document, of type `kind`, or why there's none: a feature the
-/// document doesn't have, or one of another type, each `invalid_input` naming the read's
-/// parameter, the document's first [`CANDIDATES`] features of the type, in timeline order,
-/// the candidates; or a suppressed one, which does nothing, refused naming the parameter and
-/// the feature.
-pub(super) fn feature_of<'m>(
-    model: &'m Model,
-    id: &FeatureId,
-    kind: &Kind,
-) -> Result<&'m Feature, Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let candidates: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| (kind.is)(&f.operation))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if candidates.is_empty() {
-            kind.none_suggestion
-        } else {
-            kind.some_suggestion
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter(kind.read)
-                .with_suggestion(suggestion)
-                .with_candidates(candidates),
-        )
-    };
-    let Some(feature) = document.features.iter().find(|f| &f.id == id) else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
-    if !(kind.is)(&feature.operation) {
-        return Err(refused(format!(
-            "{id} is {}, not {}",
-            crate::error::article(feature.operation.type_name()),
-            kind.with_article
-        )));
-    }
-    if feature.suppressed {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::InvalidInput,
-                format!("{id} is suppressed, so it {}", kind.suppressed_does),
-            )
-            .with_feature(id.as_str())
-            .with_parameter(kind.read)
-            .with_suggestion(format!(
-                "unsuppress {id} first (suppress_feature with suppressed false), or name {} that isn't suppressed",
-                kind.with_article
-            )),
-        ));
-    }
-    Ok(feature)
-}
 
 /// The problems a read gathers: the feature's own, as `check` gives them, then any the read
 /// meets that they don't hold already; the first [`PROBLEMS_LISTED`] listed, every one

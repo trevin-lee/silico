@@ -4296,6 +4296,10 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                 Box::new(move || erased(s.pattern(at, model, id("k7f2qx3m")))),
             ),
             (
+                ReadCommand::Plane,
+                Box::new(move || erased(s.plane(at, model, id("k7f2qx3m")))),
+            ),
+            (
                 ReadCommand::Draft,
                 Box::new(move || erased(s.draft(at, model, id("k7f2qx3m")))),
             ),
@@ -4352,6 +4356,7 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                         | ReadCommand::Meshes
                         | ReadCommand::Sketch
                         | ReadCommand::Pattern
+                        | ReadCommand::Plane
                         | ReadCommand::Draft
                 )
             });
@@ -4386,10 +4391,13 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
         SessionCommand::SuppressFeature,
         Box::new(|| erased(s.suppress_feature(at, Revision::OPENED, id("k7f2qx3m"), true))),
     ));
-    // M6.5's `pattern` and M6.16's `draft`, after `diff`, last.
-    let (m6_reads, m5_reads): (Vec<_>, Vec<_>) = m5_reads
-        .into_iter()
-        .partition(|(read, _)| matches!(read, ReadCommand::Pattern | ReadCommand::Draft));
+    // M6.5's `pattern`, then Planes 2's `plane`, then M6.16's `draft`, after `diff`, last.
+    let (m6_reads, m5_reads): (Vec<_>, Vec<_>) = m5_reads.into_iter().partition(|(read, _)| {
+        matches!(
+            read,
+            ReadCommand::Pattern | ReadCommand::Plane | ReadCommand::Draft
+        )
+    });
     queued.extend(
         m5_reads
             .into_iter()

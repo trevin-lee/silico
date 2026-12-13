@@ -161,7 +161,7 @@ fn an_unknown_method_is_method_not_found_naming_the_methods() {
 }
 
 /// Every tool's name, in the list's order, written out by hand.
-pub const TOOLS: [&str; 48] = [
+pub const TOOLS: [&str; 49] = [
     "version",
     "open",
     "close",
@@ -209,6 +209,7 @@ pub const TOOLS: [&str; 48] = [
     "diff",
     "pattern",
     "hole_sizes",
+    "plane",
     "draft",
 ];
 

@@ -433,14 +433,16 @@ fn every_object_of_the_commands_snapshots_is_closed_and_requires_its_fields() {
         let mut value = snapshot_value(of).unwrap();
         // A document type a request or result holds keeps the document's own schema
         // (`wire_shape`): the document's definitions, as the document's schema has them, and
-        // a new feature, the document's feature less its fingerprint, with its face plane
-        // whose x may be left out (wire_session_commands.rs checks both), aren't the wire's
-        // to close.
+        // a new feature, the document's feature less its fingerprint, with its face and
+        // feature planes whose x may be left out (wire_session_commands.rs checks them),
+        // aren't the wire's to close.
         for part in ["request", "result"] {
             if let Some(defs) = value[part]["$defs"].as_object_mut() {
                 defs.retain(|name, def| {
-                    !matches!(name.as_str(), "NewFeature" | "FacePlaneRequest")
-                        && document["$defs"].get(name) != Some(def)
+                    !matches!(
+                        name.as_str(),
+                        "NewFeature" | "FacePlaneRequest" | "FeaturePlaneRequest"
+                    ) && document["$defs"].get(name) != Some(def)
                 });
             }
         }
@@ -1013,6 +1015,7 @@ fn schema_answers_the_document_and_each_command_as_committed() {
                 "diff",
                 "pattern",
                 "hole_sizes",
+                "plane",
                 "draft"
             ]
         );
@@ -2608,8 +2611,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
         }
     }
     // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, M6.12's
-    // warning, `holes_changed_nothing`, and M6.16's draft's two refusals.
-    assert_eq!(errors, 85);
+    // warning, `holes_changed_nothing`, Planes 2's plane's unplaced read and two refusals,
+    // and M6.16's draft's two refusals.
+    assert_eq!(errors, 88);
     assert_eq!(
         ranked,
         [

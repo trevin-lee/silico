@@ -596,7 +596,8 @@ fn the_commands_a_session_runs_are_the_wires_in_the_designs_order() {
         ]
     );
     // The design's reads of the published model (section 2: those that take `model`; and
-    // M5.0's A8, `meshes`, `sketch`, and `timeline`; M6.5's `pattern`; and M6.16's `draft`).
+    // M5.0's A8, `meshes`, `sketch`, and `timeline`; M6.5's `pattern`; Planes 2's `plane`;
+    // and M6.16's `draft`).
     assert_eq!(
         PUBLISHED_READS,
         [
@@ -611,6 +612,7 @@ fn the_commands_a_session_runs_are_the_wires_in_the_designs_order() {
             "meshes",
             "sketch",
             "pattern",
+            "plane",
             "draft"
         ]
     );

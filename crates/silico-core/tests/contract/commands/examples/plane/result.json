@@ -1,0 +1,5 @@
+{
+  "plane": "w0000001",
+  "placed": {"normal": [-1, 0, 0], "offset": -20, "origin": [20, 0, 0], "default_x": "-y", "x": [0, -1, 0], "y": [0, 0, 1]},
+  "plane_problem": null
+}

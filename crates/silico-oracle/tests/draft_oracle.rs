@@ -265,6 +265,7 @@ fn a_draft_refers_to_its_faces_and_its_neutral_face_so_each_is_described_before_
             .map(|r| match r {
                 Reference::Element { name, .. } => name.clone(),
                 Reference::Origin { role } => (*role).to_owned(),
+                Reference::Datum { of } => of.clone(),
             })
             .collect()
     };

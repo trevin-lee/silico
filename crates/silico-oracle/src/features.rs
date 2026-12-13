@@ -29,7 +29,17 @@
 //! is refused, Silico's set taken from the core's own rule
 //! ([`silico_core::hole::hole_points`]).
 //!
-//! Draft cases (M6.16, docs/ports/draft.md, section 7.7) are a fifth document, [`DRAFTS`]:
+//! Plane cases (docs/ports/construction-planes.md, section 7.8) are a fifth document,
+//! [`PLANES`]: pads of sketches on construction planes, and mirrors about them, each a case
+//! as a pad or a mirror is. FreeCAD builds each plane as a `PartDesign::Plane` by its mode
+//! (`FlatFace` on `from` for an offset or angled plane, `ThreePointsPlane`, or
+//! `NormalToEdge` with its `MapPathParameter`), and attaches each sketch on a plane
+//! `FlatFace` to its datum. How each is attached past its mode, its `AttachmentOffset` and
+//! `MapReversed`, is written by hand in its note ([`Attachment`]), from section 7.3's frame
+//! worked by hand, never read from Silico's model; a sketch's offset may move it only within
+//! its datum's plane, which the harness checks here and again in FreeCAD's build.
+//!
+//! Draft cases (M6.16, docs/ports/draft.md, section 7.7) are a sixth document, [`DRAFTS`]:
 //! each draft is a case, built by FreeCAD as PartDesign's `Draft` (`Refine = False`, no
 //! `PullDirection`, so the pull is the neutral plane's normal), its faces, and a neutral
 //! face, found in FreeCAD's build of its base by their geometry, and `Reversed` turned round
@@ -45,8 +55,8 @@ use silico_core::command::rebuild;
 use silico_core::document::{
     Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
     HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
-    Plane, PlaneReference, PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin,
-    Sketch, TurnExtent, read, skipped_in_range,
+    Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution, Position, ShellDirection,
+    ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -72,6 +82,102 @@ pub const SHELLS: &str = "shells.silico";
 /// The file of hole cases in an oracle directory (M6.12): a Silico document, whose holes,
 /// and patterns and mirrors of them, are cases as its pads are.
 pub const HOLES: &str = "holes.silico";
+
+/// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
+/// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
+/// plane and each sketch on one saying in its note how FreeCAD attaches it ([`Attachment`]).
+pub const PLANES: &str = "planes.silico";
+
+/// What a note says of how FreeCAD attaches its datum plane or its sketch on one, past the
+/// mode the harness gives it, after `FreeCAD: `: `offset X Y Z` (the `AttachmentOffset`'s
+/// translation), `axis X Y Z` and `angle A` (its rotation, in degrees), and `reversed`
+/// `true` or `false` (`MapReversed`), separated by `; `, ending with a full stop.
+pub const ATTACHED: &str = "FreeCAD: ";
+
+/// How FreeCAD attaches a datum plane, or a sketch on one, past its mode, written by hand in
+/// its note ([`ATTACHED`]) from the frame section 7.3 works by hand: its `AttachmentOffset`,
+/// a turn of `angle` degrees about `axis` and then a move by `offset`, in the frame the mode
+/// gives, and `MapReversed`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Attachment {
+    pub offset: [f64; 3],
+    pub axis: [f64; 3],
+    pub angle: f64,
+    pub reversed: bool,
+}
+
+impl Attachment {
+    /// The attachment `note` says, after [`ATTACHED`]; none if it says none.
+    pub fn parse(note: &str) -> Result<Option<Attachment>, String> {
+        let Some((_, values)) = note.split_once(ATTACHED) else {
+            return Ok(None);
+        };
+        let Some(values) = values.strip_suffix('.') else {
+            return Err("its FreeCAD attachment doesn't end its note with a full stop".to_owned());
+        };
+        let mut found: BTreeMap<&str, &str> = BTreeMap::new();
+        for item in values.split("; ") {
+            let (key, value) = item.split_once(' ').unwrap_or((item, ""));
+            if !matches!(key, "offset" | "axis" | "angle" | "reversed") {
+                return Err(format!("{key:?} isn't part of a FreeCAD attachment"));
+            }
+            if found.insert(key, value).is_some() {
+                return Err(format!("its FreeCAD attachment gives {key} twice"));
+            }
+        }
+        let numbers = |key: &str, want: usize| -> Result<Vec<f64>, String> {
+            let value = found
+                .get(key)
+                .ok_or_else(|| format!("its FreeCAD attachment doesn't give its {key}"))?;
+            let numbers = value
+                .split(' ')
+                .map(|w| {
+                    w.parse::<f64>()
+                        .ok()
+                        .filter(|x| x.is_finite())
+                        .ok_or_else(|| format!("{key}'s value {w:?} isn't a finite number"))
+                })
+                .collect::<Result<Vec<f64>, String>>()?;
+            if numbers.len() == want {
+                Ok(numbers)
+            } else {
+                let noun = if want == 1 { "number" } else { "numbers" };
+                Err(format!("{key} takes {want} {noun}, not {}", numbers.len()))
+            }
+        };
+        let triple = |key: &str| numbers(key, 3).map(|n| [n[0], n[1], n[2]]);
+        let axis = triple("axis")?;
+        // FreeCAD makes the axis a unit by its length, sqrt(x² + y² + z²), and keeps +z
+        // without a word for one whose square underflows or overflows (`Rotation::setValue`).
+        let square: f64 = axis.iter().map(|c| c * c).sum();
+        if !square.is_normal() {
+            return Err(format!(
+                "its FreeCAD attachment's axis is no direction FreeCAD can make: {axis:?}, its length squared {square:e}"
+            ));
+        }
+        let reversed = match found.get("reversed") {
+            Some(&"true") => true,
+            Some(&"false") => false,
+            Some(other) => return Err(format!("reversed {other:?} isn't true or false")),
+            None => return Err("its FreeCAD attachment doesn't say if it's reversed".to_owned()),
+        };
+        Ok(Some(Attachment {
+            offset: triple("offset")?,
+            axis,
+            angle: numbers("angle", 1)?[0],
+            reversed,
+        }))
+    }
+
+    /// Whether it moves what it attaches only within the plane its mode gives: no move along
+    /// z, and a turn about z, or none, so a sketch on a datum stays on the datum's plane. A
+    /// whole number of turns about another axis isn't none: FreeCAD turns degrees into
+    /// radians and reduces them by its own 2π, which leaves a large one a tilt.
+    pub fn in_plane(&self) -> bool {
+        let [x, y, _] = self.axis;
+        self.offset[2] == 0.0 && (self.angle == 0.0 || (x == 0.0 && y == 0.0))
+    }
+}
 
 /// The file of draft cases in an oracle directory (M6.16): a Silico document, whose drafts
 /// are cases as its pads are.
@@ -186,6 +292,11 @@ pub struct Cases {
     pub cases: Vec<FeatureCase>,
 }
 
+/// The cases in `dir`'s [`PLANES`], as [`load`] reads [`FILE`]'s; none if it has none.
+pub fn load_planes(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, PLANES)
+}
+
 /// The cases in `dir`'s [`FILE`]; none if it has none. Every pad, pocket, revolve, and
 /// groove is a case and says what it's expected to measure; every solid is one of them or
 /// is used by a later feature, so no solid goes unchecked.
@@ -278,6 +389,19 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
             .map(|f| part_design(f, features, &index))
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{id} ({name}): {e}"))?;
+        // A case on a construction plane is about where its frame lands, which a frame turned
+        // or flipped keeps the volume, area, and counts of: only its centre of mass tells.
+        let on_plane = model.iter().any(|f| {
+            matches!(
+                f,
+                PartDesignFeature::Datum(_) | PartDesignFeature::SketchOnDatum { .. }
+            )
+        });
+        if on_plane && expected.center.is_none() {
+            return Err(format!(
+                "{id} ({name}) is built on a construction plane, but its note doesn't give its center, which alone pins where the plane's frame lands"
+            ));
+        }
         found.push(FeatureCase {
             name,
             note,
@@ -323,8 +447,10 @@ pub(crate) fn part_design_model(
 }
 
 /// The features `id` is built from, and it, in timeline order: its bases, back to a
-/// primitive or a sweep with none, and the sketches each sweep uses. A case's bases are one
-/// line, as a PartDesign body's features are.
+/// primitive or a sweep with none, the sketches each sweep uses, and the construction
+/// planes its sketches lie on and its mirrors mirror about, with the planes those are
+/// built on. A case's bases are one line, as a PartDesign body's features are; a plane on
+/// a solid off that line is refused, since FreeCAD would fuse that solid into the body.
 fn chain<'a>(
     features: &'a [Feature],
     index: &BTreeMap<&FeatureId, usize>,
@@ -370,6 +496,55 @@ fn chain<'a>(
                 ));
             }
         };
+    }
+    // The construction planes its sketches lie on and its mirrors mirror about, and those
+    // they're built from, each built before what uses it: FreeCAD's datums, in the body.
+    let mut planes: Vec<FeatureId> = wanted
+        .iter()
+        .filter_map(|&i| match &features[i].operation {
+            Operation::Sketch(sketch) => match &sketch.plane {
+                Plane::Feature(on) => Some(on.feature.clone()),
+                Plane::Origin(_) | Plane::Face(_) => None,
+            },
+            Operation::Mirror {
+                plane: PlaneReference::Feature(plane),
+                ..
+            } => Some(plane.clone()),
+            _ => None,
+        })
+        .collect();
+    // A support's feature, as the datum the harness builds holds it: a [`FeatureId`] written
+    // as text, so always one.
+    let id_of = |of: &str| FeatureId::new(of).ok_or_else(|| format!("{of} isn't a feature's ID"));
+    let mut solids = BTreeSet::new();
+    while let Some(plane) = planes.pop() {
+        let i = place(&plane)?;
+        if !wanted.insert(i) {
+            continue;
+        }
+        let Operation::Plane { method, .. } = &features[i].operation else {
+            return Err(format!("{plane} isn't a plane"));
+        };
+        // Each support by the feature it's of: a plane's datum, or the solid an element is of.
+        for support in DatumAttacher::of(method)?.support {
+            match support {
+                Reference::Datum { of } => planes.push(id_of(&of)?),
+                Reference::Element { of, .. } => {
+                    let of = id_of(&of)?;
+                    solids.insert((plane.clone(), place(&of)?, of));
+                }
+                Reference::Origin { .. } => {}
+            }
+        }
+    }
+    // A plane's datum is attached to an element of a solid FreeCAD has built in the body,
+    // which the case's solid is built on: a solid off its chain would be fused into it.
+    for (plane, i, of) in solids {
+        if !wanted.contains(&i) {
+            return Err(format!(
+                "{plane} is on {of}'s solid, which isn't in {id}'s chain: a plane case's planes are on the solids its feature is built on"
+            ));
+        }
     }
     Ok(wanted.into_iter().map(|i| &features[i]).collect())
 }
@@ -492,8 +667,32 @@ pub enum PartDesignFeature {
     Thickness(Thickness),
     /// A Hole (M6.12): `BaseProfileType` 7, threads off, untapered, unrefined.
     Hole(Hole),
+    /// A construction plane, as a `PartDesign::Plane` (docs/ports/construction-planes.md,
+    /// section 7.8).
+    Datum(Datum),
+    /// A sketch on a construction plane, attached `FlatFace` to its datum `datum`, moved
+    /// within the datum's plane as its note says ([`Attachment`]), its geometry as a
+    /// sketch's on an origin plane.
+    SketchOnDatum {
+        id: String,
+        datum: String,
+        attachment: Attachment,
+        geometry: Vec<SketchGeometry>,
+    },
     /// A Draft (M6.16): no `PullDirection`, unrefined.
     Draft(Draft),
+}
+
+/// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
+/// (`FlatFace`, `ThreePointsPlane`, or `NormalToEdge`) to `support`, at `at` along its edge
+/// (`MapPathParameter`) for `NormalToEdge`, and as its note says past that ([`Attachment`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Datum {
+    pub id: String,
+    pub mode: &'static str,
+    pub support: Vec<Reference>,
+    pub at: Option<f64>,
+    pub attachment: Attachment,
 }
 
 /// A Draft, in FreeCAD's terms: the faces it drafts (each an element of its base, the
@@ -625,6 +824,8 @@ pub enum Reference {
         sense: Option<[f64; 3]>,
         corrected: bool,
     },
+    /// A construction plane's datum, by the plane's ID, the whole datum its sub-element.
+    Datum { of: String },
 }
 
 /// A sketch's curve in FreeCAD's terms, by its ID in the document, or a point of it no
@@ -740,29 +941,34 @@ fn part_design(
             radius1,
             radius2,
         } => primitive("torus", position, vec![radius1.mm(), radius2.mm()]),
-        Operation::Sketch(sketch) => Ok(PartDesignFeature::Sketch {
-            id,
-            plane: match &sketch.plane {
-                Plane::Origin(plane) => origin_plane(*plane),
-                // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
-                // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
-                Plane::Face(_) => {
+        Operation::Sketch(sketch) => match &sketch.plane {
+            Plane::Origin(plane) => Ok(PartDesignFeature::Sketch {
+                id,
+                plane: origin_plane(*plane),
+                geometry: geometry(sketch)?,
+            }),
+            // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
+            // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
+            Plane::Face(_) => Err(format!(
+                "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
+                feature.id
+            )),
+            Plane::Feature(on) => {
+                let attachment = attachment(feature)?;
+                if !attachment.in_plane() {
                     return Err(format!(
-                        "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
+                        "{}'s FreeCAD attachment moves it off its datum's plane: a sketch on a plane is moved only within it, by an offset with no z and a turn about z",
                         feature.id
                     ));
                 }
-                // A construction plane's datum isn't in the harness yet
-                // (docs/ports/construction-planes.md, Planes 3).
-                Plane::Feature(_) => {
-                    return Err(format!(
-                        "{} is a sketch on a plane feature, which the oracle harness doesn't build in FreeCAD yet",
-                        feature.id
-                    ));
-                }
-            },
-            geometry: geometry(sketch)?,
-        }),
+                Ok(PartDesignFeature::SketchOnDatum {
+                    id,
+                    datum: on.feature.as_str().to_owned(),
+                    attachment,
+                    geometry: geometry(sketch)?,
+                })
+            }
+        },
         Operation::Pad { sketch, extent, .. } => {
             sketch_of(sketch)?;
             let (side_type, length, length2, reversed) = match *extent {
@@ -931,12 +1137,9 @@ fn part_design(
                     role: origin_plane(*plane),
                 },
                 PlaneReference::Face(name) => element(base, name.as_str()),
-                PlaneReference::Feature(plane) => {
-                    return Err(format!(
-                        "{} mirrors about {plane}, a plane feature, which the oracle harness doesn't build in FreeCAD yet",
-                        feature.id
-                    ));
-                }
+                PlaneReference::Feature(plane) => Reference::Datum {
+                    of: plane.as_str().to_owned(),
+                },
             },
         })),
         Operation::Shell {
@@ -1041,6 +1244,16 @@ fn part_design(
                 reversed,
             }))
         }
+        Operation::Plane { method, .. } => {
+            let DatumAttacher { mode, support, at } = DatumAttacher::of(method)?;
+            Ok(PartDesignFeature::Datum(Datum {
+                id,
+                mode,
+                support,
+                at,
+                attachment: attachment(feature)?,
+            }))
+        }
         other => Err(format!(
             "{} is a {}, which a feature case doesn't build",
             feature.id,
@@ -1136,6 +1349,78 @@ fn origin_plane(plane: OriginPlane) -> &'static str {
     }
 }
 
+/// How FreeCAD attaches the plane or sketch `feature`, as its note says: a plane's, and a
+/// sketch's on a plane, must say.
+fn attachment(feature: &Feature) -> Result<Attachment, String> {
+    Attachment::parse(feature.note.as_deref().unwrap_or_default())
+        .map_err(|e| format!("{}: {e}", feature.id))?
+        .ok_or_else(|| {
+            format!(
+                "{}'s note doesn't say how FreeCAD attaches it (\"{ATTACHED}offset X Y Z; axis X Y Z; angle A; reversed false.\"), worked by hand",
+                feature.id
+            )
+        })
+}
+
+/// A plane's `from` in FreeCAD's terms: an origin plane, a plane's datum, or a face.
+fn plane_reference(from: &PlaneReference) -> Result<Reference, String> {
+    match from {
+        PlaneReference::Origin(plane) => Ok(Reference::Origin {
+            role: origin_plane(*plane),
+        }),
+        PlaneReference::Feature(plane) => Ok(Reference::Datum {
+            of: plane.as_str().to_owned(),
+        }),
+        PlaneReference::Face(name) => named(name.as_str()),
+    }
+}
+
+/// The element `name` of the solid of the feature its name begins with, as a plane names
+/// it, not yet described.
+fn named(name: &str) -> Result<Reference, String> {
+    let of = name
+        .split_once('.')
+        .and_then(|(id, _)| FeatureId::new(id))
+        .ok_or_else(|| format!("{name} doesn't begin with a feature's ID"))?;
+    Ok(element(&of, name))
+}
+
+/// How FreeCAD attaches a construction plane's datum: its map mode, what it's attached to,
+/// and, square to an edge, where along it. The one place a plane's supports are read, by
+/// the datum [`part_design`] builds and by [`chain`], which checks each is built in the
+/// case's body. An angled plane's `hinge` is no support: FreeCAD's datum is `FlatFace` on
+/// `from`, and the turn about the hinge is the case's hand-written `AttachmentOffset`.
+struct DatumAttacher {
+    mode: &'static str,
+    support: Vec<Reference>,
+    at: Option<f64>,
+}
+
+impl DatumAttacher {
+    fn of(method: &PlaneMethod) -> Result<Self, String> {
+        Ok(match method {
+            PlaneMethod::Offset { from, .. } | PlaneMethod::Angle { from, .. } => Self {
+                mode: "FlatFace",
+                support: vec![plane_reference(from)?],
+                at: None,
+            },
+            PlaneMethod::ThreePoints { points } => Self {
+                mode: "ThreePointsPlane",
+                support: points
+                    .iter()
+                    .map(|p| named(p.as_str()))
+                    .collect::<Result<_, _>>()?,
+                at: None,
+            },
+            PlaneMethod::NormalToEdge { edge, at } => Self {
+                mode: "NormalToEdge",
+                support: vec![named(edge.as_str())?],
+                at: Some(at.fraction()),
+            },
+        })
+    }
+}
+
 /// The element `name` of `base`'s solid, not yet described.
 fn element(base: &FeatureId, name: &str) -> Reference {
     Reference::Element {
@@ -1227,7 +1512,7 @@ pub(crate) fn describe_model(
 
 impl PartDesignFeature {
     /// A pattern's direction, axis, or plane references, a thickness's faces removed, or a
-    /// draft's faces and its neutral plane; none for any other feature.
+    /// datum's support, or a draft's faces and its neutral plane; none for any other feature.
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             PartDesignFeature::LinearPattern(p) => {
@@ -1236,6 +1521,7 @@ impl PartDesignFeature {
             PartDesignFeature::PolarPattern(p) => vec![&p.axis],
             PartDesignFeature::Mirrored(m) => vec![&m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter().collect(),
+            PartDesignFeature::Datum(d) => d.support.iter().collect(),
             PartDesignFeature::Draft(d) => d.faces.iter().chain([&d.neutral]).collect(),
             _ => Vec::new(),
         }
@@ -1249,6 +1535,7 @@ impl PartDesignFeature {
             PartDesignFeature::PolarPattern(p) => vec![&mut p.axis],
             PartDesignFeature::Mirrored(m) => vec![&mut m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter_mut().collect(),
+            PartDesignFeature::Datum(d) => d.support.iter_mut().collect(),
             PartDesignFeature::Draft(d) => d.faces.iter_mut().chain([&mut d.neutral]).collect(),
             _ => Vec::new(),
         }
@@ -1424,7 +1711,10 @@ pub fn silico(cases: &Cases, model: &Model) -> Result<Vec<Ours>, String> {
                 None => return Err(format!("{} is broken, naming nothing", case.feature)),
             },
             Some(FeatureOutcome::Blocked { on }) => Ours::Blocked(on.clone()),
-            Some(FeatureOutcome::Sketch(_) | FeatureOutcome::Suppressed) | None => {
+            Some(
+                FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_) | FeatureOutcome::Suppressed,
+            )
+            | None => {
                 return Err(format!("the rebuild has no solid for {}", case.feature));
             }
         };

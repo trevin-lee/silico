@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 use silico_protocol::{Axis, Rigid, SketchPlane, vec3};
 
 use super::elements::{built, solid, summarized, worded};
-use super::feature_read::{self, Gathered, Kind, bug, feature_of};
+use super::feature_read::{self, Gathered, bug};
+use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{
     Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PatternFeature,
@@ -228,28 +229,23 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<PatternRead, Problems> {
     Ok(read)
 }
 
-/// The pattern `id` of `model`'s document, and its type, or why there's none, as
-/// [`feature_of`] refuses (as `sketch` offers sketches, and refuses a suppressed sketch).
+/// The pattern `id` of `model`'s document, and its type, or why there's none
+/// ([`feature_of`]'s refusals; a suppressed pattern is one that places nothing).
 fn pattern_of<'m>(
     model: &'m Model,
     id: &FeatureId,
 ) -> Result<(&'m Operation, PatternFeature), Problems> {
-    const PATTERN: Kind = Kind {
-        read: "pattern",
-        is: |operation| matches!(operation.made(), Made::Pattern(_)),
-        with_article: "a pattern",
-        none_suggestion: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
-        some_suggestion: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
-        suppressed_does: "places no instances",
+    let kind = Kind {
+        field: "pattern",
+        noun: "a pattern",
+        suppressed: "places no instances",
+        none: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
+        some: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
     };
-    let feature = feature_of(model, id, &PATTERN)?;
-    let Made::Pattern(kind) = feature.operation.made() else {
-        return Err(Problems::from(bug(
-            id,
-            "a pattern's feature isn't a pattern's",
-        )));
-    };
-    Ok((&feature.operation, kind))
+    feature_of(model, id, &kind, |f| match f.operation.made() {
+        Made::Pattern(pattern) => Some((&f.operation, pattern)),
+        _ => None,
+    })
 }
 
 /// Why a pattern's references, or its anchor, weren't read: the feature they're read from
@@ -325,7 +321,19 @@ fn resolved(
         };
         described.ok_or_else(|| bug(id, "a pattern's reference was found, but not described"))
     };
-    crate::pattern::resolve(id, operation, &mut geometry)
+    // A mirror's plane feature, as the model placed it: one that isn't placed blocks the
+    // mirror, which its own problems say.
+    let plane = match operation {
+        Operation::Mirror {
+            plane: crate::document::PlaneReference::Feature(plane),
+            ..
+        } => match model.plane(plane) {
+            Some(at) => Some(*at),
+            None => return Err(Unresolved::Unbuilt),
+        },
+        _ => None,
+    };
+    crate::pattern::resolve(id, operation, plane, &mut geometry)
         .map_err(|error| Unresolved::Because(vec![worded(&error)]))
 }
 

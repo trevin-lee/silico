@@ -15,7 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::elements::{built, solid};
-use super::feature_read::{Gathered, Kind, bug, feature_of, rounded};
+use super::feature_read::{Gathered, bug, rounded};
+use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::Error;
 use crate::document::{
@@ -213,33 +214,30 @@ struct Draft<'m> {
     reversed: bool,
 }
 
-/// The draft `id` of `model`'s document, or why there's none, as [`feature_of`] refuses (as
-/// `pattern` offers patterns, and refuses a suppressed pattern).
+/// The draft `id` of `model`'s document, or why there's none ([`feature_of`]'s refusals; a
+/// suppressed draft is one that drafts nothing).
 fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems> {
-    const DRAFT: Kind = Kind {
-        read: "draft",
-        is: |operation| matches!(operation, Operation::Draft { .. }),
-        with_article: "a draft",
-        none_suggestion: "the document has no draft: add a draft, and read it by its ID",
-        some_suggestion: "name a draft of the document, by its ID",
-        suppressed_does: "drafts no faces",
+    let kind = Kind {
+        field: "draft",
+        noun: "a draft",
+        suppressed: "drafts no faces",
+        none: "the document has no draft: add a draft, and read it by its ID",
+        some: "name a draft of the document, by its ID",
     };
-    let feature = feature_of(model, id, &DRAFT)?;
-    let Operation::Draft {
-        faces,
-        angle,
-        neutral,
-        reversed,
-        ..
-    } = &feature.operation
-    else {
-        return Err(Problems::from(bug(id, "a draft's feature isn't a draft's")));
-    };
-    Ok(Draft {
-        faces,
-        angle: *angle,
-        neutral,
-        reversed: *reversed,
+    feature_of(model, id, &kind, |f| match &f.operation {
+        Operation::Draft {
+            faces,
+            angle,
+            neutral,
+            reversed,
+            ..
+        } => Some(Draft {
+            faces,
+            angle: *angle,
+            neutral,
+            reversed: *reversed,
+        }),
+        _ => None,
     })
 }
 
