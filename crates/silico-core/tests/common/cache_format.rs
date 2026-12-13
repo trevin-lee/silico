@@ -14,7 +14,7 @@ use silico_protocol::{Description, Failure};
 use crate::cache::secret_of;
 
 /// The first bytes of every entry, naming its format.
-pub const MAGIC: &[u8] = b"silico cache 11\n";
+pub const MAGIC: &[u8] = b"silico cache 12\n";
 
 /// This platform's name, as the cache spells it.
 pub fn platform() -> String {
@@ -57,6 +57,8 @@ pub struct Entry {
     pub valid: bool,
     pub history: Option<History>,
     pub measure: Measure,
+    /// A draft step's drafted faces (numbered from 1, increasing); none for any other step.
+    pub drafted: Option<Vec<u32>>,
 }
 
 /// An entry's measure: none, its summary and what's known of its description, or the kernel

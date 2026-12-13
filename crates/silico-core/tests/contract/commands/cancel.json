@@ -45,6 +45,7 @@
           "diff",
           "pattern",
           "plane",
+          "draft",
           "rebuild"
         ],
         "type": "string"
@@ -117,6 +118,7 @@
           "diff",
           "pattern",
           "plane",
+          "draft",
           "rebuild"
         ],
         "type": "string"

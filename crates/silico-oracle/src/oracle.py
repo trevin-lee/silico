@@ -325,6 +325,27 @@ def thickness(body, solids, f):
     return o
 
 
+def draft(body, origin, solids, datums, f):
+    """A Draft of the faces `f` lists, each found in its feature's shape by its geometry as
+    Silico's rebuild describes it (`element`), about `f`'s neutral plane (an origin plane, or
+    a planar face found alike), with no PullDirection, so the pull is the plane's normal:
+    FreeCAD's a face's surface axis, Silico's its outward normal, so `Reversed` is turned
+    round where the two differ (docs/ports/draft.md, decision 1); unrefined."""
+    o = body.newObject("PartDesign::Draft", "draft")
+    of = {r["of"] for r in f["faces"]}
+    if len(of) != 1:
+        raise ValueError("a draft's faces are of one feature's shape")
+    base = solids[of.pop()]
+    o.Base = (base, [element(base.Shape, r["element"]) for r in f["faces"]])
+    # Not refined (design S8): its default comes from the user's preferences.
+    o.Refine = False
+    o.Angle = f["angle"]
+    link, picked = reference(origin, solids, datums, f["neutral"])
+    o.NeutralPlane = link
+    o.Reversed = f["reversed"] != turned(picked, f["neutral"])
+    return o
+
+
 def hole(body, sketches, f):
     """A Hole of `f`'s sketch's points and circles (docs/ports/hole.md, section 1):
     `BaseProfileType` 7 (circles', arcs', and lone points' holes), threads off, untapered,
@@ -446,7 +467,8 @@ def part_design(doc, features):
     plane's datum (a PartDesign::Plane), with their curves where
     the document stores them (and each point no curve holds as a point of its own), and
     FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern, PolarPattern, Mirrored,
-    Thickness, Hole, AdditiveHelix, and SubtractiveHelix, each unrefined. The last feature's shape."""
+    Thickness, Hole, AdditiveHelix, SubtractiveHelix, and Draft, each unrefined. The last
+    feature's shape."""
     body = doc.addObject("PartDesign::Body", "Body")
     origin = {o.Role: o for o in body.Origin.OriginFeatures}
     sketches = {}
@@ -528,6 +550,8 @@ def part_design(doc, features):
             last = solids[f["id"]] = hole(body, sketches, f)
         elif kind in HELICES:
             last = solids[f["id"]] = helix(body, sketches, f)
+        elif kind == "draft":
+            last = solids[f["id"]] = recomputed(doc, draft(body, origin, solids, datums, f))
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:

@@ -126,22 +126,25 @@ impl DraftedData {
         if let Some(fault) = self.built.history.draft_fault() {
             return Some(fault.words(&|e| e.to_string()));
         }
-        if !self.drafted.windows(2).all(|w| w[0] < w[1]) {
-            return Some("the drafted faces aren't in increasing order, or repeat one".to_owned());
-        }
-        let faces = self
-            .built
-            .history
-            .inputs
-            .first()
-            .map_or(0, |input| input.faces.len());
-        if let Some(face) = self.drafted.iter().find(|&&f| f == 0 || f as usize > faces) {
-            return Some(format!(
-                "the drafted faces name face {face}, which the input, of {faces} faces, hasn't"
-            ));
-        }
-        None
+        drafted_fault(&self.drafted, &self.built.history)
     }
+}
+
+/// What breaks `drafted`'s promises as a draft's drafted faces, the draft's history being
+/// `history`, if anything: not in increasing order, or naming a face the input hasn't.
+/// [`DraftedData::fault`] runs it on a worker's reply, and the core's rebuild cache on a
+/// drafted set it reads back.
+pub fn drafted_fault(drafted: &[u32], history: &History) -> Option<String> {
+    if !drafted.windows(2).all(|w| w[0] < w[1]) {
+        return Some("the drafted faces aren't in increasing order, or repeat one".to_owned());
+    }
+    let faces = history.inputs.first().map_or(0, |input| input.faces.len());
+    if let Some(face) = drafted.iter().find(|&&f| f == 0 || f as usize > faces) {
+        return Some(format!(
+            "the drafted faces name face {face}, which the input, of {faces} faces, hasn't"
+        ));
+    }
+    None
 }
 
 /// How a draft's history fails to map the input's elements one for one onto the result's
