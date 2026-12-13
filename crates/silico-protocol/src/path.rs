@@ -980,6 +980,24 @@ mod tests {
     }
 
     #[test]
+    fn a_path_takes_as_many_curves_as_a_face_and_no_more() {
+        // A zigzag of `n` lines, each point used once.
+        let zigzag = |n: usize| {
+            let at = |k: usize| [k as f64, (k % 2) as f64];
+            path((0..n).map(|k| line(at(k), at(k + 1))).collect())
+        };
+        assert!(zigzag(MAX_FACE_CURVES).check().is_ok());
+        let over = zigzag(MAX_FACE_CURVES + 1).check().unwrap_err();
+        assert_eq!(
+            over.message,
+            format!(
+                "a path may have at most {MAX_FACE_CURVES} curves, got {}",
+                MAX_FACE_CURVES + 1
+            )
+        );
+    }
+
+    #[test]
     fn a_path_that_isnt_one_chain_is_refused_naming_where() {
         assert!(open().check().is_ok());
         assert!(triangle().check().is_ok());

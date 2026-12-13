@@ -4517,6 +4517,20 @@ mod tests {
                     "{closed} {kind}"
                 );
             }
+            // Nor a path's curve or point: the pairing refuses it, naming it, a point by
+            // its own number after the curves.
+            let mut h = raw.clone();
+            h.inputs[1].vertices[0].kept = Some(1);
+            assert_eq!(
+                h.paired_path_sweep(closed),
+                Err("the path's Vertex1 is kept".to_owned())
+            );
+            let mut h = raw.clone();
+            h.inputs[1].edges[0].kept = Some(1);
+            assert_eq!(
+                h.paired_path_sweep(closed),
+                Err("the path's Edge1 is kept".to_owned())
+            );
         }
     }
 
@@ -4562,6 +4576,19 @@ mod tests {
                 h.inputs[1].edges[0].generated.pop();
             },
             "the path's Edge1 generates 7 elements, not 4 faces and 4 edges",
+        );
+        // As many as it should, but a wall swapped for an edge.
+        fault(
+            &|h| {
+                let wall = h.inputs[1].edges[0]
+                    .generated
+                    .iter_mut()
+                    .find(|r| r.element.kind == Face);
+                if let Some(wall) = wall {
+                    wall.element.kind = Edge;
+                }
+            },
+            "the path's Edge1 generates 8 elements, not 4 faces and 4 edges",
         );
         fault(
             &|h| {
