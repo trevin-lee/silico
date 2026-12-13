@@ -235,6 +235,14 @@ mod tests {
         assert!(placed_at(0.9e-7, 40.0, 40.0, true));
         assert!(!placed_at(40.0 - 1.1e-7, 0.0, 40.0, true));
         assert!(!placed_at(1.1e-7, 40.0, 40.0, true));
+        // Away from the first point, a closed path's tolerance is the open path's, either
+        // side, on a path whose length is even or odd.
+        for length in [40.0, 41.0] {
+            assert!(placed_at(10.0 + 0.9e-7, 10.0, length, true));
+            assert!(placed_at(10.0 - 0.9e-7, 10.0, length, true));
+            assert!(!placed_at(10.0 + 1.1e-7, 10.0, length, true));
+            assert!(!placed_at(10.0 - 1.1e-7, 10.0, length, true));
+        }
         // Half the path apart is apart either way.
         assert!(!placed_at(20.0, 0.0, 40.0, true));
         assert!(!placed_at(0.0, 20.0, 40.0, true));
