@@ -6,8 +6,12 @@
 // Shared by the files below, each loaded once.
 #[path = "common/close.rs"]
 mod close;
+#[path = "../../silico-core/tests/common/drafts.rs"]
+mod drafts;
 #[path = "../../silico-core/tests/common/sketch.rs"]
 mod fixture;
+#[path = "../../silico-core/tests/common/helices.rs"]
+mod helices;
 #[path = "../../silico-core/tests/common/holes.rs"]
 mod holes;
 #[path = "common/imports.rs"]
@@ -29,8 +33,12 @@ mod sweeps;
 #[path = "common/wait.rs"]
 mod wait;
 
+#[path = "adversarial_draft_documents.rs"]
+mod adversarial_draft_documents;
 #[path = "adversarial_face_plane_rounds.rs"]
 mod adversarial_face_plane_rounds;
+#[path = "adversarial_helix_documents.rs"]
+mod adversarial_helix_documents;
 #[path = "adversarial_hole_documents.rs"]
 mod adversarial_hole_documents;
 #[path = "adversarial_hole_patterns.rs"]
@@ -49,8 +57,14 @@ mod adversarial_sweep_faces;
 mod adversarial_type_words;
 #[path = "construction_planes.rs"]
 mod construction_planes;
+#[path = "draft_documents.rs"]
+mod draft_documents;
+#[path = "draft_read.rs"]
+mod draft_read;
 #[path = "face_sketches.rs"]
 mod face_sketches;
+#[path = "helix_documents.rs"]
+mod helix_documents;
 #[path = "history.rs"]
 mod history;
 #[path = "history_fixtures.rs"]

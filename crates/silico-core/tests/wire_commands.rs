@@ -1015,7 +1015,8 @@ fn schema_answers_the_document_and_each_command_as_committed() {
                 "diff",
                 "pattern",
                 "hole_sizes",
-                "plane"
+                "plane",
+                "draft"
             ]
         );
     }
@@ -1539,7 +1540,7 @@ fn a_distance_from_a_centre_is_written_whole() {
 const BLOCK: &str = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 8,
+  "naming": 9,
   "features": [
     {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
   ]
@@ -2610,9 +2611,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
         }
     }
     // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, M6.12's
-    // warning, `holes_changed_nothing`, and Planes 2's plane's unplaced read and two
-    // refusals.
-    assert_eq!(errors, 86);
+    // warning, `holes_changed_nothing`, Planes 2's plane's unplaced read and two refusals,
+    // and M6.16's draft's two refusals.
+    assert_eq!(errors, 88);
     assert_eq!(
         ranked,
         [

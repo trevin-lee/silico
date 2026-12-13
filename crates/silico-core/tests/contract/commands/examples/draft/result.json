@@ -1,0 +1,18 @@
+{
+  "draft": "d0000001",
+  "angle": 5,
+  "reversed": false,
+  "neutral": {"point": [0, 0, 0], "normal": [0, 0, 1]},
+  "faces": [
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000001)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.ra000001)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000002)", "state": "named"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.ra000002)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000003)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.ra000003)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000004)", "state": "tangent"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.ra000004)", "state": "tangent"}
+  ],
+  "problems": [],
+  "problems_total": 0
+}

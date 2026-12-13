@@ -6,6 +6,7 @@
 pub mod chain;
 mod decode;
 mod diff;
+mod draft;
 mod fingerprint;
 mod hole;
 mod index;
@@ -30,6 +31,7 @@ pub(crate) use decode::{
 
 pub(crate) use decode::optional_members;
 pub use diff::{Change, diff, diff_until};
+pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
@@ -37,9 +39,9 @@ pub(crate) use index::FeatureIndex;
 pub(crate) use index::looked_up;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
-    FeatureId, FeatureVersion, FormatVersion, ID_ALPHABET, ID_LENGTH, Made, Name, NameField,
-    NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin,
-    SweepFeature, TurnExtent, Units,
+    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
+    ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
+    Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -68,7 +70,8 @@ pub(crate) use sketch_gate::{
     with_candidates,
 };
 pub use sketch_gate::{MAX_ANGLE_DEGREES, MAX_REFERENCE_LENGTH};
-pub use validate::{Checked, Invalid, PROBLEMS_LISTED, validate};
+pub use validate::{Checked, Invalid, MAX_DOCUMENT_HELIX_TURNS, PROBLEMS_LISTED, validate};
+pub(crate) use validate::{takeable_pitch, takeable_turns};
 pub(crate) use write::sketch_elements;
 
 use schemars::generate::SchemaSettings;
@@ -234,6 +237,7 @@ fn smaller(feature: &Feature) -> &'static str {
             "name fewer edges, or shorten this feature's name or note"
         }
         Operation::Shell { .. } => "remove fewer faces, or shorten this feature's name or note",
+        Operation::Draft { .. } => "draft fewer faces, or shorten this feature's name or note",
         Operation::Plane { .. } => "shorten this plane's names, its name, or its note",
         Operation::LinearPattern { .. } | Operation::PolarPattern { .. } => {
             "skip fewer instances, or shorten this feature's name or note"
@@ -250,6 +254,8 @@ fn smaller(feature: &Feature) -> &'static str {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. }
         | Operation::Mirror { .. }
         | Operation::Hole { .. } => "make this feature's name or note shorter",
     }

@@ -21,9 +21,11 @@ use crate::kernel::Kernel;
 use crate::recompute::{Model, Recompute, RunOutcome, Save};
 
 mod call;
+pub mod draft;
 mod edit;
 pub mod elements;
 pub mod export;
+mod feature_read;
 pub mod logs;
 pub(crate) mod lookup;
 pub mod measure;
@@ -570,8 +572,11 @@ pub fn outline(document: &Document) -> String {
         for (field, stored) in operation.stored_names() {
             let label = match field {
                 document::NameField::Edge(_) => "edge".to_owned(),
-                document::NameField::Face | document::NameField::Removed(_) => "face".to_owned(),
+                document::NameField::Face
+                | document::NameField::Removed(_)
+                | document::NameField::Drafted(_) => "face".to_owned(),
                 document::NameField::Along(_)
+                | document::NameField::Neutral
                 | document::NameField::Axis
                 | document::NameField::Plane
                 | document::NameField::From
@@ -694,10 +699,27 @@ fn values(operation: &Operation) -> String {
             direction.as_str(),
             join.as_str()
         ),
+        // Its faces follow, a line each, and its neutral face, where it names one.
+        Operation::Draft {
+            base,
+            angle,
+            neutral,
+            reversed,
+            ..
+        } => {
+            let mut values = vec![format!("base {base}"), format!("angle {angle}")];
+            if neutral.name().is_none() {
+                values.push(format!("neutral {}", neutral.as_str()));
+            }
+            values.push(format!("reversed {reversed}"));
+            values.join(", ")
+        }
         Operation::Pad { .. }
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
-        | Operation::Groove { .. } => {
+        | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. } => {
             let mut values = Vec::new();
             if let Some((_, base)) = operation.inputs().first() {
                 values.push(format!("base {base}"));
@@ -717,8 +739,12 @@ fn values(operation: &Operation) -> String {
                         document::ExtentValue::Reversed(reversed) => {
                             format!("extent.{field} {reversed}")
                         }
+                        document::ExtentValue::Turns(turns) => format!("extent.{field} {turns}"),
                     });
                 }
+            }
+            if let Operation::Helix { hand, .. } | Operation::HelixCut { hand, .. } = operation {
+                values.push(format!("hand {}", hand.as_str()));
             }
             values.join(", ")
         }

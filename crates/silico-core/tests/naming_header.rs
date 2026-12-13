@@ -1,9 +1,9 @@
 //! M4.0: the document's header records the naming scheme its names were written under
-//! (`naming`). The canonical writer always writes it, as the scheme Silico names by (8 since
-//! M6.12); the reader takes 5, 6, 7, and 8 (6 a strict superset of 5, N10, 7 of 6, N11, and
-//! 8 of 7, N12), reads a document without it (saved before M4.0) as scheme 5, and refuses
-//! every other value, naming the field. Inputs stay at 5, 6, and 7 where they were; what
-//! Silico writes says 8. Expected texts, messages,
+//! (`naming`). The canonical writer always writes it, as the scheme Silico names by (9 since
+//! the helix); the reader takes 5, 6, 7, 8, and 9 (6 a strict superset of 5, N10, 7 of 6,
+//! N11, 8 of 7, N12, and 9 of 8, N13), reads a document without it (saved before M4.0) as
+//! scheme 5, and refuses every other value, naming the field. Inputs stay at 5, 6, 7, and 8
+//! where they were; what Silico writes says 9. Expected texts, messages,
 //! and places are written by hand (places counted with Python's `str.index` on the text, not
 //! by this reader).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -68,6 +68,20 @@ fn fixture_8() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// The document saved under scheme 9 (Helix 3, protected, with the maintainer), by `silico
+/// fmt` on the real kernel, fingerprints and all: a square coil of four whole turns, a
+/// chamfer on its end face's edge and on its second turn's edge, a rod, a left-handed thread
+/// of two and a half turns cut from it, and that thread patterned three times about the rod.
+/// That every name finds its element, and every feature rebuilds to its fingerprint, is
+/// silico-cli's tests/golden.rs, on the real kernel.
+fn fixture_9() -> String {
+    let path = format!(
+        "{}/tests/contract/naming-scheme-9.silico",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
 /// One line: the header with `naming` written as `value`, and no features.
 fn with_naming(value: &str) -> String {
     format!(
@@ -83,10 +97,10 @@ fn refused(text: &str) -> silico_core::Error {
 
 #[test]
 fn the_schemes_number_is_the_one_its_bytes_hold() {
-    assert_eq!(NAMING_SCHEME, b"silico naming 8\n");
-    assert_eq!(NAMING_SCHEME_NUMBER, 8);
-    // 8 reads 5's, 6's, and 7's names as they are (N10, N11, N12).
-    assert_eq!(NAMING_SCHEMES_READ, [5, 6, 7, 8]);
+    assert_eq!(NAMING_SCHEME, b"silico naming 9\n");
+    assert_eq!(NAMING_SCHEME_NUMBER, 9);
+    // 9 reads 5's, 6's, 7's, and 8's names as they are (N10, N11, N12, N13).
+    assert_eq!(NAMING_SCHEMES_READ, [5, 6, 7, 8, 9]);
     assert_eq!(
         NAMING_SCHEME,
         format!("silico naming {NAMING_SCHEME_NUMBER}\n").as_bytes()
@@ -103,8 +117,8 @@ fn a_document_that_records_no_scheme_is_read_as_scheme_5_forever() {
 
 #[test]
 fn the_fixture_reads_and_writes_back_differing_in_its_naming_line_alone() {
-    // Saved under 5 and read under 8, which reads 5's names as they are: written back, the
-    // save says 8, and no other byte moves.
+    // Saved under 5 and read under 9, which reads 5's names as they are: written back, the
+    // save says 9, and no other byte moves.
     let text = fixture();
     assert_eq!(text.matches("\n  \"naming\": 5,\n").count(), 1);
     let document = read(text.as_bytes()).unwrap();
@@ -113,7 +127,7 @@ fn the_fixture_reads_and_writes_back_differing_in_its_naming_line_alone() {
     let written = write(&document).unwrap();
     assert_eq!(
         written,
-        text.replacen("\n  \"naming\": 5,\n", "\n  \"naming\": 8,\n", 1)
+        text.replacen("\n  \"naming\": 5,\n", "\n  \"naming\": 9,\n", 1)
     );
     // And the save reads back as the same document, written alike.
     let again = read(written.as_bytes()).unwrap();
@@ -130,7 +144,7 @@ fn the_fixtures_names_pass_the_gate() {
 }
 
 #[test]
-fn a_document_without_naming_is_read_as_scheme_5_and_written_as_8() {
+fn a_document_without_naming_is_read_as_scheme_5_and_written_as_9() {
     // Saved before M4.0: keys in another order, spaced otherwise, no `naming`.
     let old = r#"{"units": {"resolution": "1nm", "length": "mm"}, "silico": 1, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}]}"#;
     let document = read(old.as_bytes()).unwrap();
@@ -138,7 +152,7 @@ fn a_document_without_naming_is_read_as_scheme_5_and_written_as_8() {
     let want = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 8,
+  "naming": 9,
   "features": [
     {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
   ]
@@ -153,8 +167,8 @@ fn a_document_without_naming_is_read_as_scheme_5_and_written_as_8() {
 
 #[test]
 fn naming_is_read_wherever_the_header_writes_it_and_written_after_units() {
-    let want = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 8,\n  \"features\": []\n}\n";
-    for scheme in ["5", "6", "7", "8"] {
+    let want = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 9,\n  \"features\": []\n}\n";
+    for scheme in ["5", "6", "7", "8", "9"] {
         let first = format!(
             r#"{{"naming": {scheme}, "features": [], "silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}}}"#
         );
@@ -168,7 +182,7 @@ fn naming_is_read_wherever_the_header_writes_it_and_written_after_units() {
 
 #[test]
 fn a_scheme_this_silico_doesnt_read_is_refused_naming_it() {
-    for value in ["4", "9", "0", "99999999999999999999"] {
+    for value in ["4", "10", "0", "99999999999999999999"] {
         let err = refused(&with_naming(value));
         assert_eq!(err.parameter(), Some("naming"), "{value}: {err}");
         assert_eq!(err.feature(), None, "{value}: {err}");
@@ -183,7 +197,7 @@ fn a_scheme_this_silico_doesnt_read_is_refused_naming_it() {
         assert_eq!(
             err.suggestion(),
             Some(
-                "this Silico reads naming schemes 5, 6, 7, and 8: open it in the Silico that wrote it"
+                "this Silico reads naming schemes 5, 6, 7, 8, and 9: open it in the Silico that wrote it"
             ),
             "{value}"
         );
@@ -220,7 +234,7 @@ fn a_scheme_that_isnt_a_whole_number_is_refused_as_silico_would_be() {
         );
         assert_eq!(
             err.suggestion(),
-            Some("write naming as a whole number, such as 8"),
+            Some("write naming as a whole number, such as 9"),
             "{value}"
         );
     }
@@ -252,7 +266,7 @@ fn a_scheme_that_isnt_a_whole_number_is_refused_as_silico_would_be() {
 
 #[test]
 fn the_schemes_this_silico_reads_are_read() {
-    for scheme in ["5", "6", "7", "8"] {
+    for scheme in ["5", "6", "7", "8", "9"] {
         let document = read(with_naming(scheme).as_bytes()).unwrap();
         assert_eq!(document.naming, NamingScheme, "{scheme}");
         assert!(document.features.is_empty(), "{scheme}");
@@ -327,7 +341,7 @@ fn a_byte_order_mark_before_a_scheme_5_document_is_refused() {
 }
 
 #[test]
-fn the_schema_requires_naming_and_takes_5_6_7_or_8() {
+fn the_schema_requires_naming_and_takes_5_6_7_8_or_9() {
     let schema: serde_json::Value = serde_json::from_str(&schema().unwrap()).unwrap();
     assert_eq!(
         schema["required"],
@@ -343,8 +357,8 @@ fn the_schema_requires_naming_and_takes_5_6_7_or_8() {
     assert_eq!(
         schema["$defs"]["NamingScheme"],
         serde_json::json!({
-            "enum": [5, 6, 7, 8],
-            "description": "The naming scheme the document's element names were written under: 5, 6, 7, or 8, and every save writes 8. A document without it was saved before Silico recorded it, and is read as scheme 5."
+            "enum": [5, 6, 7, 8, 9],
+            "description": "The naming scheme the document's element names were written under: 5, 6, 7, 8, or 9, and every save writes 9. A document without it was saved before Silico recorded it, and is read as scheme 5."
         })
     );
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -353,10 +367,13 @@ fn the_schema_requires_naming_and_takes_5_6_7_or_8() {
     assert!(valid(&with_naming("6")));
     assert!(valid(&with_naming("7")));
     assert!(valid(&with_naming("8")));
+    assert!(valid(&with_naming("9")));
     assert!(valid(&fixture()));
     assert!(valid(&fixture_6()));
     assert!(valid(&fixture_8()));
-    for value in ["4", "9", "\"5\"", "\"6\"", "\"7\"", "\"8\"", "5.5", "null"] {
+    for value in [
+        "4", "10", "\"5\"", "\"6\"", "\"7\"", "\"8\"", "\"9\"", "5.5", "null",
+    ] {
         assert!(!valid(&with_naming(value)), "{value}");
     }
     // The schema asks new documents to say their scheme; the reader still reads one saved
@@ -368,8 +385,8 @@ fn the_schema_requires_naming_and_takes_5_6_7_or_8() {
 
 #[test]
 fn the_scheme_6_fixture_reads_and_writes_back_differing_in_its_naming_line_alone() {
-    // Saved under 6 and read under 8, which reads 6's names as they are (N11, N12): written
-    // back, the save says 8, and no other byte moves; it passes the gate and the schema.
+    // Saved under 6 and read under 9, which reads 6's names as they are (N11, N12, N13): written
+    // back, the save says 9, and no other byte moves; it passes the gate and the schema.
     // Its four copy names, as
     // N10 writes them (written here by hand), each parse under the gate (a copy of a pad's
     // tool `C`, a grid's instance `C2,1`, a whole solid's `S` around a pattern's `C`), and
@@ -380,7 +397,7 @@ fn the_scheme_6_fixture_reads_and_writes_back_differing_in_its_naming_line_alone
     assert_eq!(document.features.len(), 30);
     assert_eq!(
         write(&document).unwrap(),
-        text.replacen("\n  \"naming\": 6,\n", "\n  \"naming\": 8,\n", 1)
+        text.replacen("\n  \"naming\": 6,\n", "\n  \"naming\": 9,\n", 1)
     );
     for name in [
         "t0000001.linear_pattern.Edge(C2 p0000002.pad.Edge(G s0000002.sketch.Edge.na000002))",
@@ -420,8 +437,8 @@ fn the_scheme_6_fixture_reads_and_writes_back_differing_in_its_naming_line_alone
 
 #[test]
 fn the_scheme_7_fixture_reads_and_writes_back_differing_in_its_naming_line_alone() {
-    // Saved under 7 and read under 8, which reads 7's names as they are (N12): written back,
-    // the save says 8, and no other byte moves. Its names of scheme 7's
+    // Saved under 7 and read under 9, which reads 7's names as they are (N12, N13): written
+    // back, the save says 9, and no other byte moves. Its names of scheme 7's
     // word, as N11 writes them (written here by hand): the inside's edge from the two offset
     // faces it joins, and the rim, which keeps the top's name, as the mirror's plane.
     let text = fixture_7();
@@ -429,7 +446,7 @@ fn the_scheme_7_fixture_reads_and_writes_back_differing_in_its_naming_line_alone
     let document = read(text.as_bytes()).unwrap();
     assert_eq!(
         write(&document).unwrap(),
-        text.replacen("\n  \"naming\": 7,\n", "\n  \"naming\": 8,\n", 1)
+        text.replacen("\n  \"naming\": 7,\n", "\n  \"naming\": 9,\n", 1)
     );
     let corner = "h0000001.shell.Edge(U h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001)), h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000002)))";
     assert_eq!(
@@ -457,14 +474,18 @@ fn the_scheme_7_fixture_reads_and_writes_back_differing_in_its_naming_line_alone
 }
 
 #[test]
-fn the_scheme_8_fixture_reads_and_writes_back_byte_for_byte() {
-    // Saved under 8, the scheme Silico writes: written back, no byte moves. Its name of
-    // scheme 8's form, as N12 writes it (written here by hand): the flat hole's rim by its
-    // role at its sketch's point, as the chamfer's edge.
+fn the_scheme_8_fixture_reads_and_writes_back_differing_in_its_naming_line_alone() {
+    // Saved under 8 and read under 9, which reads 8's names as they are (N13): written back,
+    // the save says 9, and no other byte moves. Its name of scheme 8's form, as N12 writes
+    // it (written here by hand): the flat hole's rim by its role at its sketch's point, as
+    // the chamfer's edge.
     let text = fixture_8();
     assert_eq!(text.matches("\n  \"naming\": 8,\n").count(), 1);
     let document = read(text.as_bytes()).unwrap();
-    assert_eq!(write(&document).unwrap(), text);
+    assert_eq!(
+        write(&document).unwrap(),
+        text.replacen("\n  \"naming\": 8,\n", "\n  \"naming\": 9,\n", 1)
+    );
     let rim = "h0000004.hole.Edge(G rim s0000005.sketch.Vertex.pe000001)";
     assert_eq!(text.matches(&format!("\n        \"{rim}\"\n")).count(), 1);
     let copied = "t0000001.linear_pattern.Edge(C1 h0000001.hole.Edge(G rim s0000002.sketch.Vertex.pb000002))";
@@ -497,4 +518,48 @@ fn the_scheme_8_fixture_reads_and_writes_back_byte_for_byte() {
     assert!(text.contains("\"drill_point\": {\"type\": \"flat\"}"));
     assert!(text.contains("\"extent\": {\"type\": \"through_all\", \"reversed\": false}"));
     Checked::new(document).unwrap();
+}
+
+#[test]
+fn the_scheme_9_fixture_reads_and_writes_back_byte_for_byte_and_is_valid_by_the_schema() {
+    // Saved under 9, the scheme written: read and written back, not a byte moves. Its names
+    // of scheme 9's form, as N13 writes them (written here by hand): an end face's edge,
+    // which carries no turn, and the second turn's edge from a corner of the profile.
+    let text = fixture_9();
+    assert_eq!(text.matches("\n  \"naming\": 9,\n").count(), 1);
+    let document = read(text.as_bytes()).unwrap();
+    assert_eq!(write(&document).unwrap(), text);
+    for name in [
+        "x0000001.helix.Edge(G s0000001.sketch.Edge.na000002)",
+        "x0000001.helix.Edge(G turn2 s0000001.sketch.Vertex.pa000003)",
+    ] {
+        assert_eq!(
+            text.matches(&format!("\n        \"{name}\"")).count(),
+            1,
+            "{name}"
+        );
+    }
+    for (kind, count) in [
+        ("helix", 1),
+        ("helix_cut", 1),
+        ("chamfer", 1),
+        ("polar_pattern", 1),
+    ] {
+        assert_eq!(
+            document
+                .features
+                .iter()
+                .filter(|f| f.operation.type_name() == kind)
+                .count(),
+            count,
+            "{kind}"
+        );
+    }
+    assert!(text.contains("\"copies\": {\"type\": \"features\", \"features\": [\"y0000001\"]}"));
+    assert!(text.contains("\"hand\": \"left\""));
+    assert!(text.contains("\"hand\": \"right\""));
+    Checked::new(document).unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&schema().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&serde_json::from_str(&text).unwrap()));
 }

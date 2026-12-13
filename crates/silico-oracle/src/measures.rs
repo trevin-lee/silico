@@ -597,10 +597,13 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. }
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
         | Operation::Mirror { .. }
         | Operation::Shell { .. }
+        | Operation::Draft { .. }
         | Operation::Hole { .. } => {
             let mut body = features::part_design_model(features, id)?;
             features::describe_model(&mut body, model)?;

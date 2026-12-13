@@ -21,6 +21,7 @@ pub mod cache;
 pub mod command;
 pub mod disk;
 pub mod document;
+mod draft;
 pub mod drag;
 pub mod elements;
 mod error;
@@ -30,6 +31,7 @@ mod face_plane;
 #[cfg(feature = "fake")]
 pub mod fake;
 pub mod file;
+pub mod helix;
 pub mod hole;
 pub mod hole_sizes;
 pub mod kernel;

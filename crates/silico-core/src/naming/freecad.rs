@@ -6,7 +6,10 @@
 //! The form is FreeCAD's without its tags (`;:H<tag>`, `:<length>`): FreeCAD's tags are
 //! session object IDs, and its own test matchers strip them too. Silico's names keep an
 //! element's name through features that keep it (N2), where FreeCAD's add a tag per
-//! feature, so without tags the two forms agree.
+//! feature, so without tags the two forms agree, but for a draft's (M6.16): this form writes
+//! every element a draft moved as modified, `;:M;DFT`, from the op code N7 keeps beside a
+//! collapsed name, where FreeCAD writes `G` for a drafted face and names every moved edge and
+//! vertex `U` from its faces (docs/ports/draft.md, sections 3 and 7.5).
 
 use std::cmp::Ordering;
 
@@ -139,6 +142,15 @@ fn write(name: &Name, out: &mut String) {
             out.push_str(role.word());
             out.push(' ');
             write(point, out);
+        }
+        // FreeCAD 1.1.3's helix keeps no element map, so no name of its has a turn: the
+        // turn is written as Silico's text, before its element's, as a hole's role is
+        // (docs/ports/helix.md, 7.5).
+        Name::Turn { turn, of } => {
+            out.push_str("turn");
+            out.push_str(&turn.to_string());
+            out.push(' ');
+            write(of, out);
         }
         Name::Copy { instance, of, .. } => {
             write(of, out);

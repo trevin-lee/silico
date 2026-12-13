@@ -85,6 +85,8 @@ mod adversarial_face_frames;
 mod adversarial_faces;
 #[path = "adversarial_fillet.rs"]
 mod adversarial_fillet;
+#[path = "adversarial_helix.rs"]
+mod adversarial_helix;
 #[path = "adversarial_measure_refine_u.rs"]
 mod adversarial_measure_refine_u;
 #[path = "adversarial_mesh.rs"]
@@ -141,6 +143,8 @@ mod faces;
 mod fillet;
 #[path = "finite.rs"]
 mod finite;
+#[path = "helix.rs"]
+mod helix;
 #[path = "mesh.rs"]
 mod mesh;
 #[path = "mesh_floor.rs"]

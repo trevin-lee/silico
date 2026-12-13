@@ -8,6 +8,7 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 
+use super::draft::{NeutralPlane, NeutralPlaneSchema};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
 use super::pattern::{
@@ -15,7 +16,7 @@ use super::pattern::{
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
 use super::plane::{PlaneMethod, PlaneReference};
-use super::quantity::{Angle, Length};
+use super::quantity::{Angle, Length, Proportion};
 use super::sketch::{ElementId, Reference, Sketch};
 
 /// A Silico document: a part's feature timeline, rebuilt from this text.
@@ -120,7 +121,7 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, 7, or 8`: the schemes read, as a sentence offers them.
+        // `5, 6, 7, 8, or 9`: the schemes read, as a sentence offers them.
         let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
@@ -355,7 +356,7 @@ impl JsonSchema for ElementName {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
             "type": "string",
             "minLength": 1
         })
@@ -500,6 +501,10 @@ pub enum NameField {
     Face,
     /// A shell's face removed, `faces.N`.
     Removed(usize),
+    /// A draft's face drafted, `faces.N`.
+    Drafted(usize),
+    /// A draft's neutral plane, where it's a face, `neutral`.
+    Neutral,
     Along(usize),
     Axis,
     Plane,
@@ -523,9 +528,12 @@ impl NameField {
             NameField::Edge(_) | NameField::Axis | NameField::Hinge | NameField::SquareTo => {
                 &[ElementKind::Edge]
             }
-            NameField::Face | NameField::Removed(_) | NameField::Plane | NameField::From => {
-                &[ElementKind::Face]
-            }
+            NameField::Face
+            | NameField::Removed(_)
+            | NameField::Drafted(_)
+            | NameField::Neutral
+            | NameField::Plane
+            | NameField::From => &[ElementKind::Face],
             NameField::Along(_) => &[ElementKind::Edge, ElementKind::Face],
             NameField::Point(_) => &[ElementKind::Vertex],
         }
@@ -537,7 +545,8 @@ impl fmt::Display for NameField {
         match self {
             NameField::Edge(i) => write!(f, "edges.{i}"),
             NameField::Face => f.write_str("plane.face"),
-            NameField::Removed(i) => write!(f, "faces.{i}"),
+            NameField::Removed(i) | NameField::Drafted(i) => write!(f, "faces.{i}"),
+            NameField::Neutral => f.write_str("neutral"),
             NameField::Along(i) => write!(f, "directions.{i}.along"),
             NameField::Axis => f.write_str("axis"),
             NameField::Plane => f.write_str("plane"),
@@ -686,6 +695,19 @@ pub enum Operation {
         direction: ShellDirection,
         join: ShellJoin,
     },
+    /// `base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned
+    /// about its line on the plane until it makes `angle` with the plane's normal, the pull,
+    /// leaning away from the pull's side, or toward it where `reversed`; every face tangent to
+    /// one listed drafted with it (docs/ports/draft.md, section 7.2).
+    Draft {
+        base: FeatureId,
+        #[schemars(length(min = 1))]
+        faces: Vec<ElementName>,
+        angle: Angle,
+        #[schemars(with = "NeutralPlaneSchema")]
+        neutral: NeutralPlane,
+        reversed: bool,
+    },
     /// Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points
     /// that isn't construction, with the `head` cut and to the `extent` given
     /// (docs/ports/hole.md, section 7).
@@ -700,6 +722,213 @@ pub enum Operation {
     /// never moves it): no solid, referenced by its ID by sketches drawn on it, planes built
     /// on it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).
     Plane { method: PlaneMethod, reversed: bool },
+    /// `sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and
+    /// fused with `base`'s solid, if it has one (left out when it has none).
+    Helix {
+        #[serde(default)]
+        #[schemars(with = "FeatureId")]
+        base: Option<FeatureId>,
+        sketch: FeatureId,
+        axis: Axis,
+        extent: HelixExtent,
+        hand: HelixHand,
+    },
+    /// `sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and
+    /// cut from `base`'s solid.
+    #[serde(rename = "helix_cut")]
+    HelixCut {
+        base: FeatureId,
+        sketch: FeatureId,
+        axis: Axis,
+        extent: HelixExtent,
+        hand: HelixHand,
+    },
+}
+
+/// How far a helix goes along its axis: by its pitch, the distance a turn advances, and its
+/// height, each above 0 and at most a kilometre, the turns derived from the two in integers
+/// (docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's
+/// direction, or along it when `false`.
+/// Or by its pitch and its turns, or its height and its turns, the turns a proportion above 0
+/// and at most 100, and the third value derived from the two exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HelixExtent {
+    PitchHeight {
+        pitch: Length,
+        height: Length,
+        reversed: bool,
+    },
+    PitchTurns {
+        pitch: Length,
+        turns: Proportion,
+        reversed: bool,
+    },
+    HeightTurns {
+        height: Length,
+        turns: Proportion,
+        reversed: bool,
+    },
+}
+
+/// A turn's billionths, as a proportion counts them.
+const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
+
+impl HelixExtent {
+    /// Whether the helix advances against its axis's direction.
+    pub fn reversed(self) -> bool {
+        match self {
+            HelixExtent::PitchHeight { reversed, .. }
+            | HelixExtent::PitchTurns { reversed, .. }
+            | HelixExtent::HeightTurns { reversed, .. } => reversed,
+        }
+    }
+
+    /// Its turns, pitch, and height, worked out from the file's integers, never by a
+    /// division in floating point: `pitch_height`'s turns are H div P and (H mod P)/P, the
+    /// turn forms' the proportion's whole part and the rest of its billionths, and the
+    /// derived length the exact ratio of the given two. `None` where a value isn't above 0,
+    /// which the gate refuses.
+    pub fn turns(self) -> Option<HelixTurns> {
+        let exact = |nm: i64| NmRatio {
+            num: i128::from(nm),
+            den: 1,
+        };
+        let by_turns = |turns: Proportion| {
+            let t = turns.billionths();
+            (t / TURN_BILLIONTHS, t % TURN_BILLIONTHS, TURN_BILLIONTHS)
+        };
+        let (whole, rest, per_turn, pitch, height) = match self {
+            HelixExtent::PitchHeight { pitch, height, .. } => {
+                let (p, h) = (pitch.nm(), height.nm());
+                if p <= 0 || h <= 0 {
+                    return None;
+                }
+                (h / p, h % p, p, exact(p), exact(h))
+            }
+            HelixExtent::PitchTurns { pitch, turns, .. } => {
+                if pitch.nm() <= 0 || turns.billionths() <= 0 {
+                    return None;
+                }
+                let (whole, rest, per_turn) = by_turns(turns);
+                let height = NmRatio {
+                    num: i128::from(pitch.nm()) * i128::from(turns.billionths()),
+                    den: i128::from(TURN_BILLIONTHS),
+                };
+                (whole, rest, per_turn, exact(pitch.nm()), height)
+            }
+            HelixExtent::HeightTurns { height, turns, .. } => {
+                if height.nm() <= 0 || turns.billionths() <= 0 {
+                    return None;
+                }
+                let (whole, rest, per_turn) = by_turns(turns);
+                let pitch = NmRatio {
+                    num: i128::from(height.nm()) * i128::from(TURN_BILLIONTHS),
+                    den: i128::from(turns.billionths()),
+                };
+                (whole, rest, per_turn, pitch, exact(height.nm()))
+            }
+        };
+        Some(HelixTurns {
+            whole,
+            rest,
+            per_turn,
+            pitch,
+            height,
+        })
+    }
+}
+
+/// A helix's turns and lengths, exactly: `whole` turns and `rest` of `per_turn` more (the
+/// last part turn, none where `rest` is 0), its pitch and its height in nanometres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelixTurns {
+    pub whole: i64,
+    pub rest: i64,
+    pub per_turn: i64,
+    pub pitch: NmRatio,
+    pub height: NmRatio,
+}
+
+impl HelixTurns {
+    /// The last part turn, rest / per_turn: one correctly rounded division of two integers,
+    /// so the same part, however a form says it, gives the same bits.
+    pub fn part(self) -> f64 {
+        self.rest as f64 / self.per_turn as f64
+    }
+}
+
+/// A length in nanometres as a ratio of integers, `num` / `den`, `den` above 0: a helix's
+/// derived pitch or height, which needn't be whole nanometres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NmRatio {
+    pub num: i128,
+    pub den: i128,
+}
+
+impl NmRatio {
+    /// The length, where it's whole nanometres a document can hold.
+    pub fn exact(self) -> Option<Length> {
+        if self.num % self.den == 0 {
+            i64::try_from(self.num / self.den).ok().map(Length::from_nm)
+        } else {
+            None
+        }
+    }
+
+    /// In millimetres, as the kernel takes it: a whole number of nanometres as
+    /// [`Length::mm`] gives it, so a length given and the same length derived are the same
+    /// bits; otherwise its whole nanometres and the rest, each converted once.
+    pub fn mm(self) -> f64 {
+        match self.exact() {
+            Some(length) => length.mm(),
+            None => {
+                let (whole, rest) = (self.num / self.den, self.num % self.den);
+                (whole as f64 + rest as f64 / self.den as f64) / 1e6
+            }
+        }
+    }
+
+    /// As a message writes it, in millimetres: whole nanometres as the document would write
+    /// them, otherwise the value the kernel is sent ([`NmRatio::mm`]).
+    pub fn text(self) -> String {
+        match self.exact() {
+            Some(exact) => exact.to_string(),
+            None => silico_protocol::format_number(self.mm()),
+        }
+    }
+
+    /// Whether it's above `nm` nanometres.
+    pub fn above(self, nm: i64) -> bool {
+        self.num > i128::from(nm) * self.den
+    }
+
+    /// Whether it's under `nm` nanometres.
+    pub fn under(self, nm: i64) -> bool {
+        self.num < i128::from(nm) * self.den
+    }
+}
+
+/// Which way a helix turns: `right`, counter-clockwise about its direction of advance seen
+/// with that direction toward the eye (the right-hand rule, a right-hand thread's), or
+/// `left`. Turning a helix end for end (`reversed`) keeps its hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HelixHand {
+    Right,
+    Left,
+}
+
+impl HelixHand {
+    pub const ALL: [HelixHand; 2] = [HelixHand::Right, HelixHand::Left];
+
+    /// As the file writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HelixHand::Right => "right",
+            HelixHand::Left => "left",
+        }
+    }
 }
 
 /// Which side of its faces a shell's wall is made on: `inside` the solid (its faces the
@@ -798,6 +1027,7 @@ pub enum Extent {
     Pad(PadExtent),
     Pocket(PocketExtent),
     Turn(TurnExtent),
+    Helix(HelixExtent),
 }
 
 impl Extent {
@@ -813,13 +1043,16 @@ impl Extent {
             Extent::Pad(PadExtent::TwoSides { .. })
             | Extent::Pocket(PocketExtent::TwoSides { .. }) => "two_sides",
             Extent::Pocket(PocketExtent::ThroughAll { .. }) => "through_all",
+            Extent::Helix(HelixExtent::PitchHeight { .. }) => "pitch_height",
+            Extent::Helix(HelixExtent::PitchTurns { .. }) => "pitch_turns",
+            Extent::Helix(HelixExtent::HeightTurns { .. }) => "height_turns",
         }
     }
 
     /// The form's values after its `type`, in the order the file writes them, each by its
     /// field.
     pub fn values(self) -> Vec<(&'static str, ExtentValue)> {
-        use ExtentValue::{Angle as A, Length as L, Reversed as R};
+        use ExtentValue::{Angle as A, Length as L, Reversed as R, Turns as T};
         match self {
             Extent::Pad(PadExtent::OneSide { length, reversed })
             | Extent::Pocket(PocketExtent::OneSide { length, reversed }) => {
@@ -838,6 +1071,33 @@ impl Extent {
                 vec![("angle", A(angle)), ("reversed", R(reversed))]
             }
             Extent::Turn(TurnExtent::Symmetric { angle }) => vec![("angle", A(angle))],
+            Extent::Helix(HelixExtent::PitchHeight {
+                pitch,
+                height,
+                reversed,
+            }) => vec![
+                ("pitch", L(pitch)),
+                ("height", L(height)),
+                ("reversed", R(reversed)),
+            ],
+            Extent::Helix(HelixExtent::PitchTurns {
+                pitch,
+                turns,
+                reversed,
+            }) => vec![
+                ("pitch", L(pitch)),
+                ("turns", T(turns)),
+                ("reversed", R(reversed)),
+            ],
+            Extent::Helix(HelixExtent::HeightTurns {
+                height,
+                turns,
+                reversed,
+            }) => vec![
+                ("height", L(height)),
+                ("turns", T(turns)),
+                ("reversed", R(reversed)),
+            ],
         }
     }
 }
@@ -848,11 +1108,13 @@ pub enum ExtentValue {
     Length(Length),
     Angle(Angle),
     Reversed(bool),
+    /// A helix's turns.
+    Turns(Proportion),
 }
 
-/// What a revolve or groove turns about: the sketch's x axis (from its origin along +x), its
-/// y axis (along +y), or a line of the sketch, construction or not, from its `from` point to
-/// its `to`.
+/// What a revolve, groove, helix, or helix cut turns about: the sketch's x axis (from its
+/// origin along +x), its y axis (along +y), or a line of the sketch, construction or not,
+/// from its `from` point to its `to`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Axis {
     XAxis,
@@ -895,7 +1157,7 @@ impl JsonSchema for Axis {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let pattern = format!("^([{ID_ALPHABET}]{{{ID_LENGTH}}}|x_axis|y_axis)$");
         json_schema!({
-            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
             "type": "string",
             "pattern": pattern
         })
@@ -910,31 +1172,40 @@ pub enum SweepFeature {
     Pocket,
     Revolve,
     Groove,
+    Helix,
+    HelixCut,
 }
 
 impl SweepFeature {
     /// Every sketch feature.
-    pub const ALL: [SweepFeature; 4] = [
+    pub const ALL: [SweepFeature; 6] = [
         SweepFeature::Pad,
         SweepFeature::Pocket,
         SweepFeature::Revolve,
         SweepFeature::Groove,
+        SweepFeature::Helix,
+        SweepFeature::HelixCut,
     ];
 
-    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`.
+    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`, `helix`, `helix_cut`.
     pub fn word(self) -> &'static str {
         match self {
             SweepFeature::Pad => "pad",
             SweepFeature::Pocket => "pocket",
             SweepFeature::Revolve => "revolve",
             SweepFeature::Groove => "groove",
+            SweepFeature::Helix => "helix",
+            SweepFeature::HelixCut => "helix_cut",
         }
     }
 
-    /// Whether it fuses its sweep with its base (a pad, a revolve), rather than cutting it
-    /// away (a pocket, a groove).
+    /// Whether it fuses its sweep with its base (a pad, a revolve, a helix), rather than
+    /// cutting it away (a pocket, a groove, a helix cut).
     pub fn adds(self) -> bool {
-        matches!(self, SweepFeature::Pad | SweepFeature::Revolve)
+        matches!(
+            self,
+            SweepFeature::Pad | SweepFeature::Revolve | SweepFeature::Helix
+        )
     }
 }
 
@@ -959,6 +1230,9 @@ pub enum Made {
     /// Its `base` feature's solid hollowed into a wall: `thickness` signed as the kernel
     /// takes it, negative into the solid (a shell `inside`), and the join.
     Shell { thickness: f64, join: ShellJoin },
+    /// Its `base` feature's solid with faces drafted: `angle` in radians, negative where the
+    /// draft is `reversed`, as the kernel takes it (docs/ports/draft.md, section 7.1).
+    Draft { angle: f64 },
     /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
     Hole,
     /// No solid: a construction plane, placed by the rebuild (Planes 2).
@@ -1051,6 +1325,8 @@ impl Operation {
             Operation::Pocket { .. } => Made::Sweep(SweepFeature::Pocket),
             Operation::Revolve { .. } => Made::Sweep(SweepFeature::Revolve),
             Operation::Groove { .. } => Made::Sweep(SweepFeature::Groove),
+            Operation::Helix { .. } => Made::Sweep(SweepFeature::Helix),
+            Operation::HelixCut { .. } => Made::Sweep(SweepFeature::HelixCut),
             Operation::LinearPattern { .. } => Made::Pattern(PatternFeature::Linear),
             Operation::PolarPattern { .. } => Made::Pattern(PatternFeature::Polar),
             Operation::Mirror { .. } => Made::Pattern(PatternFeature::Mirror),
@@ -1066,6 +1342,14 @@ impl Operation {
                 },
                 join,
             },
+            Operation::Draft {
+                angle, reversed, ..
+            } => {
+                let radians = angle.degrees().to_radians();
+                Made::Draft {
+                    angle: if reversed { -radians } else { radians },
+                }
+            }
             Operation::Hole { .. } => Made::Hole,
             Operation::Plane { .. } => Made::Plane,
         }
@@ -1083,6 +1367,7 @@ impl Operation {
             | Made::Sweep(_)
             | Made::Pattern(_)
             | Made::Shell { .. }
+            | Made::Draft { .. }
             | Made::Hole
             | Made::Plane => None,
         }
@@ -1106,10 +1391,13 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1144,10 +1432,13 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => parameter,
         }
@@ -1167,16 +1458,18 @@ impl Operation {
             | Operation::Chamfer { base, .. }
             | Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
+            | Operation::HelixCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
+            | Operation::Draft { base, .. }
             | Operation::Hole { base, .. } => {
                 vec![("base", base)]
             }
-            Operation::Pad { base, .. } | Operation::Revolve { base, .. } => {
-                base.iter().map(|base| ("base", base)).collect()
-            }
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Helix { base, .. } => base.iter().map(|base| ("base", base)).collect(),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1336,6 +1629,15 @@ impl Operation {
                         .map(|(i, face)| (NameField::Removed(i), face)),
                 );
             }
+            Operation::Draft { faces, neutral, .. } => {
+                found.extend(
+                    faces
+                        .iter()
+                        .enumerate()
+                        .map(|(i, face)| (NameField::Drafted(i), face)),
+                );
+                found.extend(neutral.name().map(|name| (NameField::Neutral, name)));
+            }
             Operation::Plane { method, .. } => match method {
                 PlaneMethod::Offset { from, .. } => {
                     found.extend(from.name().map(|name| (NameField::From, name)));
@@ -1378,10 +1680,13 @@ impl Operation {
             | Operation::Pocket { .. }
             | Operation::Revolve { .. }
             | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => &[],
         }
@@ -1395,6 +1700,8 @@ impl Operation {
             | Operation::Pocket { sketch, .. }
             | Operation::Revolve { sketch, .. }
             | Operation::Groove { sketch, .. }
+            | Operation::Helix { sketch, .. }
+            | Operation::HelixCut { sketch, .. }
             | Operation::Hole { sketch, .. } => Some(sketch),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -1411,14 +1718,18 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Plane { .. } => None,
         }
     }
 
-    /// What a revolve or groove turns about; none for another feature.
+    /// What a revolve, groove, helix, or helix cut turns about; none for another feature.
     pub fn axis(&self) -> Option<&Axis> {
         match self {
-            Operation::Revolve { axis, .. } | Operation::Groove { axis, .. } => Some(axis),
+            Operation::Revolve { axis, .. }
+            | Operation::Groove { axis, .. }
+            | Operation::Helix { axis, .. }
+            | Operation::HelixCut { axis, .. } => Some(axis),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1436,6 +1747,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1449,6 +1761,9 @@ impl Operation {
             Operation::Pocket { extent, .. } => Some(Extent::Pocket(extent)),
             Operation::Revolve { extent, .. } | Operation::Groove { extent, .. } => {
                 Some(Extent::Turn(extent))
+            }
+            Operation::Helix { extent, .. } | Operation::HelixCut { extent, .. } => {
+                Some(Extent::Helix(extent))
             }
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -1465,6 +1780,7 @@ impl Operation {
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
+            | Operation::Draft { .. }
             | Operation::Hole { .. }
             | Operation::Plane { .. } => None,
         }
@@ -1498,14 +1814,17 @@ impl Operation {
             Operation::PolarPattern { .. } => "polar_pattern",
             Operation::Mirror { .. } => "mirror",
             Operation::Shell { .. } => "shell",
+            Operation::Draft { .. } => "draft",
             Operation::Hole { .. } => "hole",
             Operation::Plane { .. } => "plane",
+            Operation::Helix { .. } => "helix",
+            Operation::HelixCut { .. } => "helix_cut",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 21] = [
+pub const FEATURE_TYPES: [&str; 24] = [
     "box",
     "cylinder",
     "sphere",
@@ -1525,8 +1844,11 @@ pub const FEATURE_TYPES: [&str; 21] = [
     "polar_pattern",
     "mirror",
     "shell",
+    "draft",
     "hole",
     "plane",
+    "helix",
+    "helix_cut",
 ];
 
 /// The feature a name begins with, its outermost maker (`k7f2qx3m` of `k7f2qx3m.box.Face6`),

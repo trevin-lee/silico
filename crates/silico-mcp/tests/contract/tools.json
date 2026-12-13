@@ -1738,7 +1738,8 @@
               "meshes",
               "sketch",
               "pattern",
-              "plane"
+              "plane",
+              "draft"
             ],
             "type": "string"
           },
@@ -1968,6 +1969,7 @@
               "diff",
               "pattern",
               "plane",
+              "draft",
               "reload"
             ],
             "type": "string"
@@ -2276,6 +2278,7 @@
               "diff",
               "pattern",
               "plane",
+              "draft",
               "rebuild"
             ],
             "type": "string"
@@ -2655,6 +2658,7 @@
               "diff",
               "pattern",
               "plane",
+              "draft",
               "rebuild"
             ],
             "type": "string"
@@ -4463,7 +4467,7 @@
         "readOnlyHint": false,
         "title": "Add a feature"
       },
-      "description": "Add a feature at the end of the session's timeline (`before: null`), or before another: then each input it takes (its base, its tool) that a feature after it consumed is consumed by it instead, that feature's field rewired to it, listed in `rewired`. A sketch on a face may leave out its plane's `x`: the core writes the face's `default_x`, as `elements` reports it, waiting for the model's rebuild. Give the revision the edit was made against, as the session's last answer says it. Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older. To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` with a `method` and `reversed` (which flips its normal), the `method`'s `type` one of `offset` (a `distance` `from` a plane), `angle` (an `angle` `from` a plane about a `hinge`, an edge or the axis `x`, `y`, or `z`), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length). Sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}`, its `x` left out for the plane's `default_x`; mirror about it with `plane: <its ID>`; and read where it landed with `plane`.",
+      "description": "Add a feature at the end of the session's timeline (`before: null`), or before another: then each input it takes (its base, its tool) that a feature after it consumed is consumed by it instead, that feature's field rewired to it, listed in `rewired`. A sketch on a face may leave out its plane's `x`: the core writes the face's `default_x`, as `elements` reports it, waiting for the model's rebuild. Give the revision the edit was made against, as the session's last answer says it. Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. It names a `helix` or `helix_cut` as it names a pad or a pocket. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older. To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` with a `method` and `reversed` (which flips its normal), the `method`'s `type` one of `offset` (a `distance` `from` a plane), `angle` (an `angle` `from` a plane about a `hinge`, an edge or the axis `x`, `y`, or `z`), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length). Sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}`, its `x` left out for the plane's `default_x`; mirror about it with `plane: <its ID>`; and read where it landed with `plane`.",
       "inputSchema": {
         "$defs": {
           "Angle": {
@@ -4471,7 +4475,7 @@
             "type": "number"
           },
           "Axis": {
-            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|x_axis|y_axis)$",
             "type": "string"
           },
@@ -4628,7 +4632,7 @@
             "type": "string"
           },
           "ElementName": {
-            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
             "minLength": 1,
             "type": "string"
           },
@@ -4700,6 +4704,94 @@
           "FeatureVersion": {
             "const": 1,
             "description": "The feature's version: changing a feature type's behaviour bumps it, and a document keeps the behaviour it was made with. 1 for every type so far."
+          },
+          "HelixExtent": {
+            "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "pitch_height",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "height",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "pitch_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "height_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "height",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "HelixHand": {
+            "description": "Which way a helix turns: `right`, counter-clockwise about its direction of advance seen\nwith that direction toward the eye (the right-hand rule, a right-hand thread's), or\n`left`. Turning a helix end for end (`reversed`) keeps its hand.",
+            "enum": [
+              "right",
+              "left"
+            ],
+            "type": "string"
           },
           "Hinge": {
             "anyOf": [
@@ -4934,6 +5026,17 @@
             "description": "A display name, which needn't be unique.",
             "minLength": 1,
             "type": "string"
+          },
+          "NeutralPlane": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OriginPlane"
+              },
+              {
+                "$ref": "#/$defs/ElementName"
+              }
+            ],
+            "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull."
           },
           "NewFeature": {
             "description": "A feature as the document writes it, to add to the timeline. Its id may be left out, for one the core makes that no feature holds, and its v, for the type's current version. A fingerprint is refused, but for null: a commit writes it. Each member the feature may leave out (its id, v, note, and fingerprint, and a pad's or revolve's base) may be given as null, which is the same as leaving it out.",
@@ -5545,6 +5648,43 @@
                 "type": "object"
               },
               {
+                "description": "`base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned\nabout its line on the plane until it makes `angle` with the plane's normal, the pull,\nleaning away from the pull's side, or toward it where `reversed`; every face tangent to\none listed drafted with it (docs/ports/draft.md, section 7.2).",
+                "properties": {
+                  "angle": {
+                    "$ref": "#/$defs/Angle"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "faces": {
+                    "items": {
+                      "$ref": "#/$defs/ElementName"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "neutral": {
+                    "$ref": "#/$defs/NeutralPlane"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "draft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "faces",
+                  "angle",
+                  "neutral",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
                 "properties": {
                   "base": {
@@ -5595,6 +5735,79 @@
                   "type",
                   "method",
                   "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\nfused with `base`'s solid, if it has one (left out when it has none).",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/FeatureId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Null is the same as left out."
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\ncut from `base`'s solid.",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
                 ],
                 "type": "object"
               }
@@ -6747,7 +6960,7 @@
             "type": "number"
           },
           "Axis": {
-            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|x_axis|y_axis)$",
             "type": "string"
           },
@@ -6954,7 +7167,7 @@
             "type": "string"
           },
           "ElementName": {
-            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
             "minLength": 1,
             "type": "string"
           },
@@ -7679,6 +7892,43 @@
                 "type": "object"
               },
               {
+                "description": "`base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned\nabout its line on the plane until it makes `angle` with the plane's normal, the pull,\nleaning away from the pull's side, or toward it where `reversed`; every face tangent to\none listed drafted with it (docs/ports/draft.md, section 7.2).",
+                "properties": {
+                  "angle": {
+                    "$ref": "#/$defs/Angle"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "faces": {
+                    "items": {
+                      "$ref": "#/$defs/ElementName"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "neutral": {
+                    "$ref": "#/$defs/NeutralPlane"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "draft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "faces",
+                  "angle",
+                  "neutral",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
                 "properties": {
                   "base": {
@@ -7729,6 +7979,71 @@
                   "type",
                   "method",
                   "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\nfused with `base`'s solid, if it has one (left out when it has none).",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\ncut from `base`'s solid.",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
                 ],
                 "type": "object"
               }
@@ -7849,6 +8164,94 @@
               "vertices"
             ],
             "type": "object"
+          },
+          "HelixExtent": {
+            "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "pitch_height",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "height",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "pitch_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "height_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "height",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "HelixHand": {
+            "description": "Which way a helix turns: `right`, counter-clockwise about its direction of advance seen\nwith that direction toward the eye (the right-hand rule, a right-hand thread's), or\n`left`. Turning a helix end for end (`reversed`) keeps its hand.",
+            "enum": [
+              "right",
+              "left"
+            ],
+            "type": "string"
           },
           "Hinge": {
             "anyOf": [
@@ -8154,6 +8557,17 @@
               "gap"
             ],
             "type": "object"
+          },
+          "NeutralPlane": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OriginPlane"
+              },
+              {
+                "$ref": "#/$defs/ElementName"
+              }
+            ],
+            "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull."
           },
           "OriginAxis": {
             "description": "One of the model's axes from the origin, along +X, +Y, or +Z, as the origin's planes are\n`xy`, `xz`, `yz`; its sense is a pattern's `reversed`'s alone. Not a revolve's `x_axis`,\nwhich is its sketch's, nor a face sketch's `+x`.",
@@ -10058,7 +10472,7 @@
             "type": "number"
           },
           "Axis": {
-            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`.",
+            "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|x_axis|y_axis)$",
             "type": "string"
           },
@@ -10265,7 +10679,7 @@
             "type": "string"
           },
           "ElementName": {
-            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point.",
+            "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
             "minLength": 1,
             "type": "string"
           },
@@ -10990,6 +11404,43 @@
                 "type": "object"
               },
               {
+                "description": "`base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned\nabout its line on the plane until it makes `angle` with the plane's normal, the pull,\nleaning away from the pull's side, or toward it where `reversed`; every face tangent to\none listed drafted with it (docs/ports/draft.md, section 7.2).",
+                "properties": {
+                  "angle": {
+                    "$ref": "#/$defs/Angle"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "faces": {
+                    "items": {
+                      "$ref": "#/$defs/ElementName"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "neutral": {
+                    "$ref": "#/$defs/NeutralPlane"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "draft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "faces",
+                  "angle",
+                  "neutral",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Holes `diameter` across cut from `base`'s solid, one at each of `sketch`'s points\nthat isn't construction, with the `head` cut and to the `extent` given\n(docs/ports/hole.md, section 7).",
                 "properties": {
                   "base": {
@@ -11040,6 +11491,71 @@
                   "type",
                   "method",
                   "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\nfused with `base`'s solid, if it has one (left out when it has none).",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along a helix about `axis`, as `extent` and `hand` say, and\ncut from `base`'s solid.",
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/Axis"
+                  },
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "extent": {
+                    "$ref": "#/$defs/HelixExtent"
+                  },
+                  "hand": {
+                    "$ref": "#/$defs/HelixHand"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "helix_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "axis",
+                  "extent",
+                  "hand"
                 ],
                 "type": "object"
               }
@@ -11160,6 +11676,94 @@
               "vertices"
             ],
             "type": "object"
+          },
+          "HelixExtent": {
+            "description": "How far a helix goes along its axis: by its pitch, the distance a turn advances, and its\nheight, each above 0 and at most a kilometre, the turns derived from the two in integers\n(docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's\ndirection, or along it when `false`.\nOr by its pitch and its turns, or its height and its turns, the turns a proportion above 0\nand at most 100, and the third value derived from the two exactly.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "pitch_height",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "height",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "pitch": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "pitch_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "pitch",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "height": {
+                    "$ref": "#/$defs/Length"
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "turns": {
+                    "$ref": "#/$defs/Proportion"
+                  },
+                  "type": {
+                    "const": "height_turns",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "height",
+                  "turns",
+                  "reversed"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "HelixHand": {
+            "description": "Which way a helix turns: `right`, counter-clockwise about its direction of advance seen\nwith that direction toward the eye (the right-hand rule, a right-hand thread's), or\n`left`. Turning a helix end for end (`reversed`) keeps its hand.",
+            "enum": [
+              "right",
+              "left"
+            ],
+            "type": "string"
           },
           "Hinge": {
             "anyOf": [
@@ -11465,6 +12069,17 @@
               "gap"
             ],
             "type": "object"
+          },
+          "NeutralPlane": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OriginPlane"
+              },
+              {
+                "$ref": "#/$defs/ElementName"
+              }
+            ],
+            "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull."
           },
           "OriginAxis": {
             "description": "One of the model's axes from the origin, along +X, +Y, or +Z, as the origin's planes are\n`xy`, `xz`, `yz`; its sense is a pattern's `reversed`'s alone. Not a revolve's `x_axis`,\nwhich is its sketch's, nor a face sketch's `+x`.",
@@ -32715,7 +33330,7 @@
         "readOnlyHint": true,
         "title": "Read a pattern"
       },
-      "description": "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. It names a `helix` or `helix_cut` as it names a pad or a pocket. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -34663,6 +35278,556 @@
         "type": "object"
       },
       "title": "Read a construction plane"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read a draft"
+      },
+      "description": "A draft as the model built it: its `angle` and `reversed` as stored; its neutral plane as the rebuild resolved it (`neutral`: a `point` on it and its unit `normal`, the pull, as sent to the kernel); and every face it lists or drafted, in its base's face order, each by its `name` with its `state`: `named` (listed and drafted), `tangent` (drafted though not listed: OCCT drafts every face tangent to a listed one, and theirs), `unchanged` (listed, but already at the angle from the pull, so given no new surface), or `null` where the draft didn't build; and the draft's problems. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "inputSchema": {
+        "$defs": {
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "ModelChoice": {
+            "description": "Which model to read: the current one, or the newest published.",
+            "oneOf": [
+              {
+                "const": "current",
+                "description": "The session's current revision's model, rebuilt if it isn't yet: what an agent that\njust edited reads.",
+                "type": "string"
+              },
+              {
+                "const": "published",
+                "description": "The newest model published, which may be an older revision's, read at once: what a\nUI reads while a rebuild runs.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`draft`'s request: a draft as the model named built it.",
+        "properties": {
+          "draft": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The draft, by its feature's ID."
+          },
+          "model": {
+            "$ref": "#/$defs/ModelChoice"
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "model",
+          "session"
+        ],
+        "title": "DraftRequest",
+        "type": "object"
+      },
+      "name": "draft",
+      "outputSchema": {
+        "$defs": {
+          "Angle": {
+            "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "type": "number"
+          },
+          "DraftFace": {
+            "additionalProperties": false,
+            "description": "One face of a draft's base that it lists or drafted.",
+            "properties": {
+              "name": {
+                "description": "The face's own name in its base's solid, as `elements` gives it (the draft keeps\nevery name of its base's).",
+                "type": "string"
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DraftFaceState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the draft did to it; null where the draft didn't build."
+              }
+            },
+            "required": [
+              "name",
+              "state"
+            ],
+            "type": "object"
+          },
+          "DraftFaceState": {
+            "description": "What the draft did to the face: named (listed in `faces`, and drafted), tangent (drafted, but not listed: OCCT drafts every face tangent to a listed one, and theirs), or unchanged (listed, but given no new surface: it already stood at the angle from the pull).",
+            "enum": [
+              "named",
+              "tangent",
+              "unchanged"
+            ],
+            "type": "string"
+          },
+          "DraftNeutral": {
+            "additionalProperties": false,
+            "description": "A draft's neutral plane, resolved.",
+            "properties": {
+              "normal": {
+                "description": "The plane's unit normal, the pull: +Z, -Y, or +X for xy, xz, or yz, or a face's\noutward normal.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "point": {
+                "description": "A point on the plane (mm): the origin for xy, xz, or yz, or the point `describe`\ngives on a face's plane.",
+                "items": {
+                  "$ref": "#/$defs/Length"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "normal",
+              "point"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "Length": {
+            "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "type": "number"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`draft`'s result: the draft as the model's rebuild built it, every face it drafted named,\nthose it lists and those OCCT drafted with them through tangency, which its `faces`\ndoesn't list.",
+                "properties": {
+                  "angle": {
+                    "$ref": "#/$defs/Angle",
+                    "description": "Its angle (degrees), as the document stores it."
+                  },
+                  "draft": {
+                    "$ref": "#/$defs/FeatureId",
+                    "description": "The draft, by its feature's ID."
+                  },
+                  "faces": {
+                    "description": "Every face of its base's solid it lists in `faces` or drafted, in the base's face\norder, each once: none where its base didn't build or its faces couldn't be found\n(`problems` says why).",
+                    "items": {
+                      "$ref": "#/$defs/DraftFace"
+                    },
+                    "type": "array"
+                  },
+                  "neutral": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/DraftNeutral"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Its neutral plane, as the rebuild resolved it and sent it to the kernel: null where it\ncouldn't be resolved (`problems` says why, or its base didn't build)."
+                  },
+                  "problems": {
+                    "description": "The draft's own problems, as `check` gives them (the first 100): none when it built.\nFor a draft blocked on another feature, the error a read of its solid gives; where its\nbase's elements couldn't be described, the error `elements` gives for that solid.",
+                    "items": {
+                      "$ref": "#/$defs/Error"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  },
+                  "problems_total": {
+                    "description": "How many problems there are, listed or not.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "reversed": {
+                    "description": "Whether it's reversed, as the document stores it.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "angle",
+                  "draft",
+                  "faces",
+                  "neutral",
+                  "problems",
+                  "problems_total",
+                  "reversed"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Read a draft"
     }
   ]
 }

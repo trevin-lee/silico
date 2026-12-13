@@ -1,0 +1,714 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 8,
+  "features": [
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cube_seed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000011",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_cube_seed",
+      "sketch": "s0000011",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000001",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cube_sides_5",
+      "base": "p0000011",
+      "faces": [
+        "p0000011.pad.Face(G s0000011.sketch.Edge.na000001)",
+        "p0000011.pad.Face(G s0000011.sketch.Edge.na000002)",
+        "p0000011.pad.Face(G s0000011.sketch.Edge.na000003)",
+        "p0000011.pad.Face(G s0000011.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's A: the cube's four sides drafted 5 degrees about xy, the pull +Z, each leaning in by z tan 5: the integral of (10 - 2zt)^2 from 0 to 10, t = tan 5, the top 10 - 20t a side; z-bar the integral of z (10 - 2zt)^2 over the volume; the area the bottom, the top, and four trapezoids 10 / cos 5 high. Expected: volume 835.228361276; area 534.465033702; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 4.68138694764.",
+      "fingerprint": {"volume": 835.228361, "area": 534.465034, "center": [5, 5, 4.681387], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cube_seed_2_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000012",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_cube_seed_2",
+      "sketch": "s0000012",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000002",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cube_sides_5_reversed",
+      "base": "p0000012",
+      "faces": [
+        "p0000012.pad.Face(G s0000012.sketch.Edge.na000001)",
+        "p0000012.pad.Face(G s0000012.sketch.Edge.na000002)",
+        "p0000012.pad.Face(G s0000012.sketch.Edge.na000003)",
+        "p0000012.pad.Face(G s0000012.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": true,
+      "note": "draft.md section 2's A': A reversed, each side leaning out by z tan 5 (FreeCAD's Reversed): the integral of (10 + 2zt)^2 from 0 to 10. Expected: volume 1185.18301538; area 674.714249329; faces 6; edges 12; vertices 8; box -0.874886635259 -0.874886635259 0 10.8748866353 10.8748866353 10; center 5 5 5.26758997988.",
+      "fingerprint": {"volume": 1185.183015, "area": 674.714249, "center": [5, 5, 5.26759], "bbox": [-0.874887, -0.874887, 0, 10.874887, 10.874887, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cube_seed_3_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000013",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_cube_seed_3",
+      "sketch": "s0000013",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000003",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cube_sides_about_bottom",
+      "base": "p0000013",
+      "faces": [
+        "p0000013.pad.Face(G s0000013.sketch.Edge.na000001)",
+        "p0000013.pad.Face(G s0000013.sketch.Edge.na000002)",
+        "p0000013.pad.Face(G s0000013.sketch.Edge.na000003)",
+        "p0000013.pad.Face(G s0000013.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "p0000013.pad.Face(M s0000013.sketch.Face1)",
+      "reversed": false,
+      "note": "draft.md section 2's A2: A about the cube's bottom face by its name. Silico's pull is its outward normal, -Z, so each side leans out going up: A's reversed solid (FreeCAD pulls along the face's surface axis, +Z, so the harness sets its Reversed, decision 1). Expected: volume 1185.18301538; area 674.714249329; faces 6; edges 12; vertices 8; box -0.874886635259 -0.874886635259 0 10.8748866353 10.8748866353 10; center 5 5 5.26758997988.",
+      "fingerprint": {"volume": 1185.183015, "area": 674.714249, "center": [5, 5, 5.26759], "bbox": [-0.874887, -0.874887, 0, 10.874887, 10.874887, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_middle_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_middle_cube_seed",
+      "sketch": "s0000002",
+      "extent": {"type": "symmetric", "length": 10},
+      "note": "draft.md section 2's C's seed: a square sketched on xy padded 10 symmetrically, the cube from z = -5 to 5. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 -5 10 10 5; center 5 5 0.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 0], "bbox": [0, 0, -5, 10, 10, 5], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000004",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_middle_plane",
+      "base": "p0000002",
+      "faces": [
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000001)",
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000002)",
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000003)",
+        "p0000002.pad.Face(G s0000002.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's C: the sides drafted 5 degrees about xy, the plane through the cube's middle: the integral of (10 - 2zt)^2 from -5 to 5, 1000 + 4t^2 250/3; z-bar -40t (250/3) over the volume; the top 10 - 10t, the bottom 10 + 10t a side. Expected: volume 1002.55142208; area 603.058788266; faces 6; edges 12; vertices 8; box -0.43744331763 -0.43744331763 -5 10.4374433176 10.4374433176 5; center 5 5 -0.290886703661.",
+      "fingerprint": {"volume": 1002.551422, "area": 603.058788, "center": [5, 5, -0.290887], "bbox": [-0.437443, -0.437443, -5, 10.437443, 10.437443, 5], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000014",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_one_side_10_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000014",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_one_side_10_cube",
+      "sketch": "s0000014",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000005",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_one_side_10",
+      "base": "p0000014",
+      "faces": [
+        "p0000014.pad.Face(G s0000014.sketch.Edge.na000002)"
+      ],
+      "angle": 10,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's F: the cube's x = 10 side alone drafted 10 degrees about xy: 1000 - 10 10 10 tan 10 / 2; x-bar 5(1000 - 1000t + 1000t^2/3) / V and z-bar (5000 - 10000t/3) / V, t = tan 10; the area the bottom, the top 10 by 10 - 10t, the x = 0 side, the leaning side 10 / cos 10 high, and two trapezoids. Expected: volume 911.836509646; area 566.277265047; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.57338977535 5 4.83885362229.",
+      "fingerprint": {"volume": 911.83651, "area": 566.277265, "center": [4.57339, 5, 4.838854], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000015",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_leaning_side_5_seed_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000015",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_leaning_side_5_seed_cube",
+      "sketch": "s0000015",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000006",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_leaning_side_5_seed",
+      "base": "p0000015",
+      "faces": [
+        "p0000015.pad.Face(G s0000015.sketch.Edge.na000002)"
+      ],
+      "angle": 10,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's F: the cube's x = 10 side alone drafted 10 degrees about xy: 1000 - 10 10 10 tan 10 / 2; x-bar 5(1000 - 1000t + 1000t^2/3) / V and z-bar (5000 - 10000t/3) / V, t = tan 10; the area the bottom, the top 10 by 10 - 10t, the x = 0 side, the leaning side 10 / cos 10 high, and two trapezoids. Expected: volume 911.836509646; area 566.277265047; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.57338977535 5 4.83885362229.",
+      "fingerprint": {"volume": 911.83651, "area": 566.277265, "center": [4.57339, 5, 4.838854], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000007",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_leaning_side_5",
+      "base": "d0000006",
+      "faces": [
+        "p0000015.pad.Face(G s0000015.sketch.Edge.na000002)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's T: F's side, already leaning 10 degrees, drafted 5 degrees: the angle is from the pull, not added to the face's own (decision 3), so the solid is F's at 5 degrees, 1000 - 500 tan 5. Expected: volume 956.255668237; area 582.884251049; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.78461351368 5 4.9237576079.",
+      "fingerprint": {"volume": 956.255668, "area": 582.884251, "center": [4.784614, 5, 4.923758], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000016",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_leaning_side_15_seed_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000016",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_leaning_side_15_seed_cube",
+      "sketch": "s0000016",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000008",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_leaning_side_15_seed",
+      "base": "p0000016",
+      "faces": [
+        "p0000016.pad.Face(G s0000016.sketch.Edge.na000002)"
+      ],
+      "angle": 10,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's F: the cube's x = 10 side alone drafted 10 degrees about xy: 1000 - 10 10 10 tan 10 / 2; x-bar 5(1000 - 1000t + 1000t^2/3) / V and z-bar (5000 - 10000t/3) / V, t = tan 10; the area the bottom, the top 10 by 10 - 10t, the x = 0 side, the leaning side 10 / cos 10 high, and two trapezoids. Expected: volume 911.836509646; area 566.277265047; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.57338977535 5 4.83885362229.",
+      "fingerprint": {"volume": 911.83651, "area": 566.277265, "center": [4.57339, 5, 4.838854], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000009",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_leaning_side_15",
+      "base": "d0000008",
+      "faces": [
+        "p0000016.pad.Face(G s0000016.sketch.Edge.na000002)"
+      ],
+      "angle": 15,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's T: F's side, already leaning 10 degrees, drafted 15 degrees: the angle is from the pull, not added to the face's own (decision 3), so the solid is F's at 15 degrees, 1000 - 500 tan 15. Expected: volume 866.025403784; area 549.937779555; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.36467025586 5 4.74216576937.",
+      "fingerprint": {"volume": 866.025404, "area": 549.93778, "center": [4.36467, 5, 4.742166], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000017",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_sloped_neutral_seed_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000017",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_sloped_neutral_seed_cube",
+      "sketch": "s0000017",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000010",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_sloped_neutral_seed",
+      "base": "p0000017",
+      "faces": [
+        "p0000017.pad.Face(G s0000017.sketch.Edge.na000002)"
+      ],
+      "angle": 10,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's F: the cube's x = 10 side alone drafted 10 degrees about xy: 1000 - 10 10 10 tan 10 / 2; x-bar 5(1000 - 1000t + 1000t^2/3) / V and z-bar (5000 - 10000t/3) / V, t = tan 10; the area the bottom, the top 10 by 10 - 10t, the x = 0 side, the leaning side 10 / cos 10 high, and two trapezoids. Expected: volume 911.836509646; area 566.277265047; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 4.57338977535 5 4.83885362229.",
+      "fingerprint": {"volume": 911.83651, "area": 566.277265, "center": [4.57339, 5, 4.838854], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "d0000011",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_sloped_neutral_face",
+      "base": "d0000010",
+      "faces": [
+        "p0000017.pad.Face(G s0000017.sketch.Edge.na000001)",
+        "p0000017.pad.Face(G s0000017.sketch.Edge.na000003)"
+      ],
+      "angle": 5,
+      "neutral": "p0000017.pad.Face(G s0000017.sketch.Edge.na000002)",
+      "reversed": false,
+      "note": "draft.md section 7.7's sloped neutral face (U): F's solid, its two y sides drafted 5 degrees about its leaning x side, whose outward normal (cos 10, 0, sin 10) is the pull: each side turns about its line on the slanted face, so the width in y at signed distance s from it is 10 - 2s tan 5, and the volume 10A - 2 tan 5 A s-bar, A = 100 - 50 tan 10 the xz profile's area and s-bar = -4.503910 its centroid's distance from the face; the centre from the profile's first and second moments; in y the box widens most at (0, 0), 10 cos 10 from the face. Expected: volume 983.696711146; faces 6; edges 12; vertices 8; box 0 -0.86159514141 0 10 10.8615951414 10; center 4.46271354597 5 4.82715482888.",
+      "fingerprint": {"volume": 983.696711, "area": 597.14789, "center": [4.462714, 5, 4.827155], "bbox": [0, -0.861595, 0, 10, 10.861595, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cylinder_seed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000003",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_cylinder_seed",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's G's seed: a circle of radius 5 at the origin sketched on xy and padded 10: 250 pi. Expected: volume 785.398163397; area 471.238898038; faces 3; edges 3; vertices 2; box -5 -5 0 5 5 10; center 0 0 5.",
+      "fingerprint": {"volume": 785.398163, "area": 471.238898, "center": [0, 0, 5], "bbox": [-5, -5, 0, 5, 5, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "d0000012",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cylinder_side",
+      "base": "p0000003",
+      "faces": [
+        "p0000003.pad.Face(G s0000003.sketch.Edge.ca000001)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's G: the cylinder's side drafted 5 degrees about xy, a cone keeping its radius 5 on the plane: the radius 5 - zt, pi (250 - 500t + 1000t^2/3); z-bar pi (1250 - 10000t/3 + 2500t^2) / V; the area the caps and the cone's side pi (r1 + r2) times its slant. Expected: volume 655.986820963; area 419.76785587; faces 3; edges 3; vertices 2; box -5 -5 0 5 5 10; center 0 0 4.68138694764.",
+      "fingerprint": {"volume": 655.986821, "area": 419.767856, "center": [0, 0, 4.681387], "bbox": [-5, -5, 0, 5, 5, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000008",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cylinder_seed_2_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000008",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_cylinder_seed_2",
+      "sketch": "s0000008",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's G's seed: a circle of radius 5 at the origin sketched on xy and padded 10: 250 pi. Expected: volume 785.398163397; area 471.238898038; faces 3; edges 3; vertices 2; box -5 -5 0 5 5 10; center 0 0 5.",
+      "fingerprint": {"volume": 785.398163, "area": 471.238898, "center": [0, 0, 5], "bbox": [-5, -5, 0, 5, 5, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "d0000013",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cylinder_side_reversed",
+      "base": "p0000008",
+      "faces": [
+        "p0000008.pad.Face(G s0000008.sketch.Edge.ca000001)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": true,
+      "note": "draft.md section 2's G': G reversed, the radius 5 + zt: pi (250 + 500t + 1000t^2/3). Expected: volume 930.840563569; area 529.919332241; faces 3; edges 3; vertices 2; box -5.87488663526 -5.87488663526 0 5.87488663526 5.87488663526 10; center 0 0 5.26758997988.",
+      "fingerprint": {"volume": 930.840564, "area": 529.919332, "center": [0, 0, 5.26759], "bbox": [-5.874887, -5.874887, 0, 5.874887, 5.874887, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_cone_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 3, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "r0000001",
+      "type": "revolve",
+      "v": 1,
+      "name": "draft_cone_seed",
+      "sketch": "s0000004",
+      "axis": "x_axis",
+      "extent": {"type": "one_side", "angle": 360, "reversed": false},
+      "note": "draft.md section 2's N's seed: a trapezoid on xy, 5 high at x = 0 and 3 at x = 10, turned whole about the sketch's x axis: a cone frustum r 5 to 3, 10 long, pi 10/3 (25 + 15 + 9); x-bar h (R^2 + 2Rr + 3r^2) / 4(R^2 + Rr + r^2). Expected: volume 513.126800086; area 363.118826133; box 0 -5 -5 10 5 5; center 4.18367346939 0 0.",
+      "fingerprint": {"volume": 513.1268, "area": 363.118826, "center": [4.183673, 0, 0], "bbox": [0, -5, -5, 10, 5, 5], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "d0000014",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_cone_side",
+      "base": "r0000001",
+      "faces": [
+        "r0000001.revolve.Face(G s0000004.sketch.Edge.na000003)"
+      ],
+      "angle": 5,
+      "neutral": "yz",
+      "reversed": false,
+      "note": "draft.md section 2's N, along x: the cone's side, 11.31 degrees off the pull +X, drafted 5 degrees about yz: the angle is from the pull (decision 3), so it's G's solid along x, the radius 5 - xt. Expected: volume 655.986820963; area 419.76785587; box 0 -5 -5 10 5 5; center 4.68138694764 0 0.",
+      "fingerprint": {"volume": 655.986821, "area": 419.767856, "center": [4.681387, 0, 0], "bbox": [0, -5, -5, 10, 5, 5], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_rounded_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 2, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 8, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 2, "construction": false},
+        {"id": "pa000004", "x": 10, "y": 8, "construction": false},
+        {"id": "pa000005", "x": 8, "y": 10, "construction": false},
+        {"id": "pa000006", "x": 2, "y": 10, "construction": false},
+        {"id": "pa000007", "x": 0, "y": 8, "construction": false},
+        {"id": "pa000008", "x": 0, "y": 2, "construction": false},
+        {"id": "pa000009", "x": 8, "y": 2, "construction": false},
+        {"id": "pa000010", "x": 8, "y": 8, "construction": false},
+        {"id": "pa000011", "x": 2, "y": 8, "construction": false},
+        {"id": "pa000012", "x": 2, "y": 2, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000003", "from": "pa000005", "to": "pa000006", "construction": false},
+        {"id": "na000004", "from": "pa000007", "to": "pa000008", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000009", "start": "pa000002", "end": "pa000003", "construction": false},
+        {"id": "aa000002", "center": "pa000010", "start": "pa000004", "end": "pa000005", "construction": false},
+        {"id": "aa000003", "center": "pa000011", "start": "pa000006", "end": "pa000007", "construction": false},
+        {"id": "aa000004", "center": "pa000012", "start": "pa000008", "end": "pa000001", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "p0000005",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_rounded_seed",
+      "sketch": "s0000005",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's H's seed: a 10 square with r 2 corners sketched on xy and padded 10: 10 (84 + 4 pi); its area twice the section and the perimeter 24 + 4 pi times 10. Expected: volume 965.663706144; area 558.796447372; faces 10; edges 24; vertices 16; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 965.663706, "area": 558.796447, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "d0000015",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_tangent_chain",
+      "base": "p0000005",
+      "faces": [
+        "p0000005.pad.Face(G s0000005.sketch.Edge.na000002)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's H: one flat side of the rounded block listed, drafted 5 degrees about xy: OCCT drafts its tangent chain, the four sides and the four fillets (decision 4), so the section, area A0 = 84 + 4 pi and perimeter P0 = 24 + 4 pi, shrinks by zt: 10 A0 - 50 P0 t + (1000/3) pi t^2; z-bar (50 A0 - (1000/3) P0 t + 2500 pi t^2) / V. Expected: volume 813.72209026; faces 10; edges 24; vertices 16; box 0 0 0 10 10 10; center 5 5 4.69700168886.",
+      "fingerprint": {"volume": 813.72209, "area": 503.016089, "center": [5, 5, 4.697002], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_holed_cube_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000006",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_holed_cube_block",
+      "sketch": "s0000006",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's K's block: the 10 mm cube again. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000007",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_hole_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 3, "y": 3, "construction": false},
+        {"id": "pa000002", "x": 7, "y": 3, "construction": false},
+        {"id": "pa000003", "x": 7, "y": 7, "construction": false},
+        {"id": "pa000004", "x": 3, "y": 7, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "q0000001",
+      "type": "pocket",
+      "v": 1,
+      "name": "draft_holed_cube_seed",
+      "base": "p0000006",
+      "sketch": "s0000007",
+      "extent": {"type": "through_all", "reversed": true},
+      "note": "draft.md section 2's K's seed: a 4 x 4 square hole through the cube's middle, from z = 0 up through all: 1000 - 160; its area the outside 600 less the hole's two 16 openings plus its walls 4 x 4 x 10. Expected: volume 840; area 728; faces 10; edges 24; vertices 16; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 840, "area": 728, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "d0000016",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_hole_walls",
+      "base": "q0000001",
+      "faces": [
+        "q0000001.pocket.Face(G s0000007.sketch.Edge.na000001)",
+        "q0000001.pocket.Face(G s0000007.sketch.Edge.na000002)",
+        "q0000001.pocket.Face(G s0000007.sketch.Edge.na000003)",
+        "q0000001.pocket.Face(G s0000007.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "xy",
+      "reversed": false,
+      "note": "draft.md section 2's K: the hole's four walls drafted 5 degrees about xy, the pull +Z, so the hole widens by zt a side going up: 1000 - the integral of (4 + 2zt)^2 from 0 to 10, 1000 - (160 + 800t + 4000t^2/3); z-bar (5000 - (800 + 16000t/3 + 10000t^2)) / V. Expected: volume 759.803380852; faces 10; edges 24; vertices 16; box 0 0 0 10 10 10; center 5 5 4.81289136668.",
+      "fingerprint": {"volume": 759.803381, "area": 746.680424, "center": [5, 5, 4.812891], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    }
+  ]
+}

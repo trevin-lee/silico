@@ -324,7 +324,7 @@ fn drift_is_exit_1_naming_the_feature() {
 const FILLETED: &str = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 8,
+  "naming": 9,
   "features": [
     {"id": "aaaaaaaa", "type": "box", "v": 1, "name": "Block", "position": [-10, -10, 0], "length": 20, "width": 20, "height": 10},
     {"id": "ffffffff", "type": "fillet", "v": 1, "name": "Round", "base": "aaaaaaaa", "edges": ["aaaaaaaa.box.Edge7"], "radius": 2}
@@ -415,7 +415,7 @@ fn a_document_of_another_naming_scheme_is_exit_1_naming_the_field_and_left_as_it
     );
     assert_eq!(
         problem["suggestion"],
-        "this Silico reads naming schemes 5, 6, 7, and 8: open it in the Silico that wrote it"
+        "this Silico reads naming schemes 5, 6, 7, 8, and 9: open it in the Silico that wrote it"
     );
     for command in ["fmt", "check"] {
         let out = silico(&scratch, &[command], &file);
@@ -1211,7 +1211,7 @@ fn schema_prints_the_documents_or_a_commands_as_committed() {
          cache_clear, elements, query, schema, mass_properties, distance, angle, render, \
          read_logs, export, move_feature, suppress_feature, timeline, drag_begin, drag_move, \
          drag_end, meshes, sketch, sketch_add, sketch_remove, sketch_split, sketch_trim, \
-         sketch_unjoin, sketch_merge, sketch_extend, sketch_join, undo, redo, diff, pattern, hole_sizes, plane.\n"
+         sketch_unjoin, sketch_merge, sketch_extend, sketch_join, undo, redo, diff, pattern, hole_sizes, plane, draft.\n"
     );
     // Two names: a usage error.
     let out = schema(&["query", "elements"]);

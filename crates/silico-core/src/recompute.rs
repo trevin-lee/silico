@@ -139,6 +139,12 @@ pub struct Built {
     summary: Option<ShapeSummary>,
     refused: Option<Error>,
     described: Option<Described>,
+    /// A draft's step's drafted faces: the faces of its input OCCT gave a new surface, its
+    /// listed faces and the faces their tangent chains reached, numbered from 1 in the
+    /// input's face order, in increasing order (docs/ports/draft.md, decision 4); none for any
+    /// other step. Kept with the result, on disk too, so the `draft` read can say which faces
+    /// a draft drafted asking no worker.
+    drafted: Option<Arc<[u32]>>,
 }
 
 /// What became of a summarized shape's description. A description that couldn't be had
@@ -169,6 +175,7 @@ impl Built {
             summary,
             refused: None,
             described: None,
+            drafted: None,
         }
     }
 
@@ -184,7 +191,24 @@ impl Built {
             summary: None,
             refused: Some(refused),
             described: None,
+            drafted: None,
         }
+    }
+
+    /// This result, a draft step's, with the faces of its input the draft drafted
+    /// ([`drafted`](Self::drafted)).
+    pub(crate) fn with_drafted(self, drafted: impl Into<Arc<[u32]>>) -> Self {
+        Built {
+            drafted: Some(drafted.into()),
+            ..self
+        }
+    }
+
+    /// A draft step's drafted faces: the faces of its input OCCT gave a new surface, listed
+    /// or reached by tangency, numbered from 1 in the input's face order, in increasing
+    /// order; none for any other step.
+    pub fn drafted(&self) -> Option<&[u32]> {
+        self.drafted.as_deref()
     }
 
     /// The shape's summary, if it was measured.
@@ -760,6 +784,23 @@ impl Model {
     /// copy placed (the identity has none).
     pub fn pattern_verdicts(&self, id: &FeatureId) -> Option<&[StepVerdict]> {
         self.patterns.get(id).map(|verdicts| &**verdicts)
+    }
+
+    /// The faces draft `id` drafted (docs/ports/draft.md, decision 4): the faces of its base's
+    /// solid OCCT gave a new surface, those it lists and those their tangent chains reached,
+    /// numbered from 1 in the base's face order, in increasing order, as its step's result
+    /// keeps them (made, kept in memory, or read from the cache). None for a feature that
+    /// didn't build, or isn't a draft.
+    pub fn drafted(&self, id: &FeatureId) -> Option<&[u32]> {
+        match self.outcome(id)? {
+            FeatureOutcome::Built { built, .. } => built.drafted(),
+            FeatureOutcome::Failed(_)
+            | FeatureOutcome::Broken { .. }
+            | FeatureOutcome::Blocked { .. }
+            | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Plane(_)
+            | FeatureOutcome::Suppressed => None,
+        }
     }
 
     /// The feature whose solid the feature `id` builds on, its `base` as its rebuild took it:
@@ -2896,6 +2937,19 @@ enum Step {
         start: f64,
         angle: f64,
     },
+    /// A helix's sweep of `faces` (docs/ports/helix.md, 7.3): about the axis through
+    /// `origin` along `direction`, `pitch` a turn, `whole` turns and `part` of one, its
+    /// hand, and `reversed`, as the kernel's `HelixSweep` takes them.
+    Helix {
+        faces: Key,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        hand: silico_protocol::Hand,
+        reversed: bool,
+    },
     /// A fillet or chamfer of `base`'s solid: of the edges its feature names, which the
     /// plan holds (`Plan::dresses`), found by name in the base feature's element map when
     /// the step runs. `names` is the digest of what decides which edges those are: the base
@@ -2915,6 +2969,17 @@ enum Step {
         names: [u8; 32],
         thickness: f64,
         join: ShellJoin,
+    },
+    /// A draft of `base`'s solid (docs/ports/draft.md, section 7.4): the faces its feature
+    /// drafts and its neutral plane, which the plan holds (`Plan::dresses`), found as a
+    /// shell's faces are, each turned by `angle` (radians, negative where the draft is
+    /// `reversed`, as the kernel takes it) about its line on the neutral plane. `names` is the
+    /// digest of the base feature's naming key, the faces as written, and the neutral plane
+    /// as written.
+    Draft {
+        base: Key,
+        names: [u8; 32],
+        angle: f64,
     },
     /// A linear pattern's, polar pattern's, or mirror's step (docs/design/m6.0-patterns.md,
     /// section 2.4): `copies` copies of `tool`'s solid fused into `base`'s or cut from it as
@@ -3008,6 +3073,16 @@ struct ShellJob<'a> {
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
+/// What a draft's step runs with ([`Engine::drafted`]): its plan's entry, its signed angle
+/// (its step's), its inputs' results (its base's), and what its base feature's element map
+/// is named from.
+struct DraftJob<'a> {
+    dress: &'a Dress,
+    angle: f64,
+    inputs: &'a [Arc<Built>],
+    sources: &'a BTreeMap<usize, MapSource>,
+}
+
 /// Where a fillet, chamfer, or shell stores each name it stores, by the name's place
 /// (`edges.N`, `faces.N`), and the kind of element each names.
 type Stores = (fn(usize) -> crate::document::NameField, ElementKind);
@@ -3017,7 +3092,14 @@ type Stores = (fn(usize) -> crate::document::NameField, ElementKind);
 #[derive(Debug, Clone, Copy)]
 enum Dressed {
     Edges(Dressing),
-    Shell { thickness: f64, join: ShellJoin },
+    Shell {
+        thickness: f64,
+        join: ShellJoin,
+    },
+    /// A draft's, its angle signed as the kernel takes it.
+    Draft {
+        angle: f64,
+    },
 }
 
 /// What a fillet or chamfer does to each edge.
@@ -3039,8 +3121,10 @@ struct Dress {
     /// element each names.
     field: fn(usize) -> crate::document::NameField,
     kind: ElementKind,
-    /// The names it stores: a fillet's or chamfer's edges, a shell's faces.
+    /// The names it stores: a fillet's or chamfer's edges, a shell's or draft's faces.
     names: Vec<ElementName>,
+    /// A draft's neutral plane, as written: none for any other feature.
+    neutral: Option<crate::document::NeutralPlane>,
 }
 
 /// What a feature's element map is named from, for a fillet or chamfer to read its base's:
@@ -3093,6 +3177,26 @@ impl Step {
                 bits(direction),
                 bits(&[*start, *angle])
             ),
+            Step::Helix {
+                faces,
+                origin,
+                direction,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+            } => format!(
+                "helix {faces}{}{}{} {whole}{} {} {reversed}",
+                bits(origin),
+                bits(direction),
+                bits(&[*pitch]),
+                bits(&[*part]),
+                match hand {
+                    silico_protocol::Hand::Right => "right",
+                    silico_protocol::Hand::Left => "left",
+                }
+            ),
             Step::Dress {
                 dressing,
                 base,
@@ -3116,6 +3220,9 @@ impl Step {
                 bits(&[*thickness]),
                 join.as_str()
             ),
+            Step::Draft { base, names, angle } => {
+                format!("draft {base} {}{}", crate::hex(names), bits(&[*angle]))
+            }
             Step::Copies {
                 base,
                 tool,
@@ -3182,11 +3289,15 @@ impl Step {
             Step::Make(_) | Step::Faces(_) => Vec::new(),
             Step::Translate { input, .. } => vec![input],
             Step::Boolean { base, tool, .. } => vec![base, tool],
-            Step::Dress { base, .. } | Step::Shell { base, .. } => vec![base],
+            Step::Dress { base, .. } | Step::Shell { base, .. } | Step::Draft { base, .. } => {
+                vec![base]
+            }
             Step::Copies { base, tool, .. } => std::iter::once(base).chain(tool).collect(),
             Step::HoleThrough { base, .. } => vec![base],
             Step::HoleCut { base, tool, .. } => vec![base, tool],
-            Step::Prism { faces, .. } | Step::Revolution { faces, .. } => vec![faces],
+            Step::Prism { faces, .. }
+            | Step::Revolution { faces, .. }
+            | Step::Helix { faces, .. } => vec![faces],
             // The base only sizes the prism.
             Step::PrismThroughAll { faces, base, .. } => vec![faces, base],
         }
@@ -3209,10 +3320,12 @@ impl Step {
             Step::Translate { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
+            | Step::Draft { .. }
             | Step::Faces(_)
             | Step::Prism { .. }
             | Step::PrismThroughAll { .. }
-            | Step::Revolution { .. } => 1,
+            | Step::Revolution { .. }
+            | Step::Helix { .. } => 1,
         }
     }
 
@@ -3221,15 +3334,19 @@ impl Step {
         match *self {
             Step::Prism { .. } | Step::PrismThroughAll { .. } => Some(SweepKind::Prism),
             Step::Revolution { angle, .. } => Some(SweepKind::of_turn(angle)),
+            // A helix's history holds its own rule, read with its reply
+            // (`History::helix_fault`).
             Step::Make(_)
             | Step::Translate { .. }
             | Step::Boolean { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
+            | Step::Draft { .. }
             | Step::Copies { .. }
             | Step::Faces(_)
             | Step::HoleThrough { .. }
-            | Step::HoleCut { .. } => None,
+            | Step::HoleCut { .. }
+            | Step::Helix { .. } => None,
         }
     }
 }
@@ -3672,6 +3789,35 @@ fn sweep_step(
     })
 }
 
+/// A helix's sweep of `faces`, as `helix` says, its axis placed on its sketch's `plane` as a
+/// revolve's is ([`sweep_step`]): its direction the sketch's along the plane's axes,
+/// normalized on a face frame, and never negated, the kernel taking `reversed` itself.
+fn helix_step(
+    plane: silico_protocol::SketchPlane,
+    helix: &crate::helix::Helix,
+    faces: Key,
+) -> Step {
+    let (x, y) = (plane.x_axis(), plane.y_axis());
+    let line = helix.direction;
+    let along = [0, 1, 2].map(|k| x[k] * line[0] + y[k] * line[1]);
+    let along = match plane {
+        silico_protocol::SketchPlane::Face(_) => silico_protocol::vec3::normalize(along),
+        silico_protocol::SketchPlane::Xy
+        | silico_protocol::SketchPlane::Xz
+        | silico_protocol::SketchPlane::Yz => along,
+    };
+    Step::Helix {
+        faces,
+        origin: plane.place(helix.origin),
+        direction: along.map(plus_zero),
+        pitch: helix.pitch,
+        whole: helix.whole,
+        part: helix.part,
+        hand: helix.hand,
+        reversed: helix.reversed,
+    }
+}
+
 /// A sketch's solve's key: SHA-256 of a domain line (`silico sketch 1`), its feature's ID
 /// (a solve's errors name it), and the sketch as the file writes it, plane and elements:
 /// what the solve reads, the stored coordinates included. In memory only, on one engine,
@@ -3999,6 +4145,11 @@ impl Plan {
                     (own, uses) = plan.dress(feature, base_of(&stands), shell);
                     Some(Naming::Operation(OpCode::Shell))
                 }
+                Made::Draft { angle } => {
+                    let draft = Dressed::Draft { angle };
+                    (own, uses) = plan.dress(feature, base_of(&stands), draft);
+                    Some(Naming::Operation(OpCode::Draft))
+                }
                 Made::Pattern(kind) => {
                     let planned = plan.pattern(document, feature, kind, base_of(&stands));
                     own = planned.steps;
@@ -4237,15 +4388,6 @@ impl Plan {
                 Err(error) => return SweepPlan::Refused(error),
             }
         }
-        // The base's solid, if it has one: a base that can't be planned has failed, and
-        // blocks it.
-        let base = match uses.first() {
-            Some(&b) => match self.features.get(b).and_then(Planned::key) {
-                Some(key) => Some((b, key)),
-                None => return SweepPlan::Waits,
-            },
-            None => None,
-        };
         // The sketch's plane as resolved: an origin plane's, or its face's frame. A sketch on
         // a face not resolved yet, or whose face couldn't be, makes it wait or blocks it.
         let Some(plane) = document
@@ -4255,10 +4397,30 @@ impl Plan {
         else {
             return SweepPlan::Waits;
         };
+        // A helix is checked on its plane, which its steepness's box is taken in.
+        let mut helix = None;
+        if matches!(kind, SweepFeature::Helix | SweepFeature::HelixCut) {
+            match crate::helix::check(document, &feature.id, &solved.solution, profile, plane) {
+                Ok(checked) => helix = Some(checked),
+                Err(error) => return SweepPlan::Refused(error),
+            }
+        }
+        // The base's solid, if it has one: a base that can't be planned has failed, and
+        // blocks it.
+        let base = match uses.first() {
+            Some(&b) => match self.features.get(b).and_then(Planned::key) {
+                Some(key) => Some((b, key)),
+                None => return SweepPlan::Waits,
+            },
+            None => None,
+        };
         let faces = self.add(Step::Faces(Arc::new(profile.faces(plane))), &feature.id);
-        let step = match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
-            Ok(step) => step,
-            Err(error) => return SweepPlan::Refused(error),
+        let step = match helix {
+            Some(helix) => helix_step(plane, &helix, faces),
+            None => match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
+                Ok(step) => step,
+                Err(error) => return SweepPlan::Refused(error),
+            },
         };
         let sweep = self.add(step, &feature.id);
         let mut steps = vec![faces, sweep];
@@ -5062,17 +5224,30 @@ impl Plan {
         ) else {
             return (Vec::new(), vec![b]);
         };
-        // The edges it rounds or bevels, or the faces it removes: every name it stores.
+        // The edges it rounds or bevels, or the faces it removes or drafts: every name it
+        // stores but a draft's neutral face, which is the draft's plane.
         let names: Vec<ElementName> = feature
             .operation
             .stored_names()
+            .filter(|(field, _)| *field != crate::document::NameField::Neutral)
             .map(|(_, name)| name.clone())
             .collect();
+        let neutral = match &feature.operation {
+            Operation::Draft { neutral, .. } => Some(neutral.clone()),
+            _ => None,
+        };
         let mut digest = Sha256::new();
         digest.update(naming.0);
         for name in &names {
             digest.update((name.as_str().len() as u64).to_be_bytes());
             digest.update(name.as_str().as_bytes());
+        }
+        // A draft's neutral plane as written, after a byte no name's length begins with, so
+        // a face moved between `faces` and `neutral` is another step.
+        if let Some(neutral) = &neutral {
+            digest.update([0xff]);
+            digest.update((neutral.as_str().len() as u64).to_be_bytes());
+            digest.update(neutral.as_str().as_bytes());
         }
         let digest: [u8; 32] = digest.finalize().into();
         let (step, (field, kind)): (Step, Stores) = match dressed {
@@ -5093,6 +5268,14 @@ impl Plan {
                 },
                 (crate::document::NameField::Removed, ElementKind::Face),
             ),
+            Dressed::Draft { angle } => (
+                Step::Draft {
+                    base,
+                    names: digest,
+                    angle,
+                },
+                (crate::document::NameField::Drafted, ElementKind::Face),
+            ),
         };
         let key = self.add(step, &feature.id);
         self.dresses.insert(
@@ -5103,6 +5286,7 @@ impl Plan {
                 field,
                 kind,
                 names,
+                neutral,
             },
         );
         (vec![key], vec![b])
@@ -5249,7 +5433,8 @@ impl Plan {
 /// other step a history of as many inputs as it has ([`Step::history_inputs`]: one for a
 /// faces step, which takes no step's result, and one for a through-all prism, whose base
 /// only sizes it) that holds together, and, for a sweep, keeps the sweep's rule
-/// (`History::sweep_fault`).
+/// (`History::sweep_fault`), and for a helix, the helix's, by its turns
+/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it.
 fn fits(step: &Step, built: &Built) -> bool {
     // The identity passes its base through, history and all: its base's, whatever its
     // step, which holds together.
@@ -5266,6 +5451,12 @@ fn fits(step: &Step, built: &Built) -> bool {
                 && step
                     .sweep_kind()
                     .is_none_or(|kind| history.sweep_fault(kind).is_none())
+                && match step {
+                    Step::Helix { whole, part, .. } => history
+                        .helix_fault(silico_protocol::helix_turns(*whole, *part))
+                        .is_none(),
+                    _ => true,
+                }
         }
         _ => false,
     }
@@ -5326,10 +5517,11 @@ fn kept(error: &Error) -> bool {
 enum Hang {
     Copies,
     Shell,
+    Draft,
 }
 
 impl Hang {
-    const ALL: [Hang; 2] = [Hang::Copies, Hang::Shell];
+    const ALL: [Hang; 3] = [Hang::Copies, Hang::Shell, Hang::Draft];
 
     /// Why it's kept: the advice its error says, as a description's that hung says
     /// [`HUNG_KEPT`].
@@ -5344,6 +5536,11 @@ impl Hang {
                 "shelling this solid hung, which a busy machine can cause as well as the \
                  shapes; the session keeps that rather than wait on it at every rebuild"
             }
+            Hang::Draft => {
+                "drafting this solid, or describing its neutral face, hung, which a busy \
+                 machine can cause as well as the shapes; the session keeps that rather than \
+                 wait on it at every rebuild"
+            }
         }
     }
 
@@ -5354,6 +5551,7 @@ impl Hang {
                 "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count"
             }
             Hang::Shell => crate::shell::HUNG,
+            Hang::Draft => crate::draft::HUNG,
         }
     }
 }
@@ -6800,6 +6998,16 @@ impl<K: Kernel + 'static> Engine<K> {
                             };
                             self.shelled(&plan, &job, known, generation)
                         }
+                        (Some(&Step::Draft { angle, .. }), Some(dress)) => {
+                            let sources = sources.unwrap_or_default();
+                            let job = DraftJob {
+                                dress,
+                                angle,
+                                inputs: &inputs,
+                                sources: &sources,
+                            };
+                            self.drafted(&plan, &job, known, generation)
+                        }
                         (Some(&Step::Dress { dressing, .. }), Some(dress)) => {
                             let sources = sources.unwrap_or_default();
                             match self.resolve(&plan, dress, &sources, known) {
@@ -6813,10 +7021,10 @@ impl<K: Kernel + 'static> Engine<K> {
                                 Err(broken) => Ran::Unresolved(broken),
                             }
                         }
-                        // The plan holds names only for a fillet's, chamfer's, or shell's
-                        // step.
+                        // The plan holds names only for a fillet's, chamfer's, shell's, or
+                        // draft's step.
                         (Some(_), Some(_)) => Ran::Made(Outcome::Done(Err(silico_bug(
-                            "a step the plan holds names for isn't a fillet's, chamfer's, or shell's",
+                            "a step the plan holds names for isn't a fillet's, chamfer's, shell's, or draft's",
                         )))),
                         (Some(step), None) => {
                             Ran::Made(self.step(step.clone(), &inputs, generation))
@@ -7373,6 +7581,211 @@ impl<K: Kernel + 'static> Engine<K> {
         }
     }
 
+    /// Runs a draft's step of `dress`'s faces, by `job`'s signed angle (docs/ports/draft.md,
+    /// section 7.4): each face, and the neutral face where the draft names one, found by name
+    /// in its base feature's element map, named from `sources` (each broken one
+    /// `reference_broken` with candidates, as a fillet's edges are); the neutral plane
+    /// resolved, an origin plane's exactly and a face's from its description, its outward
+    /// normal the pull; then the draft of the step's base, for `generation`, its refusals
+    /// worded as the draft's, the face OCCT blamed described to say why, and a draft that
+    /// drafts nothing refused. A request that hangs is kept for the session
+    /// ([`Hang::Draft`]), whether it's the draft's or a description's.
+    fn drafted(
+        &self,
+        plan: &Plan,
+        job: &DraftJob<'_>,
+        known: &NamedMaps,
+        generation: Generation,
+    ) -> Ran {
+        let DraftJob {
+            dress,
+            angle,
+            inputs,
+            sources,
+        } = *job;
+        let bug = |message: &str| Ran::Made(Outcome::Done(Err(silico_bug(message))));
+        let (Some(feature), Some(base)) =
+            (plan.feature_id(dress.feature), plan.feature_id(dress.base))
+        else {
+            return bug("a draft's feature or its base wasn't planned");
+        };
+        let Some(Operation::Draft { angle: written, .. }) = plan
+            .document
+            .feature(feature)
+            .ok()
+            .map(|feature| &feature.operation)
+        else {
+            return bug("a draft's step isn't a draft's");
+        };
+        let Some(neutral) = &dress.neutral else {
+            return bug("a draft's step holds no neutral plane");
+        };
+        let Some(on) = inputs.first() else {
+            return bug("a draft's step ran before its base was built");
+        };
+        let Some(map) = plan.map_of(dress.base, sources, known) else {
+            return bug("a draft's base was built, but its elements couldn't be named");
+        };
+        // Its faces and its neutral face, found at once, so every broken one is said.
+        let mut wanted: Vec<(crate::document::NameField, &ElementName, ElementKind)> = dress
+            .names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((dress.field)(i), name, dress.kind))
+            .collect();
+        if let Some(name) = neutral.name() {
+            wanted.push((crate::document::NameField::Neutral, name, ElementKind::Face));
+        }
+        let found = {
+            let _span = tracing::debug_span!("resolve", names = wanted.len()).entered();
+            match crate::references::find(feature, &wanted, &map, &|f| plan.maker(f)) {
+                Ok(found) => found,
+                Err(broken) => return Ran::Unresolved(broken),
+            }
+        };
+        let mut named = EdgeNames::default();
+        for (i, (name, element)) in dress.names.iter().zip(&found).enumerate() {
+            named.insert(element.index, i, name.as_str());
+        }
+        // In increasing order, as the kernel hands OCCT them; each face once (two names
+        // finding one face draft it once).
+        let faces: Vec<u32> = found
+            .iter()
+            .take(dress.names.len())
+            .map(|element| element.index)
+            .collect::<BTreeSet<u32>>()
+            .into_iter()
+            .collect();
+        let words = crate::draft::Draft {
+            base,
+            angle: *written,
+            map: &map,
+            faces: &named,
+        };
+        // The base's faces described as the step needs them, each kept once described: face
+        // `face`, asked of the kernel with the `count` faces from `first` (at most
+        // DESCRIBE_BATCH, holding `face`) in one request where it isn't kept, each request
+        // asked once (one that failed, or hung, fails again at once), or why not: `None` if
+        // it was superseded.
+        let mut described: BTreeMap<u32, silico_protocol::FaceDescription> = BTreeMap::new();
+        let mut failed: BTreeMap<(u32, u32), Error> = BTreeMap::new();
+        let mut describe = |face: u32,
+                            first: u32,
+                            count: u32|
+         -> Option<Result<silico_protocol::FaceDescription, Error>> {
+            if let Some(known) = described.get(&face) {
+                return Some(Ok(known.clone()));
+            }
+            if let Some(error) = failed.get(&(first, count)) {
+                return Some(Err(error.clone()));
+            }
+            let request = match KernelRequest::describe(&on.shape, ElementKind::Face, first, count)
+            {
+                Ok(request) => request,
+                Err(error) => return Some(Err(error)),
+            };
+            match self.kernel.submit(generation, request).wait() {
+                Outcome::Done(Ok(batch)) => {
+                    described.extend((first..).zip(batch.description.faces));
+                    Some(
+                        described
+                            .get(&face)
+                            .cloned()
+                            .ok_or_else(|| silico_bug("the kernel described no face of a draft's")),
+                    )
+                }
+                Outcome::Done(Err(error)) => {
+                    let error = kept_if_hung(error, Hang::Draft);
+                    failed.insert((first, count), error.clone());
+                    Some(Err(error))
+                }
+                Outcome::Superseded => None,
+            }
+        };
+        let neutral = match neutral {
+            crate::document::OriginOrName::Origin(plane) => crate::draft::origin_neutral(*plane),
+            crate::document::OriginOrName::Name(name) => {
+                let Some(element) = found.get(dress.names.len()) else {
+                    return bug("a draft's neutral face wasn't found with its faces");
+                };
+                let resolved = match describe(element.index, element.index, 1) {
+                    Some(Ok(face)) => crate::draft::neutral_face(name, base, &face),
+                    Some(Err(error)) => Err(error),
+                    None => return Ran::Made(Outcome::Superseded),
+                };
+                match resolved {
+                    Ok(plane) => plane,
+                    Err(error) => return Ran::Made(Outcome::Done(Err(error))),
+                }
+            }
+        };
+        let crate::draft::Plane { point, normal } = neutral;
+        let request = match KernelRequest::draft(&on.shape, &faces, angle, point, normal, normal) {
+            Ok(request) => request,
+            Err(error) => return Ran::Made(Outcome::Done(Err(words.refused(error, None)))),
+        };
+        let _span = tracing::debug_span!("draft", faces = faces.len()).entered();
+        match self.kernel.submit(generation, request).wait() {
+            Outcome::Done(Ok(data)) if data.drafted.is_empty() => {
+                Ran::Made(Outcome::Done(Err(words.nothing_drafted(&faces))))
+            }
+            Outcome::Done(Ok(data)) => Ran::Made(Outcome::Done(Ok(Built::new(
+                data.built.shape,
+                Some(data.built.history),
+                None,
+            )
+            .with_drafted(data.drafted)))),
+            Outcome::Done(Err(error)) => {
+                // Why OCCT refused to add a face, where the face it blamed says.
+                let why =
+                    match crate::draft::blamed_face(&error).map(|face| describe(face, face, 1)) {
+                        Some(None) => return Ran::Made(Outcome::Superseded),
+                        Some(Some(Ok(face))) => Some(crate::draft::why(&face, normal)),
+                        Some(Some(Err(_))) | None => None,
+                    };
+                // Two faces in one plane joined along an edge, where OCCT failed, if the
+                // base's topology and its faces' planes show one: the faces described a batch
+                // at a time, in one request for a base of at most DESCRIBE_BATCH faces, each
+                // batch asked once; a description superseded supersedes the step, asking
+                // nothing more.
+                let mut superseded = false;
+                let mut plane = |face: u32| {
+                    if superseded {
+                        return None;
+                    }
+                    match describe(face, crate::draft::batch_start(face)?, DESCRIBE_BATCH) {
+                        Some(Ok(description)) => match description.surface {
+                            silico_protocol::Surface::Plane { normal, location } => {
+                                Some(crate::draft::Plane {
+                                    point: location,
+                                    normal: silico_protocol::vec3::normalize(normal),
+                                })
+                            }
+                            _ => None,
+                        },
+                        Some(Err(_)) => None,
+                        None => {
+                            superseded = true;
+                            None
+                        }
+                    }
+                };
+                let seam = on.history.as_ref().and_then(|history| {
+                    crate::draft::find_seam(&error, &faces, &history.topology, &mut plane)
+                });
+                if superseded {
+                    return Ran::Made(Outcome::Superseded);
+                }
+                let worded = match seam {
+                    Some(seam) => words.seam_refused(seam, &error),
+                    None => words.refused(error, why),
+                };
+                Ran::Made(Outcome::Done(Err(kept_if_hung(worded, Hang::Draft))))
+            }
+            Outcome::Superseded => Ran::Made(Outcome::Superseded),
+        }
+    }
+
     /// Runs a pattern's step, `job`'s (docs/design/m6.0-patterns.md, section 2.4): its
     /// references found in its base feature's element map (`references::find`, each broken
     /// one `reference_broken` with candidates, as a fillet's edges are); each named element
@@ -7681,6 +8094,10 @@ impl<K: Kernel + 'static> Engine<K> {
             Step::Shell { .. } => Outcome::Done(Err(silico_bug(
                 "a shell's step ran without its faces resolved",
             ))),
+            // Run by `drafted`, once its faces and neutral plane are resolved.
+            Step::Draft { .. } => Outcome::Done(Err(silico_bug(
+                "a draft's step ran without its faces resolved",
+            ))),
             // Run by `copied`, once its references are resolved.
             Step::Copies { .. } => Outcome::Done(Err(silico_bug(
                 "a pattern's step ran without its references resolved",
@@ -7771,6 +8188,25 @@ impl<K: Kernel + 'static> Engine<K> {
                 Some(faces) => {
                     let axis = crate::kernel::Axis { origin, direction };
                     match KernelRequest::revolution(faces, axis, start, angle) {
+                        Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
+                        Err(e) => Outcome::Done(Err(e)),
+                    }
+                }
+                None => missing(),
+            },
+            Step::Helix {
+                origin,
+                direction,
+                pitch,
+                whole,
+                part,
+                hand,
+                reversed,
+                ..
+            } => match shape(0) {
+                Some(faces) => {
+                    let axis = crate::kernel::Axis { origin, direction };
+                    match KernelRequest::helix(faces, axis, pitch, whole, part, hand, reversed) {
                         Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
                         Err(e) => Outcome::Done(Err(e)),
                     }
@@ -8497,14 +8933,23 @@ fn placeable(
         return Some(error);
     }
     document.document().features.iter().find_map(|feature| {
+        let made = feature.operation.made();
         let turns = matches!(
-            feature.operation.made(),
+            made,
             Made::Sweep(SweepFeature::Revolve | SweepFeature::Groove)
         );
-        if feature.suppressed || !turns || feature.operation.sketch() != Some(sketch) {
+        let helix = matches!(
+            made,
+            Made::Sweep(SweepFeature::Helix | SweepFeature::HelixCut)
+        );
+        if feature.suppressed || !(turns || helix) || feature.operation.sketch() != Some(sketch) {
             return None;
         }
-        let line = crate::sweep::check_axis(document, &feature.id, &swept.solution, profile).ok()?;
+        let line = if helix {
+            crate::sweep::axis_line(document, &feature.id, &swept.solution).ok()?
+        } else {
+            crate::sweep::check_axis(document, &feature.id, &swept.solution, profile).ok()?
+        };
         let at = plane.place(line.origin);
         let within = at
             .iter()
@@ -9002,7 +9447,12 @@ fn swept_map(
             ),
         ),
     };
-    ElementMap::swept(id.clone(), sweep.operation, &faces, swept)
+    match sweep.operation {
+        OpCode::Helix | OpCode::HelixCut => {
+            ElementMap::helix(id.clone(), sweep.operation, &faces, swept)
+        }
+        _ => ElementMap::swept(id.clone(), sweep.operation, &faces, swept),
+    }
 }
 
 /// `map`, kept in `known` by its naming key; or the one kept there first, so a map named in
@@ -11899,7 +12349,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 8`, M6.12's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 9`, the helix's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -11922,7 +12372,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "6647233bd81924259d72c4ec20c141070f5137f9a127eb895357da27d0dcef52"
+            "5b025cafad4b00bbdd6c6c49f9ede59d942df7e8875fb41b11a69da0241c130b"
         );
         let cut = naming_key(
             made,
@@ -11932,7 +12382,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "6b2b085feb85f72cf82da3ccb0259732f5dff392ba538e7c6b5e10bacc35098e"
+            "58adefb0cb4bd766f87c0ccffba6c008ce82539a1ff2f448be6184dc796d809e"
         );
         let shell = naming_key(
             made,
@@ -11942,7 +12392,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "ceed3fec7898f9835a66925ad00ffb6d288635950b8ef6e915b2879e1831f4dd"
+            "e5aa0951adc9d7d97627ece2332bdadfe5cd57c40d74ce68ba833e160325ca07"
         );
     }
 
@@ -11995,8 +12445,30 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "2f303e22ab17fda24385191e5445249532f8b91e3c892e63e0b310a28d6383fe"
+            "c2185f08d818be6a785d106505a9d21be72b10be792664824359e55ca7198531"
         );
+        // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
+        for (operation, want) in [
+            (
+                OpCode::Helix,
+                "d18b4c4f454d5ddb777f1d1e6d594d449a450ff50bdc19538a5122705aa27a76",
+            ),
+            (
+                OpCode::HelixCut,
+                "7dc2f9c154ba62fb0829538158981264761b4d16e7ae92466a0fff17ae3f0f02",
+            ),
+        ] {
+            let helix = Naming::Sweep(Arc::new(SweepNaming {
+                operation,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
     }
 
     /// A pattern's naming key, pinned as a sweep's is (M6.3's mutants: no test held its
@@ -12025,7 +12497,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "2c3a1052f05ec9dc6d7add0ef2b3e14a0efd81c19b66ce3daf10981d43772bc6"
+            "e1a0a9f3b01b9212ae34bdc632b48808c6002ab91eca1a5d93584c8aaa695f4f"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -12053,7 +12525,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "e04e8bd32574fd2f2887c3ab75bdd8b80139628fdf2c7a88243947d1b1dbc4f1"
+            "236b7a7fa2cb90532c409cbacb5f10b384c39453aabcd03c084b8de2794aebd8"
         );
     }
 
@@ -12080,7 +12552,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "260c31a173275da5fb1f6f193116ea9856a4e59643a1d4c42bd7b9785d7e799c"
+            "977b8d1a233b5141c00c9b58ef3ea782fcdb79cb3df48731f98ee6f3a6fc82a4"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -12610,7 +13082,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 9, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

@@ -148,6 +148,24 @@ mod ffi {
         tolerance: f64,
     }
 
+    /// A helix's turns and hand: `whole` turns and then `part` of one, each advancing `pitch`
+    /// along the axis, against it when `reversed`, left-handed when `left`.
+    struct HelixHow {
+        pitch: f64,
+        whole: u32,
+        part: f64,
+        left: bool,
+        reversed: bool,
+    }
+
+    /// Where a helix's axis lies against its face: its radius, how far the face's box centre
+    /// is from it along the direction the helix starts in, and how far its point is from the
+    /// face's plane.
+    struct HelixPlace {
+        radius: f64,
+        off_plane: f64,
+    }
+
     /// An offset face of a thick solid, and, of its points sampled, the distance to the
     /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
     /// from the thickness, NaN where OCCT's projection found no point.
@@ -520,6 +538,14 @@ mod ffi {
             angle: f64,
             history: &mut Vec<HistoryEntry>,
         ) -> Result<UniquePtr<Shape>>;
+        fn sweep_helix(
+            faces: &Shape,
+            origin: Point3,
+            direction: Point3,
+            how: HelixHow,
+            history: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn helix_place(faces: &Shape, origin: Point3, direction: Point3) -> Result<HelixPlace>;
         fn boolean(
             op: BooleanOp,
             base: &Shape,
@@ -1715,6 +1741,96 @@ pub fn revolution(
     swept(faces, solid, Operation::Revolve, &entries)
 }
 
+/// `faces`, one face (a profile's region, [`make_faces`]), swept along a helix about `axis`
+/// (its direction a unit vector, in the face's plane): `whole` turns and then `part` of one,
+/// each advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
+/// about the direction it advances in (docs/ports/helix.md, section 7.3). FreeCAD 1.1.3's
+/// angle-0 helix, the axis's point moved along the axis to the face's centre. The face is
+/// left as it was. The history has the face as its one input, numbered by turn
+/// (`History::helix_fault`).
+///
+/// Refused before OCCT: values [`silico_protocol::check_helix`] refuses, a shape that isn't
+/// one face, a profile of more edges, or more side faces, than the kernel builds
+/// ([`silico_protocol::check_helix_sides`]), an axis out of the face's plane (its direction or
+/// its point), and a helix steeper than OCCT can sweep
+/// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
+/// Refused after: OCCT's failure; a result that's empty, inside out, or invalid, as every
+/// operation's is checked (OCCT builds a helix whose turns nearly meet as an invalid solid);
+/// and one whose history isn't a helix's (`History::helix_fault`), as OCCT's failure, its
+/// cause the rule it breaks. Whether the profile is off the axis and its turns apart is the
+/// core's to check, from the sketch.
+pub fn helix(
+    faces: &Shape,
+    axis: &Axis,
+    pitch: f64,
+    whole: u32,
+    part: f64,
+    hand: silico_protocol::Hand,
+    reversed: bool,
+) -> Result<Built, KernelError> {
+    silico_protocol::check_helix(axis.origin, axis.direction, pitch, whole, part)
+        .map_err(|invalid| refused(None, invalid))?;
+    let _span = tracing::debug_span!("helix", pitch, whole, part).entered();
+    let normal = sweepable(faces)?;
+    let counts = ffi::count_elements(faces.get()?)?;
+    if counts.faces != 1 {
+        return Err(KernelError::new(Refusal::InvalidParameter {
+            parameter: "faces".to_owned(),
+            message: format!("a helix sweeps one face, got {}", counts.faces),
+        }));
+    }
+    let turns = silico_protocol::helix_turns(whole, part);
+    silico_protocol::check_helix_sides(counts.edges, turns)
+        .map_err(|invalid| refused(None, invalid))?;
+    silico_protocol::check_helix_axis_in_plane(normal, axis.direction)
+        .map_err(|invalid| refused(None, invalid))?;
+    let place = ffi::helix_place(faces.get()?, point3(axis.origin), point3(axis.direction))?;
+    silico_protocol::check_helix_axis_point(place.off_plane)
+        .map_err(|invalid| refused(None, invalid))?;
+    silico_protocol::check_helix_steepness(pitch, place.radius)
+        .map_err(|invalid| refused(None, invalid))?;
+    let how = ffi::HelixHow {
+        pitch,
+        whole,
+        part,
+        left: hand == silico_protocol::Hand::Left,
+        reversed,
+    };
+    let mut entries = Vec::new();
+    let solid = ffi::sweep_helix(
+        faces.get()?,
+        point3(axis.origin),
+        point3(axis.direction),
+        how,
+        &mut entries,
+    )
+    .map_err(|e| KernelError::from(e).during(Operation::Helix))?;
+    let built = swept(faces, solid, Operation::Helix, &entries)?;
+    // A result whose elements aren't a helix's, turn by turn, isn't the helix: OCCT's failure
+    // to sweep it, its cause the rule it breaks, not an invalid solid. (One whose elements
+    // ShapeFix_Solid's reshape dropped, 990 m from the axis, the bridge refuses alike.)
+    if let Some(fault) = built.history.helix_fault(turns) {
+        tracing::warn!(%fault, "the helix's result isn't a helix turn by turn");
+        return Err(helix_fault_refusal(&fault));
+    }
+    Ok(built)
+}
+
+/// A helix whose result breaks its history's rule, `fault`: OCCT's failure to sweep it, its
+/// cause the rule it breaks. No input known reaches it since the bridge reads its history
+/// through `ShapeFix_Solid`'s reshape by `Apply` (docs/ports/helix.md, section 7.3).
+fn helix_fault_refusal(fault: &str) -> KernelError {
+    KernelError::caused(
+        Refusal::Occt {
+            operation: Operation::Helix,
+            edges: Vec::new(),
+        },
+        Some(format!(
+            "the swept solid isn't a helix turn by turn: {fault}"
+        )),
+    )
+}
+
 /// A face for each of `regions`' regions, on its sketch's plane (an origin plane, or a
 /// face's frame, through the frame's origin), as the core sends them
 /// (docs/design/m3.5-profile.md): each curve one edge, each point one vertex the curves that
@@ -2822,8 +2938,28 @@ mod imports;
 #[cfg(test)]
 mod tests {
     use super::{
-        boolean_input, cells_of, copies_input, copies_with_tool_input, ffi, skipped_words,
+        Operation, Refusal, boolean_input, cells_of, copies_input, copies_with_tool_input, ffi,
+        helix_fault_refusal, skipped_words,
     };
+
+    #[test]
+    fn a_helix_that_breaks_its_rule_is_occts_failure_its_cause_the_rule() {
+        let error = helix_fault_refusal("Edge1 has turns' ends at turns [4], not [1, 2, 3, 4]");
+        assert_eq!(
+            error.refusal(),
+            &Refusal::Occt {
+                operation: Operation::Helix,
+                edges: Vec::new(),
+            }
+        );
+        assert_eq!(
+            error.cause(),
+            Some(
+                "the swept solid isn't a helix turn by turn: \
+                 Edge1 has turns' ends at turns [4], not [1, 2, 3, 4]"
+            )
+        );
+    }
 
     #[test]
     fn the_cells_are_each_pieces_holders_each_set_once_in_order_whatever_occts_order() {
