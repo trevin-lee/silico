@@ -23,7 +23,7 @@ use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{DraftStatus, DraftedData, ImageFault};
-use silico_protocol::{FaceOffset, LooseElements, OffsetStatus, ThickJoin};
+use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
 
 /// One request per operation. The match gives each variant its own index and every
 /// index must appear, so adding an `Op` without a case here fails: a missing arm doesn't
@@ -439,6 +439,25 @@ fn every_op() -> Vec<Op> {
             normal: [0.0, 0.0, 1.0],
             pull: [f64::MIN_POSITIVE, f64::INFINITY, -1.0],
         },
+        // A helix by each hand, with values at the edges of what's allowed and past them.
+        Op::HelixSweep {
+            faces: ShapeData::checked(Blob::inline(vec![4, 2]), true),
+            axis: AXIS,
+            pitch: 1.000_000_000_000_000_2e-7,
+            whole: u32::MAX,
+            part: 0.999_999_999,
+            hand: Hand::Right,
+            reversed: false,
+        },
+        Op::HelixSweep {
+            faces: ShapeData::unchecked(Blob::inline(vec![])),
+            axis: AXIS,
+            pitch: -0.0,
+            whole: 0,
+            part: 5e-324,
+            hand: Hand::Left,
+            reversed: true,
+        },
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -527,9 +546,15 @@ fn every_op() -> Vec<Op> {
             Op::Loft { closed: false, .. } => 54,
             Op::Loft { closed: true, .. } => 55,
             Op::Draft { .. } => 56,
+            Op::HelixSweep {
+                hand: Hand::Right, ..
+            } => 57,
+            Op::HelixSweep {
+                hand: Hand::Left, ..
+            } => 58,
         })
         .collect();
-    assert_eq!(indices, (0..57).collect(), "an operation has no case");
+    assert_eq!(indices, (0..59).collect(), "an operation has no case");
     ops
 }
 
@@ -1480,6 +1505,8 @@ fn every_op_has_its_own_name() {
             "Loft",
             "Loft",
             "Draft",
+            "HelixSweep",
+            "HelixSweep",
         ]
     );
 }

@@ -8,6 +8,8 @@
 
 use super::planes;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use silico_core::kernel::{
     ShapeSummary, SketchPlane,
 };
 use silico_core::pool::{KernelPool, Pending};
+use silico_protocol::{ElementKind, ElementRef, History};
 
 fn pool() -> KernelPool {
     KernelPool::start_on_demand(Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker")), 2).unwrap()
@@ -589,4 +592,438 @@ impl<K: Kernel> KernelSummary for K {
             done(self.submit(self.generation(), KernelRequest::summarize(shape)));
         summary.volume
     }
+}
+
+#[test]
+fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
+    // The fake numbers a helix its own way (OCCT's start face is its first, the fake's after
+    // the sides), but its counts are the kernel's, both keep the helix's rule, each element
+    // with the same role (where it came from, how, at which turn) bounds the same elements
+    // in both, and, for a profile symmetric about its centre's height, its volume, area, and
+    // (over whole turns) centre are the kernel's, its box holding the kernel's.
+    use silico_core::kernel::{Axis, Hand};
+    let real = pool();
+    let fake = FakeKernel::new(2).unwrap();
+    let z = Axis {
+        origin: [0.0, 0.0, -3.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let line = |start, end| Curve::Line { start, end };
+    let on_xz = |outer: Vec<Curve>| FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer,
+            holes: vec![],
+        }],
+    };
+    let disc = on_xz(vec![Curve::Circle {
+        center: [10.0, 0.0],
+        radius: 1.0,
+    }]);
+    let square = on_xz(vec![
+        line([9.5, -0.5], [10.5, -0.5]),
+        line([10.5, -0.5], [10.5, 0.5]),
+        line([10.5, 0.5], [9.5, 0.5]),
+        line([9.5, 0.5], [9.5, -0.5]),
+    ]);
+    let triangle = on_xz(vec![
+        line([10.0, 0.0], [11.0, 0.0]),
+        line([11.0, 0.0], [10.0, 1.0]),
+        line([10.0, 1.0], [10.0, 0.0]),
+    ]);
+    let summary = |kernel: &dyn Fn(KernelRequest<ShapeSummary>) -> ShapeSummary,
+                   shape: &ShapeData| { kernel(KernelRequest::summarize(shape)) };
+    // Loops of two edges, as an outline and as a hole, and holes of one: their roles alone.
+    let half_disc = |reversed: bool| {
+        let arc = |start, end, from, to| Curve::Arc {
+            center: [10.0, 0.0],
+            start,
+            end,
+            radius: 1.0,
+            start_angle: from,
+            end_angle: to,
+        };
+        let half = std::f64::consts::FRAC_PI_2;
+        if reversed {
+            vec![
+                line([10.0, -1.0], [10.0, 1.0]),
+                arc([10.0, 1.0], [10.0, -1.0], half, -half),
+            ]
+        } else {
+            vec![
+                arc([10.0, -1.0], [10.0, 1.0], -half, half),
+                line([10.0, 1.0], [10.0, -1.0]),
+            ]
+        }
+    };
+    let half = on_xz(half_disc(false));
+    let holed = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![
+                line([9.0, -1.5], [12.0, -1.5]),
+                line([12.0, -1.5], [12.0, 1.5]),
+                line([12.0, 1.5], [9.0, 1.5]),
+                line([9.0, 1.5], [9.0, -1.5]),
+            ],
+            holes: vec![half_disc(true)],
+        }],
+    };
+    let annulus = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 2.0,
+            }],
+            holes: vec![vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 1.0,
+            }]],
+        }],
+    };
+    for (what, sent, symmetric, profile_area) in [
+        ("disc", &disc, true, PI),
+        ("square", &square, true, 1.0),
+        ("triangle", &triangle, false, 0.5),
+        ("half disc", &half, false, PI / 2.0),
+        (
+            "square with a half-disc hole",
+            &holed,
+            false,
+            9.0 - PI / 2.0,
+        ),
+        ("annulus", &annulus, false, 3.0 * PI),
+    ] {
+        for (whole, part, hand, reversed) in [
+            (4, 0.0, Hand::Right, false),
+            (3, 0.0, Hand::Left, true),
+            (2, 0.5, Hand::Left, true),
+            (0, 0.25, Hand::Right, true),
+        ] {
+            let helix = |faces: &ShapeData| {
+                KernelRequest::helix(faces, z, 5.0, whole, part, hand, reversed).unwrap()
+            };
+            let real_faces =
+                done(real.submit(real.generation(), KernelRequest::make_faces(sent).unwrap()));
+            let fake_faces =
+                done(fake.submit(fake.generation(), KernelRequest::make_faces(sent).unwrap()));
+            let real_swept = done(real.submit(real.generation(), helix(&real_faces.shape)));
+            let fake_swept = done(fake.submit(fake.generation(), helix(&fake_faces.shape)));
+            let turns = silico_protocol::helix_turns(whole, part);
+            let name = format!("{what}, {whole} and {part} turns");
+            assert_eq!(
+                fake_swept.history.result, real_swept.history.result,
+                "{name}"
+            );
+            assert_eq!(real_swept.history.helix_fault(turns), None, "{name}");
+            assert_eq!(fake_swept.history.helix_fault(turns), None, "{name}");
+            assert_eq!(
+                helix_adjacency(&fake_swept.history),
+                helix_adjacency(&real_swept.history),
+                "{name}: the elements by their roles"
+            );
+            if symmetric {
+                let real_summary = summary(
+                    &|r| done(real.submit(real.generation(), r)),
+                    &real_swept.shape,
+                );
+                let fake_summary = summary(
+                    &|r| done(fake.submit(fake.generation(), r)),
+                    &fake_swept.shape,
+                );
+                let (fake_volume, real_volume) = (fake_summary.volume, real_summary.volume);
+                assert!(
+                    (fake_volume - real_volume).abs() <= 1e-5 * real_volume,
+                    "{name}: the fake's {fake_volume}, the kernel's {real_volume}"
+                );
+                // The fake's side area is its outline's length times its centre's helix's,
+                // which leaves out the outline's own rise: the area element is
+                // √(dl²(4π²u² + p²) − p²dz²), so on a disc or a square, whose outline rises
+                // along half its length on the whole, the fake's sides run high by
+                // p²/(4(4π²r̄² + p²)) of themselves, 1.57e-3 here. Past that, they agree
+                // within 2e-4 (the outline's spread about r̄, (r/r̄)² at 1 in 10).
+                let (fake_area, real_area) = (fake_summary.area, real_summary.area);
+                let (pitch, r) = (5.0f64, 10.0f64);
+                let rise = pitch * pitch / (4.0 * (4.0 * PI * PI * r * r + pitch * pitch));
+                let sides = fake_area - 2.0 * profile_area;
+                assert!(
+                    (fake_area - real_area - sides * rise).abs() <= 2e-4 * real_area,
+                    "{name}: the fake's area {fake_area}, the kernel's {real_area}"
+                );
+                let [real_low, real_high] = real_summary.bounds.unwrap();
+                let [fake_low, fake_high] = fake_summary.bounds.unwrap();
+                let side = (0..3)
+                    .map(|k| real_high[k] - real_low[k])
+                    .fold(0.0, f64::max);
+                for k in 0..3 {
+                    assert!(
+                        fake_low[k] <= real_low[k] + 1e-9 && fake_high[k] >= real_high[k] - 1e-9,
+                        "{name}: the fake's box {:?} doesn't hold the kernel's {:?}",
+                        fake_summary.bounds,
+                        real_summary.bounds
+                    );
+                    assert!(
+                        fake_high[k] - fake_low[k] <= 3.0 * side,
+                        "{name}: the fake's box {:?} is far larger than the kernel's {:?}",
+                        fake_summary.bounds,
+                        real_summary.bounds
+                    );
+                }
+                if part == 0.0 {
+                    // Whole turns put the centre on the axis, halfway up (or down) the
+                    // helix's height from the profile's centre.
+                    let scale = (0..3)
+                        .map(|k| (real_high[k] - real_low[k]) * (real_high[k] - real_low[k]))
+                        .sum::<f64>()
+                        .sqrt();
+                    for k in 0..3 {
+                        assert!(
+                            (fake_summary.center[k] - real_summary.center[k]).abs() <= 1e-5 * scale,
+                            "{name}: the fake's centre {:?}, the kernel's {:?}",
+                            fake_summary.center,
+                            real_summary.center
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // What the kernel refuses of a helix, the fake refuses the same way: too steep, an axis
+    // out of the plane (its direction or its point), two faces, too many side faces, and too
+    // many edges.
+    let near = on_xz(vec![Curve::Circle {
+        center: [1.0, 0.0],
+        radius: 0.25,
+    }]);
+    let two = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![disc.regions[0].clone(), square.regions[0].clone()],
+    };
+    let along_normal = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 1.0, 0.0],
+    };
+    let off_the_plane = Axis {
+        origin: [0.0, 1.0, 0.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let polygon = |n: u32| {
+        let corner = |i: u32| {
+            let a = std::f64::consts::TAU * f64::from(i % n) / f64::from(n);
+            [10.0 + 0.4 * libm::cos(a), 0.4 * libm::sin(a)]
+        };
+        on_xz((0..n).map(|i| line(corner(i), corner(i + 1))).collect())
+    };
+    let (twenty_one, five_hundred_and_one) = (polygon(21), polygon(501));
+    for (what, sent, axis, pitch, whole) in [
+        ("too steep", &near, z, 200.0, 4),
+        ("an axis along the normal", &disc, along_normal, 5.0, 4),
+        ("an axis point off the plane", &disc, off_the_plane, 5.0, 4),
+        ("two faces", &two, z, 5.0, 4),
+        ("21 edges at 100 turns", &twenty_one, z, 5.0, 100),
+        ("501 edges", &five_hundred_and_one, z, 5.0, 1),
+    ] {
+        let refused = helix_refusal(&real, sent, axis, pitch, whole);
+        assert_eq!(refused.0, silico_core::ErrorCode::InvalidInput, "{what}");
+        assert_eq!(
+            helix_refusal(&fake, sent, axis, pitch, whole),
+            refused,
+            "{what}"
+        );
+    }
+}
+
+/// A helix's elements by their roles: each face's edges, outer edges, each edge's vertices,
+/// and the solid's faces, every element named by where it came from in the profile, how
+/// (its start, or generated at a turn, and of which kind), so two kernels that number them
+/// differently can be compared.
+fn helix_adjacency(history: &History) -> BTreeSet<String> {
+    let mut roles: BTreeMap<ElementRef, String> = BTreeMap::new();
+    let [input] = history.inputs.as_slice() else {
+        panic!("not one input")
+    };
+    for (kind, fates) in [
+        ("face", &input.faces),
+        ("edge", &input.edges),
+        ("vertex", &input.vertices),
+    ] {
+        for (n, fate) in (1..).zip(fates) {
+            for (how, reported) in fate
+                .modified
+                .iter()
+                .map(|r| ("start", r))
+                .chain(fate.generated.iter().map(|r| ("at", r)))
+            {
+                let role = format!(
+                    "{kind}{n} {how} {} {:?}",
+                    reported.position, reported.element.kind
+                );
+                assert!(
+                    roles.insert(reported.element, role).is_none(),
+                    "{:?} has two roles",
+                    reported.element
+                );
+            }
+        }
+    }
+    let role = |kind, index: u32| -> String {
+        roles
+            .get(&ElementRef { kind, index })
+            .cloned()
+            .unwrap_or_else(|| panic!("{kind:?}{index} has no role"))
+    };
+    let t = &history.topology;
+    let mut facts = BTreeSet::new();
+    for (lists, owner, member, how) in [
+        (
+            &t.face_edges,
+            ElementKind::Face,
+            ElementKind::Edge,
+            "bounds",
+        ),
+        (
+            &t.outer_edges,
+            ElementKind::Face,
+            ElementKind::Edge,
+            "outer of",
+        ),
+        (
+            &t.edge_vertices,
+            ElementKind::Edge,
+            ElementKind::Vertex,
+            "ends",
+        ),
+        (
+            &t.solid_faces,
+            ElementKind::Solid,
+            ElementKind::Face,
+            "faces",
+        ),
+    ] {
+        for (n, list) in (1..).zip(lists) {
+            for &m in list {
+                facts.insert(format!("{} {how} {}", role(member, m), role(owner, n)));
+            }
+        }
+    }
+    facts
+}
+
+/// What `kernel` refuses of `whole` turns at `pitch` of `sent`'s faces about `axis`: its code
+/// and parameter.
+fn helix_refusal<K: Kernel>(
+    kernel: &K,
+    sent: &FaceRegions,
+    axis: silico_core::kernel::Axis,
+    pitch: f64,
+    whole: u32,
+) -> (silico_core::ErrorCode, Option<String>) {
+    let faces = done(kernel.submit(
+        kernel.generation(),
+        KernelRequest::make_faces(sent).unwrap(),
+    ));
+    let request = KernelRequest::helix(
+        &faces.shape,
+        axis,
+        pitch,
+        whole,
+        0.0,
+        silico_core::kernel::Hand::Right,
+        false,
+    )
+    .unwrap();
+    let error = kernel
+        .submit(kernel.generation(), request)
+        .wait_timeout(Duration::from_secs(60))
+        .unwrap_or_else(|_| panic!("no outcome within a minute"))
+        .done()
+        .expect("superseded")
+        .unwrap_err();
+    (error.code(), error.parameter().map(str::to_owned))
+}
+
+#[test]
+fn the_fakes_helix_box_reaches_its_farthest_corner_and_its_steepness_reads_its_centre() {
+    // The fake's helix, worked by hand from its own rule (mutants of #667 survived both):
+    // its box is its centre ± (the profile box's farthest corner from the axis's point, plus
+    // half the height), its centre on the axis, half the height up from the profile's; and
+    // its steepness is measured from the profile box's centre to the axis.
+    use silico_core::kernel::{Axis, Hand};
+    let fake = FakeKernel::new(2).unwrap();
+    let square = |x: [f64; 2], y: [f64; 2]| {
+        let line = |start, end| Curve::Line { start, end };
+        FaceRegions {
+            plane: SketchPlane::Xz,
+            regions: vec![Region {
+                outer: vec![
+                    line([x[0], y[0]], [x[1], y[0]]),
+                    line([x[1], y[0]], [x[1], y[1]]),
+                    line([x[1], y[1]], [x[0], y[1]]),
+                    line([x[0], y[1]], [x[0], y[0]]),
+                ],
+                holes: vec![],
+            }],
+        }
+    };
+    let sweep = |sent: &FaceRegions, axis: Axis, pitch: f64| {
+        let faces = done(fake.submit(fake.generation(), KernelRequest::make_faces(sent).unwrap()));
+        let request =
+            KernelRequest::helix(&faces.shape, axis, pitch, 4, 0.0, Hand::Right, false).unwrap();
+        fake.submit(fake.generation(), request)
+            .wait_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no outcome within a minute"))
+            .done()
+            .expect("superseded")
+    };
+    let z = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    // A square x 9 to 11 on xz, z 2 to 4 (its farthest corner (11, 0, 4), all its highs) and
+    // z -4 to -2 (its farthest (11, 0, -4), high in x and low in z), 4 turns at pitch 5: the
+    // height 20, the reach √(11² + 4²) + 10, the centre z 3 + 10 and -3 + 10.
+    let reach = 137f64.sqrt() + 10.0;
+    for (y, centre) in [([2.0, 4.0], 13.0), ([-4.0, -2.0], 7.0)] {
+        let swept = sweep(&square([9.0, 11.0], y), z, 5.0).unwrap();
+        let summary = done(fake.submit(fake.generation(), KernelRequest::summarize(&swept.shape)));
+        let [low, high] = summary.bounds.unwrap();
+        let want = [
+            [-reach, -reach, centre - reach],
+            [reach, reach, centre + reach],
+        ];
+        for k in 0..3 {
+            assert!(
+                (low[k] - want[0][k]).abs() <= 1e-12 && (high[k] - want[1][k]).abs() <= 1e-12,
+                "z {y:?}: the box [{low:?}, {high:?}], by hand {want:?}"
+            );
+        }
+    }
+    // The same square, z 2 to 4, about the z axis through (2, 0, 0): its corners from that
+    // point x 7 to 9 and z 2 to 4, the farthest (9, 0, 4), √97 from it; the centre (2, 0, 13),
+    // on the axis, 3 + 10 up. (From the point's mirror, the farthest would be √185.)
+    let off = Axis {
+        origin: [2.0, 0.0, 0.0],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let reach = 97f64.sqrt() + 10.0;
+    let swept = sweep(&square([9.0, 11.0], [2.0, 4.0]), off, 5.0).unwrap();
+    let summary = done(fake.submit(fake.generation(), KernelRequest::summarize(&swept.shape)));
+    let [low, high] = summary.bounds.unwrap();
+    let want = [
+        [2.0 - reach, -reach, 13.0 - reach],
+        [2.0 + reach, reach, 13.0 + reach],
+    ];
+    for k in 0..3 {
+        assert!(
+            (low[k] - want[0][k]).abs() <= 1e-12 && (high[k] - want[1][k]).abs() <= 1e-12,
+            "off the origin: the box [{low:?}, {high:?}], by hand {want:?}"
+        );
+    }
+    // A square x 9 to 11, z -1 to 1, about the same axis: its centre 8 from the axis, so a
+    // pitch of 150 × 8 = 1200 at most: 1199 builds, 1201 is too steep.
+    let centred = square([9.0, 11.0], [-1.0, 1.0]);
+    assert!(sweep(&centred, off, 1199.0).is_ok());
+    let error = sweep(&centred, off, 1201.0).unwrap_err();
+    assert_eq!(error.parameter(), Some("pitch"), "{error:?}");
 }

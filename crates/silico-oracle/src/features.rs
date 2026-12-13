@@ -459,6 +459,7 @@ fn chain<'a>(
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
+            | Operation::HelixCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
@@ -585,6 +586,8 @@ fn tolerance(
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
+            // A helix's sides are swept surfaces, approximated.
+            Operation::Helix { .. } | Operation::HelixCut { .. } => true,
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }

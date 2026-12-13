@@ -24,8 +24,8 @@ use silico_core::command::wire::{self, Json, Layout, Named};
 use silico_core::command::{Revision, Running, SessionId, Sessions, TextAnswer};
 use silico_core::document::json::{Node, Value};
 use silico_core::document::{
-    ANGLE_DECIMALS, Angle, Extent, FeatureId, Length, PadExtent, Plane, PocketExtent, SweepFeature,
-    TurnExtent, read_extent,
+    ANGLE_DECIMALS, Angle, Extent, FeatureId, HelixExtent, Length, PadExtent, Plane, PocketExtent,
+    SweepFeature, TurnExtent, read_extent,
 };
 use silico_core::kernel::{Clients, SketchPlane};
 use silico_core::sketch_states::SketchState;
@@ -551,6 +551,9 @@ fn extent_words(extent: Extent) -> String {
         Extent::Turn(TurnExtent::Symmetric { angle }) => {
             format!("Symmetric · {}", degrees(angle))
         }
+        Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. }) => {
+            format!("Pitch · {} mm, height {} mm", mm(pitch), mm(height))
+        }
     }
 }
 
@@ -710,7 +713,7 @@ mod tests {
         regions: usize,
     ) -> SketchRead {
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 8, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 9, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
         );
         let document = silico_core::document::read(text.as_bytes()).unwrap();
         let Operation::Sketch(members) = document.features[0].operation.clone() else {
@@ -1233,7 +1236,7 @@ mod tests {
         let path = dir.path().join("part.silico");
         std::fs::write(
             &path,
-            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 8, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
+            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 9, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
         )
         .unwrap();
         let kernel = std::sync::Arc::new(silico_core::fake::FakeKernel::new(1).unwrap());
@@ -1274,8 +1277,9 @@ mod tests {
         // primitives, which the app makes none of, the patterns and mirror (M6.2), whose
         // rows come with their rebuild and their dialogs, past M6.3, the shell (M6.10), whose
         // rows come with its dialog (M6.11), the hole (M6.12), whose rows come with its
-        // dialog (M6.13), and the construction plane, whose rows come with its dialog
-        // (docs/ports/construction-planes.md, Planes 4).
+        // dialog (M6.13), the construction plane, whose rows come with its dialog
+        // (docs/ports/construction-planes.md, Planes 4), and the helix and helix cut, whose
+        // rows come with their dialog (docs/ports/helix.md, Helix 5).
         let none = [
             "box",
             "cylinder",
@@ -1288,6 +1292,8 @@ mod tests {
             "shell",
             "hole",
             "plane",
+            "helix",
+            "helix_cut",
         ];
         for kind in silico_core::document::FEATURE_TYPES {
             assert_eq!(has_parameters(kind), !none.contains(&kind), "{kind}");

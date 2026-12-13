@@ -597,6 +597,8 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Helix { .. }
+        | Operation::HelixCut { .. }
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
         | Operation::Mirror { .. }
