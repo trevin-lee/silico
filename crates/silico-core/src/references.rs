@@ -64,6 +64,11 @@ impl EdgeNames {
             .or_insert_with(|| (position, name.to_owned()));
     }
 
+    /// Every element named, by number, in increasing order.
+    pub(crate) fn numbers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.keys().copied()
+    }
+
     /// Edge `edge`'s place in `edges` and its name, if the document names it.
     pub(crate) fn get(&self, edge: u32) -> Option<(usize, &str)> {
         self.0

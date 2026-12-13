@@ -209,10 +209,10 @@ fn run(cases: &[Case]) -> Digests {
 }
 
 /// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
-/// case's (M6.10), every hole case's (M6.12), and every plane case's (Planes 3): each
-/// document rebuilt by recompute on a fresh pool and sketch worker, each case's solid as its
-/// feature built it (its last step's history), digested on a fresh worker, under the case's
-/// name.
+/// case's (M6.10), every hole case's (M6.12), every plane case's (Planes 3), and every
+/// draft case's (M6.16): each document rebuilt by recompute on a fresh pool and sketch
+/// worker, each case's solid as its feature built it (its last step's history), digested on
+/// a fresh worker, under the case's name.
 fn run_features() -> Digests {
     let dir = Path::new(CASES);
     let mut digests = digests_of_cases(&features::load(dir).unwrap().unwrap());
@@ -220,11 +220,13 @@ fn run_features() -> Digests {
     let shells = digests_of_cases(&features::load_shells(dir).unwrap().unwrap());
     let holes = digests_of_cases(&features::load_holes(dir).unwrap().unwrap());
     let planes = digests_of_cases(&features::load_planes(dir).unwrap().unwrap());
+    let drafts = digests_of_cases(&features::load_drafts(dir).unwrap().unwrap());
     for (name, found) in patterns
         .into_iter()
         .chain(shells)
         .chain(holes)
         .chain(planes)
+        .chain(drafts)
     {
         assert!(
             digests.insert(name.clone(), found).is_none(),

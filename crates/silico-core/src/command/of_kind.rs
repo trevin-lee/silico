@@ -1,5 +1,5 @@
 //! A feature of one kind, by the ID a read's request names it by: the one lookup the reads
-//! of a feature of a kind share (`sketch`, `pattern`, `plane`), so each refuses alike. A
+//! of a feature of a kind share (`sketch`, `pattern`, `plane`, `draft`), so each refuses alike. A
 //! feature the document doesn't have, or one of another kind, is `invalid_input` naming
 //! the request's field, the document's first [`CANDIDATES`] features of the kind, in
 //! timeline order, the candidates (as a chain's edit offers its bases); a suppressed one,

@@ -38,6 +38,13 @@
 //! `MapReversed`, is written by hand in its note ([`Attachment`]), from section 7.3's frame
 //! worked by hand, never read from Silico's model; a sketch's offset may move it only within
 //! its datum's plane, which the harness checks here and again in FreeCAD's build.
+//!
+//! Draft cases (M6.16, docs/ports/draft.md, section 7.7) are a sixth document, [`DRAFTS`]:
+//! each draft is a case, built by FreeCAD as PartDesign's `Draft` (`Refine = False`, no
+//! `PullDirection`, so the pull is the neutral plane's normal), its faces, and a neutral
+//! face, found in FreeCAD's build of its base by their geometry, and `Reversed` turned round
+//! where a neutral face's surface axis points into the solid, against Silico's outward
+//! normal (decision 1).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -171,6 +178,10 @@ impl Attachment {
         self.offset[2] == 0.0 && (self.angle == 0.0 || (x == 0.0 && y == 0.0))
     }
 }
+
+/// The file of draft cases in an oracle directory (M6.16): a Silico document, whose drafts
+/// are cases as its pads are.
+pub const DRAFTS: &str = "drafts.silico";
 
 /// What a case's note says its feature's solid measures, after `Expected: `: `volume V`,
 /// and as the source gives them `area A`, `faces F`, `edges E`, `vertices N`, `box X0 Y0 Z0
@@ -311,6 +322,12 @@ pub fn load_holes(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, HOLES)
 }
 
+/// The cases in `dir`'s [`DRAFTS`], as [`load`] reads [`FILE`]'s, each draft a case too;
+/// none if it has none.
+pub fn load_drafts(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, DRAFTS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -351,7 +368,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, or shell, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, pattern, mirror, shell, or draft, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -398,7 +415,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
 }
 
 /// A pad, pocket, revolve, groove, or hole (each a feature of a sketch), a linear pattern,
-/// polar pattern, or mirror, or a shell: what a case is.
+/// polar pattern, or mirror, a shell, or a draft: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -407,6 +424,7 @@ fn is_case(operation: &Operation) -> bool {
                 | Operation::PolarPattern { .. }
                 | Operation::Mirror { .. }
                 | Operation::Shell { .. }
+                | Operation::Draft { .. }
         )
 }
 
@@ -464,6 +482,7 @@ fn chain<'a>(
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
+            | Operation::Draft { base, .. }
             | Operation::Hole { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -584,6 +603,9 @@ fn tolerance(
             // The arc join rounds where offset faces part with tubes and balls; the
             // intersection join extends planes into planes.
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
+            // A draft turns planes into planes, and cylinders and cones into cones: what it
+            // drafts is as curved as its base, already counted.
+            Operation::Draft { .. } => false,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
             // A helix's sides are swept surfaces, approximated.
@@ -660,6 +682,8 @@ pub enum PartDesignFeature {
         attachment: Attachment,
         geometry: Vec<SketchGeometry>,
     },
+    /// A Draft (M6.16): no `PullDirection`, unrefined.
+    Draft(Draft),
 }
 
 /// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
@@ -672,6 +696,20 @@ pub struct Datum {
     pub support: Vec<Reference>,
     pub at: Option<f64>,
     pub attachment: Attachment,
+}
+
+/// A Draft, in FreeCAD's terms: the faces it drafts (each an element of its base, the
+/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, or a
+/// planar face of its base), and `Reversed`, as Silico stores it: the harness turns it round
+/// where FreeCAD's neutral face's axis points against Silico's outward normal (`neutral`'s
+/// `corrected`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Draft {
+    pub id: String,
+    pub faces: Vec<Reference>,
+    pub angle: f64,
+    pub neutral: Reference,
+    pub reversed: bool,
 }
 
 /// A Hole, in FreeCAD's terms (docs/ports/hole.md, section 1): its sketch, `Diameter`,
@@ -1126,6 +1164,27 @@ fn part_design(
                 ShellJoin::Intersection => "Intersection",
             },
         })),
+        Operation::Draft {
+            base,
+            faces,
+            angle,
+            neutral,
+            reversed,
+        } => Ok(PartDesignFeature::Draft(Draft {
+            id,
+            faces: faces
+                .iter()
+                .map(|face| element(base, face.as_str()))
+                .collect(),
+            angle: angle.degrees(),
+            neutral: match neutral {
+                OriginOrName::Origin(plane) => Reference::Origin {
+                    role: origin_plane(*plane),
+                },
+                OriginOrName::Name(name) => element(base, name.as_str()),
+            },
+            reversed: *reversed,
+        })),
         Operation::Hole {
             sketch,
             diameter,
@@ -1456,7 +1515,7 @@ pub(crate) fn describe_model(
 
 impl PartDesignFeature {
     /// A pattern's direction, axis, or plane references, a thickness's faces removed, or a
-    /// datum's support; none for any other feature.
+    /// datum's support, or a draft's faces and its neutral plane; none for any other feature.
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             PartDesignFeature::LinearPattern(p) => {
@@ -1466,6 +1525,7 @@ impl PartDesignFeature {
             PartDesignFeature::Mirrored(m) => vec![&m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter().collect(),
             PartDesignFeature::Datum(d) => d.support.iter().collect(),
+            PartDesignFeature::Draft(d) => d.faces.iter().chain([&d.neutral]).collect(),
             _ => Vec::new(),
         }
     }
@@ -1479,6 +1539,7 @@ impl PartDesignFeature {
             PartDesignFeature::Mirrored(m) => vec![&mut m.plane],
             PartDesignFeature::Thickness(t) => t.faces.iter_mut().collect(),
             PartDesignFeature::Datum(d) => d.support.iter_mut().collect(),
+            PartDesignFeature::Draft(d) => d.faces.iter_mut().chain([&mut d.neutral]).collect(),
             _ => Vec::new(),
         }
     }

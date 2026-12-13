@@ -1250,6 +1250,7 @@ fn a_kept_refusal_of_a_kind_this_silico_doesnt_know_is_an_entry_that_doesnt_hold
         valid: bool,
         history: Option<History>,
         measure: LaterMeasure,
+        drafted: Option<Vec<u32>>,
     }
     // The variant number postcard gives a damaged B-rep's refusal (no fields of its own).
     let known = postcard::to_allocvec(&Refusal::BrepCorrupted).unwrap();
@@ -1272,6 +1273,7 @@ fn a_kept_refusal_of_a_kind_this_silico_doesnt_know_is_an_entry_that_doesnt_hold
                     cause: None,
                 },
             },
+            drafted: entry.drafted,
         };
         std::fs::write(&path, encode(&dir.0, &later)).unwrap();
         let next = session(&dir.0);
