@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
+use silico_core::elements::{Geometry, elements};
 use silico_core::fake::FakeSketches;
-use silico_core::kernel::ElementKind;
+use silico_core::kernel::{EdgeDescription, ElementKind};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 
@@ -606,5 +607,330 @@ fn sections_doubling_back_are_refused_on_the_real_kernel_too_and_just_past_is_bu
         } else {
             near("past", built(&model, "k0000001").0, 2050.0, 1e-9);
         }
+    }
+}
+
+/// The element of built feature `feature` named `name` (its own name or an alias), as the
+/// rebuild described it.
+fn element(model: &Model, feature: &str, name: &str) -> Geometry {
+    let map = model.element_map(&id(feature)).unwrap();
+    let described = model.description(&id(feature)).unwrap().clone();
+    elements(map, described)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name.to_string() == name || e.aliases.iter().any(|a| a.to_string() == name))
+        .unwrap_or_else(|| panic!("no {name} in {feature}"))
+        .geometry
+}
+
+/// Every edge of built feature `feature`, as the rebuild described it.
+fn edges(model: &Model, feature: &str) -> Vec<EdgeDescription> {
+    model.description(&id(feature)).unwrap().edges.clone()
+}
+
+fn close(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() <= within)
+}
+
+/// The far end of the edge with one end at `from`: its only edge to another height.
+fn side_from(model: &Model, feature: &str, from: [f64; 3]) -> [f64; 3] {
+    let ends: Vec<[f64; 3]> = edges(model, feature)
+        .iter()
+        .filter_map(|e| {
+            if close(e.start, from, 1e-6) && (e.end[2] - from[2]).abs() > 1.0 {
+                Some(e.end)
+            } else if close(e.end, from, 1e-6) && (e.start[2] - from[2]).abs() > 1.0 {
+                Some(e.start)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(ends.len(), 1, "{from:?}: {ends:?}");
+    ends[0]
+}
+
+/// `corners` from corner `first`, counter-clockwise as given or clockwise.
+fn drawn(corners: &[[f64; 2]], first: usize, clockwise: bool) -> Vec<[f64; 2]> {
+    let mut corners = corners.to_vec();
+    corners.rotate_left(first);
+    if clockwise {
+        corners.reverse();
+    }
+    corners
+}
+
+#[test]
+fn l1_unit_squares_on_xy_and_xz_loft_to_one_however_either_was_drawn() {
+    // TestLoft's unit squares: [0, 1]² on XY, and (0, 1) to (1, 2) on XZ (x +X, y +Z): each
+    // point (x, y, 0) ruled to (x, 0, 1 + y), whose Jacobian 1 + y − t integrates to 1.
+    let engine = engine();
+    let low = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let high = [[0.0, 1.0], [1.0, 1.0], [1.0, 2.0], [0.0, 2.0]];
+    let mut ways = Vec::new();
+    for first in 0..4 {
+        for clockwise in [false, true] {
+            ways.push((drawn(&low, first, clockwise), high.to_vec()));
+            ways.push((low.to_vec(), drawn(&high, first, clockwise)));
+        }
+    }
+    for (bottom, top) in ways {
+        let features = vec![
+            polygon("s0000001", "xy", &bottom),
+            polygon("s0000002", "xz", &top),
+            loft("loft", &["s0000001", "s0000002"], true, false),
+        ];
+        let (volume, f, e, v, valid) = built(&publish(&engine, &features), "k0000001");
+        near(&format!("L1 {bottom:?} {top:?}"), volume, 1.0, 1e-7);
+        assert_eq!((f, e, v, valid), (6, 12, 8, true), "{bottom:?} {top:?}");
+    }
+}
+
+#[test]
+fn a_reversed_sections_plane_lofts_corner_to_corner() {
+    // Squares 10 and 20 30 apart, the second sketch's plane reversed: still the frustum,
+    // 7,000, each corner to its own (a twist would lose volume).
+    let engine = engine();
+    for ruled in [true, false] {
+        let features = vec![
+            square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+            offset("w0000002", 30.0),
+            on(
+                square("s0000002", 20.0, [0.0, 0.0], 0.0, 0, false),
+                "w0000002",
+                true,
+            ),
+            loft("loft", &["s0000001", "s0000002"], ruled, false),
+        ];
+        let (volume, f, e, v, valid) = built(&publish(&engine, &features), "k0000001");
+        near("reversed", volume, 7000.0, 1e-9);
+        assert_eq!((f, e, v, valid), (6, 12, 8, true));
+    }
+}
+
+#[test]
+fn l7s_side_edge_from_5_minus_5_ends_at_5_root_2_0_20_however_drawn_or_reversed() {
+    // The counter-clockwise twist: whichever corner and way the first square was drawn, and
+    // with either section's plane reversed (each square symmetric, so the same solid).
+    let engine = engine();
+    let top = [5.0 * SQRT2, 0.0, 20.0];
+    for first in 0..4 {
+        for clockwise in [false, true] {
+            for reversed in [None, Some(0), Some(1)] {
+                let bottom = square("s0000001", 10.0, [0.0, 0.0], 0.0, first, clockwise);
+                let turned = square("s0000002", 10.0, [0.0, 0.0], 45.0, 0, false);
+                let mut features = vec![
+                    offset("w0000001", 0.0),
+                    on(bottom, "w0000001", reversed == Some(0)),
+                    offset("w0000002", 20.0),
+                    on(turned, "w0000002", reversed == Some(1)),
+                ];
+                features.push(loft("loft", &["s0000001", "s0000002"], true, false));
+                let model = publish(&engine, &features);
+                let what = format!("{first} {clockwise} {reversed:?}");
+                near(
+                    &what,
+                    built(&model, "k0000001").0,
+                    1000.0 / 3.0 * (4.0 + SQRT2),
+                    1e-7,
+                );
+                let end = side_from(&model, "k0000001", [5.0, -5.0, 0.0]);
+                assert!(close(end, top, 1e-6), "{what}: {end:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_square_a_millionth_of_a_radian_either_side_of_45_degrees_twists_to_its_nearer_walk() {
+    // At 45° − 1e-6 rad the corner at (5, −5) goes counter-clockwise to the corner just
+    // below +X; at 45° + 1e-6 rad, clockwise to the one just past −Y. No tie at 1e-9.
+    let engine = engine();
+    let r = 5.0 * SQRT2;
+    for (sign, want) in [(-1.0, 0.0), (1.0, -90.0)] {
+        let turn = 45.0 + sign * 1e-6f64.to_degrees();
+        let features = lofted(
+            vec![
+                (
+                    square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+                    "s0000001",
+                    0.0,
+                ),
+                (
+                    square("s0000002", 10.0, [0.0, 0.0], turn, 0, false),
+                    "s0000002",
+                    20.0,
+                ),
+            ],
+            true,
+        );
+        let model = publish(&engine, &features);
+        let a = (want + sign * 1e-6f64.to_degrees()).to_radians();
+        let expected = [r * libm::cos(a), r * libm::sin(a), 20.0];
+        let end = side_from(&model, "k0000001", [5.0, -5.0, 0.0]);
+        assert!(
+            close(end, expected, 1e-5),
+            "{turn}: {end:?} against {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn l6s_walls_keep_their_names_with_the_circle_moved_below_the_square() {
+    // The cut side's wall from the corner (5, −5) is named by that corner whether the circle
+    // is 20 above or 20 below: the start is taken in the first sketch's frame, not along the
+    // loft's direction (which reverses).
+    let engine = engine();
+    let from_corner = "k0000001.loft.Face(G s0000001.sketch.Vertex.pa000002, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)";
+    let from_vertex = "k0000001.loft.Face(G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001), G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)";
+    for z in [20.0, -20.0] {
+        let features = lofted(
+            vec![
+                (
+                    square("s0000001", 10.0, [0.0, 0.0], 0.0, 0, false),
+                    "s0000001",
+                    0.0,
+                ),
+                (
+                    circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+                    "s0000002",
+                    z,
+                ),
+            ],
+            true,
+        );
+        let model = publish(&engine, &features);
+        near(
+            &format!("L6 at {z}"),
+            built(&model, "k0000001").0,
+            20.0 / 3.0 * (100.0 + 25.0 * PI + 200.0 * SQRT2 / PI),
+            1e-9,
+        );
+        let Geometry::Face(low) = element(&model, "k0000001", from_corner) else {
+            panic!("{z}");
+        };
+        assert!(low.centroid[1] < -1.0, "{z}: {:?}", low.centroid);
+        let Geometry::Face(high) = element(&model, "k0000001", from_vertex) else {
+            panic!("{z}");
+        };
+        assert!(high.centroid[1] > 1.0, "{z}: {:?}", high.centroid);
+    }
+}
+
+#[test]
+fn a_fillet_on_l6s_rim_arc_follows_the_cut_along_its_side_and_breaks_off_it() {
+    // The top rim's arc over the wall that starts at the circle's vertex, named from the top
+    // face and that wall; the circle's radius changed and the square turned 10° (its cut
+    // moving along the side na000002, the arc now from 0° to 55°), the fillet found; the
+    // square turned 60° (the circle's vertex now on side na000001), broken.
+    let engine = engine();
+    let wall = "k0000001.loft.Face(G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001), G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)";
+    let rim = "k0000001.loft.Edge(U k0000001.loft.Face(G s0000002.sketch.Face1), k0000001.loft.Face(G s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001), G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001))";
+    let features = |radius: f64, turn: f64, fillet: bool| {
+        let mut features = lofted(
+            vec![
+                (
+                    square("s0000001", 10.0, [0.0, 0.0], turn, 0, false),
+                    "s0000001",
+                    0.0,
+                ),
+                (
+                    circles("s0000002", "xy", &[([0.0, 0.0], radius)]),
+                    "s0000002",
+                    20.0,
+                ),
+            ],
+            true,
+        );
+        if fillet {
+            features.push(format!(
+                r#"{{"id": "f0000001", "type": "fillet", "v": 1, "name": "Fillet", "base": "k0000001", "edges": ["{rim}"], "radius": 0.5}}"#
+            ));
+        }
+        features
+    };
+    let first = publish(&engine, &features(5.0, 0.0, false));
+    let named: Vec<String> = names(first.element_map(&id("k0000001")).unwrap())
+        .into_iter()
+        .filter(|(kind, name)| {
+            *kind == ElementKind::Edge
+                && name.contains(&wall["k0000001.loft.".len()..])
+                && name.contains("Face(G s0000002.sketch.Face1)")
+        })
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(named, [rim.to_owned()], "{wall}");
+    let _ = built(&publish(&engine, &features(5.0, 0.0, true)), "f0000001");
+    let moved = publish(&engine, &features(6.0, 10.0, true));
+    let Geometry::Edge(arc) = element(&moved, "k0000001", rim) else {
+        panic!("not an edge");
+    };
+    let at = |degrees: f64| {
+        let a = degrees.to_radians();
+        [6.0 * libm::cos(a), 6.0 * libm::sin(a), 20.0]
+    };
+    let ends = [arc.start, arc.end];
+    for angle in [0.0, 55.0] {
+        assert!(
+            ends.iter().any(|&e| close(e, at(angle), 1e-6)),
+            "{angle}: {ends:?}"
+        );
+    }
+    let (_, _, _, _, valid) = built(&moved, "f0000001");
+    assert!(valid);
+    let broken = publish(&engine, &features(6.0, 60.0, true));
+    match broken.outcome(&id("f0000001")) {
+        Some(FeatureOutcome::Broken { errors, total: 1 }) => {
+            assert_eq!(errors[0].code(), ErrorCode::ReferenceBroken);
+            assert_eq!(errors[0].parameter(), Some("edges.0"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_fillet_on_a_smooth_side_edge_follows_its_corner_when_the_middle_square_turns() {
+    // Smooth circle r 5, square 10, circle r 5 at 0, 10, 20: the side edge through the
+    // square's corner pa000003 (at 45°) runs from circle to circle, named by that corner and
+    // both circles; the square turned 60°, it passes through the corner at 105°.
+    let engine = engine();
+    let edge = "k0000001.loft.Edge(G s0000002.sketch.Vertex.pa000003, G s0000001.sketch.Edge.ca000001, G s0000003.sketch.Edge.ca000001)";
+    for turn in [0.0, 60.0] {
+        let mut features = lofted(
+            vec![
+                (
+                    circles("s0000001", "xy", &[([0.0, 0.0], 5.0)]),
+                    "s0000001",
+                    0.0,
+                ),
+                (
+                    square("s0000002", 10.0, [0.0, 0.0], turn, 0, false),
+                    "s0000002",
+                    10.0,
+                ),
+                (
+                    circles("s0000003", "xy", &[([0.0, 0.0], 5.0)]),
+                    "s0000003",
+                    20.0,
+                ),
+            ],
+            false,
+        );
+        features.push(format!(
+            r#"{{"id": "f0000001", "type": "fillet", "v": 1, "name": "Fillet", "base": "k0000001", "edges": ["{edge}"], "radius": 0.5}}"#
+        ));
+        let model = publish(&engine, &features);
+        let Geometry::Edge(side) = element(&model, "k0000001", edge) else {
+            panic!("{turn}");
+        };
+        let a = (45.0 + turn).to_radians();
+        let corner = [5.0 * SQRT2 * libm::cos(a), 5.0 * SQRT2 * libm::sin(a), 10.0];
+        assert!(
+            close(side.middle, corner, 1e-6),
+            "{turn}: {:?}",
+            side.middle
+        );
+        let (_, _, _, _, valid) = built(&model, "f0000001");
+        assert!(valid, "{turn}");
     }
 }
