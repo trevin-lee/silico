@@ -2177,10 +2177,14 @@ mod tests {
         // tie and the least start ID decides; with twice it, the greater midsection, T's for
         // t > 0 and N's for t < 0, against the IDs. The band's scale is the moved loop's, as
         // the matching takes it, which t moves by less than a millionth. The same with the
-        // dart moved 99 sideways, so the loft runs along (99, 0, 10), its cosine with the
-        // planes' normal 10/√9901, about 0.1: the midsection is taken about the normal, so
-        // nothing changes (taken about the loft's direction, it would shrink by that cosine,
-        // twice the band's width to about a fifth of it, and the IDs would decide).
+        // dart moved 99 sideways, so the loft runs between centres (102.3, 0.64, 10) apart, its
+        // cosine with the planes' normal about 0.1: the midsection is taken about the normal,
+        // so nothing changes (taken about the loft's direction, it would shrink by that cosine,
+        // twice the band's width to about a fifth of it, and the IDs would decide). And the
+        // same with the dart on a plane tilted about x, its y (0, 0.1, √0.99): the carry from z
+        // to its normal is the least turn about x, which takes Y onto its y, so the case is the
+        // level one turned, and the midsection is taken about the later section's normal
+        // (taken about the earlier's, it would shrink by the planes' cosine, about 0.1).
         let base: [Xy; 4] = [[0.0, -4.0], [2.0, 0.0], [0.0, 2.0], [-8.0, 0.0]];
         let scale_of = |points: &[Xy; 4]| -> f64 {
             let c = loop_centre(&drawn(points, &[1, 2, 3, 4], 0));
@@ -2195,7 +2199,12 @@ mod tests {
             x: X,
             y: Y,
         });
-        for second in [level(10.0), sideways] {
+        let tilted = SketchPlane::Face(FaceFrame {
+            origin: [0.0, 0.0, 10.0],
+            x: X,
+            y: [0.0, 0.1, libm::sqrt(0.99)],
+        });
+        for second in [level(10.0), sideways, tilted] {
             for (factor, ids, want) in [
                 (0.5, [7, 6, 5, 8], DART[2]),
                 (0.5, [5, 6, 7, 8], DART[0]),
