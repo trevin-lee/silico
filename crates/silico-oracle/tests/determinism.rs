@@ -4,7 +4,7 @@
 //! ends, and, beside them, its topology), summaries, each named view's camera fitted to its
 //! box (M4.6), FreeCAD-style measures, and meshes;
 //! and so does every sketch-feature case (M3.6), pattern case (M6.4), shell case (M6.10),
-//! hole case (M6.12), and plane case (construction planes, Planes 3),
+//! hole case (M6.12), plane case (construction planes, Planes 3), and helix case (Helix 4),
 //! its document
 //! rebuilt twice by recompute,
 //! and every measure case's answer (M4.5), as the command API writes it, its witness's
@@ -209,10 +209,10 @@ fn run(cases: &[Case]) -> Digests {
 }
 
 /// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
-/// case's (M6.10), every hole case's (M6.12), every plane case's (Planes 3), and every
-/// draft case's (M6.16): each document rebuilt by recompute on a fresh pool and sketch
-/// worker, each case's solid as its feature built it (its last step's history), digested on
-/// a fresh worker, under the case's name.
+/// case's (M6.10), every hole case's (M6.12), every plane case's (Planes 3), every
+/// helix case's (Helix 4), and every draft case's (M6.16): each document rebuilt by
+/// recompute on a fresh pool and sketch worker, each case's solid as its feature built it
+/// (its last step's history), digested on a fresh worker, under the case's name.
 fn run_features() -> Digests {
     let dir = Path::new(CASES);
     let mut digests = digests_of_cases(&features::load(dir).unwrap().unwrap());
@@ -220,12 +220,14 @@ fn run_features() -> Digests {
     let shells = digests_of_cases(&features::load_shells(dir).unwrap().unwrap());
     let holes = digests_of_cases(&features::load_holes(dir).unwrap().unwrap());
     let planes = digests_of_cases(&features::load_planes(dir).unwrap().unwrap());
+    let helices = digests_of_cases(&features::load_helices(dir).unwrap().unwrap());
     let drafts = digests_of_cases(&features::load_drafts(dir).unwrap().unwrap());
     for (name, found) in patterns
         .into_iter()
         .chain(shells)
         .chain(holes)
         .chain(planes)
+        .chain(helices)
         .chain(drafts)
     {
         assert!(
