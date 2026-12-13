@@ -996,7 +996,8 @@ fn written_out(name: &Name) -> u64 {
         Name::Duplicate { name, .. }
         | Name::Modified { name, .. }
         | Name::Copy { of: name, .. }
-        | Name::Role { point: name, .. } => vec![name.as_ref()],
+        | Name::Role { point: name, .. }
+        | Name::Turn { of: name, .. } => vec![name.as_ref()],
     };
     1 + parts.into_iter().map(written_out).sum::<u64>()
 }
