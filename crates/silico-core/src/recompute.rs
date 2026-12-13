@@ -10290,6 +10290,39 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_planned_plane_never_finds_an_element_and_says_so_as_a_bug_if_asked() {
+        // A plane that names an element waits for the rounds (`plane::names_elements`), so
+        // the plan's references never look one up; asked, they answer that Silico is at
+        // fault, never with a place.
+        use crate::plane::{References, Stop};
+        let document = checked_of(&[]);
+        let mut found = PlannedPlanes {
+            document: &document,
+            features: &[],
+        };
+        let name = crate::document::ElementName::new("b0000001.box.Face6").unwrap();
+        let bug = |stop: Stop| match stop {
+            Stop::Not(Placed::Failed(error)) => {
+                assert_eq!(error.code(), ErrorCode::Internal);
+                assert_eq!(
+                    error.message(),
+                    "a plane naming b0000001.box.Face6 was placed before the rounds looked for it"
+                );
+            }
+            other => panic!("{other:?}"),
+        };
+        bug(found
+            .face(&name, crate::document::NameField::From)
+            .unwrap_err());
+        bug(found
+            .edge(&name, crate::document::NameField::SquareTo)
+            .unwrap_err());
+        bug(found
+            .vertex(&name, crate::document::NameField::Point(0))
+            .unwrap_err());
+    }
+
     fn checked_of(features: &[String]) -> Checked {
         let text = format!(
             r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "features": [{}]}}"#,
