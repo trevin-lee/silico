@@ -136,10 +136,11 @@ pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Er
     // The placed normal is a unit vector only to the rounding its method's arithmetic left
     // (an angled plane's, cos·n + sin·(h × n), drifts an ulp a plane down a chain of them),
     // past what `check_draft` takes: made exactly a unit here, as a neutral face's is, and
-    // as FreeCAD's `gp_Dir` makes a datum's (`/break-it`).
+    // as FreeCAD's `gp_Dir` makes a datum's (`/break-it`). A placed plane's zeros are +0
+    // already (`crate::plane::place`), and +0 over a length stays +0.
     Ok(Plane {
         point,
-        normal: vec3::normalize(at.normal).map(|c| c + 0.0),
+        normal: vec3::normalize(at.normal),
     })
 }
 
