@@ -693,6 +693,18 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             head: hole_head(fields)?,
             extent: hole_extent(fields)?,
         },
+        "loft" => Operation::Loft {
+            base: optional_reference(fields, "base")?,
+            sections: sections(fields)?,
+            ruled: boolean(fields, "ruled")?,
+            closed: boolean(fields, "closed")?,
+        },
+        "loft_cut" => Operation::LoftCut {
+            base: reference(fields, "base")?,
+            sections: sections(fields)?,
+            ruled: boolean(fields, "ruled")?,
+            closed: boolean(fields, "closed")?,
+        },
         "plane" => Operation::Plane {
             method: plane_method(fields)?,
             reversed: boolean(fields, "reversed")?,
@@ -706,6 +718,27 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             .with_suggestion(crate::worker::SILICO_BUG));
         }
     })
+}
+
+/// The sketches a loft joins, `sections`: their IDs, in the loft's order (how many there are,
+/// whether each is a sketch before the loft, and whether any is repeated, are the gate's to
+/// say).
+fn sections(fields: &mut Fields) -> Result<Vec<FeatureId>, Error> {
+    let node = fields.take("sections")?;
+    let feature = fields.feature();
+    let Value::Array(items) = node.value else {
+        return Err(wrong_kind(
+            feature,
+            "sections",
+            &node,
+            "an array of sketch IDs",
+        ));
+    };
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| id(item, feature, &format!("sections.{i}")))
+        .collect()
 }
 
 /// What a pattern or mirror copies, `copies`: `{"type": "features", "features": [...]}`, its
@@ -1107,17 +1140,17 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 }
 
 /// The members a feature of type `type_name` may leave out that an edit may give it, or
-/// take away by setting it to `null`: every feature's note, and a pad's or revolve's base
-/// ([`optional_reference`]). Its fingerprint may be left out too, but only a commit writes
+/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, or
+/// loft's base ([`optional_reference`]). Its fingerprint may be left out too, but only a commit writes
 /// one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" => &["base", "note"],
+        "pad" | "revolve" | "loft" => &["base", "note"],
         _ => &["note"],
     }
 }
 
-/// A reference that may be left out (a pad's or revolve's `base`): never `null`.
+/// A reference that may be left out (a pad's, revolve's, or loft's `base`): never `null`.
 fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId>, Error> {
     match fields.optional(key) {
         Some(node) => id(node, fields.feature(), key).map(Some),

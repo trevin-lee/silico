@@ -163,6 +163,8 @@ impl Maker {
             Made::Pattern(kind) => Maker::By(kind.into()),
             Made::Shell { .. } => Maker::By(OpCode::Shell),
             Made::Hole => Maker::By(OpCode::Hole),
+            Made::Loft { adds: true } => Maker::By(OpCode::Loft),
+            Made::Loft { adds: false } => Maker::By(OpCode::LoftCut),
             Made::Plane => return None,
         })
     }

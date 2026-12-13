@@ -19,9 +19,13 @@
 //! 7.5) has its values in range and no fingerprint, and every plane named by its ID (a
 //! sketch's `plane.feature`, a plane's `method.from`, a mirror's `plane`) is a plane before
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
-//! that depends on a suppressed one is suppressed too (`suppression`).
+//! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
+//! (docs/ports/loft.md, section 7) joins two to a thousand sketches before it, none twice,
+//! used as a sweep uses its sketch, and a closed one three or more, ruled.
 
-use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset, format_number};
+use silico_protocol::{
+    ChamferSize, MAX_LENGTH, MAX_LOFT_SECTIONS, check_fillet_radius, check_offset, format_number,
+};
 
 use super::index::FeatureIndex;
 use super::json::shown;
@@ -748,6 +752,136 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 );
                 refuse(&parameter, message, suggestion)
             });
+        }
+
+        // A loft's sections: two or more sketches before it, at most the kernel's thousand,
+        // none twice, used as a sweep uses its sketch; and a closed loft of three or more,
+        // ruled (docs/ports/loft.md, section 7).
+        if let Operation::Loft {
+            sections,
+            ruled,
+            closed,
+            ..
+        }
+        | Operation::LoftCut {
+            sections,
+            ruled,
+            closed,
+            ..
+        } = &feature.operation
+        {
+            let count = sections.len();
+            if count < 2 {
+                problems.add(|| {
+                    refuse(
+                        "sections",
+                        format!(
+                            "{what} {} has {count} section{}: a loft joins 2 sections or more",
+                            label(index),
+                            if count == 1 { "" } else { "s" }
+                        ),
+                        "add a sketch to sections".to_owned(),
+                    )
+                });
+            } else if count > MAX_LOFT_SECTIONS {
+                problems.add(|| {
+                    refuse(
+                        "sections",
+                        format!(
+                            "{what} {} has {count} sections: a loft joins at most {MAX_LOFT_SECTIONS}",
+                            label(index)
+                        ),
+                        "loft fewer sections".to_owned(),
+                    )
+                });
+            }
+            let mut seen: std::collections::BTreeMap<&str, usize> =
+                std::collections::BTreeMap::new();
+            for (k, target) in sections.iter().enumerate() {
+                let parameter = format!("sections.{k}");
+                let advice = || "use the ID of a sketch before this feature".to_owned();
+                if let Some(&earlier) = seen.get(target.as_str()) {
+                    problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!(
+                                "{parameter} {target} is sections.{earlier} too: a loft joins each section once"
+                            ),
+                            "name each sketch once, or loft a copy of it".to_owned(),
+                        )
+                    });
+                    continue;
+                }
+                seen.insert(target.as_str(), k);
+                match holder(target) {
+                    None => problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!("{parameter} {target} isn't the ID of any feature"),
+                            advice(),
+                        )
+                    }),
+                    Some(used) if used == index => problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!(
+                                "{parameter} {target} is this feature: a feature can't use itself"
+                            ),
+                            advice(),
+                        )
+                    }),
+                    Some(used) if !matches!(features[used].operation, Operation::Sketch(_)) => {
+                        problems.add(|| {
+                            refuse(
+                                &parameter,
+                                format!(
+                                    "{parameter} {target} is {}, a {}, not a sketch",
+                                    described(used),
+                                    features[used].operation.type_name()
+                                ),
+                                advice(),
+                            )
+                        });
+                    }
+                    Some(used) if used > index => problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!(
+                                "{parameter} {target} is {}, which comes after this feature: a feature may use only features before it",
+                                described(used)
+                            ),
+                            "move this feature after the sketches it lofts, or use a sketch before it"
+                                .to_owned(),
+                        )
+                    }),
+                    Some(_) => {}
+                }
+            }
+            if *closed && count < 3 {
+                problems.add(|| {
+                    refuse(
+                        "closed",
+                        format!(
+                            "{what} {} is closed with {count} section{}: a closed loft joins its last section back to its first, which takes 3 or more",
+                            label(index),
+                            if count == 1 { "" } else { "s" }
+                        ),
+                        "add a section, or set closed to false".to_owned(),
+                    )
+                });
+            }
+            if *closed && !*ruled {
+                problems.add(|| {
+                    refuse(
+                        "closed",
+                        format!(
+                            "{what} {} is closed and smooth: OCCT smooths a closed loft with a surface that isn't periodic, creased where it closes",
+                            label(index)
+                        ),
+                        "set ruled to true, or set closed to false".to_owned(),
+                    )
+                });
+            }
         }
 
         // The sketch a sweep uses: a sketch before it. It isn't consumed, so any number of

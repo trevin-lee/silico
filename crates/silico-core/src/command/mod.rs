@@ -720,6 +720,28 @@ fn values(operation: &Operation) -> String {
             }
             values.join(", ")
         }
+        // Its sections in the loft's order, on its line.
+        Operation::Loft {
+            sections,
+            ruled,
+            closed,
+            ..
+        }
+        | Operation::LoftCut {
+            sections,
+            ruled,
+            closed,
+            ..
+        } => {
+            let mut values = Vec::new();
+            if let Some(base) = operation.base() {
+                values.push(format!("base {base}"));
+            }
+            let sections: Vec<String> = sections.iter().map(ToString::to_string).collect();
+            values.push(format!("sections {}", sections.join(" ")));
+            values.push(format!("ruled {ruled}, closed {closed}"));
+            values.join(", ")
+        }
         // Its stored names, originals, directions, and skips follow, a line each.
         Operation::LinearPattern { base, copies, .. } => {
             format!("base {base}, copies {}", copies.type_name())

@@ -89,6 +89,12 @@ pub enum OpCode {
     /// hole point, as a revolve's are from its sketch's IDs (S4), and the cut of every hole
     /// from its base, which bites every input.
     Hole,
+    /// A loft's or loft cut's steps (docs/ports/loft.md, section 3): the loft of its
+    /// sections' profiles, every element of it named from its sections' elements and its
+    /// columns' causes, and its fuse with its base or its cut from it, as a pad's or
+    /// pocket's.
+    Loft,
+    LoftCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -133,7 +139,7 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
-    pub const ALL: [OpCode; 15] = [
+    pub const ALL: [OpCode; 17] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -149,6 +155,8 @@ impl OpCode {
         OpCode::Mirror,
         OpCode::Shell,
         OpCode::Hole,
+        OpCode::Loft,
+        OpCode::LoftCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -169,6 +177,8 @@ impl OpCode {
             OpCode::Mirror => "mirror",
             OpCode::Shell => "shell",
             OpCode::Hole => "hole",
+            OpCode::Loft => "loft",
+            OpCode::LoftCut => "loft_cut",
         }
     }
 
@@ -190,7 +200,9 @@ impl OpCode {
             | OpCode::Groove
             | OpCode::Sketch
             | OpCode::Shell
-            | OpCode::Hole => None,
+            | OpCode::Hole
+            | OpCode::Loft
+            | OpCode::LoftCut => None,
         }
     }
 
@@ -200,7 +212,13 @@ impl OpCode {
     pub fn sweeps(self) -> bool {
         matches!(
             self,
-            OpCode::Pad | OpCode::Pocket | OpCode::Revolve | OpCode::Groove | OpCode::Hole
+            OpCode::Pad
+                | OpCode::Pocket
+                | OpCode::Revolve
+                | OpCode::Groove
+                | OpCode::Hole
+                | OpCode::Loft
+                | OpCode::LoftCut
         )
     }
 
@@ -246,7 +264,9 @@ impl OpCode {
                 | OpCode::PolarPattern
                 | OpCode::Mirror
                 | OpCode::Shell
-                | OpCode::Hole,
+                | OpCode::Hole
+                | OpCode::Loft
+                | OpCode::LoftCut,
                 _,
             ) => Side::Outside,
         }
@@ -280,6 +300,9 @@ impl OpCode {
             // it names, its cut's too (M6.12's pinning of FreeCAD's form, which numbers a
             // hole's faces by their place in its prototype: docs/ports/hole.md, 7.6).
             OpCode::Hole => "RVL",
+            // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
+            // as a pad's `XTR` names its fuse or cut (S4).
+            OpCode::Loft | OpCode::LoftCut => "LFT",
         }
     }
 }

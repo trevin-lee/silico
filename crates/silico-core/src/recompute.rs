@@ -3851,6 +3851,23 @@ impl Plan {
                     );
                     None
                 }
+                // WIP (M6.L3): the loft's rebuild comes with its names; until then it's
+                // refused, naming it, as a plane was until it was placed.
+                Made::Loft { .. } => {
+                    refused = Some(
+                        Error::new(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "{} {} isn't built: this version of Silico reads and checks lofts but doesn't build them yet",
+                                feature.operation.type_name(),
+                                feature.id
+                            ),
+                        )
+                        .with_feature(feature.id.as_str())
+                        .with_parameter("sections"),
+                    );
+                    None
+                }
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
                     (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));

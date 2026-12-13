@@ -410,6 +410,8 @@ fn tolerance(
             Operation::Shell { join, .. } => *join == ShellJoin::Arc,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
+            // A loft's walls are ruled or smoothed surfaces between its sections.
+            Operation::Loft { .. } | Operation::LoftCut { .. } => true,
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }
