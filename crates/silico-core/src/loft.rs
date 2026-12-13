@@ -9,12 +9,14 @@
 //! a point's the point; the outer loops are matched among themselves and the holes among
 //! themselves. From one loop section to the next, the earlier is carried onto the later's
 //! plane: turned by the least rotation taking its normal to the later's (each taken along
-//! the loft's direction, from the one section's centre to the next's; where they're exactly
-//! opposite, a loft turning back, the half turn about the axis it bends about toward the
-//! section after) and moved centre to centre. Every walk sent runs counter-clockwise about the loft's direction, each section on
-//! a frame whose normal runs along it (its sketch's, or the sketch's with its y reversed), its
-//! hole sent clockwise from the same start. Each arc keeps the way it turns: a concave one
-//! (clockwise in a counter-clockwise loop) is sent and cut clockwise.
+//! the loft's direction, from the one section's centre to the next's; where they're opposite
+//! to within 1e-9, as a sine, a loft turning back, the exact half turn about the axis it bends
+//! about toward the section after, then the least rotation from the one's normal reversed to
+//! the other's) and moved centre to centre. Every walk sent runs counter-clockwise about the
+//! loft's direction, each section on a frame whose normal runs along it (its sketch's, or the
+//! sketch's with its y reversed), its hole sent clockwise from the same start. Each arc keeps
+//! the way it turns: a concave one (clockwise in a counter-clockwise loop) is sent and cut
+//! clockwise.
 //!
 //! Where every loop has as many curves as the others and not every loop is a circle's or an
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
@@ -51,6 +53,11 @@ pub const TIE: f64 = 1e-9;
 /// A section whose normal's component along the loft's direction is no more than this is
 /// taken to hold the direction.
 const SQUARE: f64 = 1e-9;
+
+/// Two frames' unit normals that point against each other (u · v < 0) and whose sine,
+/// |u × v|, is no more than this are opposite: a loft turning back, carried by the half turn
+/// about the axis it bends about. Inclusive, and of no scale (both are unit).
+const OPPOSITE: f64 = 1e-9;
 
 /// Two sections whose centres lie this close are centred alike: OCCT's confusion, as
 /// FreeCAD's `makeElementLoft` refuses neighbours whose centres of gravity are within it
@@ -1135,31 +1142,54 @@ fn reverse(curve: Curve) -> Curve {
 
 const IDENTITY: Rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// The least rotation taking the unit `u` to the unit `v`. Where they are exactly opposite,
-/// every half turn about an axis square to `u` is least: the one turning `u` toward `bend`
-/// (where the loft goes on to: a loft that turns back bends about that axis), or, with `bend`
-/// along `u`, about the axis square to `u` and to the model axis `u` lies least along.
+/// The carry from the unit normal `u` to the unit normal `v`. Where they lie opposite to
+/// within [`OPPOSITE`] (a loft turning back), every half turn about an axis square to `u` is
+/// about as least: the carry is the exact half turn about the axis the loft bends about
+/// ([`bend_axis`]), then the least rotation taking −`u` to `v` (none where they're exactly
+/// opposite), so it still takes `u` onto `v` exactly and the bound only picks the twist.
+/// Otherwise it's the least rotation, about `u` × `v`.
 fn least_rotation(u: Xyz, v: Xyz, bend: Xyz) -> Rotation {
+    if dot(u, v) < 0.0 && norm(cross(u, v)) <= OPPOSITE {
+        let half = half_turn(bend_axis(u, bend));
+        return compose(turn(u.map(|c| 0.0 - c), v), half);
+    }
+    turn(u, v)
+}
+
+/// The axis a loft turning back at the unit normal `u` bends about, toward `bend` (where it
+/// goes on to): `u` × `bend` normalized, or, with `bend` along `u` (to 1e-9 as a sine), the
+/// axis square to `u` and to the first model axis whose component of `u` lies within 1e-9 of
+/// the least, so rounding can't choose between two axes `u` lies alike along.
+fn bend_axis(u: Xyz, bend: Xyz) -> Xyz {
+    let toward = cross(u, bend);
+    if norm(toward) > SQUARE * norm(bend) {
+        return normalized(toward);
+    }
+    let least = u.iter().map(|c| c.abs()).fold(f64::INFINITY, f64::min);
+    let first = (0..3).find(|&i| u[i].abs() <= least + SQUARE).unwrap_or(0);
+    let mut e = [0.0; 3];
+    e[first] = 1.0;
+    normalized(cross(u, e))
+}
+
+/// The half turn about the unit `k`: 2kkᵀ − I.
+fn half_turn(k: Xyz) -> Rotation {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| 2.0 * k[i] * k[j] - if i == j { 1.0 } else { 0.0 })
+    })
+}
+
+/// The least rotation taking the unit `u` to the unit `v`, about `u` × `v` (Rodrigues'
+/// formula); none where they're parallel.
+fn turn(u: Xyz, v: Xyz) -> Rotation {
     let axis = cross(u, v);
     let sin = norm(axis);
-    let cos = dot(u, v);
-    let k = if sin > 0.0 {
-        axis.map(|c| c / sin)
-    } else if cos > 0.0 {
+    // Parallel (opposite never comes here), or not a number.
+    if sin <= 0.0 || sin.is_nan() {
         return IDENTITY;
-    } else {
-        let toward = cross(u, bend);
-        if norm(toward) > SQUARE * norm(bend) {
-            normalized(toward)
-        } else {
-            let least = (0..3)
-                .min_by(|&i, &j| u[i].abs().total_cmp(&u[j].abs()))
-                .unwrap_or(0);
-            let mut e = [0.0; 3];
-            e[least] = 1.0;
-            normalized(cross(u, e))
-        }
-    };
+    }
+    let cos = dot(u, v);
+    let k = axis.map(|c| c / sin);
     let t = 1.0 - cos;
     [
         [
@@ -1544,6 +1574,84 @@ mod tests {
         );
     }
 
+    fn close(a: Xyz, b: Xyz) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-15)
+    }
+
+    const X: Xyz = [1.0, 0.0, 0.0];
+    const Y: Xyz = [0.0, 1.0, 0.0];
+    const Z: Xyz = [0.0, 0.0, 1.0];
+
+    #[test]
+    fn normals_opposite_to_within_1e_9_take_the_bends_half_turn_then_the_least_rest() {
+        // z to (5e-10, 0, −1), a sine of 5e-10, the loft bending on toward +y: the half turn
+        // about x (z × (0, 20, −10) is along −x), x kept, y and z reversed, then the least
+        // rotation from −z to v, 5e-10 rad about −y: x to (1, 0, 5e-10), y kept. So y goes to
+        // −y, and z exactly onto v. (The least rotation alone, about y, would keep y.)
+        let v = [5e-10, 0.0, -1.0];
+        let r = least_rotation(Z, v, [0.0, 20.0, -10.0]);
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, X), [1.0, 0.0, 5e-10]), "{r:?}");
+        assert!(close(apply(r, Z), v), "{r:?}");
+    }
+
+    #[test]
+    fn the_bound_of_opposite_is_a_sine_of_1e_9_inclusive() {
+        // The sine of z against (s, 0, −1) is s, 1e-9 exactly in f64 at the bound: up to it,
+        // the bend's half turn about x (y to −y); past it, by 1e-6 or by the next double, the
+        // least rotation about y (y kept).
+        let above = f64::from_bits(1e-9_f64.to_bits() + 1);
+        assert_eq!(norm(cross(Z, [1e-9, 0.0, -1.0])), 1e-9);
+        assert!(norm(cross(Z, [above, 0.0, -1.0])) > 1e-9);
+        for (s, y) in [
+            (1e-10, [0.0, -1.0, 0.0]),
+            (1e-9, [0.0, -1.0, 0.0]),
+            (above, Y),
+            (1e-6, Y),
+        ] {
+            let r = least_rotation(Z, [s, 0.0, -1.0], [0.0, 20.0, -10.0]);
+            assert!(close(apply(r, Y), y), "sine {s}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn normals_alike_to_within_1e_9_take_the_least_rotation() {
+        // z to (1e-10, 0, 1): alike, not opposite, so 1e-10 rad about y, y kept, whatever the
+        // bend.
+        let v = [1e-10, 0.0, 1.0];
+        let r = least_rotation(Z, v, [0.0, 20.0, -10.0]);
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        assert!(close(apply(r, X), [1.0, 0.0, -1e-10]), "{r:?}");
+        assert!(close(apply(r, Z), v), "{r:?}");
+    }
+
+    #[test]
+    fn a_bend_along_the_normal_turns_about_the_first_model_axis_it_lies_least_along_to_1e_9() {
+        // u = (1e-17, 0, 1) lies along x and y alike to within 1e-9 (1e-17 against 0): the
+        // first, x, so the axis is u × x, y: x to −x, y kept, as for u = z.
+        let u = [1e-17, 0.0, 1.0];
+        let r = least_rotation(u, u.map(|c| 0.0 - c), u.map(|c| -2.0 * c));
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        // At the bound: (1e-9, 0, 1) lies within 1e-9 of 0 along x, inclusive, so the same.
+        let u = [1e-9, 0.0, 1.0];
+        let r = least_rotation(u, u.map(|c| 0.0 - c), u.map(|c| -2.0 * c));
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+    }
+
+    #[test]
+    fn a_bend_whose_sine_against_the_normal_is_1e_9_counts_as_along_it() {
+        // z × (0, 1e-9, −1) is (−1e-9, 0, 0), exactly 1e-9 times the bend's length (1 as
+        // rounded): along z, not toward it, so the fallback's axis, z × x = y (x to −x, y
+        // kept), not the half turn about −x the bend would give (y to −y).
+        let bend = [0.0, 1e-9, -1.0];
+        assert_eq!(norm(cross(Z, bend)), SQUARE * norm(bend));
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], bend);
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+    }
+
     #[test]
     fn a_section_whose_plane_holds_the_way_to_the_next_is_refused() {
         let r = 5.0 * 2f64.sqrt();
@@ -1716,19 +1824,19 @@ mod tests {
 
     #[test]
     fn a_loft_turning_back_between_frames_turned_in_their_plane_takes_the_bend_half_turn() {
-        // The turn back above on an oblique plane: x (8/17, 15/17, 0) and y (−(15/17)(24/25),
-        // (8/17)(24/25), 7/25), its normal n = x × y; the rectangle there, the same rectangle 10
-        // along n on a frame turned in the plane by the angle whose cosine is 24/25 and sine
-        // 7/25, and a point 20 along y. As rounded, the turned frame's x × y is 1 − 2⁻⁵³ long
-        // and the first's 1: only as unit normals do the two frames' normals (the second's
-        // reversed along the loft) lie exactly opposite, and the carry is the half turn about
-        // the axis the loft bends about toward the point, x: (p, q) in the first frame to
-        // (p, −q). (Normals that miss opposite by a rounding turn about the axis their cross
-        // product happens to give, here y.) So the second walk starts at the first's (2, 1)
-        // carried, 2x − y from its centre, and runs on round the corners likewise.
+        // The turn back above on an oblique plane: x (8/17, 15/17, 0) and y (−(15/17)(12/13),
+        // (8/17)(12/13), 5/13), its normal n = x × y; the rectangle there, the same rectangle 10
+        // along n on a frame turned in the plane by the angle whose cosine is 8/17 and sine
+        // 15/17, and a point 20 along y. As rounded, the two frames' unit normals (the second's
+        // reversed along the loft) miss opposite by a sine of about 6e-17, within 1e-9, so the
+        // carry is the half turn about the axis the loft bends about toward the point, x: (p, q)
+        // in the first frame to (p, −q). (The least rotation about their cross product, which
+        // rounding points along y, would take (p, q) to (−p, q).) So the second walk starts at
+        // the first's (2, 1) carried, 2x − y from its centre, and runs on round the corners
+        // likewise.
         let (ca, sa) = (8.0 / 17.0, 15.0 / 17.0);
-        let (cb, sb) = (24.0 / 25.0, 7.0 / 25.0);
-        let (ct, st) = (24.0 / 25.0, 7.0 / 25.0);
+        let (cb, sb) = (12.0 / 13.0, 5.0 / 13.0);
+        let (ct, st) = (8.0 / 17.0, 15.0 / 17.0);
         let x = [ca, sa, 0.0];
         let y = [0.0 - sa * cb, ca * cb, sb];
         let n = cross(x, y);
@@ -1743,6 +1851,22 @@ mod tests {
             x: std::array::from_fn(|k| ct * x[k] + st * y[k]),
             y: std::array::from_fn(|k| (0.0 - st) * x[k] + ct * y[k]),
         });
+        // The normals as the matching takes them: not exactly opposite.
+        let normal = |plane: SketchPlane, flipped: bool| {
+            Frame {
+                origin: plane.origin(),
+                x: plane.x_axis(),
+                y: if flipped {
+                    plane.y_axis().map(|c| 0.0 - c)
+                } else {
+                    plane.y_axis()
+                },
+                flipped,
+            }
+            .normal()
+        };
+        let sine = norm(cross(normal(first, false), normal(turned, true)));
+        assert!(sine > 0.0 && sine <= OPPOSITE, "{sine}");
         // The corners (p, q) of the first frame, in the turned one.
         let corners = [[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]];
         let turned_corners: Vec<Xy> = corners
