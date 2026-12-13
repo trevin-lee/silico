@@ -1278,8 +1278,9 @@ mod tests {
     #[test]
     fn each_joint_of_a_row_of_lines_is_tested_against_what_the_last_removal_left() {
         // Each count as a transcription of OCCT's RemoveKnot and AntiBoorScheme into
-        // Python, apart from this code, has it; each but the first two differs from testing
-        // every joint as if the lines either side were fresh.
+        // Python, apart from this code, has it; the second, third, and fifth differ from
+        // testing each joint as if the lines either side were fresh, their poles their ends
+        // and midpoints (a joined pair one such line).
         let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
         // Three lines in line: one span.
         assert_eq!(spans(&d_through(1.268, &[[1.068, 1.0], [0.868, 1.0]])), 4);
@@ -1292,7 +1293,7 @@ mod tests {
         );
         // The first joint 1.5e-7 above, 0.4 and 0.8 long, its knot left at 1 (off by
         // 7.5e-8, then 1.1e-7); the second joint, in line, tested reaching back past it,
-        // joined, where between fresh lines it wouldn't be.
+        // joined, where tested as if fresh it wouldn't be. Below the line, kept.
         assert_eq!(
             spans(&d_through(1.268, &[[0.868, 1.0 + 1.5e-7], [0.068, 1.0]])),
             5
@@ -1305,7 +1306,7 @@ mod tests {
             6
         );
         // The first joint 1.5e-7 above at the middle of 0.8, joined; the second, 1.5e-7
-        // above too, kept, where between fresh lines it would be joined.
+        // above too, kept, where tested as if fresh it would be joined.
         assert_eq!(
             spans(&d_through(
                 1.268,
@@ -1327,6 +1328,40 @@ mod tests {
         let mut wrap = probe([-0.732, 1.0 + 2.1e-7]);
         wrap.rotate_left(2);
         assert_eq!(spans(&wrap), 5);
+        // Started at its top's third line, so its second, added last, meets the third, while
+        // its first, after the arc, begins a row: the last line tested afresh against the
+        // first, in line, joined; not as a third line of that row.
+        let top = [[1.268, 1.0], [0.868, 1.0], [-0.732, 1.0], [-2.732, 1.0]];
+        let mut third_first = d_through(1.268, &top[1..3]);
+        third_first.rotate_left(3);
+        assert_eq!(spans(&third_first), 5);
+    }
+
+    #[test]
+    fn a_row_of_lines_begins_again_after_each_arc_and_reaches_back_only_past_a_knot_left_at_1() {
+        let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
+        // A stadium, its bottom in three lines in line, the first two after the second
+        // arc: a row of their own, joined (the transcription: one span), not tested
+        // against the top's line.
+        let stadium = [
+            arc([1.0, 0.0], -FRAC_PI_2, FRAC_PI_2),
+            line([1.0, 1.0], [-1.0, 1.0]),
+            arc([-1.0, 0.0], FRAC_PI_2, 3.0 * FRAC_PI_2),
+            line([-1.0, -1.0], [-0.5, -1.0]),
+            line([-0.5, -1.0], [0.0, -1.0]),
+            line([0.0, -1.0], [1.0, -1.0]),
+        ];
+        assert_eq!(spans(&stadium), 5);
+        // The first joint 1e-6 above, kept at 2; the second, in line with the first and the
+        // end, tested on the span from the first joint, reaching no further, joined (the
+        // transcription: knots 3, 2, 3).
+        assert_eq!(
+            spans(&d_through(
+                1.268,
+                &[[1.068, 1.0 + 1e-6], [0.868, 1.000000947368421]]
+            )),
+            5
+        );
     }
 
     #[test]

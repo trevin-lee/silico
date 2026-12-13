@@ -636,10 +636,10 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
     // port review's probe and its kin; `path`'s `Run`, whose counts the core's unit test
     // holds to a transcription of OCCT's into Python): 0.2, 0.2, and 3.6 long, the first
     // joint 1.5e-7 above, joined with its pole averaged 1.5e-7 above the line, so the
-    // second is kept, x +0.079, at the crossing (between fresh lines, joined, x −0.079, at
-    // the joint); about (1.19, 0), 0.4, 0.8, and 2.8 long, the first joint 1.5e-7 above,
+    // second is kept, x +0.079, at the crossing (tested with the joined pair one fresh line,
+    // joined, x −0.079, at the joint); about (1.19, 0), 0.4, 0.8, and 2.8 long, the first joint 1.5e-7 above,
     // its knot left at 1, so the second, in line, is joined, x +0.0008, at the crossing
-    // (between fresh lines, kept, x −0.0007, at the joint).
+    // (tested between fresh lines, kept, x −0.0007, at the joint).
     let row_in_line = through(1.268, &[(1.068, 0.0), (0.868, 0.0)], false);
     let row_averaged = through(1.268, &[(1.068, 1.5e-7), (0.868, 0.0)], false);
     let row_reaching = through(1.19, &[(0.79, 1.5e-7), (-0.01, 0.0)], false);
