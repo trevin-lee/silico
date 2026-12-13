@@ -109,7 +109,7 @@ pub enum Section {
 }
 
 /// A section matched: its faces' request, each loop walked from its first column, and each
-/// sent curve's place in the loop it came from; or a point.
+/// sent curve's place in the loop it came from and where it starts; or a point.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Matched {
     Face {
@@ -118,8 +118,33 @@ pub enum Matched {
         /// `outer`) it is the whole or a piece of; and the same for the hole.
         outer_from: Vec<usize>,
         hole_from: Vec<usize>,
+        /// For each curve of the outer loop sent, where it starts: its column, and the
+        /// section's own vertex there, if it has one; and the same for the hole.
+        outer_starts: Vec<Start>,
+        hole_starts: Vec<Start>,
+        /// Whether the section is sent on its sketch's frame with its y reversed (its
+        /// sketch's normal runs against the loft): its sketch's counter-clockwise is then
+        /// the loft's clockwise.
+        flipped: bool,
     },
     Point(Xyz),
+}
+
+/// Where a sent curve starts: its column (the outer loops' columns and the holes' are each
+/// numbered from 0, the first column every walk starts from), and the section's own vertex
+/// there, or none where the matching cut its curve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub column: usize,
+    pub corner: Option<Corner>,
+}
+
+/// A vertex of a section's own: a sketch point, or a whole circle's one vertex, at angle 0,
+/// which is the circle's own and no sketch point.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Corner {
+    Point(ElementId),
+    Circle(ElementId),
 }
 
 /// Why sections can't be matched.
@@ -189,6 +214,9 @@ struct Seg {
     start_id: ElementId,
     /// Its index in the section's loop as given.
     from: usize,
+    /// Whether it is a whole circle, its loop's only curve: its start is the circle's own
+    /// vertex, no sketch point.
+    whole_circle: bool,
     shape: Shape,
 }
 
@@ -248,11 +276,13 @@ struct Loop {
 }
 
 /// A walk of a loop: its points from its first column, and for each the curve to the next
-/// (the loop's `Seg` it runs along).
+/// (the loop's `Seg` it runs along), and the `Seg` it starts, where the point is the loop's
+/// own vertex.
 #[derive(Debug, Clone)]
 struct Walk {
     points: Vec<Xy>,
     along: Vec<usize>,
+    vertex: Vec<Option<usize>>,
 }
 
 /// The sections matched and cut, or the first one that can't be.
@@ -326,8 +356,8 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
     for k in 0..n {
         match (&sections[k], frames[k]) {
             (Section::Face { hole: given, .. }, Some(frame)) => {
-                let (outer_curves, outer_from) = sent(outer[k].as_ref(), false);
-                let (hole_curves, hole_from) = match (&hole, given) {
+                let (outer_curves, outer_from, outer_starts) = sent(outer[k].as_ref(), false);
+                let (hole_curves, hole_from, hole_starts) = match (&hole, given) {
                     (Some(walks), _) => sent(walks[k].as_ref(), true),
                     // Holes not every section has: sent as drawn, for the kernel's rule to
                     // refuse.
@@ -335,7 +365,7 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
                         let looped = oriented(curves, frame, true);
                         sent(Some(&identity_walk(&looped)), true)
                     }
-                    (None, None) => (Vec::new(), Vec::new()),
+                    (None, None) => (Vec::new(), Vec::new(), Vec::new()),
                 };
                 out.push(Matched::Face {
                     regions: FaceRegions {
@@ -355,6 +385,9 @@ pub fn match_sections(sections: &[Section]) -> Result<Vec<Matched>, Refused> {
                     },
                     outer_from,
                     hole_from,
+                    outer_starts,
+                    hole_starts,
+                    flipped: frame.flipped,
                 });
             }
             (Section::Point(p), _) => out.push(Matched::Point(*p)),
@@ -750,7 +783,12 @@ fn cut(
             }
             along.push(first_on(i, (a0 + a1) / 2.0).map_or(0, |h| h.1));
         }
-        walks.push(Walk { points, along });
+        let vertex = order.iter().map(|column| column.vertex(i)).collect();
+        walks.push(Walk {
+            points,
+            along,
+            vertex,
+        });
     }
     Ok(walks)
 }
@@ -897,6 +935,7 @@ fn oriented(curves: &[LoopCurve], frame: Frame, hole: bool) -> Loop {
 fn seg(curve: &LoopCurve, from: usize, frame: Frame, reversed: bool) -> Seg {
     let p = |q: Xy| frame.of_sketch(q);
     let start_id = curve.start().clone();
+    let whole_circle = curve.ends.is_none();
     match curve.sent {
         Curve::Line { start, end } => {
             let (a, b) = (p(start), p(end));
@@ -911,6 +950,7 @@ fn seg(curve: &LoopCurve, from: usize, frame: Frame, reversed: bool) -> Seg {
                 start: s,
                 start_id,
                 from,
+                whole_circle,
                 shape: Shape::Line {
                     from: from_pt,
                     to: to_pt,
@@ -946,6 +986,7 @@ fn seg(curve: &LoopCurve, from: usize, frame: Frame, reversed: bool) -> Seg {
                 start: s,
                 start_id,
                 from,
+                whole_circle,
                 shape: Shape::Arc {
                     center: c,
                     radius,
@@ -961,6 +1002,7 @@ fn seg(curve: &LoopCurve, from: usize, frame: Frame, reversed: bool) -> Seg {
                 start: s,
                 start_id,
                 from,
+                whole_circle,
                 shape: Shape::Arc {
                     center: c,
                     radius,
@@ -1024,6 +1066,7 @@ fn identity_walk_of(segs: &[Seg]) -> Walk {
     Walk {
         points: segs.iter().map(|s| s.start).collect(),
         along: (0..segs.len()).collect(),
+        vertex: (0..segs.len()).map(Some).collect(),
     }
 }
 
@@ -1037,6 +1080,7 @@ fn rotated(walk: &Walk, j: usize) -> Walk {
     Walk {
         points: (0..m).map(|k| walk.points[(j + k) % m]).collect(),
         along: (0..m).map(|k| walk.along[(j + k) % m]).collect(),
+        vertex: (0..m).map(|k| walk.vertex[(j + k) % m]).collect(),
     }
 }
 
@@ -1044,9 +1088,9 @@ fn rotated(walk: &Walk, j: usize) -> Walk {
 /// next's along its curve, the way the curve turns (the walk counter-clockwise on the frame; a
 /// hole's reversed, clockwise, from the same first point), and the given curve each piece is
 /// of.
-fn sent(looped: Option<&(Loop, Walk)>, hole: bool) -> (Vec<Curve>, Vec<usize>) {
+fn sent(looped: Option<&(Loop, Walk)>, hole: bool) -> (Vec<Curve>, Vec<usize>, Vec<Start>) {
     let Some((l, walk)) = looped else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let m = walk.points.len();
     let mut curves = Vec::with_capacity(m);
@@ -1088,15 +1132,30 @@ fn sent(looped: Option<&(Loop, Walk)>, hole: bool) -> (Vec<Curve>, Vec<usize>) {
             }
         });
     }
+    // The vertex a walk's point is, as a corner: a whole circle's own, or a point's.
+    let corner = |c: usize| -> Option<Corner> {
+        let seg = l.segs.get(walk.vertex.get(c).copied().flatten()?)?;
+        Some(match l.segs.as_slice() {
+            [only] if only.whole_circle => Corner::Circle(seg.start_id.clone()),
+            _ => Corner::Point(seg.start_id.clone()),
+        })
+    };
+    let start = |c: usize| Start {
+        column: c,
+        corner: corner(c),
+    };
     if hole && m > 1 {
-        // Clockwise from the same first point: the pieces in reverse, each reversed.
+        // Clockwise from the same first point: the pieces in reverse, each reversed, so piece
+        // c starts where walk piece m − 1 − c ends, at column m − c (0 for the first).
         let reversed: Vec<Curve> = (0..m)
             .map(|c| reverse(curves[(2 * m - c - 1) % m]))
             .collect();
         let from_reversed: Vec<usize> = (0..m).map(|c| from[(2 * m - c - 1) % m]).collect();
-        return (reversed, from_reversed);
+        let starts = (0..m).map(|c| start((m - c) % m)).collect();
+        return (reversed, from_reversed, starts);
     }
-    (curves, from)
+    let starts = (0..m).map(start).collect();
+    (curves, from, starts)
 }
 
 fn reverse(curve: Curve) -> Curve {
@@ -1664,6 +1723,7 @@ mod tests {
                     regions,
                     outer_from,
                     hole_from,
+                    ..
                 },
             ) = (section, m)
             else {

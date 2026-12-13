@@ -12,6 +12,7 @@ mod build;
 pub mod freecad;
 mod parse;
 
+pub use build::{LoftPiece, LoftSection, LoftShape};
 #[cfg(test)]
 pub(crate) use parse::makers_read;
 pub use parse::{Maker, NameError};

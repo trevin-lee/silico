@@ -921,7 +921,7 @@ proptest! {
             match (m, want, &sections[k]) {
                 (Matched::Point(p), None, Section::Point(q)) => prop_assert_eq!(p, q),
                 (
-                    Matched::Face { regions, outer_from, hole_from },
+                    Matched::Face { regions, outer_from, hole_from, .. },
                     Some((outer_area, hole_area)),
                     Section::Face { outer, hole, .. },
                 ) => {

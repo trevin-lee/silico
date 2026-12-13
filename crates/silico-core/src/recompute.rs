@@ -2956,6 +2956,21 @@ enum Step {
         tool: Key,
         offsets: Arc<[[f64; 3]]>,
     },
+    /// A loft's or loft cut's loft (docs/ports/loft.md, section 7): through its sections in
+    /// order, each a faces step's face (its loops as the core matched and cut them) or a
+    /// point, ruled or smooth, closed or open. A history of one input a section.
+    Loft {
+        sections: Arc<[LoftInput]>,
+        ruled: bool,
+        closed: bool,
+    },
+}
+
+/// One of a loft step's sections: a faces step's, by its key, or a point in model space.
+#[derive(Debug, Clone, Copy)]
+enum LoftInput {
+    Faces(Key),
+    Point([f64; 3]),
 }
 
 /// A pattern's step, as the plan holds it by its key: what it copies and where to, for the
@@ -3169,6 +3184,29 @@ impl Step {
                 let moves: Vec<f64> = offsets.iter().flatten().copied().collect();
                 format!("copies cut {base} {tool} with_tool{}", bits(&moves))
             }
+            Step::Loft {
+                sections,
+                ruled,
+                closed,
+            } => {
+                use std::fmt::Write as _;
+                let mut line = format!(
+                    "loft {} {}",
+                    if *ruled { "ruled" } else { "smooth" },
+                    if *closed { "closed" } else { "open" }
+                );
+                for section in sections.iter() {
+                    match section {
+                        LoftInput::Faces(faces) => {
+                            let _ = write!(line, " faces {faces}");
+                        }
+                        LoftInput::Point(at) => {
+                            let _ = write!(line, " point{}", bits(at));
+                        }
+                    }
+                }
+                line
+            }
         };
         let mut hash = Sha256::new();
         hash.update(b"silico recompute 1\n");
@@ -3179,6 +3217,13 @@ impl Step {
     /// The steps whose results it takes, in order.
     fn inputs(&self) -> Vec<Key> {
         match *self {
+            Step::Loft { ref sections, .. } => sections
+                .iter()
+                .filter_map(|section| match section {
+                    LoftInput::Faces(faces) => Some(*faces),
+                    LoftInput::Point(_) => None,
+                })
+                .collect(),
             Step::Make(_) | Step::Faces(_) => Vec::new(),
             Step::Translate { input, .. } => vec![input],
             Step::Boolean { base, tool, .. } => vec![base, tool],
@@ -3206,6 +3251,8 @@ impl Step {
             Step::HoleCut { offsets, .. } => 2 + offsets.len(),
             // The region: its base only sizes it.
             Step::HoleThrough { .. } => 1,
+            // One a section, a point's too.
+            Step::Loft { sections, .. } => sections.len(),
             Step::Translate { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
@@ -3229,7 +3276,8 @@ impl Step {
             | Step::Copies { .. }
             | Step::Faces(_)
             | Step::HoleThrough { .. }
-            | Step::HoleCut { .. } => None,
+            | Step::HoleCut { .. }
+            | Step::Loft { .. } => None,
         }
     }
 }
@@ -3341,7 +3389,7 @@ struct Plan {
 #[derive(Debug, Clone)]
 struct SweepCheck {
     feature: FeatureId,
-    kind: SweepFeature,
+    kind: crate::sweep::Sketched,
     base: FeatureId,
 }
 
@@ -3440,9 +3488,9 @@ struct Planned {
     naming_key: Option<NamingKey>,
     /// A sketch's solve's key.
     sketch: Option<Key>,
-    /// The sketch a pad, pocket, revolve, or groove sweeps, by index: a sketch that doesn't
-    /// solve blocks it.
-    sweeps: Option<usize>,
+    /// The sketch a pad, pocket, revolve, groove, or hole sweeps, or every section a loft
+    /// lofts, by index: a sketch that doesn't solve blocks it.
+    sweeps: Vec<usize>,
     /// The planes it names by ID, by index (a sketch on one, a plane from one, a mirror about
     /// one; docs/ports/construction-planes.md, section 7.2): a plane that isn't placed blocks
     /// it, after its base, tool, and sweep ([`Planned::waits_on`]).
@@ -3702,6 +3750,91 @@ enum Naming {
     Sweep(Arc<SweepNaming>),
     Pattern(Arc<PatternNaming>),
     Hole(Arc<HoleNaming>),
+    Loft(Arc<LoftNaming>),
+}
+
+/// What a loft's or loft cut's names come from beside its steps' histories (docs/ports/
+/// loft.md, section 3): each section's sketch and what the matching sent of it, whether it's
+/// ruled or closed; and the digest of them, which its naming key holds.
+#[derive(Debug)]
+struct LoftNaming {
+    operation: OpCode,
+    sections: Vec<crate::naming::LoftSection>,
+    ruled: bool,
+    closed: bool,
+    digest: [u8; 32],
+}
+
+impl LoftNaming {
+    fn of(
+        operation: OpCode,
+        sections: Vec<crate::naming::LoftSection>,
+        ruled: bool,
+        closed: bool,
+    ) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(NAMING_SCHEME);
+        hash.update(b"loft\n");
+        hash.update([u8::from(ruled), u8::from(closed)]);
+        hash.update((sections.len() as u64).to_be_bytes());
+        let id = |hash: &mut Sha256, id: &str| {
+            hash.update((id.len() as u64).to_be_bytes());
+            hash.update(id.as_bytes());
+        };
+        for section in &sections {
+            id(&mut hash, section.sketch.as_str());
+            match &section.shape {
+                crate::naming::LoftShape::Point(point) => {
+                    hash.update([0]);
+                    id(&mut hash, point.as_str());
+                }
+                crate::naming::LoftShape::Face {
+                    outer,
+                    hole,
+                    flipped,
+                } => {
+                    hash.update([1, u8::from(*flipped)]);
+                    for pieces in [outer, hole] {
+                        hash.update((pieces.len() as u64).to_be_bytes());
+                        for piece in pieces {
+                            id(&mut hash, piece.curve.as_str());
+                            hash.update((piece.column as u64).to_be_bytes());
+                            match &piece.corner {
+                                None => hash.update([0]),
+                                Some(crate::loft::Corner::Point(p)) => {
+                                    hash.update([1]);
+                                    id(&mut hash, p.as_str());
+                                }
+                                Some(crate::loft::Corner::Circle(c)) => {
+                                    hash.update([2]);
+                                    id(&mut hash, c.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        LoftNaming {
+            operation,
+            sections,
+            ruled,
+            closed,
+            digest: hash.finalize().into(),
+        }
+    }
+}
+
+/// What a loft's plan came to.
+enum LoftPlan {
+    /// Its steps (each face section's faces, the loft, and with a base its fuse or cut), and
+    /// how its elements are named.
+    Steps(Vec<Key>, Arc<LoftNaming>),
+    /// Refused before any step: a section, or how they lie, or the matching.
+    Refused(Error),
+    /// A section didn't solve or isn't placed yet, or its base can't be built: blocked on
+    /// that.
+    Waits,
 }
 
 /// What a hole's names come from beside its steps' histories (docs/ports/hole.md, 7.6): its
@@ -3857,7 +3990,7 @@ impl Planned {
             naming: None,
             naming_key: None,
             sketch: None,
-            sweeps: None,
+            sweeps: Vec::new(),
             planes: Vec::new(),
             on_face: OnFace::No,
             refused: None,
@@ -3894,7 +4027,7 @@ impl Plan {
         let swept = features
             .iter()
             .filter(|f| !f.suppressed)
-            .filter_map(|f| f.operation.sketch().cloned())
+            .flat_map(|f| f.operation.sketches().into_iter().map(|(_, s)| s.clone()))
             .collect();
         (sketches, swept)
     }
@@ -3946,7 +4079,7 @@ impl Plan {
             let mut uses = Vec::new();
             let mut tools = Vec::new();
             let mut refused = None;
-            let mut sweeps = None;
+            let mut sweeps = Vec::new();
             let mut pattern_check = None;
             let mut hole_check = None;
             let naming = match feature.operation.made() {
@@ -3984,22 +4117,27 @@ impl Plan {
                 // A sketch makes no solid: nothing to build or name. Nor does a plane: it's
                 // placed as it's planned, or in the rounds (`on_face`).
                 Made::Sketch | Made::Plane => None,
-                // WIP (M6.L3): the loft's rebuild comes with its names; until then it's
-                // refused, naming it, as a plane was until it was placed.
-                Made::Loft { .. } => {
-                    refused = Some(
-                        Error::new(
-                            ErrorCode::InvalidInput,
-                            format!(
-                                "{} {} isn't built: this version of Silico reads and checks lofts but doesn't build them yet",
-                                feature.operation.type_name(),
-                                feature.id
-                            ),
-                        )
-                        .with_feature(feature.id.as_str())
-                        .with_parameter("sections"),
-                    );
-                    None
+                Made::Loft { adds } => {
+                    // A loft's base whose whole chain is suppressed stands for nothing: it
+                    // builds alone, as one with no base does.
+                    uses = stands.iter().filter_map(|(_, stand)| *stand).collect();
+                    sweeps = feature
+                        .operation
+                        .sections()
+                        .iter()
+                        .filter_map(|section| document.place(section))
+                        .collect();
+                    match plan.loft(document, feature, adds, &uses, swept) {
+                        LoftPlan::Steps(steps, naming) => {
+                            own = steps;
+                            Some(Naming::Loft(naming))
+                        }
+                        LoftPlan::Refused(error) => {
+                            refused = Some(error);
+                            None
+                        }
+                        LoftPlan::Waits => None,
+                    }
                 }
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
@@ -4029,7 +4167,9 @@ impl Plan {
                     sweeps = feature
                         .operation
                         .sketch()
-                        .and_then(|sketch| document.place(sketch));
+                        .and_then(|sketch| document.place(sketch))
+                        .into_iter()
+                        .collect();
                     match plan.hole(document, feature, &uses, swept) {
                         HolePlan::Steps(steps, naming, check) => {
                             own = steps;
@@ -4050,7 +4190,9 @@ impl Plan {
                     sweeps = feature
                         .operation
                         .sketch()
-                        .and_then(|sketch| document.place(sketch));
+                        .and_then(|sketch| document.place(sketch))
+                        .into_iter()
+                        .collect();
                     let planned = plan.sweep(document, feature, kind, &uses, swept);
                     match planned {
                         SweepPlan::Steps(steps, naming) => {
@@ -4298,7 +4440,7 @@ impl Plan {
                     feature.id.clone(),
                     SweepCheck {
                         feature: feature.id.clone(),
-                        kind,
+                        kind: kind.into(),
                         base: base_id,
                     },
                 );
@@ -4308,6 +4450,192 @@ impl Plan {
         SweepPlan::Steps(
             steps,
             Arc::new(SweepNaming::of(kind, sketch, profile, faces)),
+        )
+    }
+
+    /// The steps of `feature`, a loft or loft cut (the next feature planned, `adds` for a
+    /// loft), whose base is `uses` (if it has one; a loft cut's always), its sections solved
+    /// in `swept` (docs/ports/loft.md, section 7): each section read and judged, and the
+    /// sections matched, before any kernel step ([`crate::loft_sections::read`]), then each
+    /// face section's faces as the matching sent them, the loft, and, with a base, its fuse
+    /// or cut.
+    fn loft(
+        &mut self,
+        document: &Checked,
+        feature: &crate::document::Feature,
+        adds: bool,
+        uses: &[usize],
+        swept: &BTreeMap<FeatureId, Swept>,
+    ) -> LoftPlan {
+        let (Operation::Loft {
+            sections,
+            ruled,
+            closed,
+            ..
+        }
+        | Operation::LoftCut {
+            sections,
+            ruled,
+            closed,
+            ..
+        }) = &feature.operation
+        else {
+            return LoftPlan::Refused(
+                silico_bug("a loft's plan was asked of another feature")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        // Every section solved, drawn, and on its plane as resolved: one that isn't blocks
+        // it, or makes it wait for its round.
+        let mut inputs = Vec::with_capacity(sections.len());
+        for sketch in sections {
+            let Some(solved) = swept.get(sketch) else {
+                return LoftPlan::Waits;
+            };
+            let Some(drawn) = document
+                .feature(sketch)
+                .ok()
+                .and_then(|f| match &f.operation {
+                    Operation::Sketch(drawn) => Some(drawn),
+                    _ => None,
+                })
+            else {
+                return LoftPlan::Waits;
+            };
+            let Some(plane) = document
+                .place(sketch)
+                .and_then(|at| self.features.get(at))
+                .and_then(|planned| planned.plane(&drawn.plane))
+            else {
+                return LoftPlan::Waits;
+            };
+            inputs.push(crate::loft_sections::Input {
+                sketch,
+                drawn,
+                plane,
+                solution: &solved.solution,
+                profile: solved.profile.as_deref().map_err(|refused| &**refused),
+            });
+        }
+        let word = feature.operation.type_name();
+        let read = match crate::loft_sections::read(&feature.id, word, *closed, &inputs) {
+            Ok(read) => read,
+            Err(error) => return LoftPlan::Refused(error),
+        };
+        // The base's solid, if it has one: a base that can't be planned has failed, and
+        // blocks it.
+        let base = match uses.first() {
+            Some(&b) => match self.features.get(b).and_then(Planned::key) {
+                Some(key) => Some((b, key)),
+                None => return LoftPlan::Waits,
+            },
+            None => None,
+        };
+        let mut steps = Vec::new();
+        let mut sent = Vec::with_capacity(read.matched.len());
+        let mut named = Vec::with_capacity(read.matched.len());
+        for ((matched, read), sketch) in read.matched.iter().zip(&read.read).zip(sections) {
+            match (matched, read) {
+                (
+                    crate::loft::Matched::Face {
+                        regions,
+                        outer_from,
+                        hole_from,
+                        outer_starts,
+                        hole_starts,
+                        flipped,
+                    },
+                    crate::loft_sections::Read::Face { outer, hole },
+                ) => {
+                    let faces = self.add(Step::Faces(Arc::new(regions.clone())), &feature.id);
+                    steps.push(faces);
+                    sent.push(LoftInput::Faces(faces));
+                    // Each piece sent, by the drawn curve it is of and where it starts.
+                    let pieces =
+                        |from: &[usize], starts: &[crate::loft::Start], ids: &[ElementId]| {
+                            from.iter()
+                                .zip(starts)
+                                .map(|(&f, start)| {
+                                    Some(crate::naming::LoftPiece {
+                                        curve: ids.get(f)?.clone(),
+                                        column: start.column,
+                                        corner: start.corner.clone(),
+                                    })
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        };
+                    let (Some(outer), Some(hole)) = (
+                        pieces(outer_from, outer_starts, outer),
+                        pieces(hole_from, hole_starts, hole),
+                    ) else {
+                        return LoftPlan::Refused(
+                            silico_bug("a loft's matching sent a piece of no curve of its section")
+                                .with_feature(feature.id.as_str()),
+                        );
+                    };
+                    named.push(crate::naming::LoftSection {
+                        sketch: sketch.clone(),
+                        shape: crate::naming::LoftShape::Face {
+                            outer,
+                            hole,
+                            flipped: *flipped,
+                        },
+                    });
+                }
+                (crate::loft::Matched::Point(at), crate::loft_sections::Read::Point(point)) => {
+                    sent.push(LoftInput::Point(at.map(plus_zero)));
+                    named.push(crate::naming::LoftSection {
+                        sketch: sketch.clone(),
+                        shape: crate::naming::LoftShape::Point(point.clone()),
+                    });
+                }
+                _ => {
+                    return LoftPlan::Refused(
+                        silico_bug("a loft's section was matched as another kind than it was read")
+                            .with_feature(feature.id.as_str()),
+                    );
+                }
+            }
+        }
+        let loft = self.add(
+            Step::Loft {
+                sections: sent.into(),
+                ruled: *ruled,
+                closed: *closed,
+            },
+            &feature.id,
+        );
+        steps.push(loft);
+        if let Some((b, base)) = base {
+            let op = if adds {
+                BooleanOp::Fuse
+            } else {
+                BooleanOp::Cut
+            };
+            let key = self.add(
+                Step::Boolean {
+                    op,
+                    base,
+                    tool: loft,
+                },
+                &feature.id,
+            );
+            if let Some(base_id) = self.feature_id(b).cloned() {
+                self.checks_of.insert(
+                    feature.id.clone(),
+                    SweepCheck {
+                        feature: feature.id.clone(),
+                        kind: crate::sweep::Sketched::Loft { adds },
+                        base: base_id,
+                    },
+                );
+            }
+            steps.push(key);
+        }
+        let operation = if adds { OpCode::Loft } else { OpCode::LoftCut };
+        LoftPlan::Steps(
+            steps,
+            Arc::new(LoftNaming::of(operation, named, *ruled, *closed)),
         )
     }
 
@@ -6057,7 +6385,10 @@ impl<K: Kernel + 'static> Engine<K> {
                             Some((_, OriginalNaming::Hole(_))) | None => None,
                         })
                         .collect(),
-                    Naming::Primitive(_) | Naming::Operation(_) | Naming::Hole(_) => Vec::new(),
+                    Naming::Primitive(_)
+                    | Naming::Operation(_)
+                    | Naming::Hole(_)
+                    | Naming::Loft(_) => Vec::new(),
                 };
                 std::iter::once(n.key).chain(faces)
             })
@@ -7758,6 +8089,32 @@ impl<K: Kernel + 'static> Engine<K> {
                     Err(e) => Outcome::Done(Err(e)),
                 }
             }
+            Step::Loft {
+                sections,
+                ruled,
+                closed,
+            } => {
+                // Each face section's face, in its order among the inputs.
+                let mut faces = inputs.iter();
+                let mut sent = Vec::with_capacity(sections.len());
+                for section in sections.iter() {
+                    sent.push(match *section {
+                        LoftInput::Faces(_) => match faces.next() {
+                            Some(built) => silico_protocol::LoftSection::Face(built.shape.clone()),
+                            None => return missing(),
+                        },
+                        LoftInput::Point(at) => silico_protocol::LoftSection::Point(at),
+                    });
+                }
+                match KernelRequest::loft(&sent, ruled, closed) {
+                    Ok(request) => {
+                        let _span =
+                            tracing::debug_span!("loft", sections = sections.len()).entered();
+                        map(self.kernel.submit(generation, request).wait(), built)
+                    }
+                    Err(e) => Outcome::Done(Err(e)),
+                }
+            }
             Step::Faces(regions) => match KernelRequest::make_faces(&regions) {
                 Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
                 Err(e) => Outcome::Done(Err(e)),
@@ -8954,6 +9311,34 @@ fn named_as(
             }
             on?
         }
+        Naming::Loft(loft) => {
+            // Each face section's faces, then the loft, then its fuse or cut.
+            let faces = loft
+                .sections
+                .iter()
+                .filter(|s| matches!(s.shape, crate::naming::LoftShape::Face { .. }))
+                .count();
+            let histories: Option<Vec<&History>> = (0..faces).map(history).collect();
+            let lofted = ElementMap::loft(
+                id.clone(),
+                loft.operation,
+                &loft.sections,
+                &histories?,
+                history(faces)?,
+                loft.ruled,
+                loft.closed,
+            );
+            match (inputs, steps.len().checked_sub(faces)?) {
+                ([], 1) => lofted,
+                ([base], 2) => ElementMap::operation(
+                    id.clone(),
+                    loft.operation,
+                    &[base, &lofted],
+                    history(faces + 1)?,
+                ),
+                _ => return None,
+            }
+        }
         Naming::Hole(hole) => {
             let ([base], [_, _, _]) = (inputs, steps) else {
                 return None;
@@ -9059,7 +9444,13 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
         Naming::Sweep(sweep) => sweep.operation as u8 + 1,
         Naming::Pattern(pattern) => pattern.operation as u8 + 1,
         Naming::Hole(_) => OpCode::Hole as u8 + 1,
+        Naming::Loft(loft) => loft.operation as u8 + 1,
     }]);
+    // A loft's names come from its sections' IDs and its columns, which its steps' keys
+    // leave out.
+    if let Naming::Loft(loft) = how {
+        hash.update(loft.digest);
+    }
     // A hole's names come from its sketch's point IDs and its section's roles, which its
     // steps' keys leave out (docs/ports/hole.md, 7.4: its naming key every hole point's ID).
     if let Naming::Hole(hole) = how {
@@ -13040,7 +13431,7 @@ mod checked_tests {
             naming: None,
             naming_key: None,
             sketch: None,
-            sweeps: None,
+            sweeps: Vec::new(),
             planes: Vec::new(),
             on_face: OnFace::No,
             refused: None,

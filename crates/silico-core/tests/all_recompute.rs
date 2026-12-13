@@ -66,6 +66,8 @@ mod described;
 mod entries;
 #[path = "hole_rebuild.rs"]
 mod hole_rebuild;
+#[path = "loft_rebuild.rs"]
+mod loft_rebuild;
 #[path = "measure_refusal.rs"]
 mod measure_refusal;
 #[path = "name_copies.rs"]
