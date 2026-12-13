@@ -578,7 +578,13 @@ fn a_fillet_on_a_side_edge_survives_the_top_section_resized() {
 #[test]
 fn sections_doubling_back_are_refused_on_the_real_kernel_too_and_just_past_is_built() {
     let engine = engine();
-    for (third, refused) in [(10.0, true), (19.5, true), (20.5, false)] {
+    for (third, refused, ruled) in [
+        (10.0, true, true),
+        (10.0, true, false),
+        (19.5, true, true),
+        (19.5, true, false),
+        (20.5, false, true),
+    ] {
         let features = lofted(
             vec![
                 (
@@ -597,7 +603,7 @@ fn sections_doubling_back_are_refused_on_the_real_kernel_too_and_just_past_is_bu
                     third,
                 ),
             ],
-            true,
+            ruled,
         );
         let model = publish(&engine, &features);
         if refused {

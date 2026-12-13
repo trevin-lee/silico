@@ -564,3 +564,211 @@ fn a_square_lofted_to_a_circle_names_its_five_walls_by_the_curves_they_join_and_
         .collect();
     assert!(unstable.is_empty(), "{unstable:#?}");
 }
+
+/// The square on xz of side 10 centred on its sketch's origin, the model's origin.
+fn upright(id: &str) -> String {
+    rectangle(id, "xz", [-5.0, -5.0], 10.0, 10.0)
+}
+
+/// Loft `k0000001` of `sections`, ruled.
+fn ruled(sections: &[&str], closed: bool) -> String {
+    loft("loft", "k0000001", None, sections, true, closed)
+}
+
+/// The refusal of `features`'s loft, made before any loft reached the kernel: its code,
+/// parameter, elements, and words.
+fn refusal(features: Vec<String>) -> (ErrorCode, Option<String>, Vec<String>, String) {
+    let engine = engine();
+    let model = published(&engine, &features);
+    assert!(lofts(engine.kernel()).is_empty());
+    let error = failure(&model, "k0000001");
+    (
+        error.code(),
+        error.parameter().map(str::to_owned),
+        error.elements().to_vec(),
+        error.message().to_owned(),
+    )
+}
+
+#[test]
+fn sections_centred_alike_or_whose_plane_holds_the_direction_are_refused_before_the_kernel() {
+    // L11b: squares centred alike on xy and xz.
+    assert_eq!(
+        refusal(vec![
+            square("s0000001", 10.0),
+            upright("s0000002"),
+            ruled(&["s0000001", "s0000002"], false),
+        ]),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.1".to_owned()),
+            vec![],
+            "loft k0000001: section 1 is centred where the section before it is".to_owned()
+        )
+    );
+    // The square on xz 30 along X: the direction (30, 0, 0) lies in both planes.
+    assert_eq!(
+        refusal(vec![
+            square("s0000001", 10.0),
+            rectangle("s0000002", "xz", [25.0, -5.0], 10.0, 10.0),
+            ruled(&["s0000001", "s0000002"], false),
+        ]),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.0".to_owned()),
+            vec![],
+            "loft k0000001: section 0's plane holds the loft's direction from the section beside it"
+                .to_owned()
+        )
+    );
+    // A closed ring whose last section, on xz, is centred where its first is.
+    assert_eq!(
+        refusal(vec![
+            square("s0000001", 10.0),
+            offset("w0000001", 20.0),
+            on(square("s0000002", 10.0), "w0000001", false),
+            upright("s0000003"),
+            ruled(&["s0000001", "s0000002", "s0000003"], true),
+        ]),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.0".to_owned()),
+            vec![],
+            "loft k0000001's sections 2 and 0, sketches s0000003 and s0000001, are centred alike: a closed loft joins its last section to its first, and has no direction between them"
+                .to_owned()
+        )
+    );
+}
+
+/// The lofts a fresh fake kernel is sent rebuilding `features`.
+fn lofts_sent_by(features: &[String]) -> Vec<(Vec<bool>, bool, bool)> {
+    let engine = engine();
+    let _ = published(&engine, features);
+    lofts(engine.kernel())
+}
+
+#[test]
+fn a_section_of_two_holes_is_refused_naming_them() {
+    let two = circles(
+        "s0000002",
+        "xy",
+        &[([0.0, 0.0], 10.0), ([-4.0, 0.0], 2.0), ([4.0, 0.0], 2.0)],
+    );
+    let features = vec![
+        square("s0000001", 10.0),
+        offset("w0000001", 30.0),
+        on(two, "w0000001", false),
+        ruled(&["s0000001", "s0000002"], false),
+    ];
+    assert_eq!(
+        refusal(features),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.1".to_owned()),
+            vec!["ca000002".to_owned(), "ca000003".to_owned()],
+            "loft k0000001's section 1, sketch s0000002, has 2 holes, and a loft joins at most one hole through its sections"
+                .to_owned()
+        )
+    );
+}
+
+/// A regular `n`-gon of circumradius 100 about its sketch's origin, its first corner at
+/// `turn` of a step past +x, each coordinate to the nanometre.
+fn ngon(id: &str, n: usize, turn: f64) -> String {
+    let corners: Vec<[f64; 2]> = (0..n)
+        .map(|k| {
+            let a = (k as f64 + turn) * std::f64::consts::TAU / n as f64;
+            [100.0 * libm::cos(a), 100.0 * libm::sin(a)].map(|c| (c * 1e6).round() / 1e6 + 0.0)
+        })
+        .collect();
+    let points: Vec<String> = corners
+        .iter()
+        .enumerate()
+        .map(|(i, [x, y])| {
+            format!(
+                r#"{{"id": "pa{:06}", "x": {x}, "y": {y}, "construction": false}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    let lines: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                r#"{{"id": "na{:06}", "from": "pa{:06}", "to": "pa{:06}", "construction": false}}"#,
+                i + 1,
+                i + 1,
+                (i + 1) % n + 1
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "Sketch", "plane": "xy", "points": [{}], "lines": [{}], "circles": [], "arcs": [], "constraints": []}}"#,
+        points.join(", "),
+        lines.join(", ")
+    )
+}
+
+#[test]
+fn sections_cut_past_ten_thousand_edges_in_all_are_refused_as_a_whole() {
+    // Regular 500-, 499-, 498-, 497-, and 496-gons 10 apart, each with a corner at +x: like
+    // loops of unlike counts are cut where each other's corners fall, so every section into
+    // one edge for each direction any corner lies in (the union of the k/n turns, 2,482),
+    // five times over: past 10,000. The matching stops counting at the first column past
+    // the cap, so it reports 2,001 columns of five sections, 10,005. The first four alone,
+    // under 2,000 directions four times over, are lofted.
+    let directions = |counts: &[usize]| {
+        let mut turns: Vec<(usize, usize)> = counts
+            .iter()
+            .flat_map(|&n| {
+                (0..n).map(move |k| {
+                    let g = gcd(k, n);
+                    (k / g, n / g)
+                })
+            })
+            .collect();
+        turns.sort_unstable();
+        turns.dedup();
+        turns.len()
+    };
+    for (counts, refused) in [
+        (&[500, 499, 498, 497, 496][..], true),
+        (&[500, 499, 498, 497][..], false),
+    ] {
+        let mut features = Vec::new();
+        let mut ids = Vec::new();
+        for (k, &n) in counts.iter().enumerate() {
+            let sketch = format!("s000000{}", k + 1);
+            if k == 0 {
+                features.push(ngon(&sketch, n, 0.0));
+            } else {
+                let plane = format!("w000000{}", k + 1);
+                features.push(offset(&plane, 10.0 * k as f64));
+                features.push(on(ngon(&sketch, n, 0.0), &plane, false));
+            }
+            ids.push(sketch);
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        features.push(ruled(&ids, false));
+        let edges = directions(counts) * counts.len();
+        if refused {
+            assert_eq!(edges, 12_410);
+            assert_eq!(
+                refusal(features),
+                (
+                    ErrorCode::InvalidInput,
+                    Some("sections".to_owned()),
+                    vec![],
+                    "loft k0000001: the sections cut where each other's vertices fall would have at least 10005 edges in all; a loft takes at most 10000"
+                        .to_owned()
+                )
+            );
+        } else {
+            assert!(edges < 10_000, "{edges}");
+            assert_eq!(lofts_sent_by(&features), [(vec![false; 4], true, false)]);
+        }
+    }
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
