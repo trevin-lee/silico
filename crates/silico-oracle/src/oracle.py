@@ -198,15 +198,39 @@ PATTERNS = {
 }
 
 
-def reference(origin, solids, r):
-    """A pattern's direction, axis, or plane as a link and its sub-element: one of the body's
-    origin features, by its role; or an element of a feature's shape, found by its geometry
-    as Silico's rebuild describes it (`element`), with the element itself."""
+def reference(origin, solids, datums, r):
+    """A pattern's direction, axis, or plane, or a datum's support, as a link and its
+    sub-element: one of the body's origin features, by its role; a construction plane's
+    datum, whole; or an element of a feature's shape, found by its geometry as Silico's
+    rebuild describes it (`element`), with the element itself."""
     if r["kind"] == "origin":
         return (origin[r["role"]], [""]), None
+    if r["kind"] == "datum":
+        return (datums[r["of"]], [""]), None
     o = solids[r["of"]]
     name = element(o.Shape, r["element"])
     return (o, [name]), o.Shape.getElement(name)
+
+
+def attach(o, a):
+    """A datum's or a sketch's AttachmentOffset and MapReversed, as its case's note gives
+    them, worked by hand (silico-oracle's features.rs, `Attachment`)."""
+    o.AttachmentOffset = FreeCAD.Placement(V(*a["offset"]), FreeCAD.Rotation(V(*a["axis"]), a["angle"]))
+    o.MapReversed = a["reversed"]
+
+
+def on_datum(sk, datum):
+    """Refuses a sketch whose attachment moved it off its datum's plane: its origin on the
+    plane and its normal along the datum's, so the sketch landing on Silico's frame shows
+    the planes are one (docs/ports/construction-planes.md, section 7.8)."""
+    n = datum.Placement.Rotation.multVec(V(0, 0, 1))
+    z = sk.Placement.Rotation.multVec(V(0, 0, 1))
+    off = dot(sk.Placement.Base - datum.Placement.Base, n)
+    across = z.cross(n).Length
+    if abs(off) > NEAR * max(1.0, datum.Placement.Base.Length) or across > NEAR:
+        raise RuntimeError(
+            "sketch %s is %r off its datum's plane and turned %r from its normal: its attachment moves it off the plane"
+            % (sk.Label, off, across))
 
 
 def turned(picked, r):
@@ -238,7 +262,7 @@ def surface_axis_inward(face):
     return dot(face.Surface.Axis, normal) < 0
 
 
-def pattern(body, origin, solids, f):
+def pattern(body, origin, solids, datums, f):
     """A LinearPattern, PolarPattern, or Mirrored of `f`'s originals (by ID) or of the whole
     shape, unrefined."""
     # Made outside the body and added once it has its originals, as FreeCAD's own tests
@@ -256,7 +280,7 @@ def pattern(body, origin, solids, f):
     if f["kind"] == "linear_pattern":
         for n, d in enumerate(f["directions"]):
             suffix = "" if n == 0 else "2"
-            link, picked = reference(origin, solids, d["reference"])
+            link, picked = reference(origin, solids, datums, d["reference"])
             setattr(o, "Direction" + suffix, link)
             setattr(o, "Reversed" + suffix, d["reversed"] != turned(picked, d["reference"]))
             setattr(o, "Mode" + suffix, d["mode"])
@@ -267,7 +291,7 @@ def pattern(body, origin, solids, f):
             setattr(o, "Spacings" + suffix, [-1.0] * (d["occurrences"] - 1))
             setattr(o, ("Length" if d["mode"] == "Extent" else "Offset") + suffix, d["length"])
     elif f["kind"] == "polar_pattern":
-        link, picked = reference(origin, solids, f["axis"])
+        link, picked = reference(origin, solids, datums, f["axis"])
         o.Axis = link
         o.Reversed = f["reversed"] != turned(picked, f["axis"])
         o.Mode = f["mode"]
@@ -277,7 +301,7 @@ def pattern(body, origin, solids, f):
         else:
             o.Offset = f["angle"]
     else:
-        o.MirrorPlane = reference(origin, solids, f["plane"])[0]
+        o.MirrorPlane = reference(origin, solids, datums, f["plane"])[0]
     return o
 
 
@@ -351,7 +375,8 @@ def hole(body, sketches, f):
 
 def part_design(doc, features):
     """A sketch-feature or pattern case (silico-oracle's features.rs): its features in one
-    PartDesign body, sketches attached to the body's origin planes with their curves where
+    PartDesign body, sketches attached to the body's origin planes, or to a construction
+    plane's datum (a PartDesign::Plane), with their curves where
     the document stores them (and each point no curve holds as a point of its own), and
     FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern, PolarPattern, Mirrored,
     Thickness, and Hole, each unrefined. The last feature's shape."""
@@ -360,6 +385,8 @@ def part_design(doc, features):
     sketches = {}
     # Each feature that makes a solid, by its ID: an original, or what an element is of.
     solids = {}
+    # Each construction plane's datum, by the plane's ID.
+    datums = {}
     last = None
     for f in features:
         kind = f["kind"]
@@ -371,9 +398,21 @@ def part_design(doc, features):
             base = body.newObject("PartDesign::FeatureBase", "Base")
             base.BaseFeature = holder
             last = solids[f["id"]] = recomputed(doc, base)
-        elif kind == "sketch":
+        elif kind == "datum":
+            o = body.newObject("PartDesign::Plane", "DatumPlane")
+            o.AttachmentSupport = [reference(origin, solids, datums, r)[0] for r in f["support"]]
+            o.MapMode = f["mode"]
+            if f["at"] is not None:
+                o.MapPathParameter = f["at"]
+            attach(o, f["attachment"])
+            datums[f["id"]] = recomputed(doc, o)
+        elif kind in ("sketch", "sketch_on_datum"):
             sk = body.newObject("Sketcher::SketchObject", "Sketch")
-            sk.AttachmentSupport = (origin[f["plane"]], [""])
+            if kind == "sketch":
+                sk.AttachmentSupport = (origin[f["plane"]], [""])
+            else:
+                sk.AttachmentSupport = (datums[f["datum"]], [""])
+                attach(sk, f["attachment"])
             sk.MapMode = "FlatFace"
             curves = {}
             for g in f["geometry"]:
@@ -387,6 +426,8 @@ def part_design(doc, features):
                     geo = circle if c == "circle" else Part.ArcOfCircle(circle, g["from"], g["to"])
                 curves[g["id"]] = (sk.addGeometry(geo, g["construction"]), g)
             sketches[f["id"]] = (recomputed(doc, sk), curves)
+            if kind == "sketch_on_datum":
+                on_datum(sk, datums[f["datum"]])
         elif kind in ("pad", "pocket"):
             o = body.newObject("PartDesign::Pad" if kind == "pad" else "PartDesign::Pocket", kind)
             o.Profile = sketches[f["sketch"]][0]
@@ -413,7 +454,7 @@ def part_design(doc, features):
             o.Reversed = f["reversed"]
             last = solids[f["id"]] = recomputed(doc, o)
         elif kind in PATTERNS:
-            last = solids[f["id"]] = recomputed(doc, pattern(body, origin, solids, f))
+            last = solids[f["id"]] = recomputed(doc, pattern(body, origin, solids, datums, f))
         elif kind == "thickness":
             last = solids[f["id"]] = recomputed(doc, thickness(body, solids, f))
         elif kind == "hole":
