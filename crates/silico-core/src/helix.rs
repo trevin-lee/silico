@@ -297,8 +297,8 @@ pub fn check(
         // The pitch, in nanometres, is to be past the extent and the tolerance, and past the
         // extent as the message gives it, to the nanometre: `least` the least a document can
         // say, `most` the most it may be.
-        let low = (clear * 1e6).max((tall * 1e6).round());
-        let least = low.floor() + 1.0;
+        let past_nm = (clear * 1e6).max((tall * 1e6).round());
+        let least = past_nm.floor() + 1.0;
         let most = steepest_nm.min(MAX_LENGTH * 1e6);
         let (parameter, larger) = match extent {
             HelixExtent::HeightTurns {
@@ -307,7 +307,7 @@ pub fn check(
             } => {
                 let under = given_height.nm() as f64
                     * crate::document::Proportion::ONE.billionths() as f64
-                    / low;
+                    / past_nm;
                 (
                     "extent.turns",
                     crate::document::takeable_turns(under.ceil() as i128 - 1, false)

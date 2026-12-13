@@ -1181,6 +1181,15 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
     // itself is past the extent and the tolerance. None is offered, by its height or its
     // turns.
     let tight = || rectangle("s0000001", "xz", [2.5, 0.0], 1.0, 299.9999998);
+    // At H 600 a pitch of 300 is two whole turns, which the gate takes, so only the window
+    // withholds it.
+    refused(
+        &[tight(), spring("10", "600")],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    // At H 600.001 a pitch of 300 would leave a sliver besides: the largest the gate takes
+    // up to 300 is 299.9985.
     refused(
         &[tight(), spring("10", "600.001")],
         "extent.pitch",
@@ -1191,12 +1200,16 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
         "extent.pitch",
         "make the profile shorter along the axis",
     );
-    // A nanometre farther out, the steepest pitch is 300.0001, and the pitch is offered.
+    // A nanometre farther out, the steepest pitch is 300.0001, and the pitch is offered, by
+    // its turns and by its height (300.0001 makes 600 a turn and 0.9999997 of another).
+    let looser = || rectangle("s0000001", "xz", [2.500001, 0.0], 1.0, 299.9999998);
     refused(
-        &[
-            rectangle("s0000001", "xz", [2.500001, 0.0], 1.0, 299.9999998),
-            Helix::pitch_turns("10", "2").text(),
-        ],
+        &[looser(), Helix::pitch_turns("10", "2").text()],
+        "extent.pitch",
+        "make the pitch more than 300 mm, or the profile shorter along the axis",
+    );
+    refused(
+        &[looser(), spring("10", "600")],
         "extent.pitch",
         "make the pitch more than 300 mm, or the profile shorter along the axis",
     );
