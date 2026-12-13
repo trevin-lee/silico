@@ -183,6 +183,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - One rule checked twice, in the core and the kernel, on a "box centre" each takes in its own frame (the sketch's axes, the model's): they differ by factors, not last bits, on a face frame whose x is a projected model axis (a chamfer's corner face square to (1, 1, 1)), so a margin sized for rounding lets the kernel refuse what the core sent
 - A reach bound for a turn taken as the profile's distance from the sketch's origin plus a length: turned about an axis far from that origin (a line 600 m off), the solid reaches the axis's distance plus the profile's from it
 - A "turn short of whole" sliver rule that measures the end against the start moved one pitch (its axial shortfall, at least 1 nm in a nanometre document): with a profile taller than the pitch the start face itself is there, an angle of 2π(1 − f) away, under 1e-7 at a pitch past ~63 times the radius
+- A rule checked where a curve crosses a plane, then a placement moved to where the kernel snaps it (a sweep path's curve end within OCCT's IntTol, 1e-5, of the profile's plane, nearer the loop's centre): the snapped point is never checked; put a line–arc joint 5 µm under the plane beside the crossing, where the path runs along the plane, and the profile is swept edge on (OCCT builds a valid sliver)
 
 ## Feature tree and naming
 

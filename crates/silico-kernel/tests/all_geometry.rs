@@ -107,6 +107,8 @@ mod adversarial_step_export;
 mod adversarial_sweep;
 #[path = "adversarial_sweep_along.rs"]
 mod adversarial_sweep_along;
+#[path = "adversarial_sweep_path.rs"]
+mod adversarial_sweep_path;
 #[path = "adversarial_thick_solid.rs"]
 mod adversarial_thick_solid;
 #[path = "boolean.rs"]

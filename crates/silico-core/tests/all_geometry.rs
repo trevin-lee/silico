@@ -36,6 +36,8 @@ mod adversarial_fake_face_frame;
 mod adversarial_fake_kernel;
 #[path = "adversarial_meshes.rs"]
 mod adversarial_meshes;
+#[path = "adversarial_path.rs"]
+mod adversarial_path;
 #[path = "adversarial_profile.rs"]
 mod adversarial_profile;
 #[path = "adversarial_profile_faces.rs"]

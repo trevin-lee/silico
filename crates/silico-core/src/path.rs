@@ -219,8 +219,9 @@ impl ProfilePlane {
 }
 
 /// Every point where `curve`, placed by `placing`, meets the profile's plane: lines by
-/// their heights at their ends, arcs and circles by the heights' sinusoid along them. A line
-/// lying in the plane meets it all along: at its ends, and where it passes nearest `centre`.
+/// their heights at their ends, arcs and circles by the heights' sinusoid along them. A curve
+/// lying in the plane, every point within the length tolerance of it, meets it all along:
+/// at its ends, and where it passes nearest `centre`.
 fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane, centre: Xyz) -> Vec<f64> {
     let l = length(curve);
     match *curve {
@@ -229,10 +230,7 @@ fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane, centre: Xyz
                 plane.height(placing.point(start)),
                 plane.height(placing.point(end)),
             );
-            if h0 == h1 {
-                if h0 != 0.0 {
-                    return Vec::new();
-                }
+            if h0.abs() <= LENGTH_TOLERANCE && h1.abs() <= LENGTH_TOLERANCE {
                 let (a, b) = (placing.point(start), placing.point(end));
                 let along = dot(sub(centre, a), sub(b, a)) / (l * l).max(f64::MIN_POSITIVE);
                 let nearest = along.clamp(0.0, 1.0) * l;
@@ -254,6 +252,17 @@ fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane, centre: Xyz
             // h(φ) = n · (c − O) + cos φ (n · e) + sin φ (n · f), φ from the start.
             let (p, q, h) = (dot(plane.normal, e), dot(plane.normal, f), plane.height(c));
             let amp = libm::hypot(p, q);
+            if amp <= LENGTH_TOLERANCE && h.abs() <= LENGTH_TOLERANCE {
+                let toward = sub(centre, c);
+                let nearest = libm::atan2(dot(toward, f), dot(toward, e))
+                    .rem_euclid(std::f64::consts::TAU)
+                    * radius;
+                let mut found: Vec<f64> =
+                    [0.0, nearest, l].into_iter().filter(|&s| s <= l).collect();
+                found.sort_by(f64::total_cmp);
+                found.dedup();
+                return found;
+            }
             if amp == 0.0 || h.abs() > amp {
                 return Vec::new();
             }
@@ -540,6 +549,29 @@ fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
         weigh(along);
     }
     let along = pick.map_or(meeting.along, |(along, _)| along);
+    // The snap can move the placement off the crossing to the curve's end, a joint just off
+    // the plane: the path must leave the plane there too.
+    if !scene.leaves(c, along) {
+        let point = if along == 0.0 {
+            scene.start_of(c)
+        } else if along == curve_length {
+            scene.end_of(c)
+        } else {
+            None
+        };
+        let at = point.map_or(String::new(), |id| format!(" at point {id}"));
+        let mut elements: Vec<String> = point.iter().map(|id| id.to_string()).collect();
+        elements.push(scene.edges[c].curve.to_string());
+        return Err(scene.refuse(
+            format!(
+                "the closed path would be placed on {}{at}, {} mm from the profile's plane, as OCCT places it, and the path runs along the plane there, so it would sweep the profile edge on",
+                scene.named(c),
+                format_number(scene.plane.height(scene.point(c, along)).abs()),
+            ),
+            elements,
+            "make the path cross the profile's plane farther from its joints, or more steeply",
+        ));
+    }
     let start: f64 = lengths[..c].iter().sum();
     Ok(start + along)
 }
