@@ -7,6 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_4, PI};
 
+use silico_core::ErrorCode;
 use silico_core::document::{ElementId, OriginPlane};
 use silico_core::path::place;
 use silico_core::profile::{Chain, CurveKind, Edge};
@@ -151,7 +152,7 @@ fn a_square_beside_a_quarter_arc_turns_about_its_axis_s13() {
     // x = 20, z = 0: radii 13 to 17 from it. By Pappus, 16 · 15 · π/2 = 120π; its centre on
     // the quarter's bisector, (2/3)(b³ − a³)/(b² − a²) · sin β / β from the axis, β = π/4.
     let (a, b, beta) = (13.0_f64, 17.0_f64, FRAC_PI_4);
-    let d = 2.0 / 3.0 * (b.powi(3) - a.powi(3)) / (b * b - a * a) * libm::sin(beta) / beta;
+    let d = 2.0 / 3.0 * (b * b * b - a * a * a) / (b * b - a * a) * libm::sin(beta) / beta;
     let along = d * libm::cos(beta);
     for flip in [false, true] {
         let m = swept(
@@ -283,7 +284,9 @@ fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
     let n = [sin, 0.0, cos];
     let foot = |d: f64| [20.0 - d * n[0], 0.0, 10.0 - d * n[2]];
     let level = [1.0, 0.0, 0.0];
-    let cases: Vec<(&str, [f64; 3], [f64; 3], f64, f64)> = vec![
+    // Each: its frame's origin and x, the circle's centre along x, and OCCT's place.
+    type Case<'a> = (&'a str, [f64; 3], [f64; 3], f64, f64);
+    let cases: Vec<Case> = vec![
         (
             "square, after",
             [20.0, 0.0, 10.0 - 5e-6],
@@ -364,5 +367,83 @@ fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
             "{what}: the core places it at {}, OCCT at {at}",
             placed.placement
         );
+    }
+}
+
+#[test]
+fn a_profile_corner_on_an_arcs_axis_is_refused_by_the_core_as_occt_cant_build_it() {
+    // The rule's probes (docs/ports/sweep.md, section 7, Fable's ruling): a profile corner of
+    // only 1e-3 rad at (3, 0), on the axis of the quarter arc r 3, and a half disc whose arc
+    // meets its diameter at a right angle there. OCCT builds neither right, swept along the
+    // arc as the core would send it: it throws on the first and makes the second invalid. So
+    // the rule isn't narrowed: the core refuses both, naming the corner on the axis.
+    let t = libm::tan(5e-4);
+    let mut shallow = Draw::new();
+    shallow.polygon(&[
+        (3.0, 0.0),
+        (3.0 - 2.0 * t, 2.0),
+        (-1.0, 2.0),
+        (-1.0, -2.0),
+        (3.0 - 2.0 * t, -2.0),
+    ]);
+    let mut half = Draw::new();
+    let (c, a, b) = (
+        half.point(1.0, 0.0),
+        half.point(3.0, 0.0),
+        half.point(-1.0, 0.0),
+    );
+    half.arc(&c, &a, &b);
+    half.line(&b, &a);
+    let path = quarter(3.0, false);
+    let chain = path.chain().unwrap();
+    let mut k = kernel();
+    for (what, profile) in [("shallow", &shallow), ("half disc", &half)] {
+        let made = profile.made();
+        let refused = place(
+            &feature(),
+            &chain,
+            SketchPlane::Xz,
+            SketchPlane::Xy,
+            &made.regions[0],
+            SweepOrientation::Follow,
+        )
+        .unwrap_err();
+        assert!(
+            refused
+                .message()
+                .starts_with("a corner of the profile touches the axis of arc"),
+            "{what}: {}",
+            refused.message()
+        );
+        // The path as the core would send it, from the origin up.
+        let sent = SweepPath {
+            plane: SketchPlane::Xz,
+            curves: vec![Curve::Arc {
+                center: [3.0, 0.0],
+                start: [0.0, 0.0],
+                end: [3.0, 3.0],
+                radius: 3.0,
+                start_angle: PI,
+                end_angle: PI / 2.0,
+            }],
+        };
+        let faces = k.make_faces(&made.faces(SketchPlane::Xy)).unwrap();
+        let Err(e) = k.sweep_along(&faces.shape, &sent, SweepOrientation::Follow, 0.0) else {
+            panic!("{what}: OCCT built it");
+        };
+        match what {
+            "shallow" => assert!(
+                e.cause().is_some_and(|c| c.contains("zero norm")),
+                "{what}: {} {:?}",
+                e.message(),
+                e.cause()
+            ),
+            _ => assert_eq!(
+                e.code(),
+                ErrorCode::InvalidResult,
+                "{what}: {}",
+                e.message()
+            ),
+        }
     }
 }
