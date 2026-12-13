@@ -1,7 +1,8 @@
 //! A loft's sections matched and cut (docs/ports/loft.md, decision 3(a)): which point of each
-//! section joins which of the next, decided by geometry alone, so neither the drawing's order
-//! nor its IDs' chance can twist the solid, and every section sent to the kernel with the
-//! same number of edges, each walk starting in the same column.
+//! section joins which of the next, decided by geometry (and, between walks alike to the last
+//! bit, by the IDs, which travel with the points), so the drawing's order can't twist the
+//! solid, and every section sent to the kernel with the same number of edges, each walk
+//! starting in the same column.
 //!
 //! Each loop's centre is OCCT's (`PlaneOfWire`): a lone circle's centre, or else its curves'
 //! centroid weighted by their lengths, summed in the order of each curve's least end ID (then
@@ -9,22 +10,27 @@
 //! a point's the point; the outer loops are matched among themselves and the holes among
 //! themselves. From one loop section to the next, the earlier is carried onto the later's
 //! plane: turned by the least rotation taking its normal to the later's (each taken along
-//! the loft's direction, from the one section's centre to the next's; where they're exactly
-//! opposite, a loft turning back, the half turn about the axis it bends about toward the
-//! section after) and moved centre to centre. Every walk sent runs counter-clockwise about the loft's direction, each section on
-//! a frame whose normal runs along it (its sketch's, or the sketch's with its y reversed), its
-//! hole sent clockwise from the same start. Each arc keeps the way it turns: a concave one
-//! (clockwise in a counter-clockwise loop) is sent and cut clockwise.
+//! the loft's direction, from the one section's centre to the next's; where they're opposite
+//! to within 1e-9, as a sine, a loft turning back, the exact half turn about the axis it bends
+//! about toward the section after, then the least rotation from the one's normal reversed to
+//! the other's) and moved centre to centre. Every walk sent runs counter-clockwise about the
+//! loft's direction, each section on a frame whose normal runs along it (its sketch's, or the
+//! sketch's with its y reversed), its hole sent clockwise from the same start. Each arc keeps
+//! the way it turns: a concave one (clockwise in a counter-clockwise loop) is sent and cut
+//! clockwise.
 //!
 //! Where every loop has as many curves as the others and not every loop is a circle's or an
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
 //! start whose points lie nearest the walk before, carried (the least sum of squared
 //! distances); a tie, to 1e-9 of the sum's scale, goes to the twist counter-clockwise about
-//! the loft's direction. Otherwise the loops are cut: each carried onto the first loop's
-//! plane, each is cut where the rays from its centre through every loop's vertices meet it, two
-//! columns whose points lie within 1e-7 of each other on any loop being one (keeping each
-//! loop's vertex there), and each walked from the column of the first loop's least start ID. A
-//! line is cut from its end with the lesser ID. A point section joins every column.
+//! the loft's direction, and between twists exactly alike, to the last bit, to the least start
+//! ID (twists that differ by a rounding, as a dart's tip and notch turned off the model's axes,
+//! go to the greater, the rounding deciding, though never the drawing's order). Otherwise the
+//! loops are cut: each carried onto the first loop's plane, each is cut where the rays from its
+//! centre through every loop's vertices meet it, two columns whose points lie within 1e-7 of
+//! each other on any loop being one (keeping each loop's vertex there), and each walked from the
+//! column of the first loop's least start ID. A line is cut from its end with the lesser ID. A
+//! point section joins every column.
 //!
 //! Refused, naming the section: a section whose plane holds the loft's direction, one (a point
 //! too) centred within 1e-7 of the one before it, a hole centred so on the hole before it, a
@@ -50,6 +56,11 @@ pub const TIE: f64 = 1e-9;
 /// A section whose normal's component along the loft's direction is no more than this is
 /// taken to hold the direction.
 const SQUARE: f64 = 1e-9;
+
+/// Two frames' unit normals that point against each other (u · v < 0) and whose sine,
+/// |u × v|, is no more than this are opposite: a loft turning back, carried by the half turn
+/// about the axis it bends about. Inclusive, and of no scale (both are unit).
+const OPPOSITE: f64 = 1e-9;
 
 /// Two sections whose centres lie this close are centred alike: OCCT's confusion, as
 /// FreeCAD's `makeElementLoft` refuses neighbours whose centres of gravity are within it
@@ -246,6 +257,8 @@ struct Frame {
 }
 
 impl Frame {
+    /// Its unit normal, x × y divided by its length: the axes are unit only to the slack
+    /// `FaceFrame::check` allows, so x × y may miss unit by a few ε.
     fn normal(&self) -> Xyz {
         let n = cross(self.x, self.y);
         let length = norm(n);
@@ -521,7 +534,7 @@ fn chain(
             let best = sums.iter().map(|(s, _)| *s).fold(f64::INFINITY, f64::min);
             let scale: f64 = carried.iter().map(|c| square(sub(*c, cb))).sum();
             let along = normalized(sub(centres[b], centres[a]));
-            let mut pick: Option<(f64, Walk)> = None;
+            let mut pick: Option<(f64, &ElementId, Walk)> = None;
             for (sum, w) in sums {
                 if sum - best > TIE * scale {
                     continue;
@@ -529,11 +542,19 @@ fn chain(
                 let u = sub(carried[0], cb);
                 let v = sub(frame(b).place(w.points[0]), cb);
                 let twist = libm::atan2(dot(cross(u, v), along), dot(u, v));
-                if pick.as_ref().is_none_or(|(t, _)| twist > *t) {
-                    pick = Some((twist, w));
+                // Twists exactly alike (two starts on one ray from the centre, as a dart's tip
+                // and notch) go to the walk from the least start ID, as the first loop's walk
+                // starts: the IDs travel with the points, so the drawing's order never decides,
+                // and they never tie (each start is a vertex of its own).
+                let id = &lb.segs[w.along[0]].start_id;
+                if pick
+                    .as_ref()
+                    .is_none_or(|(t, least, _)| twist > *t || (twist == *t && id < *least))
+                {
+                    pick = Some((twist, id, w));
                 }
             }
-            walks[b] = pick.map(|(_, w)| w);
+            walks[b] = pick.map(|(_, _, w)| w);
         }
     } else {
         let cut = cut(&looped, &loops, &frame, &to_first, &centre3, hole, spent)?;
@@ -1185,31 +1206,54 @@ fn reverse(curve: Curve) -> Curve {
 
 const IDENTITY: Rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// The least rotation taking the unit `u` to the unit `v`. Where they are exactly opposite,
-/// every half turn about an axis square to `u` is least: the one turning `u` toward `bend`
-/// (where the loft goes on to: a loft that turns back bends about that axis), or, with `bend`
-/// along `u`, about the axis square to `u` and to the model axis `u` lies least along.
+/// The carry from the unit normal `u` to the unit normal `v`. Where they lie opposite to
+/// within [`OPPOSITE`] (a loft turning back), every half turn about an axis square to `u` is
+/// about as least: the carry is the exact half turn about the axis the loft bends about
+/// ([`bend_axis`]), then the least rotation taking −`u` to `v` (none where they're exactly
+/// opposite), so it still takes `u` onto `v` exactly and the bound only picks the twist.
+/// Otherwise it's the least rotation, about `u` × `v`.
 fn least_rotation(u: Xyz, v: Xyz, bend: Xyz) -> Rotation {
+    if dot(u, v) < 0.0 && norm(cross(u, v)) <= OPPOSITE {
+        let half = half_turn(bend_axis(u, bend));
+        return compose(turn(u.map(|c| 0.0 - c), v), half);
+    }
+    turn(u, v)
+}
+
+/// The axis a loft turning back at the unit normal `u` bends about, toward `bend` (where it
+/// goes on to): `u` × `bend` normalized, or, with `bend` along `u` (to 1e-9 as a sine), the
+/// axis square to `u` and to the first model axis whose component of `u` lies within 1e-9 of
+/// the least, so rounding can't choose between two axes `u` lies alike along.
+fn bend_axis(u: Xyz, bend: Xyz) -> Xyz {
+    let toward = cross(u, bend);
+    if norm(toward) > SQUARE * norm(bend) {
+        return normalized(toward);
+    }
+    let least = u.iter().map(|c| c.abs()).fold(f64::INFINITY, f64::min);
+    let first = (0..3).find(|&i| u[i].abs() <= least + SQUARE).unwrap_or(0);
+    let mut e = [0.0; 3];
+    e[first] = 1.0;
+    normalized(cross(u, e))
+}
+
+/// The half turn about the unit `k`: 2kkᵀ − I.
+fn half_turn(k: Xyz) -> Rotation {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| 2.0 * k[i] * k[j] - if i == j { 1.0 } else { 0.0 })
+    })
+}
+
+/// The least rotation taking the unit `u` to the unit `v`, about `u` × `v` (Rodrigues'
+/// formula); none where they're parallel.
+fn turn(u: Xyz, v: Xyz) -> Rotation {
     let axis = cross(u, v);
     let sin = norm(axis);
-    let cos = dot(u, v);
-    let k = if sin > 0.0 {
-        axis.map(|c| c / sin)
-    } else if cos > 0.0 {
+    // Parallel (opposite never comes here), or not a number.
+    if sin <= 0.0 || sin.is_nan() {
         return IDENTITY;
-    } else {
-        let toward = cross(u, bend);
-        if norm(toward) > SQUARE * norm(bend) {
-            normalized(toward)
-        } else {
-            let least = (0..3)
-                .min_by(|&i, &j| u[i].abs().total_cmp(&u[j].abs()))
-                .unwrap_or(0);
-            let mut e = [0.0; 3];
-            e[least] = 1.0;
-            normalized(cross(u, e))
-        }
-    };
+    }
+    let cos = dot(u, v);
+    let k = axis.map(|c| c / sin);
     let t = 1.0 - cos;
     [
         [
@@ -1594,6 +1638,129 @@ mod tests {
         );
     }
 
+    fn close(a: Xyz, b: Xyz) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-15)
+    }
+
+    const X: Xyz = [1.0, 0.0, 0.0];
+    const Y: Xyz = [0.0, 1.0, 0.0];
+    const Z: Xyz = [0.0, 0.0, 1.0];
+
+    #[test]
+    fn normals_opposite_to_within_1e_9_take_the_bends_half_turn_then_the_least_rest() {
+        // z to (5e-10, 0, −1), a sine of 5e-10, the loft bending on toward +y: the half turn
+        // about x (z × (0, 20, −10) is along −x), x kept, y and z reversed, then the least
+        // rotation from −z to v, 5e-10 rad about −y: x to (1, 0, 5e-10), y kept. So y goes to
+        // −y, and z exactly onto v. (The least rotation alone, about y, would keep y.)
+        let v = [5e-10, 0.0, -1.0];
+        let r = least_rotation(Z, v, [0.0, 20.0, -10.0]);
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, X), [1.0, 0.0, 5e-10]), "{r:?}");
+        assert!(close(apply(r, Z), v), "{r:?}");
+    }
+
+    #[test]
+    fn the_bound_of_opposite_is_a_sine_of_1e_9_inclusive() {
+        // The sine of z against (s, 0, −1) is s, 1e-9 exactly in f64 at the bound: up to it,
+        // the bend's half turn about x (y to −y); past it, by 1e-6 or by the next double, the
+        // least rotation about y (y kept).
+        let above = f64::from_bits(1e-9_f64.to_bits() + 1);
+        assert_eq!(norm(cross(Z, [1e-9, 0.0, -1.0])), 1e-9);
+        assert!(norm(cross(Z, [above, 0.0, -1.0])) > 1e-9);
+        for (s, y) in [
+            (1e-10, [0.0, -1.0, 0.0]),
+            (1e-9, [0.0, -1.0, 0.0]),
+            (above, Y),
+            (1e-6, Y),
+        ] {
+            let r = least_rotation(Z, [s, 0.0, -1.0], [0.0, 20.0, -10.0]);
+            assert!(close(apply(r, Y), y), "sine {s}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn a_frames_normal_is_unit_though_its_axes_miss_unit_by_the_checks_slack() {
+        // x = (1 + 4ε, 0, 0) and y = (0, 1 + 4ε, 0), each 4ε (2⁻⁵⁰) long past 1, the most
+        // `FaceFrame::check` allows. x × y = (0, 0, (1 + 4ε)²) = (0, 0, 1 + 8ε + 16ε²), 1 + 8ε as
+        // rounded: 8ε off unit, and its square 16ε off. Its length divided out, 1 exactly.
+        let long = 1.0 + 4.0 * f64::EPSILON;
+        let (x, y) = ([long, 0.0, 0.0], [0.0, long, 0.0]);
+        FaceFrame {
+            origin: [0.0; 3],
+            x,
+            y,
+        }
+        .check()
+        .unwrap();
+        assert_eq!(cross(x, y), [0.0, 0.0, 1.0 + 8.0 * f64::EPSILON]);
+        let n = Frame {
+            origin: [0.0; 3],
+            x,
+            y,
+            flipped: false,
+        }
+        .normal();
+        assert!((norm(n) - 1.0).abs() <= 2.0 * f64::EPSILON, "{n:?}");
+        assert_eq!(n, Z);
+    }
+
+    #[test]
+    fn normals_alike_to_within_1e_9_take_the_least_rotation() {
+        // z to (1e-10, 0, 1): alike, not opposite, so 1e-10 rad about y, y kept, whatever the
+        // bend.
+        let v = [1e-10, 0.0, 1.0];
+        let r = least_rotation(Z, v, [0.0, 20.0, -10.0]);
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        assert!(close(apply(r, X), [1.0, 0.0, -1e-10]), "{r:?}");
+        assert!(close(apply(r, Z), v), "{r:?}");
+    }
+
+    #[test]
+    fn a_bend_along_the_normal_turns_about_the_first_model_axis_it_lies_least_along_to_1e_9() {
+        // u = (1e-17, 0, 1) lies along x and y alike to within 1e-9 (1e-17 against 0): the
+        // first, x, so the axis is u × x, y: x to −x, y kept, as for u = z.
+        let u = [1e-17, 0.0, 1.0];
+        let r = least_rotation(u, u.map(|c| 0.0 - c), u.map(|c| -2.0 * c));
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        // At the bound: (1e-9, 0, 1) lies within 1e-9 of 0 along x, inclusive, so the same.
+        let u = [1e-9, 0.0, 1.0];
+        let r = least_rotation(u, u.map(|c| 0.0 - c), u.map(|c| -2.0 * c));
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+    }
+
+    #[test]
+    fn a_bends_sine_is_against_its_own_length() {
+        // z × (0, 3e-9, −5) is (−3e-9, 0, 0): a sine of 6e-10 against the bend's length 5,
+        // within 1e-9, so along z, the fallback's axis y (x to −x, y kept).
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 3e-9, -5.0]);
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        // z × (0, 3e-10, −0.1) is (−3e-10, 0, 0): a sine of 3e-9 against 0.1, past 1e-9, so
+        // toward it, about −x (x kept, y to −y).
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 3e-10, -0.1]);
+        assert!(close(apply(r, X), X), "{r:?}");
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+        // z × (0, 1e-8, −5) is (−1e-8, 0, 0): a sine of 2e-9 against 5 (the bound 5e-9 as a
+        // length, not 2.5e-8 as its square), past 1e-9, so toward it, about −x.
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 1e-8, -5.0]);
+        assert!(close(apply(r, X), X), "{r:?}");
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+    }
+
+    #[test]
+    fn a_bend_whose_sine_against_the_normal_is_1e_9_counts_as_along_it() {
+        // z × (0, 1e-9, −1) is (−1e-9, 0, 0), exactly 1e-9 times the bend's length (1 as
+        // rounded): along z, not toward it, so the fallback's axis, z × x = y (x to −x, y
+        // kept), not the half turn about −x the bend would give (y to −y).
+        let bend = [0.0, 1e-9, -1.0];
+        assert_eq!(norm(cross(Z, bend)), SQUARE * norm(bend));
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], bend);
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+    }
+
     #[test]
     fn a_section_whose_plane_holds_the_way_to_the_next_is_refused() {
         let r = 5.0 * 2f64.sqrt();
@@ -1703,6 +1870,202 @@ mod tests {
         let loops = outers(&matched);
         assert_eq!(start(&loops[0][0]), [a, b]);
         assert_eq!(start(&loops[1][0]), f);
+    }
+
+    /// The loop of lines through `points`, point k numbered `ids[k]` and the line from it
+    /// numbered alike, drawn from point `from` on: each ID travels with its point.
+    fn drawn(points: &[Xy], ids: &[usize], from: usize) -> Vec<LoopCurve> {
+        let m = points.len();
+        let mut curves: Vec<LoopCurve> = (0..m)
+            .map(|k| LoopCurve {
+                id: id('n', ids[k]),
+                ends: Some([id('p', ids[k]), id('p', ids[(k + 1) % m])]),
+                sent: Curve::Line {
+                    start: points[k],
+                    end: points[(k + 1) % m],
+                },
+            })
+            .collect();
+        curves.rotate_left(from);
+        curves
+    }
+
+    #[test]
+    fn twists_exactly_alike_go_to_the_least_start_id_however_the_loop_is_drawn() {
+        // The first loop, (0, 0), (−12, 5), (4, −7), (4, 3) (its sides 13, 20, 10, and 5 long),
+        // is centred at (−9/4, 0), on the line y = 0 through its first point. The second, a
+        // dart pointing along +x, T (10, 0), W1 (−6, 6), N (4, 0), W3 (−6, −6), is centred on
+        // y = 0 left of N (its sides mirror each other). With a the first loop's points about
+        // their centre, the walk from T exceeds the walk from N by −2(a0 − a2)·(T − N) − 2(a1 −
+        // a3)·(W1 − W3) = −2(−4, 7)·(6, 0) − 2(−16, 2)·(0, 12) = 48 − 48 = 0: they tie (the walks
+        // from W1 and W3 are 132 and 492 farther). The carried first point, T, and N all lie
+        // along +x from the centre, so the two twists are both 0 exactly. The walk goes to the
+        // least start ID, T's, whichever corner the dart is drawn from, and so does every curve
+        // sent.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        assert_eq!(loop_centre(&first), [-2.25, 0.0]);
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        let mut seen: Option<FaceRegions> = None;
+        for from in 0..4 {
+            let second = drawn(&dart, &[5, 6, 7, 8], from);
+            assert_eq!(loop_centre(&second)[1], 0.0);
+            let matched =
+                match_sections(&[face(level(0.0), first.clone()), face(level(10.0), second)])
+                    .unwrap();
+            let Matched::Face { regions, .. } = &matched[1] else {
+                panic!("{matched:?}")
+            };
+            assert_eq!(
+                start(&regions.regions[0].outer[0]),
+                [10.0, 0.0],
+                "from {from}"
+            );
+            match &seen {
+                None => seen = Some(regions.clone()),
+                Some(seen) => assert_eq!(regions, seen, "from {from}"),
+            }
+        }
+    }
+
+    #[test]
+    fn twists_exactly_alike_follow_the_ids_not_the_places() {
+        // The tie above with the dart's IDs dealt otherwise, its notch N's the least: the walk
+        // starts at N, (4, 0), from every corner, though T lies farther along +x.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        for from in 0..4 {
+            let second = drawn(&dart, &[7, 6, 5, 8], from);
+            assert_eq!(loop_centre(&second)[1], 0.0);
+            let matched =
+                match_sections(&[face(level(0.0), first.clone()), face(level(10.0), second)])
+                    .unwrap();
+            let Matched::Face { regions, .. } = &matched[1] else {
+                panic!("{matched:?}")
+            };
+            assert_eq!(
+                start(&regions.regions[0].outer[0]),
+                [4.0, 0.0],
+                "from {from}"
+            );
+        }
+    }
+
+    #[test]
+    fn twists_exactly_alike_on_a_reversed_frame_follow_the_ids() {
+        // The dart on a frame whose y runs down, so its loop is reversed to run counter-clockwise
+        // about the loft's direction and each curve's start ID is the end it had as drawn: the
+        // tie still goes to the least start ID, T's or N's as the IDs are dealt, from every corner.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        let down = SketchPlane::Face(FaceFrame {
+            origin: [0.0, 0.0, 10.0],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, -1.0, 0.0],
+        });
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        for (ids, want) in [([5, 6, 7, 8], [10.0, 0.0]), ([7, 6, 5, 8], [4.0, 0.0])] {
+            for from in 0..4 {
+                let second = drawn(&dart, &ids, from);
+                let matched =
+                    match_sections(&[face(level(0.0), first.clone()), face(down, second)]).unwrap();
+                let Matched::Face { regions, .. } = &matched[1] else {
+                    panic!("{matched:?}")
+                };
+                assert_eq!(
+                    start(&regions.regions[0].outer[0]),
+                    want,
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_loft_turning_back_between_frames_turned_in_their_plane_takes_the_bend_half_turn() {
+        // The turn back above on an oblique plane: x (8/17, 15/17, 0) and y (−(15/17)(12/13),
+        // (8/17)(12/13), 5/13), its normal n = x × y; the rectangle there, the same rectangle 10
+        // along n on a frame turned in the plane by the angle whose cosine is 8/17 and sine
+        // 15/17, and a point 20 along y. As rounded, the two frames' unit normals (the second's
+        // reversed along the loft) miss opposite by a sine of about 6e-17, within 1e-9, so the
+        // carry is the half turn about the axis the loft bends about toward the point, x: (p, q)
+        // in the first frame to (p, −q). (The least rotation about their cross product, which
+        // rounding points along y, would take (p, q) to (−p, q).) So the second walk starts at
+        // the first's (2, 1) carried, 2x − y from its centre, and runs on round the corners
+        // likewise.
+        let (ca, sa) = (8.0 / 17.0, 15.0 / 17.0);
+        let (cb, sb) = (12.0 / 13.0, 5.0 / 13.0);
+        let (ct, st) = (8.0 / 17.0, 15.0 / 17.0);
+        let x = [ca, sa, 0.0];
+        let y = [0.0 - sa * cb, ca * cb, sb];
+        let n = cross(x, y);
+        let first = SketchPlane::Face(FaceFrame {
+            origin: [0.0; 3],
+            x,
+            y,
+        });
+        let origin = n.map(|k| 10.0 * k);
+        let turned = SketchPlane::Face(FaceFrame {
+            origin,
+            x: std::array::from_fn(|k| ct * x[k] + st * y[k]),
+            y: std::array::from_fn(|k| (0.0 - st) * x[k] + ct * y[k]),
+        });
+        // The normals as the matching takes them: not exactly opposite.
+        let normal = |plane: SketchPlane, flipped: bool| {
+            Frame {
+                origin: plane.origin(),
+                x: plane.x_axis(),
+                y: if flipped {
+                    plane.y_axis().map(|c| 0.0 - c)
+                } else {
+                    plane.y_axis()
+                },
+                flipped,
+            }
+            .normal()
+        };
+        let sine = norm(cross(normal(first, false), normal(turned, true)));
+        assert!(sine > 0.0 && sine <= OPPOSITE, "{sine}");
+        // The corners (p, q) of the first frame, in the turned one.
+        let corners = [[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]];
+        let turned_corners: Vec<Xy> = corners
+            .iter()
+            .map(|&[p, q]| [p * ct + q * st, q * ct - p * st])
+            .collect();
+        let matched = match_sections(&[
+            face(first, polygon(&corners, 1)),
+            face(turned, polygon(&turned_corners, 5)),
+            Section::Point(y.map(|k| 20.0 * k)),
+        ])
+        .unwrap();
+        let Matched::Face { regions, .. } = &matched[1] else {
+            panic!("{matched:?}")
+        };
+        let walk: Vec<Xyz> = regions.regions[0]
+            .outer
+            .iter()
+            .map(|curve| regions.plane.place(start(curve)))
+            .collect();
+        for (got, [p, q]) in walk
+            .iter()
+            .zip([[2.0, -1.0], [-2.0, -1.0], [-2.0, 1.0], [2.0, 1.0]])
+        {
+            let want: Xyz = std::array::from_fn(|k| origin[k] + p * x[k] + q * y[k]);
+            assert!(
+                (0..3).all(|k| (got[k] - want[k]).abs() < 1e-12),
+                "{walk:?}, want {want:?} first"
+            );
+        }
     }
 
     #[test]

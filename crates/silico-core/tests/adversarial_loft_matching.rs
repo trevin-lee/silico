@@ -346,7 +346,7 @@ fn a_loft_that_turns_back_is_never_sent_clockwise() {
 fn a_loft_that_turns_back_through_a_hair_off_opposite_is_sent_counter_clockwise() {
     // The case above with the square's plane turned 1e-6 rad more, so section 1's normal is
     // a hair off −z, and `least_rotation` turns a half turn about a true axis: every face
-    // MakeFaces takes. Only normals exactly opposite fall through.
+    // MakeFaces takes. Only normals opposite to within 1e-9 take the bend's half turn.
     let triangle = |first| polygon(&regular(3, 3.0, 0.0), first);
     let t = 1e-6;
     let upright = SketchPlane::Face(FaceFrame {

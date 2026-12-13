@@ -639,6 +639,9 @@ pub const NEEDS_TWO_BODIES: &str = "Needs two bodies";
 /// may make another sketch (`s0000001.sketch.Face1`, refused only as the rebuild finds no
 /// such face), and a sketch's menu has its own Edit Sketch. None for a feature built from
 /// solids alone.
+///
+/// SEAM (M6.L4): a loft or loft cut has a sketch for each section, so this is its first
+/// section's; the loft's dialog decides what Edit Sketch means on it.
 fn built_from(
     entry: &Entry,
     kind_of: impl Fn(&FeatureId) -> Option<&'static str>,
