@@ -623,3 +623,218 @@ fn an_edge_past_its_axis_by_exactly_occts_tolerance_touches_it_and_never_crosses
         );
     }
 }
+
+/// A rectangle on xz from x = −`near` to −(`near` + `wide`) and y = 0 to `tall`: on the
+/// positive side of the sketch's y axis (a point's signed distance from it is −x, exactly),
+/// `near` from it at its nearest, `tall` along it exactly (its extent along the axis is its
+/// top's y less 0).
+fn bar(near: f64, wide: f64, tall: f64) -> String {
+    polygon(
+        "s0000001",
+        "xz",
+        &[
+            [-near, 0.0],
+            [-near - wide, 0.0],
+            [-near - wide, tall],
+            [-near, tall],
+        ],
+    )
+}
+
+#[test]
+fn a_pitch_exactly_occts_tolerance_under_the_profile_touches_the_next_turn() {
+    // The profile is 5.0000001 tall, and 5.0000001 − 1e-7 is 5 exactly in f64: a pitch of 5
+    // is within the tolerance of the profile, so each turn touches the next, not overlaps it.
+    let error = assert_refused_on(
+        &[bar(10.0, 1.0, 5.0000001), spring("5", "10")],
+        "extent.pitch",
+    );
+    assert!(
+        error.message().ends_with("so each turn touches the next"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_part_turns_height_exactly_occts_tolerance_under_the_profile_touches_its_start() {
+    // 4.999999 of a pitch of 5, one nanometre short of a turn, its end 2π · 2e-7 back from
+    // its start; the profile 0.05 from the axis, so the end comes within
+    // 2 · 0.05 · sin(π · 2e-7) = 6.3e-8 of the start: refused. The profile is 4.9999991
+    // tall, and 4.9999991 − 1e-7 is 4.999999 exactly in f64: the end touches the start.
+    let error = assert_refused_on(
+        &[bar(0.05, 1.0, 4.9999991), spring("5", "4.999999")],
+        "extent.pitch",
+    );
+    assert!(
+        error.message().ends_with("so its end touches its start"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_turn_and_more_is_never_held_to_a_part_turns_gap() {
+    // 1.990001 at a pitch of 1.000001: a whole turn and 0.99 of another, the profile a
+    // micrometre from the axis. Were the last part turn's gap asked of it, its end, 0.01 of
+    // a turn short of the next whole, comes within 2 · 0.000001 · sin(π · 0.0100009) = 6.3e-8
+    // of the turn before's start; but that start is a pitch below, past the profile's 1 tall:
+    // only a turn short of whole has a gap to bound. Sent.
+    assert_sent(&[bar(0.000001, 10.0, 1.0), spring("1.000001", "1.990001")]);
+}
+
+#[test]
+fn a_part_turn_on_the_axiss_positive_side_measures_its_gap_from_its_nearest_point() {
+    // A disc r 1 at x = −10, 9 to 11 on the y axis's positive side, 0.999 of a turn of 1.5:
+    // its end 2π · 0.001 back from its start, 2 · 9 · sin(π · 0.001) = 0.0565 from it. Built.
+    assert_sent(&[
+        circles("s0000001", "xz", &[([-10.0, 0.0], 1.0)]),
+        spring("1.5", "1.4985"),
+    ]);
+}
+
+#[test]
+fn a_part_turns_side_passing_its_start_is_bounded_from_the_nearest_angle_between() {
+    // A turn a nanometre short of whole at a pitch of 1000, the profile a little shorter than
+    // its height, so the end starts above the start's top and the turn's side, just before
+    // the end, passes beside the start (docs/ports/helix.md, section 7.2). The bound is the
+    // least distance from the origin of the segment (slope · φ, rise · (level − φ)), φ from
+    // the end's angle to the level where the side's bottom passes the start's top, its least
+    // at φ = rise² · level / (slope² + rise²), between them. Worked in f64 as the code
+    // works it (rise = 1000/2π, slope = the chord's at the level over the level, about the
+    // nearest point's distance):
+    // - 999.9999989 tall, 14.5 from the axis: level 2π · 1.1e-9, the bound 9.9803e-8, within
+    //   1e-7: refused. Taken at either end of φ's range, or with another rise, it's past
+    //   1e-7 by 0.11% or more.
+    // - 999.9999961 tall, 7.8 from the axis (6 wide, so its box's centre is 10.8 from it,
+    //   steep enough for a pitch of 1000): the bound 1.9091e-7, past 1e-7: built. With a
+    //   rise of 1000 mod 2π, it's under 1e-7.
+    let error = assert_refused_on(
+        &[bar(14.5, 1.0, 999.9999989), spring("1000", "999.999999")],
+        "extent.pitch",
+    );
+    assert!(
+        error
+            .message()
+            .starts_with("helix x0000001's turns meet: its height, 999.999999 mm, is all but 1e-6 mm of a turn of its pitch, 1000 mm"),
+        "{error:?}"
+    );
+    assert_sent(&[bar(7.8, 6.0, 999.9999961), spring("1000", "999.999999")]);
+}
+
+#[test]
+fn turns_about_a_slanted_axis_meet_by_the_profiles_extent_along_that_axis_not_across_it() {
+    // The axis: the line from (10, 20) 5 along (0.6, 0.8). The rectangle 10 across it and 5
+    // along it, its corners (14, 17), (22, 11), (25, 15), (17, 21): 5 to 15 off the axis, and
+    // 0 to 5 along it (each corner less (10, 20), dotted with (0.6, 0.8)). A pitch of 5
+    // touches the next turn. Along (−0.6, 0.8), square to it, the rectangle is 11.
+    let sketch = sketch_of(
+        "s0000001",
+        "xz",
+        &[
+            point("pa000001", 14.0, 17.0, false),
+            point("pa000002", 22.0, 11.0, false),
+            point("pa000003", 25.0, 15.0, false),
+            point("pa000004", 17.0, 21.0, false),
+            point("pb000001", 10.0, 20.0, true),
+            point("pb000002", 13.0, 24.0, true),
+        ],
+        &[
+            line("na000001", "pa000001", "pa000002", false),
+            line("na000002", "pa000002", "pa000003", false),
+            line("na000003", "pa000003", "pa000004", false),
+            line("na000004", "pa000004", "pa000001", false),
+            line("nb000001", "pb000001", "pb000002", true),
+        ],
+        &[],
+        &[],
+    );
+    let helix = Helix {
+        axis: "nb000001",
+        ..Helix::new("5", "10")
+    };
+    let error = assert_refused_on(&[sketch, helix.text()], "extent.pitch");
+    assert_eq!(
+        error.message(),
+        "helix x0000001's turns meet: its profile is 5 mm tall along the axis, and its pitch is 5 mm, so each turn touches the next",
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_profiles_radius_is_its_box_centres_distance_from_an_axis_off_the_origin() {
+    // The axis: the line from (10, 20) 5 along (0.6, 0.8). The disc r 1 at (18, 14), its
+    // box's centre: (18, 14) − (10, 20) = (8, −6), 10 across the axis (0.6 · −6 − 0.8 · 8 =
+    // −10), none along it. So a pitch of 1000.000001 is past 100 times its radius, and
+    // 999.999 within it. Measured from the origin, or with the centre mirrored through it,
+    // the radius would be 14, 26, or 2.
+    let profile = || {
+        sketch_of(
+            "s0000001",
+            "xz",
+            &[
+                point("pc000001", 18.0, 14.0, false),
+                point("pb000001", 10.0, 20.0, true),
+                point("pb000002", 13.0, 24.0, true),
+            ],
+            &[line("nb000001", "pb000001", "pb000002", true)],
+            &[
+                r#"{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}"#
+                    .to_owned(),
+            ],
+            &[],
+        )
+    };
+    let about = |pitch| {
+        Helix {
+            axis: "nb000001",
+            ..Helix::new(pitch, pitch)
+        }
+        .text()
+    };
+    let error = assert_refused_on(&[profile(), about("1000.000001")], "extent.pitch");
+    assert!(
+        error
+            .message()
+            .starts_with("helix x0000001's pitch, 1000.000001 mm, is more than 100 times its profile's radius, 10 mm (its box's centre's distance from the axis)"),
+        "{error:?}"
+    );
+    assert_sent(&[profile(), about("999.999")]);
+}
+
+#[test]
+fn an_arcs_bulge_counts_in_a_helixs_reach_from_a_foot_off_the_origin() {
+    // The axis: the line from (−400, 300) 5 along (0.6, 0.8); its foot is (−400, 300) itself
+    // ((−400, 300) · (0.6, 0.8) = 0), 500 from the origin. The arc about
+    // (798800, −599100) = the foot + 999000 · (0.8, −0.6), r 5, counter-clockwise from the
+    // centre − (3, 4) to the centre + (3, 4) through the centre + (4, −3), closed by its
+    // chord: its farthest point from the foot is that bulge, 999005 from it. So the profile
+    // reaches 500 + 999005 = 999505 as it turns, and 600 up is past a kilometre.
+    let sketch = sketch_of(
+        "s0000001",
+        "xz",
+        &[
+            point("pa000001", 798_800.0, -599_100.0, false),
+            point("pa000002", 798_797.0, -599_104.0, false),
+            point("pa000003", 798_803.0, -599_096.0, false),
+            point("pb000001", -400.0, 300.0, true),
+            point("pb000002", -397.0, 304.0, true),
+        ],
+        &[
+            line("na000001", "pa000003", "pa000002", false),
+            line("nb000001", "pb000001", "pb000002", true),
+        ],
+        &[],
+        &[arc("aa000001", "pa000001", "pa000002", "pa000003")],
+    );
+    let helix = Helix {
+        axis: "nb000001",
+        ..Helix::new("600", "600")
+    };
+    let error = assert_refused_on(&[sketch, helix.text()], "extent");
+    let reach: f64 = error
+        .message()
+        .strip_prefix("helix x0000001's profile reaches up to ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("{error:?}"));
+    assert!((reach - 999_505.0).abs() < 1e-6, "{reach}: {error:?}");
+}
