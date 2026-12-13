@@ -730,6 +730,18 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             head: silico_core::document::HoleHead::None,
             extent: silico_core::document::HoleExtent::ThroughAll { reversed: false },
         },
+        Operation::Loft {
+            base: None,
+            sections: vec![id("00000000"), id("00000001")],
+            ruled: false,
+            closed: false,
+        },
+        Operation::LoftCut {
+            base: id("00000000"),
+            sections: vec![id("00000001"), id("00000002"), id("00000003")],
+            ruled: true,
+            closed: true,
+        },
         Operation::Plane {
             method: silico_core::document::PlaneMethod::Angle {
                 from: silico_core::document::PlaneReference::Origin(
