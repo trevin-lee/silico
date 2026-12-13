@@ -1826,6 +1826,7 @@ fn draft(
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
+        cells: Vec::new(),
     };
     Ok(Reply::Drafted(silico_protocol::DraftedData {
         built: BuiltData {

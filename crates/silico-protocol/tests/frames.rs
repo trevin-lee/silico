@@ -885,6 +885,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                         edge_vertices: vec![],
                         solid_faces: vec![vec![1]],
                     },
+                    cells: vec![],
                 },
             },
             drafted: vec![1, u32::MAX],

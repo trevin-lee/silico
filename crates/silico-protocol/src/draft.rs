@@ -557,6 +557,7 @@ mod tests {
             result: counts(6, 12, 8, 1),
             ends: Ends::default(),
             topology: Topology::default(),
+            cells: Vec::new(),
         }
     }
 
