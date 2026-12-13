@@ -684,6 +684,7 @@ fn values_and_faces_a_thick_solid_cant_take_are_refused_before_occt() {
     assert_eq!(
         refusal(&two.shape, &[TOP], -2.0, ThickJoin::Arc),
         Refusal::NotOneSolid {
+            operation: Operation::ThickSolid,
             solids: 2,
             loose: LooseElements::default()
         }

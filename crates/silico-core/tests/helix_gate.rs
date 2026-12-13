@@ -458,3 +458,16 @@ fn a_turn_forms_last_part_turn_under_a_hundred_thousandth_is_refused_in_integers
         );
     }
 }
+
+#[test]
+fn a_part_turns_fraction_is_cut_at_its_third_significant_digit_zeros_counted() {
+    // 9031 nm of a 1000 mm pitch is 0.000009031 of a turn, under the least, 10000 nm: its
+    // fraction's significant digits are 9, 0, and 3, so it's told as 0.00000903, the 1 cut.
+    assert_refused(
+        &helix_problem("1000", "0.009031"),
+        "x0000001",
+        "extent.height",
+        "helix x0000001's last part turn is 0.00000903 of a turn, 0.009031 mm of its 1000 mm pitch; a part turn must be at least 0.00001",
+        "make the height at least 0.01 mm",
+    );
+}

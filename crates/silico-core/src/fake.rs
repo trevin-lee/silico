@@ -913,6 +913,14 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             thickness,
             join,
         } => thick(shape, faces, *thickness, *join),
+        Op::Draft {
+            shape,
+            faces,
+            angle,
+            point,
+            normal,
+            pull,
+        } => draft(shape, faces, *angle, *point, *normal, *pull),
         Op::Chamfer {
             shape, edges, size, ..
         } => match size {
@@ -2117,6 +2125,65 @@ fn thick(
     }))
 }
 
+/// The fake's draft of `shape`'s `faces` by `angle` about the plane through `point` square to
+/// `normal`, pulled along `pull` (docs/ports/draft.md, §7.1): every element kept, as
+/// numbered, and `drafted` the listed faces alone (the fake has no tangency). Its measures are
+/// its input's. The faces are a set, as the kernel takes them: written in increasing order.
+/// What the kernel refuses before OCCT (the values, a shape that isn't one solid and nothing
+/// else, a face it hasn't) is refused with the kernel's refusal, worded as the core words a
+/// worker's.
+fn draft(
+    shape: &ShapeData,
+    faces: &[u32],
+    angle: f64,
+    point: [f64; 3],
+    normal: [f64; 3],
+    pull: [f64; 3],
+) -> Result<Reply, Error> {
+    let refused = |refusal: silico_protocol::Refusal| {
+        crate::worker::failure_error("Draft", silico_protocol::Failure::new(refusal))
+    };
+    if let Err(invalid) = silico_protocol::check_draft(faces, angle, point, normal, pull) {
+        return Err(refused(silico_protocol::Refusal::InvalidParameter {
+            parameter: invalid.name(None),
+            message: invalid.message,
+        }));
+    }
+    let made = Symbolic::read(shape)?;
+    let counts = made.counts();
+    let loose = silico_protocol::loose_elements(counts, &made.topology());
+    if let Some(refusal) = silico_protocol::draft_refusal(counts, loose, faces) {
+        return Err(refused(refusal));
+    }
+    let mut faces = faces.to_vec();
+    faces.sort_unstable();
+    let Symbolic(mut steps) = made;
+    let input = steps.len() - 1;
+    steps.push(Step::Draft {
+        input,
+        faces: faces.clone(),
+        angle,
+        point,
+        normal,
+        pull,
+    });
+    let made = Symbolic(steps);
+    let history = History {
+        inputs: vec![kept(counts, ElementCounts::default())],
+        result: made.counts(),
+        ends: Ends::default(),
+        topology: made.topology(),
+        cells: Vec::new(),
+    };
+    Ok(Reply::Drafted(silico_protocol::DraftedData {
+        built: BuiltData {
+            shape: made.shape(),
+            history,
+        },
+        drafted: faces,
+    }))
+}
+
 /// A thick solid's input history (the fake's, [`thick`]): each removed face modified into
 /// the result's face of its own number, each other face kept as itself and generating its
 /// offset, numbered after the input's faces in turn; every edge and vertex kept.
@@ -2368,6 +2435,17 @@ enum Step {
         thickness: f64,
         join: ThickJoin,
     },
+    /// The fake's draft of the step before it ([`draft`]): `faces` drafted by `angle` about
+    /// the plane through `point` square to `normal`, pulled along `pull`. Every element is
+    /// kept, as numbered; its measures are its input's.
+    Draft {
+        input: usize,
+        faces: Vec<u32>,
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    },
 }
 
 /// A fake shape: the steps that made it, the shape the last, in canonical order. Each
@@ -2493,6 +2571,21 @@ impl Symbolic {
                 thickness,
                 join,
             },
+            Step::Draft {
+                input,
+                faces,
+                angle,
+                point,
+                normal,
+                pull,
+            } => Step::Draft {
+                input: input + shift,
+                faces,
+                angle,
+                point,
+                normal,
+                pull,
+            },
         }));
         let tool = steps.len() - 1;
         steps.push(made(shift - 1, tool));
@@ -2565,6 +2658,20 @@ impl Symbolic {
                         faces.join(",")
                     ));
                 }
+                Step::Draft {
+                    input,
+                    faces,
+                    angle,
+                    point: [px, py, pz],
+                    normal: [nx, ny, nz],
+                    pull: [ux, uy, uz],
+                } => {
+                    let faces: Vec<String> = faces.iter().map(u32::to_string).collect();
+                    text.push_str(&format!(
+                        "draft {input} {angle} {px} {py} {pz} {nx} {ny} {nz} {ux} {uy} {uz} {}",
+                        faces.join(",")
+                    ));
+                }
             }
             text.push('\n');
         }
@@ -2612,8 +2719,9 @@ impl Symbolic {
                             .then_some(base_size + tool_size + 1)
                     })
                     .flatten(),
-                Step::Dress { input, .. } | Step::Thick { input, .. } => (index > 0
-                    && *input == index - 1)
+                Step::Dress { input, .. }
+                | Step::Thick { input, .. }
+                | Step::Draft { input, .. } => (index > 0 && *input == index - 1)
                     .then(|| sizes.get(*input).map(|s| s + 1))
                     .flatten(),
                 // Faces, and only faces, are swept: the step just before.
@@ -2676,6 +2784,26 @@ impl Symbolic {
             {
                 return Err(refused());
             }
+            // A draft only as a request could have asked, of a shape the fake would draft.
+            if let Step::Draft {
+                input,
+                faces,
+                angle,
+                point,
+                normal,
+                pull,
+            } = step
+                && (silico_protocol::check_draft(faces, *angle, *point, *normal, *pull).is_err()
+                    || !faces.windows(2).all(|w| w[0] < w[1])
+                    || silico_protocol::draft_refusal(
+                        of(*input),
+                        silico_protocol::LooseElements::default(),
+                        faces,
+                    )
+                    .is_some())
+            {
+                return Err(refused());
+            }
             counts.push(step_counts(&made.0, step, of));
         }
         // One shape, every step part of it, and every number as `text` writes it.
@@ -2712,7 +2840,9 @@ impl Symbolic {
                     let layout = FacesLayout::of(regions);
                     (layout.topology, layout.counts)
                 }
-                Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
+                Step::Translate { input, .. }
+                | Step::Dress { input, .. }
+                | Step::Draft { input, .. } => of(*input),
                 // Each offset face, numbered after the input's, has no edges of its own, and
                 // every face is the one solid's.
                 Step::Thick { input, faces, .. } => {
@@ -2826,7 +2956,9 @@ impl Symbolic {
                         combine(made, of(*tool).placed(placement))
                     })
                 }
-                Step::Dress { input, .. } | Step::Thick { input, .. } => of(*input),
+                Step::Dress { input, .. }
+                | Step::Thick { input, .. }
+                | Step::Draft { input, .. } => of(*input),
                 Step::Sweep { input, sweep } => match self.0.get(*input) {
                     Some(Step::Faces(regions)) => Measured::swept(regions, sweep),
                     _ => Measured::default(),
@@ -2935,6 +3067,26 @@ impl Symbolic {
                         )));
                         parts.push(Part::Step(*input));
                     }
+                    Some(Step::Draft {
+                        input,
+                        faces,
+                        angle,
+                        point,
+                        normal,
+                        pull,
+                    }) => {
+                        out.push_str("draft(");
+                        let faces: Vec<String> = faces.iter().map(u32::to_string).collect();
+                        let vector = |[x, y, z]: &[f64; 3]| format!("[{x}, {y}, {z}]");
+                        parts.push(Part::Text(format!(
+                            ", {angle}, {}, {}, {}, [{}])",
+                            vector(point),
+                            vector(normal),
+                            vector(pull),
+                            faces.join(", ")
+                        )));
+                        parts.push(Part::Step(*input));
+                    }
                     None => {}
                 },
             }
@@ -2958,7 +3110,9 @@ fn step_counts(steps: &[Step], step: &Step, of: impl Fn(usize) -> ElementCounts)
     match step {
         Step::Primitive(primitive) => primitive_counts(primitive),
         Step::Faces(regions) => FacesLayout::of(regions).counts,
-        Step::Translate { input, .. } | Step::Dress { input, .. } => of(*input),
+        Step::Translate { input, .. } | Step::Dress { input, .. } | Step::Draft { input, .. } => {
+            of(*input)
+        }
         Step::Thick { input, faces, .. } => thick_counts(of(*input), faces),
         Step::Boolean { op, base, tool } => boolean_counts(*op, of(*base), of(*tool)),
         Step::Copies {
@@ -3526,6 +3680,18 @@ fn parse_step(line: &str) -> Option<Step> {
                 "intersection" => ThickJoin::Intersection,
                 _ => return None,
             },
+            // Which are the input's, [`Symbolic::read`] checks.
+            faces: faces
+                .split(',')
+                .map(|f| f.parse::<u32>().ok())
+                .collect::<Option<_>>()?,
+        },
+        ("draft", [input, angle, px, py, pz, nx, ny, nz, ux, uy, uz, faces]) => Step::Draft {
+            input: index(input)?,
+            angle: number(angle)?,
+            point: [number(px)?, number(py)?, number(pz)?],
+            normal: [number(nx)?, number(ny)?, number(nz)?],
+            pull: [number(ux)?, number(uy)?, number(uz)?],
             // Which are the input's, [`Symbolic::read`] checks.
             faces: faces
                 .split(',')

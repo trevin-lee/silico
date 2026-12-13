@@ -982,8 +982,9 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
                     "anyOf": [
                         {"$ref": "#/$defs/OriginPlane"},
                         {"$ref": "#/$defs/FacePlaneRequest"},
+                        {"$ref": "#/$defs/FeaturePlaneRequest"},
                     ],
-                    "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9).",
+                    "description": "The plane the sketch is drawn on: one of the origin's, by its word (D6), or a planar face of the model, by its name, with the axis the sketch's x follows, which may be left out for the face's default, and whether it's flipped (docs/ports/attacher.md, F1 and F2; M5.9). Or a construction plane, by its feature's ID, its x likewise left out for the plane's default (docs/ports/construction-planes.md, 7.3).",
                 });
             }
             _ => {}
@@ -991,29 +992,41 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
     }
     assert_eq!(new["oneOf"], types);
     assert_eq!(new["unevaluatedProperties"], false);
-    // The request's face plane: the document's, closed to the same three members, its face
-    // and reversed as the document's, its x the document's token or null, and not required.
-    let request = &added["request"]["$defs"]["FacePlaneRequest"];
-    let face = &document["$defs"]["FacePlane"];
-    assert_eq!(request["type"], "object");
-    assert_eq!(request["additionalProperties"], false);
-    assert_eq!(request["required"], serde_json::json!(["face", "reversed"]));
-    assert_eq!(
-        face["required"],
-        serde_json::json!(["face", "x", "reversed"])
-    );
-    assert_eq!(
-        request["properties"]["reversed"],
-        face["properties"]["reversed"]
-    );
-    assert_eq!(
-        request["properties"]["face"]["$ref"],
-        face["properties"]["face"]["$ref"]
-    );
-    assert_eq!(
-        request["properties"]["x"]["anyOf"],
-        serde_json::json!([{"$ref": "#/$defs/AxisToken"}, {"type": "null"}])
-    );
+    // The request's face and feature planes: the document's, closed to the same three
+    // members, their face or feature and reversed as the document's, their x the document's
+    // token or null, and not required.
+    for (request, plane, member) in [
+        ("FacePlaneRequest", "FacePlane", "face"),
+        ("FeaturePlaneRequest", "FeaturePlane", "feature"),
+    ] {
+        let request = &added["request"]["$defs"][request];
+        let plane = &document["$defs"][plane];
+        assert_eq!(request["type"], "object", "{member}");
+        assert_eq!(request["additionalProperties"], false, "{member}");
+        assert_eq!(
+            request["required"],
+            serde_json::json!([member, "reversed"]),
+            "{member}"
+        );
+        assert_eq!(
+            plane["required"],
+            serde_json::json!([member, "x", "reversed"]),
+            "{member}"
+        );
+        assert_eq!(
+            request["properties"]["reversed"], plane["properties"]["reversed"],
+            "{member}"
+        );
+        assert_eq!(
+            request["properties"][member]["$ref"], plane["properties"][member]["$ref"],
+            "{member}"
+        );
+        assert_eq!(
+            request["properties"]["x"]["anyOf"],
+            serde_json::json!([{"$ref": "#/$defs/AxisToken"}, {"type": "null"}]),
+            "{member}"
+        );
+    }
     assert_eq!(
         added["request"]["$defs"]["AxisToken"],
         document["$defs"]["AxisToken"]
@@ -1021,6 +1034,7 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
     // The document's Plane and FacePlane aren't the request's.
     assert!(added["request"]["$defs"].get("Plane").is_none());
     assert!(added["request"]["$defs"].get("FacePlane").is_none());
+    assert!(added["request"]["$defs"].get("FeaturePlane").is_none());
 }
 
 /// Every definition `schema` refers to, by name.

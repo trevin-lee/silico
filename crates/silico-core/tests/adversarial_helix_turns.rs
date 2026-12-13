@@ -574,3 +574,110 @@ fn set_field_changes_a_helixs_form_and_refuses_a_half_changed_one() {
         "{errors:#?}"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Mutants of #675 that survived: each boundary pinned by a value worked by hand.
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_derived_pitch_a_tenth_of_a_nanometre_under_the_profile_touches_the_next_turn() {
+    // `height_turns` H 19.999999 at 10 turns derives a pitch of 1.9999999 mm, the disc r 1's
+    // extent along the axis (2) less OCCT's tolerance (1e-7), exactly in floating point too:
+    // within the tolerance of its extent, so its turns touch, not overlap.
+    let error = rebuild_refusal(&[disc_at(10.0), helix_text("height_turns", "19.999999", "10")]);
+    assert_eq!(error.parameter(), Some("extent.turns"), "{error:?}");
+    assert!(
+        error.message().contains("each turn touches the next"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_derived_height_a_tenth_of_a_nanometre_under_the_profile_touches_its_start() {
+    // `pitch_turns` P 2 at 0.99999995 turns rises 1.9999999 mm, the disc's extent (2) less
+    // 1e-7, exactly in floating point too. The disc r 1 at 1.3 is 0.3 from the axis at its
+    // nearest, so its end, 2π · 5e-8 back from its start, is 2 · 0.3 · sin(π · 5e-8) =
+    // 9.42e-8 from it: within 1e-7, refused, and its end touches its start, not overlaps it.
+    let error = rebuild_refusal(&[disc_at(1.3), helix_text("pitch_turns", "2", "0.99999995")]);
+    assert_eq!(error.parameter(), Some("extent.turns"), "{error:?}");
+    assert!(
+        error.message().contains("its end touches its start"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_part_turn_whose_end_clears_its_start_by_its_chord_builds_on_either_side() {
+    // `pitch_turns` P 1.5 at 0.999 turns, the disc r 1 at x 10 and at x -10 (on each side of
+    // the sketch's y axis; 2 tall, so its end overlaps its start in height): its end is
+    // 2π · 0.001 back from its start, at its nearest point, 9 from the axis, 2 · 9 · sin(π ·
+    // 0.001) = 0.0565 mm from it, far past 1e-7: built, as FreeCAD builds it (section 7.8).
+    let id = silico_core::document::FeatureId::new("x0000001").unwrap();
+    for x in [10.0, -10.0] {
+        let model = published(
+            &engine(),
+            &[disc_at(x), helix_text("pitch_turns", "1.5", "0.999")],
+        );
+        assert!(
+            matches!(
+                model.outcome(&id),
+                Some(silico_core::recompute::FeatureOutcome::Built { .. })
+            ),
+            "x {x}: {:?}",
+            model.outcome(&id)
+        );
+    }
+}
+
+#[test]
+fn a_turn_form_that_moves_nothing_suggests_more_turns() {
+    // `pitch_turns` P 0.000001 at 0.00001 turns, the disc r 0.0005 at 0.001: its farthest
+    // point, 0.0015 from the axis, travels hypot(2π · 0.0015 · 0.00001, 0.000001 · 0.00001)
+    // = 9.42e-8 mm, within 1e-7: it moves nothing, and more turns would move it.
+    let error = rebuild_refusal(&[
+        circles("s0000001", "xz", &[([0.001, 0.0], 0.0005)]),
+        helix_text("pitch_turns", "0.000001", "0.00001"),
+    ]);
+    assert_eq!(error.parameter(), Some("extent"), "{error:?}");
+    assert!(error.message().contains("moves nothing"), "{error:?}");
+    assert_eq!(
+        error.suggestion(),
+        Some("make the turns more, or move the profile farther from the axis"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_sliver_whose_next_part_turn_rises_exactly_a_kilometre_offers_it() {
+    // P 999990.000099 mm (999990000099 nm) and H 999990.0001: one turn and a sliver of 1 nm.
+    // The least part turn the gate takes, 0.00001 of a turn, is 9999900.00099 nm, rounded up
+    // to 9999901: 999990000099 + 9999901 = 10^12 nm, a kilometre exactly, which the gate
+    // takes, so it's offered.
+    let error = gate_problem("pitch_height", "999990.000099", "999990.0001");
+    assert_eq!(error.parameter(), Some("extent.height"), "{error:?}");
+    let suggestion = error.suggestion().unwrap().to_owned();
+    assert!(
+        suggestion.ends_with("or at least 1000000 mm"),
+        "{suggestion}"
+    );
+    for height in numbers(&suggestion) {
+        assert!(
+            gate_takes("pitch_height", "999990.000099", &height),
+            "suggested {height} ({suggestion})"
+        );
+    }
+}
+
+#[test]
+fn a_pitch_or_height_of_nothing_has_no_turns() {
+    // HelixExtent::turns on values the gate refuses: no turns, never a division by nothing.
+    let nm = Length::from_nm;
+    for (pitch, height) in [(nm(5_000_000), nm(0)), (nm(0), nm(20_000_000))] {
+        let extent = HelixExtent::PitchHeight {
+            pitch,
+            height,
+            reversed: false,
+        };
+        assert!(extent.turns().is_none(), "{extent:?}");
+    }
+}

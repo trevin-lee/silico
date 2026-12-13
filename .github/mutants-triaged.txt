@@ -405,6 +405,10 @@ crates/silico-core/src/document/sketch.rs | AxisToken::default_x | replace > wit
 crates/silico-core/src/recompute.rs | faces_at | replace < with <= | #344
 crates/silico-protocol/src/faces.rs | FaceFrame::from_normal | replace > with >= | #344
 crates/silico-protocol/src/faces.rs | FaceFrame::from_normal | replace < with <= | #339
+crates/silico-protocol/src/faces.rs | FaceFrame::on_plane | replace > with >= | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
 # The sketch tools (#335). `to_segment`'s `span > 0.0`: a span of 0 is a line of no length,
 # which lies within the pick tolerance only where its point does, and the pointer shares a
 # point before it looks at curves, so the foot is never read. `tangent_arc`'s `s > 0.0`: `s` is
@@ -876,3 +880,18 @@ crates/silico-core/src/hole.rs | against | replace > with >= | #645
 crates/silico-core/src/hole.rs | slender | replace > with >= | #645
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "" | #649
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "xyzzy" | #649
+# A helix's turn short of whole, `rest > 0` as `>=`: equivalent. `whole == 0` is a height under
+# its pitch (or, in the turn forms, turns' billionths under a turn's), so `rest` is that height
+# (or those billionths) itself, a whole number above 0: `HelixExtent::turns` gives none where it
+# isn't, and the gate refuses it.
+crates/silico-core/src/helix.rs | check | replace > with >= | #674
+# A part turn's nearest point from `low` where `low` is exactly OCCT's 1e-7: unreachable. A
+# file can put a profile exactly 1e-7 off the axis (a coordinate of 0.0000001 reads as 1e-7
+# exactly), but `check` refuses it first as reaching the axis: `low > 1e-7` fails, and `high`,
+# at least `low`, isn't under −1e-7.
+crates/silico-core/src/helix.rs | check | replace > with >= | #674
+# A part turn's fraction written while its remainder is 0 too: equivalent. The remainder
+# reaches 0 only just after a digit above 0 (ten times a remainder above 0 that the pitch
+# divides is at least the pitch), so at least one significant digit is written by then, the
+# loop ends within three more, and the zeros it writes are trimmed.
+crates/silico-core/src/document/validate.rs | part_of_turn | replace > with >= | #674

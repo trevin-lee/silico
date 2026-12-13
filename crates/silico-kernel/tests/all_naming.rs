@@ -51,6 +51,8 @@ mod adversarial_shell_documents;
 mod adversarial_sweep_faces;
 #[path = "adversarial_type_words.rs"]
 mod adversarial_type_words;
+#[path = "construction_planes.rs"]
+mod construction_planes;
 #[path = "face_sketches.rs"]
 mod face_sketches;
 #[path = "helix_documents.rs"]
