@@ -371,6 +371,8 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 
 - Axis-angle values handed to another program that normalizes the axis itself (FreeCAD's `Rotation(axis, angle)` keeps +z when \|axis\| underflows or overflows: (1e-320, 0, 0) or (1e200, 0, 0) turn about z, without a word), and "whole turns" judged by `angle % 360 == 0` while the consumer turns degrees to radians and reduces by its own 2π (360 × 7e11° leaves 1e-3 rad): check both in the consumer's arithmetic
 - A case whose point is where something lands (a frame, a datum) but whose expected values are optional past the volume: a mirrored or turned frame keeps volume, area, and counts; require the centre for those cases at load
+- A harness's translation rule built for one feature reused by another: the hole's "lone points are those no curve holds" drops a point that isn't construction at a construction line's end, which a loft takes as its point section, so FreeCAD is handed an empty section
+- Order-sensitive lists whose every case is symmetric under reordering (a loft's sections, two of them or a ring): a harness that reverses or sorts them passes every case; spoil the order and check some case notices
 
 ## Import
 
