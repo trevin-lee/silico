@@ -554,6 +554,21 @@ fn extent_words(extent: Extent) -> String {
         Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. }) => {
             format!("Pitch · {} mm, height {} mm", mm(pitch), mm(height))
         }
+        Extent::Helix(HelixExtent::PitchTurns { pitch, turns, .. }) => {
+            format!("Pitch · {} mm, {}", mm(pitch), turn_count(turns))
+        }
+        Extent::Helix(HelixExtent::HeightTurns { height, turns, .. }) => {
+            format!("Height · {} mm, {}", mm(height), turn_count(turns))
+        }
+    }
+}
+
+/// A helix's turns in words: "1 turn", or "4.5 turns".
+fn turn_count(turns: silico_core::document::Proportion) -> String {
+    if turns == silico_core::document::Proportion::ONE {
+        "1 turn".to_owned()
+    } else {
+        format!("{turns} turns")
     }
 }
 
@@ -651,6 +666,42 @@ mod tests {
     use super::*;
     use silico_core::document::Operation;
     use silico_core::sketch_states::SketchStates;
+
+    /// A turn form's extent in words, one turn singular.
+    #[test]
+    fn a_helixs_turns_are_said_in_words() {
+        use silico_core::document::{HelixExtent, Length, Proportion};
+        let turns = |text: &str| Proportion::parse(text).unwrap();
+        let five = Length::parse("5").unwrap();
+        for (extent, says) in [
+            (
+                HelixExtent::PitchTurns {
+                    pitch: five,
+                    turns: turns("1"),
+                    reversed: false,
+                },
+                "Pitch · 5 mm, 1 turn",
+            ),
+            (
+                HelixExtent::PitchTurns {
+                    pitch: five,
+                    turns: turns("4.5"),
+                    reversed: false,
+                },
+                "Pitch · 5 mm, 4.5 turns",
+            ),
+            (
+                HelixExtent::HeightTurns {
+                    height: five,
+                    turns: turns("0.5"),
+                    reversed: false,
+                },
+                "Height · 5 mm, 0.5 turns",
+            ),
+        ] {
+            assert_eq!(extent_words(Extent::Helix(extent)), says);
+        }
+    }
 
     fn tree(text: &str) -> Node {
         silico_core::document::json::read(text.as_bytes()).unwrap()

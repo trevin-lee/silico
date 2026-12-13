@@ -1312,13 +1312,30 @@ fn turn_extent(fields: &mut Fields, kind: SweepFeature) -> Result<TurnExtent, Er
     Ok(read)
 }
 
-/// A helix's `extent`: its pitch and height (docs/ports/helix.md, section 7.1).
+/// A helix's `extent`: two of its pitch, height, and turns (docs/ports/helix.md, section
+/// 7.1).
 fn helix_extent(fields: &mut Fields, kind: SweepFeature) -> Result<HelixExtent, Error> {
-    let (mut extent, _) = extent_form(fields, kind, &["pitch_height"])?;
-    let read = HelixExtent::PitchHeight {
-        pitch: length(&mut extent, "pitch")?,
-        height: length(&mut extent, "height")?,
-        reversed: boolean(&mut extent, "reversed")?,
+    let (mut extent, form) = extent_form(
+        fields,
+        kind,
+        &["pitch_height", "pitch_turns", "height_turns"],
+    )?;
+    let read = match form.as_str() {
+        "pitch_height" => HelixExtent::PitchHeight {
+            pitch: length(&mut extent, "pitch")?,
+            height: length(&mut extent, "height")?,
+            reversed: boolean(&mut extent, "reversed")?,
+        },
+        "pitch_turns" => HelixExtent::PitchTurns {
+            pitch: length(&mut extent, "pitch")?,
+            turns: proportion(&mut extent, "turns")?,
+            reversed: boolean(&mut extent, "reversed")?,
+        },
+        _ => HelixExtent::HeightTurns {
+            height: length(&mut extent, "height")?,
+            turns: proportion(&mut extent, "turns")?,
+            reversed: boolean(&mut extent, "reversed")?,
+        },
     };
     extent.finish()?;
     Ok(read)

@@ -659,6 +659,7 @@ fn sweep<'a>(
                 ExtentValue::Length(length) => number(length),
                 ExtentValue::Angle(value) => angle(value),
                 ExtentValue::Reversed(reversed) => boolean(reversed),
+                ExtentValue::Turns(turns) => Out::Raw(turns.to_string()),
             },
         )
     }));

@@ -739,6 +739,7 @@ fn values(operation: &Operation) -> String {
                         document::ExtentValue::Reversed(reversed) => {
                             format!("extent.{field} {reversed}")
                         }
+                        document::ExtentValue::Turns(turns) => format!("extent.{field} {turns}"),
                     });
                 }
             }

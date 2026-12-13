@@ -11,8 +11,12 @@ pub struct Helix<'a> {
     pub base: Option<&'a str>,
     pub sketch: &'a str,
     pub axis: &'a str,
+    /// The extent's form: `pitch_height`, `pitch_turns`, or `height_turns`, each writing
+    /// two of `pitch`, `height`, and `turns`.
+    pub form: &'a str,
     pub pitch: &'a str,
     pub height: &'a str,
+    pub turns: &'a str,
     pub reversed: bool,
     pub hand: &'a str,
 }
@@ -26,10 +30,30 @@ impl<'a> Helix<'a> {
             base: None,
             sketch: "s0000001",
             axis: "y_axis",
+            form: "pitch_height",
             pitch,
             height,
+            turns: "",
             reversed: false,
             hand: "right",
+        }
+    }
+
+    /// The spring's form at `pitch` and `turns`.
+    pub fn pitch_turns(pitch: &'a str, turns: &'a str) -> Self {
+        Self {
+            form: "pitch_turns",
+            turns,
+            ..Self::new(pitch, "")
+        }
+    }
+
+    /// The spring's form at `height` and `turns`.
+    pub fn height_turns(height: &'a str, turns: &'a str) -> Self {
+        Self {
+            form: "height_turns",
+            turns,
+            ..Self::new("", height)
         }
     }
 
@@ -49,17 +73,24 @@ impl<'a> Helix<'a> {
             type_name,
             sketch,
             axis,
+            form,
             pitch,
             height,
+            turns,
             reversed,
             hand,
             ..
         } = self;
+        let given = match *form {
+            "pitch_turns" => format!(r#""pitch": {pitch}, "turns": {turns}"#),
+            "height_turns" => format!(r#""height": {height}, "turns": {turns}"#),
+            _ => format!(r#""pitch": {pitch}, "height": {height}"#),
+        };
         let base = self
             .base
             .map_or(String::new(), |b| format!(r#""base": "{b}", "#));
         format!(
-            r#"{{"id": "{id}", "type": "{type_name}", "v": 1, "name": "Helix", {base}"sketch": "{sketch}", "axis": "{axis}", "extent": {{"type": "pitch_height", "pitch": {pitch}, "height": {height}, "reversed": {reversed}}}, "hand": "{hand}"}}"#
+            r#"{{"id": "{id}", "type": "{type_name}", "v": 1, "name": "Helix", {base}"sketch": "{sketch}", "axis": "{axis}", "extent": {{"type": "{form}", {given}, "reversed": {reversed}}}, "hand": "{hand}"}}"#
         )
     }
 }

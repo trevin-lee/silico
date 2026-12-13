@@ -16,7 +16,7 @@ use super::pattern::{
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
 use super::plane::{PlaneMethod, PlaneReference};
-use super::quantity::{Angle, Length};
+use super::quantity::{Angle, Length, Proportion};
 use super::sketch::{ElementId, Reference, Sketch};
 
 /// A Silico document: a part's feature timeline, rebuilt from this text.
@@ -749,6 +749,8 @@ pub enum Operation {
 /// height, each above 0 and at most a kilometre, the turns derived from the two in integers
 /// (docs/ports/helix.md, section 7.1). `reversed`: the helix advances against the axis's
 /// direction, or along it when `false`.
+/// Or by its pitch and its turns, or its height and its turns, the turns a proportion above 0
+/// and at most 100, and the third value derived from the two exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HelixExtent {
@@ -757,6 +759,154 @@ pub enum HelixExtent {
         height: Length,
         reversed: bool,
     },
+    PitchTurns {
+        pitch: Length,
+        turns: Proportion,
+        reversed: bool,
+    },
+    HeightTurns {
+        height: Length,
+        turns: Proportion,
+        reversed: bool,
+    },
+}
+
+/// A turn's billionths, as a proportion counts them.
+const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
+
+impl HelixExtent {
+    /// Whether the helix advances against its axis's direction.
+    pub fn reversed(self) -> bool {
+        match self {
+            HelixExtent::PitchHeight { reversed, .. }
+            | HelixExtent::PitchTurns { reversed, .. }
+            | HelixExtent::HeightTurns { reversed, .. } => reversed,
+        }
+    }
+
+    /// Its turns, pitch, and height, worked out from the file's integers, never by a
+    /// division in floating point: `pitch_height`'s turns are H div P and (H mod P)/P, the
+    /// turn forms' the proportion's whole part and the rest of its billionths, and the
+    /// derived length the exact ratio of the given two. `None` where a value isn't above 0,
+    /// which the gate refuses.
+    pub fn turns(self) -> Option<HelixTurns> {
+        let exact = |nm: i64| NmRatio {
+            num: i128::from(nm),
+            den: 1,
+        };
+        let by_turns = |turns: Proportion| {
+            let t = turns.billionths();
+            (t / TURN_BILLIONTHS, t % TURN_BILLIONTHS, TURN_BILLIONTHS)
+        };
+        let (whole, rest, per_turn, pitch, height) = match self {
+            HelixExtent::PitchHeight { pitch, height, .. } => {
+                let (p, h) = (pitch.nm(), height.nm());
+                if p <= 0 || h <= 0 {
+                    return None;
+                }
+                (h / p, h % p, p, exact(p), exact(h))
+            }
+            HelixExtent::PitchTurns { pitch, turns, .. } => {
+                if pitch.nm() <= 0 || turns.billionths() <= 0 {
+                    return None;
+                }
+                let (whole, rest, per_turn) = by_turns(turns);
+                let height = NmRatio {
+                    num: i128::from(pitch.nm()) * i128::from(turns.billionths()),
+                    den: i128::from(TURN_BILLIONTHS),
+                };
+                (whole, rest, per_turn, exact(pitch.nm()), height)
+            }
+            HelixExtent::HeightTurns { height, turns, .. } => {
+                if height.nm() <= 0 || turns.billionths() <= 0 {
+                    return None;
+                }
+                let (whole, rest, per_turn) = by_turns(turns);
+                let pitch = NmRatio {
+                    num: i128::from(height.nm()) * i128::from(TURN_BILLIONTHS),
+                    den: i128::from(turns.billionths()),
+                };
+                (whole, rest, per_turn, pitch, exact(height.nm()))
+            }
+        };
+        Some(HelixTurns {
+            whole,
+            rest,
+            per_turn,
+            pitch,
+            height,
+        })
+    }
+}
+
+/// A helix's turns and lengths, exactly: `whole` turns and `rest` of `per_turn` more (the
+/// last part turn, none where `rest` is 0), its pitch and its height in nanometres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelixTurns {
+    pub whole: i64,
+    pub rest: i64,
+    pub per_turn: i64,
+    pub pitch: NmRatio,
+    pub height: NmRatio,
+}
+
+impl HelixTurns {
+    /// The last part turn, rest / per_turn: one correctly rounded division of two integers,
+    /// so the same part, however a form says it, gives the same bits.
+    pub fn part(self) -> f64 {
+        self.rest as f64 / self.per_turn as f64
+    }
+}
+
+/// A length in nanometres as a ratio of integers, `num` / `den`, `den` above 0: a helix's
+/// derived pitch or height, which needn't be whole nanometres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NmRatio {
+    pub num: i128,
+    pub den: i128,
+}
+
+impl NmRatio {
+    /// The length, where it's whole nanometres a document can hold.
+    pub fn exact(self) -> Option<Length> {
+        if self.num % self.den == 0 {
+            i64::try_from(self.num / self.den).ok().map(Length::from_nm)
+        } else {
+            None
+        }
+    }
+
+    /// In millimetres, as the kernel takes it: a whole number of nanometres as
+    /// [`Length::mm`] gives it, so a length given and the same length derived are the same
+    /// bits; otherwise its whole nanometres and the rest, each converted once.
+    pub fn mm(self) -> f64 {
+        match self.exact() {
+            Some(length) => length.mm(),
+            None => {
+                let (whole, rest) = (self.num / self.den, self.num % self.den);
+                (whole as f64 + rest as f64 / self.den as f64) / 1e6
+            }
+        }
+    }
+
+    /// As a message writes it, in millimetres: whole nanometres as the document would write
+    /// them, otherwise the value the kernel is sent ([`NmRatio::mm`]).
+    pub fn text(self) -> String {
+        match self.exact() {
+            Some(exact) => exact.to_string(),
+            None => silico_protocol::format_number(self.mm()),
+        }
+    }
+
+    /// Whether it's above `nm` nanometres.
+    pub fn above(self, nm: i64) -> bool {
+        self.num > i128::from(nm) * self.den
+    }
+
+    /// Whether it's under `nm` nanometres.
+    pub fn under(self, nm: i64) -> bool {
+        self.num < i128::from(nm) * self.den
+    }
 }
 
 /// Which way a helix turns: `right`, counter-clockwise about its direction of advance seen
@@ -894,13 +1044,15 @@ impl Extent {
             | Extent::Pocket(PocketExtent::TwoSides { .. }) => "two_sides",
             Extent::Pocket(PocketExtent::ThroughAll { .. }) => "through_all",
             Extent::Helix(HelixExtent::PitchHeight { .. }) => "pitch_height",
+            Extent::Helix(HelixExtent::PitchTurns { .. }) => "pitch_turns",
+            Extent::Helix(HelixExtent::HeightTurns { .. }) => "height_turns",
         }
     }
 
     /// The form's values after its `type`, in the order the file writes them, each by its
     /// field.
     pub fn values(self) -> Vec<(&'static str, ExtentValue)> {
-        use ExtentValue::{Angle as A, Length as L, Reversed as R};
+        use ExtentValue::{Angle as A, Length as L, Reversed as R, Turns as T};
         match self {
             Extent::Pad(PadExtent::OneSide { length, reversed })
             | Extent::Pocket(PocketExtent::OneSide { length, reversed }) => {
@@ -928,6 +1080,24 @@ impl Extent {
                 ("height", L(height)),
                 ("reversed", R(reversed)),
             ],
+            Extent::Helix(HelixExtent::PitchTurns {
+                pitch,
+                turns,
+                reversed,
+            }) => vec![
+                ("pitch", L(pitch)),
+                ("turns", T(turns)),
+                ("reversed", R(reversed)),
+            ],
+            Extent::Helix(HelixExtent::HeightTurns {
+                height,
+                turns,
+                reversed,
+            }) => vec![
+                ("height", L(height)),
+                ("turns", T(turns)),
+                ("reversed", R(reversed)),
+            ],
         }
     }
 }
@@ -938,6 +1108,8 @@ pub enum ExtentValue {
     Length(Length),
     Angle(Angle),
     Reversed(bool),
+    /// A helix's turns.
+    Turns(Proportion),
 }
 
 /// What a revolve, groove, helix, or helix cut turns about: the sketch's x axis (from its

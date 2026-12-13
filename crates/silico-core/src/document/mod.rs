@@ -39,9 +39,9 @@ pub(crate) use index::FeatureIndex;
 pub(crate) use index::looked_up;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
-    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_ALPHABET, ID_LENGTH, Made,
-    Name, NameField, NamingScheme, Operation, PadExtent, PocketExtent, Position, ShellDirection,
-    ShellJoin, SweepFeature, TurnExtent, Units,
+    FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
+    ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
+    Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -71,6 +71,7 @@ pub(crate) use sketch_gate::{
 };
 pub use sketch_gate::{MAX_ANGLE_DEGREES, MAX_REFERENCE_LENGTH};
 pub use validate::{Checked, Invalid, MAX_DOCUMENT_HELIX_TURNS, PROBLEMS_LISTED, validate};
+pub(crate) use validate::{takeable_pitch, takeable_turns};
 pub(crate) use write::sketch_elements;
 
 use schemars::generate::SchemaSettings;
