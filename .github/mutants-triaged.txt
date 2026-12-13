@@ -876,3 +876,7 @@ crates/silico-core/src/hole.rs | against | replace > with >= | #645
 crates/silico-core/src/hole.rs | slender | replace > with >= | #645
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "" | #649
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "xyzzy" | #649
+# A part turn's nearest point taken from `low` when `low` is exactly OCCT's 1e-7: unreachable.
+# `check` refuses a profile reaching the axis first, unless `low > 1e-7` or `high < -1e-7`; with
+# `low` exactly 1e-7, `high` is at least that, so the profile is refused before line 322.
+crates/silico-core/src/helix.rs | check | replace > with >= | #675
