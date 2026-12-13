@@ -992,38 +992,223 @@ fn set_field_refuses_a_face_planes_member_of_an_origin_plane_and_a_malformed_pla
 }
 
 #[test]
-fn a_sketch_on_a_plane_feature_that_leaves_out_its_x_is_refused_as_the_reader_refuses_it() {
-    // A plane's `default_x` is Planes 2's (docs/ports/construction-planes.md, section 7.2):
-    // until then `x` is never filled in for a sketch on a plane feature, left out or null.
-    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "xy", "distance": 20}, "reversed": false}"#;
-    let f = opened_on(planar_boxes(), &[cube(), lid.to_owned()]);
-    let (revision, text) = (f.revision(), f.text());
-    for plane in [
-        json!({"feature": "w0000001", "reversed": false}),
-        json!({"feature": "w0000001", "x": null, "reversed": false}),
+fn a_sketch_on_a_plane_feature_that_leaves_out_its_x_is_written_with_the_planes_default_x() {
+    // A plane's `default_x` is F1's token for its normal (docs/ports/construction-planes.md,
+    // section 7.2), as a face's: 20 from yz is n +X, so +y; the same reversed is n −X, so
+    // -y (section 7.3's P10 and P10r), however the sketch itself is flipped.
+    let plane = |id: &str, reversed: bool| {
+        format!(
+            r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Side", "method": {{"type": "offset", "from": "yz", "distance": 20}}, "reversed": {reversed}}}"#
+        )
+    };
+    let f = opened_on(
+        planar_boxes(),
+        &[cube(), plane("w0000001", false), plane("w0000002", true)],
+    );
+    let mut n = 0;
+    for (plane, flipped, x) in [
+        ("w0000001", false, "+y"),
+        ("w0000002", false, "-y"),
+        ("w0000002", true, "-y"),
     ] {
-        let answer = f.add(None, &sketch_on("s0000001", plane.clone()));
-        assert_eq!(answer["ok"], false, "{answer}");
-        assert_eq!(
-            answer["errors"][0]["parameter"], "plane.x",
-            "{plane}: {answer}"
-        );
-        assert_eq!(f.revision(), revision, "the edit was made");
-        assert_eq!(f.text(), text, "the edit was made");
+        for given in [
+            json!({"feature": plane, "reversed": flipped}),
+            json!({"feature": plane, "x": null, "reversed": flipped}),
+        ] {
+            n += 1;
+            let written =
+                format!(r#""plane": {{"feature": "{plane}", "x": "{x}", "reversed": {flipped}}},"#);
+            let before = f.text().matches(&written).count();
+            let answer = f.add(None, &sketch_on(&format!("s000000{n}"), given.clone()));
+            assert_eq!(answer["ok"], true, "{given}: {answer}");
+            assert_eq!(
+                f.text().matches(&written).count(),
+                before + 1,
+                "{given}: {}",
+                f.text()
+            );
+        }
     }
     // Given, it's added as written.
     let answer = f.add(
         None,
         &sketch_on(
-            "s0000001",
-            json!({"feature": "w0000001", "x": "-y", "reversed": true}),
+            "s0000009",
+            json!({"feature": "w0000001", "x": "-z", "reversed": true}),
         ),
     );
     assert_eq!(answer["ok"], true, "{answer}");
     assert!(
         f.text()
-            .contains(r#""plane": {"feature": "w0000001", "x": "-y", "reversed": true},"#),
+            .contains(r#""plane": {"feature": "w0000001", "x": "-z", "reversed": true},"#),
         "{}",
         f.text()
+    );
+}
+
+#[test]
+fn a_sketch_on_a_plane_feature_given_only_its_feature_is_refused_for_its_reversed_not_its_x() {
+    // `{"feature": ...}` alone is a plane feature's plane with its `x` left out, which the
+    // core fills in meanwhile, so what the reader refuses is the `reversed` it lacks, as for
+    // a face plane's; never the `x` the edit may leave out.
+    let plane = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Side", "method": {"type": "offset", "from": "yz", "distance": 20}, "reversed": false}"#;
+    let f = opened_on(planar_boxes(), &[cube(), plane.to_owned()]);
+    let (revision, text) = (f.revision(), f.text());
+    let answer = f.add(None, &sketch_on("s0000001", json!({"feature": "w0000001"})));
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(
+        answer["errors"][0]["message"], "plane has no reversed",
+        "{answer}"
+    );
+    assert_eq!(f.revision(), revision);
+    assert_eq!(f.text(), text);
+}
+
+#[test]
+fn a_sketch_on_a_plane_that_didnt_place_leaving_out_its_x_is_refused_naming_the_plane() {
+    // A plane 5 from the cylinder's side, which the fake types no plane: broken, so its
+    // default x isn't known, and a sketch added on it without x is refused, the edit not
+    // made; one on a plane built on that one names the plane it's blocked on.
+    let cylinder = r#"{"id": "c0000001", "type": "cylinder", "v": 1, "name": "Cylinder", "radius": 5, "height": 10, "position": [0, 0, 0]}"#;
+    let side = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Side", "method": {"type": "offset", "from": "c0000001.cylinder.Face1", "distance": 5}, "reversed": false}"#;
+    let on = r#"{"id": "w0000002", "type": "plane", "v": 1, "name": "On", "method": {"type": "offset", "from": "w0000001", "distance": 1}, "reversed": false}"#;
+    let f = opened_on(
+        planar_boxes(),
+        &[cylinder.to_owned(), side.to_owned(), on.to_owned()],
+    );
+    let (revision, text) = (f.revision(), f.text());
+    let answer = f.add(
+        None,
+        &sketch_on(
+            "s0000001",
+            json!({"feature": "w0000001", "reversed": false}),
+        ),
+    );
+    f.refused(
+        &answer,
+        &error(
+            "invalid_input",
+            "plane.feature, w0000001, didn't place, so the plane's default x isn't known",
+            "s0000001",
+            &["w0000001"],
+            "plane.feature",
+            "mend w0000001 first (`check` says why it failed), or give plane.x to add the sketch all the same",
+            &[],
+        ),
+        revision,
+        &text,
+    );
+    let answer = f.add(
+        None,
+        &sketch_on(
+            "s0000001",
+            json!({"feature": "w0000002", "reversed": false}),
+        ),
+    );
+    f.refused(
+        &answer,
+        &error(
+            "invalid_input",
+            "plane.feature, w0000002, is blocked on w0000001, so the plane's default x isn't known",
+            "s0000001",
+            &["w0000002"],
+            "plane.feature",
+            "mend w0000001 first (`check` says why it failed), or give plane.x to add the sketch all the same",
+            &[],
+        ),
+        revision,
+        &text,
+    );
+}
+
+#[test]
+fn a_sketch_on_a_plane_whose_faces_solid_couldnt_be_described_is_refused_with_the_kept_fault() {
+    // The box builds, but describing it crashes the worker: the plane 5 from its top fails
+    // with the fault as met, its step faulted, never the document's error; and a sketch
+    // added on it without x is refused with that fault, naming the plane, the root whose
+    // outcome holds it (as a face sketch blocked on a sketch the fault failed names that
+    // sketch); the fault met no feature, so it says to try again alone, never to mend the
+    // plane.
+    let kernel = planar_boxes();
+    kernel.refuse(|op| {
+        matches!(op, Op::DescribeAll { .. })
+            .then(|| Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"))
+    });
+    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "b0000001.box.Face6", "distance": 5}, "reversed": false}"#;
+    let f = opened_on(kernel, &[cube(), lid.to_owned()]);
+    let check = f.call(
+        "check",
+        &json!({"session": "s1", "model": "current", "fresh": false}),
+    );
+    // `check` gives the fault as the model's, and no problem of the document's.
+    let fault = &check["model"]["fault"];
+    assert_eq!(
+        (&fault["code"], &fault["message"]),
+        (
+            &json!("worker_crashed"),
+            &json!("the kernel worker crashed")
+        ),
+        "{check}"
+    );
+    assert_eq!(check["result"]["problems_total"], 0, "{check}");
+    let status = f.call("status", &json!({"session": "s1"}));
+    let states = status["result"]["rebuild"]["features"].to_string();
+    assert!(
+        states.contains(r#"{"feature":"w0000001","state":"faulted"}"#),
+        "{status}"
+    );
+    let (revision, text) = (f.revision(), f.text());
+    let answer = f.add(
+        None,
+        &sketch_on(
+            "s0000001",
+            json!({"feature": "w0000001", "reversed": false}),
+        ),
+    );
+    f.refused(
+        &answer,
+        &json!({
+            "code": "worker_crashed",
+            "message": "the kernel worker crashed",
+            "feature": "w0000001",
+            "elements": [],
+            "elements_total": 0,
+            "parameter": null,
+            "cause": null,
+            "suggestion": "check with fresh to try it again",
+            "candidates": [],
+            "ranking": [],
+            "advice": null,
+        }),
+        revision,
+        &text,
+    );
+}
+
+#[test]
+fn reading_a_planes_elements_is_refused_as_a_feature_that_makes_no_solid() {
+    let lid = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid", "method": {"type": "offset", "from": "xy", "distance": 5}, "reversed": false}"#;
+    let f = opened_on(planar_boxes(), &[cube(), lid.to_owned()]);
+    let answer = f.call(
+        "elements",
+        &json!({"session": "s1", "model": "current", "feature": "w0000001", "after": null, "limit": 1}),
+    );
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(
+        answer["errors"][0],
+        json!({
+            "code": "invalid_input",
+            "message": "w0000001 is a construction plane, which makes no solid",
+            "feature": "w0000001",
+            "elements": [],
+            "elements_total": 0,
+            "parameter": "feature",
+            "cause": null,
+            "suggestion": "name a feature that makes a solid",
+            "candidates": [],
+            "ranking": [],
+            "advice": null,
+        }),
+        "{answer}"
     );
 }

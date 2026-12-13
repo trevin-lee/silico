@@ -17,6 +17,11 @@
 //! the note's rules (section 7.5's table, 7.4's "what uses a refused plane is blocked on
 //! it"); suppression's rules as `document::suppression`'s module doc states them; and the
 //! commands' contracts (an `internal` error is a bug's, never a document's).
+//!
+//! Since Planes 2 places planes in the rebuild, what these tests said was blocked on a plane
+//! Planes 1 refused is built on it, with its frame, plane, and fingerprint worked by hand;
+//! and each "blocked on a plane" case is kept with a plane that's refused in the rebuild
+//! itself, 2 km from the origin, past a sketch plane's reach (`planed_out_of_reach`).
 
 use super::commands::{engine, format_bytes};
 use super::holes;
@@ -112,6 +117,20 @@ fn planed() -> Vec<String> {
         pad("p0000002", None, "s0000002", TEN),
         mirror("m0000001", "p0000001", "w0000001"),
     ]
+}
+
+/// [`planed`] with the lid plane 2 km above xy, offset 1 km from a plane `w0000006` 1 km
+/// above it: past a sketch plane's reach (√3 km, `MAX_FRAME_ORIGIN`), so the lid is refused
+/// and what uses it, the sketch on it, its pad, and the mirror, is blocked on it.
+fn planed_out_of_reach() -> Vec<String> {
+    let mut features = planed();
+    let lid = features.iter().position(|f| f == LID).unwrap();
+    features[lid] = LID.replace(
+        r#""from": "xy", "distance": 20"#,
+        r#""from": "w0000006", "distance": 1000000"#,
+    );
+    features.insert(lid, offset("w0000006", "xy", "1000000"));
+    features
 }
 
 /// The `n`th ID with `prefix`: `prefix` then `n` in seven of the ID alphabet's digits.
@@ -701,28 +720,64 @@ fn a_chain_of_two_thousand_planes_is_gated_suppressed_edited_and_rebuilt_promptl
             with_users(document.document(), &BTreeSet::from([first.clone()])).len(),
             N + 2
         );
-        // Rebuilt: the first refused, naming it; every other plane, the sketch, and the pad
-        // blocked on it, the root; and the same twice.
+        // Rebuilt: the kth plane k above xy, +Z, the sketch on the last at z = 2000, and its
+        // pad built; and the same twice.
         let model = rebuilt(&features);
-        let Some(FeatureOutcome::Failed(error)) = model.outcome(&first) else {
-            panic!("{:?}", model.outcome(&first));
-        };
-        assert_eq!(error.feature(), Some(ids[0].as_str()));
-        for user in ids
-            .iter()
-            .skip(1)
-            .map(String::as_str)
-            .chain(["s0000001", "p0000001"])
-        {
-            match model.outcome(&id(user)) {
-                Some(FeatureOutcome::Blocked { on }) => assert_eq!(on, &first, "{user}"),
-                other => panic!("{user}: {other:?}"),
-            }
+        for (k, plane_id) in ids.iter().enumerate() {
+            let at = model.plane(&id(plane_id)).copied();
+            assert_eq!(
+                at.map(|at| (at.normal, at.offset)),
+                Some(([0.0, 0.0, 1.0], (k + 1) as f64)),
+                "{plane_id}"
+            );
         }
+        let frame = model.frame(&id("s0000001")).copied().unwrap();
+        assert_eq!(frame.origin, [0.0, 0.0, 2000.0]);
+        assert!(matches!(
+            model.outcome(&id("p0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ));
         assert_eq!(
             outcomes(&model, &features),
             outcomes(&rebuilt(&features), &features)
         );
+        // Each 1000 mm above the one before: the 1732nd, 1 732 000 mm up, is within
+        // √3 · 1e6 mm (1 732 050.8) and placed; the 1733rd, 1 733 000 mm up, is past it,
+        // refused naming itself; every plane after it, the sketch, and the pad blocked on it.
+        let far: Vec<String> = features
+            .iter()
+            .map(|f| f.replace(r#""distance": 1}"#, r#""distance": 1000}"#))
+            .collect();
+        let model = rebuilt(&far);
+        let last_placed = id(&ids[1731]);
+        assert_eq!(
+            model.plane(&last_placed).map(|at| at.offset),
+            Some(1_732_000.0)
+        );
+        let refused = id(&ids[1732]);
+        let Some(FeatureOutcome::Failed(error)) = model.outcome(&refused) else {
+            panic!("{:?}", model.outcome(&refused));
+        };
+        assert_eq!(error.feature(), Some(ids[1732].as_str()));
+        assert_eq!(
+            error.message(),
+            format!(
+                "plane {} is 1733000 mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be",
+                ids[1732]
+            )
+        );
+        for user in ids
+            .iter()
+            .skip(1733)
+            .map(String::as_str)
+            .chain(["s0000001", "p0000001"])
+        {
+            match model.outcome(&id(user)) {
+                Some(FeatureOutcome::Blocked { on }) => assert_eq!(on, &refused, "{user}"),
+                other => panic!("{user}: {other:?}"),
+            }
+        }
+        assert_eq!(outcomes(&model, &far), outcomes(&rebuilt(&far), &far));
     });
 }
 
@@ -775,15 +830,12 @@ fn a_fan_of_two_thousand_planes_on_one_is_refused_its_removal_with_a_count_and_s
         ));
         let back = suppression::unsuppress(&flagged, &id(&ids[N - 1])).unwrap();
         assert_eq!(back.unsuppressed, [first.clone(), id(&ids[N - 1])]);
-        // Rebuilt: the first refused, each of the fan blocked on it.
+        // Rebuilt: the first on xy, and the ith of the fan i above it, +Z.
         let model = rebuilt(&features);
-        assert!(matches!(
-            model.outcome(&first),
-            Some(FeatureOutcome::Failed(_))
-        ));
-        for w in ids.iter().skip(1) {
-            assert!(
-                matches!(model.outcome(&id(w)), Some(FeatureOutcome::Blocked { on }) if on == &first),
+        for (i, w) in ids.iter().enumerate() {
+            assert_eq!(
+                model.plane(&id(w)).map(|at| (at.normal, at.offset)),
+                Some(([0.0, 0.0, 1.0], i as f64)),
                 "{w}"
             );
         }
@@ -820,13 +872,35 @@ fn a_mirror_about_a_plane_its_base_suppressed_or_its_plane_suppressed_leaves_the
         [id("p0000001"), id("m0000001"), id("f0000001")]
     );
     validate(&by_base.document).unwrap();
-    // Rebuilt as written: the fuse is blocked on the plane, through the mirror.
+    // Rebuilt as written: the mirror about the lid and the fuse after it are built.
     let model = rebuilt(&features);
-    assert!(
-        matches!(model.outcome(&id("f0000001")), Some(FeatureOutcome::Blocked { on }) if on == &id("w0000001")),
-        "{:?}",
-        model.outcome(&id("f0000001"))
+    for built in ["m0000001", "f0000001"] {
+        assert!(
+            matches!(
+                model.outcome(&id(built)),
+                Some(FeatureOutcome::Built { .. })
+            ),
+            "{built}: {:?}",
+            model.outcome(&id(built))
+        );
+    }
+    // With the lid past a sketch plane's reach, refused: the fuse is blocked on it, through
+    // the mirror.
+    let lid = features.iter().position(|f| f == LID).unwrap();
+    let mut far = features.clone();
+    far[lid] = LID.replace(
+        r#""from": "xy", "distance": 20"#,
+        r#""from": "w0000006", "distance": 1000000"#,
     );
+    far.insert(lid, offset("w0000006", "xy", "1000000"));
+    let model = rebuilt(&far);
+    for user in ["m0000001", "f0000001"] {
+        assert!(
+            matches!(model.outcome(&id(user)), Some(FeatureOutcome::Blocked { on }) if on == &id("w0000001")),
+            "{user}: {:?}",
+            model.outcome(&id(user))
+        );
+    }
     // With the plane suppressed: the fuse builds on the pad.
     let text = write(&by_plane.document).unwrap();
     let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
@@ -875,7 +949,10 @@ fn a_plane_on_a_suppressed_plane_is_refused_and_unsuppressing_it_brings_its_plan
 }
 
 #[test]
-fn a_hole_drilled_from_a_sketch_on_a_plane_is_blocked_on_the_plane() {
+fn a_hole_drilled_from_a_sketch_on_a_plane_is_drilled_from_its_frame_or_blocked_on_the_plane() {
+    // On the lid, 20 above xy: the sketch's frame is (0, 0, 20), +X, +Y, and the hole is
+    // built. With the lid past a sketch plane's reach, refused: the sketch and the hole are
+    // blocked on it, and the pad before them is built.
     let [sketch, padded] = pad_of_rectangle();
     let points = holes::at("s0000002", "xy", &[[5.0, 5.0]]).replace(
         r#""plane": "xy""#,
@@ -897,6 +974,27 @@ fn a_hole_drilled_from_a_sketch_on_a_plane_is_blocked_on_the_plane() {
     ];
     checked(&strs(&features)).unwrap();
     let model = rebuilt(&features);
+    let frame = model.frame(&id("s0000002")).copied().unwrap();
+    assert_eq!(
+        (frame.origin, frame.x, frame.y),
+        ([0.0, 0.0, 20.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    );
+    assert!(
+        matches!(
+            model.outcome(&id("h0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("h0000001"))
+    );
+    let mut far = features.clone();
+    far[2] = LID.replace(
+        r#""from": "xy", "distance": 20"#,
+        r#""from": "w0000006", "distance": 1000000"#,
+    );
+    far.insert(2, offset("w0000006", "xy", "1000000"));
+    checked(&strs(&far)).unwrap();
+    let model = rebuilt(&far);
     for user in ["s0000002", "h0000001"] {
         assert!(
             matches!(model.outcome(&id(user)), Some(FeatureOutcome::Blocked { on }) if on == &id("w0000001")),
@@ -977,18 +1075,40 @@ fn a_document_of_planes_is_formatted_as_silico_fmt_writes_it_and_again_to_the_sa
         .unwrap_or_else(|p| panic!("{p:?}"));
     let input = read(text.as_bytes()).unwrap();
     let output = read(formatted.text.as_bytes()).unwrap();
-    // Every plane, the sketch on one, and the mirror about one come back as they were: no
-    // fingerprint added to what made no solid, nothing re-pointed.
-    for i in [2, 3, 4, 5, 6, 8, 9] {
+    // Every plane and the sketch on one come back as they were: no fingerprint added to
+    // what made no solid, nothing re-pointed.
+    for i in [2, 3, 4, 5, 6, 9] {
         assert_eq!(output.features[i], input.features[i], "{i}");
     }
+    // The mirror of the 20 × 10 × 10 pad about z = 20, and the pad, as one solid: twice
+    // its 2000 mm³, centred on the plane at (10, 5, 20); its fingerprint added, nothing else.
+    let mut mirrored = output.features[8].clone();
+    let fingerprint = mirrored.fingerprint.take().unwrap();
+    assert_eq!(mirrored, input.features[8]);
+    assert_eq!(fingerprint.volume.millionths(), 4_000_000_000);
+    assert_eq!(
+        fingerprint.center.map(|c| c.map(|l| l.nm())),
+        Some([10_000_000, 5_000_000, 20_000_000])
+    );
     assert_eq!(write(&output).unwrap(), formatted.text);
     let again = format_bytes(&engine, formatted.text.as_bytes())
         .unwrap()
         .unwrap();
     assert_eq!(again.text, formatted.text);
-    // What the text can't fix: each plane's refusal among them.
-    for plane in ["w0000001", "w0000002", "w0000003", "w0000004"] {
+    // What the text can't fix: each refused plane's refusal among them, and no placed
+    // plane's.
+    for placed in ["w0000001", "w0000005"] {
+        assert!(
+            !formatted
+                .problems
+                .errors()
+                .iter()
+                .any(|e| e.feature() == Some(placed)),
+            "{placed}: {:?}",
+            formatted.problems
+        );
+    }
+    for plane in ["w0000002", "w0000003", "w0000004"] {
         assert!(
             formatted
                 .problems
@@ -1082,12 +1202,26 @@ impl Opened {
 }
 
 #[test]
-fn the_sketch_read_of_a_sketch_on_a_plane_says_the_plane_holds_it_back_not_a_silico_bug() {
-    // A sketch on a plane that isn't placed (all of them, in Planes 1) is solved all the
-    // same, as one on a face is before it's placed: the read gives its 2D, and its plane is
-    // the rebuild's error for it, the plane it's blocked on, never Silico's bug's
-    // "the model holds no solve of its sketch".
+fn the_sketch_read_of_a_sketch_on_a_plane_gives_its_frame_or_says_the_plane_holds_it_back() {
+    // On the lid, 20 above xy: the read gives the sketch's plane in 3D, (0, 0, 20), +X, +Y,
+    // +Z, and no problem.
     let f = opened(&planed());
+    let answer = f.call(
+        "sketch",
+        &json!({"session": "s1", "model": "current", "sketch": "s0000002"}),
+    );
+    assert!(internal_codes(&answer).is_empty(), "{answer}");
+    assert_eq!(
+        answer["result"]["plane"],
+        json!({"origin": [0, 0, 20], "x": [1, 0, 0], "y": [0, 1, 0], "normal": [0, 0, 1]}),
+        "{answer}"
+    );
+    assert_eq!(answer["result"]["plane_problem"], Value::Null, "{answer}");
+    // A sketch on a plane that didn't place is solved all the same, as one on a face is
+    // before it's placed: the read gives its 2D, and its plane is the rebuild's error for
+    // it, the plane it's blocked on, never Silico's bug's "the model holds no solve of its
+    // sketch".
+    let f = opened(&planed_out_of_reach());
     let answer = f.call(
         "sketch",
         &json!({"session": "s1", "model": "current", "sketch": "s0000002"}),
@@ -1110,8 +1244,22 @@ fn the_sketch_read_of_a_sketch_on_a_plane_says_the_plane_holds_it_back_not_a_sil
 }
 
 #[test]
-fn the_pattern_read_of_a_mirror_about_a_plane_says_why_it_has_no_plane() {
+fn the_pattern_read_of_a_mirror_about_a_plane_gives_the_plane_or_says_why_it_has_none() {
+    // About the lid: the plane through (0, 0, 20), +Z.
     let f = opened(&planed());
+    let answer = f.call(
+        "pattern",
+        &json!({"session": "s1", "model": "current", "pattern": "m0000001"}),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(internal_codes(&answer).is_empty(), "{answer}");
+    assert_eq!(
+        answer["result"]["plane"],
+        json!({"origin": [0, 0, 20], "normal": [0, 0, 1]}),
+        "{answer}"
+    );
+    // About a lid that didn't place: no plane, and a problem naming the lid.
+    let f = opened(&planed_out_of_reach());
     let answer = f.call(
         "pattern",
         &json!({"session": "s1", "model": "current", "pattern": "m0000001"}),
@@ -1378,34 +1526,57 @@ fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time_prom
 }
 
 #[test]
-fn the_rebuilds_status_says_a_planes_users_blocked_on_it_at_the_end() {
-    use silico_core::recompute::StepState::{Blocked, Built, Failed};
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
-    let run = engine.start(checked_document(&strs(&planed())));
-    let progress = run.progress();
-    let Ok(Ok(RunOutcome::Published(_))) = run.wait_timeout(WAIT) else {
-        panic!("not published");
+fn the_rebuilds_status_says_a_planes_users_built_on_it_or_blocked_on_it_at_the_end() {
+    use silico_core::recompute::StepState::{self, Blocked, Built, Failed};
+    let ended = |features: &[String]| -> Vec<(String, StepState)> {
+        let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+        let run = engine.start(checked_document(&strs(features)));
+        let progress = run.progress();
+        let Ok(Ok(RunOutcome::Published(_))) = run.wait_timeout(WAIT) else {
+            panic!("not published");
+        };
+        let now = progress.now();
+        assert!(now.ended);
+        now.features
+            .iter()
+            .map(|(id, state)| (id.to_string(), state))
+            .collect()
     };
-    let now = progress.now();
-    assert!(now.ended);
-    let states: Vec<(String, _)> = now
-        .features
-        .iter()
-        .map(|(id, state)| (id.to_string(), state))
-        .collect();
-    let want = [
-        ("s0000001", Built),
-        ("p0000001", Built),
-        ("w0000001", Failed),
-        ("w0000002", Failed),
-        ("w0000003", Failed),
-        ("w0000004", Failed),
-        ("s0000002", Blocked),
-        ("p0000002", Blocked),
-        ("m0000001", Blocked),
-    ]
-    .map(|(i, s)| (i.to_owned(), s));
-    assert_eq!(states, want);
+    let said = |states: &[(&str, StepState)]| -> Vec<(String, StepState)> {
+        states.iter().map(|(i, s)| ((*i).to_owned(), *s)).collect()
+    };
+    // The lid placed; the ramp's face not planar on the fake, the section's edge no curve,
+    // and the corners on one line, each failed; what uses the lid built.
+    assert_eq!(
+        ended(&planed()),
+        said(&[
+            ("s0000001", Built),
+            ("p0000001", Built),
+            ("w0000001", Built),
+            ("w0000002", Failed),
+            ("w0000003", Failed),
+            ("w0000004", Failed),
+            ("s0000002", Built),
+            ("p0000002", Built),
+            ("m0000001", Built),
+        ])
+    );
+    // The lid past reach: what uses it blocked.
+    assert_eq!(
+        ended(&planed_out_of_reach()),
+        said(&[
+            ("s0000001", Built),
+            ("p0000001", Built),
+            ("w0000006", Built),
+            ("w0000001", Failed),
+            ("w0000002", Failed),
+            ("w0000003", Failed),
+            ("w0000004", Failed),
+            ("s0000002", Blocked),
+            ("p0000002", Blocked),
+            ("m0000001", Blocked),
+        ])
+    );
 }
 
 /// The fake kernel, holding every sphere's request until `open` is set.
@@ -1437,14 +1608,15 @@ impl silico_core::kernel::Kernel for HoldsSpheres {
 
 #[test]
 fn while_the_rebuild_runs_a_sketch_on_a_plane_and_its_users_are_said_blocked_never_built() {
-    // A sketch on a plane is solved, but never said built while its plane fails: mid-run,
+    // A sketch on a plane is solved, but never said built while its plane fails (the lid
+    // past reach, `planed_out_of_reach`): mid-run,
     // with a sphere held so the rebuild hasn't ended, the sketch, its pad, and the mirror
     // about the plane are blocked, as they end (the count's own state, not the model's).
     use silico_core::recompute::StepState;
     let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let engine = Recompute::new(HoldsSpheres(FakeKernel::new(2).unwrap(), Arc::clone(&open)))
         .with_sketches(FakeSketches::new());
-    let mut features = planed();
+    let mut features = planed_out_of_reach();
     features.push(
         r#"{"id": "q0000001", "type": "sphere", "v": 1, "name": "Ball", "position": [90, 0, 0], "radius": 5}"#
             .to_owned(),

@@ -172,6 +172,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A gate that checks one of a feature's paths against the kernel's own rules (a blind hole's profile through `Profile::check`) and not another (through all, whose length is only known at the rebuild): give the unchecked path nanometre values (⌀1 nm under a near-flat countersink) and see whose words the refusal comes in
 - Two tools a hair apart in one boolean (hole points 1e-6 and 1e-4 apart): FreeCAD's automatic fuzzy value (1e-6 of the box round every argument, a through-all tool's length included) merges them, far above a core's own 1e-7 "one place" rule; compare the removed volume with the union, and the names with one element each
 - Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
+- A rule that calls a circle whole when its ends meet within the tolerance: an arc shorter than the tolerance meets it too; give one 5e-8 long and see whether a quarter along it lands a quarter turn away
 
 ## Feature tree and naming
 
@@ -347,6 +348,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Reads that redo a model's step against a model whose step failed transiently (a worker crash under the rebuild): the read answers a result the model never had, beside the envelope's fault naming the same feature
 - Rebuilds that iterate to a fixed point, one round per link of a chain (each sketch on a face of the last pad): per-round work over every item still waiting, each walking every feature before it, is n³; time chains of 100 and 200 links and compare the ratio (4 is n², 8 is n³)
 - A rebuild's per-item progress read in the window between a cancel being reported (`stopped`) and its recompute ending: an item still says running under a rebuild that says it isn't; read `status` right after the state flips, before waiting for the end
+- Rounds that look only at items naming something, where an item naming nothing depends on one looked at (a plane offset from a plane placed on a face): a chain alternating the two kinds takes a round a link; time it against a chain of the looked-at kind alone
 
 ## Oracles and comparisons
 

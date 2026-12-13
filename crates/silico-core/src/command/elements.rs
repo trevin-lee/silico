@@ -170,6 +170,15 @@ pub(crate) fn built<'m>(
             .with_suggestion("name a feature that makes a solid"),
         )
         .into()),
+        Some(FeatureOutcome::Plane(_)) => Err(named(
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!("{id} is a construction plane, which makes no solid"),
+            )
+            .with_feature(id.as_str())
+            .with_suggestion("name a feature that makes a solid"),
+        )
+        .into()),
         Some(FeatureOutcome::Suppressed) => Err(named(
             Error::new(
                 ErrorCode::InvalidInput,
