@@ -442,6 +442,66 @@ fn a_closed_s_bend_whose_inflection_lies_in_the_plane_at_the_profile_is_refused(
     assert!(follow(&d, &disc(8.0, 0.0, 2.0)).is_ok());
 }
 
+/// A closed path on XZ: an arc r 5 about (4, 3) up its left from (0, 6) round to the
+/// joint at (8, 0), the line on along (0.6, 0.8) to (20, 16), an arc r 5 about (16, 19)
+/// over to (12, 22), and the line back to (0, 6). Its joint stored `off` from (8, 0): moved
+/// toward the first arc's centre and back along the path, by a residue.
+fn tilted_stadium(off: f64) -> Draw {
+    let mut d = on_xz(Draw::new());
+    let (u, t) = ((0.8, -0.6), (0.6, 0.8));
+    let (c1, c2) = (d.point(4.0, 3.0), d.point(16.0, 19.0));
+    let j = d.point(
+        8.0 - off * u.0 - 0.375 * off * t.0,
+        -off * u.1 - 0.375 * off * t.1,
+    );
+    let (j2, k, m) = (d.point(20.0, 16.0), d.point(12.0, 22.0), d.point(0.0, 6.0));
+    d.line(&j, &j2);
+    d.arc(&c2, &j2, &k);
+    d.line(&k, &m);
+    d.arc(&c1, &m, &j);
+    d
+}
+
+#[test]
+fn a_closed_path_crossing_the_plane_at_a_joint_is_placed_there_whatever_its_rounding() {
+    // The robustness review's probe: the joint's line ends at the stored point, its arc at
+    // its own, a residue either side of the plane; each must not leave the crossing to the
+    // other: the closed path is placed at the joint for each, as without one.
+    let profile = disc(8.0, 0.0, 2.0);
+    let exact = follow(&tilted_stadium(0.0), &profile).unwrap().placement;
+    for off in [1e-14, 1e-12, 1e-8, -1e-12] {
+        let moved =
+            follow(&tilted_stadium(off), &profile).unwrap_or_else(|e| panic!("off {off}: {e}"));
+        assert!(
+            close(moved.placement, exact, 1e-6),
+            "off {off}: {} for {exact}",
+            moved.placement
+        );
+    }
+}
+
+#[test]
+fn a_profile_holds_a_crossing_or_an_end_within_its_arcs_bulge_not_its_chord() {
+    // A D whose arc r 5 about (17, 0) bulges past x 20, its line at x 17: the ring r 20
+    // crosses the plane inside it at (20, 0, 0), its own start, only by the arc.
+    let mut d = Draw::new();
+    let (c, low, high) = (d.point(17.0, 0.0), d.point(17.0, -5.0), d.point(17.0, 5.0));
+    d.arc(&c, &low, &high);
+    d.line(&high, &low);
+    let mut ring = on_xz(Draw::new());
+    ring.circle(0.0, 0.0, 20.0);
+    assert_eq!(follow(&ring, &region(&d)).unwrap().placement, 0.0);
+    // A D r 2 about (−1, 0) bulging to x 1 holds the origin, one end of the half circle
+    // over (5, 0), only by its arc: the sweep starts there.
+    let mut d = Draw::new();
+    let (c, low, high) = (d.point(-1.0, 0.0), d.point(-1.0, -2.0), d.point(-1.0, 2.0));
+    d.arc(&c, &low, &high);
+    d.line(&high, &low);
+    let up_and_over = arc(5.0, 0.0, (10.0, 0.0), (0.0, 0.0));
+    let p = follow(&up_and_over, &region(&d)).unwrap();
+    assert_eq!(first_point(&p), [0.0, 0.0]);
+}
+
 // --- Too tight (follow) -----------------------------------------------------------------
 
 /// A quarter arc of radius `r` about (r, 0), from the origin up to (r, r).
@@ -471,15 +531,16 @@ fn a_profile_touching_the_axis_smoothly_is_kept_at_a_corner_or_along_an_edge_ref
     let mut d = Draw::new();
     d.polygon(&[(3.0, 0.0), (0.0, 3.0), (-3.0, 0.0), (0.0, -3.0)]);
     let corner = follow(&quarter(3.0), &region(&d)).unwrap_err();
-    assert!(
-        corner.starts_with("a corner of the profile touches the axis"),
-        "{corner}"
+    assert_eq!(
+        corner,
+        "the profile's corner at point p0000001 touches the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
     // A square with an edge on it, x = 3.
+    // Its right side, x 3, the rectangle's second line.
     let edge = follow(&quarter(3.0), &square(-1.0, -2.0, 3.0, 2.0)).unwrap_err();
-    assert!(
-        edge.starts_with("an edge of the profile lies along the axis"),
-        "{edge}"
+    assert_eq!(
+        edge,
+        "line n0000006 of the profile lies along the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
     // A square reaching away from the centre.
     assert!(follow(&quarter(3.0), &square(-10.0, -2.0, 0.0, 2.0)).is_ok());

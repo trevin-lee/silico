@@ -192,14 +192,31 @@ fn a_major_arc_from_the_profile_sweeps_from_the_end_inside_it() {
     // the sweep starts there whichever end is drawn first. The arc turns 2π − 2 atan(5/3);
     // the square, at an angle to it, sweeps its area times the rate its centroid's normal
     // turns, n · (a × (g − c)) = 5, per radian: 20 per radian.
+    //
+    // Its centre: each point q of the square turns about the axis (5, y, 3) along +y, at the
+    // rate w(q) = 5 − x, so the solid's moment about the axis's point c is
+    // ∫₀ᵀ R(θ) m dθ, m = ∫ w (q − c) dA = (−304/3, 0, −60) over the square. With
+    // cos T = −8/17 and sin T = −15/17, that's (m_x sin T + m_z (1 − cos T), 0,
+    // −m_x (1 − cos T) + m_z sin T) = (20/17, 0, 10300/51), over the volume 20T. Its box:
+    // each point turns clockwise in XZ from its start, through 180°, 90°, and 0°, to its
+    // end, so the box reaches the far point's radius √45 left, up, and right; it ends
+    // lowest at the square's far corner, turned to z = 3 − 66/17 = −15/17. From the other
+    // end the square would turn the other way, under the plane, the same volume elsewhere.
     let turn = 2.0 * PI - 2.0 * libm::atan2(5.0, 3.0);
+    let far = libm::sqrt(45.0);
     for flip in [false, true] {
         let m = swept(
             &arc((5.0, 3.0), (10.0, 0.0), (0.0, 0.0), flip),
             &square(-1.0, -1.0, 1.0, 1.0),
             SweepOrientation::Follow,
         );
-        assert_close("the major arc", m.volume, 20.0 * turn, PRECISE);
+        assert_measures(
+            "the major arc",
+            &m,
+            20.0 * turn,
+            [5.0 + 1.0 / (17.0 * turn), 0.0, 3.0 + 515.0 / (51.0 * turn)],
+            [[5.0 - far, -1.0, -15.0 / 17.0], [5.0 + far, 1.0, 3.0 + far]],
+        );
     }
 }
 
@@ -491,6 +508,75 @@ fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
 }
 
 #[test]
+fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_centre() {
+    // The snap case "turned 5e-6 after": the plane 5e-6 under the joint at (20, 0, 10),
+    // turned 30°. The joint's foot is the frame's origin and the crossing lies 5e-6 tan 30°
+    // along its x, 5e-6 / cos 30° on along the path, so OCCT takes the joint where its loop's centre lies at x below about
+    // −2.9e-6, and the crossing otherwise. OCCT's centre isn't the area's (the port
+    // review's probe): a trapezoid's is its corners' mean, x +0.02, where its area's is at
+    // −0.0217, so it's placed at the crossing; a D of r 1 about (−0.423, 0), its line on
+    // the left, has its centre at the mean of ten points on each span of it as one
+    // B-spline, x −0.00135, where its area's is at +0.00141, so it's placed at the joint.
+    let path = chain_of(&clockwise());
+    let joint = 20.0 + 5.0 * PI;
+    let (sin, cos) = (0.5, 0.75f64.sqrt());
+    let x = [cos, 0.0, -sin];
+    let n = [sin, 0.0, cos];
+    let d = 5e-6;
+    let frame = FaceFrame {
+        origin: [20.0 - d * n[0], 0.0, 10.0 - d * n[2]],
+        x,
+        y: [0.0, 1.0, 0.0],
+    };
+    let mut trapezoid = Draw::new();
+    trapezoid.polygon(&[(-2.98, -1.0), (2.02, -1.0), (2.02, 1.0), (-0.98, 1.0)]);
+    let mut d_shape = Draw::new();
+    let (c, low, high) = (
+        d_shape.point(-0.423, 0.0),
+        d_shape.point(-0.423, -1.0),
+        d_shape.point(-0.423, 1.0),
+    );
+    d_shape.arc(&c, &low, &high);
+    d_shape.line(&high, &low);
+    let mut k = kernel();
+    for (what, profile, want) in [
+        ("trapezoid", &trapezoid, joint + d / cos),
+        ("D", &d_shape, joint),
+    ] {
+        let made = profile.made();
+        let placed = place(
+            &feature(),
+            &path,
+            SketchPlane::Xz,
+            SketchPlane::Face(frame),
+            &made.regions[0],
+            SweepOrientation::Follow,
+        )
+        .unwrap_or_else(|e| panic!("{what}: the core refused: {}", e.message()));
+        let faces = k.make_faces(&made.faces(SketchPlane::Face(frame))).unwrap();
+        k.sweep_along(
+            &faces.shape,
+            &placed.path,
+            SweepOrientation::Follow,
+            placed.placement,
+        )
+        .unwrap_or_else(|e| {
+            panic!(
+                "{what}: placed {}, the kernel refused: {} ({:?})",
+                placed.placement,
+                e.message(),
+                e.cause()
+            )
+        });
+        assert!(
+            (placed.placement - want).abs() <= 1e-9,
+            "{what}: {} for {want}",
+            placed.placement
+        );
+    }
+}
+
+#[test]
 fn a_profile_corner_on_an_arcs_axis_is_refused_by_the_core_as_occt_cant_build_it() {
     // The rule's probes (docs/ports/sweep.md, section 7, Fable's ruling): a profile corner of
     // only 1e-3 rad at (3, 0), on the axis of the quarter arc r 3, and a half disc whose arc
@@ -531,7 +617,8 @@ fn a_profile_corner_on_an_arcs_axis_is_refused_by_the_core_as_occt_cant_build_it
         assert!(
             refused
                 .message()
-                .starts_with("a corner of the profile touches the axis of arc"),
+                .starts_with("the profile's corner at point ")
+                && refused.message().contains(" touches the axis of arc "),
             "{what}: {}",
             refused.message()
         );

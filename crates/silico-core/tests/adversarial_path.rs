@@ -548,6 +548,22 @@ fn a_closed_stadium_whose_side_lies_just_under_the_plane_is_never_placed_edge_on
 }
 
 #[test]
+fn a_square_centred_on_the_crossing_beside_a_snapped_joint_is_placed_at_the_crossing() {
+    // The tests review's probe: the stadium 5e-6 under the plane, a 2e-3 square centred on
+    // the right half circle's crossing, d out from the joint: OCCT's centre for it (its
+    // corners' mean) is the crossing itself, nearer than the joint, so it's placed there.
+    let h = 5e-6;
+    let d = libm::sqrt(10.0 * h - h * h);
+    let p = follow(
+        &stadium(-h),
+        &square(10.0 + d - 1e-3, -1e-3, 10.0 + d + 1e-3, 1e-3),
+    )
+    .unwrap();
+    let at = point_along(&p, p.placement);
+    assert!(norm(sub(at, [10.0 + d, 0.0, 0.0])) < 1e-9, "{at:?}");
+}
+
+#[test]
 fn a_closed_path_in_the_profiles_own_plane_is_refused_saying_it_lies_in_it() {
     // A circle path on XY around a disc profile on XY: it never leaves the plane. Whatever
     // the refusal, it must not say the path doesn't meet the plane: it lies in it.
@@ -610,7 +626,7 @@ fn a_square_with_an_edge_on_the_axis_far_from_the_origin_is_refused_as_along_the
         let refused =
             follow(&quarter_at(x, 3.0), &square(x - 1.0, -2.0, x + 3.0, 2.0)).unwrap_err();
         assert!(
-            refused.starts_with("an edge of the profile lies along the axis"),
+            refused.starts_with("line n0000006 of the profile lies along the axis"),
             "x {x}: {refused}"
         );
     }
