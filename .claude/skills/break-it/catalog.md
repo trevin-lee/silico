@@ -178,6 +178,9 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - History capture that asks OCCT per profile vertex on a face with a hole (`BRepFill_Pipe::Edge(spine, vertex)`): OCCT numbers a second wire's vertices globally and finds none ("Vertex not in the Profile"); sweep an annulus whenever a sweep's history is read element by element
 - A time cap measured on simple profiles only (a helix's turns on a disc and a square): the time grows with the profile's edges too; time a 100- or 200-gon at the cap
 - A rule that calls a circle whole when its ends meet within the tolerance: an arc shorter than the tolerance meets it too; give one 5e-8 long and see whether a quarter along it lands a quarter turn away
+- One rule checked twice, in the core and the kernel, on a "box centre" each takes in its own frame (the sketch's axes, the model's): they differ by factors, not last bits, on a face frame whose x is a projected model axis (a chamfer's corner face square to (1, 1, 1)), so a margin sized for rounding lets the kernel refuse what the core sent
+- A reach bound for a turn taken as the profile's distance from the sketch's origin plus a length: turned about an axis far from that origin (a line 600 m off), the solid reaches the axis's distance plus the profile's from it
+- A "turn short of whole" sliver rule that measures the end against the start moved one pitch (its axial shortfall, at least 1 nm in a nanometre document): with a profile taller than the pitch the start face itself is there, an angle of 2π(1 − f) away, under 1e-7 at a pitch past ~63 times the radius
 
 ## Feature tree and naming
 

@@ -140,6 +140,15 @@ fn write(name: &Name, out: &mut String) {
             out.push(' ');
             write(point, out);
         }
+        // FreeCAD 1.1.3's helix keeps no element map, so no name of its has a turn: the
+        // turn is written as Silico's text, before its element's, as a hole's role is
+        // (docs/ports/helix.md, 7.5).
+        Name::Turn { turn, of } => {
+            out.push_str("turn");
+            out.push_str(&turn.to_string());
+            out.push(' ');
+            write(of, out);
+        }
         Name::Copy { instance, of, .. } => {
             write(of, out);
             // Copy k of one direction is written `k`, so its postfix is `_k`, as FreeCAD's.
