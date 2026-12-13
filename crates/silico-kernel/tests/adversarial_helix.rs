@@ -13,6 +13,7 @@ use std::f64::consts::PI;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::helix_profiles::{Z, closed, disc, on, rectangle, xz};
 use super::kernel::kernel;
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::{
@@ -20,54 +21,13 @@ use silico_core::kernel::{
 };
 use silico_core::pool::KernelPool;
 use silico_core::{Error, ErrorCode};
-use silico_kernel::{Curve, FaceRegions, Region, SketchPlane};
+use silico_kernel::{Curve, FaceRegions, SketchPlane};
 use silico_protocol::vec3::{cross, dot, normalize, sub};
 use silico_protocol::{FaceFrame, helix_turns};
-
-const Z: Axis = Axis {
-    origin: [0.0; 3],
-    direction: [0.0, 0.0, 1.0],
-};
 
 /// How long a helix may take before the test calls it a hang: half again the worker's
 /// default, inside the test runner's 120 s.
 const PATIENCE: Duration = Duration::from_secs(90);
-
-fn line(start: [f64; 2], end: [f64; 2]) -> Curve {
-    Curve::Line { start, end }
-}
-
-fn on(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> FaceRegions {
-    FaceRegions {
-        plane,
-        regions: vec![Region { outer, holes }],
-    }
-}
-
-fn polygon(points: &[[f64; 2]]) -> Vec<Curve> {
-    (0..points.len())
-        .map(|i| line(points[i], points[(i + 1) % points.len()]))
-        .collect()
-}
-
-fn rectangle(plane: SketchPlane, x0: f64, y0: f64, x1: f64, y1: f64) -> FaceRegions {
-    on(
-        plane,
-        polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]),
-        vec![],
-    )
-}
-
-fn disc(plane: SketchPlane, x: f64, y: f64, r: f64) -> FaceRegions {
-    on(
-        plane,
-        vec![Curve::Circle {
-            center: [x, y],
-            radius: r,
-        }],
-        vec![],
-    )
-}
 
 /// A right-handed helix of `whole` turns through the worker, allowed [`PATIENCE`].
 fn helix_on(
@@ -96,9 +56,7 @@ fn assert_structured(what: &str, k: &mut KernelWorker, error: &Error, took: Dura
         error.message(),
         error.cause()
     );
-    let spring = k
-        .make_faces(&disc(SketchPlane::Xz, 10.0, 0.0, 1.0))
-        .unwrap();
+    let spring = k.make_faces(&disc(10.0, 0.0, 1.0)).unwrap();
     helix_on(k, &spring.shape, Z, 5.0, 4)
         .unwrap_or_else(|e| panic!("{what}: the next helix failed: {}", e.message()));
 }
@@ -120,7 +78,7 @@ fn assert_pappus(what: &str, summary: &ShapeSummary, volume: f64, tolerance: f64
 /// moved `off` along the plane's normal (y), its direction still Z, in the plane.
 fn off_plane(off: f64) -> (FaceRegions, Axis) {
     (
-        rectangle(SketchPlane::Xz, 0.9, -0.1, 1.1, 0.1),
+        rectangle(0.9, -0.1, 1.1, 0.1),
         Axis {
             origin: [0.0, off, 0.0],
             direction: [0.0, 0.0, 1.0],
@@ -179,9 +137,7 @@ fn an_axis_point_off_the_plane_a_hundred_turns_is_refused_not_hung() {
 #[test]
 fn an_axis_point_off_the_plane_gentle_is_refused() {
     let mut k = kernel();
-    let faces = k
-        .make_faces(&disc(SketchPlane::Xz, 10.0, 0.0, 1.0))
-        .unwrap();
+    let faces = k.make_faces(&disc(10.0, 0.0, 1.0)).unwrap();
     let axis = Axis {
         origin: [0.0, 5.0, 0.0],
         direction: [0.0, 0.0, 1.0],
@@ -237,7 +193,7 @@ fn a_tilted_face_frame_whose_box_centre_leaves_the_plane_doesnt_fool_the_steepne
     // Counter-clockwise about the frame's normal, as an outer loop runs.
     let regions = on(
         SketchPlane::Face(frame),
-        polygon(&[points[0], points[2], points[1]]),
+        closed(&[points[0], points[2], points[1]]),
         vec![],
     );
     // The box centre's distances, in the plane and out of it, as the kernel takes the box.
@@ -328,9 +284,7 @@ fn refused_as(
 #[test]
 fn a_profile_across_the_axis_builds_freecads_wrong_solid_for_the_core_to_refuse() {
     let mut k = kernel();
-    let faces = k
-        .make_faces(&rectangle(SketchPlane::Xz, -1.0, 0.0, 10.0, 1.0))
-        .unwrap();
+    let faces = k.make_faces(&rectangle(-1.0, 0.0, 10.0, 1.0)).unwrap();
     let built = helix_on(&mut k, &faces.shape, Z, 5.0, 4)
         .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
     assert_eq!(built.history.helix_fault(helix_turns(4, 0.0)), None);
@@ -351,7 +305,7 @@ fn a_profile_across_the_axis_builds_freecads_wrong_solid_for_the_core_to_refuse(
 fn a_profile_centred_just_past_the_guard_off_the_axis_is_refused_as_data() {
     refused_as(
         "centred 1.5e-7 off the axis",
-        &rectangle(SketchPlane::Xz, -1.0, 0.0, 1.0000003, 1.0),
+        &rectangle(-1.0, 0.0, 1.0000003, 1.0),
         1e-5,
         1,
         ErrorCode::KernelFailed,
@@ -373,7 +327,7 @@ fn a_profile_centred_just_past_the_guard_off_the_axis_is_refused_as_data() {
 fn a_profile_990_metres_from_the_axis_is_refused_as_data() {
     refused_as(
         "the disc at 990 m",
-        &disc(SketchPlane::Xz, 9.9e5, 0.0, 1.0),
+        &disc(9.9e5, 0.0, 1.0),
         5.0,
         4,
         ErrorCode::KernelFailed,
@@ -411,9 +365,7 @@ fn many_edges_at_the_gates_most_turns_are_refused_before_occt() {
         twice_area > 0.0 && moment > 0.0,
         "counter-clockwise, off the axis"
     );
-    let faces = k
-        .make_faces(&on(SketchPlane::Xz, polygon(&points), vec![]))
-        .unwrap();
+    let faces = k.make_faces(&xz(closed(&points))).unwrap();
     let turns = 100;
     let request =
         KernelRequest::helix(&faces.shape, Z, 5.0, turns, 0.0, Hand::Right, false).unwrap();
@@ -440,7 +392,7 @@ fn fake_done<T>(pending: silico_core::pool::Pending<T>) -> Result<T, Error> {
 fn fake_helix(fake: &FakeKernel, x: f64, pitch: f64, part: f64) -> (ShapeData, String) {
     let faces = fake_done(fake.submit(
         fake.generation(),
-        KernelRequest::make_faces(&disc(SketchPlane::Xz, x, 0.0, 1.0 / 4.0)).unwrap(),
+        KernelRequest::make_faces(&disc(x, 0.0, 1.0 / 4.0)).unwrap(),
     ))
     .unwrap();
     let swept = fake_done(fake.submit(
@@ -504,7 +456,7 @@ fn the_fake_reads_no_helix_steeper_than_a_request_could_ask() {
     let (_, text) = fake_helix(&fake, 1.0, 5.0, 0.0);
     let faces = fake_done(fake.submit(
         fake.generation(),
-        KernelRequest::make_faces(&disc(SketchPlane::Xz, 1.0, 0.0, 0.25)).unwrap(),
+        KernelRequest::make_faces(&disc(1.0, 0.0, 0.25)).unwrap(),
     ))
     .unwrap();
     let asked = fake_done(fake.submit(
@@ -534,7 +486,7 @@ fn a_part_turn_of_negative_zero_makes_the_same_bytes_as_zero_on_both_kernels() {
     fn bytes<K: Kernel>(kernel: &K, part: f64) -> Vec<u8> {
         let faces = fake_done(kernel.submit(
             kernel.generation(),
-            KernelRequest::make_faces(&disc(SketchPlane::Xz, 10.0, 0.0, 1.0)).unwrap(),
+            KernelRequest::make_faces(&disc(10.0, 0.0, 1.0)).unwrap(),
         ))
         .unwrap();
         let swept = fake_done(kernel.submit(

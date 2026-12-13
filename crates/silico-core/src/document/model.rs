@@ -840,17 +840,35 @@ impl HelixExtent {
 }
 
 /// A helix's turns and lengths, exactly: `whole` turns and `rest` of `per_turn` more (the
-/// last part turn, none where `rest` is 0), its pitch and its height in nanometres.
+/// last part turn, none where `rest` is 0), its pitch and its height in nanometres. `rest`
+/// and `per_turn` are in the form's own units (`pitch_height`'s nanometres of its pitch, the
+/// turn forms' billionths of a turn), so they're the crate's alone; outside it, the part
+/// turn is [`HelixTurns::part`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelixTurns {
-    pub whole: i64,
-    pub rest: i64,
-    pub per_turn: i64,
-    pub pitch: NmRatio,
-    pub height: NmRatio,
+    pub(crate) whole: i64,
+    pub(crate) rest: i64,
+    pub(crate) per_turn: i64,
+    pub(crate) pitch: NmRatio,
+    pub(crate) height: NmRatio,
 }
 
 impl HelixTurns {
+    /// Its whole turns.
+    pub fn whole(self) -> i64 {
+        self.whole
+    }
+
+    /// Its pitch, exactly.
+    pub fn pitch(self) -> NmRatio {
+        self.pitch
+    }
+
+    /// Its height, exactly.
+    pub fn height(self) -> NmRatio {
+        self.height
+    }
+
     /// The last part turn, rest / per_turn: one correctly rounded division of two integers,
     /// so the same part, however a form says it, gives the same bits.
     pub fn part(self) -> f64 {

@@ -30,6 +30,8 @@ mod facts;
 mod fixture;
 #[path = "common/mesh_geometry.rs"]
 mod geometry;
+#[path = "common/helix_profiles.rs"]
+mod helix_profiles;
 #[path = "../../silico-core/tests/common/hostile_profiles.rs"]
 mod hostile;
 #[path = "common/imports.rs"]
