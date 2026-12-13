@@ -32,20 +32,21 @@ use crate::kernel::{BooleanOp, ElementCounts, ElementKind, ElementRef};
 /// this, and its result is kept on disk, so a result another scheme made, from the edges
 /// its names found then, is never taken for this one's (the review found a warm cache
 /// re-pointing a fillet after the cone's numbers changed).
-pub const NAMING_SCHEME: &[u8] = b"silico naming 8\n";
+pub const NAMING_SCHEME: &[u8] = b"silico naming 10\n";
 
 /// The naming scheme's number, the one [`NAMING_SCHEME`] holds: what a document's header
 /// records (`naming`, M4.0) as the scheme its names were written under, and what every
 /// save writes. Bumped with it.
-pub const NAMING_SCHEME_NUMBER: u32 = 8;
+pub const NAMING_SCHEME_NUMBER: u32 = 10;
 
-/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, and 7, of
+/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, and 9, of
 /// which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy form and
-/// three type words, N10, scheme 7 the type word `shell`, N11, and scheme 8 the type word
-/// `hole` and its sources' roles, N12; every older name is a newer scheme's, written alike,
-/// naming the same element). A document of any of them is read with no migration; any other
-/// is refused, naming its `naming`.
-pub const NAMING_SCHEMES_READ: [u32; 4] = [5, 6, 7, NAMING_SCHEME_NUMBER];
+/// three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type word `hole`
+/// and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut` and a
+/// source's turn, N13, and scheme 10 the type words `loft` and `loft_cut`, N14; every older
+/// name is a newer scheme's, written alike, naming the same element). A document of any of
+/// them is read with no migration; any other is refused, naming its `naming`.
+pub const NAMING_SCHEMES_READ: [u32; 6] = [5, 6, 7, 8, 9, NAMING_SCHEME_NUMBER];
 
 /// The scheme a document that records none is read as: 5, the scheme Silico named by when
 /// the header gained `naming` (M4.0). Only documents saved before then lack the field, and
@@ -90,6 +91,11 @@ pub enum OpCode {
     /// hole point, as a revolve's are from its sketch's IDs (S4), and the cut of every hole
     /// from its base, which bites every input.
     Hole,
+    /// A helix's or helix cut's steps (docs/ports/helix.md, section 7.5): the sweep of its
+    /// profile along a helix, every element of it named from its sketch's IDs as a
+    /// revolve's are (S4), each side's turn written as a role, and its fuse or cut.
+    Helix,
+    HelixCut,
     /// A loft's or loft cut's steps (docs/ports/loft.md, section 3): the loft of its
     /// sections' profiles, every element of it named from its sections' elements and its
     /// columns' causes, and its fuse with its base or its cut from it, as a pad's or
@@ -125,6 +131,8 @@ impl From<crate::document::SweepFeature> for OpCode {
             crate::document::SweepFeature::Pocket => OpCode::Pocket,
             crate::document::SweepFeature::Revolve => OpCode::Revolve,
             crate::document::SweepFeature::Groove => OpCode::Groove,
+            crate::document::SweepFeature::Helix => OpCode::Helix,
+            crate::document::SweepFeature::HelixCut => OpCode::HelixCut,
         }
     }
 }
@@ -140,7 +148,7 @@ impl From<BooleanOp> for OpCode {
 }
 
 impl OpCode {
-    pub const ALL: [OpCode; 17] = [
+    pub const ALL: [OpCode; 19] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -156,6 +164,8 @@ impl OpCode {
         OpCode::Mirror,
         OpCode::Shell,
         OpCode::Hole,
+        OpCode::Helix,
+        OpCode::HelixCut,
         OpCode::Loft,
         OpCode::LoftCut,
     ];
@@ -180,6 +190,8 @@ impl OpCode {
             OpCode::Hole => "hole",
             OpCode::Loft => "loft",
             OpCode::LoftCut => "loft_cut",
+            OpCode::Helix => "helix",
+            OpCode::HelixCut => "helix_cut",
         }
     }
 
@@ -204,12 +216,14 @@ impl OpCode {
             | OpCode::Hole
             | OpCode::Loft
             | OpCode::LoftCut => None,
+            OpCode::Helix | OpCode::HelixCut => None,
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, or groove's), or a
-    /// hole's, whose revolution of its profile is a sweep too: the only tools a pattern
-    /// copies (N10: a copy marked `C` is of one), each named from its profile in one level.
+    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
+    /// helix cut's), or a hole's, whose revolution of its profile is a sweep too: the only
+    /// tools a pattern copies (N10: a copy marked `C` is of one), each named from its profile
+    /// in one level.
     pub fn sweeps(self) -> bool {
         matches!(
             self,
@@ -220,6 +234,8 @@ impl OpCode {
                 | OpCode::Hole
                 | OpCode::Loft
                 | OpCode::LoftCut
+                | OpCode::Helix
+                | OpCode::HelixCut
         )
     }
 
@@ -267,7 +283,9 @@ impl OpCode {
                 | OpCode::Shell
                 | OpCode::Hole
                 | OpCode::Loft
-                | OpCode::LoftCut,
+                | OpCode::LoftCut
+                | OpCode::Helix
+                | OpCode::HelixCut,
                 _,
             ) => Side::Outside,
         }
@@ -304,6 +322,10 @@ impl OpCode {
             // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
             // as a pad's `XTR` names its fuse or cut (S4).
             OpCode::Loft | OpCode::LoftCut => "LFT",
+            // FreeCAD 1.1.3's helix keeps no element map (its pipe is OCCT's, unnamed: an
+            // AdditiveHelix's shape has ElementMapSize 0), so this is the operation's own
+            // code, `TopoShapeOpCode.h`'s pipe's.
+            OpCode::Helix | OpCode::HelixCut => "PIP",
         }
     }
 }
@@ -740,6 +762,12 @@ pub enum Name {
     /// sketch's element isn't: the profile is in no solid, and appears only as a source in
     /// what the hole made of it (`h.hole.Face(G wall s.sketch.Vertex.v)`).
     Role { role: Role, point: Arc<Name> },
+    /// What a helix swept of a sketch's element `of` ([`Name::Sketch`], or a circle's vertex
+    /// named from its curve) in its `turn`th turn, from 1 (docs/ports/helix.md, section 7.5):
+    /// written `turn4 s0000001.sketch.Edge.0a1b2c3d`, as a hole's role is written before its
+    /// point. Never a whole reference: only a source in what a helix made
+    /// (`x.helix.Face(G turn4 s.sketch.Edge.c)`).
+    Turn { turn: NonZeroU32, of: Arc<Name> },
     /// A copy of the element `of` names, placed at `instance` by `feature`'s `operation`, a
     /// pattern or mirror (N10, scheme 6): `of` an element of a feature's tool (`C`) or of
     /// the base solid (`S`), as `copied` says. The copy's element is the tool's, wrapped once,
@@ -796,7 +824,9 @@ impl Name {
             | Name::Sketch { kind, .. }
             | Name::Copy { kind, .. } => *kind,
             Name::Role { role, .. } => role.kind(),
-            Name::Duplicate { name, .. } | Name::Modified { name, .. } => name.kind(),
+            Name::Duplicate { name, .. }
+            | Name::Modified { name, .. }
+            | Name::Turn { of: name, .. } => name.kind(),
         }
     }
 
@@ -869,7 +899,8 @@ impl Name {
             }
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => {
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => {
                 name.collect_features(found, seen);
             }
         }
@@ -887,7 +918,8 @@ impl Name {
             | Name::Copy { feature, .. } => feature,
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => name.feature(),
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => name.feature(),
         }
     }
 
@@ -904,7 +936,8 @@ impl Name {
             Name::Sketch { .. } => TypeWord::Operation(OpCode::Sketch),
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
-            | Name::Role { point: name, .. } => name.type_word(),
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => name.type_word(),
         }
     }
 
@@ -931,7 +964,8 @@ impl Name {
             Name::Duplicate { name, .. }
             | Name::Modified { name, .. }
             | Name::Copy { of: name, .. }
-            | Name::Role { point: name, .. } => vec![name],
+            | Name::Role { point: name, .. }
+            | Name::Turn { of: name, .. } => vec![name],
         }
     }
 }
@@ -953,6 +987,7 @@ impl Ord for Name {
             Name::Sketch { .. } => 6,
             Name::Copy { .. } => 7,
             Name::Role { .. } => 8,
+            Name::Turn { .. } => 9,
         };
         variant(a).cmp(&variant(b)).then_with(|| match (a, b) {
             (
@@ -1077,6 +1112,9 @@ impl Ord for Name {
             (Name::Role { role, point }, Name::Role { role: r, point: p }) => {
                 role.cmp(r).then_with(|| point.cmp(p))
             }
+            (Name::Turn { turn, of }, Name::Turn { turn: t, of: o }) => {
+                turn.cmp(t).then_with(|| of.cmp(o))
+            }
             // Different variants are ordered above; a `Modified` is never an identity.
             _ => std::cmp::Ordering::Equal,
         })
@@ -1181,6 +1219,10 @@ impl std::hash::Hash for Name {
             Name::Role { role, point } => {
                 role.hash(state);
                 point.hash(state);
+            }
+            Name::Turn { turn, of } => {
+                turn.hash(state);
+                of.hash(state);
             }
             Name::Modified { .. } => {}
         }
@@ -1308,6 +1350,7 @@ impl fmt::Display for Name {
                 copied.letter()
             ),
             Name::Role { role, point } => write!(f, "{} {point}", role.word()),
+            Name::Turn { turn, of } => write!(f, "turn{turn} {of}"),
         }
     }
 }

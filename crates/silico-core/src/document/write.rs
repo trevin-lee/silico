@@ -396,6 +396,28 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             axis,
             extent,
         } => sweep(Some(base), sketch, Some(axis), Extent::Turn(*extent)),
+        Operation::Helix {
+            base,
+            sketch,
+            axis,
+            extent,
+            hand,
+        } => {
+            let mut fields = sweep(base.as_ref(), sketch, Some(axis), Extent::Helix(*extent));
+            fields.push(("hand", Out::Str(hand.as_str())));
+            fields
+        }
+        Operation::HelixCut {
+            base,
+            sketch,
+            axis,
+            extent,
+            hand,
+        } => {
+            let mut fields = sweep(Some(base), sketch, Some(axis), Extent::Helix(*extent));
+            fields.push(("hand", Out::Str(hand.as_str())));
+            fields
+        }
         Operation::LinearPattern {
             base,
             copies,
@@ -611,8 +633,9 @@ fn skipped(skip: &[Skipped]) -> (&'static str, Out<'_>) {
     ("skip", field_list("skip", items))
 }
 
-/// A pad's, pocket's, revolve's, or groove's fields, in schema order: its base, if it has
-/// one, its sketch, its axis, if it turns, and its extent, an object of scalars on one line.
+/// A pad's, pocket's, revolve's, groove's, or helix's fields, in schema order: its base, if
+/// it has one, its sketch, its axis, if it turns, and its extent, an object of scalars on one
+/// line (a helix's hand follows).
 fn sweep<'a>(
     base: Option<&'a FeatureId>,
     sketch: &'a FeatureId,

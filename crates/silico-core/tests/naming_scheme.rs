@@ -69,6 +69,36 @@ const DOCUMENTS: &[&str] = &[
 {"id": "h0000002", "type": "hole", "v": 1, "name": "Countersink", "base": "h0000001", "sketch": "s0000003", "diameter": 6, "head": {"type": "countersink", "diameter": 12, "angle": 90}, "extent": {"type": "blind", "depth": 8, "drill_point": {"type": "angle", "angle": 118, "depth_to": "tip"}, "reversed": false}},
 {"id": "s0000004", "type": "sketch", "v": 1, "name": "Point", "plane": "xy", "points": [{"id": "pd000001", "x": 30, "y": 30, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
 {"id": "h0000003", "type": "hole", "v": 1, "name": "Flat", "base": "h0000002", "sketch": "s0000004", "diameter": 6, "head": {"type": "none"}, "extent": {"type": "blind", "depth": 5, "drill_point": {"type": "flat"}, "reversed": false}}]}"#,
+    // The helix's (docs/ports/helix.md, 7.5): a disc swept 2.5 turns about its sketch's y
+    // axis, alone, and a rectangle cut from a block 2 turns left-handed, a turn's edge of it
+    // chamfered by its name (N13's turns).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 9, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Disc", "plane": "xz", "points": [{"id": "pc000001", "x": 10, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}], "arcs": [], "constraints": []},
+{"id": "x0000001", "type": "helix", "v": 1, "name": "Spring", "sketch": "s0000001", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 12.5, "reversed": false}, "hand": "right"},
+{"id": "k0000001", "type": "box", "v": 1, "name": "Block", "position": [-15, -15, 0], "length": 30, "width": 30, "height": 20},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Thread", "plane": "xz", "points": [{"id": "pb000001", "x": 9, "y": 1, "construction": false}, {"id": "pb000002", "x": 11, "y": 1, "construction": false}, {"id": "pb000003", "x": 11, "y": 2, "construction": false}, {"id": "pb000004", "x": 9, "y": 2, "construction": false}], "lines": [{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}, {"id": "nb000002", "from": "pb000002", "to": "pb000003", "construction": false}, {"id": "nb000003", "from": "pb000003", "to": "pb000004", "construction": false}, {"id": "nb000004", "from": "pb000004", "to": "pb000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "y0000001", "type": "helix_cut", "v": 1, "name": "Thread", "base": "k0000001", "sketch": "s0000002", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 3, "height": 6, "reversed": false}, "hand": "left"},
+{"id": "c0000001", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "y0000001", "edges": ["y0000001.helix_cut.Edge(G turn1 s0000002.sketch.Vertex.pb000002)"], "size": {"distance": 0.1}}]}"#, // The loft's (docs/ports/loft.md, section 3): a square lofted to a point, a closed ruled
+    // ring of a circle and two squares drawn with the same point IDs, and a square lofted to
+    // a larger one cut from a block, a side edge of it filleted by its two corners (N14).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 10, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Base", "plane": "xy", "points": [{"id": "pa000001", "x": -5, "y": -5, "construction": false}, {"id": "pa000002", "x": 5, "y": -5, "construction": false}, {"id": "pa000003", "x": 5, "y": 5, "construction": false}, {"id": "pa000004", "x": -5, "y": 5, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "w0000001", "type": "plane", "v": 1, "name": "Offset", "method": {"type": "offset", "from": "xy", "distance": 15}, "reversed": false},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Apex", "plane": {"feature": "w0000001", "x": "+x", "reversed": false}, "points": [{"id": "pp000001", "x": 0, "y": 0, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "k0000001", "type": "loft", "v": 1, "name": "Pyramid", "sections": ["s0000001", "s0000002"], "ruled": true, "closed": false},
+{"id": "w0000003", "type": "plane", "v": 1, "name": "Spoke", "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": 0}, "reversed": false},
+{"id": "w0000004", "type": "plane", "v": 1, "name": "Spoke", "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": 120}, "reversed": false},
+{"id": "w0000005", "type": "plane", "v": 1, "name": "Spoke", "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": -120}, "reversed": false},
+{"id": "s0000003", "type": "sketch", "v": 1, "name": "Circle", "plane": {"feature": "w0000003", "x": "+x", "reversed": false}, "points": [{"id": "pc000001", "x": 20, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}], "arcs": [], "constraints": []},
+{"id": "s0000004", "type": "sketch", "v": 1, "name": "Square", "plane": {"feature": "w0000004", "x": "-x", "reversed": false}, "points": [{"id": "pa000001", "x": 15, "y": -5, "construction": false}, {"id": "pa000002", "x": 25, "y": -5, "construction": false}, {"id": "pa000003", "x": 25, "y": 5, "construction": false}, {"id": "pa000004", "x": 15, "y": 5, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "s0000005", "type": "sketch", "v": 1, "name": "Square", "plane": {"feature": "w0000005", "x": "-x", "reversed": false}, "points": [{"id": "pa000001", "x": 15, "y": -5, "construction": false}, {"id": "pa000002", "x": 25, "y": -5, "construction": false}, {"id": "pa000003", "x": 25, "y": 5, "construction": false}, {"id": "pa000004", "x": 15, "y": 5, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "k0000002", "type": "loft", "v": 1, "name": "Ring", "sections": ["s0000003", "s0000004", "s0000005"], "ruled": true, "closed": true},
+{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [-20, -20, -5], "length": 40, "width": 40, "height": 40},
+{"id": "s0000006", "type": "sketch", "v": 1, "name": "Small", "plane": "xy", "points": [{"id": "pa000001", "x": -5, "y": -5, "construction": false}, {"id": "pa000002", "x": 5, "y": -5, "construction": false}, {"id": "pa000003", "x": 5, "y": 5, "construction": false}, {"id": "pa000004", "x": -5, "y": 5, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "w0000002", "type": "plane", "v": 1, "name": "Offset", "method": {"type": "offset", "from": "xy", "distance": 30}, "reversed": false},
+{"id": "s0000007", "type": "sketch", "v": 1, "name": "Large", "plane": {"feature": "w0000002", "x": "+x", "reversed": false}, "points": [{"id": "pa000001", "x": -10, "y": -10, "construction": false}, {"id": "pa000002", "x": 10, "y": -10, "construction": false}, {"id": "pa000003", "x": 10, "y": 10, "construction": false}, {"id": "pa000004", "x": -10, "y": 10, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "k0000003", "type": "loft_cut", "v": 1, "name": "Cut", "base": "b0000001", "sections": ["s0000006", "s0000007"], "ruled": true, "closed": false},
+{"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "k0000003", "edges": ["k0000003.loft_cut.Edge(G s0000006.sketch.Vertex.pa000001, G s0000007.sketch.Vertex.pa000001)"], "radius": 0.5}]}"#,
 ];
 
 /// Every element name of every feature of every document, in timeline and element order.
@@ -92,8 +122,13 @@ fn names_of(documents: &[&str]) -> String {
             model.errors().collect::<Vec<_>>()
         );
         for (feature, outcome) in model.features() {
-            // A sketch makes no solid: its elements are named in what sweeps it.
-            if matches!(outcome, silico_core::recompute::FeatureOutcome::Sketch(_)) {
+            // A sketch makes no solid: its elements are named in what sweeps it. Nor does a
+            // construction plane, which names none.
+            if matches!(
+                outcome,
+                silico_core::recompute::FeatureOutcome::Sketch(_)
+                    | silico_core::recompute::FeatureOutcome::Plane(_)
+            ) {
                 continue;
             }
             let map = model.element_map(feature).unwrap();
@@ -392,6 +427,23 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
         "f0000001 ElementRef { kind: Edge",
         // The shell's offset of the pad's side (M6.10, docs/ports/shell.md, §3).
         "h0000001.shell.Face(G p0000001.pad.Face(G s0000001.sketch.Edge.na000001))",
+        // The helix's side faces and edges by turn, and its end with none (N13).
+        "x0000001.helix.Face(G turn3 s0000001.sketch.Edge.ca000001)",
+        "x0000001.helix.Edge(G turn2 s0000001.sketch.Edge.ca000001)",
+        "x0000001.helix.Vertex(G turn1 s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001))",
+        "x0000001.helix.Face(G s0000001.sketch.Face1)",
+        "y0000001.helix_cut.Edge(G turn2 s0000002.sketch.Vertex.pb000003)",
+        // The loft's (N14): a point section's apex; the first end face; a cut point on the
+        // circle by its column's cause, the earlier square's corner (the two squares share
+        // their IDs, so the least sketch ID decides); the square's point at angle 0 by the
+        // circle's vertex there and the side it cuts; and a loft cut's wall by its two
+        // sections' sides and its side edge by their corners.
+        "k0000001.loft.Vertex(G s0000002.sketch.Vertex.pp000001)",
+        "k0000001.loft.Face(M s0000001.sketch.Face1)",
+        "k0000002.loft.Vertex(G s0000004.sketch.Vertex.pa000001, G s0000003.sketch.Edge.ca000001)",
+        "k0000002.loft.Vertex(G s0000003.sketch.Vertex(U s0000003.sketch.Edge.ca000001), G s0000004.sketch.Edge.na000002)",
+        "k0000003.loft_cut.Face(G s0000006.sketch.Edge.na000001, G s0000007.sketch.Edge.na000001)",
+        "k0000003.loft_cut.Edge(G s0000006.sketch.Vertex.pa000001, G s0000007.sketch.Vertex.pa000001)",
     ] {
         assert!(names.contains(needle), "no {needle} in:\n{names}");
     }
@@ -406,23 +458,59 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
     assert_eq!(
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
-            "silico naming 8\n",
-            "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
+            "silico naming 10\n",
+            "8339212ba67c15ff912eb7d90b38f0d5104ca72dc53be16299f034f7b5f85dda"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
     );
 }
 
 #[test]
-fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
-    // Scheme 8 is a strict superset of 7 (N12): without the hole's document, the digest is
-    // scheme 7's, as M6.10 pinned it, so no older name moved.
+fn scheme_10_names_every_older_documents_elements_as_scheme_9_did() {
+    // Scheme 10 is a strict superset of 9 (N14): without the loft's document, the digest is
+    // scheme 9's, as the helix pinned it, so no older name moved.
     let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
+    assert!(older.iter().all(|text| !text.contains("\"type\": \"loft")));
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "fbf52991770e3446093cd649bcc1eee24cfe5516ba90924accf42ebea4bb3b0f"
+    );
+}
+
+#[test]
+fn scheme_9_names_every_older_documents_elements_as_scheme_8_did() {
+    // Scheme 9 is a strict superset of 8 (N13): without the helix's and the loft's
+    // documents, the digest is scheme 8's, as M6.12 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 2];
     assert!(
         older
             .iter()
-            .all(|text| !text.contains("\"type\": \"hole\""))
+            .all(|text| !text.contains("\"type\": \"helix") && !text.contains("\"type\": \"loft"))
     );
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "63e4cbb0cab70977fd62ced85b5bd291883720338c77b10c9f94ff37d46e1344"
+    );
+}
+
+#[test]
+fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's, the helix's, and the
+    // loft's documents, the digest is scheme 7's, as M6.10 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 3];
+    assert!(older.iter().all(|text| {
+        !text.contains("\"type\": \"hole\"")
+            && !text.contains("\"type\": \"helix")
+            && !text.contains("\"type\": \"loft")
+    }));
     let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))

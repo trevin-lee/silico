@@ -10,8 +10,9 @@ use super::hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
-    FeatureVersion, FormatVersion, ID_LENGTH, Name, NamingScheme, Operation, PadExtent,
-    PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
+    FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_LENGTH, Name, NamingScheme,
+    Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature,
+    TurnExtent, Units,
 };
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
@@ -364,7 +365,7 @@ fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
     ))
 }
 
-/// The schemes this Silico reads, as a message lists them: `5, 6, 7, and 8`.
+/// The schemes this Silico reads, as a message lists them: `5, 6, 7, 8, 9, and 10`.
 fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
     crate::error::listed(&words)
@@ -708,6 +709,20 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
         "plane" => Operation::Plane {
             method: plane_method(fields)?,
             reversed: boolean(fields, "reversed")?,
+        },
+        "helix" => Operation::Helix {
+            base: optional_reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            axis: axis(fields, SweepFeature::Helix)?,
+            extent: helix_extent(fields, SweepFeature::Helix)?,
+            hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
+        },
+        "helix_cut" => Operation::HelixCut {
+            base: reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            axis: axis(fields, SweepFeature::HelixCut)?,
+            extent: helix_extent(fields, SweepFeature::HelixCut)?,
+            hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
         },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
@@ -1140,17 +1155,18 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 }
 
 /// The members a feature of type `type_name` may leave out that an edit may give it, or
-/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, or
-/// loft's base ([`optional_reference`]). Its fingerprint may be left out too, but only a commit writes
-/// one. The reader below is held to it by a test.
+/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, loft's, or
+/// helix's base ([`optional_reference`]). Its fingerprint may be left out too, but only a
+/// commit writes one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" | "loft" => &["base", "note"],
+        "pad" | "revolve" | "loft" | "helix" => &["base", "note"],
         _ => &["note"],
     }
 }
 
-/// A reference that may be left out (a pad's, revolve's, or loft's `base`): never `null`.
+/// A reference that may be left out (a pad's, revolve's, loft's, or helix's `base`): never
+/// `null`.
 fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId>, Error> {
     match fields.optional(key) {
         Some(node) => id(node, fields.feature(), key).map(Some),
@@ -1158,7 +1174,7 @@ fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId
     }
 }
 
-/// What a revolve or groove turns about: `x_axis`, `y_axis`, or an element's ID (whether
+/// What a revolve, groove, or helix turns about: `x_axis`, `y_axis`, or an element's ID (whether
 /// it's a line of the sketch is the gate's to say). The origin is a point, so it's refused
 /// here.
 fn axis(fields: &mut Fields, kind: SweepFeature) -> Result<Axis, Error> {
@@ -1250,6 +1266,9 @@ pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
         SweepFeature::Revolve | SweepFeature::Groove => {
             Extent::Turn(turn_extent(&mut fields, kind)?)
         }
+        SweepFeature::Helix | SweepFeature::HelixCut => {
+            Extent::Helix(helix_extent(&mut fields, kind)?)
+        }
     })
 }
 
@@ -1315,6 +1334,18 @@ fn turn_extent(fields: &mut Fields, kind: SweepFeature) -> Result<TurnExtent, Er
         _ => TurnExtent::Symmetric {
             angle: angle(&mut extent, "angle")?,
         },
+    };
+    extent.finish()?;
+    Ok(read)
+}
+
+/// A helix's `extent`: its pitch and height (docs/ports/helix.md, section 7.1).
+fn helix_extent(fields: &mut Fields, kind: SweepFeature) -> Result<HelixExtent, Error> {
+    let (mut extent, _) = extent_form(fields, kind, &["pitch_height"])?;
+    let read = HelixExtent::PitchHeight {
+        pitch: length(&mut extent, "pitch")?,
+        height: length(&mut extent, "height")?,
+        reversed: boolean(&mut extent, "reversed")?,
     };
     extent.finish()?;
     Ok(read)
@@ -1978,7 +2009,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 23] = [
+    const FEATURES: [&str; 25] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -2002,6 +2033,8 @@ mod tests {
         r#"{"id": "b000000p", "type": "loft", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q"], "ruled": false, "closed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000r", "type": "loft_cut", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q", "b000000s"], "ruled": true, "closed": true, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
+        r#"{"id": "b000000p", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000r", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
     ];
 
     #[test]
