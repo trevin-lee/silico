@@ -109,7 +109,24 @@ pub fn read(
                 .with_suggestion(crate::worker::SILICO_BUG)
                 .with_feature(feature.as_str()));
             };
-            sections.push(Section::Point(input.plane.place(at)));
+            let placed = input.plane.place(at);
+            let within = placed
+                .iter()
+                .all(|c| c.is_finite() && c.abs() <= silico_protocol::MAX_LENGTH);
+            if !within {
+                // As `face_plane::beyond_reach` refuses a profile placed past it, in the
+                // document's terms, so the kernel's request never refuses a value the
+                // document never wrote.
+                return Err(refused(
+                    k,
+                    format!(
+                        "{what}'s section {k}, sketch {sketch}, is one point, {point}, placed on its sketch's plane at {placed:?}: past 1e6 mm (a kilometre) of the model's origin, as far as a sketch's points may be"
+                    ),
+                    "draw the point nearer its plane's origin, or put its sketch on a plane nearer the model's origin",
+                )
+                .with_elements([point.to_string()]));
+            }
+            sections.push(Section::Point(placed));
             read.push(Read::Point(point.clone()));
             holes.push(None);
             continue;
@@ -287,6 +304,22 @@ pub fn read(
                 "move one of the sketches, or reorder the sections",
             ));
         }
+        // Their holes too, as the matching judges each hole against the one before it
+        // (FreeCAD's guard is each wire's loft's, holes' included, TopoShapeExpansion.cpp).
+        if b == 0
+            && let (Some(first), Some(last)) =
+                (hole_centre(&sections[b]), hole_centre(&sections[a]))
+            && norm(sub(last, first)) <= crate::loft::MERGE_DISTANCE
+        {
+            return Err(refused(
+                b,
+                format!(
+                    "{what}'s sections {a} and {b}, sketches {} and {}, have their holes centred alike: a closed loft joins its last section's hole to its first's, and has no direction between them",
+                    inputs[a].sketch, inputs[b].sketch
+                ),
+                "move one of the sketches, or reorder the sections",
+            ));
+        }
     }
     // No section its two neighbours lie wholly on one side of (the loft doubles back
     // through it, L18).
@@ -339,6 +372,18 @@ fn centre(section: &Section) -> [f64; 3] {
     match section {
         Section::Face { plane, outer, .. } => plane.place(loop_centre(outer)),
         Section::Point(p) => *p,
+    }
+}
+
+/// A section's hole's centre, as the matching takes it, if it has a hole.
+fn hole_centre(section: &Section) -> Option<[f64; 3]> {
+    match section {
+        Section::Face {
+            plane,
+            hole: Some(hole),
+            ..
+        } => Some(plane.place(loop_centre(hole))),
+        Section::Face { hole: None, .. } | Section::Point(_) => None,
     }
 }
 

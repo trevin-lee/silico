@@ -1462,7 +1462,87 @@ impl Operation {
     pub fn sections(&self) -> &[FeatureId] {
         match self {
             Operation::Loft { sections, .. } | Operation::LoftCut { sections, .. } => sections,
-            _ => &[],
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pad { .. }
+            | Operation::Pocket { .. }
+            | Operation::Revolve { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => &[],
+        }
+    }
+
+    /// Its `base`, for a feature that may be built with none (a pad, revolve, or loft, which
+    /// leave it out when they have none); `None` for a feature whose base is required, or
+    /// that takes none.
+    pub fn optional_base(&self) -> Option<&Option<FeatureId>> {
+        match self {
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. } => Some(base),
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pocket { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Hole { .. }
+            | Operation::LoftCut { .. }
+            | Operation::Plane { .. } => None,
+        }
+    }
+
+    /// [`Operation::optional_base`], to be changed.
+    pub fn optional_base_mut(&mut self) -> Option<&mut Option<FeatureId>> {
+        match self {
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. } => Some(base),
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pocket { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Hole { .. }
+            | Operation::LoftCut { .. }
+            | Operation::Plane { .. } => None,
         }
     }
 

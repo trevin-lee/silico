@@ -640,6 +640,36 @@ fn sections_centred_alike_or_whose_plane_holds_the_direction_are_refused_before_
     );
 }
 
+#[test]
+fn a_closed_rings_last_and_first_holes_centred_alike_are_refused_before_the_kernel() {
+    // Review, M6.L3: the closing pair's holes are judged as its outer loops are. A disc of
+    // radius 10 centred (5, 0) in its sketch, with a bore of radius 1 at the sketch's
+    // origin, on xz and on yz: their outer loops are centred at (5, 0, 0) and (0, 5, 0),
+    // apart, but both bores at the model's origin. FreeCAD's guard is each wire's loft's,
+    // its holes' too (#5855), which a closing span between them would meet.
+    let disc = |id: &str, plane: &str| circles(id, plane, &[([5.0, 0.0], 10.0), ([0.0, 0.0], 1.0)]);
+    assert_eq!(
+        refusal(vec![
+            disc("s0000001", "xz"),
+            offset("w0000001", 30.0),
+            on(
+                circles("s0000002", "xy", &[([0.0, 0.0], 10.0), ([0.0, 0.0], 1.0)]),
+                "w0000001",
+                false
+            ),
+            disc("s0000003", "yz"),
+            ruled(&["s0000001", "s0000002", "s0000003"], true),
+        ]),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.0".to_owned()),
+            vec![],
+            "loft k0000001's sections 2 and 0, sketches s0000003 and s0000001, have their holes centred alike: a closed loft joins its last section's hole to its first's, and has no direction between them"
+                .to_owned()
+        )
+    );
+}
+
 /// The lofts a fresh fake kernel is sent rebuilding `features`.
 fn lofts_sent_by(features: &[String]) -> Vec<(Vec<bool>, bool, bool)> {
     let engine = engine();

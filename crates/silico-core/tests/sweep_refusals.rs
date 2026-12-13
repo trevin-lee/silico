@@ -944,3 +944,123 @@ fn a_holes_cut_is_judged_by_s5_and_s7_in_a_holes_words() {
     );
     assert!(!hole_result_holds(&cube(), &same));
 }
+
+#[test]
+fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
+    // docs/ports/loft.md, section 7: a loft with a base, or a loft cut, is judged as a pad
+    // or pocket is (S5, S7), each refusal `kernel_failed` naming the loft, its words the
+    // loft's and its advice the loft's own, each case apart (review, M6.L3: only
+    // `contains("loft")` held them). On the 1000 mm³ cube a billionth is 1e-6 mm³.
+    use silico_core::sweep::Sketched;
+    let refused = |adds: bool, after: Measured| {
+        check_result(
+            &fid("k0000001"),
+            Sketched::Loft { adds },
+            &fid(BASE),
+            &cube(),
+            &after,
+        )
+        .unwrap_err()
+    };
+    let said = |adds: bool, after: Measured| {
+        let error = refused(adds, after);
+        assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+        assert_eq!(error.feature(), Some("k0000001"), "{error:?}");
+        (
+            error.message().to_owned(),
+            error.suggestion().unwrap().to_owned(),
+        )
+    };
+    let lost = Measured {
+        solids: 0,
+        volume: 0.0,
+        ..cube()
+    };
+    let parted = Measured {
+        solids: 2,
+        ..result(900.0)
+    };
+    let nothing = "k0000001 leaves nothing of its base b0000001: the result is no solid";
+    assert_eq!(
+        said(true, lost),
+        (
+            format!("loft {nothing}"),
+            "OCCT lost both shapes: move a section slightly".to_owned()
+        )
+    );
+    assert_eq!(
+        said(false, lost),
+        (
+            format!("loft_cut {nothing}"),
+            "move the sections, so the loft cut leaves some of its base".to_owned()
+        )
+    );
+    assert_eq!(
+        said(true, parted),
+        (
+            "loft k0000001 doesn't reach its base b0000001: the result is 2 solids".to_owned(),
+            "move the sections so the loft reaches its base, or loft with no base".to_owned()
+        )
+    );
+    assert_eq!(
+        said(false, parted),
+        (
+            "loft_cut k0000001 cuts its base b0000001 in two: the result is 2 solids".to_owned(),
+            "move the sections, so the loft cut leaves its base in one piece".to_owned()
+        )
+    );
+    // A change of a billionth of the base or less, each way.
+    let (grown, shrunk) = (result(1000.0 + 0.99e-6), result(1000.0 - 0.99e-6));
+    for (adds, after, start, advice) in [
+        (
+            true,
+            grown,
+            "loft k0000001 adds nothing to its base b0000001 that its volume can tell",
+            "make the loft larger, or make it on a smaller part",
+        ),
+        (
+            false,
+            shrunk,
+            "loft_cut k0000001 removes nothing from its base b0000001 that its volume can tell",
+            "make the loft cut larger, or make it on a smaller part",
+        ),
+    ] {
+        let (message, suggestion) = said(adds, after);
+        assert!(message.starts_with(start), "{message}");
+        assert_eq!(suggestion, advice);
+    }
+    // No change at all.
+    let counts = "(10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)";
+    assert_eq!(
+        said(true, result(1000.0)),
+        (
+            format!(
+                "loft k0000001 adds nothing to its base b0000001: the result's volume is the base's, 1000 mm³ {counts}"
+            ),
+            "if the loft lies inside its base, move its sections so it reaches out of it"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        said(false, result(1000.0)),
+        (
+            format!(
+                "loft_cut k0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³ {counts}"
+            ),
+            "if the loft cut misses its base, move its sections onto it".to_owned()
+        )
+    );
+    // And what passes: a loft adding 10 mm³, a loft cut taking 10 mm³.
+    for (adds, after) in [(true, result(1010.0)), (false, result(990.0))] {
+        assert_eq!(
+            check_result(
+                &fid("k0000001"),
+                Sketched::Loft { adds },
+                &fid(BASE),
+                &cube(),
+                &after
+            ),
+            Ok(())
+        );
+    }
+}

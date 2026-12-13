@@ -888,10 +888,12 @@ impl Changes for Sketched {
     fn when_too_small(self) -> String {
         match self {
             Sketched::Sweep(kind) => kind.when_too_small(),
-            Sketched::Loft { .. } => format!(
-                "make the {} larger, or make it on a smaller part",
-                Changes::word(self)
-            ),
+            Sketched::Loft { adds: true } => {
+                "make the loft larger, or make it on a smaller part".to_owned()
+            }
+            Sketched::Loft { adds: false } => {
+                "make the loft cut larger, or make it on a smaller part".to_owned()
+            }
         }
     }
 

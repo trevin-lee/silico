@@ -701,3 +701,116 @@ fn a_thousand_sections_rebuild_and_name_promptly() {
         assert!(took < Duration::from_secs(60), "{ruled}: {took:?}");
     }
 }
+
+#[test]
+fn a_point_section_placed_past_a_kilometre_is_refused_naming_its_section_before_the_kernel() {
+    // Review, M6.L3: a point sketch has no profile, so the face plane's reach check never
+    // saw it, and the kernel request refused a coordinate the document never wrote. A
+    // plane 900,000 mm off one turned 45° about x, the point 900,000 mm up it: placed at
+    // about (0, 0, 1,272,792), past the kilometre.
+    let engine = engine();
+    let features = vec![
+        square("s0000001", 10.0),
+        tilted("w0000001", 45.0),
+        offset_from("w0000002", "w0000001", 900_000.0),
+        on(point("s0000002", [0.0, 900_000.0]), "w0000002"),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &features);
+    let error = failure(&model, "k0000001");
+    assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+    assert_eq!(error.parameter(), Some("sections.1"));
+    assert_eq!(error.elements(), ["pp000001"]);
+    assert!(
+        error.message().starts_with(
+            "loft k0000001's section 1, sketch s0000002, is one point, pp000001, placed on its sketch's plane at ["
+        ) && error.message().ends_with(
+            "]: past 1e6 mm (a kilometre) of the model's origin, as far as a sketch's points may be"
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "draw the point nearer its plane's origin, or put its sketch on a plane nearer the model's origin"
+        )
+    );
+    // A point at the origin of a plane 700,000 mm off the turned one: within reach, lofted.
+    let near = vec![
+        square("s0000001", 10.0),
+        tilted("w0000001", 45.0),
+        offset_from("w0000002", "w0000001", 700_000.0),
+        on(point("s0000002", [0.0, 0.0]), "w0000002"),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &near);
+    assert!(
+        matches!(model.outcome(&id("k0000001")), Some(FeatureOutcome::Built { .. })),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
+}
+
+#[test]
+fn a_fuse_moved_past_a_fillet_naming_its_loft_tools_edge_is_refused_by_the_lineage_rule() {
+    // Review, M6.L3: a loft's sections are its users' lineage too, so a fillet naming the
+    // loft's edge holds the fuse that brings the loft in where it is.
+    use silico_core::document::chain;
+    let block = r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [-50, -50, -10], "length": 100, "width": 100, "height": 10}"#;
+    let fuse = r#"{"id": "j0000001", "type": "fuse", "v": 1, "name": "Fuse", "base": "b0000001", "tool": "k0000001"}"#;
+    let fillet = r#"{"id": "r0000001", "type": "fillet", "v": 1, "name": "Round", "base": "j0000001", "edges": ["k0000001.loft.Edge(G s0000001.sketch.Vertex.pa000001, G s0000002.sketch.Vertex.pa000001)"], "radius": 0.5}"#;
+    let mut features = vec![block.to_owned(), square("s0000001", 10.0)];
+    features.extend(at(square("s0000002", 20.0), "s0000002", 30.0));
+    features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    features.push(fuse.to_owned());
+    features.push(fillet.to_owned());
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let error = chain::move_feature(&checked_document(&texts), &id("j0000001"), None).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "r0000001 names elements of k0000001, which its base would no longer be built from once j0000001 moves there"
+    );
+}
+
+#[test]
+fn unsuppressing_a_loft_brings_back_its_suppressed_section() {
+    // Review, M6.L3: a section suppressed suppresses its loft, and the loft unsuppressed
+    // brings the section back, or the gate would refuse what's left.
+    use silico_core::document::{Checked, suppression};
+    let mut features = vec![square("s0000001", 10.0)];
+    features.extend(at(square("s0000002", 20.0), "s0000002", 30.0));
+    features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let suppressed = suppression::suppress(&checked_document(&texts), &id("s0000002")).unwrap();
+    assert_eq!(suppressed.suppressed, [id("s0000002"), id("k0000001")]);
+    let checked = Checked::new(suppressed.document).unwrap();
+    let back = suppression::unsuppress(&checked, &id("k0000001")).unwrap();
+    assert_eq!(back.unsuppressed, [id("s0000002"), id("k0000001")]);
+    Checked::new(back.document).unwrap();
+}
+
+#[test]
+fn a_loft_blocked_by_a_failed_section_is_an_error_in_the_timeline() {
+    // Review, M6.L3: a loft blocked on a section that failed is the document's error,
+    // marked as such, not a kernel fault of unknown cause.
+    use silico_core::timeline::{Excepted, Health, timeline};
+    let s1 = square("s0000001", 4.0).replace(
+        r#""plane": "xy""#,
+        r#""plane": {"face": "b0000001.box.Face6", "x": "+x", "reversed": false}"#,
+    );
+    let mut features = vec![box_at("b0000001", [-5.0, -5.0, 0.0], 10.0, 10.0, 10.0), s1];
+    features.extend(at(square("s0000002", 20.0), "s0000002", 30.0));
+    features.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let model = published(&engine(), &features);
+    assert_eq!(
+        model.outcome(&id("k0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("s0000001") })
+    );
+    let entry = timeline(model.document(), Some(&model), &Excepted::default())
+        .features
+        .into_iter()
+        .find(|e| e.id.as_str() == "k0000001")
+        .unwrap();
+    assert_eq!((entry.health, entry.problems), (Health::Error, 0));
+}

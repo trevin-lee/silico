@@ -1035,10 +1035,7 @@ fn has_base_field(operation: &Operation) -> bool {
 /// Whether its `base` may be left out: a pad's, a revolve's, or a loft's, which can begin a
 /// body.
 fn base_optional(operation: &Operation) -> bool {
-    matches!(
-        operation,
-        Operation::Pad { .. } | Operation::Revolve { .. } | Operation::Loft { .. }
-    )
+    operation.optional_base().is_some()
 }
 
 /// Its `base` and `tool` fields, each with what it names.
