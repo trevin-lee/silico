@@ -20,11 +20,12 @@
 //! arc's alone, the first loop is walked from its least start ID, and each later loop from the
 //! start whose points lie nearest the walk before, carried (the least sum of squared
 //! distances); a tie, to 1e-9 of the sum's scale, goes to the twist counter-clockwise about
-//! the loft's direction. Otherwise the loops are cut: each carried onto the first loop's
-//! plane, each is cut where the rays from its centre through every loop's vertices meet it, two
-//! columns whose points lie within 1e-7 of each other on any loop being one (keeping each
-//! loop's vertex there), and each walked from the column of the first loop's least start ID. A
-//! line is cut from its end with the lesser ID. A point section joins every column.
+//! the loft's direction, and between twists exactly alike to the least start ID. Otherwise the
+//! loops are cut: each carried onto the first loop's plane, each is cut where the rays from its
+//! centre through every loop's vertices meet it, two columns whose points lie within 1e-7 of
+//! each other on any loop being one (keeping each loop's vertex there), and each walked from the
+//! column of the first loop's least start ID. A line is cut from its end with the lesser ID. A
+//! point section joins every column.
 //!
 //! Refused, naming the section: a section whose plane holds the loft's direction, one (a point
 //! too) centred within 1e-7 of the one before it, a hole centred so on the hole before it, a
@@ -488,7 +489,7 @@ fn chain(
             let best = sums.iter().map(|(s, _)| *s).fold(f64::INFINITY, f64::min);
             let scale: f64 = carried.iter().map(|c| square(sub(*c, cb))).sum();
             let along = normalized(sub(centres[b], centres[a]));
-            let mut pick: Option<(f64, Walk)> = None;
+            let mut pick: Option<(f64, &ElementId, Walk)> = None;
             for (sum, w) in sums {
                 if sum - best > TIE * scale {
                     continue;
@@ -496,11 +497,19 @@ fn chain(
                 let u = sub(carried[0], cb);
                 let v = sub(frame(b).place(w.points[0]), cb);
                 let twist = libm::atan2(dot(cross(u, v), along), dot(u, v));
-                if pick.as_ref().is_none_or(|(t, _)| twist > *t) {
-                    pick = Some((twist, w));
+                // Twists exactly alike (two starts on one ray from the centre, as a dart's tip
+                // and notch) go to the walk from the least start ID, as the first loop's walk
+                // starts: the IDs travel with the points, so the drawing's order never decides,
+                // and they never tie (each start is a vertex of its own).
+                let id = &lb.segs[w.along[0]].start_id;
+                if pick
+                    .as_ref()
+                    .is_none_or(|(t, least, _)| twist > *t || (twist == *t && id < *least))
+                {
+                    pick = Some((twist, id, w));
                 }
             }
-            walks[b] = pick.map(|(_, w)| w);
+            walks[b] = pick.map(|(_, _, w)| w);
         }
     } else {
         let cut = cut(&looped, &loops, &frame, &to_first, &centre3, hole, spent)?;
@@ -1644,6 +1653,126 @@ mod tests {
         let loops = outers(&matched);
         assert_eq!(start(&loops[0][0]), [a, b]);
         assert_eq!(start(&loops[1][0]), f);
+    }
+
+    /// The loop of lines through `points`, point k numbered `ids[k]` and the line from it
+    /// numbered alike, drawn from point `from` on: each ID travels with its point.
+    fn drawn(points: &[Xy], ids: &[usize], from: usize) -> Vec<LoopCurve> {
+        let m = points.len();
+        let mut curves: Vec<LoopCurve> = (0..m)
+            .map(|k| LoopCurve {
+                id: id('n', ids[k]),
+                ends: Some([id('p', ids[k]), id('p', ids[(k + 1) % m])]),
+                sent: Curve::Line {
+                    start: points[k],
+                    end: points[(k + 1) % m],
+                },
+            })
+            .collect();
+        curves.rotate_left(from);
+        curves
+    }
+
+    #[test]
+    fn twists_exactly_alike_go_to_the_least_start_id_however_the_loop_is_drawn() {
+        // The first loop, (0, 0), (−12, 5), (4, −7), (4, 3) (its sides 13, 20, 10, and 5 long),
+        // is centred at (−9/4, 0), on the line y = 0 through its first point. The second, a
+        // dart pointing along +x, T (10, 0), W1 (−6, 6), N (4, 0), W3 (−6, −6), is centred on
+        // y = 0 left of N (its sides mirror each other). With a the first loop's points about
+        // their centre, the walk from T exceeds the walk from N by −2(a0 − a2)·(T − N) − 2(a1 −
+        // a3)·(W1 − W3) = −2(−4, 7)·(6, 0) − 2(−16, 2)·(0, 12) = 48 − 48 = 0: they tie (the walks
+        // from W1 and W3 are 132 and 492 farther). The carried first point, T, and N all lie
+        // along +x from the centre, so the two twists are both 0 exactly. The walk goes to the
+        // least start ID, T's, whichever corner the dart is drawn from, and so does every curve
+        // sent.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        assert_eq!(loop_centre(&first), [-2.25, 0.0]);
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        let mut seen: Option<FaceRegions> = None;
+        for from in 0..4 {
+            let second = drawn(&dart, &[5, 6, 7, 8], from);
+            assert_eq!(loop_centre(&second)[1], 0.0);
+            let matched =
+                match_sections(&[face(level(0.0), first.clone()), face(level(10.0), second)])
+                    .unwrap();
+            let Matched::Face { regions, .. } = &matched[1] else {
+                panic!("{matched:?}")
+            };
+            assert_eq!(
+                start(&regions.regions[0].outer[0]),
+                [10.0, 0.0],
+                "from {from}"
+            );
+            match &seen {
+                None => seen = Some(regions.clone()),
+                Some(seen) => assert_eq!(regions, seen, "from {from}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_loft_turning_back_between_frames_turned_in_their_plane_takes_the_bend_half_turn() {
+        // The turn back above on an oblique plane: x (8/17, 15/17, 0) and y (−(15/17)(24/25),
+        // (8/17)(24/25), 7/25), its normal n = x × y; the rectangle there, the same rectangle 10
+        // along n on a frame turned in the plane by the angle whose cosine is 24/25 and sine
+        // 7/25, and a point 20 along y. As rounded, the turned frame's x × y is 1 − 2⁻⁵³ long
+        // and the first's 1: only as unit normals do the two frames' normals (the second's
+        // reversed along the loft) lie exactly opposite, and the carry is the half turn about
+        // the axis the loft bends about toward the point, x: (p, q) in the first frame to
+        // (p, −q). (Normals that miss opposite by a rounding turn about the axis their cross
+        // product happens to give, here y.) So the second walk starts at the first's (2, 1)
+        // carried, 2x − y from its centre, and runs on round the corners likewise.
+        let (ca, sa) = (8.0 / 17.0, 15.0 / 17.0);
+        let (cb, sb) = (24.0 / 25.0, 7.0 / 25.0);
+        let (ct, st) = (24.0 / 25.0, 7.0 / 25.0);
+        let x = [ca, sa, 0.0];
+        let y = [0.0 - sa * cb, ca * cb, sb];
+        let n = cross(x, y);
+        let first = SketchPlane::Face(FaceFrame {
+            origin: [0.0; 3],
+            x,
+            y,
+        });
+        let origin = n.map(|k| 10.0 * k);
+        let turned = SketchPlane::Face(FaceFrame {
+            origin,
+            x: std::array::from_fn(|k| ct * x[k] + st * y[k]),
+            y: std::array::from_fn(|k| (0.0 - st) * x[k] + ct * y[k]),
+        });
+        // The corners (p, q) of the first frame, in the turned one.
+        let corners = [[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]];
+        let turned_corners: Vec<Xy> = corners
+            .iter()
+            .map(|&[p, q]| [p * ct + q * st, q * ct - p * st])
+            .collect();
+        let matched = match_sections(&[
+            face(first, polygon(&corners, 1)),
+            face(turned, polygon(&turned_corners, 5)),
+            Section::Point(y.map(|k| 20.0 * k)),
+        ])
+        .unwrap();
+        let Matched::Face { regions, .. } = &matched[1] else {
+            panic!("{matched:?}")
+        };
+        let walk: Vec<Xyz> = regions.regions[0]
+            .outer
+            .iter()
+            .map(|curve| regions.plane.place(start(curve)))
+            .collect();
+        for (got, [p, q]) in walk
+            .iter()
+            .zip([[2.0, -1.0], [-2.0, -1.0], [-2.0, 1.0], [2.0, 1.0]])
+        {
+            let want: Xyz = std::array::from_fn(|k| origin[k] + p * x[k] + q * y[k]);
+            assert!(
+                (0..3).all(|k| (got[k] - want[k]).abs() < 1e-12),
+                "{walk:?}, want {want:?} first"
+            );
+        }
     }
 
     #[test]
