@@ -111,12 +111,12 @@ pub(crate) fn origin_neutral(plane: OriginPlane) -> Plane {
     }
 }
 
-/// A plane feature, `plane`, as placed (`at`), as a draft's neutral plane, as its step sends
-/// it the kernel and its read gives it (docs/ports/draft.md, section 7.4): through its point
-/// nearest the origin, n·d, its normal its own n made exactly a unit, its `reversed` taken. A plane may lie
-/// up to a sketch plane's reach out, past where `check_draft` takes a point (within a
-/// kilometre of the origin on each axis): one whose point is past that is refused,
-/// `invalid_input` naming `neutral`, as a far neutral face is.
+/// A plane feature, `plane`, as placed (`at`), as a draft's neutral plane, as its step sends it the
+/// kernel and its read gives it (docs/ports/draft.md, section 7.4): through its point nearest the
+/// origin, n·d, its normal its own n made exactly a unit, its `reversed` taken. A plane may lie up
+/// to a sketch plane's reach out, past where `check_draft` takes a point (within a kilometre of the
+/// origin on each axis): one whose point is past that is refused, `invalid_input` naming `neutral`,
+/// as a far neutral face is.
 pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Error> {
     let point = at.origin();
     // A placed plane's point is finite (`crate::plane` refuses one past the reach); the

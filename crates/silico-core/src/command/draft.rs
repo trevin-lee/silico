@@ -6,12 +6,11 @@
 //! base's face order, each by its name and what the draft did to it (`state`); and the
 //! draft's own problems.
 //!
-//! A read asks no worker anything: its faces and a neutral face are found in its base's
-//! element map, as its step finds them (`references::find`); a neutral face is read from
-//! its base's description, which the rebuild kept (`Model::description`); a plane feature
-//! as the model placed it (`Model::plane`); and the faces it
-//! drafted are those its step's result keeps (`Model::drafted`), made, kept in memory, or
-//! read from the rebuild cache.
+//! A read asks no worker anything: its faces and a neutral face are found in its base's element
+//! map, as its step finds them (`references::find`); a neutral face is read from its base's
+//! description, which the rebuild kept (`Model::description`); a plane feature as the model placed
+//! it (`Model::plane`); and the faces it drafted are those its step's result keeps
+//! (`Model::drafted`), made, kept in memory, or read from the rebuild cache.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -267,13 +266,13 @@ struct Found<'m> {
 }
 
 /// Draft `id`'s faces and neutral plane, found in `base`'s solid as its step finds them
-/// (docs/ports/draft.md, section 7.4): its faces and a neutral face found in `base`'s map
-/// at once (`references::find`, each broken one `reference_broken` with candidates); a
-/// neutral face read from `base`'s kept description, a plane with an outside, its normal
-/// made a unit vector as the step makes it; an origin plane through the origin, its normal
-/// the origin plane's; a plane feature as the model placed it, resolved as the step resolves
-/// it ([`crate::draft::plane_neutral`]). A base that didn't build is the draft's block, said already; a base
-/// whose description wasn't kept is refused as `elements` refuses it.
+/// (docs/ports/draft.md, section 7.4): its faces and a neutral face found in `base`'s map at once
+/// (`references::find`, each broken one `reference_broken` with candidates); a neutral face read
+/// from `base`'s kept description, a plane with an outside, its normal made a unit vector as the
+/// step makes it; an origin plane through the origin, its normal the origin plane's; a plane
+/// feature as the model placed it, resolved as the step resolves it
+/// ([`crate::draft::plane_neutral`]). A base that didn't build is the draft's block, said already;
+/// a base whose description wasn't kept is refused as `elements` refuses it.
 fn found<'m>(
     model: &'m Model,
     id: &FeatureId,

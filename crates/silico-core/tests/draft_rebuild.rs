@@ -411,6 +411,43 @@ fn a_draft_about_a_plane_drafts_about_it_as_placed_its_reversed_taken_the_drafts
 }
 
 #[test]
+fn a_draft_about_a_tilted_plane_is_sent_its_normal_and_point_as_worked_by_hand() {
+    // A plane turned 30° from xy about x: n = cos 30° (0, 0, 1) + sin 30° (x × z), that is
+    // (0, −1/2, √3/2), through the origin; and a plane offset 4 from it, n·d = 4n =
+    // (0, −2, 2√3). The draft is asked about that point, pulled along n.
+    let tilted = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "angle", "from": "xy", "hinge": "x", "angle": 30}, "reversed": false}"#;
+    let engine = engine();
+    let model = published(
+        &engine,
+        &about(
+            &[tilted.to_owned(), plane("w0000002", "w0000001", "4", false)],
+            "w0000002",
+            false,
+        ),
+    );
+    assert!(
+        built(&model, "d0000001"),
+        "{:?}",
+        model.outcome(&id("d0000001"))
+    );
+    let asked = drafts(engine.kernel());
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let (_, _, point, normal, pull) = asked[0].clone();
+    let root3 = 3.0_f64.sqrt();
+    let close = |got: [f64; 3], want: [f64; 3]| {
+        got.iter()
+            .zip(want)
+            .all(|(g, w)| (g - w).abs() <= 4.0 * f64::EPSILON * w.abs().max(1.0))
+    };
+    assert!(close(normal, [0.0, -0.5, root3 / 2.0]), "{normal:?}");
+    assert_eq!(bits(pull), bits(normal));
+    assert!(close(point, [0.0, -2.0, 2.0 * root3]), "{point:?}");
+    // The +0 of its x, never −0.
+    assert_eq!(normal[0].to_bits(), 0);
+    assert_eq!(point[0].to_bits(), 0);
+}
+
+#[test]
 fn a_draft_about_a_plane_moves_its_key_with_the_planes_place_alone() {
     // The key holds the plane's n and d by their bits, not its text: the plane renamed, or
     // made another way to the same place (offset 2 from a plane offset 3 from xy), is the
@@ -586,7 +623,19 @@ fn a_draft_about_a_plane_is_its_child_in_removal_suppression_moves_and_the_outli
     )
     .unwrap_err();
     assert_eq!(e.feature(), Some("d0000001"));
-    assert!(silico_core::document::chain::move_feature(&checked, &id("w0000001"), None).is_err());
+    assert!(
+        e.message().contains("which it uses as a plane"),
+        "{}",
+        e.message()
+    );
+    let e =
+        silico_core::document::chain::move_feature(&checked, &id("w0000001"), None).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::InvalidInput);
+    assert!(
+        e.message().contains("d0000001") && e.message().contains("w0000001"),
+        "{}",
+        e.message()
+    );
     let outline = silico_core::command::outline(checked.document());
     assert!(
         outline.lines().any(|line| line

@@ -1141,15 +1141,7 @@ fn part_design(
         } => Ok(PartDesignFeature::Mirrored(Mirrored {
             id,
             originals: originals(copies, index)?,
-            plane: match plane {
-                PlaneReference::Origin(plane) => Reference::Origin {
-                    role: origin_plane(*plane),
-                },
-                PlaneReference::Face(name) => element(base, name.as_str()),
-                PlaneReference::Feature(plane) => Reference::Datum {
-                    of: plane.as_str().to_owned(),
-                },
-            },
+            plane: plane_of(base, plane),
         })),
         Operation::Shell {
             base,
@@ -1183,15 +1175,7 @@ fn part_design(
                 .map(|face| element(base, face.as_str()))
                 .collect(),
             angle: angle.degrees(),
-            neutral: match neutral {
-                PlaneReference::Origin(plane) => Reference::Origin {
-                    role: origin_plane(*plane),
-                },
-                PlaneReference::Face(name) => element(base, name.as_str()),
-                PlaneReference::Feature(plane) => Reference::Datum {
-                    of: plane.as_str().to_owned(),
-                },
-            },
+            neutral: plane_of(base, neutral),
             reversed: *reversed,
         })),
         Operation::Hole {
@@ -1372,6 +1356,20 @@ fn attachment(feature: &Feature) -> Result<Attachment, String> {
                 feature.id
             )
         })
+}
+
+/// A mirror's plane or a draft's neutral plane in FreeCAD's terms: an origin plane, a
+/// plane's datum, or a face of `base`'s solid.
+fn plane_of(base: &FeatureId, plane: &PlaneReference) -> Reference {
+    match plane {
+        PlaneReference::Origin(plane) => Reference::Origin {
+            role: origin_plane(*plane),
+        },
+        PlaneReference::Face(name) => element(base, name.as_str()),
+        PlaneReference::Feature(plane) => Reference::Datum {
+            of: plane.as_str().to_owned(),
+        },
+    }
 }
 
 /// A plane's `from` in FreeCAD's terms: an origin plane, a plane's datum, or a face.
