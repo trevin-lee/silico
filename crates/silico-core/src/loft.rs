@@ -2009,8 +2009,17 @@ mod tests {
     /// The start of the walk sent for the second of two face sections, `first` at z 0 and
     /// `second` at z 10.
     fn second_start(first: Vec<LoopCurve>, second: Vec<LoopCurve>) -> Xy {
-        let matched =
-            match_sections(&[face(level(0.0), first), face(level(10.0), second)]).unwrap();
+        start_between(level(0.0), first, level(10.0), second)
+    }
+
+    /// The start of the walk sent for the second of two face sections, on the planes given.
+    fn start_between(
+        a: SketchPlane,
+        first: Vec<LoopCurve>,
+        b: SketchPlane,
+        second: Vec<LoopCurve>,
+    ) -> Xy {
+        let matched = match_sections(&[face(a, first), face(b, second)]).unwrap();
         let Matched::Face { regions, .. } = &matched[1] else {
             panic!("{matched:?}")
         };
@@ -2155,6 +2164,158 @@ mod tests {
         assert!(!one_ray(X, [1.0, 1e-9_f64.next_up(), 0.0]));
         assert!(!one_ray(X, [-1.0, 0.0, 0.0]));
         assert!(!one_ray(X, [0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn midsections_within_the_band_tie_end_to_end() {
+        // The tie of (0, −4), (2, 0), (0, 2), (−8, 0) to the dart, its first point moved by
+        // (2t, 0) and its second by (0, −t). The walks from T and N differ in their sums by
+        // −2[(p0 − p2)·(T − N) + (p1 − p3)·(W1 − W3)] = −2[(2t, −6)·(6, 0) + (10, −t)·(0, 12)]
+        // = −2(12t − 12t) = 0, so they stay tied, and in their midsections by
+        // ¼[(p0 − p2) × (W1 − W3) − (p1 − p3) × (T − N)] = ¼[24t − 6t] = 4.5t (at t = 1, 18.5
+        // from T against 14 from N). With t half the band's width over 4.5, the midsections
+        // tie and the least start ID decides; with twice it, the greater midsection, T's for
+        // t > 0 and N's for t < 0, against the IDs. The band's scale is the moved loop's, as
+        // the matching takes it, which t moves by less than a millionth.
+        let base: [Xy; 4] = [[0.0, -4.0], [2.0, 0.0], [0.0, 2.0], [-8.0, 0.0]];
+        let scale_of = |points: &[Xy; 4]| -> f64 {
+            let c = loop_centre(&drawn(points, &[1, 2, 3, 4], 0));
+            points
+                .iter()
+                .map(|&p| super::square([p[0] - c[0], p[1] - c[1], 0.0]))
+                .sum()
+        };
+        let scale = scale_of(&base);
+        for (factor, ids, want) in [
+            (0.5, [7, 6, 5, 8], DART[2]),
+            (0.5, [5, 6, 7, 8], DART[0]),
+            (2.0, [7, 6, 5, 8], DART[0]),
+            (-2.0, [5, 6, 7, 8], DART[2]),
+        ] {
+            let t = factor * TIE * scale / 4.5;
+            let q: [Xy; 4] = [[2.0 * t, -4.0], [2.0, -t], [0.0, 2.0], [-8.0, 0.0]];
+            assert!((scale_of(&q) - scale).abs() <= 1e-6 * scale);
+            let first = drawn(&q, &[1, 2, 3, 4], 0);
+            for from in 0..4 {
+                assert_eq!(
+                    second_start(first.clone(), drawn(&DART, &ids, from)),
+                    want,
+                    "{factor} {ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dart_lofted_down_takes_the_greater_midsection_about_its_own_normal() {
+        // The dart's tie lofted along −z: each frame's y is reversed so its normal runs along
+        // the loft, and the loft is the mirror in z = 0 of the one lofted up, so it matches
+        // the mirror's way: N's walk, its midsection 26.5 about the frame's normal against
+        // T's 17.5 (taken about +z, they'd be −26.5 and −17.5, and T's would win).
+        let first = drawn(&KITE, &[1, 2, 3, 4], 0);
+        for ids in [[5, 6, 7, 8], [7, 6, 5, 8]] {
+            for from in 0..4 {
+                assert_eq!(
+                    start_between(
+                        level(0.0),
+                        first.clone(),
+                        level(-10.0),
+                        drawn(&DART, &ids, from)
+                    ),
+                    DART[2],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dart_lofted_along_y_from_xz_takes_the_greater_midsection() {
+        // The dart's tie on the XZ plane (x along x, y along z, so its normal x × z is −y),
+        // lofted 10 along +y: each frame's y is reversed so its normal runs along +y. A sketch
+        // point (u, v) at level h lofted up sits at (u, v, h); here at (u, h, v): the swap of
+        // y and z, a mirror, so it matches the mirror's way, N's walk, its midsection 26.5
+        // about y against T's 17.5 (about z, both 0, and the least ID would decide).
+        let on_xz = |y: f64| {
+            SketchPlane::Face(FaceFrame {
+                origin: [0.0, y, 0.0],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 0.0, 1.0],
+            })
+        };
+        let first = drawn(&KITE, &[1, 2, 3, 4], 0);
+        for ids in [[5, 6, 7, 8], [7, 6, 5, 8]] {
+            for from in 0..4 {
+                assert_eq!(
+                    start_between(
+                        on_xz(0.0),
+                        first.clone(),
+                        on_xz(10.0),
+                        drawn(&DART, &ids, from)
+                    ),
+                    DART[2],
+                    "{ids:?} from {from}"
+                );
+            }
+        }
+    }
+
+    /// Two tied walks for `settle`, from the walk with ID 1 and the walk with ID 2, each
+    /// (twist, ray, midsection), at the scale 8e9: which one's start, 1 or 2.
+    fn settled_of(one: (f64, Xyz, f64), two: (f64, Xyz, f64)) -> Option<f64> {
+        let (a, b) = (id('p', 1), id('p', 2));
+        settle(
+            vec![
+                Tied {
+                    twist: one.0,
+                    ray: one.1,
+                    midsection: one.2,
+                    id: &a,
+                    walk: Walk {
+                        points: vec![[1.0, 0.0]],
+                        along: vec![0],
+                    },
+                },
+                Tied {
+                    twist: two.0,
+                    ray: two.1,
+                    midsection: two.2,
+                    id: &b,
+                    walk: Walk {
+                        points: vec![[2.0, 0.0]],
+                        along: vec![0],
+                    },
+                },
+            ],
+            8e9,
+        )
+        .map(|w| w.points[0][0])
+    }
+
+    #[test]
+    fn twists_of_pi_and_minus_pi_lie_on_one_ray() {
+        // Starts along −x from the centre twist π and −π (atan2's two signs of zero): on one
+        // ray, so the greater midsection decides, the walk from ID 2, though π is the greater
+        // twist.
+        assert_eq!(
+            settled_of((PI, [-1.0, 0.0, 0.0], 10.0), (-PI, [-2.0, 0.0, 0.0], 20.0)),
+            Some(2.0)
+        );
+    }
+
+    #[test]
+    fn the_greater_midsection_is_the_greater_signed() {
+        // Midsections −10 and 5 on one ray: 5 is the greater, though −10 is the larger.
+        assert_eq!(settled_of((0.0, X, -10.0), (0.0, X, 5.0)), Some(2.0));
+        // A loop walked clockwise about the normal has a negative midsection: the square
+        // (1, 0), (0, −1), (−1, 0), (0, 1), of area 2, joined to itself, about z is −2, and
+        // about −z 2.
+        let square: Vec<Xyz> = vec![X, [0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], Y];
+        assert_eq!(midsection(&square, &square, [0.0; 3], Z), -2.0);
+        assert_eq!(
+            midsection(&square, &square, [0.0; 3], [0.0, 0.0, -1.0]),
+            2.0
+        );
     }
 
     #[test]
