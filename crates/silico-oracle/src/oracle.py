@@ -350,7 +350,10 @@ def hole(body, sketches, f):
 
 
 # Silico's helix and helix cut, PartDesign's features.
-HELICES = {"helix": "PartDesign::AdditiveHelix", "subtractive_helix": "PartDesign::SubtractiveHelix"}
+HELICES = {
+    "additive_helix": "PartDesign::AdditiveHelix",
+    "subtractive_helix": "PartDesign::SubtractiveHelix",
+}
 
 
 def helix(body, sketches, f):
@@ -359,7 +362,9 @@ def helix(body, sketches, f):
     takes, `Angle` and `Growth` 0, `LeftHanded`, `Reversed`, unrefined; each property it sets
     read back after the recompute, so FreeCAD can't have changed one unseen. Refused where
     the line doesn't start at the profile's height, where FreeCAD's start offset (10000 times
-    the profile face's box centre's distance from the line's start, along the line) is 0, as
+    the profile face's box centre's distance from the line's start along the line, times the
+    line's length: FreeCAD's axis direction is the line's end less its start, not a unit
+    one, section 7.3) is 0, as
     Silico's is (elsewhere FreeCAD's path lies far along the axis and loses digits, section
     2's Delta); and where FreeCAD's boolean check of its shape finds a fault."""
     o = body.newObject(HELICES[f["kind"]], f["kind"])
@@ -375,6 +380,9 @@ def helix(body, sketches, f):
         "LeftHanded": f["left_handed"],
         "Reversed": f["reversed"],
         "Outside": False,
+        # FreeCAD's default, which the kernel's recipe hard-codes (section 7.3): set, so a
+        # changed default is read back as one.
+        "Tolerance": 0.1,
     }
     # The mode before its values: each value FreeCAD derives is set read-only by it.
     for prop in ("pitch", "height", "turns"):
@@ -398,7 +406,8 @@ def helix(body, sketches, f):
     # shape, which holds a point no curve uses as a vertex of its own.
     box = Part.makeFace(sk.Shape.Wires, "Part::FaceMakerBullseye").BoundBox
     off = (box.Center - start).dot(direction)
-    if abs(off) > 1e-9:
+    # A few ulps of the profile's size: FreeCAD moves its path 10000 times this along the axis.
+    if abs(off) > 1e-12 * max(1.0, box.DiagonalLength):
         raise RuntimeError("the helix's axis starts %r along it from its profile's centre, not at its height" % off)
     # FreeCAD's own check with its boolean check (Part's CheckGeometry, BOPAlgo's argument
     # analyzer): a helix whose turns touch or cross itself is valid to isValid() alone

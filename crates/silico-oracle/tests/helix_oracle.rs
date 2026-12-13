@@ -67,7 +67,7 @@ fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
 
 fn helix(f: &mut PartDesignFeature) -> &mut Helix {
     match f {
-        PartDesignFeature::Helix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
+        PartDesignFeature::AdditiveHelix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
         other => panic!("{other:?}"),
     }
 }
@@ -95,7 +95,7 @@ fn the_helix_file_holds_every_case_of_the_step() {
         assert!(
             matches!(
                 c.model.last(),
-                Some(PartDesignFeature::Helix(_) | PartDesignFeature::SubtractiveHelix(_))
+                Some(PartDesignFeature::AdditiveHelix(_) | PartDesignFeature::SubtractiveHelix(_))
             ),
             "{}",
             c.name

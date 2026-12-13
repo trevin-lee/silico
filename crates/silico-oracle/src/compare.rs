@@ -397,6 +397,7 @@ mod tests {
             Tolerance::CURVED,
             Tolerance::CURVED_BOOLEAN,
             Tolerance::TORUS_BOOLEAN,
+            Tolerance::HELIX,
         ] {
             let theirs = Outcome::Built(block());
             // The box's size is 30: its corners and center are allowed 30 × the tolerance.

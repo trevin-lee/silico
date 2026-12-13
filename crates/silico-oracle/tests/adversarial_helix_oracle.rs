@@ -7,7 +7,8 @@
 //! construction lines, a profile on the far side, the yz plane, turns at the ninth decimal,
 //! a pitch and height whose double ratio misses its whole number, a semicircle, a stray
 //! point, a degenerate axis, a translation spoiled in the axis or the mode, a helix cut
-//! from a torus, and a pitch a nanometre past touching.
+//! from a torus, a pitch a nanometre past touching, a value FreeCAD rewrites, and an axis
+//! line 10 long.
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -124,8 +125,8 @@ fn helix(
     )
 }
 
-/// A disc r 1 at (`x`, `y`) on `plane`, about a construction line from (`ax`, `ay`) to
-/// (`bx`, `by`): the sketch `s00000NN`, its axis `na000001`.
+/// A disc r 1 at `disc` on `plane`, about a construction line from `from` to `to`: the
+/// sketch `s00000NN`, its axis `na000001`.
 fn disc_about(n: u32, plane: &str, disc: (f64, f64), from: (f64, f64), to: (f64, f64)) -> String {
     sketch(
         n,
@@ -434,10 +435,10 @@ fn a_semicircle_whose_box_centre_isnt_its_arcs_agrees() {
 #[test]
 fn a_stray_point_in_the_sketch_is_built_alike_or_refused_naming_it() {
     // A point of the sketch no curve holds, not construction, 50 up the axis: it's no part
-    // of the profile on either side, but `sk.Shape.BoundBox` (oracle.py's start check) may
-    // count it where FreeCAD's `getProfileCenterPoint` (the face's box) doesn't. Either the
-    // spring agrees, or the refusal says why truly: never "not at its height" of an axis
-    // that is at the profile's height.
+    // of the profile on either side. The start check once boxed `sk.Shape`, which counted
+    // it; it boxes the profile's face now, as FreeCAD's `getProfileCenterPoint` does, which
+    // doesn't. Either the spring agrees, or the refusal says why truly: never "not at its
+    // height" of an axis that is at the profile's height.
     let stray = sketch(
         1,
         "xz",
@@ -485,10 +486,10 @@ fn a_stray_point_in_the_sketch_is_built_alike_or_refused_naming_it() {
 }
 
 #[test]
-fn an_axis_of_no_length_is_refused_and_the_next_case_still_compared() {
-    // A construction line from a point to itself: the gate or the rebuild refuses it, and
-    // FreeCAD's direction (end - start).normalize() of a null vector must not abort the
-    // batch: the spring after it is still built and agrees.
+fn an_axis_of_no_length_is_refused_as_the_file_loads_naming_its_line() {
+    // A construction line from a point to itself: the gate refuses it before either side
+    // builds anything, naming the line, so FreeCAD's direction (end - start).normalize() of
+    // a null vector is never reached.
     let zero = sketch(
         1,
         "xz",
@@ -508,40 +509,17 @@ fn an_axis_of_no_length_is_refused_and_the_next_case_still_compared() {
             "right",
             "volume 789.568352087",
         ),
-        disc_about(2, "xz", (10.0, 0.0), (0.0, 0.0), (0.0, 1.0)),
-        helix(
-            2,
-            "after",
-            None,
-            1,
-            r#"{"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}"#,
-            "right",
-            "volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10",
-        ),
     ];
-    let cases = match load(&features.join(",\n")) {
-        Err(why) => {
-            // Refused as the file loads: it must name the line or the feature.
-            assert!(
-                why.contains("na000001") || why.contains("x0000001") || why.contains("s0000001"),
-                "{why}"
-            );
-            return;
-        }
-        Ok(cases) => cases.unwrap(),
-    };
-    let differ = features::run(&cases).unwrap();
-    let names: Vec<&str> = differ.iter().map(|d| d.case.as_str()).collect();
-    assert!(!names.contains(&"after"), "{differ:?}");
-    // Silico refuses it, so it's a difference unless FreeCAD refuses it too.
-    for d in &differ {
-        assert_eq!(d.case, "zero_axis", "{d}");
-    }
+    let why = load(&features.join(",\n")).unwrap_err();
+    assert!(
+        why.contains("na000001") && why.contains("0 mm long"),
+        "{why}"
+    );
 }
 
 fn helix_of(f: &mut PartDesignFeature) -> &mut Helix {
     match f {
-        PartDesignFeature::Helix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
+        PartDesignFeature::AdditiveHelix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
         other => panic!("{other:?}"),
     }
 }
@@ -696,6 +674,86 @@ fn a_pitch_a_nanometre_past_touching_is_inside_the_documented_band() {
     assert_eq!(found.len(), 1, "{}", found.join("\n"));
     assert!(
         found[0].contains("past_touching_1nm") && found[0].contains("SelfIntersect"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
+fn freecad_rewriting_a_value_it_was_given_is_refused_by_the_read_back() {
+    // `height_turns`' spring with its pitch given too, 4 where FreeCAD derives 20 / 4 = 5 in
+    // that mode: FreeCAD's recompute rewrites it, and the harness's read-back of every value
+    // it set refuses the build, naming the value.
+    let features = [
+        disc_about(1, "xz", (10.0, 0.0), (0.0, 0.0), (0.0, 1.0)),
+        helix(
+            1,
+            "spring",
+            None,
+            1,
+            r#"{"type": "height_turns", "height": 20, "turns": 4, "reversed": false}"#,
+            "right",
+            "volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10",
+        ),
+    ];
+    let cases = load(&features.join(",\n")).unwrap().unwrap();
+    let mut given = features::described(&cases).unwrap();
+    helix_of(given[0].model.last_mut().unwrap()).pitch = Some(4.0);
+    let theirs = features::freecad(&given).unwrap();
+    let said = format!("{:?}", theirs[0]);
+    assert!(
+        said.contains("Pitch") && said.contains("not the 4.0"),
+        "{said}"
+    );
+}
+
+// Found by Helix 4's port review: FreeCAD's axis direction is a sketch line's end less its
+// start, never normalized, so its path's radius (100 L r), its start offset, and its
+// tolerance floor grow with the line's length L, where Silico's direction is a unit one
+// (docs/ports/helix.md, section 7.3, the axis's length). Pinned both ways at L 10: the
+// spring agrees within `Tolerance::HELIX`, and `testHelicalTubeCase`'s annulus fails
+// FreeCAD's own boolean check (GeomAbs_C0) where Silico builds it valid.
+#[test]
+fn an_axis_line_ten_long_agrees_on_the_spring_and_fails_freecads_check_on_the_tube() {
+    let tube = sketch(
+        2,
+        "xy",
+        &[
+            (0.0, 0.0, true),
+            (0.0, 10.0, true),
+            (-40.0, 0.0, false),
+            (-40.0, 0.0, false),
+        ],
+        &[(0, 1, true)],
+        &[(2, 10.0), (3, 7.5)],
+        &[],
+    );
+    let features = [
+        disc_about(1, "xz", (10.0, 0.0), (0.0, 0.0), (0.0, 10.0)),
+        helix(
+            1,
+            "spring_axis_10",
+            None,
+            1,
+            r#"{"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}"#,
+            "right",
+            "volume 789.568352087; faces 6; edges 9; vertices 5; box -11 -11 -1 11 11 21; center 0 0 10",
+        ),
+        tube,
+        helix(
+            2,
+            "tube_axis_10",
+            None,
+            1,
+            r#"{"type": "pitch_height", "pitch": 35, "height": 100, "reversed": false}"#,
+            "right",
+            "volume 98696.044010894; faces 8; edges 14; vertices 8",
+        ),
+    ];
+    let found = differ(&features);
+    assert_eq!(found.len(), 1, "{}", found.join("\n"));
+    assert!(
+        found[0].contains("tube_axis_10") && found[0].contains("GeomAbs_C0"),
         "{}",
         found[0]
     );

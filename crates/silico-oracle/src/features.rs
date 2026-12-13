@@ -375,7 +375,9 @@ fn chain<'a>(
 /// fraction of a millimetre off pass on its centre (docs/ports/hole.md, section 7.10, has
 /// the agreement measured). A hole cut on a base that's a curved boolean already stays one;
 /// a hole whose wall met a curved face would be held too tight, and fail loudly rather than
-/// pass.
+/// pass. A chain holding a helix or helix cut is held to [`Tolerance::HELIX`], whatever else
+/// it holds: its sides are B-spline sweeps (docs/ports/helix.md, section 7.8), and `HELIX`
+/// is no tighter than any other tolerance this gives.
 fn tolerance(
     chain: &[&Feature],
     features: &[Feature],
@@ -391,17 +393,7 @@ fn tolerance(
             .get(id)
             .is_some_and(|&i| matches!(features[i].operation, Operation::Hole { .. }))
     };
-    // A helix's sides are B-spline sweeps, held to the sweep's own tolerance whatever else
-    // the chain holds (docs/ports/helix.md, section 7.8).
-    if chain.iter().any(|f| {
-        matches!(
-            f.operation,
-            Operation::Helix { .. } | Operation::HelixCut { .. }
-        )
-    }) {
-        return Tolerance::HELIX;
-    }
-    let (mut curved, mut curved_boolean) = (false, false);
+    let (mut curved, mut curved_boolean, mut helix) = (false, false, false);
     for feature in chain {
         let exact_cut = match &feature.operation {
             Operation::Hole { .. } => true,
@@ -431,7 +423,10 @@ fn tolerance(
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
             // A helix's sides are swept surfaces, approximated.
-            Operation::Helix { .. } | Operation::HelixCut { .. } => true,
+            Operation::Helix { .. } | Operation::HelixCut { .. } => {
+                helix = true;
+                true
+            }
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }
@@ -450,7 +445,9 @@ fn tolerance(
         }
         curved |= own;
     }
-    if curved_boolean {
+    if helix {
+        Tolerance::HELIX
+    } else if curved_boolean {
         Tolerance::CURVED_BOOLEAN
     } else if curved {
         Tolerance::CURVED
@@ -493,7 +490,7 @@ pub enum PartDesignFeature {
     /// A Hole (M6.12): `BaseProfileType` 7, threads off, untapered, unrefined.
     Hole(Hole),
     /// An AdditiveHelix or SubtractiveHelix (Helix 4): at angle 0, unrefined.
-    Helix(Helix),
+    AdditiveHelix(Helix),
     SubtractiveHelix(Helix),
 }
 
@@ -1054,9 +1051,6 @@ fn part_design(
                     ));
                 }
             };
-            let turns = |t: silico_core::document::Proportion| {
-                t.billionths() as f64 / silico_core::document::Proportion::ONE.billionths() as f64
-            };
             let (mode, pitch, height, turns, reversed) = match *extent {
                 HelixExtent::PitchHeight {
                     pitch,
@@ -1077,7 +1071,7 @@ fn part_design(
                     "pitch-turns-angle",
                     Some(pitch.mm()),
                     None,
-                    Some(turns(t)),
+                    Some(t.fraction()),
                     reversed,
                 ),
                 HelixExtent::HeightTurns {
@@ -1088,7 +1082,7 @@ fn part_design(
                     "height-turns-angle",
                     None,
                     Some(height.mm()),
-                    Some(turns(t)),
+                    Some(t.fraction()),
                     reversed,
                 ),
             };
@@ -1104,7 +1098,7 @@ fn part_design(
                 reversed,
             };
             Ok(match feature.operation {
-                Operation::Helix { .. } => PartDesignFeature::Helix(helix),
+                Operation::Helix { .. } => PartDesignFeature::AdditiveHelix(helix),
                 _ => PartDesignFeature::SubtractiveHelix(helix),
             })
         }
