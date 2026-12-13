@@ -1597,6 +1597,15 @@
     "summary": "07962fd90da6a32a",
     "topology": "24e6ef92cb7923ed"
   },
+  "loft_three_squares": {
+    "brep": "2c483268ea7e07f7",
+    "cameras": "35d22df4482fce20",
+    "history": "f7e1f0af8bb2098c",
+    "measures": "2d949cc632bda405",
+    "mesh": "e47bb9c573aeac85",
+    "summary": "9066895bcc2db3f7",
+    "topology": "ec0d9e898415e66c"
+  },
   "loft_tnp": {
     "brep": "59864230a66b7087",
     "cameras": "143c6ccba96f5924",

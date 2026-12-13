@@ -438,6 +438,103 @@
       "closed": false,
       "note": "TestTopologicalNamingProblem.testPartDesignElementMapSubLoft: the loft from the unit square at (1, 1) to the 2 square 3 above it, cut from the 10 mm cube: 1,000 - 7. Expected: volume 993; area 621.4868329805051; faces 11; edges 24; vertices 16; box 0 0 0 10 10 10; center 5.022532729103726 5.022532729103726 5.022406847935549.",
       "fingerprint": {"volume": 993, "area": 621.486833, "center": [5.022533, 5.022533, 5.022407], "bbox": [0, 0, 0, 10, 10, 10], "faces": 11, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000017",
+      "type": "sketch",
+      "v": 1,
+      "name": "three_bottom",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -1, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": -1, "construction": false},
+        {"id": "pa000004", "x": -1, "y": -1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000003",
+      "type": "plane",
+      "v": 1,
+      "name": "three_middle_plane",
+      "method": {"type": "offset", "from": "xy", "distance": 1},
+      "reversed": false,
+      "note": "The three squares' middle, 1 up: FreeCAD's datum FlatFace on XY_Plane moved 1 along z. FreeCAD: offset 0 0 1; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "s0000018",
+      "type": "sketch",
+      "v": 1,
+      "name": "three_middle",
+      "plane": {"feature": "w0000003", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -0.5, "y": 0.5, "construction": false},
+        {"id": "pa000002", "x": 0.5, "y": 0.5, "construction": false},
+        {"id": "pa000003", "x": 0.5, "y": -0.5, "construction": false},
+        {"id": "pa000004", "x": -0.5, "y": -0.5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 1), x +X, y +Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "w0000004",
+      "type": "plane",
+      "v": 1,
+      "name": "three_top_plane",
+      "method": {"type": "offset", "from": "xy", "distance": 3},
+      "reversed": false,
+      "note": "The three squares' top, 3 up: FreeCAD's datum FlatFace on XY_Plane moved 3 along z. FreeCAD: offset 0 0 3; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "s0000019",
+      "type": "sketch",
+      "v": 1,
+      "name": "three_top",
+      "plane": {"feature": "w0000004", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -1, "y": 1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": -1, "construction": false},
+        {"id": "pa000004", "x": -1, "y": -1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (0, 0, 3), x +X, y +Y. FreeCAD's sketch FlatFace on the datum: the same. FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "k0000007",
+      "type": "loft",
+      "v": 1,
+      "name": "loft_three_squares",
+      "sections": ["s0000017", "s0000018", "s0000019"],
+      "ruled": true,
+      "closed": false,
+      "note": "Three squares, sides 2, 1, and 2 at z 0, 1, and 3, ruled: a Silico case, pinning the order the sections reach FreeCAD in. Expected: volume 7; area 27.07752080935235; faces 10; edges 20; vertices 12; box -1 -1 0 1 1 3; center 0 0 1.6071428571428572.",
+      "fingerprint": {"volume": 7, "area": 27.077521, "center": [0, 0, 1.607143], "bbox": [-1, -1, 0, 1, 1, 3], "faces": 10, "edges": 20, "vertices": 12}
     }
   ]
 }

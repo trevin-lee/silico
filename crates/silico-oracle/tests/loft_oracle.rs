@@ -24,8 +24,9 @@ use silico_oracle::features::{
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
-/// The loft cases, by name, in the file's order: the subtractive loft's pad is a case too.
-const LOFTS: [&str; 8] = [
+/// The loft cases, by name, in the file's order: the subtractive loft's pad is a case too,
+/// and the three squares, a Silico case, pin the order a loft's sections reach FreeCAD in.
+const LOFTS: [&str; 9] = [
     "loft_simple_additive",
     "loft_subtractive_pad",
     "loft_simple_subtractive",
@@ -34,6 +35,7 @@ const LOFTS: [&str; 8] = [
     "loft_cones_pad",
     "loft_tnp",
     "loft_tnp_sub",
+    "loft_three_squares",
 ];
 
 fn cases() -> Cases {
@@ -176,11 +178,24 @@ fn the_loft_file_holds_every_case_of_the_step() {
                 false,
                 true
             ),
+            (
+                "loft_three_squares",
+                s(&["s0000017", "s0000018", "s0000019"]),
+                true,
+                false,
+                false
+            ),
         ]
     );
-    // The cones' top and the TNP lofts' second squares are on construction planes, each
-    // FreeCAD's datum, which their cases build first.
-    for name in ["loft_cones", "loft_cones_pad", "loft_tnp", "loft_tnp_sub"] {
+    // The cones' top, the TNP lofts' second squares, and the three squares' upper two are on
+    // construction planes, each FreeCAD's datum, which their cases build first.
+    for name in [
+        "loft_cones",
+        "loft_cones_pad",
+        "loft_tnp",
+        "loft_tnp_sub",
+        "loft_three_squares",
+    ] {
         let case = case(&cases.cases, name);
         let datum = case
             .model
