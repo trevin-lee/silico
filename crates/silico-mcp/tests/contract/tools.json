@@ -4459,7 +4459,7 @@
         "readOnlyHint": false,
         "title": "Add a feature"
       },
-      "description": "Add a feature at the end of the session's timeline (`before: null`), or before another: then each input it takes (its base, its tool) that a feature after it consumed is consumed by it instead, that feature's field rewired to it, listed in `rewired`. A sketch on a face may leave out its plane's `x`: the core writes the face's `default_x`, as `elements` reports it, waiting for the model's rebuild. Give the revision the edit was made against, as the session's last answer says it. Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Add a feature at the end of the session's timeline (`before: null`), or before another: then each input it takes (its base, its tool) that a feature after it consumed is consumed by it instead, that feature's field rewired to it, listed in `rewired`. A sketch on a face may leave out its plane's `x`: the core writes the face's `default_x`, as `elements` reports it, waiting for the model's rebuild. Give the revision the edit was made against, as the session's last answer says it. Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older. `copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.",
       "inputSchema": {
         "$defs": {
           "Angle": {
@@ -4516,7 +4516,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -5570,6 +5570,81 @@
                   "diameter",
                   "head",
                   "extent"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sections`' profiles joined in order by one solid (each section a sketch's one region,\nor its one point, as the first section or the last), ruled between each pair of\nsections when `ruled`, or else one smooth surface through them all, and the last joined\nback to the first when `closed` (which takes three sections or more, none a point, and\n`ruled`); fused with `base`'s solid, if it has one (left out when it has none)\n(docs/ports/loft.md, section 7).",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/FeatureId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Null is the same as left out."
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sections",
+                  "ruled",
+                  "closed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A loft of `sections`, as `loft` makes it, cut from `base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sections",
+                  "ruled",
+                  "closed"
                 ],
                 "type": "object"
               },
@@ -6842,7 +6917,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -7704,6 +7779,73 @@
                   "diameter",
                   "head",
                   "extent"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sections`' profiles joined in order by one solid (each section a sketch's one region,\nor its one point, as the first section or the last), ruled between each pair of\nsections when `ruled`, or else one smooth surface through them all, and the last joined\nback to the first when `closed` (which takes three sections or more, none a point, and\n`ruled`); fused with `base`'s solid, if it has one (left out when it has none)\n(docs/ports/loft.md, section 7).",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sections",
+                  "ruled",
+                  "closed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A loft of `sections`, as `loft` makes it, cut from `base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sections",
+                  "ruled",
+                  "closed"
                 ],
                 "type": "object"
               },
@@ -10153,7 +10295,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -11015,6 +11157,73 @@
                   "diameter",
                   "head",
                   "extent"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sections`' profiles joined in order by one solid (each section a sketch's one region,\nor its one point, as the first section or the last), ruled between each pair of\nsections when `ruled`, or else one smooth surface through them all, and the last joined\nback to the first when `closed` (which takes three sections or more, none a point, and\n`ruled`); fused with `base`'s solid, if it has one (left out when it has none)\n(docs/ports/loft.md, section 7).",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sections",
+                  "ruled",
+                  "closed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A loft of `sections`, as `loft` makes it, cut from `base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "ruled": {
+                    "type": "boolean"
+                  },
+                  "sections": {
+                    "items": {
+                      "$ref": "#/$defs/FeatureId"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 2,
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "loft_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sections",
+                  "ruled",
+                  "closed"
                 ],
                 "type": "object"
               },
@@ -32711,7 +32920,7 @@
         "readOnlyHint": true,
         "title": "Read a pattern"
       },
-      "description": "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "A pattern as the model built it: a `linear_pattern`'s directions, a `polar_pattern`'s axis, or a `mirror`'s plane, resolved in 3D; where the original sits (`anchor`); and every other instance by its `index`, the offsets its copies' names carry after `C` (a feature's copy) or `S` (a whole solid's) and `skip` takes, with its `offset` or `angle`, its `anchor` (where the copied profile's centre lands, or a whole solid's centre of mass), and its `state`: `built`, `skipped`, `changed_nothing` (its copy adds or removes nothing), `off_base` (its copy misses the base, which refuses the pattern), or `null` where the rebuild gave none; and the pattern's problems. An instance of a hole of several points is `changed_nothing` when any one of its holes' copies is. To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older. `copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -33303,7 +33512,7 @@
                 "description": "`pattern`'s result: the pattern as the model's rebuild built it, its references resolved\nin 3D and each instance placed, for the app's instance boxes and for an agent choosing\nwhich copy to name.",
                 "properties": {
                   "anchor": {
-                    "description": "Where the original sits (mm): the centre of area of its originals' profiles, each on\nits sketch's plane, weighted by their areas; or, for a whole solid's copies\n(`copies` of type `solid`), the base's centre of mass. Null where it can't be had\n(`problems` says why). A `hole` original counts as a circle of its `diameter` about\neach of its hole points.",
+                    "description": "Where the original sits (mm): the centre of area of its originals' profiles, each on\nits sketch's plane, weighted by their areas; or, for a whole solid's copies\n(`copies` of type `solid`), the base's centre of mass. Null where it can't be had\n(`problems` says why). A `hole` original counts as a circle of its `diameter` about\neach of its hole points. A `loft` or `loft_cut` original counts as its sections'\nprofiles, each on its sketch's plane, a point section none.",
                     "items": {
                       "$ref": "#/$defs/Length"
                     },
