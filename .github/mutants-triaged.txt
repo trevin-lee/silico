@@ -885,3 +885,8 @@ crates/silico-core/src/helix.rs | check | replace > with >= | #674
 # exactly), but `check` refuses it first as reaching the axis: `low > 1e-7` fails, and `high`,
 # at least `low`, isn't under −1e-7.
 crates/silico-core/src/helix.rs | check | replace > with >= | #674
+# A part turn's fraction written while its remainder is 0 too: equivalent. The remainder
+# reaches 0 only just after a digit above 0 (ten times a remainder above 0 that the pitch
+# divides is at least the pitch), so at least one significant digit is written by then, the
+# loop ends within three more, and the zeros it writes are trimmed.
+crates/silico-core/src/document/validate.rs | part_of_turn | replace > with >= | #674
