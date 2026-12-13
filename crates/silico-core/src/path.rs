@@ -360,23 +360,25 @@ impl Scene<'_> {
     }
 }
 
-/// Where OCCT centres a loop as it weighs where to place it (GeomFill_SectionPlacement.cxx:
-/// 192–339): a lone circle's centre; any other loop made one B-spline
-/// (BRepFill_SectionPlacement.cxx:112–150), the mean of ten points on each of its spans, at
-/// the tenths of the span's parameter from its start (`GeomLib::AxeOfInertia`'s barycentre).
-/// A line is one span, uniform along it; an arc is ⌊1.2 θ / π⌋ + 1 equal spans of its turn
-/// θ, each a rational quadratic of weights 1, cos α, 1 over its half-turn α
+/// Where OCCT centres a loop on `plane` as it weighs where to place it
+/// (GeomFill_SectionPlacement.cxx:192–339): a lone circle's centre; any other loop made one
+/// B-spline (BRepFill_SectionPlacement.cxx:112–150), the mean of ten points on each of its
+/// spans, at the tenths of the span's parameter from its start (`GeomLib::AxeOfInertia`'s
+/// barycentre). A line is one span, uniform along it; an arc is ⌊1.2 θ / π⌋ + 1 equal spans
+/// of its turn θ, each a rational quadratic of weights 1, cos α, 1 over its half-turn α
 /// (Convert_ConicToBSplineCurve.cxx:282, `Convert_TgtThetaOver2`, `GeomConvert`'s and
 /// `GeomConvert_CompCurveToBSplineCurve`'s default). The concatenation scales each curve's
 /// parameter linearly, which moves no sample; but it removes each joining knot it can
-/// (GeomConvert_CompCurveToBSplineCurve.cxx:240–248), so two lines in line are one span
-/// ([`occt_spans`]). Over a closed loop the sum is the same whichever curve it starts from
-/// and whichever way it's walked.
-fn occt_centre(outer: &[Curve]) -> [f64; 2] {
+/// (GeomConvert_CompCurveToBSplineCurve.cxx:240–248), so two lines in line may be one span
+/// ([`occt_spans`]). Given its spans, the sum is the same whichever span it starts from and
+/// whichever way they're walked, as each span's samples move by its chord, which sum to
+/// nothing round a loop; but which joints are removed depends on both, since the seam's
+/// never is, and on which curves come before each joint.
+fn occt_centre(outer: &[Curve], plane: SketchPlane) -> [f64; 2] {
     if let [Curve::Circle { center, .. }] = outer {
         return *center;
     }
-    let outer = occt_spans(outer);
+    let outer = occt_spans(outer, plane);
     let mut sum = [0.0, 0.0];
     let mut count = 0u32;
     let mut take = |p: [f64; 2]| {
@@ -429,20 +431,25 @@ fn occt_centre(outer: &[Curve]) -> [f64; 2] {
     [sum[0] / n, sum[1] / n]
 }
 
-/// A loop's curves as OCCT's one B-spline of them has its spans: the wire's edges added in
-/// turn, each after the last, and the last before the first, since it meets both
-/// (`GeomConvert_CompCurveToBSplineCurve::Add`, `After` false), each joining knot removed
-/// where the curve keeps its shape to the edges' 1e-7 without it. Two lines meeting in line
-/// lose their knot, as their parameters both run at unit speed; a line and an arc, or two
-/// arcs, keep theirs. The joint between the last two edges is the B-spline's seam, never a
-/// knot, so its lines stay two spans.
-fn occt_spans(outer: &[Curve]) -> Vec<Curve> {
+/// A loop's curves on `plane` as OCCT's one B-spline of them has its spans: the wire's
+/// edges added in turn, each after the last, and the last before the first, since it meets
+/// both (`GeomConvert_CompCurveToBSplineCurve::Add`, `After` false), each joining knot
+/// removed where the curve keeps its shape to the edges' 1e-7 without it ([`joined_in_line`]).
+/// Two lines meeting in line may lose their knot; a line and an arc, or two arcs, keep
+/// theirs, as an arc's weights, 1 at its ends and below 1 inside, make it no one polynomial
+/// with what it meets (but for an arc turning so little it's all but a line, which this
+/// doesn't model). The joint between the last two edges is the B-spline's seam, never a
+/// knot, so its lines stay two spans. The B-spline is of degree 1 until an arc is added,
+/// and 2 from then on, which changes the test: the curves added before each joint say which.
+fn occt_spans(outer: &[Curve], plane: SketchPlane) -> Vec<Curve> {
     let n = outer.len();
     let mut spans: Vec<Curve> = Vec::with_capacity(n);
+    let mut quadratic = false;
     for (i, &curve) in outer.iter().enumerate() {
+        quadratic |= !matches!(curve, Curve::Line { .. });
         if i + 1 < n
             && let Some(last) = spans.last_mut()
-            && let Some(joined) = joined_in_line(last, &curve)
+            && let Some(joined) = joined_in_line(last, &curve, quadratic, plane)
         {
             *last = joined;
             continue;
@@ -451,7 +458,7 @@ fn occt_spans(outer: &[Curve]) -> Vec<Curve> {
     }
     if spans.len() > 1
         && let (Some(&last), Some(&first)) = (spans.last(), spans.first())
-        && let Some(joined) = joined_in_line(&last, &first)
+        && let Some(joined) = joined_in_line(&last, &first, quadratic, plane)
     {
         spans[0] = joined;
         spans.pop();
@@ -459,20 +466,37 @@ fn occt_spans(outer: &[Curve]) -> Vec<Curve> {
     spans
 }
 
-/// Lines `a` then `b` as one, where `a`'s end lies within 1e-7 of where the one line from
-/// `a`'s start to `b`'s end would be, as far along it as `a` is long (`RemoveKnot`'s test).
-fn joined_in_line(a: &Curve, b: &Curve) -> Option<Curve> {
+/// Lines `a` then `b` on `plane` as one, where OCCT's `RemoveKnot` removes the knot between
+/// them (BSplCLib.cxx:1092–1172, `AntiBoorScheme`), testing each coordinate of their model
+/// space points to the 1e-7 apart, as it does. With `x` and `y` the shares of `b`'s length
+/// and `a`'s in the two together: of degree 1, the joint where the one line from `a`'s
+/// start `s` to `b`'s end `e` would be as far along as `a` is long, `x s + y e`. Of degree
+/// 2 (`quadratic`), each line's poles its ends and their midpoint, `m1` and `m2`, and the
+/// knot, of multiplicity 2, removed twice: once, the joint where `x m1 + y m2` is; and then,
+/// with the joint's pole gone, `(m1 − x s) / y` where `(m2 − y e) / x` is. A joint off the
+/// line by `h` across it is off by `h` at degree 1, but by `h / 2` and then
+/// `h (a + b) |b − a| / 2ab` at degree 2, so either may join where the other doesn't.
+fn joined_in_line(a: &Curve, b: &Curve, quadratic: bool, plane: SketchPlane) -> Option<Curve> {
     let (Curve::Line { start, end: joint }, Curve::Line { end, .. }) = (*a, *b) else {
         return None;
     };
     let (first, second) = (length(a), length(b));
-    let f = first / (first + second);
-    let on = [
-        start[0] + (end[0] - start[0]) * f,
-        start[1] + (end[1] - start[1]) * f,
-    ];
-    (libm::hypot(joint[0] - on[0], joint[1] - on[1]) <= LENGTH_TOLERANCE)
-        .then_some(Curve::Line { start, end })
+    let x = second / (first + second);
+    let y = 1.0 - x;
+    let (s, j, e) = (plane.place(start), plane.place(joint), plane.place(end));
+    let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() <= LENGTH_TOLERANCE);
+    let joined = if quadratic {
+        let m1: [f64; 3] = std::array::from_fn(|k| (s[k] + j[k]) / 2.0);
+        let m2: [f64; 3] = std::array::from_fn(|k| (j[k] + e[k]) / 2.0);
+        near(std::array::from_fn(|k| x * m1[k] + y * m2[k]), j)
+            && near(
+                std::array::from_fn(|k| (m1[k] - x * s[k]) / y),
+                std::array::from_fn(|k| (m2[k] - y * e[k]) / x),
+            )
+    } else {
+        near(std::array::from_fn(|k| x * s[k] + y * e[k]), j)
+    };
+    joined.then_some(Curve::Line { start, end })
 }
 
 /// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against
@@ -498,7 +522,7 @@ pub fn place(
     }
     let plane = ProfilePlane::of(profile_plane);
     let outer = region.outer.sent();
-    let centre = profile_plane.place(occt_centre(&outer));
+    let centre = profile_plane.place(occt_centre(&outer, profile_plane));
     let mut scene = Scene {
         feature,
         edges: chain.curves.clone(),
@@ -1040,12 +1064,10 @@ mod tests {
         // A 4 × 2 rectangle, and again with its bottom split at x −1: OCCT joins the two
         // halves, and its centre is the rectangle's.
         assert_near(
-            occt_centre(&polygon(&[
-                [-2.0, -1.0],
-                [2.0, -1.0],
-                [2.0, 1.0],
-                [-2.0, 1.0],
-            ])),
+            occt_centre(
+                &polygon(&[[-2.0, -1.0], [2.0, -1.0], [2.0, 1.0], [-2.0, 1.0]]),
+                SketchPlane::Xy,
+            ),
             [0.0, 0.0],
         );
         let split = [
@@ -1055,7 +1077,7 @@ mod tests {
             [2.0, 1.0],
             [-2.0, 1.0],
         ];
-        assert_near(occt_centre(&polygon(&split)), [0.0, 0.0]);
+        assert_near(occt_centre(&polygon(&split), SketchPlane::Xy), [0.0, 0.0]);
         // The halves as the last edge and the first, joined before the first.
         let wrap = [
             [-1.0, -1.0],
@@ -1064,7 +1086,7 @@ mod tests {
             [-2.0, 1.0],
             [-2.0, -1.0],
         ];
-        assert_near(occt_centre(&polygon(&wrap)), [0.0, 0.0]);
+        assert_near(occt_centre(&polygon(&wrap), SketchPlane::Xy), [0.0, 0.0]);
         // The halves as the last two edges, at the seam: five spans, each sampled from its
         // start, so the mean of the five corners, (−1, −1) among them.
         let seam = [
@@ -1074,7 +1096,7 @@ mod tests {
             [-2.0, -1.0],
             [-1.0, -1.0],
         ];
-        assert_near(occt_centre(&polygon(&seam)), [-0.2, -0.2]);
+        assert_near(occt_centre(&polygon(&seam), SketchPlane::Xy), [-0.2, -0.2]);
         // The bottom bent at x −1, its joint 1.5e-6 off the line, past the 1e-7: it keeps
         // its knot, and the centre is the five corners' mean.
         let bent = [
@@ -1084,7 +1106,81 @@ mod tests {
             [2.0, 1.0],
             [-2.0, 1.0],
         ];
-        assert_near(occt_centre(&polygon(&bent)), [-0.2, (-1.0 + 1.5e-6) / 5.0]);
+        assert_near(
+            occt_centre(&polygon(&bent), SketchPlane::Xy),
+            [-0.2, (-1.0 + 1.5e-6) / 5.0],
+        );
+    }
+
+    /// The port review's probe: a D of r 1 about (1.268, 0), its half circle first, then
+    /// its top from (1.268, 1) to (−2.732, 1) through `split`, and its back and bottom.
+    fn probe(split: [f64; 2]) -> Vec<Curve> {
+        vec![
+            arc([1.268, 0.0], -FRAC_PI_2, FRAC_PI_2),
+            line([1.268, 1.0], split),
+            line(split, [-2.732, 1.0]),
+            line([-2.732, 1.0], [-2.732, -1.0]),
+            line([-2.732, -1.0], [1.268, -1.0]),
+        ]
+    }
+
+    #[test]
+    fn after_an_arc_two_lines_join_as_occts_knot_removed_twice_at_degree_two_says() {
+        let spans = |curves: &[Curve]| occt_spans(curves, SketchPlane::Xy).len();
+        // The top split 0.4 from its end, its joint h above: at degree 2 off by h / 2 and
+        // then by h (a + b) |b − a| / 2ab = h 4 · 3.2 / 0.32 = 40h / 9, so joined to h 2.25e-8,
+        // where at degree 1 it would be to h 1e-7.
+        assert_eq!(spans(&probe([0.868, 1.0])), 4);
+        assert_eq!(spans(&probe([0.868, 1.0 + 2.0e-8])), 4);
+        assert_eq!(spans(&probe([0.868, 1.0 + 2.5e-8])), 5);
+        assert_eq!(spans(&probe([0.868, 1.0 + 5e-8])), 5);
+        // Split at its middle, the second removal's offset nothing, so joined to h 2e-7,
+        // where at degree 1 it wouldn't be past 1e-7.
+        assert_eq!(spans(&probe([-0.732, 1.0 + 1.5e-7])), 4);
+        assert_eq!(spans(&probe([-0.732, 1.0 + 1.9e-7])), 4);
+        assert_eq!(spans(&probe([-0.732, 1.0 + 2.1e-7])), 5);
+        // Its centre as OCCT's, worked in Python apart from this code: the split kept, at x
+        // +0.0788; joined, the D's, at x −0.0790.
+        assert_near(
+            occt_centre(&probe([0.868, 1.0 + 5e-8]), SketchPlane::Xy),
+            [0.07882408664746626, 0.166666675],
+        );
+        // The same lines before the arc are added at degree 1: the middle split 1.5e-7 off
+        // keeps its knot there.
+        let mut first = probe([-0.732, 1.0 + 1.5e-7]);
+        first.rotate_left(1);
+        assert_eq!(spans(&first), 5);
+        let mut first = probe([-0.732, 1.0 + 0.9e-7]);
+        first.rotate_left(1);
+        assert_eq!(spans(&first), 4);
+    }
+
+    #[test]
+    fn two_lines_join_where_each_model_space_coordinate_of_their_joint_is_within_1e_7() {
+        // A 4 × 2 rectangle with its left side split at y 0 and pushed out by d, on a face
+        // frame turned 30° about y, its sketch x along (cos 30°, 0, −sin 30°): the joint is
+        // off by d along that, so 0.866 d along model x and 0.5 d along z. At degree 1 it
+        // joins where 0.866 d ≤ 1e-7, d ≤ 1.1547e-7, though d itself is past 1e-7.
+        let (sin, cos) = (0.5, 0.75f64.sqrt());
+        let frame = SketchPlane::Face(silico_protocol::FaceFrame {
+            origin: [20.0, 0.0, 10.0],
+            x: [cos, 0.0, -sin],
+            y: [0.0, 1.0, 0.0],
+        });
+        let split = |d: f64| {
+            polygon(&[
+                [-2.0 - d, 0.0],
+                [-2.0, -1.0],
+                [2.0, -1.0],
+                [2.0, 1.0],
+                [-2.0, 1.0],
+            ])
+        };
+        assert_eq!(occt_spans(&split(1.1e-7), frame).len(), 4);
+        assert_eq!(occt_spans(&split(1.2e-7), frame).len(), 5);
+        // On XY the same d along x is d along model x: joined to 1e-7 alone.
+        assert_eq!(occt_spans(&split(0.9e-7), SketchPlane::Xy).len(), 4);
+        assert_eq!(occt_spans(&split(1.1e-7), SketchPlane::Xy).len(), 5);
     }
 
     #[test]
@@ -1097,13 +1193,19 @@ mod tests {
             arc(c, -FRAC_PI_2, FRAC_PI_2),
             line([-0.423, 1.0], [-0.423, -1.0]),
         ];
-        assert_near(occt_centre(&d), [-0.0013518267050673012, 0.0]);
+        assert_near(
+            occt_centre(&d, SketchPlane::Xy),
+            [-0.0013518267050673012, 0.0],
+        );
         // Walked the other way, the same.
         let back = vec![
             line([-0.423, -1.0], [-0.423, 1.0]),
             arc(c, FRAC_PI_2, -FRAC_PI_2),
         ];
-        assert_near(occt_centre(&back), [-0.0013518267050673012, 0.0]);
+        assert_near(
+            occt_centre(&back, SketchPlane::Xy),
+            [-0.0013518267050673012, 0.0],
+        );
         let wide = 160f64.to_radians();
         let keyhole = vec![
             arc([0.0, 0.0], -wide, wide),
@@ -1112,13 +1214,19 @@ mod tests {
                 [libm::cos(wide), -libm::sin(wide)],
             ),
         ];
-        assert_near(occt_centre(&keyhole), [-0.1441746076403701, 0.0]);
+        assert_near(
+            occt_centre(&keyhole, SketchPlane::Xy),
+            [-0.1441746076403701, 0.0],
+        );
         // A circle alone, its centre.
         assert_near(
-            occt_centre(&[Curve::Circle {
-                center: [PI, 1.0],
-                radius: 2.0,
-            }]),
+            occt_centre(
+                &[Curve::Circle {
+                    center: [PI, 1.0],
+                    radius: 2.0,
+                }],
+                SketchPlane::Xy,
+            ),
             [PI, 1.0],
         );
     }

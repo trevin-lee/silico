@@ -581,6 +581,45 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
         (-2.0, -1.0),
         (-1.0, -1.0),
     ]);
+    // Its left side split at y 0 and pushed out by e: on this frame, off by 0.866 e along
+    // model x and 0.5 e along z, so OCCT joins the halves (at degree 1) to e 1.1547e-7, each
+    // coordinate to 1e-7, and the rectangle is placed at the crossing; past that, five
+    // spans, its centre x −0.4, at the joint.
+    let left = |e: f64| {
+        rectangle(&[
+            (-2.0 - e, 0.0),
+            (-2.0, -1.0),
+            (2.0, -1.0),
+            (2.0, 1.0),
+            (-2.0, 1.0),
+        ])
+    };
+    let (left_in, left_out) = (left(1.1e-7), left(1.2e-7));
+    // The port review's probe: a D of r 1 about (c, 0), its half circle first, then its top
+    // to (c − 4, 1) through a point h above it, and its back and bottom. After the arc the
+    // B-spline is of degree 2, its knot removed twice (`joined_in_line`). Split 0.4 from
+    // its end, about (1.268, 0): joined, its centre x −0.079, at the joint; split 5e-8 above,
+    // off by 2.2e-7 at the second removal though by 5e-8 at degree 1, so kept, its centre x
+    // +0.079, at the crossing. Split at its middle, about (1.398, 0): 1.5e-7 above, off by
+    // 7.5e-8 and then nothing, so joined though past 1e-7 at degree 1, its centre x +0.051,
+    // at the crossing; 2.1e-7 above, kept, x −0.058, at the joint.
+    let probe = |c: f64, split: f64, h: f64| {
+        let mut p = Draw::new();
+        let (centre, low, high) = (p.point(c, 0.0), p.point(c, -1.0), p.point(c, 1.0));
+        let (mid, top, bottom) = (
+            p.point(split, 1.0 + h),
+            p.point(c - 4.0, 1.0),
+            p.point(c - 4.0, -1.0),
+        );
+        p.arc(&centre, &low, &high);
+        p.line(&high, &mid);
+        p.line(&mid, &top);
+        p.line(&top, &bottom);
+        p.line(&bottom, &low);
+        p
+    };
+    let (probe_joined, probe_kept) = (probe(1.268, 0.868, 0.0), probe(1.268, 0.868, 5e-8));
+    let (middle_joined, middle_kept) = (probe(1.398, -0.602, 1.5e-7), probe(1.398, -0.602, 2.1e-7));
     let crossing = joint + d / cos;
     let mut k = kernel();
     for (what, profile, want) in [
@@ -591,6 +630,20 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
         ("rectangle, split", &split, crossing),
         ("rectangle, split across its first edge", &wrap, crossing),
         ("rectangle, split at its seam", &seam, joint),
+        ("rectangle, its left side 1.1e-7 out", &left_in, crossing),
+        ("rectangle, its left side 1.2e-7 out", &left_out, joint),
+        ("probe, in line", &probe_joined, joint),
+        ("probe, 5e-8 above", &probe_kept, crossing),
+        (
+            "probe split at its middle, 1.5e-7 above",
+            &middle_joined,
+            crossing,
+        ),
+        (
+            "probe split at its middle, 2.1e-7 above",
+            &middle_kept,
+            joint,
+        ),
     ] {
         let made = profile.made();
         let placed = place(
