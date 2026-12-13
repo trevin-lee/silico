@@ -167,6 +167,8 @@ mod step_export;
 mod sweep;
 #[path = "sweep_along.rs"]
 mod sweep_along;
+#[path = "sweep_path.rs"]
+mod sweep_path;
 #[path = "thick_solid.rs"]
 mod thick_solid;
 #[path = "thin_wall.rs"]

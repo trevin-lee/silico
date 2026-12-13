@@ -1,0 +1,235 @@
+//! M6.S3 on the kernel: sweeps whose paths the core read from sketches and placed against
+//! their profiles (`profile::chain`, `path::place`), built by the kernel's sweep along a
+//! path, each solid's volume, centre of mass, and tight box worked by hand. The profile is
+//! on XY and the path on XZ (its sketch x global x, its y global z), as section 2's probes
+//! of docs/ports/sweep.md have them; each path is drawn both ways, so the end the reader
+//! starts from is the rule's, not the drawing's.
+
+use std::f64::consts::{FRAC_PI_4, PI};
+
+use silico_core::document::OriginPlane;
+use silico_core::path::place;
+use silico_protocol::{FreecadMeasures, SketchPlane, SweepOrientation};
+
+use super::close::assert_close;
+use super::draw::{Draw, feature, messages};
+use super::kernel::kernel;
+
+/// Volumes and centres to this, relative; the sweep's own tolerance is 1e-7.
+const PRECISE: f64 = 1e-7;
+
+fn on_xz(mut d: Draw) -> Draw {
+    d.sketch.plane = OriginPlane::Xz.into();
+    d
+}
+
+/// The sweep of `profile`'s one region along `path`, as the core reads and places them,
+/// measured as FreeCAD measures it; or the core's refusal.
+fn swept(path: &Draw, profile: &Draw, orientation: SweepOrientation) -> FreecadMeasures {
+    let chain = path
+        .chain()
+        .unwrap_or_else(|r| panic!("the path refused: {:#?}", messages(&r)));
+    let made = profile.made();
+    let placed = place(
+        &feature(),
+        &chain,
+        SketchPlane::Xz,
+        SketchPlane::Xy,
+        &made.regions[0],
+        orientation,
+    )
+    .unwrap_or_else(|e| panic!("the core refused: {}", e.message()));
+    let mut k = kernel();
+    let faces = k.make_faces(&made.faces(SketchPlane::Xy)).unwrap();
+    let built = k
+        .sweep_along(&faces.shape, &placed.path, orientation, placed.placement)
+        .unwrap_or_else(|e| panic!("the kernel refused: {} ({:?})", e.message(), e.cause()));
+    k.measure_as_freecad(&built.shape).unwrap()
+}
+
+fn assert_measures(
+    what: &str,
+    m: &FreecadMeasures,
+    volume: f64,
+    centre: [f64; 3],
+    box_: [[f64; 3]; 2],
+) {
+    assert_close(&format!("{what}: volume"), m.volume, volume, PRECISE);
+    // Each coordinate to 1e-7 of the solid's size (some are 0).
+    let size = box_[1]
+        .iter()
+        .zip(box_[0])
+        .map(|(h, l)| h - l)
+        .fold(0.0, f64::max);
+    for k in 0..3 {
+        assert!(
+            (m.center[k] - centre[k]).abs() <= 1e-7 * size,
+            "{what}: centre {:?}, want {centre:?}",
+            m.center
+        );
+    }
+    let Some(bounds) = m.bounds else {
+        panic!("{what}: no box");
+    };
+    for side in 0..2 {
+        for k in 0..3 {
+            assert!(
+                (bounds[side][k] - box_[side][k]).abs() <= 1e-6,
+                "{what}: box {bounds:?}, want {box_:?}"
+            );
+        }
+    }
+}
+
+fn disc(x: f64, y: f64, r: f64) -> Draw {
+    let mut d = Draw::new();
+    d.circle(x, y, r);
+    d
+}
+
+fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Draw {
+    let mut d = Draw::new();
+    d.rectangle(x0, y0, x1, y1);
+    d
+}
+
+/// A path of one line on XZ, from `a` to `b`.
+fn line(a: (f64, f64), b: (f64, f64)) -> Draw {
+    let mut d = on_xz(Draw::new());
+    let (p, q) = (d.point(a.0, a.1), d.point(b.0, b.1));
+    d.line(&p, &q);
+    d
+}
+
+/// A path of one arc on XZ about `c`, counter-clockwise from `start` to `end`, drawn with
+/// its points in the order given or the other (`flip`), so either end has the least ID.
+fn arc(c: (f64, f64), start: (f64, f64), end: (f64, f64), flip: bool) -> Draw {
+    let mut d = on_xz(Draw::new());
+    let centre = d.point(c.0, c.1);
+    let (s, e) = if flip {
+        let e = d.point(end.0, end.1);
+        (d.point(start.0, start.1), e)
+    } else {
+        let s = d.point(start.0, start.1);
+        (s, d.point(end.0, end.1))
+    };
+    d.arc(&centre, &s, &e);
+    d
+}
+
+/// The quarter arc r 20 about (20, 0), from the origin up to (20, 20).
+fn quarter(r: f64, flip: bool) -> Draw {
+    arc((r, 0.0), (r, r), (0.0, 0.0), flip)
+}
+
+#[test]
+fn a_path_beside_the_profile_sweeps_it_where_it_is_s7c() {
+    // A disc r 2 at the origin, the path the line x = 10 from the plane up 20: the disc
+    // keeps its place, a cylinder 4π · 20 from z 0 to 20, either way the line's drawn.
+    for path in [
+        line((10.0, 0.0), (10.0, 20.0)),
+        line((10.0, 20.0), (10.0, 0.0)),
+    ] {
+        let m = swept(&path, &disc(0.0, 0.0, 2.0), SweepOrientation::Follow);
+        assert_measures(
+            "S7c",
+            &m,
+            80.0 * PI,
+            [0.0, 0.0, 10.0],
+            [[-2.0, -2.0, 0.0], [2.0, 2.0, 20.0]],
+        );
+    }
+}
+
+#[test]
+fn a_square_beside_a_quarter_arc_turns_about_its_axis_s13() {
+    // The square x 3 to 7, y −2 to 2, turned a quarter about the arc's axis, the line
+    // x = 20, z = 0: radii 13 to 17 from it. By Pappus, 16 · 15 · π/2 = 120π; its centre on
+    // the quarter's bisector, (2/3)(b³ − a³)/(b² − a²) · sin β / β from the axis, β = π/4.
+    let (a, b, beta) = (13.0_f64, 17.0_f64, FRAC_PI_4);
+    let d = 2.0 / 3.0 * (b.powi(3) - a.powi(3)) / (b * b - a * a) * libm::sin(beta) / beta;
+    let along = d * libm::cos(beta);
+    for flip in [false, true] {
+        let m = swept(
+            &quarter(20.0, flip),
+            &square(3.0, -2.0, 7.0, 2.0),
+            SweepOrientation::Follow,
+        );
+        assert_measures(
+            "S13",
+            &m,
+            120.0 * PI,
+            [20.0 - along, 0.0, along],
+            [[3.0, -2.0, 0.0], [20.0, 2.0, 17.0]],
+        );
+        // Fixed, the square is carried up the arc unturned: 16 · 20 by Cavalieri, its
+        // centre the square's (5, 0) moved by the arc's mean x over its height, 20 − 5π,
+        // and half its rise.
+        let m = swept(
+            &quarter(20.0, flip),
+            &square(3.0, -2.0, 7.0, 2.0),
+            SweepOrientation::Fixed,
+        );
+        assert_measures(
+            "S13 fixed",
+            &m,
+            320.0,
+            [25.0 - 5.0 * PI, 0.0, 10.0],
+            [[3.0, -2.0, 0.0], [27.0, 2.0, 20.0]],
+        );
+    }
+}
+
+#[test]
+fn a_major_arc_from_the_profile_sweeps_from_the_end_inside_it() {
+    // A 2 × 2 square at the origin, the path the major arc about (5, 3) from the origin
+    // over the top to (10, 0): both ends on the plane, the origin's inside the square, so
+    // the sweep starts there whichever end is drawn first. The arc turns 2π − 2 atan(5/3);
+    // the square, at an angle to it, sweeps its area times the rate its centroid's normal
+    // turns, n · (a × (g − c)) = 5, per radian: 20 per radian.
+    let turn = 2.0 * PI - 2.0 * libm::atan2(5.0, 3.0);
+    for flip in [false, true] {
+        let m = swept(
+            &arc((5.0, 3.0), (10.0, 0.0), (0.0, 0.0), flip),
+            &square(-1.0, -1.0, 1.0, 1.0),
+            SweepOrientation::Follow,
+        );
+        assert_close("the major arc", m.volume, 20.0 * turn, PRECISE);
+    }
+}
+
+#[test]
+fn a_ring_sweeps_the_same_torus_wherever_the_profile_sits_on_it_s8_s8c() {
+    // A disc r 2 round the ring r 20 on XZ, at its circle's start (S8) and half a turn on
+    // (S8c): 160π², the same torus.
+    let mut ring = on_xz(Draw::new());
+    ring.circle(0.0, 0.0, 20.0);
+    for x in [20.0, -20.0] {
+        let m = swept(&ring, &disc(x, 0.0, 2.0), SweepOrientation::Follow);
+        assert_measures(
+            "S8",
+            &m,
+            160.0 * PI * PI,
+            [0.0, 0.0, 0.0],
+            [[-22.0, -2.0, -22.0], [22.0, 2.0, 22.0]],
+        );
+    }
+}
+
+#[test]
+fn a_profile_touching_an_arcs_axis_or_reaching_away_from_it_is_built_s12b() {
+    // S12b: a disc r 3 along the quarter arc r 3, touching its axis: 9π · 3 · π/2.
+    let m = swept(
+        &quarter(3.0, false),
+        &disc(0.0, 0.0, 3.0),
+        SweepOrientation::Follow,
+    );
+    assert_close("S12b", m.volume, 13.5 * PI * PI, PRECISE);
+    // The square x −4 to 0 reaching away from the arc's centre: 16 · 5 · π/2.
+    let m = swept(
+        &quarter(3.0, true),
+        &square(-4.0, -2.0, 0.0, 2.0),
+        SweepOrientation::Follow,
+    );
+    assert_close("reaching away", m.volume, 40.0 * PI, PRECISE);
+}
