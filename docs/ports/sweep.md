@@ -260,7 +260,7 @@ A path is read from a sketch as a profile is (M3.5, `profile`), by a new reader 
 | No end of the path on the profile's plane, both ends equally fit to start, or the path lying in the plane where it starts | `invalid_input` | `path` | the path's ends |
 | A closed path that crosses the profile's plane at no point inside or on its outer loop, or at two or more, or touches the plane there with its tangent in it | `invalid_input` | `path` | the points where it meets the plane (none if it never does) |
 | OCCT would place a loop of the profile at another crossing of the path than the core's (`BRepFill_SectionPlacement` asked before the sweep) | `kernel_failed` | `path` | none; the loop in the message |
-| Too tight: the profile reaches past an arc's axis, or touches it at a corner or along an edge | `invalid_input` | `path` | the arc, its radius and the reach (or the corner, or the edge) in the message |
+| Too tight: the profile reaches past an arc's axis, or touches it at a corner or along an edge | `invalid_input` | `path` | the arc, its radius and the reach (or the corner, or the edge) in the message; the elements the arc, and the profile's corner's point or its line on the axis |
 | OCCT threw, or the sweep isn't done | `kernel_failed` | none | none |
 | A `fixed` path that turns back toward the profile's plane, runs along it, or is closed | `invalid_input` | `orientation` | the point where its direction is furthest from the normal, the line along the plane, or none for a closed path |
 | The result invalid, or inside out | `invalid_result` | none | none |

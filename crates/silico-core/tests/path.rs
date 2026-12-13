@@ -74,6 +74,21 @@ fn placed(path: &Draw, profile: &Region, orientation: SweepOrientation) -> Resul
     })
 }
 
+/// The refusal of `path` followed with `profile`, whole.
+fn refused(path: &Draw, profile: &Region) -> silico_core::Error {
+    match place(
+        &feature(),
+        &chain(path),
+        SketchPlane::Xz,
+        SketchPlane::Xy,
+        profile,
+        SweepOrientation::Follow,
+    ) {
+        Ok(p) => panic!("placed: {p:?}"),
+        Err(e) => e,
+    }
+}
+
 fn follow(path: &Draw, profile: &Region) -> Result<Placed, String> {
     placed(path, profile, SweepOrientation::Follow)
 }
@@ -466,18 +481,36 @@ fn tilted_stadium(off: f64) -> Draw {
 fn a_closed_path_crossing_the_plane_at_a_joint_is_placed_there_whatever_its_rounding() {
     // The robustness review's probe: the joint's line ends at the stored point, its arc at
     // its own, a residue either side of the plane; each must not leave the crossing to the
-    // other: the closed path is placed at the joint for each, as without one.
+    // other: the closed path is placed at the joint for each, as without one. The walk
+    // starts at the joint, the chain's least point, so the placement is 0, or the whole way
+    // round, 40 + 10π, the same place.
     let profile = disc(8.0, 0.0, 2.0);
-    let exact = follow(&tilted_stadium(0.0), &profile).unwrap().placement;
-    for off in [1e-14, 1e-12, 1e-8, -1e-12] {
-        let moved =
-            follow(&tilted_stadium(off), &profile).unwrap_or_else(|e| panic!("off {off}: {e}"));
-        assert!(
-            close(moved.placement, exact, 1e-6),
-            "off {off}: {} for {exact}",
-            moved.placement
-        );
+    let total = 40.0 + 10.0 * PI;
+    for off in [0.0, 1e-14, 1e-12, 1e-8, -1e-12, -1e-8] {
+        let p = follow(&tilted_stadium(off), &profile)
+            .unwrap_or_else(|e| panic!("off {off}: {e}"))
+            .placement;
+        assert!(p.min(total - p).abs() <= 1e-7, "off {off}: {p}");
     }
+}
+
+#[test]
+fn a_chain_of_no_curves_is_an_internal_error_not_a_panic() {
+    let empty = Chain {
+        plane: OriginPlane::Xz.into(),
+        curves: Vec::new(),
+        closed: false,
+    };
+    let e = place(
+        &feature(),
+        &empty,
+        SketchPlane::Xz,
+        SketchPlane::Xy,
+        &disc(0.0, 0.0, 2.0),
+        SweepOrientation::Follow,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), ErrorCode::Internal);
 }
 
 #[test]
@@ -530,18 +563,19 @@ fn a_profile_touching_the_axis_smoothly_is_kept_at_a_corner_or_along_an_edge_ref
     // A diamond with a corner on the axis.
     let mut d = Draw::new();
     d.polygon(&[(3.0, 0.0), (0.0, 3.0), (-3.0, 0.0), (0.0, -3.0)]);
-    let corner = follow(&quarter(3.0), &region(&d)).unwrap_err();
+    let corner = refused(&quarter(3.0), &region(&d));
     assert_eq!(
-        corner,
+        corner.message(),
         "the profile's corner at point p0000001 touches the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
-    // A square with an edge on it, x = 3.
-    // Its right side, x 3, the rectangle's second line.
-    let edge = follow(&quarter(3.0), &square(-1.0, -2.0, 3.0, 2.0)).unwrap_err();
+    assert_eq!(corner.elements(), ["a0000004", "p0000001"]);
+    // A square with an edge on it: its right side, x 3, the rectangle's second line.
+    let edge = refused(&quarter(3.0), &square(-1.0, -2.0, 3.0, 2.0));
     assert_eq!(
-        edge,
+        edge.message(),
         "line n0000006 of the profile lies along the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
+    assert_eq!(edge.elements(), ["a0000004", "n0000006"]);
     // A square reaching away from the centre.
     assert!(follow(&quarter(3.0), &square(-10.0, -2.0, 0.0, 2.0)).is_ok());
 }

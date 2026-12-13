@@ -511,9 +511,9 @@ fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
 fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_centre() {
     // The snap case "turned 5e-6 after": the plane 5e-6 under the joint at (20, 0, 10),
     // turned 30°. The joint's foot is the frame's origin and the crossing lies 5e-6 tan 30°
-    // along its x, 5e-6 / cos 30° on along the path, so OCCT takes the joint where its loop's centre lies at x below about
-    // −2.9e-6, and the crossing otherwise. OCCT's centre isn't the area's (the port
-    // review's probe): a trapezoid's is its corners' mean, x +0.02, where its area's is at
+    // along its x, 5e-6 / cos 30° on along the path, so OCCT takes the joint where its
+    // loop's centre lies at x below about −2.9e-6, and the crossing otherwise. OCCT's
+    // centre isn't the area's (the port review's probe): a trapezoid's is its corners' mean, x +0.02, where its area's is at
     // −0.0217, so it's placed at the crossing; a D of r 1 about (−0.423, 0), its line on
     // the left, has its centre at the mean of ten points on each span of it as one
     // B-spline, x −0.00135, where its area's is at +0.00141, so it's placed at the joint.
@@ -538,10 +538,59 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
     );
     d_shape.arc(&c, &low, &high);
     d_shape.line(&high, &low);
+    // The D moved right so OCCT's centre is at x +0.0005: placed at the crossing, where
+    // its half circle as one span, or with weights all 1, would put it at x −0.137 or
+    // −0.042 and take the joint.
+    let mut d_right = Draw::new();
+    let x0 = -0.4211481732949327;
+    let (c, low, high) = (
+        d_right.point(x0, 0.0),
+        d_right.point(x0, -1.0),
+        d_right.point(x0, 1.0),
+    );
+    d_right.arc(&c, &low, &high);
+    d_right.line(&high, &low);
+    // A 4 × 2 rectangle about the joint's foot, its centre x 0: placed at the crossing,
+    // whole and with its bottom split at x −1, the halves joined into one span by OCCT,
+    // first and second or last and first; but with the halves its last two edges, at the
+    // B-spline's seam, five spans, its centre (−0.2, −0.2), so at the joint.
+    let rectangle = |corners: &[(f64, f64)]| {
+        let mut r = Draw::new();
+        r.polygon(corners);
+        r
+    };
+    let whole = rectangle(&[(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)]);
+    let split = rectangle(&[
+        (-2.0, -1.0),
+        (-1.0, -1.0),
+        (2.0, -1.0),
+        (2.0, 1.0),
+        (-2.0, 1.0),
+    ]);
+    let wrap = rectangle(&[
+        (-1.0, -1.0),
+        (2.0, -1.0),
+        (2.0, 1.0),
+        (-2.0, 1.0),
+        (-2.0, -1.0),
+    ]);
+    let seam = rectangle(&[
+        (2.0, -1.0),
+        (2.0, 1.0),
+        (-2.0, 1.0),
+        (-2.0, -1.0),
+        (-1.0, -1.0),
+    ]);
+    let crossing = joint + d / cos;
     let mut k = kernel();
     for (what, profile, want) in [
-        ("trapezoid", &trapezoid, joint + d / cos),
+        ("trapezoid", &trapezoid, crossing),
         ("D", &d_shape, joint),
+        ("D moved right", &d_right, crossing),
+        ("rectangle", &whole, crossing),
+        ("rectangle, split", &split, crossing),
+        ("rectangle, split across its first edge", &wrap, crossing),
+        ("rectangle, split at its seam", &seam, joint),
     ] {
         let made = profile.made();
         let placed = place(
