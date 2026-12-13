@@ -32,6 +32,10 @@ It follows docs/design/m5.0-app.md (§3, §4, §8, §9, §12) and the two UX stu
 | 10–10f | **Shell** (under review, below): MODIFY › Shell, Edit Feature, a new shell, an unstable face refused, the side flipped under a sketch, a wall too thick | Open `enclosure.silico` from Recent, then MODIFY ▾ › Shell, or double-click *Shell* in its timeline |
 | 11a–11g | **Hole** (under review, below): Edit Feature on Simple, a new hole, its positions in sketch mode, standard sizes, a blind tapped hole, a custom value and a refusal, a hole that cuts nothing | Open `enclosure.silico`, then CREATE ▾ › Hole, or double-click *M3 counterbore, normal fit* |
 | 12–12k | **Construction planes** (under review, below): CONSTRUCT ▾, a new Offset Plane, each method, a hinge that crosses its plane, an unstable face refused, the browser's Construction folder, Create Sketch on a plane, a sketch on one, and a mirror about one | Open `bracket.silico`, then CONSTRUCT ▾; Prototype ▾ › 12h for a bracket with three planes (double-click one to edit it), 12k for the plate's mirror |
+| 13–13h | **Draft** (under review, below): MODIFY ▾, Edit Feature with Faces active, a new draft, about the bottom, the top refused, 25° too steep, the neutral face among the faces, an unstable face refused, about a construction plane | Open `tray.silico` from Recent, then MODIFY ▾ › Draft, or double-click *Draft* |
+| 14–14f | **Sweep** (under review, below): CREATE ▾, Edit Feature, a new sweep, Cut, Parallel refused, a path with a corner, a sweep too tight | Open `pipe-bend.silico`, then CREATE ▾ › Sweep, or double-click *Tube* |
+| 15–15e | **Loft** (under review, below): Edit Feature, a new loft, Ruled, reordered so it doubles back, Closed refused, a ring whose holes differ | Open `transition.silico`, then CREATE ▾ › Loft, or double-click *Transition* |
+| 16–16e | **Coil** (under review, below): Edit Feature, a new coil with its axes to pick, its first values, turns that meet, left hand reversed, a profile on its axis | Open `spring.silico`, then CREATE ▾ › Coil, or double-click *Spring* |
 
 Also built: the command search (`S`), File menu, context menus on the canvas, timeline and browser, What's Wrong (click the red status or the document's root), Save As, close-with-unsaved-edits, the over-defining-dimension prompt (sketch palette › *Try: dimension a defined line*), suppress, rename (F2), the rollback bar, Undo/Redo with named steps in their tooltips, visibility eyes, view cube faces/edges/corners, orthographic/perspective, grid toggle, Look At.
 
@@ -213,6 +217,7 @@ The sheet (`?`) is generated from the same command registry as menus, tooltips a
 - `js/patterns.js`: the plate (docs/design/m6.0-patterns.md section 2.2) and its stand-in core, the pattern and mirror dialogs, and the instances in the canvas.
 - `js/shellhole.js`: the enclosure and its stand-in core (a shell of the box, holes at a sketch's points), `hole_sizes`' tables, the Shell and Hole dialogs, the hole's positions in sketch mode, and their arrows and marks in the canvas.
 - `js/planes.js`: construction planes: their stand-in core (each method's n and d, docs/ports/construction-planes.md §7.3, and its refusals), the Construction Geometry dialog, the planes, their names, and the dialog's arrows in the canvas, and the browser's Construction folder.
+- `js/forms.js`: the draft's, sweep's, loft's, and coil's samples (the tray, the pipe bend, the transition, the spring), their stand-in cores (each refusal in its port note's words), their dialogs, and their marks in the canvas (the pull's arrow, the coil's axes and arrow, the loft's order).
 - `js/viewport.js`: three.js stand-in for `re_renderer` (lighting, edges in points, picking, view cube, triad, Fusion navigation).
 - `js/geometry.js`: the bracket from §7, the plate, and the enclosure, face by face, with element names (a copy's in scheme 6's form; a shell's and a hole's in schemes 7's and 8's). `js/icons.js`: the icon set.
 - `vendor/three.min.js` (MIT), `fonts/Inter-Medium.otf` (OFL, copied from re_ui 0.38.1, `OFL.txt` beside it).
@@ -569,3 +574,158 @@ The toolbar gains a CONSTRUCT panel between MODIFY and INSPECT, Fusion's order (
 - **Along Path** on an arc moves its handle along the arc as `normal_to_edge` places it (§7.3); the prototype follows the edge's display polyline.
 
 Prototype limits: the stand-in core places planes on the final model's elements, not on each feature's base, which the rebuild uses; three points on one line can't be shown, as no three of the bracket's vertices lie on one; the camera has no roll, so on a tilted plane the sketch's x isn't to the right (state 12j: Look At in the app squares it); and the mirror's own dashed square overlaps the construction plane it mirrors about (state 12k).
+
+## Under review: Draft (2026-12-13)
+
+Drawn for Trevin's approval before M6.17 ports the dialog (docs/roadmap/m6-features.md; docs/ports/draft.md §7.8). Prototype states 13 to 13h show it. The document's type is built (#679): `draft` (draft.md §7.2: `base`, `faces`, `angle`, `neutral`, `reversed`), with the `draft` read giving each face's state, named, tangent, or unchanged. Its `neutral` takes a construction plane's ID too, by Fable's ruling on D7 below, built before the dialog by the draft's own step. The help it follows is in docs/ux/fusion.md (*Draft*) and docs/ux/solidworks.md (§5, *Draft*), read on 2026-12-12. As the rule has it, the behaviour is SolidWorks' and the layout Fusion's. The dialog is built of #608's parts, as the Shell's is: it docks at the right with Name, INPUTS, PREVIEW with its status line and the step's cards, then Cancel and OK; Esc stops a running preview, then cancels.
+
+The part is a fourth sample, `tray.silico` (Home › Recent): a tray 60 × 40 with 6 mm corners, padded 15 from *Tray outline*, with *Parting plane*, a construction plane offset 7.5 from XY, and its right side picked and drafted 3° about XY with the seven sides tangent to it (*Draft*). States 13b to 13g start from the bare tray. The stand-in core insets the sides by z tan(angle), so the volume in the properties is the rebuild's: 34,427.72 mm³ drafted, 35,536.46 bare, and 36,664.61 flipped, each by Simpson's rule, exact for the tray's quadratic section. Each choice gives its recommendation and its basis; where a basis goes past what docs/ux records, it says so.
+
+MODIFY ▾ holds *Draft* after Shell, and the MODIFY row has its button (fusion.md records "Design workspace, Solid tab, select Modify > Draft", not its place in the menu: after Shell is outside docs/ux). A new draft is added at the timeline's end once Pull Direction and Faces are filled; Edit Feature opens on its values with Faces active.
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Draft1", "Draft2" for a new one (P19) |
+| Pull Direction | selection box, and the flip button beside it, blue while on | `neutral`; the flip, `reversed` | XY, XZ, or YZ by its browser row; a construction plane by its row or in the canvas, written by its bare ID (`"neutral": "w0000001"`), its chip the plane's as the mirror's Mirror Plane has it (state 13h); or a flat face in the canvas by its stable name. Its normal is the pull, and each face turns about its line on it (draft.md decision 1). The flip is Fusion's *Flip Pull Direction* and SolidWorks' *Reverse direction* |
+| Faces | selection box of chips, "+N tangent" at its right once previewed | `faces`: each face's stable name, in the order picked | A click on a face of the body takes it in, and again takes it out. A chip shows the face's label and side, its stable name in its tooltip |
+| Angle | number field, ° | `angle` | above 0.005729578° and below 90°, as the gate's; 1.5° first (draft.md §7.2, FreeCAD's) |
+| (none) | the solid feature before the draft in the timeline | `base` | as a fillet's base |
+
+**Picks.** P8's rule: a pick goes into the active box if it fits, or else the first empty box it fits. A flat face picked while Pull Direction is active goes there, and Faces becomes active; a curved face goes to Faces. Faces selected before the command go into Faces, as the Shell's do. What can't go in is refused in a toast that says why: an edge, a vertex, an axis, a feature's row, and a face whose name is unstable, in the core's words (state 13g). A construction plane is refused only where the gate would refuse it, in its words ("neutral, w0000002, is w0000002 (\"Late plane\"), a plane after this one: a feature may use only features before it"), or where it isn't placed.
+
+**The canvas.** Picked faces are lit in the selection blue, and the faces OCCT drafts with them, tangent to one picked, in a lighter blue (state 13a: the right side picked, the other seven sides lit). The pull's arrow, the Pad's, stands on the neutral plane in front of the body, along the pull: up for XY, down for the bottom face, whose outward normal is −Z (state 13c). A click on it flips the pull, as the button does.
+
+**The cards.** The gate's refusals turn OK off, since the file can't hold the feature: no face, an angle out of range, and the neutral face among the faces (state 13f). The rebuild's are cards in the core's words with OK on, the draft kept with its error: a face parallel to the neutral plane (state 13d, the top), and an angle at which faces meet before their ends (state 13e, 25°: the tray's corners close past atan(6/15) = 21.8°).
+
+### Choices
+
+- D1. **The rows run Pull Direction, Faces, Angle.** *Basis:* fusion.md's reference and steps both put *Pull Direction* before the faces and the angle after them. *Type*, *Angle Mode*, *Draft Sides*, and *Tangent Chain* aren't drawn (draft.md §7.8: not until Silico builds what they choose).
+- D2. **A new draft opens on Pull Direction; Edit Feature opens on Faces.** *Basis:* fusion.md ("The Draft dialog displays with Faces active so you can change the face selection"); a new one starts where Fusion's steps start.
+- D3. **The flip is a button beside Pull Direction, and the arrow in the canvas.** *Basis:* fusion.md's *Flip Pull Direction* ("or click the pull direction manipulator in the canvas"); #608's flip button, as the Hole's and the planes' are.
+- D4. **Tangent faces are shown, not chosen:** "+N tangent" in Faces and a lighter blue in the canvas, from the `draft` read's states; no *Tangent Chain* box. *Basis:* OCCT drafts a face's tangent chain whatever is picked (draft.md decision 4), so a box couldn't act (H4's rule). *Alternative:* the box drawn checked and off. Recommended: as drawn.
+- D5. **The angle is from the pull, absolute; no *Angle Mode* row.** Fusion's default is *Relative*; OCCT's draft is *Absolute* (draft.md decision 3). The Angle's tooltip says so. *Alternative:* an *Angle Mode* row reading "Absolute" as text, so a Fusion user sees the difference. Recommended: as drawn, since §7.8 leaves the row out until *Relative* is built.
+- D6. **The first angle is 1.5°,** FreeCAD 1.1.3's, as draft.md §7.2 and the M6.17 row have it. Neither help gives one.
+- D7. **Taken, (b): Fable's ruling for Trevin, 2026-12-13. A construction plane as Pull Direction,** by its browser row or in the canvas, written by its bare ID, its chip the plane's (state 13h). As #679 first built it, `neutral` was `xy`, `xz`, `yz`, or a planar face's name; the plane's ID is a fourth form, its normal and point the `plane` read's, added by the draft's own step before M6.17 ports the dialog (draft.md §7.9 had listed it as a later form). SolidWorks' neutral plane takes "a planar face or a plane feature", and Fusion's *Pull Direction* "a plane or face".
+  - (a) As built: origin planes and faces only, until a later step.
+  - (b) A plane's ID as a fourth form of `neutral`, by addition, built before the dialog.
+- D8. **A face clicked again comes out of Faces,** as the Shell's do (P9), and a chip's × takes one out. Fusion's tip has Ctrl or Command "to modify the selection set"; a plain click keeps P9's one rule across the dialogs.
+- D9. **The pull's arrow stands at the front of the body on the neutral plane,** not at a picked face. *Basis:* draft.md §7.8 draws it "on the plane from `describe`'s normal"; where on the plane is outside docs/ux.
+
+### For the port, not drawn
+
+- **OK** writes exactly what the typed `add_feature` would, and edits by `set_field`; Edit Feature writes only what changed. **Cancel** restores the text byte for byte.
+- **The tangent faces** come from the `draft` read's states (named, tangent, unchanged), not from the app's own look at the solid.
+- **The arrow** is drawn from `describe`'s normal of the neutral face, or an origin plane's, or a construction plane's from the `plane` read, as the Pad's arrows are.
+
+Prototype limits: the stand-in drafts the tray about XY, its top, its bottom, or a construction plane square to Z only (XZ, YZ, and its sides are refused in a toast that says so); any side picked drafts all eight, as the tray's sides are one tangent chain; and the volume is the tray's alone, worked by hand, not a general draft's.
+
+## Under review: Sweep (2026-12-13)
+
+Drawn for Trevin's approval before M6.22 ports the dialog (docs/roadmap/m6-features.md; sweep.md's M6.S5). Prototype states 14 to 14f show it. The document's types, `sweep` and `sweep_cut` (sweep.md §7 on main: `base`, `sketch`, `path`, `orientation`), are designed, the note's decisions 1 to 8 taken by Fable for Trevin, and not yet built: #673 is the kernel's request. What OK stores here is §7's, field for field. The help it follows is in docs/ux/fusion.md (*Sweep*) and docs/ux/solidworks.md (§5, *Sweep*).
+
+The part is `pipe-bend.silico` (Home › Recent): a flange 40 × 40 × 5 (*Flange*), a circle r 4 on XY (*Tube section*), and two paths on XZ: *Bend*, up 25, round an arc r 20, and across 30, 86.42 mm in all; and *Sharp bend*, up 30 and across 35 with a 90° corner. *Tube* sweeps the section along Bend from the flange's top, joined: 8,000 + 16π(86.42 − 5) = 12,092.41 mm³ (states 14b to 14f start from the flange alone or edit *Tube*).
+
+CREATE ▾ holds *Sweep* after Groove, and the CREATE row has its button (fusion.md records "Solid > Create > Sweep"; after Groove, with Loft after it, is Fusion's order, outside docs/ux).
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Sweep1", … |
+| Type | text: Single Path | nothing | Fusion's *Type*; the guide rail, guide surface, and solid sweeps wait (SW2) |
+| Profile | selection box holding a sketch | `sketch` | a sketch whose curves close round one region |
+| Path | selection box holding a sketch | `path` | another sketch, one smooth chain |
+| Orientation | drop-down: Perpendicular, Parallel | `orientation`: `follow` or `fixed` | Fusion's words; SolidWorks' *Follow Path* and *Keep Normal Constant* |
+| Operation | segmented, Join and Cut | `type`: `sweep` or `sweep_cut` | Cut is off with no solid before it, its tooltip saying so |
+| (none) | the solid feature before the sweep | `base` | left out when there's none (sweep.md §7) |
+
+**Picks.** Profile and Path take sketches, by their rows in the browser or the timeline; P8's rule hands Profile on to Path. A sketch selected before the command goes into Profile. A feature that isn't a sketch, and a sketch after the sweep, are refused in a toast that says why. While the dialog is open the profile is drawn in white and the path in the focus blue, shown or not.
+
+**The cards.** The path the profile's own sketch is the gate's (OK off). The rebuild's are cards in the core's words, each naming its element: a path with a corner, naming its point and the angle (state 14e, as M6.22's row asks); a sweep too tight round an arc, naming the arc, its radius, and the profile's reach (state 14f: the flange's outline, whose side reaches the arc's axis); and Parallel along a line that runs along the profile's plane (state 14d).
+
+### Choices
+
+- SW1. **Profile and Path take sketches by their rows,** as `sketch` and `path` are sketch IDs (sweep.md §7). Fusion picks a sketch's profile and curves in the canvas. *Alternative:* a click on a drawn sketch's region or curve in the canvas takes its sketch too. *Recommended:* both in the port, the rows as drawn and the canvas as the Hole's Positions takes a sketch; the prototype draws the rows only.
+- SW2. **Type is text, Single Path.** *Basis:* H4's rule, as the planes' Type (C2): a control with one choice can't act.
+- SW3. **Orientation is a drop-down, Perpendicular first.** *Basis:* fusion.md's words and a drop-down for them; Perpendicular is FreeCAD's `Standard` and SolidWorks' *Follow Path*, the one its help's sweeps use. Neither help gives a default.
+- SW4. **Operation is Join and Cut,** Cut off where there's no solid before. *Basis:* fusion.md's *Operation*, the two that are built as types; *Intersect*, *New Body*, and *New Component* wait.
+- SW5. **The profile and path drawn while the dialog is open,** even if hidden. *Basis:* the Shell's rule of lighting what a box holds (S6); outside docs/ux.
+- SW6. **The status line gives the path's curves and length;** the cards name what's refused. *Basis:* the patterns' and the Hole's status lines.
+
+### For the port, not drawn
+
+- **OK** writes what the typed `add_feature` would; **Cancel** restores the text byte for byte.
+- **The path's refusals** are the rebuild's, worded by the core (sweep.md §7's table); the prototype's stand-in checks only the rules its sample shows.
+
+Prototype limits: the stand-in sweeps a circle along a path in XZ only, Perpendicular; Parallel builds nothing that the sample allows (Bend's last line runs along the profile's plane), and its too-tight rule reads the profile's reach as its radius or half-width, not the reach toward each arc's centre.
+
+## Under review: Loft (2026-12-13)
+
+Drawn for Trevin's approval before M6.30 ports the dialog (docs/roadmap/m6-features.md; loft.md's M6.L4). Prototype states 15 to 15e show it. The document's types, `loft` and `loft_cut` (loft.md §7: `base`, `sections`, `ruled`, `closed`), the note's decisions 1 to 8 taken by Fable for Trevin, are built on the L3 branch, `m6-loft-feature` (no PR yet), whose writer and schema the stored JSON here matches field for field, and whose refusals' words the cards here use (`validate.rs`'s gate, `loft_sections.rs`'s rebuild); #676 is the kernel's request. The help it follows is in docs/ux/fusion.md (*Loft*) and docs/ux/solidworks.md (§5, *Loft*).
+
+The part is `transition.silico` (Home › Recent): *Square*, 40 a side on XY; *Waist plane* and *Top plane*, offset 20 and 40 from XY (construction planes, #680); *Waist*, a circle r 14, and *Top*, a circle r 10, one on each; and *Ring*, on Top plane, a circle r 10 with a hole r 5. *Transition* lofts Square, Waist, and Top, smooth. Its columns are cut where any section has a vertex, the square's corners and the circles' vertex at 0°, never by drawing order (loft.md decision 3).
+
+CREATE ▾ holds *Loft* after Sweep, and the CREATE row has its button.
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Loft1", … |
+| Profiles | one selection box, a table of numbered chips, each with up and down buttons and × | `sections`, in order | Fusion's profile table and *Reorder*; the numbers are the order |
+| Ruled | check box, off first | `ruled` | a row of its own, since Fusion has no ruled loft (fusion.md) |
+| Closed | check box | `closed` | Fusion's *Closed* |
+| Operation | segmented, Join and Cut | `type`: `loft` or `loft_cut` | as the sweep's |
+| (none) | the solid feature before the loft | `base` | left out when there's none |
+
+**Picks.** Each sketch's row in the browser or the timeline adds it at the table's end; a sketch already in it is refused in a toast ("a loft takes each sketch once"), as is a feature that isn't a sketch. While the dialog is open each section's sketch is drawn in the focus blue with its number at its centre.
+
+**The cards.** The gate's refusals turn OK off: fewer than two sections, Closed with fewer than three, and Closed while smooth (state 15d: "set ruled, or open the loft", loft.md's suggestion). The rebuild's are cards with OK on: sections whose hole counts differ (state 15e, Ring for Top), two sections on one plane, and a section the loft doubles back through (state 15c: Square moved to second, both its neighbours above it). Closed over the three stacked sections is refused the same way, since a closed loft's first section has the last as a neighbour.
+
+### Choices
+
+- LO1. **Reorder by up and down buttons on each row.** *Basis:* fusion.md's *Reorder* ("Click to change the order"); buttons reach by keyboard. *Alternative:* drag rows. Recommended: the buttons, and a drag in the port as well if egui's list allows it.
+- LO2. **Ruled is a check box after the table, off first.** *Basis:* loft.md §7 ("their default is the smooth loft, so false is the dialog's default") and fusion.md's *What Silico takes* ("ruled as a row of its own").
+- LO3. **Closed's limits are cards, not a check box turned off.** The box stays on, and the gate's card says what it needs, with OK off. *Basis:* the dialogs show why a value can't be taken, not only that it can't (the fields' refusals, the Shell's emptied Faces). *Alternative:* Closed off until three sections and Ruled. Recommended: as drawn.
+- LO4. **No connectors or start points.** Corners are matched by the core (loft.md decision 3), Fusion's "predictable, repeatable way"; SolidWorks' connectors wait for a start point field (loft.md §7, *Later fields*).
+- LO5. **End conditions, rails, a centerline, and Tangent Edges aren't drawn** until built (loft.md §7).
+
+### For the port, not drawn
+
+- **OK** writes what the typed `add_feature` would; reordering rows reorders `sections`; **Cancel** restores the text byte for byte.
+
+Prototype limits: the stand-in matches the sections by angle about their centres, which suits these star-shaped sections; its smooth loft is a Lagrange curve through the sections, not OCCT's surface, and its volume a sum over sampled sections.
+
+## Under review: Coil (2026-12-13)
+
+Drawn for Trevin's approval before M6.35 ports the dialog (docs/roadmap/m6-features.md; helix.md's Helix 5). Prototype states 16 to 16e show it. The document's types are built (#674, #675): `helix` and `helix_cut` (helix.md §7.1: `base`, `sketch`, `axis`, `extent` of three forms with `reversed`, `hand`). The help it follows is in docs/ux/fusion.md (*Coil*) and docs/ux/solidworks.md (§5, *Helix and spiral, and swept threads*).
+
+The part is `spring.silico` (Home › Recent): *Wire*, a circle r 1 at 10 on XZ, with a construction line at x = 20; and *Spring*, the wire coiled about the sketch's y axis, four turns at pitch 5, right hand: Pappus gives 2π · 10 · π · 4 = 80π² = 789.57 mm³.
+
+CREATE ▾ holds *Coil* after Loft; it has no button on the CREATE row, as Fusion's row holds none (outside docs/ux).
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Coil1", … |
+| Profile | selection box holding a sketch | `sketch` | one region, off its axis |
+| Axis | selection box, and the flip button beside it | `axis`: `x_axis`, `y_axis`, or a line's ID; the flip, `extent.reversed` | picked among dashed lines drawn in the canvas while it's active: the sketch's x and y axes and its lines, each labelled (state 16a) |
+| Type | drop-down: Revolution And Height, Revolution And Pitch, Height And Pitch | `extent.type`: `height_turns`, `pitch_turns`, `pitch_height` | Fusion's words for its three helix types; Spiral waits |
+| Revolutions, Height, Pitch | number fields; the one the type doesn't store shown greyed, worked from the others | the type's two | turns above 0, at most 100, nine decimals; pitch and height above 0, at most a kilometre |
+| Rotation | segmented: counterclockwise and clockwise, each tooltip naming the hand | `hand`: `right` or `left` | Fusion's *Rotation*, written as the hand (fusion.md) |
+| Operation | segmented, Join and Cut | `type`: `helix` or `helix_cut` | Cut off with no solid before |
+
+**Picks.** Profile takes a sketch by its row, and Axis becomes active; Axis takes a dashed line in the canvas, and is refused anything else in a toast saying where to pick. The arrow on the chosen axis shows which way the coil advances; a click on it reverses it, as the button does.
+
+**The cards.** Values out of range are refused in their fields. The rebuild's are cards with OK on: turns that meet (state 16c, pitch 1.5 against a profile 2 tall, in helix.md §7.4's words, as M6.35's row asks), and a profile that reaches its axis (state 16e, the x axis through the wire).
+
+### Choices
+
+- CO1. **The command is *Coil*,** Fusion's name, in CREATE after Loft; the file's type is `helix`, and the timeline's kind says Coil. *Basis:* the UI follows Fusion; the M6.35 row names the prototype's Coil.
+- CO2. **The axis is picked in the canvas** among the profile sketch's axes and lines, drawn dashed and labelled while Axis is active. *Basis:* helix.md §7.1's `axis`, a revolve's (S6); the M6.35 row ("picked in the sketch or the canvas"). Fusion's coil is a primitive with no axis to pick. *Alternative:* a drop-down of the same lines. Recommended: as drawn, with the drop-down's words in each line's label.
+- CO3. **Reverse is a flip button beside Axis, and the arrow on the axis.** *Basis:* SolidWorks' *Reverse direction* ("Extends the helix backwards from the point of origin"); #608's flip button. Fusion's coil has none.
+- CO4. **The derived value is shown greyed,** worked from the two the type stores, and a typed value stays typed. *Basis:* fusion.md lists *Revolutions*, *Height*, and *Pitch* together; the file stores two (helix.md decision 4). *Alternative:* only the two stored rows. Recommended: as drawn, so a change of Type keeps the values in view.
+- CO5. **Rotation is two segments, counterclockwise first, each tooltip naming the hand.** *Basis:* fusion.md's *Rotation* is a toggle between clockwise and counterclockwise; helix.md's `hand` is right or left, right counterclockwise about the advance. *Alternative:* a *Hand* drop-down, SolidWorks' thread words. Recommended: as drawn.
+- CO6. **The first values are FreeCAD 1.1.3's proposal:** Height And Pitch, the pitch 1.1 × the profile's diagonal and the height 3 × that pitch, each to the nanometre, right hand (the M6.35 row; helix.md, `1d0466d6f2`). For Wire, 3.111269837 and 9.333809511, three turns: 60π² = 592.18 mm³ (state 16b). They follow the profile until a value is typed.
+
+### For the port, not drawn
+
+- **OK** writes exactly what the typed `add_feature` would; **Cancel** restores the text byte for byte.
+- **The axes** drawn while Axis is active come from the `sketch` read's frame and lines.
+
+Prototype limits: the stand-in coils about a vertical axis of an XZ sketch only (its y axis or a line parallel to it); its turns meet only when the pitch is at most the wire's height, without helix.md's sliver of a last turn.
