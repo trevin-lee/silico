@@ -697,9 +697,10 @@ pub enum Operation {
         extent: HoleExtent,
     },
     /// `sections`' profiles joined in order by one solid (each section a sketch's one region,
-    /// or its one point, first or last), ruled between each pair of sections when `ruled`, or
-    /// else one smooth surface through them all, and the last joined back to the first when
-    /// `closed`; fused with `base`'s solid, if it has one (left out when it has none)
+    /// or its one point, as the first section or the last), ruled between each pair of
+    /// sections when `ruled`, or else one smooth surface through them all, and the last joined
+    /// back to the first when `closed` (which takes three sections or more, none a point, and
+    /// `ruled`); fused with `base`'s solid, if it has one (left out when it has none)
     /// (docs/ports/loft.md, section 7).
     Loft {
         #[serde(default)]

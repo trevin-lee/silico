@@ -218,7 +218,7 @@ pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in 
 /// How to repeat or mirror what's built (docs/design/m6.0-patterns.md, section 8), extending
 /// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
 /// `pattern`'s descriptions.
-pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket, and a `loft` or `loft_cut` as it names a pad or pocket.";
+pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket.";
 /// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
 /// said after [`PATTERNS`] in `initialize`'s instructions.
 pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
@@ -227,8 +227,13 @@ pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it who
 /// [`PATTERNS`] in `initialize`'s instructions.
 pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from, and a pattern or mirror copies a hole as it copies a pocket. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
 
+/// That a pattern or mirror copies a loft (M6.L3): said after [`READ_CURRENT`] in the
+/// descriptions [`PATTERNS`] is in, so each description's old text is its new one's prefix.
+pub const LOFT_COPIES: &str =
+    "`copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.";
+
 /// How to loft a solid through sketches, for the server's instructions.
-pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each (a plane at a distance is a `plane` feature, `offset` from an origin plane or a face, sketched on as a face is) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`).";
+pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each (a plane at a distance is a `plane` feature, `offset` from an origin plane or a face, sketched on as a face is) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`). A pattern or mirror copies a loft as it copies a pad or pocket.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -423,8 +428,14 @@ fn words(command: Command) -> (&'static str, String) {
         ),
     };
     let tips: &[&str] = match command {
-        Command::AddFeature => &[SKETCH_FIRST, PATTERNS, IN_A_TRANSACTION, READ_CURRENT],
-        Command::Pattern => &[PATTERNS, READ_CURRENT],
+        Command::AddFeature => &[
+            SKETCH_FIRST,
+            PATTERNS,
+            IN_A_TRANSACTION,
+            READ_CURRENT,
+            LOFT_COPIES,
+        ],
+        Command::Pattern => &[PATTERNS, READ_CURRENT, LOFT_COPIES],
         Command::Begin
         | Command::Commit
         | Command::SetField

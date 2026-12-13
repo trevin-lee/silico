@@ -170,7 +170,8 @@ pub struct PatternResultSchema {
     /// its sketch's plane, weighted by their areas; or, for a whole solid's copies
     /// (`copies` of type `solid`), the base's centre of mass. Null where it can't be had
     /// (`problems` says why). A `hole` original counts as a circle of its `diameter` about
-    /// each of its hole points.
+    /// each of its hole points. A `loft` or `loft_cut` original counts as its sections'
+    /// profiles, each on its sketch's plane, a point section none.
     pub anchor: Option<[Length; 3]>,
     /// Every instance but the original, skipped or not, in `skip`'s order (direction 1's
     /// offset first): none where the references didn't resolve.

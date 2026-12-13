@@ -460,7 +460,8 @@ fn anchor(
 fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])> {
     let operation = &model.feature(original)?.operation;
     // A loft's: its face sections' profiles', each on its plane, by their areas, as several
-    // originals' are (a point section has none).
+    // originals' are (a point section has none). None if none has area (sections all points,
+    // which the gate takes and the rebuild refuses), so the read says why from the pattern.
     if let Operation::Loft { sections, .. } | Operation::LoftCut { sections, .. } = operation {
         let (mut area, mut moment) = (0.0, [0.0; 3]);
         for section in sections {
@@ -474,19 +475,19 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
             area += a;
             moment = add(moment, centre.map(|c| c * a));
         }
-        return Some((area, moment.map(|m| m / area)));
+        return (area > 0.0).then(|| (area, moment.map(|m| m / area)));
     }
     let sketch_id = operation.sketch()?;
     let Operation::Sketch(sketch) = &model.feature(sketch_id)?.operation else {
         return None;
     };
-    let diagnosed = model.diagnosed(sketch_id)?.ok()?;
-    let solution = diagnosed.outcome().ok()?;
-    let plane = match sketch.plane.origin() {
-        Some(origin) => SketchPlane::from(origin),
-        None => SketchPlane::Face(*model.frame(sketch_id)?),
-    };
     if let Operation::Hole { diameter, .. } = operation {
+        let diagnosed = model.diagnosed(sketch_id)?.ok()?;
+        let solution = diagnosed.outcome().ok()?;
+        let plane = match sketch.plane.origin() {
+            Some(origin) => SketchPlane::from(origin),
+            None => SketchPlane::Face(*model.frame(sketch_id)?),
+        };
         let points = crate::hole::hole_points(sketch);
         let mut sum = [0.0; 3];
         for point in &points {
@@ -500,9 +501,7 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
             sum.map(|c| c / n),
         ));
     }
-    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
-    let (area, centre) = profile.area_centre()?;
-    Some((area, plane.place(centre)))
+    sketch_centre(model, sketch_id, sketch)
 }
 
 /// The area of sketch `sketch_id`'s profile and its centre of area in 3D, on its plane as
