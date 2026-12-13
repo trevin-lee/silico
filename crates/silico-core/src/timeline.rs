@@ -251,10 +251,11 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
         .into_iter()
         .collect();
     // What each feature uses as it builds: what stands for each of its inputs, a suppressed
-    // one's base passed through (`document::suppression`), the sketch it sweeps, and, for a
-    // sketch on a face, the solids that blocked it, which its face was looked for in (the
-    // face's own feature, or what consumes it). A feature blocked through a suppressed one
-    // is blocked by what that one passes through.
+    // one's base passed through (`document::suppression`), the sketch it sweeps, the
+    // construction plane it's on, from, or about, and, for a sketch on a face or a
+    // construction plane, the solids that blocked it, which its face or references were
+    // looked for in (their own feature, or what consumes it). A feature blocked through a
+    // suppressed one is blocked by what that one passes through.
     let features = &model.document().features;
     let links = crate::document::suppression::Links::of(features);
     let place = |id: &FeatureId| links.place(id);
@@ -274,6 +275,7 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
                 inputs
                     .chain(f.operation.sketch())
                     .chain(f.operation.sections())
+                    .chain(f.operation.planes().into_iter().map(|(_, plane)| plane))
                     .chain(looked_in)
                     .collect(),
             )
@@ -348,20 +350,24 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
                 problems: 0,
                 warnings: 0,
             },
-            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) if unmeasured.contains(id) => {
+            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_)
+                if unmeasured.contains(id) =>
+            {
                 unknown
             }
-            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) => Mark {
-                health: if drifts > 0 {
-                    Health::Error
-                } else if warned > 0 {
-                    Health::Warning
-                } else {
-                    Health::Healthy
-                },
-                problems: drifts,
-                warnings: warned,
-            },
+            FeatureOutcome::Built { .. } | FeatureOutcome::Sketch(_) | FeatureOutcome::Plane(_) => {
+                Mark {
+                    health: if drifts > 0 {
+                        Health::Error
+                    } else if warned > 0 {
+                        Health::Warning
+                    } else {
+                        Health::Healthy
+                    },
+                    problems: drifts,
+                    warnings: warned,
+                }
+            }
         };
         marks.insert(id.clone(), mark);
     }

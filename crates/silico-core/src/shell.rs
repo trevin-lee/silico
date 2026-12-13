@@ -76,7 +76,7 @@ impl Shell<'_> {
             )
             .with_parameter("faces")
             .with_suggestion("keep at least one face of the solid"),
-            Refusal::NotOneSolid { solids, loose } => {
+            Refusal::NotOneSolid { solids, loose, .. } => {
                 let what = if loose.any() {
                     format!("{solids} solids and elements in none")
                 } else {
@@ -330,7 +330,15 @@ mod tests {
             ),
         ] {
             said(
-                &worded(Refusal::NotOneSolid { solids: 2, loose }, None, inside),
+                &worded(
+                    Refusal::NotOneSolid {
+                        operation: OcctOperation::ThickSolid,
+                        solids: 2,
+                        loose,
+                    },
+                    None,
+                    inside,
+                ),
                 ErrorCode::InvalidInput,
                 &format!("the shell hollows one solid, and bbbbbbbb's result is {what}"),
                 Some("base"),
