@@ -13,10 +13,10 @@ use std::time::Duration;
 
 pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
-    Distance, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind, ElementRef,
-    Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, History,
-    InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region, Reported,
-    ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
+    Distance, DraftedData, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind,
+    ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation,
+    History, InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region,
+    Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply};
 
@@ -586,6 +586,63 @@ fn copies_fault(history: &History, with_tool: bool) -> Option<String> {
                 named(1)
             )
         })
+}
+
+impl KernelRequest<DraftedData> {
+    /// `shape`, one solid, its `faces` (numbered from 1, as FreeCAD's `Face1`, ...) drafted
+    /// by `angle` (radians; its sign the side they lean to) about the plane through `point`
+    /// square to `normal`, pulled along `pull` (docs/ports/draft.md, §7.1). Every face tangent
+    /// to one listed is drafted with it, and `drafted` says which were. The history keeps every
+    /// element, one for one. Values a draft can't take (no face, a face twice, an angle at
+    /// OCCT's floor or a right angle, a point past reach, a normal or pull not a unit vector)
+    /// are refused, naming the parameter, before anything is sent.
+    pub fn draft(
+        shape: &ShapeData,
+        faces: &[u32],
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    ) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_draft(faces, angle, point, normal, pull) {
+            return Err(refused("draft", None, invalid));
+        }
+        let op = Op::Draft {
+            shape: shape.clone(),
+            faces: faces.to_vec(),
+            angle,
+            point,
+            normal,
+            pull,
+        };
+        Ok(Self::new(op, read_drafted))
+    }
+}
+
+/// Reads a draft's result: its history checked as any one-input operation's
+/// ([`read_built`]), then by a draft's own rule ([`DraftedData::fault`]: every element one
+/// for one, and `drafted` faces of the input's, in increasing order).
+fn read_drafted(name: &'static str, reply: Reply) -> Result<DraftedData, Error> {
+    match reply {
+        Reply::Drafted(drafted) => {
+            let problem = drafted
+                .built
+                .history
+                .validate(1)
+                .err()
+                .or_else(|| drafted.fault());
+            match problem {
+                None => Ok(drafted),
+                Some(problem) => Err(Error::new(
+                    ErrorCode::ProtocolError,
+                    format!("the kernel worker sent an inconsistent draft for {name}"),
+                )
+                .with_cause(problem)
+                .with_suggestion("start a new kernel worker")),
+            }
+        }
+        other => Err(unexpected(name, &other)),
+    }
 }
 
 impl KernelRequest<ShapeSummary> {
@@ -1479,6 +1536,21 @@ impl KernelWorker {
         self.run(KernelRequest::thick_solid(shape, faces, thickness, join)?)
     }
 
+    /// A draft ([`KernelRequest::draft`]).
+    pub fn draft(
+        &mut self,
+        shape: &ShapeData,
+        faces: &[u32],
+        angle: f64,
+        point: [f64; 3],
+        normal: [f64; 3],
+        pull: [f64; 3],
+    ) -> Result<DraftedData, Error> {
+        self.run(KernelRequest::draft(
+            shape, faces, angle, point, normal, pull,
+        )?)
+    }
+
     /// A move ([`KernelRequest::translate`]).
     pub fn translate(&mut self, shape: &ShapeData, offset: [f64; 3]) -> Result<BuiltData, Error> {
         self.run(KernelRequest::translate(shape, offset)?)
@@ -2146,6 +2218,7 @@ mod tests {
                     ],
                     solid_faces: Vec::new(),
                 },
+                cells: Vec::new(),
             },
         }
     }
@@ -2296,6 +2369,7 @@ mod tests {
                     edge_vertices,
                     solid_faces: vec![(1..=5).collect()],
                 },
+                cells: Vec::new(),
             },
         }
     }
@@ -2337,6 +2411,7 @@ mod tests {
                     edge_vertices: vec![vec![]; copies as usize],
                     solid_faces: vec![(1..=faces).collect()],
                 },
+                cells: Vec::new(),
             },
         }
     }

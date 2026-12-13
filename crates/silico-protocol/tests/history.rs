@@ -52,6 +52,7 @@ fn with_face(fate: ElementFate) -> History {
         result: RESULT,
         ends: Default::default(),
         topology: topology(),
+        cells: Vec::new(),
     }
 }
 
@@ -109,6 +110,7 @@ fn a_history_is_checked_for_every_kind_and_every_input() {
         result: RESULT,
         ends: Default::default(),
         topology: topology(),
+        cells: Vec::new(),
     };
     let edge = history(vec![input(vec![], vec![bad.clone()], vec![])]);
     assert!(edge.validate(1).unwrap_err().starts_with("input 1 Edge1"));
@@ -133,6 +135,7 @@ fn a_history_is_for_as_many_inputs_as_the_operation_had() {
         result: RESULT,
         ends: Default::default(),
         topology: topology(),
+        cells: Vec::new(),
     };
     assert!(none.validate(1).unwrap_err().contains("for 0 input shapes"));
     let one = with_face(ElementFate::default());
@@ -184,6 +187,7 @@ fn a_fate_is_read_from_its_own_kinds_list() {
         result: RESULT,
         ends: Default::default(),
         topology: topology(),
+        cells: Vec::new(),
     };
     let first = |kind| ElementRef { kind, index: 1 };
     assert_eq!(h.fate(0, first(ElementKind::Face)).unwrap().kept, Some(1));
@@ -347,4 +351,55 @@ fn a_histories_topology_fits_its_result() {
         let err = with(t).validate(1).unwrap_err();
         assert!(err.contains(says), "{err} (wanted {says})");
     }
+}
+
+#[test]
+fn a_copies_booleans_cells_name_only_its_inputs_each_set_once_in_order() {
+    // docs/ports/boolean-cells.md: each cell its holders, sorted without repeats, each an
+    // input of the operation; the sets sorted without repeats.
+    let with = |cells: Vec<Vec<u32>>| {
+        let mut h = with_face(fate(Some(1), vec![], vec![]));
+        h.inputs.push(InputHistory::default());
+        h.inputs.push(InputHistory::default());
+        h.cells = cells;
+        h
+    };
+    assert_eq!(with(vec![]).validate(3), Ok(()));
+    assert_eq!(
+        with(vec![vec![0], vec![0, 1], vec![0, 1, 2], vec![1], vec![2]]).validate(3),
+        Ok(())
+    );
+    assert_eq!(
+        with(vec![vec![0, 1], vec![0]]).validate(3),
+        Err("the cells aren't sorted, or repeat a set of holders".to_owned())
+    );
+    assert_eq!(
+        with(vec![vec![0], vec![0]]).validate(3),
+        Err("the cells aren't sorted, or repeat a set of holders".to_owned())
+    );
+    assert_eq!(
+        with(vec![vec![]]).validate(3),
+        Err("cell 1 has no input holding it".to_owned())
+    );
+    assert_eq!(
+        with(vec![vec![1, 0]]).validate(3),
+        Err("cell 1's holders aren't sorted, or repeat an input".to_owned())
+    );
+    // Named by its place in the list, counted from 1 as the inputs are, however many
+    // inputs hold it.
+    assert_eq!(
+        with(vec![vec![0], vec![1, 1]]).validate(3),
+        Err("cell 2's holders aren't sorted, or repeat an input".to_owned())
+    );
+    // Input 3 is the fourth, of an operation of three.
+    assert_eq!(
+        with(vec![vec![0, 3]]).validate(3),
+        Err("cell 1 is held by input 4, but the operation had 3".to_owned())
+    );
+    assert_eq!(with(vec![vec![0, 2]]).validate(3), Ok(()));
+    // The last input a cell could name, worded without overflowing.
+    assert_eq!(
+        with(vec![vec![0, u32::MAX]]).validate(3),
+        Err("cell 1 is held by input 4294967296, but the operation had 3".to_owned())
+    );
 }

@@ -143,7 +143,9 @@ pub enum InstanceState {
     Skipped,
     /// A step found its copy apart from the base, which refuses the pattern.
     OffBase,
-    /// A step found its copy changed nothing: none of its faces is in the result.
+    /// A step found its copy changed nothing: it removes or adds no piece the base and the
+    /// copies before it don't already (the boolean's cells), and none of its faces is in the
+    /// result but where an earlier input's is (docs/ports/boolean-cells.md).
     ChangedNothing,
     /// Built.
     Built,

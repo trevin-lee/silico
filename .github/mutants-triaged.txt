@@ -61,8 +61,6 @@ crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/profile.rs | regions | replace || with && | #98
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with += | #96
 crates/silico-core/src/recompute.rs | Engine<K>::serve | replace -= with /= | #96
-crates/silico-core/src/recompute.rs | Engine<K>::serve | replace == with != | #96
-crates/silico-core/src/recompute.rs | Engine<K>::serve | replace || with && | #96
 crates/silico-core/src/recompute.rs | EngineState::stop_older_solve | replace < with <= | #96
 crates/silico-core/src/recompute.rs | sweep_step | replace * with / | #84
 crates/silico-core/src/sketch.rs | Translation::gap | replace - with + | #118
@@ -407,6 +405,10 @@ crates/silico-core/src/document/sketch.rs | AxisToken::default_x | replace > wit
 crates/silico-core/src/recompute.rs | faces_at | replace < with <= | #344
 crates/silico-protocol/src/faces.rs | FaceFrame::from_normal | replace > with >= | #344
 crates/silico-protocol/src/faces.rs | FaceFrame::from_normal | replace < with <= | #339
+crates/silico-protocol/src/faces.rs | FaceFrame::on_plane | replace > with >= | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
+crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
 # The sketch tools (#335). `to_segment`'s `span > 0.0`: a span of 0 is a line of no length,
 # which lies within the pick tolerance only where its point does, and the pointer shares a
 # point before it looks at curves, so the foot is never read. `tangent_arc`'s `s > 0.0`: `s` is

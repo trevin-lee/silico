@@ -270,6 +270,7 @@ fn faces_history(
             edge_vertices,
             solid_faces: Vec::new(),
         },
+        cells: Vec::new(),
     }
 }
 

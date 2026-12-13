@@ -1047,6 +1047,24 @@ fn a_sketch_on_a_plane_feature_that_leaves_out_its_x_is_written_with_the_planes_
 }
 
 #[test]
+fn a_sketch_on_a_plane_feature_given_only_its_feature_is_refused_for_its_reversed_not_its_x() {
+    // `{"feature": ...}` alone is a plane feature's plane with its `x` left out, which the
+    // core fills in meanwhile, so what the reader refuses is the `reversed` it lacks, as for
+    // a face plane's; never the `x` the edit may leave out.
+    let plane = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Side", "method": {"type": "offset", "from": "yz", "distance": 20}, "reversed": false}"#;
+    let f = opened_on(planar_boxes(), &[cube(), plane.to_owned()]);
+    let (revision, text) = (f.revision(), f.text());
+    let answer = f.add(None, &sketch_on("s0000001", json!({"feature": "w0000001"})));
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(
+        answer["errors"][0]["message"], "plane has no reversed",
+        "{answer}"
+    );
+    assert_eq!(f.revision(), revision);
+    assert_eq!(f.text(), text);
+}
+
+#[test]
 fn a_sketch_on_a_plane_that_didnt_place_leaving_out_its_x_is_refused_naming_the_plane() {
     // A plane 5 from the cylinder's side, which the fake types no plane: broken, so its
     // default x isn't known, and a sketch added on it without x is refused, the edit not
