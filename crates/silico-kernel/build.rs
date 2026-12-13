@@ -158,6 +158,7 @@ fn main() -> BuildResult<()> {
         "cpp/bridge.cpp",
         "cpp/arc.h",
         "cpp/boolean.h",
+        "cpp/helix.h",
         "cpp/step.h",
         "cpp/step.cpp",
         "cxx_env.rs",
