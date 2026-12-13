@@ -270,7 +270,37 @@ A plane on a plane on a face is allowed, to any depth; each level is placed in t
 
 **`timeline`** shows a plane as a feature with no solid: its inputs the features its references name, its health built (placed), failed, or blocked. **Suppressing** a plane suppresses what uses it (sketches on it, planes on it, mirrors about it, and what they make), as M5.1's dependents. **Removing** a plane something uses is refused, naming both, as a sketch's removal is (A9); **moving** it after a user, or before a feature its references name, is refused as a cycle.
 
-**The `plane` read** (decision 7), a published read on the session's read lane, answered from the model's kept data, asking no worker: the plane's n and d, its frame for drawing (origin n·d, its `default_x` token, x and y), and `plane` null with the refusal in `plane_problem` when it wasn't placed, as `sketch` reports a face sketch. The app draws and picks planes from it, and an agent can check where a plane landed before sketching on it.
+**The `plane` read** (decision 7), a published read on the session's read lane, answered from the model's kept data, asking no worker: the plane's n and d, its frame for drawing (origin n·d, its `default_x` token, x and y), and `placed` null with the refusal in `plane_problem` when it wasn't placed, as `sketch` reports a face sketch's plane (`plane` is the request's field and the result's ID, as `sketch` and `pattern` name theirs). The app draws and picks planes from it, and an agent can check where a plane landed before sketching on it. A plane that isn't one, or is suppressed, is refused, naming `plane`, as `sketch` and `pattern` refuse theirs.
+
+Its examples (`commands/examples/plane/`), on a document of a sketch `s0000001`; P10r, `offset` 20 from `yz` `reversed`, as `w0000001`; a plane `w0000002` offset 1000000 from `xy`, and `w0000003` offset 1000000 from it, past the reach; and a plane `w0000004` offset 5 from `xy`, suppressed. The request, P10r read (its values section 7.3's table's), `w0000003` read, and the refusals of `s0000001` and `w0000004`:
+
+```json
+{"session": "s1", "model": "current", "plane": "w0000001"}
+```
+
+```json
+{
+  "plane": "w0000001",
+  "placed": {"normal": [-1, 0, 0], "offset": -20, "origin": [20, 0, 0], "default_x": "-y", "x": [0, -1, 0], "y": [0, 0, 1]},
+  "plane_problem": null
+}
+```
+
+```json
+{
+  "plane": "w0000003",
+  "placed": null,
+  "plane_problem": {"code": "invalid_input", "message": "plane w0000003 is 2000000 mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be", "feature": "w0000003", "elements": [], "elements_total": 0, "parameter": "method", "cause": null, "suggestion": "build the plane nearer the model's origin", "candidates": [], "ranking": [], "advice": null}
+}
+```
+
+```json
+{"code": "invalid_input", "message": "s0000001 is a sketch, not a construction plane", "feature": null, "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "name a construction plane of the document, by its ID", "candidates": ["w0000001", "w0000002", "w0000003", "w0000004"], "ranking": [], "advice": null}
+```
+
+```json
+{"code": "invalid_input", "message": "w0000004 is suppressed, so it isn't placed", "feature": "w0000004", "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "unsuppress w0000004 first (suppress_feature with suppressed false), or name a plane that isn't suppressed", "candidates": [], "ranking": [], "advice": null}
+```
 
 ### 7.5 Refusals
 
@@ -301,7 +331,7 @@ No error code is added. Each example is one member of an envelope's `errors`, in
 | A hinge that crosses `from`: \|h · n_from\| above 1e-7 | `invalid_input` | `method.hinge` | SolidWorks' two cases, and no third |
 | Two of the three points within 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "coincident" (P4b), by distance |
 | Three points on one line: the triangle's least height, twice its area over its longest side, at most 1e-7 mm | `invalid_input` | `method.points` | FreeCAD's "collinear" (P4), by distance, not FreeCAD's sine (decision 9) |
-| A plane more than √3 · 1e6 mm from the origin (\|d\|) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
+| A plane more than √3 · 1e6 mm from the origin (the length of n·d, measured as a frame's origin is) | `invalid_input` | `method` | a face sketch's reach (`MAX_FRAME_ORIGIN`) |
 | A referenced solid's feature failed or blocked | blocked | | M2.4 |
 
 Three points on one line:
@@ -353,7 +383,7 @@ All in mm and mm³, by hand.
 - **References:** a plane offset 5 from the pad's top is found again after the pad's length changes from 10 to 12 (z = 17); a plane offset from a side face, `p0000001.pad.Face(G s0000001.sketch.Edge.na000002)`, is `reference_broken`, nothing taken for it, once that line is deleted from the sketch and another drawn in its place, and everything on the plane is blocked. It has no candidates, as a fillet's edge named by a deleted line has none (M2.8): the new side's name shares no source with the old one's, and only an element numbered by its kind has a nearest.
 - **Refusals:** each of section 7.5's, with its message, from the gate and the rebuild; collinear points by distance: (0, 0, 0), (10, 0, 0), (20, 5e-8, 0) refused (its least height 2.5e-8), and (20, 3e-7, 0) taken (1.5e-7).
 - **Rounds:** a plane on a plane on a face of a pad of a sketch on a face rebuilds in the same rounds, and to the same bytes, in any thread order.
-- **The oracle** (`tests/oracle/planes.silico`, protected, added by the maintainer): each method built by FreeCAD 1.1.3 as a `PartDesign::Plane` (`FlatFace` with `AttachmentOffset` for `offset` and `angle`, `ThreePointsPlane`, `NormalToEdge` with `MapPathParameter`), with `MapReversed` set where Silico's normal is the other way; and each sketch on a plane attached `FlatFace` to the datum, with an `AttachmentOffset` that moves it only within the plane (a translation in x and y and a turn about z), which the harness checks, so the sketch landing on the same frame proves the planes coincide. That offset is written in the case by hand, from section 7.3's frame worked by hand for the case, never read from Silico's model, so the oracle checks Silico's origin and x as well as n and d. Then padded, and compared as every sketch-feature case is.
+- **The oracle** (`tests/oracle/planes.silico`, protected, added by the maintainer): each method built by FreeCAD 1.1.3 as a `PartDesign::Plane` (`FlatFace` with `AttachmentOffset` for `offset` and `angle`, `ThreePointsPlane`, `NormalToEdge` with `MapPathParameter`), with `MapReversed` set where Silico's normal is the other way; and each sketch on a plane attached `FlatFace` to the datum, with an `AttachmentOffset` that moves it only within the plane (a translation in x and y and a turn about z), which the harness checks, so the sketch landing on the same frame proves the planes coincide. That offset is written in the case by hand, from section 7.3's frame worked by hand for the case, never read from Silico's model, so the oracle checks Silico's origin and x as well as n and d. Then padded, and compared as every sketch-feature case is. Each plane's note and each sketch-on-a-plane's note ends with its attachment, `FreeCAD: offset X Y Z; axis X Y Z; angle A; reversed false.` (silico-oracle's `Attachment`), and the harness refuses a plane or a sketch on one whose note gives none, and a sketch's that leaves its datum's plane, from the note and again in FreeCAD's build. FreeCAD's frames, from its `Attacher.cpp`: `FlatFace` on a face or a datum takes the face's normal, turned round where OCCT holds the face reversed (so its outward one, as Silico's), and the support's own x by the legacy rule (F1's table, on the support's axes) and its origin the support's origin projected onto the plane; `ThreePointsPlane` the points' centroid and `NormalToEdge` the point on the edge, each with Y vertical's x (Z × n, or (1, 0, 0) n_z when n is ±Z), `NormalToEdge`'s normal the tangent reversed; and `MapReversed` turns z and x round before the `AttachmentOffset`, which is applied in the frame it gives.
 
 ## Proposed steps
 

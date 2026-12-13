@@ -1,0 +1,5 @@
+{
+  "plane": "w0000003",
+  "placed": null,
+  "plane_problem": {"code": "invalid_input", "message": "plane w0000003 is 2000000 mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be", "feature": "w0000003", "elements": [], "elements_total": 0, "parameter": "method", "cause": null, "suggestion": "build the plane nearer the model's origin", "candidates": [], "ranking": [], "advice": null}
+}

@@ -225,6 +225,29 @@ fn a_rectangle_on_a_plane_at_30_degrees_to_the_top_is_padded_where_the_note_has_
     // As numbers: (5, −3.848076, 10.665064), (0, −6.830127, 7.5) to (10, −0.866025,
     // 13.830127).
     assert_near(summary(&model, "p0000002").center[1], -3.848_076, 1e-6, "y");
+    // The `plane` read: the placement, and the frame of a sketch on it with `x` left out,
+    // `+x` (n nearest Z), so s0000002's, stored `+x`, bit for bit.
+    let read_matches = |model: &Model| {
+        let read = silico_core::command::plane::read(model, &id("w0000001")).unwrap();
+        let placed_read = read.placed.unwrap();
+        assert_eq!(
+            (placed_read.at.normal, placed_read.at.offset),
+            placed(model, "w0000001")
+        );
+        assert_eq!(placed_read.default_x.word(), "+x");
+        let drawn = placed_read.sketch_plane();
+        let [o, x, y, normal] = frame(model, "s0000002");
+        assert_eq!(
+            (
+                drawn.origin(),
+                drawn.x_axis(),
+                drawn.y_axis(),
+                drawn.normal()
+            ),
+            (o, x, y, normal)
+        );
+    };
+    read_matches(&model);
     // The plane reversed: n (0, 1/2, −√3/2), d −5√3, the same origin; the sketch's x +X as
     // stored, so its y = n × x = (0, −√3/2, −1/2), and the pad runs 5 along the flipped n:
     // its centre o + 5x + 2y + 2.5n = (5, −7√3/2 + 5/4, 13/2 − 5√3/4), its box (0,
@@ -247,6 +270,7 @@ fn a_rectangle_on_a_plane_at_30_degrees_to_the_top_is_padded_where_the_note_has_
         [10.0, -2.5 * SQRT3 + 2.5, 7.5],
     );
     assert_near(summary(&model, "p0000002").center[2], 4.334_936, 1e-6, "z");
+    read_matches(&model);
 }
 
 #[test]

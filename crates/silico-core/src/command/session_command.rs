@@ -51,12 +51,13 @@ pub enum SessionCommand {
     Redo,
     Diff,
     Pattern,
+    Plane,
 }
 
 impl SessionCommand {
     /// Every command that runs in a session, in the design's order (M4.1's, then M5.0's, then
-    /// `diff`, Fable's of 2026-11-04, then `pattern`, M6.5's).
-    pub const ALL: [SessionCommand; 40] = [
+    /// `diff`, Fable's of 2026-11-04, then `pattern`, M6.5's, then `plane`, Planes 2's).
+    pub const ALL: [SessionCommand; 41] = [
         SessionCommand::Close,
         SessionCommand::Begin,
         SessionCommand::Commit,
@@ -97,6 +98,7 @@ impl SessionCommand {
         SessionCommand::Redo,
         SessionCommand::Diff,
         SessionCommand::Pattern,
+        SessionCommand::Plane,
     ];
 
     /// The command it is, of every command ([`Command`]).
@@ -142,6 +144,7 @@ impl SessionCommand {
             SessionCommand::Redo => Command::Redo,
             SessionCommand::Diff => Command::Diff,
             SessionCommand::Pattern => Command::Pattern,
+            SessionCommand::Plane => Command::Plane,
         }
     }
 
@@ -261,12 +264,13 @@ pub enum ReadCommand {
     Sketch,
     Timeline,
     Pattern,
+    Plane,
 }
 
 impl ReadCommand {
     /// Every command that reads a model, in the design's order (that of
     /// [`SessionCommand::ALL`]).
-    pub const ALL: [ReadCommand; 11] = [
+    pub const ALL: [ReadCommand; 12] = [
         ReadCommand::Check,
         ReadCommand::Elements,
         ReadCommand::Query,
@@ -278,6 +282,7 @@ impl ReadCommand {
         ReadCommand::Meshes,
         ReadCommand::Sketch,
         ReadCommand::Pattern,
+        ReadCommand::Plane,
     ];
 
     /// The session command it is.
@@ -294,6 +299,7 @@ impl ReadCommand {
             ReadCommand::Sketch => SessionCommand::Sketch,
             ReadCommand::Timeline => SessionCommand::Timeline,
             ReadCommand::Pattern => SessionCommand::Pattern,
+            ReadCommand::Plane => SessionCommand::Plane,
         }
     }
 
