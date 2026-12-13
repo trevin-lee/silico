@@ -219,8 +219,9 @@ impl ProfilePlane {
 }
 
 /// Every point where `curve`, placed by `placing`, meets the profile's plane: lines by
-/// their heights at their ends, arcs and circles by the heights' sinusoid along them.
-fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane) -> Vec<f64> {
+/// their heights at their ends, arcs and circles by the heights' sinusoid along them. A line
+/// lying in the plane meets it all along: at its ends, and where it passes nearest `centre`.
+fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane, centre: Xyz) -> Vec<f64> {
     let l = length(curve);
     match *curve {
         Curve::Line { start, end } => {
@@ -229,7 +230,15 @@ fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane) -> Vec<f64>
                 plane.height(placing.point(end)),
             );
             if h0 == h1 {
-                return if h0 == 0.0 { vec![0.0] } else { Vec::new() };
+                if h0 != 0.0 {
+                    return Vec::new();
+                }
+                let (a, b) = (placing.point(start), placing.point(end));
+                let along = dot(sub(centre, a), sub(b, a)) / (l * l).max(f64::MIN_POSITIVE);
+                let nearest = along.clamp(0.0, 1.0) * l;
+                let mut found = vec![0.0, nearest, l];
+                found.dedup();
+                return found;
             }
             let t = h0 / (h0 - h1);
             if (0.0..=1.0).contains(&t) {
@@ -467,7 +476,7 @@ fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
     let mut before = 0.0;
     let mut met: Vec<(Meeting, f64)> = Vec::new();
     for (c, curve) in scene.curves.iter().enumerate() {
-        for along in meetings_of(curve, scene.placing, scene.plane) {
+        for along in meetings_of(curve, scene.placing, scene.plane, scene.centre) {
             let at = before + along;
             // A joint is met by the curves on both sides of it: once.
             let seen = met.iter().any(|&(_, m)| {
@@ -527,7 +536,7 @@ fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
             weigh(along);
         }
     }
-    for along in meetings_of(&scene.curves[c], scene.placing, scene.plane) {
+    for along in meetings_of(&scene.curves[c], scene.placing, scene.plane, scene.centre) {
         weigh(along);
     }
     let along = pick.map_or(meeting.along, |(along, _)| along);

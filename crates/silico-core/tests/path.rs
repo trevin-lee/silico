@@ -338,6 +338,29 @@ fn a_closed_path_meeting_the_plane_inside_at_no_point_or_two_or_touching_it_is_r
     );
 }
 
+#[test]
+fn a_closed_path_running_along_the_plane_over_the_profile_is_refused() {
+    // A stadium on XZ: its lower side the line z = 0 from (−10, 0) to (10, 0), right over a
+    // disc at the origin, its ends round arcs r 5 up to the line z = 10.
+    let mut d = on_xz(Draw::new());
+    let (a, b, c, e) = (
+        d.point(-10.0, 0.0),
+        d.point(10.0, 0.0),
+        d.point(10.0, 10.0),
+        d.point(-10.0, 10.0),
+    );
+    let (right, left) = (d.point(10.0, 5.0), d.point(-10.0, 5.0));
+    d.line(&a, &b);
+    d.arc(&right, &b, &c);
+    d.line(&c, &e);
+    d.arc(&left, &e, &a);
+    let along = follow(&d, &disc(0.0, 0.0, 2.0)).unwrap_err();
+    assert!(
+        along.contains("touches the profile's plane inside the profile on line"),
+        "{along}"
+    );
+}
+
 // --- Too tight (follow) -----------------------------------------------------------------
 
 /// A quarter arc of radius `r` about (r, 0), from the origin up to (r, r).
