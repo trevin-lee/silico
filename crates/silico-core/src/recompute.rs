@@ -139,6 +139,12 @@ pub struct Built {
     summary: Option<ShapeSummary>,
     refused: Option<Error>,
     described: Option<Described>,
+    /// A draft's step's drafted faces: the faces of its input OCCT gave a new surface, its
+    /// listed faces and the faces their tangent chains reached, numbered from 1 in the
+    /// input's face order, in increasing order (docs/ports/draft.md, decision 4); none for any
+    /// other step. Kept with the result, on disk too, so the `draft` read can say which faces
+    /// a draft drafted asking no worker.
+    drafted: Option<Arc<[u32]>>,
 }
 
 /// What became of a summarized shape's description. A description that couldn't be had
@@ -169,6 +175,7 @@ impl Built {
             summary,
             refused: None,
             described: None,
+            drafted: None,
         }
     }
 
@@ -184,7 +191,24 @@ impl Built {
             summary: None,
             refused: Some(refused),
             described: None,
+            drafted: None,
         }
+    }
+
+    /// This result, a draft step's, with the faces of its input the draft drafted
+    /// ([`drafted`](Self::drafted)).
+    pub(crate) fn with_drafted(self, drafted: impl Into<Arc<[u32]>>) -> Self {
+        Built {
+            drafted: Some(drafted.into()),
+            ..self
+        }
+    }
+
+    /// A draft step's drafted faces: the faces of its input OCCT gave a new surface, listed
+    /// or reached by tangency, numbered from 1 in the input's face order, in increasing
+    /// order; none for any other step.
+    pub fn drafted(&self) -> Option<&[u32]> {
+        self.drafted.as_deref()
     }
 
     /// The shape's summary, if it was measured.
@@ -751,6 +775,22 @@ impl Model {
     /// copy placed (the identity has none).
     pub fn pattern_verdicts(&self, id: &FeatureId) -> Option<&[StepVerdict]> {
         self.patterns.get(id).map(|verdicts| &**verdicts)
+    }
+
+    /// The faces draft `id` drafted (docs/ports/draft.md, decision 4): the faces of its base's
+    /// solid OCCT gave a new surface, those it lists and those their tangent chains reached,
+    /// numbered from 1 in the base's face order, in increasing order, as its step's result
+    /// keeps them (made, kept in memory, or read from the cache). None for a feature that
+    /// didn't build, or isn't a draft.
+    pub fn drafted(&self, id: &FeatureId) -> Option<&[u32]> {
+        match self.outcome(id)? {
+            FeatureOutcome::Built { built, .. } => built.drafted(),
+            FeatureOutcome::Failed(_)
+            | FeatureOutcome::Broken { .. }
+            | FeatureOutcome::Blocked { .. }
+            | FeatureOutcome::Sketch(_)
+            | FeatureOutcome::Suppressed => None,
+        }
     }
 
     /// The feature whose solid the feature `id` builds on, its `base` as its rebuild took it:
@@ -7405,7 +7445,8 @@ impl<K: Kernel + 'static> Engine<K> {
                 data.built.shape,
                 Some(data.built.history),
                 None,
-            )))),
+            )
+            .with_drafted(data.drafted)))),
             Outcome::Done(Err(error)) => {
                 // Why OCCT refused to add a face, where the face it blamed says.
                 let why = match crate::draft::blamed_face(&error).map(describe) {

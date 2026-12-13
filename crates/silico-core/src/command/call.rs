@@ -29,6 +29,7 @@ use std::time::Duration;
 use super::meshes::MeshesRead;
 use super::render::Rendering;
 use super::session::WeakSessions;
+use super::wire::draft::DraftRequest;
 use super::wire::drag::{DragBeginRequest, DragEndRequest, DragMoveRequest};
 use super::wire::edits::{
     AddFeatureRequest, MoveFeatureRequest, RemoveFeatureRequest, ReplaceTextRequest,
@@ -111,13 +112,15 @@ pub enum Command {
     Diff,
     Pattern,
     HoleSizes,
+    Draft,
 }
 
 impl Command {
     /// Every command, in the design's order: M4.1's (section 7), then M5.0's (its section
     /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5), then
-    /// `hole_sizes` (docs/ports/hole.md, decision 4).
-    pub const ALL: [Command; 47] = [
+    /// `hole_sizes` (docs/ports/hole.md, decision 4), then `draft` (M6.16, docs/ports/draft.md,
+    /// decision 4).
+    pub const ALL: [Command; 48] = [
         Command::Version,
         Command::Open,
         Command::Close,
@@ -165,6 +168,7 @@ impl Command {
         Command::Diff,
         Command::Pattern,
         Command::HoleSizes,
+        Command::Draft,
     ];
 
     /// The command's name, as requests and tools give it.
@@ -217,6 +221,7 @@ impl Command {
             Command::Diff => "diff",
             Command::Pattern => "pattern",
             Command::HoleSizes => "hole_sizes",
+            Command::Draft => "draft",
         }
     }
 
@@ -281,7 +286,8 @@ impl Command {
             | Command::Undo
             | Command::Redo
             | Command::Diff
-            | Command::Pattern => false,
+            | Command::Pattern
+            | Command::Draft => false,
         }
     }
 }
@@ -808,6 +814,9 @@ impl<P: Clients + 'static> Sessions<P> {
             },
             Command::Pattern => typed(named, PatternRequest::read(request), |r| {
                 self.pattern(&r.session, r.model, r.pattern)
+            }),
+            Command::Draft => typed(named, DraftRequest::read(request), |r| {
+                self.draft(&r.session, r.model, r.draft)
             }),
         }
     }

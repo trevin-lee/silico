@@ -66,6 +66,8 @@ mod adversarial_validate;
 mod described;
 #[path = "draft_document.rs"]
 mod draft_document;
+#[path = "draft_read.rs"]
+mod draft_read;
 #[path = "draft_rebuild.rs"]
 mod draft_rebuild;
 #[path = "entries.rs"]

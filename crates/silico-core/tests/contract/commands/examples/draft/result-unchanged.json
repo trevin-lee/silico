@@ -1,0 +1,12 @@
+{
+  "draft": "d0000002",
+  "angle": 10,
+  "reversed": false,
+  "neutral": {"point": [0, 0, 0], "normal": [0, 0, 1]},
+  "faces": [
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000002)", "state": "unchanged"},
+    {"name": "p0000001.pad.Face(G s0000001.sketch.Edge.na000004)", "state": "named"}
+  ],
+  "problems": [],
+  "problems_total": 0
+}

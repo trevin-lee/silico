@@ -21,6 +21,7 @@ use crate::kernel::Kernel;
 use crate::recompute::{Model, Recompute, RunOutcome, Save};
 
 mod call;
+pub mod draft;
 mod edit;
 pub mod elements;
 pub mod export;

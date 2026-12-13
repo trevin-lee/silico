@@ -51,6 +51,8 @@ mod adversarial_sweep_faces;
 mod adversarial_type_words;
 #[path = "draft_documents.rs"]
 mod draft_documents;
+#[path = "draft_read.rs"]
+mod draft_read;
 #[path = "face_sketches.rs"]
 mod face_sketches;
 #[path = "history.rs"]
