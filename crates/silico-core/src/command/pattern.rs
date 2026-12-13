@@ -17,10 +17,11 @@ use std::collections::BTreeSet;
 use silico_protocol::{Axis, Rigid, SketchPlane, vec3};
 
 use super::elements::{built, solid, summarized, worded};
+use super::feature_read::{self, Gathered, bug};
 use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{
-    Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PROBLEMS_LISTED, PatternFeature,
+    Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PatternFeature,
 };
 use crate::kernel::{Clients, ElementKind};
 use crate::naming::Instance;
@@ -82,14 +83,13 @@ pub struct PatternRead {
     /// resolve.
     pub instances: Vec<InstanceRead>,
     /// The pattern's own problems, as `check` gives them, the first
-    /// [`PROBLEMS_LISTED`]: none when it built.
+    /// [`PROBLEMS_LISTED`](crate::document::PROBLEMS_LISTED): none when it built.
     pub problems: Vec<Error>,
     /// How many problems there are, listed or not.
     pub problems_total: u64,
 }
 
-/// A point in global coordinates, each coordinate rounded to the nanometre.
-pub type Point = [Length; 3];
+pub use super::feature_read::Point;
 
 /// One direction of a linear pattern, resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,41 +172,12 @@ impl InstanceState {
     }
 }
 
-/// The problems a read gathers: the pattern's own, as `check` gives them, then any the read
-/// meets that they don't hold already; the first [`PROBLEMS_LISTED`] listed, every one
-/// counted.
-struct Gathered {
-    errors: Vec<Error>,
-    total: u64,
-}
-
-impl Gathered {
-    fn add(&mut self, error: Error) {
-        if self.errors.contains(&error) {
-            return;
-        }
-        if self.errors.len() < PROBLEMS_LISTED {
-            self.errors.push(error);
-        }
-        self.total += 1;
-    }
-}
-
 /// The pattern `id` of `model`, as its rebuild built it ([`PatternRead`]): what `pattern`
 /// answers from the model it reads, refused as it refuses.
 pub fn read(model: &Model, id: &FeatureId) -> Result<PatternRead, Problems> {
     let (operation, kind) = pattern_of(model, id)?;
     // Its own problems, as a read of its solid gives them: none when it built.
-    let mut problems = match built(model, id, false) {
-        Ok(_) => Gathered {
-            errors: Vec::new(),
-            total: 0,
-        },
-        Err(refused) => Gathered {
-            errors: refused.errors().to_vec(),
-            total: refused.total(),
-        },
-    };
+    let mut problems = Gathered::of(model, id);
     let base = model.standing_base(id);
     let resolved = match base {
         Some(base) => resolved(model, id, operation, base),
@@ -669,18 +640,11 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// `point`, each coordinate rounded to the nanometre, once.
 fn rounded(point: [f64; 3]) -> Result<Point, Problems> {
-    Ok([length(point[0])?, length(point[1])?, length(point[2])?])
+    feature_read::rounded(point, "pattern")
 }
 
 fn length(mm: f64) -> Result<Length, Problems> {
-    Length::rounded(mm).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("a pattern's read worked out a length of {mm} mm, which isn't one"),
-        )
-        .with_suggestion(SILICO_BUG)
-        .into()
-    })
+    feature_read::length(mm, "pattern")
 }
 
 fn angle(degrees: f64) -> Result<Angle, Problems> {
@@ -692,13 +656,6 @@ fn angle(degrees: f64) -> Result<Angle, Problems> {
         .with_suggestion(SILICO_BUG)
         .into()
     })
-}
-
-/// A bug's refusal, naming `feature`.
-fn bug(feature: &FeatureId, what: &str) -> Error {
-    Error::new(ErrorCode::Internal, format!("{feature}: {what}"))
-        .with_feature(feature.as_str())
-        .with_suggestion(SILICO_BUG)
 }
 
 #[cfg(test)]
@@ -821,24 +778,6 @@ mod tests {
             )),
             [1.0, 4.0, 3.0]
         );
-    }
-
-    #[test]
-    fn the_problems_a_read_gathers_are_each_listed_once_the_first_hundred_and_all_counted() {
-        let error = |n: usize| Error::new(ErrorCode::InvalidInput, format!("problem {n}"));
-        let mut gathered = Gathered {
-            errors: vec![error(0)],
-            total: 1,
-        };
-        // One already listed isn't listed again, nor counted.
-        gathered.add(error(0));
-        assert_eq!((gathered.errors.len(), gathered.total), (1, 1));
-        for n in 1..=PROBLEMS_LISTED {
-            gathered.add(error(n));
-        }
-        assert_eq!(gathered.errors.len(), PROBLEMS_LISTED);
-        assert_eq!(gathered.total, PROBLEMS_LISTED as u64 + 1);
-        assert_eq!(gathered.errors.last(), Some(&error(PROBLEMS_LISTED - 1)));
     }
 
     #[test]

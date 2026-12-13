@@ -19,6 +19,7 @@ pub mod frame;
 mod helix;
 mod history;
 mod loft;
+mod path;
 mod primitive;
 mod profile;
 mod refusal;
@@ -47,6 +48,7 @@ pub use distance::{
 };
 pub use draft::{
     DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_refusal,
+    drafted_fault,
 };
 pub use export::{
     DEFAULT_EXPORT_TOLERANCE, ExportMesh, MAX_EXPORT_TOLERANCE, MAX_EXPORT_TRIANGLES,
@@ -76,6 +78,7 @@ pub use loft::{
     FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_EDGES, MAX_LOFT_SECTIONS,
     check_loft, check_loft_points, loft_sections_refusal,
 };
+pub use path::{PipeStatus, SweepOrientation, SweepPath, check_sweep, loop_name};
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
     Primitive, SIZE_FIELD, check_offset, format_number, mesh_floor,
@@ -374,19 +377,25 @@ pub enum Op {
         thickness: f64,
         join: ThickJoin,
     },
-    /// A solid through `sections` in order (docs/ports/loft.md, §7, *The kernel request*):
-    /// OCCT's `BRepOffsetAPI_ThruSections`, ruled or smoothed, at most degree 5, its matching
-    /// off, on one thread, one loft of the outer loops and one of the holes, a closed loft
-    /// through the first section again. The values are checked by [`check_loft`] and the
-    /// sections' faces by [`loft_sections_refusal`]. Replies with [`Reply::Built`], whose
-    /// history has section k as input k (a point a vertex): each loop's edge generating the
-    /// walls it bounds (ruled) or the wall through its column (smoothed), each vertex its side
-    /// edges, the first section's face modified into the first end face, and the last
-    /// generating the last.
-    Loft {
-        sections: Vec<LoftSection>,
-        ruled: bool,
-        closed: bool,
+    /// `faces`, one face (a profile's region, as [`Op::MakeFaces`] makes it), swept along
+    /// `path` (docs/ports/sweep.md, §7): each of its loops by OCCT's
+    /// `BRepOffsetAPI_MakePipeShell`, set up as FreeCAD's PartDesign Pipe sets it, turning as
+    /// `orientation` says, on one thread, the ends faced and the solid assembled, nothing sewn.
+    /// An open path starts at its first curve's start; on a closed one OCCT places each loop.
+    /// `placement` says where the core finds the path crosses the profile's plane, as a
+    /// distance along the path from its first point, where each of the face's loops must be
+    /// placed: a loop OCCT would place elsewhere is refused before anything is swept
+    /// ([`Refusal::LoopMisplaced`]). The values are checked by [`check_sweep`]. Replies with
+    /// [`Reply::Built`], whose history is OCCT's alone, its raw form: the face as input 0 and
+    /// the path as input 1 (its curves as edges, its points as vertices, [`SweepPath`]), each
+    /// element generating what OCCT's makers say, and an open path's start and end faces as
+    /// its `ends`. The core pairs it ([`History::paired_path_sweep`]) and checks the pairs
+    /// ([`History::checked_path_sweep`]); the worker never does.
+    Sweep {
+        faces: ShapeData,
+        path: SweepPath,
+        orientation: SweepOrientation,
+        placement: f64,
     },
     /// `shape`, one solid, its `faces` (numbered from 1 in `TopExp::MapShapes` order, as a
     /// fillet's edges) drafted by `angle` radians about the plane through `point` square to
@@ -421,6 +430,20 @@ pub enum Op {
         part: f64,
         hand: Hand,
         reversed: bool,
+    },
+    /// A solid through `sections` in order (docs/ports/loft.md, §7, *The kernel request*):
+    /// OCCT's `BRepOffsetAPI_ThruSections`, ruled or smoothed, at most degree 5, its matching
+    /// off, on one thread, one loft of the outer loops and one of the holes, a closed loft
+    /// through the first section again. The values are checked by [`check_loft`] and the
+    /// sections' faces by [`loft_sections_refusal`]. Replies with [`Reply::Built`], whose
+    /// history has section k as input k (a point a vertex): each loop's edge generating the
+    /// walls it bounds (ruled) or the wall through its column (smoothed), each vertex its side
+    /// edges, the first section's face modified into the first end face, and the last
+    /// generating the last.
+    Loft {
+        sections: Vec<LoftSection>,
+        ruled: bool,
+        closed: bool,
     },
 }
 
@@ -460,9 +483,10 @@ impl Op {
             },
             Op::Revolution { .. } => "Revolution",
             Op::ThickSolid { .. } => "ThickSolid",
-            Op::Loft { .. } => "Loft",
+            Op::Sweep { .. } => "Sweep",
             Op::Draft { .. } => "Draft",
             Op::HelixSweep { .. } => "HelixSweep",
+            Op::Loft { .. } => "Loft",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }

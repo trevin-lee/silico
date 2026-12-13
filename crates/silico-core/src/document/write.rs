@@ -374,6 +374,19 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             ("direction", Out::Str(direction.as_str())),
             ("join", Out::Str(join.as_str())),
         ],
+        Operation::Draft {
+            base,
+            faces,
+            angle,
+            neutral,
+            reversed,
+        } => vec![
+            ("base", reference(base)),
+            names("faces", faces),
+            ("angle", self::angle(*angle)),
+            ("neutral", Out::Str(neutral.as_str())),
+            ("reversed", boolean(*reversed)),
+        ],
         Operation::Pad {
             base,
             sketch,
@@ -658,6 +671,7 @@ fn sweep<'a>(
                 ExtentValue::Length(length) => number(length),
                 ExtentValue::Angle(value) => angle(value),
                 ExtentValue::Reversed(reversed) => boolean(reversed),
+                ExtentValue::Turns(turns) => Out::Raw(turns.to_string()),
             },
         )
     }));

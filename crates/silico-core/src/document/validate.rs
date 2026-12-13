@@ -27,13 +27,14 @@ use silico_protocol::{
     ChamferSize, MAX_LENGTH, MAX_LOFT_SECTIONS, check_fillet_radius, check_offset, format_number,
 };
 
+use super::draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG};
 use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
-    Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, ID_LENGTH, NameField,
-    NamingScheme, Operation, PadExtent, PocketExtent,
+    Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, HelixTurns, ID_LENGTH,
+    NameField, NamingScheme, Operation, PadExtent, PocketExtent,
 };
-use super::quantity::Length;
+use super::quantity::{Length, Proportion};
 use super::sketch::ElementKind as SketchElement;
 use crate::naming::{Maker, Name, OpCode, TypeWord};
 use crate::{Error, ErrorCode};
@@ -56,6 +57,12 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
 const HELIX_PARTS: i64 = 100_000;
+
+/// A turn's billionths, as a proportion counts them.
+const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
+
+/// The most turns a helix's `turns` may give, in billionths.
+const MAX_TURN_BILLIONTHS: i64 = MAX_DOCUMENT_HELIX_TURNS as i64 * TURN_BILLIONTHS;
 
 /// Why a document isn't valid: its problems, in timeline order, as `invalid_input` errors
 /// naming the feature and the field.
@@ -300,6 +307,16 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         )
                     }),
                     ExtentValue::Reversed(_) => {}
+                    ExtentValue::Turns(turns) if (1..=MAX_TURN_BILLIONTHS).contains(&turns.billionths()) => {}
+                    ExtentValue::Turns(turns) => problems.add(|| {
+                        refuse(
+                            &parameter,
+                            format!(
+                                "{what} {parameter} must be a number of turns above 0 and at most {MAX_DOCUMENT_HELIX_TURNS}, got {turns}"
+                            ),
+                            format!("give the {what} a valid {parameter}"),
+                        )
+                    }),
                 }
             }
             // Two sides, each valid alone: the prism is as long as both.
@@ -324,59 +341,24 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 });
             }
         }
-        // A helix's turns, worked out from its pitch and height in nanometres, each valid
-        // alone: at most 100, and a last part turn none or at least 1e-5 of a turn, never
-        // snapped (docs/ports/helix.md, section 7.4).
-        if let Some(Extent::Helix(HelixExtent::PitchHeight { pitch, height, .. })) =
-            feature.operation.extent()
-            && (1..=MAX_SWEEP_NM).contains(&pitch.nm())
-            && (1..=MAX_SWEEP_NM).contains(&height.nm())
+        // A helix's turns, worked out from the file's integers, its values each valid alone:
+        // at most 100, a last part turn none or at least 1e-5 of a turn, never snapped, and
+        // a derived pitch or height a length a document could hold (docs/ports/helix.md,
+        // section 7.4).
+        if let Some(Extent::Helix(extent)) = feature.operation.extent()
+            && Extent::Helix(extent)
+                .values()
+                .iter()
+                .all(|(_, value)| match *value {
+                    ExtentValue::Length(length) => (1..=MAX_SWEEP_NM).contains(&length.nm()),
+                    ExtentValue::Turns(turns) => {
+                        (1..=MAX_TURN_BILLIONTHS).contains(&turns.billionths())
+                    }
+                    ExtentValue::Angle(_) | ExtentValue::Reversed(_) => true,
+                })
+            && let Some(turns) = extent.turns()
         {
-            let (p, h) = (pitch.nm(), height.nm());
-            let (whole, rest) = (h / p, h % p);
-            if h > i64::from(MAX_DOCUMENT_HELIX_TURNS) * p {
-                problems.add(|| {
-                    refuse(
-                        "extent.height",
-                        format!(
-                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_DOCUMENT_HELIX_TURNS} turns, the most a helix may make"
-                        ),
-                        format!(
-                            "make the height at most {} mm, or the pitch larger",
-                            Length::from_nm(i64::from(MAX_DOCUMENT_HELIX_TURNS) * p)
-                        ),
-                    )
-                });
-            } else if rest > 0 && rest * HELIX_PARTS < p {
-                let least = whole * p + (p + HELIX_PARTS - 1) / HELIX_PARTS;
-                let turns = if whole == 1 { "turn" } else { "turns" };
-                problems.add(|| {
-                    refuse(
-                        "extent.height",
-                        format!(
-                            "{what} {}'s last part turn is {} of a turn, {} mm of its {pitch} mm pitch; a part turn must be at least 0.00001",
-                            feature.id,
-                            part_of_turn(rest, p),
-                            Length::from_nm(rest)
-                        ),
-                        if whole == 0 {
-                            format!("make the height at least {} mm", Length::from_nm(least))
-                        } else if least > MAX_SWEEP_NM {
-                            // The next part turn the gate takes is past a kilometre.
-                            format!(
-                                "a height of {} mm ({whole} {turns})",
-                                Length::from_nm(whole * p)
-                            )
-                        } else {
-                            format!(
-                                "a height of {} mm ({whole} {turns}), or at least {} mm",
-                                Length::from_nm(whole * p),
-                                Length::from_nm(least)
-                            )
-                        },
-                    )
-                });
-            }
+            helix_turns(&mut problems, &refuse, what, &feature.id, extent, turns);
         }
         // A hole's values, each alone, then, if they pass, a blind hole's as they draw
         // together, as the kernel would take them (docs/ports/hole.md, section 7.5).
@@ -463,6 +445,55 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                         format!(
                             "name at least one face of {base}'s solid to remove, as query or elements gives it"
                         ),
+                    )
+                });
+            }
+        }
+        // A draft's angle, above OCCT's floor of 1e-4 radians and below a right angle, in
+        // the file's nanodegrees; its faces, at least one; and its neutral face, if it names
+        // one, not among them: a face drafted about its own plane, which OCCT refuses as
+        // parallel (docs/ports/draft.md, section 7.3).
+        if let Operation::Draft {
+            base,
+            faces,
+            angle,
+            neutral,
+            ..
+        } = &feature.operation
+        {
+            if !(MIN_DRAFT_NDEG..=MAX_DRAFT_NDEG).contains(&angle.ndeg()) {
+                problems.add(|| {
+                    refuse(
+                        "angle",
+                        format!(
+                            "draft angle must be above 1e-4 radians (0.005729578°) and below 90°, got {angle}"
+                        ),
+                        "give the draft an angle between 0.005729578° and 90°; to lean the faces the other way, set reversed".to_owned(),
+                    )
+                });
+            }
+            if faces.is_empty() {
+                problems.add(|| {
+                    refuse(
+                        "faces",
+                        format!("draft {} drafts no face", feature.id),
+                        format!(
+                            "name at least one face of {base}'s solid to draft, as query or elements gives it"
+                        ),
+                    )
+                });
+            }
+            if let Some(name) = neutral.name()
+                && let Some(i) = faces.iter().position(|face| face == name)
+            {
+                problems.add(|| {
+                    refuse(
+                        "neutral",
+                        format!(
+                            "neutral, {}, is faces.{i}, a face the draft drafts: a face can't turn about its own plane",
+                            shown(name.as_str())
+                        ),
+                        "draft the face about another plane, or leave it out of faces".to_owned(),
                     )
                 });
             }
@@ -558,6 +589,9 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 None if matches!(field, NameField::Removed(_)) => {
                     "write the face's name as Silico names it (feature.type.Face(...)), of the face of the base's solid to remove"
                 }
+                None if matches!(field, NameField::Drafted(_)) => {
+                    "write the face's name as Silico names it (feature.type.Face(...)), of a face of the base's solid to draft"
+                }
                 None if matches!(field, NameField::Point(_)) => {
                     "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it"
                 }
@@ -574,6 +608,25 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
+                continue;
+            }
+            // A feature's ID as a draft's neutral plane: a plane feature's comes after
+            // construction planes are placed (Fable, 2026-12-13), so none is taken yet.
+            if field == NameField::Neutral
+                && let Some(at) = FeatureId::new(stored.as_str()).and_then(|id| holder(&id))
+            {
+                problems.add(|| {
+                    refuse(
+                        &parameter,
+                        format!(
+                            "neutral, {}, is {}, a {}: a draft's neutral plane is xy, xz, yz, or a planar face by its name, not a feature",
+                            shown(stored.as_str()),
+                            label(at),
+                            features[at].operation.type_name()
+                        ),
+                        "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid".to_owned(),
+                    )
+                });
                 continue;
             }
             // An element of a plane, which has none: a plane is named by its ID. A name that
@@ -707,7 +760,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             let (i, list, kind) = match field {
                 NameField::Edge(i) => (i, "edges", "edge"),
-                NameField::Removed(i) => (i, "faces", "face"),
+                NameField::Removed(i) | NameField::Drafted(i) => (i, "faces", "face"),
                 _ => continue,
             };
             if let Some(&j) = first_place.get(stored.as_str()) {
@@ -1151,9 +1204,15 @@ impl PatternField {
                 "give x, y, or z (the model's axes through the origin), or name a straight edge",
                 "name a straight edge, as elements or query gives it, or give x, y, or z",
             ),
+            NameField::Neutral => (
+                "xy, xz, or yz",
+                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid",
+                "name a planar face, as elements or query gives it, or give xy, xz, or yz",
+            ),
             NameField::Edge(_)
             | NameField::Face
             | NameField::Removed(_)
+            | NameField::Drafted(_)
             | NameField::Point(_)
             | NameField::SquareTo => return None,
         };
@@ -1194,12 +1253,18 @@ impl PatternField {
                     format!("give the plane's normal, {normal}, or {named}"),
                 ))
             }
-            NameField::Plane | NameField::From => {
+            NameField::Plane | NameField::From | NameField::Neutral => {
                 let square = super::OriginAxis::new(text)?.square_plane();
-                let is = if self.field == NameField::Plane {
-                    "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
-                } else {
-                    "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
+                let is = match self.field {
+                    NameField::Plane => {
+                        "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
+                    }
+                    NameField::Neutral => {
+                        "a neutral plane is xy, xz, yz, or a planar face by its name"
+                    }
+                    _ => {
+                        "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
+                    }
                 };
                 Some((
                     format!("{parameter}, {shown}, is an origin axis: {is}"),
@@ -1221,6 +1286,7 @@ impl PatternField {
             NameField::Edge(_)
             | NameField::Face
             | NameField::Removed(_)
+            | NameField::Drafted(_)
             | NameField::Point(_)
             | NameField::SquareTo => None,
         }
@@ -1359,9 +1425,254 @@ impl Problems {
     }
 }
 
-/// `rest` nanometres of a `pitch`-nanometre turn, `0 < rest < pitch`, as a decimal fraction
-/// of a turn for a message, by long division in integers to its third significant digit,
-/// cut there, its trailing zeros dropped: 1 of 1000000 is `0.000001`.
+/// The turns nearest `billionths` that the gate takes, rounded `up` or down: a whole
+/// number of turns, or one with at least a hundred-thousandth of one more, above 0 and at
+/// most 100; `None` where there's none that side. So no suggestion offers turns the gate
+/// would refuse.
+pub(crate) fn takeable_turns(billionths: i128, up: bool) -> Option<Proportion> {
+    let per = i128::from(TURN_BILLIONTHS);
+    let least = per / i128::from(HELIX_PARTS);
+    // Turns outside the range round into it from their side, if that's toward it.
+    let billionths = if up {
+        billionths.max(1)
+    } else {
+        billionths.min(i128::from(MAX_TURN_BILLIONTHS))
+    };
+    let (whole, rest) = (billionths.div_euclid(per), billionths.rem_euclid(per));
+    let taken = if rest == 0 || rest >= least {
+        billionths
+    } else if up {
+        whole * per + least
+    } else {
+        whole * per
+    };
+    if (1..=i128::from(MAX_TURN_BILLIONTHS)).contains(&taken) {
+        i64::try_from(taken).ok().map(Proportion::from_billionths)
+    } else {
+        None
+    }
+}
+
+/// The largest pitch, in whole nanometres, at most `steepest`, that the gate takes for a
+/// `pitch_height` helix `height` nanometres high: at most 100 turns, its last part turn none
+/// or at least 1e-5 of one; `None` where there's none (a height over 100 of `steepest`).
+/// Where `steepest` leaves a sliver of `n` whole turns, the largest in its band of `n`
+/// turns that doesn't is H / (n + 1e-5), rounded down.
+pub(crate) fn takeable_pitch(height: i64, steepest: i64) -> Option<i64> {
+    let (h, s) = (i128::from(height), i128::from(steepest));
+    let parts = i128::from(HELIX_PARTS);
+    let takes = |p: i128| {
+        p >= 1 && h <= i128::from(MAX_DOCUMENT_HELIX_TURNS) * p && {
+            let rest = h % p;
+            rest == 0 || rest * parts >= p
+        }
+    };
+    let pitch = if takes(s) {
+        s
+    } else {
+        h * parts / ((h / s.max(1)) * parts + 1)
+    };
+    (pitch <= s && takes(pitch))
+        .then(|| i64::try_from(pitch).ok())
+        .flatten()
+}
+
+/// A turn form's derived length problem: what's wrong with it, and the suggestion, each
+/// turns it offers ones the gate takes.
+struct Derived {
+    wrong: String,
+    suggestion: String,
+}
+
+/// A helix's turns, by its extent's form, each problem added to `problems`: more than 100
+/// (`pitch_height`'s; the turn forms' range is their `turns`'), a derived pitch or height a
+/// document couldn't hold, and a last part turn under 1e-5 of one.
+fn helix_turns(
+    problems: &mut Problems,
+    refuse: &impl Fn(&str, String, String) -> Error,
+    what: &str,
+    id: &FeatureId,
+    extent: HelixExtent,
+    turns: HelixTurns,
+) {
+    let HelixTurns {
+        whole,
+        rest,
+        per_turn,
+        ..
+    } = turns;
+    let per = i128::from(TURN_BILLIONTHS);
+    let km = i128::from(MAX_SWEEP_NM);
+    match extent {
+        HelixExtent::PitchHeight { pitch, height, .. } => {
+            let p = pitch.nm();
+            if height.nm() > i64::from(MAX_DOCUMENT_HELIX_TURNS) * p {
+                problems.add(|| {
+                    refuse(
+                        "extent.height",
+                        format!(
+                            "{what} extent.height {height} mm at a pitch of {pitch} mm makes more than {MAX_DOCUMENT_HELIX_TURNS} turns, the most a helix may make"
+                        ),
+                        format!(
+                            "make the height at most {} mm, or the pitch larger",
+                            Length::from_nm(i64::from(MAX_DOCUMENT_HELIX_TURNS) * p)
+                        ),
+                    )
+                });
+                return;
+            }
+        }
+        HelixExtent::PitchTurns {
+            pitch, turns: t, ..
+        } => {
+            let p = i128::from(pitch.nm());
+            let derived = if turns.height.above(MAX_SWEEP_NM) {
+                // The most turns that keep the height within a kilometre, rounded down.
+                Some(Derived {
+                    wrong: format!(
+                        "more than the {} mm (a kilometre) a helix may rise",
+                        format_number(MAX_LENGTH)
+                    ),
+                    suggestion: match takeable_turns(km * per / p, false) {
+                        Some(most) => {
+                            format!("make the turns at most {most}, or the pitch smaller")
+                        }
+                        None => "make the pitch smaller".to_owned(),
+                    },
+                })
+            } else {
+                None
+            };
+            if let Some(Derived { wrong, suggestion }) = derived {
+                problems.add(|| {
+                    refuse(
+                        "extent.turns",
+                        format!(
+                            "{what} extent.turns {t} at a pitch of {pitch} mm makes a height of {} mm, {wrong}",
+                            turns.height.text()
+                        ),
+                        suggestion,
+                    )
+                });
+                return;
+            }
+        }
+        HelixExtent::HeightTurns {
+            height, turns: t, ..
+        } => {
+            let h = i128::from(height.nm()) * per;
+            let derived = if turns.pitch.above(MAX_SWEEP_NM) {
+                // The fewest turns that keep the pitch within a kilometre, rounded up.
+                Some(Derived {
+                    wrong: format!(
+                        "more than the {} mm (a kilometre) a helix's pitch may be",
+                        format_number(MAX_LENGTH)
+                    ),
+                    suggestion: match takeable_turns((h + km - 1) / km, true) {
+                        Some(fewest) => {
+                            format!("make the turns at least {fewest}, or the height smaller")
+                        }
+                        None => "make the height smaller".to_owned(),
+                    },
+                })
+            } else if turns.pitch.under(1) {
+                // The most turns that keep the pitch a nanometre at least, rounded down.
+                Some(Derived {
+                    wrong: "under the 0.000001 mm (a nanometre) a helix's pitch may be".to_owned(),
+                    suggestion: match takeable_turns(h, false) {
+                        Some(most) => {
+                            format!("make the turns at most {most}, or the height larger")
+                        }
+                        None => "make the height larger".to_owned(),
+                    },
+                })
+            } else {
+                None
+            };
+            if let Some(Derived { wrong, suggestion }) = derived {
+                problems.add(|| {
+                    refuse(
+                        "extent.turns",
+                        format!(
+                            "{what} extent.height {height} mm in extent.turns {t} makes a pitch of {} mm, {wrong}",
+                            turns.pitch.text()
+                        ),
+                        suggestion,
+                    )
+                });
+                return;
+            }
+        }
+    }
+    if rest == 0 || rest * HELIX_PARTS >= per_turn {
+        return;
+    }
+    let least = whole * per_turn + (per_turn + HELIX_PARTS - 1) / HELIX_PARTS;
+    let word = if whole == 1 { "turn" } else { "turns" };
+    match extent {
+        HelixExtent::PitchHeight { pitch, .. } => {
+            let p = pitch.nm();
+            problems.add(|| {
+                refuse(
+                    "extent.height",
+                    format!(
+                        "{what} {id}'s last part turn is {} of a turn, {} mm of its {pitch} mm pitch; a part turn must be at least 0.00001",
+                        part_of_turn(rest, p),
+                        Length::from_nm(rest)
+                    ),
+                    if whole == 0 {
+                        format!("make the height at least {} mm", Length::from_nm(least))
+                    } else if least > MAX_SWEEP_NM {
+                        // The next part turn the gate takes is past a kilometre.
+                        format!(
+                            "a height of {} mm ({whole} {word})",
+                            Length::from_nm(whole * p)
+                        )
+                    } else {
+                        format!(
+                            "a height of {} mm ({whole} {word}), or at least {} mm",
+                            Length::from_nm(whole * p),
+                            Length::from_nm(least)
+                        )
+                    },
+                )
+            });
+        }
+        HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => {
+            // The least part turn after the whole ones, offered only where the length it
+            // derives is one the gate takes: P · T within a kilometre, or H / T a
+            // nanometre at least.
+            let least_taken = match extent {
+                HelixExtent::PitchTurns { pitch, .. } => {
+                    i128::from(pitch.nm()) * i128::from(least) <= km * per
+                }
+                HelixExtent::HeightTurns { height, .. } => {
+                    i128::from(least) <= i128::from(height.nm()) * per
+                }
+                HelixExtent::PitchHeight { .. } => true,
+            };
+            let least = Proportion::from_billionths(least);
+            problems.add(|| {
+                refuse(
+                    "extent.turns",
+                    format!(
+                        "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
+                        part_of_turn(rest, per_turn)
+                    ),
+                    match (whole, least_taken) {
+                        (0, _) => format!("make the turns at least {least}"),
+                        (_, true) => format!("make the turns {whole}, or at least {least}"),
+                        (_, false) => format!("make the turns {whole}"),
+                    },
+                )
+            });
+        }
+    }
+}
+
+/// `rest` of a turn of `pitch`, `0 < rest < pitch` (in nanometres, or a turn's billionths),
+/// as a decimal fraction of a turn for a message, by long division in integers to its third
+/// significant digit, cut there, its trailing zeros dropped: 1 of 1000000 is `0.000001`.
 fn part_of_turn(rest: i64, pitch: i64) -> String {
     let mut digits = String::from("0.");
     let (mut remainder, mut significant) = (rest, 0);
@@ -1388,5 +1699,121 @@ mod tests {
             1.0 / super::HELIX_PARTS as f64,
             silico_protocol::MIN_HELIX_PART
         );
+    }
+
+    use proptest::prelude::*;
+
+    /// Whether the gate takes `pitch_height` `h` at `p`, in nanometres: at most 100 turns,
+    /// the last part none or at least 1e-5 of one.
+    fn takes_pitch(h: i128, p: i128) -> bool {
+        p >= 1 && h <= 100 * p && (h % p == 0 || h % p * 100_000 >= p)
+    }
+
+    /// Whether the gate takes turns of `t` billionths: above 0, at most 100, the last part
+    /// none or at least 1e-5 of one.
+    fn takes_turns(t: i128) -> bool {
+        (1..=100_000_000_000).contains(&t)
+            && (t % 1_000_000_000 == 0 || t % 1_000_000_000 >= 10_000)
+    }
+
+    /// Turns in billionths, whole and a rest, a sliver's rest (1 to 9999) as often as a
+    /// whole number's and a taken part's, from just under 0 to just past 100.
+    fn turns() -> impl Strategy<Value = i128> {
+        (
+            -1i128..=101,
+            prop_oneof![Just(0i128), 1i128..10_000, 10_000i128..1_000_000_000],
+        )
+            .prop_map(|(whole, rest)| whole * 1_000_000_000 + rest)
+    }
+
+    /// A height and a steepest pitch, in nanometres: the height `n` of the pitch and a
+    /// rest, none, a sliver's (under 1e-5 of the pitch), or any, `n` from 0 to past 100.
+    fn heights() -> impl Strategy<Value = (i64, i64)> {
+        (1i64..10_000_000_000, 0i64..=101, 0u8..3, any::<u64>()).prop_map(
+            |(steepest, n, kind, random)| {
+                let random = i64::try_from(random >> 1).unwrap_or(0);
+                let rest = match kind {
+                    0 => 0,
+                    1 => random % (steepest / 100_000).max(1),
+                    _ => random % steepest,
+                };
+                ((n * steepest + rest).clamp(1, 1_000_000_000_000), steepest)
+            },
+        )
+    }
+
+    proptest! {
+        /// `takeable_turns` names turns the gate takes, the nearest on its side: none
+        /// between it and the turns it was given is taken.
+        #[test]
+        fn takeable_turns_are_taken_and_nearest(t in turns(), up: bool) {
+            match super::takeable_turns(t, up) {
+                Some(turns) => {
+                    let got = i128::from(turns.billionths());
+                    prop_assert!(takes_turns(got), "{t} {up} -> {got}");
+                    // On its side of the turns given, or of the range's end past them.
+                    let from = if up { t.max(1) } else { t.min(100_000_000_000) };
+                    prop_assert!(if up { got >= from } else { got <= from }, "{t} {up} -> {got}");
+                    let (low, high) = if up { (from - 1, got) } else { (got, from + 1) };
+                    // Of the turns strictly between, none is taken: at most one part turn
+                    // of 10^4 billionths apart, so check its ends and the whole between.
+                    for between in [low + 1, high - 1, (high / 1_000_000_000) * 1_000_000_000] {
+                        if low < between && between < high {
+                            prop_assert!(!takes_turns(between), "{t} {up} -> {got}, {between}");
+                        }
+                    }
+                }
+                // None only where nothing on that side is in the range: past 100 turns
+                // up, or under the least part turn down.
+                None => prop_assert!(
+                    if up { t > 100_000_000_000 } else { t < 10_000 },
+                    "{t} {up} -> None"
+                ),
+            }
+        }
+
+        /// `takeable_pitch` names the largest pitch the gate takes, every one between it and
+        /// the steepest refused, by brute force over small heights (a steepest of at least
+        /// 10^5 nm, where a sliver can be a whole nanometre).
+        #[test]
+        fn takeable_pitch_is_the_largest(
+            (s, n, rest) in (
+                100_000i64..200_000,
+                0i64..=30,
+                prop_oneof![Just(0i64), 1i64..3, 0i64..100_000],
+            )
+        ) {
+            // `n` turns of the steepest and a rest: none, a sliver, or any.
+            let h = (n * s + rest).max(1);
+            if let Some(p) = super::takeable_pitch(h, s) {
+                let (h, p, s) = (i128::from(h), i128::from(p), i128::from(s));
+                prop_assert!(
+                    ((p + 1)..=s).all(|q| !takes_pitch(h, q)),
+                    "{h} {s} -> {p}"
+                );
+            }
+        }
+
+        /// `takeable_pitch` names a pitch the gate takes, at most the steepest; and where it
+        /// names none, no pitch at most the steepest could do (over 100 turns).
+        #[test]
+        fn takeable_pitch_is_taken((h, s) in heights()) {
+            match super::takeable_pitch(h, s) {
+                Some(p) => {
+                    prop_assert!(p <= s, "{h} {s} -> {p}");
+                    prop_assert!(takes_pitch(i128::from(h), i128::from(p)), "{h} {s} -> {p}");
+                    // The largest: the next nanometre up is past the steepest or not taken.
+                    prop_assert!(
+                        p == s || !takes_pitch(i128::from(h), i128::from(p) + 1),
+                        "{h} {s} -> {p}"
+                    );
+                    // Where the steepest is taken, it's the one named.
+                    if takes_pitch(i128::from(h), i128::from(s)) {
+                        prop_assert_eq!(p, s);
+                    }
+                }
+                None => prop_assert!(i128::from(h) > 100 * i128::from(s), "{h} {s} -> None"),
+            }
+        }
     }
 }

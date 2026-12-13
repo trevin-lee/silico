@@ -723,6 +723,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             direction: silico_core::document::ShellDirection::Outside,
             join: silico_core::document::ShellJoin::Intersection,
         },
+        Operation::Draft {
+            base: id("00000000"),
+            faces: vec![ElementName::new("00000000.box.Face1").unwrap()],
+            angle: Angle::from_ndeg(5_000_000_000),
+            neutral: OriginOrName::Name(ElementName::new("00000000.box.Face5").unwrap()),
+            reversed: true,
+        },
         Operation::Hole {
             base: id("00000000"),
             sketch: id("00000000"),
@@ -791,7 +798,9 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
     assert_eq!(primitives, silico_core::naming::PrimitiveKind::ALL.len());
     // And every feature's word in its elements' names, an operation's too (N8), and a
     // sketch's and a sweep feature's (M3.6, S4): the type the file writes, from what the
-    // feature is. A plane has no elements, so no word: it's named by its ID alone.
+    // feature is. A plane has no elements, so no word: it's named by its ID alone. A draft's
+    // word is its type too, but no name writes it, nor reads it: its elements keep its
+    // base's names (docs/ports/draft.md, section 7.5).
     let mut words = 0;
     for operation in &samples {
         let Some(maker) = silico_core::naming::Maker::of(operation) else {
@@ -800,6 +809,10 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
         };
         let made = maker.type_word();
         assert_eq!(made.word(), operation.type_name());
+        if operation.type_name() == "draft" {
+            assert!(silico_core::naming::TypeWord::all().all(|word| word != made));
+            continue;
+        }
         words += 1;
     }
     assert_eq!(words, silico_core::naming::TypeWord::all().count());

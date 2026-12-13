@@ -325,6 +325,27 @@ def thickness(body, solids, f):
     return o
 
 
+def draft(body, origin, solids, datums, f):
+    """A Draft of the faces `f` lists, each found in its feature's shape by its geometry as
+    Silico's rebuild describes it (`element`), about `f`'s neutral plane (an origin plane, or
+    a planar face found alike), with no PullDirection, so the pull is the plane's normal:
+    FreeCAD's a face's surface axis, Silico's its outward normal, so `Reversed` is turned
+    round where the two differ (docs/ports/draft.md, decision 1); unrefined."""
+    o = body.newObject("PartDesign::Draft", "draft")
+    of = {r["of"] for r in f["faces"]}
+    if len(of) != 1:
+        raise ValueError("a draft's faces are of one feature's shape")
+    base = solids[of.pop()]
+    o.Base = (base, [element(base.Shape, r["element"]) for r in f["faces"]])
+    # Not refined (design S8): its default comes from the user's preferences.
+    o.Refine = False
+    o.Angle = f["angle"]
+    link, picked = reference(origin, solids, datums, f["neutral"])
+    o.NeutralPlane = link
+    o.Reversed = f["reversed"] != turned(picked, f["neutral"])
+    return o
+
+
 def hole(body, sketches, f):
     """A Hole of `f`'s sketch's points and circles (docs/ports/hole.md, section 1):
     `BaseProfileType` 7 (circles', arcs', and lone points' holes), threads off, untapered,
@@ -373,13 +394,81 @@ def hole(body, sketches, f):
     return o
 
 
+# Silico's helix and helix cut, PartDesign's features.
+HELICES = {
+    "additive_helix": "PartDesign::AdditiveHelix",
+    "subtractive_helix": "PartDesign::SubtractiveHelix",
+}
+
+
+def helix(body, sketches, f):
+    """An AdditiveHelix or SubtractiveHelix of `f`'s sketch (docs/ports/helix.md, section 7.8):
+    about a construction line of the sketch, `Mode` the extent's form with the two values it
+    takes, `Angle` and `Growth` 0, `LeftHanded`, `Reversed`, unrefined; each property it sets
+    read back after the recompute, so FreeCAD can't have changed one unseen. Refused where
+    the line doesn't start at the profile's height, where FreeCAD's start offset (10000 times
+    the profile face's box centre's distance from the line's start along the line, times the
+    line's length: FreeCAD's axis direction is the line's end less its start, not a unit
+    one, section 7.3) is 0, as
+    Silico's is (elsewhere FreeCAD's path lies far along the axis and loses digits, section
+    2's Delta); and where FreeCAD's boolean check of its shape finds a fault."""
+    o = body.newObject(HELICES[f["kind"]], f["kind"])
+    sk, curves = sketches[f["sketch"]]
+    o.Profile = sk
+    o.ReferenceAxis = (sk, [sketch_axis(sk, curves, f["axis"])])
+    want = {
+        # Not refined (design S8): its default comes from the user's preferences.
+        "Refine": False,
+        "Mode": f["mode"],
+        "Angle": 0.0,
+        "Growth": 0.0,
+        "LeftHanded": f["left_handed"],
+        "Reversed": f["reversed"],
+        "Outside": False,
+        # FreeCAD's default, which the kernel's recipe hard-codes (section 7.3): set, so a
+        # changed default is read back as one.
+        "Tolerance": 0.1,
+    }
+    # The mode before its values: each value FreeCAD derives is set read-only by it.
+    for prop in ("pitch", "height", "turns"):
+        if f[prop] is not None:
+            want[prop.capitalize()] = f[prop]
+    for prop, value in want.items():
+        setattr(o, prop, value)
+    o = recomputed(body.Document, o)
+    for prop, value in want.items():
+        got = getattr(o, prop)
+        got = got.Value if hasattr(got, "Value") else got
+        if got != value:
+            raise RuntimeError("the helix's %s is %r, not the %r it was given" % (prop, got, value))
+    index, g = curves[f["axis"]]
+    place = sk.getGlobalPlacement()
+    start = place.multVec(V(g["start"][0], g["start"][1], 0))
+    end = place.multVec(V(g["end"][0], g["end"][1], 0))
+    direction = (end - start).normalize()
+    # FreeCAD's profile centre is its profile face's box's (FeatureHelix.cpp's
+    # getProfileCenterPoint, of getVerifiedFace): the face its wires make, not the sketch's
+    # shape, which holds a point no curve uses as a vertex of its own.
+    box = Part.makeFace(sk.Shape.Wires, "Part::FaceMakerBullseye").BoundBox
+    off = (box.Center - start).dot(direction)
+    # A few ulps of the profile's size: FreeCAD moves its path 10000 times this along the axis.
+    if abs(off) > 1e-12 * max(1.0, box.DiagonalLength):
+        raise RuntimeError("the helix's axis starts %r along it from its profile's centre, not at its height" % off)
+    # FreeCAD's own check with its boolean check (Part's CheckGeometry, BOPAlgo's argument
+    # analyzer): a helix whose turns touch or cross itself is valid to isValid() alone
+    # (section 2's H5, H6), so a case is held to the stricter check, which raises.
+    o.Shape.check(True)
+    return o
+
+
 def part_design(doc, features):
     """A sketch-feature or pattern case (silico-oracle's features.rs): its features in one
     PartDesign body, sketches attached to the body's origin planes, or to a construction
     plane's datum (a PartDesign::Plane), with their curves where
     the document stores them (and each point no curve holds as a point of its own), and
     FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern, PolarPattern, Mirrored,
-    Thickness, and Hole, each unrefined. The last feature's shape."""
+    Thickness, Hole, AdditiveHelix, SubtractiveHelix, and Draft, each unrefined. The last
+    feature's shape."""
     body = doc.addObject("PartDesign::Body", "Body")
     origin = {o.Role: o for o in body.Origin.OriginFeatures}
     sketches = {}
@@ -459,6 +548,10 @@ def part_design(doc, features):
             last = solids[f["id"]] = recomputed(doc, thickness(body, solids, f))
         elif kind == "hole":
             last = solids[f["id"]] = hole(body, sketches, f)
+        elif kind in HELICES:
+            last = solids[f["id"]] = helix(body, sketches, f)
+        elif kind == "draft":
+            last = solids[f["id"]] = recomputed(doc, draft(body, origin, solids, datums, f))
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:

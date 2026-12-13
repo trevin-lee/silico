@@ -13,6 +13,8 @@ mod cache_format;
 mod cpu_work;
 #[path = "common/describing.rs"]
 mod describing;
+#[path = "common/drafts.rs"]
+mod drafts;
 #[path = "common/example.rs"]
 mod example;
 #[path = "common/helices.rs"]
@@ -42,10 +44,14 @@ mod within;
 
 #[path = "adversarial_described.rs"]
 mod adversarial_described;
+#[path = "adversarial_draft.rs"]
+mod adversarial_draft;
 #[path = "adversarial_entries.rs"]
 mod adversarial_entries;
 #[path = "adversarial_helix_features.rs"]
 mod adversarial_helix_features;
+#[path = "adversarial_helix_turns.rs"]
+mod adversarial_helix_turns;
 #[path = "adversarial_hole.rs"]
 mod adversarial_hole;
 #[path = "adversarial_loft_feature.rs"]
@@ -68,6 +74,12 @@ mod adversarial_shell;
 mod adversarial_validate;
 #[path = "described.rs"]
 mod described;
+#[path = "draft_document.rs"]
+mod draft_document;
+#[path = "draft_read.rs"]
+mod draft_read;
+#[path = "draft_rebuild.rs"]
+mod draft_rebuild;
 #[path = "entries.rs"]
 mod entries;
 #[path = "helix_rebuild.rs"]

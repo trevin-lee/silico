@@ -1,5 +1,6 @@
 #include "silico-kernel/cpp/bridge.h"
-#include "silico-kernel/cpp/arc.h"
+#include "silico-kernel/cpp/sweep.h"
+#include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
@@ -1243,6 +1244,35 @@ std::unique_ptr<Shape> make_polygon_face(rust::Slice<const Point3> points) {
 }
 
 
+namespace {
+// A curve as the request gives it, as wire.h builds it: its frame about its centre and axis,
+// its x the sketch plane's `x`.
+silico_wire::WireCurve wire_curve(const FaceCurve &curve, const gp_Dir &x) {
+  silico_wire::WireCurve made;
+  switch (curve.kind) {
+  case CurveKind::Line:
+    made.kind = silico_wire::WireCurve::Line;
+    break;
+  case CurveKind::Arc:
+    made.kind = silico_wire::WireCurve::Arc;
+    break;
+  case CurveKind::Circle:
+    made.kind = silico_wire::WireCurve::Circle;
+    break;
+  default:
+    throw Standard_Failure("a curve of an unknown kind");
+  }
+  made.start = curve.start;
+  made.end = curve.end;
+  made.frame = gp_Ax2(gp_Pnt(curve.center.x, curve.center.y, curve.center.z),
+                      gp_Dir(curve.axis.x, curve.axis.y, curve.axis.z), x);
+  made.radius = curve.radius;
+  made.first = curve.first;
+  made.last = curve.last;
+  return made;
+}
+} // namespace
+
 std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> points,
                                   rust::Slice<const FaceCurve> curves,
                                   rust::Slice<const uint32_t> loop_curves,
@@ -1253,65 +1283,28 @@ std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> poi
   const Point3 &normal = plane.normal;
   const gp_Dir x(plane.x_axis.x, plane.x_axis.y, plane.x_axis.z);
   BRep_Builder builder;
-  std::vector<TopoDS_Vertex> vertices;
-  vertices.reserve(points.size());
+  std::vector<gp_Pnt> places;
+  places.reserve(points.size());
   for (const Point3 &p : points) {
-    TopoDS_Vertex vertex;
-    builder.MakeVertex(vertex, gp_Pnt(p.x, p.y, p.z), tolerance);
-    vertices.push_back(vertex);
+    places.emplace_back(p.x, p.y, p.z);
   }
-  auto vertex = [&](uint32_t n) -> const TopoDS_Vertex & {
-    if (n >= vertices.size()) {
-      throw Standard_OutOfRange("a curve names a point that isn't there");
-    }
-    return vertices[n];
-  };
+  const std::vector<TopoDS_Vertex> vertices = silico_wire::make_vertices(places);
   std::vector<TopoDS_Edge> edges;
   edges.reserve(curves.size());
   for (const FaceCurve &curve : curves) {
-    const gp_Ax2 frame(gp_Pnt(curve.center.x, curve.center.y, curve.center.z),
-                       gp_Dir(curve.axis.x, curve.axis.y, curve.axis.z), x);
-    switch (curve.kind) {
-    case CurveKind::Line: {
-      BRepBuilderAPI_MakeEdge line(vertex(curve.start), vertex(curve.end));
-      if (!line.IsDone()) {
-        throw Standard_Failure("a line of the profile couldn't be built");
-      }
-      edges.push_back(line.Edge());
-      break;
-    }
-    case CurveKind::Arc: {
-      edges.push_back(silico_arc::make_arc_edge(frame, curve.radius, vertex(curve.start),
-                                                vertex(curve.end), curve.first, curve.last,
-                                                tolerance));
-      break;
-    }
-    case CurveKind::Circle: {
-      Handle(Geom_Circle) circle = new Geom_Circle(frame, curve.radius);
-      BRepBuilderAPI_MakeEdge whole(circle);
-      if (!whole.IsDone()) {
-        throw Standard_Failure("a circle of the profile couldn't be built");
-      }
-      edges.push_back(whole.Edge());
-      break;
-    }
-    default:
-      throw Standard_Failure("a curve of an unknown kind");
-    }
+    edges.push_back(silico_wire::make_edge(wire_curve(curve, x), vertices, "the profile"));
   }
   std::vector<TopoDS_Wire> wires;
   size_t next = 0;
   for (uint32_t count : loop_curves) {
-    TopoDS_Wire wire;
-    builder.MakeWire(wire);
+    std::vector<TopoDS_Edge> loop;
     for (uint32_t i = 0; i < count; ++i) {
       if (next >= edges.size()) {
         throw Standard_OutOfRange("a loop names curves that aren't there");
       }
-      builder.Add(wire, edges[next++]);
+      loop.push_back(edges[next++]);
     }
-    wire.Closed(BRep_Tool::IsClosed(wire));
-    wires.push_back(wire);
+    wires.push_back(silico_wire::make_wire(loop));
   }
   if (next != edges.size()) {
     throw Standard_OutOfRange("a curve is in no loop");
@@ -1361,6 +1354,193 @@ std::unique_ptr<Shape> make_faces(FacePlane plane, rust::Slice<const Point3> poi
         static_cast<uint32_t>(result_vertices.FindIndex(vertices[i])), 0});
   }
   return std::make_unique<Shape>(Shape{result});
+}
+
+namespace {
+// What OCCT's makers say `element` generated, each maker's list in turn: a profile's element
+// is one maker's (its loop's), a path's every maker's.
+std::vector<TopoDS_Shape> generated_by(const silico_sweep::Swept &swept,
+                                       const TopoDS_Shape &element) {
+  std::vector<TopoDS_Shape> all;
+  for (const auto &maker : swept.makers) {
+    for (const TopoDS_Shape &output : maker->Generated(element)) {
+      all.push_back(output);
+    }
+  }
+  return all;
+}
+
+// The faces of `ends` (a sweep's FirstShape or LastShape, or a face on them) by their
+// numbers in `result`, 0 for one the result doesn't have.
+void record_end_faces(const TopoDS_Shape &ends, const TopoDS_Shape &result,
+                      rust::Vec<uint32_t> &numbers) {
+  if (ends.IsNull()) {
+    return;
+  }
+  ShapeMap faces;
+  TopExp::MapShapes(result, TopAbs_FACE, faces);
+  ShapeMap seen;
+  TopExp::MapShapes(ends, TopAbs_FACE, seen);
+  for (int i = 1; i <= seen.Extent(); ++i) {
+    numbers.push_back(static_cast<uint32_t>(faces.FindIndex(seen(i))));
+  }
+}
+
+// Reports a sweep along a path's history as OCCT gives it (docs/ports/sweep.md, section 3):
+// the profile's face as input 0, the path as input 1 (its curves' edges, then its points'
+// vertices, in the request's order), each element kept where the result has it unchanged,
+// and generating what OCCT's makers say it generated, each at its place in their answer
+// (a profile edge its walls, a profile vertex its rails, a path curve its walls, a path
+// point its section edges, an open path's ends too); and an open path's start and end faces,
+// on the makers' first and last shapes, in `start` and `end`. Facts only: the core pairs
+// each element's sources from these and the result's topology
+// (History::paired_path_sweep), and checks the pairs (History::path_sweep_fault).
+void capture_path_sweep(const silico_sweep::Swept &swept, const TopoDS_Face &face,
+                        const silico_sweep::Path &path, bool open, const TopoDS_Shape &result,
+                        rust::Vec<HistoryEntry> &history, rust::Vec<uint32_t> &start,
+                        rust::Vec<uint32_t> &end) {
+  const ResultMaps maps(result);
+  auto number = [&](const TopoDS_Shape &output) -> uint32_t {
+    const Kind kind = kind_of(output.ShapeType());
+    return kind == Kind::Other
+               ? 0
+               : static_cast<uint32_t>(maps.kinds[static_cast<uint8_t>(kind)].FindIndex(output));
+  };
+  // An element's history: kept if the result has it, and what OCCT says it generated.
+  auto report = [&](uint32_t input, Kind input_kind, uint32_t index, const TopoDS_Shape &element) {
+    if (maps.kinds[static_cast<uint8_t>(input_kind)].Contains(element)) {
+      history.push_back(HistoryEntry{input, input_kind, index, Relation::Kept, input_kind,
+                                     number(element), 0});
+    }
+    uint32_t position = 0;
+    for (const TopoDS_Shape &output : generated_by(swept, element)) {
+      history.push_back(HistoryEntry{input, input_kind, index, Relation::Generated,
+                                     kind_of(output.ShapeType()), number(output), ++position});
+    }
+  };
+  if (maps.kinds[2].Contains(face)) {
+    history.push_back(
+        HistoryEntry{0, Kind::Face, 1, Relation::Kept, Kind::Face, number(face), 0});
+  }
+  ShapeMap profile_edges, profile_vertices;
+  TopExp::MapShapes(face, TopAbs_EDGE, profile_edges);
+  TopExp::MapShapes(face, TopAbs_VERTEX, profile_vertices);
+  for (int i = 1; i <= profile_edges.Extent(); ++i) {
+    report(0, Kind::Edge, static_cast<uint32_t>(i), profile_edges(i));
+  }
+  for (int j = 1; j <= profile_vertices.Extent(); ++j) {
+    report(0, Kind::Vertex, static_cast<uint32_t>(j), profile_vertices(j));
+  }
+  for (size_t c = 0; c < path.edges.size(); ++c) {
+    report(1, Kind::Edge, static_cast<uint32_t>(c + 1), path.edges[c]);
+  }
+  for (size_t k = 0; k < path.vertices.size(); ++k) {
+    report(1, Kind::Vertex, static_cast<uint32_t>(k + 1), path.vertices[k]);
+  }
+  if (open) {
+    record_end_faces(swept.first, result, start);
+    record_end_faces(swept.last, result, end);
+  }
+}
+
+// OCCT's status for a pipe that isn't done, by its name: 1 to 3 in BRepBuilderAPI_PipeError's
+// order of names (silico_protocol::PipeStatus), 1000 past any other.
+uint32_t pipe_status_code(BRepBuilderAPI_PipeError status) {
+  switch (status) {
+  case BRepBuilderAPI_PipeNotDone:
+    return 1;
+  case BRepBuilderAPI_PlaneNotIntersectGuide:
+    return 2;
+  case BRepBuilderAPI_ImpossibleContact:
+    return 3;
+  case BRepBuilderAPI_PipeDone:
+    break;
+  }
+  return 1000 + static_cast<uint32_t>(status);
+}
+} // namespace
+
+namespace {
+// A sweep's request as sweep.h takes it: the profile's one face, the path built by wire.h on
+// its sketch's plane, its orientation, and whether it's open.
+struct SweepInput {
+  TopoDS_Face face;
+  silico_sweep::Path path;
+  silico_sweep::Orientation orientation = silico_sweep::Orientation::Follow;
+  bool open = true;
+};
+
+// The request read into `input`; false, and nothing built, if the face is reversed or moved,
+// not as make_faces makes it.
+bool sweep_input(const Shape &faces, rust::Slice<const Point3> points,
+                 rust::Slice<const FaceCurve> curves, const SweepHow &how, SweepInput &input) {
+  TopExp_Explorer faces_of(faces.shape, TopAbs_FACE);
+  if (!faces_of.More()) {
+    throw Standard_Failure("the profile has no face");
+  }
+  input.face = TopoDS::Face(faces_of.Current());
+  faces_of.Next();
+  if (faces_of.More()) {
+    throw Standard_Failure("the profile has more than one face");
+  }
+  if (input.face.Orientation() != TopAbs_FORWARD || !input.face.Location().IsIdentity()) {
+    return false;
+  }
+  const gp_Dir x(how.plane.x_axis.x, how.plane.x_axis.y, how.plane.x_axis.z);
+  std::vector<gp_Pnt> places;
+  places.reserve(points.size());
+  for (const Point3 &p : points) {
+    places.emplace_back(p.x, p.y, p.z);
+  }
+  std::vector<silico_sweep::PathCurve> path_curves;
+  path_curves.reserve(curves.size());
+  for (const FaceCurve &curve : curves) {
+    path_curves.push_back(wire_curve(curve, x));
+  }
+  input.path = silico_sweep::make_path(places, path_curves);
+  input.orientation = how.orientation == SweepMode::Fixed ? silico_sweep::Orientation::Fixed
+                                                          : silico_sweep::Orientation::Follow;
+  input.open = !how.closed;
+  return true;
+}
+} // namespace
+
+SweepPlaces sweep_places(const Shape &faces, rust::Slice<const Point3> points,
+                         rust::Slice<const FaceCurve> curves, SweepHow how) {
+  SweepPlaces out{false, rust::Vec<double>(), 0.0};
+  SweepInput input;
+  if (!sweep_input(faces, points, curves, how, input)) {
+    out.moved = true;
+    return out;
+  }
+  const silico_sweep::Placed placed =
+      silico_sweep::place(input.face, input.path.wire, input.open, input.orientation);
+  for (const double at : placed.placements) {
+    out.placements.push_back(at);
+  }
+  out.length = placed.length;
+  return out;
+}
+
+std::unique_ptr<Shape> sweep_along(const Shape &faces, rust::Slice<const Point3> points,
+                                   rust::Slice<const FaceCurve> curves, SweepHow how,
+                                   rust::Vec<HistoryEntry> &history, EndFaces &ends,
+                                   SweepFacts &facts) {
+  // A face reversed or moved was refused by sweep_places, which the caller asks first.
+  SweepInput input;
+  if (!sweep_input(faces, points, curves, how, input)) {
+    throw Standard_Failure("the profile's face is reversed or moved");
+  }
+  silico_sweep::Swept swept =
+      silico_sweep::sweep(input.face, input.path.wire, input.open, input.orientation);
+  if (swept.not_done >= 0) {
+    facts.not_done = swept.not_done;
+    facts.status = pipe_status_code(swept.status);
+    return nullptr;
+  }
+  capture_path_sweep(swept, input.face, input.path, input.open, swept.solid, history,
+                     ends.start, ends.end);
+  return std::make_unique<Shape>(Shape{swept.solid});
 }
 
 namespace {
