@@ -1669,6 +1669,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bends_sine_is_against_its_own_length() {
+        // z × (0, 3e-9, −5) is (−3e-9, 0, 0): a sine of 6e-10 against the bend's length 5,
+        // within 1e-9, so along z, the fallback's axis y (x to −x, y kept).
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 3e-9, -5.0]);
+        assert!(close(apply(r, X), [-1.0, 0.0, 0.0]), "{r:?}");
+        assert!(close(apply(r, Y), Y), "{r:?}");
+        // z × (0, 3e-10, −0.1) is (−3e-10, 0, 0): a sine of 3e-9 against 0.1, past 1e-9, so
+        // toward it, about −x (x kept, y to −y).
+        let r = least_rotation(Z, [0.0, 0.0, -1.0], [0.0, 3e-10, -0.1]);
+        assert!(close(apply(r, X), X), "{r:?}");
+        assert!(close(apply(r, Y), [0.0, -1.0, 0.0]), "{r:?}");
+    }
+
+    #[test]
     fn a_bend_whose_sine_against_the_normal_is_1e_9_counts_as_along_it() {
         // z × (0, 1e-9, −1) is (−1e-9, 0, 0), exactly 1e-9 times the bend's length (1 as
         // rounded): along z, not toward it, so the fallback's axis, z × x = y (x to −x, y
@@ -1847,6 +1861,33 @@ mod tests {
                 None => seen = Some(regions.clone()),
                 Some(seen) => assert_eq!(regions, seen, "from {from}"),
             }
+        }
+    }
+
+    #[test]
+    fn twists_exactly_alike_follow_the_ids_not_the_places() {
+        // The tie above with the dart's IDs dealt otherwise, its notch N's the least: the walk
+        // starts at N, (4, 0), from every corner, though T lies farther along +x.
+        let first = drawn(
+            &[[0.0, 0.0], [-12.0, 5.0], [4.0, -7.0], [4.0, 3.0]],
+            &[1, 2, 3, 4],
+            0,
+        );
+        let dart = [[10.0, 0.0], [-6.0, 6.0], [4.0, 0.0], [-6.0, -6.0]];
+        for from in 0..4 {
+            let second = drawn(&dart, &[7, 6, 5, 8], from);
+            assert_eq!(loop_centre(&second)[1], 0.0);
+            let matched =
+                match_sections(&[face(level(0.0), first.clone()), face(level(10.0), second)])
+                    .unwrap();
+            let Matched::Face { regions, .. } = &matched[1] else {
+                panic!("{matched:?}")
+            };
+            assert_eq!(
+                start(&regions.regions[0].outer[0]),
+                [4.0, 0.0],
+                "from {from}"
+            );
         }
     }
 
