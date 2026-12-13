@@ -1056,6 +1056,102 @@ fn a_stadium_round_a_hole_lofts_to_itself_as_a_prism_by_hand() {
     assert!(found.is_empty(), "{}", report(&found));
 }
 
+/// The stadium turned a quarter turn round a circle r 4.2: lines x = 5 and x = -5 from y -1
+/// to 1, closed by half circles r 5 about (0, 1) and (0, -1). Its box is 10 by 12 (120); with
+/// either half circle's reach along y dropped or taken to the wrong side, 10 by 7 (70), under
+/// the hole's 70.56.
+fn upright_stadium(id: &str, name: &str, plane: Value) -> Value {
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": 5, "y": -1, "construction": false},
+            {"id": "pa000002", "x": 5, "y": 1, "construction": false},
+            {"id": "pa000003", "x": -5, "y": 1, "construction": false},
+            {"id": "pa000004", "x": -5, "y": -1, "construction": false},
+            {"id": "pa000005", "x": 0, "y": 1, "construction": false},
+            {"id": "pa000006", "x": 0, "y": -1, "construction": false},
+            {"id": "pa000007", "x": 0, "y": 0, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+            {"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false},
+        ]),
+        json!([{"id": "ca000001", "center": "pa000007", "radius": 4.2, "construction": false}]),
+    );
+    s["arcs"] = json!([
+        {"id": "aa000001", "center": "pa000005", "start": "pa000002", "end": "pa000003", "construction": false},
+        {"id": "aa000002", "center": "pa000006", "start": "pa000004", "end": "pa000001", "construction": false},
+    ]);
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn an_upright_stadium_reaches_freecad_before_its_hole() {
+    let (_, handed) = handed_first_section(
+        "upright_stadium",
+        &upright_stadium,
+        "volume 1; center 0 0 5",
+    );
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { .. })),
+        "the hole is handed first: {handed:?}"
+    );
+}
+
+/// A rectangle from (-5.5, 8.5) to (5.5, 10.5) round a segment: an arc r 10 about the origin
+/// from 60 to 120 degrees, closed by its chord. The segment's box is 10 by 1.34 (13.4), the
+/// rectangle's 22; with its circle's reach along x, 20 by 1.34 (26.8).
+fn rectangle_round_segment(id: &str, name: &str, plane: Value) -> Value {
+    let h = 75.0_f64.sqrt();
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": -5.5, "y": 10.5, "construction": false},
+            {"id": "pa000002", "x": 5.5, "y": 10.5, "construction": false},
+            {"id": "pa000003", "x": 5.5, "y": 8.5, "construction": false},
+            {"id": "pa000004", "x": -5.5, "y": 8.5, "construction": false},
+            {"id": "pa000005", "x": 5, "y": h, "construction": false},
+            {"id": "pa000006", "x": -5, "y": h, "construction": false},
+            {"id": "pa000007", "x": 0, "y": 0, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+            {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+            {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+            {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false},
+            {"id": "na000005", "from": "pa000006", "to": "pa000005", "construction": false},
+        ]),
+        json!([]),
+    );
+    s["arcs"] = json!([
+        {"id": "aa000001", "center": "pa000007", "start": "pa000005", "end": "pa000006", "construction": false},
+    ]);
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn a_segment_hole_is_handed_after_its_rectangle() {
+    let (_, handed) = handed_first_section(
+        "segment",
+        &rectangle_round_segment,
+        "volume 1; center 0 0 9.5",
+    );
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { id, .. }) if id != "na000005"),
+        "the hole is handed first: {handed:?}"
+    );
+}
+
 /// A ring centred on the origin: circles of radius `first` and `second`, drawn in that order.
 fn ring(id: &str, name: &str, plane: Value, first: f64, second: f64) -> Value {
     let mut s = sketch(

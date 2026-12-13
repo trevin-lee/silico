@@ -2122,4 +2122,46 @@ mod tests {
         );
         assert!(placed(described(), 2, vec![answer("a"), answer("b")]).is_ok());
     }
+
+    #[test]
+    fn an_arcs_box_is_the_box_round_its_sweep_traced_point_by_point() {
+        // Arcs from each of nine starts through each of twelve sweeps, short of half a turn,
+        // half a turn, past it, and nearly whole, about two centres at two radii: each box
+        // agrees with the box round 20,000 points traced along the arc counter-clockwise from
+        // its start, which falls short of the true one by at most r (1 - cos(dt / 2)), under
+        // 1e-7 here.
+        let starts = [0.0, 7.0, 45.0, 90.0, 100.0, 180.0, 200.0, 270.0, 330.0];
+        let sweeps = [
+            10.0, 60.0, 90.0, 120.0, 179.0, 180.0, 181.0, 270.0, 300.0, 348.5, 355.0, 359.0,
+        ];
+        for c in [[0.0, 0.0], [3.0, -2.0]] {
+            for r in [1.0, 6.5] {
+                for a in starts {
+                    for sweep in sweeps {
+                        let (a, sweep): (f64, f64) = (a, sweep);
+                        let at = |t: f64| [c[0] + r * libm::cos(t), c[1] + r * libm::sin(t)];
+                        let (from, turn) = (a.to_radians(), sweep.to_radians());
+                        let mut traced = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+                        for k in 0..=20_000 {
+                            let p = at(from + turn * f64::from(k) / 20_000.0);
+                            traced = [
+                                traced[0].min(p[0]),
+                                traced[1].min(p[1]),
+                                traced[2].max(p[0]),
+                                traced[3].max(p[1]),
+                            ];
+                        }
+                        let boxed = arc_box(c, at(from), at(from + turn));
+                        for side in 0..4 {
+                            assert!(
+                                (boxed[side] - traced[side]).abs() < 1e-6,
+                                "about {c:?} r {r} from {a} through {sweep}: {boxed:?}, \
+                                 traced {traced:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
