@@ -62,6 +62,8 @@ mod export;
 mod export_command;
 #[path = "fake_kernel.rs"]
 mod fake_kernel;
+#[path = "path.rs"]
+mod path;
 #[path = "pool.rs"]
 mod pool;
 #[path = "profile.rs"]

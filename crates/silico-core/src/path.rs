@@ -1,0 +1,800 @@
+//! A sweep's path placed against its profile (docs/ports/sweep.md, section 7, *The path*,
+//! decisions 3 to 6): where it starts, whether the profile carried along it stays clear of
+//! each arc's axis (`follow`) or never turns back toward its own plane (`fixed`), and where
+//! along it the kernel must find the profile's loops. Each rule is exact on lines and arcs,
+//! as `tests/determinism/check-sweep-hand.py` has it, so the core refuses what OCCT would
+//! build wrong before the kernel is asked.
+
+use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
+use silico_protocol::{
+    Curve, LENGTH_TOLERANCE, SketchPlane, SweepOrientation, SweepPath, format_number,
+};
+
+use crate::document::{ElementId, FeatureId};
+use crate::profile::{
+    Chain, Edge, LoopRole, PATH_JOINT_TOLERANCE, Region, area_centre, encloses, heading,
+    turn_between,
+};
+use crate::{Error, ErrorCode};
+
+/// How far a path's curve end may lie from the profile's plane and still be where OCCT
+/// places a loop (`IntTol`, GeomFill_SectionPlacement.cxx:375).
+pub const PLANE_SNAP: f64 = 1e-5;
+
+/// The rules' tolerance on a direction's component, and on a reach relative to an arc's
+/// radius (or 1 mm, if that's larger): `check-sweep-hand.py`'s.
+pub const RULE_TOLERANCE: f64 = 1e-9;
+
+/// A path ready for the kernel: its curves from where the sweep starts, and where along it,
+/// from its first point, the profile's loops must be placed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub path: SweepPath,
+    pub placement: f64,
+}
+
+type Xyz = [f64; 3];
+
+fn add(a: Xyz, b: Xyz) -> Xyz {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale(a: Xyz, k: f64) -> Xyz {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+/// `v` turned `angle` about the unit `axis` through the origin (Rodrigues).
+fn rotate(v: Xyz, axis: Xyz, angle: f64) -> Xyz {
+    let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+    add(
+        add(scale(v, cos), scale(cross(axis, v), sin)),
+        scale(axis, dot(axis, v) * (1.0 - cos)),
+    )
+}
+
+/// A path's or a profile's curve in model space: its sketch's plane and the curve as the
+/// request takes it.
+#[derive(Debug, Clone, Copy)]
+struct Placing {
+    plane: SketchPlane,
+}
+
+impl Placing {
+    fn point(self, p: [f64; 2]) -> Xyz {
+        self.plane.place(p)
+    }
+
+    fn direction(self, d: [f64; 2]) -> Xyz {
+        add(
+            scale(self.plane.x_axis(), d[0]),
+            scale(self.plane.y_axis(), d[1]),
+        )
+    }
+
+    /// The axis an arc turns about: the plane's normal, or against it for one turning
+    /// clockwise.
+    fn turning(self, curve: &Curve) -> Xyz {
+        match *curve {
+            Curve::Arc {
+                start_angle,
+                end_angle,
+                ..
+            } if end_angle < start_angle => scale(self.plane.normal(), -1.0),
+            _ => self.plane.normal(),
+        }
+    }
+}
+
+/// A curve's length, as the request measures it.
+fn length(curve: &Curve) -> f64 {
+    match *curve {
+        Curve::Line { start, end } => {
+            let d = [end[0] - start[0], end[1] - start[1]];
+            libm::hypot(d[0], d[1])
+        }
+        Curve::Arc {
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => radius * (end_angle - start_angle).abs(),
+        Curve::Circle { radius, .. } => radius * std::f64::consts::TAU,
+    }
+}
+
+/// The point `s` along a curve from its start (a circle's at angle 0).
+fn point_at(curve: &Curve, s: f64) -> [f64; 2] {
+    match *curve {
+        Curve::Line { start, end } => {
+            let l = length(curve);
+            let t = if l > 0.0 { s / l } else { 0.0 };
+            [
+                start[0] + (end[0] - start[0]) * t,
+                start[1] + (end[1] - start[1]) * t,
+            ]
+        }
+        Curve::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let sign = if end_angle > start_angle { 1.0 } else { -1.0 };
+            let (sin, cos) = (
+                libm::sin(start_angle + sign * s / radius),
+                libm::cos(start_angle + sign * s / radius),
+            );
+            [center[0] + radius * cos, center[1] + radius * sin]
+        }
+        Curve::Circle { center, radius } => {
+            let (sin, cos) = (libm::sin(s / radius), libm::cos(s / radius));
+            [center[0] + radius * cos, center[1] + radius * sin]
+        }
+    }
+}
+
+/// A curve's unit heading `s` along it.
+fn heading_at(curve: &Curve, s: f64) -> [f64; 2] {
+    match *curve {
+        Curve::Line { .. } => heading(curve, false).unwrap_or([0.0, 0.0]),
+        Curve::Arc {
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let sign = if end_angle > start_angle { 1.0 } else { -1.0 };
+            let (sin, cos) = (
+                libm::sin(start_angle + sign * s / radius),
+                libm::cos(start_angle + sign * s / radius),
+            );
+            [-sign * sin, sign * cos]
+        }
+        Curve::Circle { radius, .. } => {
+            let (sin, cos) = (libm::sin(s / radius), libm::cos(s / radius));
+            [-sin, cos]
+        }
+    }
+}
+
+/// A curve walked the other way.
+fn reversed(curve: &Curve) -> Curve {
+    match *curve {
+        Curve::Line { start, end } => Curve::Line {
+            start: end,
+            end: start,
+        },
+        Curve::Arc {
+            center,
+            start,
+            end,
+            radius,
+            start_angle,
+            end_angle,
+        } => Curve::Arc {
+            center,
+            start: end,
+            end: start,
+            radius,
+            start_angle: end_angle,
+            end_angle: start_angle,
+        },
+        circle @ Curve::Circle { .. } => circle,
+    }
+}
+
+/// Where a path meets the profile's plane: on curve `curve`, `along` it from its start.
+#[derive(Debug, Clone, Copy)]
+struct Meeting {
+    curve: usize,
+    along: f64,
+}
+
+/// The profile's plane: its origin, unit normal, and axes.
+#[derive(Debug, Clone, Copy)]
+struct ProfilePlane {
+    plane: SketchPlane,
+    normal: Xyz,
+}
+
+impl ProfilePlane {
+    fn of(plane: SketchPlane) -> Self {
+        ProfilePlane {
+            plane,
+            normal: normalize(plane.normal()),
+        }
+    }
+
+    /// `p`'s signed distance from the plane, along its normal.
+    fn height(self, p: Xyz) -> f64 {
+        dot(sub(p, self.plane.origin()), self.normal)
+    }
+
+    /// `p` in the plane's own coordinates.
+    fn local(self, p: Xyz) -> [f64; 2] {
+        let d = sub(p, self.plane.origin());
+        [dot(d, self.plane.x_axis()), dot(d, self.plane.y_axis())]
+    }
+}
+
+/// Every point where `curve`, placed by `placing`, meets the profile's plane: lines by
+/// their heights at their ends, arcs and circles by the heights' sinusoid along them.
+fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane) -> Vec<f64> {
+    let l = length(curve);
+    match *curve {
+        Curve::Line { start, end } => {
+            let (h0, h1) = (
+                plane.height(placing.point(start)),
+                plane.height(placing.point(end)),
+            );
+            if h0 == h1 {
+                return if h0 == 0.0 { vec![0.0] } else { Vec::new() };
+            }
+            let t = h0 / (h0 - h1);
+            if (0.0..=1.0).contains(&t) {
+                vec![t * l]
+            } else {
+                Vec::new()
+            }
+        }
+        Curve::Arc { center, radius, .. } | Curve::Circle { center, radius } => {
+            let c = placing.point(center);
+            let e = sub(placing.point(point_at(curve, 0.0)), c);
+            let f = cross(placing.turning(curve), e);
+            // h(φ) = n · (c − O) + cos φ (n · e) + sin φ (n · f), φ from the start.
+            let (p, q, h) = (dot(plane.normal, e), dot(plane.normal, f), plane.height(c));
+            let amp = libm::hypot(p, q);
+            if amp == 0.0 || h.abs() > amp {
+                return Vec::new();
+            }
+            let delta = libm::atan2(q, p);
+            let spread = libm::acos(-h / amp);
+            let tau = std::f64::consts::TAU;
+            let mut found: Vec<f64> = [delta + spread, delta - spread]
+                .into_iter()
+                .map(|phi| phi.rem_euclid(tau) * radius)
+                .filter(|&s| s <= l)
+                .collect();
+            found.sort_by(f64::total_cmp);
+            found.dedup();
+            found
+        }
+    }
+}
+
+/// The path's curves and points placed in model space, its meetings with the profile's
+/// plane, and the profile's outline in its own plane.
+struct Scene<'a> {
+    feature: &'a FeatureId,
+    curves: Vec<Curve>,
+    edges: Vec<&'a Edge>,
+    placing: Placing,
+    plane: ProfilePlane,
+    outer: Vec<Curve>,
+    /// The outer loop's centre, as OCCT weighs a loop's crossings: a circle's centre, or
+    /// its area's.
+    centre: Xyz,
+}
+
+impl Scene<'_> {
+    fn refuse(&self, message: String, elements: Vec<String>, suggestion: &str) -> Error {
+        Error::new(ErrorCode::InvalidInput, message)
+            .with_feature(self.feature.as_str())
+            .with_elements(elements)
+            .with_suggestion(suggestion)
+    }
+
+    fn point(&self, curve: usize, along: f64) -> Xyz {
+        self.placing.point(point_at(&self.curves[curve], along))
+    }
+
+    fn heading(&self, curve: usize, along: f64) -> Xyz {
+        self.placing
+            .direction(heading_at(&self.curves[curve], along))
+    }
+
+    /// Whether `p`, on the profile's plane, is inside its outer loop or on it.
+    fn inside(&self, p: Xyz) -> bool {
+        encloses(self.plane.local(p), &self.outer)
+    }
+
+    /// The heading's component along the profile's normal: whether the path crosses the
+    /// plane there, or runs along it.
+    fn leaves(&self, curve: usize, along: f64) -> bool {
+        dot(self.heading(curve, along), self.plane.normal).abs() > RULE_TOLERANCE
+    }
+
+    fn start_of(&self, curve: usize) -> Option<&ElementId> {
+        self.edges[curve].ends.as_ref().map(|[a, _]| a)
+    }
+
+    fn end_of(&self, curve: usize) -> Option<&ElementId> {
+        self.edges[curve].ends.as_ref().map(|[_, b]| b)
+    }
+
+    fn named(&self, curve: usize) -> String {
+        let edge = self.edges[curve];
+        format!("{} {}", edge.kind.noun(), edge.curve)
+    }
+}
+
+/// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against
+/// `region`, the profile's one region on `profile_plane`, to be swept as `orientation`
+/// says: its curves from where the sweep starts, and where the profile's loops must be
+/// placed; or why it can't be swept, an `invalid_input` error naming `feature` and the
+/// path's elements at fault.
+pub fn place(
+    feature: &FeatureId,
+    chain: &Chain,
+    path_plane: SketchPlane,
+    profile_plane: SketchPlane,
+    region: &Region,
+    orientation: SweepOrientation,
+) -> Result<Placed, Error> {
+    let _span = tracing::debug_span!("path_place", feature = feature.as_str()).entered();
+    let plane = ProfilePlane::of(profile_plane);
+    let outer = region.outer.sent();
+    let centre = match outer.as_slice() {
+        [Curve::Circle { center, .. }] => profile_plane.place(*center),
+        _ => {
+            let (_, c) =
+                area_centre([(outer.as_slice(), LoopRole::Outer)]).unwrap_or((0.0, [0.0, 0.0]));
+            profile_plane.place(c)
+        }
+    };
+    let mut scene = Scene {
+        feature,
+        curves: chain.curves.iter().map(|e| e.sent).collect(),
+        edges: chain.curves.iter().collect(),
+        placing: Placing { plane: path_plane },
+        plane,
+        outer,
+        centre,
+    };
+    let placement = if chain.closed {
+        if orientation == SweepOrientation::Fixed {
+            return Err(scene.refuse(
+                "a closed path can't be swept fixed: the profile, never turning, would come back over the space it swept".to_owned(),
+                chain.curves.iter().map(|e| e.curve.to_string()).collect(),
+                "sweep it following the path, or open the path",
+            ));
+        }
+        closed_placement(&scene)?
+    } else {
+        open_start(&mut scene)?;
+        0.0
+    };
+    match orientation {
+        SweepOrientation::Follow => clear_of_axes(&scene, placement)?,
+        SweepOrientation::Fixed => never_turns_back(&scene)?,
+    }
+    Ok(Placed {
+        path: SweepPath {
+            plane: path_plane,
+            curves: scene.curves,
+        },
+        placement,
+    })
+}
+
+/// An open path's start (decision 3): the end on the profile's plane, leaving it; of two,
+/// the one inside the profile's outer loop or on it. Walks the path from it.
+fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
+    let last = scene.curves.len() - 1;
+    let ends = [
+        (0, 0.0, scene.start_of(0)),
+        (last, length(&scene.curves[last]), scene.end_of(last)),
+    ];
+    let heights: Vec<f64> = ends
+        .iter()
+        .map(|&(c, s, _)| scene.plane.height(scene.point(c, s)))
+        .collect();
+    let on: Vec<bool> = heights
+        .iter()
+        .map(|h| h.abs() <= LENGTH_TOLERANCE)
+        .collect();
+    let name = |i: usize| ends[i].2.map(|id| id.to_string()).unwrap_or_default();
+    let start = match (on[0], on[1]) {
+        (false, false) => {
+            return Err(scene.refuse(
+                format!(
+                    "the path doesn't start on the profile's plane: its ends, points {} and {}, are {} mm and {} mm from it",
+                    name(0),
+                    name(1),
+                    format_number(heights[0].abs()),
+                    format_number(heights[1].abs())
+                ),
+                vec![name(0), name(1)],
+                "move one end of the path onto the profile's plane",
+            ));
+        }
+        (true, false) => 0,
+        (false, true) => 1,
+        (true, true) => {
+            let inside: Vec<bool> = ends
+                .iter()
+                .map(|&(c, s, _)| scene.inside(scene.point(c, s)))
+                .collect();
+            match (inside[0], inside[1]) {
+                (true, false) => 0,
+                (false, true) => 1,
+                (both, _) => {
+                    return Err(scene.refuse(
+                        format!(
+                            "both ends of the path, points {} and {}, lie on the profile's plane and {} inside the profile, so it isn't clear which the sweep starts from",
+                            name(0),
+                            name(1),
+                            if both { "both" } else { "neither" }
+                        ),
+                        vec![name(0), name(1)],
+                        "move the end the sweep shouldn't start from off the profile's plane",
+                    ));
+                }
+            }
+        }
+    };
+    if start == 1 {
+        scene.curves = scene.curves.iter().rev().map(reversed).collect();
+        scene.edges.reverse();
+    }
+    let reversed_ends = start == 1;
+    if !scene.leaves(0, 0.0) {
+        let point = if reversed_ends {
+            scene.end_of(0)
+        } else {
+            scene.start_of(0)
+        }
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+        return Err(scene.refuse(
+            format!(
+                "the path starts along the profile's plane at point {point}, so it would sweep the profile edge on"
+            ),
+            vec![point, scene.edges[0].curve.to_string()],
+            "start the path leaving the profile's plane",
+        ));
+    }
+    Ok(())
+}
+
+/// A closed path's placement: the one point where it meets the profile's plane inside the
+/// profile's outer loop or on it, crossing it, as a distance along the path from its first
+/// point, the joint or the crossing OCCT would take there (`IntTol`'s snap).
+fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
+    let lengths: Vec<f64> = scene.curves.iter().map(length).collect();
+    let total: f64 = lengths.iter().sum();
+    let mut before = 0.0;
+    let mut met: Vec<(Meeting, f64)> = Vec::new();
+    for (c, curve) in scene.curves.iter().enumerate() {
+        for along in meetings_of(curve, scene.placing, scene.plane) {
+            let at = before + along;
+            // A joint is met by the curves on both sides of it: once.
+            let seen = met.iter().any(|&(_, m)| {
+                let apart = (m - at).abs();
+                apart <= LENGTH_TOLERANCE || (total - apart).abs() <= LENGTH_TOLERANCE
+            });
+            if !seen {
+                met.push((Meeting { curve: c, along }, at));
+            }
+        }
+        before += lengths[c];
+    }
+    let inside: Vec<(Meeting, f64)> = met
+        .into_iter()
+        .filter(|&(m, _)| scene.inside(scene.point(m.curve, m.along)))
+        .collect();
+    let elements: Vec<String> = scene.edges.iter().map(|e| e.curve.to_string()).collect();
+    let [(meeting, _)] = inside.as_slice() else {
+        return Err(scene.refuse(
+            if inside.is_empty() {
+                "the closed path doesn't meet the profile's plane inside the profile".to_owned()
+            } else {
+                format!(
+                    "the closed path meets the profile's plane at {} points inside the profile, so it isn't clear where the sweep starts",
+                    inside.len()
+                )
+            },
+            elements,
+            "make the path cross the profile's plane once, inside the profile",
+        ));
+    };
+    if !scene.leaves(meeting.curve, meeting.along) {
+        return Err(scene.refuse(
+            format!(
+                "the closed path touches the profile's plane inside the profile on {}, running along it, so it would sweep the profile edge on",
+                scene.named(meeting.curve)
+            ),
+            elements,
+            "make the path cross the profile's plane there",
+        ));
+    }
+    // OCCT's pick on the crossing's curve: each end within the snap of the plane, the start
+    // first, and then each crossing, each taking the place where strictly nearer the loop's
+    // centre.
+    let c = meeting.curve;
+    let curve_length = lengths[c];
+    let near = |along: f64| norm(sub(scene.point(c, along), scene.centre));
+    let mut pick: Option<(f64, f64)> = None;
+    let mut weigh = |along: f64| {
+        let d = near(along);
+        if pick.is_none_or(|(_, best)| d < best) {
+            pick = Some((along, d));
+        }
+    };
+    for along in [0.0, curve_length] {
+        if scene.plane.height(scene.point(c, along)).abs() <= PLANE_SNAP {
+            weigh(along);
+        }
+    }
+    for along in meetings_of(&scene.curves[c], scene.placing, scene.plane) {
+        weigh(along);
+    }
+    let along = pick.map_or(meeting.along, |(along, _)| along);
+    let start: f64 = lengths[..c].iter().sum();
+    Ok(start + along)
+}
+
+/// The profile carried along the path, `follow` (decision 6): along each arc it stays on
+/// the near side of the arc's axis, touching it only at a smooth point of its outline,
+/// never along an edge or at a corner (`check-sweep-hand.py`'s `reaches_past_axis`).
+fn clear_of_axes(scene: &Scene<'_>, placement: f64) -> Result<(), Error> {
+    // The walk from the placement: (curve, from, to) pieces, once round a closed path.
+    let lengths: Vec<f64> = scene.curves.iter().map(length).collect();
+    let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
+    let mut at = placement;
+    let mut first = 0;
+    for (c, &l) in lengths.iter().enumerate() {
+        if at <= l || c == lengths.len() - 1 {
+            first = c;
+            break;
+        }
+        at -= l;
+    }
+    pieces.push((first, at.min(lengths[first]), lengths[first]));
+    for k in 1..lengths.len() {
+        let c = (first + k) % lengths.len();
+        pieces.push((c, 0.0, lengths[c]));
+    }
+    if at > 0.0 && first < lengths.len() {
+        pieces.push((first, 0.0, at.min(lengths[first])));
+    }
+    let start_heading = scene.heading(first, at.min(lengths[first]));
+    let n0 = if dot(scene.plane.normal, start_heading) > 0.0 {
+        scene.plane.normal
+    } else {
+        scale(scene.plane.normal, -1.0)
+    };
+    let outline = Outline::of(scene);
+    // The motion carrying the profile from where it is: q ↦ Q q + t, Q's columns.
+    let mut cols = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut t = [0.0; 3];
+    for (c, s0, s1) in pieces {
+        if s1 <= s0 {
+            continue;
+        }
+        let curve = &scene.curves[c];
+        match *curve {
+            Curve::Line { .. } => {
+                t = add(t, scale(scene.heading(c, 0.0), s1 - s0));
+            }
+            Curve::Arc { center, radius, .. } | Curve::Circle { center, radius } => {
+                let back = |v: Xyz, point: bool| {
+                    let w = if point { sub(v, t) } else { v };
+                    [dot(cols[0], w), dot(cols[1], w), dot(cols[2], w)]
+                };
+                let axis = scene.placing.turning(curve);
+                let c3 = scene.placing.point(center);
+                let (c0, a0) = (back(c3, true), back(axis, false));
+                let tolerance = RULE_TOLERANCE * radius.max(1.0);
+                let u = normalize(cross(a0, n0));
+                let (reach, along_edge, at_corner) = outline.reach(c0, u, n0, tolerance);
+                if reach > tolerance {
+                    return Err(scene.refuse(
+                        format!(
+                            "the profile, carried along {} (radius {} mm), reaches {} mm toward its centre, past the arc's axis: the sweep would cross itself",
+                            scene.named(c),
+                            format_number(radius),
+                            format_number(radius + reach)
+                        ),
+                        vec![scene.edges[c].curve.to_string()],
+                        "give the arc a larger radius, or keep the profile nearer the path on the arc's inside",
+                    ));
+                }
+                if along_edge {
+                    return Err(scene.refuse(
+                        format!(
+                            "an edge of the profile lies along the axis of {} (radius {} mm), which the sweep can't build",
+                            scene.named(c),
+                            format_number(radius)
+                        ),
+                        vec![scene.edges[c].curve.to_string()],
+                        "give the arc a larger radius, or move the profile off its axis",
+                    ));
+                }
+                if at_corner {
+                    return Err(scene.refuse(
+                        format!(
+                            "a corner of the profile touches the axis of {} (radius {} mm), which the sweep can't build",
+                            scene.named(c),
+                            format_number(radius)
+                        ),
+                        vec![scene.edges[c].curve.to_string()],
+                        "give the arc a larger radius, or round the profile's corner",
+                    ));
+                }
+                let theta = (s1 - s0) / radius;
+                cols = cols.map(|col| rotate(col, axis, theta));
+                t = add(c3, rotate(sub(t, c3), axis, theta));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The profile's outer loop in model space, as the reach rule reads it.
+struct Outline {
+    curves: Vec<OutlineCurve>,
+    /// Its points where two curves meet at an angle.
+    corners: Vec<Xyz>,
+}
+
+enum OutlineCurve {
+    Line {
+        a: Xyz,
+        b: Xyz,
+    },
+    /// An arc, or a circle (`turn` a whole turn), from `a` about `c` by `turn` about `axis`.
+    Round {
+        a: Xyz,
+        c: Xyz,
+        r: f64,
+        axis: Xyz,
+        turn: f64,
+    },
+}
+
+impl Outline {
+    fn of(scene: &Scene<'_>) -> Self {
+        let placing = Placing {
+            plane: scene.plane.plane,
+        };
+        let curves = scene
+            .outer
+            .iter()
+            .map(|curve| match *curve {
+                Curve::Line { start, end } => OutlineCurve::Line {
+                    a: placing.point(start),
+                    b: placing.point(end),
+                },
+                Curve::Arc { center, radius, .. } | Curve::Circle { center, radius } => {
+                    OutlineCurve::Round {
+                        a: placing.point(point_at(curve, 0.0)),
+                        c: placing.point(center),
+                        r: radius,
+                        axis: placing.turning(curve),
+                        turn: length(curve) / radius,
+                    }
+                }
+            })
+            .collect();
+        let n = scene.outer.len();
+        let corners = (0..n)
+            .filter_map(|k| {
+                let (before, after) = (&scene.outer[k], &scene.outer[(k + 1) % n]);
+                let into = heading(before, true)?;
+                let out_of = heading(after, false)?;
+                (turn_between(into, out_of) > PATH_JOINT_TOLERANCE)
+                    .then(|| placing.point(point_at(before, length(before))))
+            })
+            .collect();
+        Outline { curves, corners }
+    }
+
+    /// The outline's reach along `u` past the point `c0` (its greatest (q − c0) · u), and
+    /// whether an edge of it lies on the axis there, or a corner touches it, to `tolerance`.
+    fn reach(&self, c0: Xyz, u: Xyz, n0: Xyz, tolerance: f64) -> (f64, bool, bool) {
+        let mut reach = f64::NEG_INFINITY;
+        let mut along_edge = false;
+        for curve in &self.curves {
+            match *curve {
+                OutlineCurve::Line { a, b } => {
+                    let (fa, fb) = (dot(sub(a, c0), u), dot(sub(b, c0), u));
+                    reach = reach.max(fa).max(fb);
+                    if fa.abs() <= tolerance && fb.abs() <= tolerance {
+                        along_edge = true;
+                    }
+                }
+                OutlineCurve::Round {
+                    a,
+                    c,
+                    r,
+                    axis,
+                    turn,
+                } => {
+                    reach = reach.max(dot(sub(a, c0), u));
+                    let w = sub(u, scale(n0, dot(u, n0)));
+                    if norm(w) > 0.0 {
+                        let top = add(c, scale(normalize(w), r));
+                        let (ea, et) = (sub(a, c), sub(top, c));
+                        let angle = libm::atan2(dot(axis, cross(ea, et)), dot(ea, et))
+                            .rem_euclid(std::f64::consts::TAU);
+                        if angle <= turn {
+                            reach = reach.max(dot(et, u) + dot(sub(c, c0), u));
+                        }
+                    }
+                }
+            }
+        }
+        let at_corner = !along_edge
+            && self
+                .corners
+                .iter()
+                .any(|&p| dot(sub(p, c0), u).abs() <= tolerance);
+        (reach, along_edge, at_corner)
+    }
+}
+
+/// A `fixed` path never turns back toward the profile's plane, nor runs along it (decision
+/// 4): its unit heading's component along the profile's normal, the way the path leaves
+/// the plane, is never below −[`RULE_TOLERANCE`], and on no line within it of 0.
+fn never_turns_back(scene: &Scene<'_>) -> Result<(), Error> {
+    let start = scene.heading(0, 0.0);
+    let n = if dot(scene.plane.normal, start) > 0.0 {
+        scene.plane.normal
+    } else {
+        scale(scene.plane.normal, -1.0)
+    };
+    for (c, curve) in scene.curves.iter().enumerate() {
+        let lowest = match *curve {
+            Curve::Line { .. } => {
+                let v = dot(n, scene.heading(c, 0.0));
+                if v.abs() <= RULE_TOLERANCE {
+                    return Err(scene.refuse(
+                        format!(
+                            "{} runs along the profile's plane: swept fixed, the profile would slide within its own plane",
+                            scene.named(c)
+                        ),
+                        vec![scene.edges[c].curve.to_string()],
+                        "keep the path leaving the profile's plane, or sweep it following the path",
+                    ));
+                }
+                v
+            }
+            Curve::Arc { .. } | Curve::Circle { .. } => {
+                // The heading φ along from the start: cos φ (axis × e) − sin φ e, e the unit
+                // radius at the start.
+                let c3 = scene.placing.point(match *curve {
+                    Curve::Arc { center, .. } | Curve::Circle { center, .. } => center,
+                    Curve::Line { start, .. } => start,
+                });
+                let e = normalize(sub(scene.point(c, 0.0), c3));
+                let axis = scene.placing.turning(curve);
+                let (p, q) = (dot(n, cross(axis, e)), -dot(n, e));
+                let radius = match *curve {
+                    Curve::Arc { radius, .. } | Curve::Circle { radius, .. } => radius,
+                    Curve::Line { .. } => 1.0,
+                };
+                let end = length(curve) / radius;
+                let mut lowest = p.min(p * libm::cos(end) + q * libm::sin(end));
+                if (libm::atan2(q, p) + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                    <= end
+                {
+                    lowest = -libm::hypot(p, q);
+                }
+                lowest
+            }
+        };
+        if lowest < -RULE_TOLERANCE {
+            return Err(scene.refuse(
+                format!(
+                    "{} turns back toward the profile's plane: swept fixed, the profile would sweep the same space again",
+                    scene.named(c)
+                ),
+                vec![scene.edges[c].curve.to_string()],
+                "keep the path rising from the profile's plane, or sweep it following the path",
+            ));
+        }
+    }
+    Ok(())
+}
