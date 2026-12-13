@@ -871,6 +871,24 @@ fn a_circle_section_cut_past_a_kilometre_is_refused_naming_its_section_and_curve
             "draw the sketch within a kilometre of its plane's origin and the model's, or loft between other sections"
         )
     );
+    // Off the axis, lofted the sketch's way (never flipped): the point as sent and as drawn
+    // alike, (1,000,500, 3,000), its y kept (review round 4).
+    let mut off_axis = vec![circles(
+        "s0000001",
+        "xy",
+        &[([999_000.0, 3_000.0], 1_500.0)],
+    )];
+    off_axis.extend(at(
+        rectangle("s0000002", "xy", [998_000.0, 2_000.0], 2_000.0, 2_000.0),
+        "s0000002",
+        30.0,
+    ));
+    off_axis.push(loft("loft", None, &["s0000001", "s0000002"], true, false));
+    let error = failure(&published(&engine, &off_axis), "k0000001");
+    assert_eq!(
+        error.message(),
+        "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [1000500.0, 3000.0] in its sketch, [1000500.0, 3000.0, 0.0] in the model, where the loft cuts it or it ends: past 1e6 mm (a kilometre) of the origin on an axis, as far as a section's points may be"
+    );
     // The same circle radius 1,000, reaching (1,000,000, 0) at its vertex: within, lofted.
     let mut within = vec![circles("s0000001", "xy", &[([999_000.0, 0.0], 1_000.0)])];
     within.extend(at(
@@ -955,9 +973,9 @@ fn an_arc_cut_past_a_kilometre_is_refused_naming_its_own_section_and_curve() {
 fn a_circle_within_reach_on_its_plane_but_placed_past_it_in_the_model_is_refused() {
     // Review round 3, M6.L3: the faces request judges a section on its plane alone, so
     // the model's reach is the loft's own check. Planes 999,000 and 999,030 below one
-    // turned 45° about x, the circle at (400,000, 0), radius 20,000, in a sketch whose x
-    // runs along +y: its vertex (420,000, 0) is within reach in the sketch, at about
-    // (0, 1,003,384, −409,415) in the model.
+    // turned 45° about x, the circle at (400,000, 3,000), radius 20,000, in a sketch whose x
+    // runs along +y: its vertex (420,000, 3,000) is within reach in the sketch, at about
+    // (−3,000, 1,003,384, −409,415) in the model.
     let engine = engine();
     let x_y = |s: String, plane: &str| {
         s.replace(
@@ -970,11 +988,11 @@ fn a_circle_within_reach_on_its_plane_but_placed_past_it_in_the_model_is_refused
         offset_from("w0000002", "w0000001", -999_000.0),
         offset_from("w0000003", "w0000001", -999_030.0),
         x_y(
-            circles("s0000001", "xy", &[([400_000.0, 0.0], 20_000.0)]),
+            circles("s0000001", "xy", &[([400_000.0, 3_000.0], 20_000.0)]),
             "w0000002",
         ),
         x_y(
-            rectangle("s0000002", "xy", [399_000.0, -1_000.0], 2_000.0, 2_000.0),
+            rectangle("s0000002", "xy", [399_000.0, 2_000.0], 2_000.0, 2_000.0),
             "w0000003",
         ),
         loft("loft", None, &["s0000001", "s0000002"], true, false),
@@ -984,11 +1002,11 @@ fn a_circle_within_reach_on_its_plane_but_placed_past_it_in_the_model_is_refused
     assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
     assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
     assert_eq!(error.elements(), ["ca000001"], "{error:?}");
-    // The section runs against its sketch's normal, so it's sent flipped: the point is
-    // said as the sketch has it.
+    // The section runs against its sketch's normal, so it's sent flipped, its y reversed:
+    // the point is said as the sketch has it, y 3,000, never −3,000 (review round 4).
     assert!(
         error.message().starts_with(
-            "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [420000.0, 0.0] in its sketch, ["
+            "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [420000.0, 3000.0] in its sketch, ["
         ),
         "{error:?}"
     );
