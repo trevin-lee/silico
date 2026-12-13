@@ -293,6 +293,13 @@ mod tests {
     }
 
     #[test]
+    fn a_point_is_a_point_and_a_face_isnt() {
+        assert!(point([0.0; 3]).is_point());
+        assert!(point([1.0, -2.0, 3.0]).is_point());
+        assert!(!face().is_point());
+    }
+
+    #[test]
     fn two_faces_ruled_or_smoothed_and_three_closed_ruled_pass() {
         assert!(check_loft(&[face(), face()], true, false).is_ok());
         assert!(check_loft(&[face(), face()], false, false).is_ok());

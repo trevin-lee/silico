@@ -1595,6 +1595,135 @@ mod tests {
     }
 
     #[test]
+    fn a_section_whose_plane_holds_the_way_to_the_next_is_refused() {
+        let r = 5.0 * 2f64.sqrt();
+        // The plane x = `x`, its normal +x, its sketch's y the model's z.
+        let side = |x: f64, z: f64| {
+            SketchPlane::Face(FaceFrame {
+                origin: [x, 0.0, z],
+                x: [0.0, 1.0, 0.0],
+                y: [0.0, 0.0, 1.0],
+            })
+        };
+        // The square on z = 0, then the square on x = 20 centred at (20, 0, 0): from the first
+        // toward the second the loft runs along +x, which the first's plane holds, though the
+        // second's normal runs along it. The first is refused.
+        assert_eq!(
+            match_sections(&[
+                face(level(0.0), polygon(&square(r, 0.0), 1)),
+                face(side(20.0, 0.0), polygon(&square(r, 0.0), 5)),
+            ]),
+            Err(Refused::Section {
+                section: 0,
+                problem: Problem::PlaneHoldsDirection
+            })
+        );
+        // Up 10 from the first to the second, then on along +x to the third, on x = 20 at
+        // z = 10: the middle section's plane holds the way on from it, though not the way to it.
+        assert_eq!(
+            match_sections(&[
+                face(level(0.0), polygon(&square(r, 0.0), 1)),
+                face(level(10.0), polygon(&square(r, 0.0), 5)),
+                face(side(20.0, 10.0), polygon(&square(r, 0.0), 9)),
+            ]),
+            Err(Refused::Section {
+                section: 1,
+                problem: Problem::PlaneHoldsDirection
+            })
+        );
+    }
+
+    #[test]
+    fn a_loft_turning_back_carries_the_loop_by_the_half_turn_toward_the_section_after() {
+        // The 4 by 2 rectangle on z = 0, the same on z = 10, then a point at (0, 20, 0): up,
+        // then back down toward +y. The second section's frame is reversed (its normal −z),
+        // so the normals are opposite and the carry is the half turn about the axis the loft
+        // bends about, x (z × (0, 20, −10) is along −x): (x, y, z) to (x, −y, −z). The first
+        // walk, from its least start ID's corner (2, 1), is carried to (2, −1), which the
+        // second loop has: its walk starts there, every corner carried onto one of its own.
+        // (A half turn about y, as for a bend along x, would start it at (−2, 1).)
+        let corners = [[2.0, 1.0], [-2.0, 1.0], [-2.0, -1.0], [2.0, -1.0]];
+        let matched = match_sections(&[
+            face(level(0.0), polygon(&corners, 1)),
+            face(level(10.0), polygon(&corners, 5)),
+            Section::Point([0.0, 20.0, 0.0]),
+        ])
+        .unwrap();
+        let Matched::Face { regions, .. } = &matched[0] else {
+            panic!("{matched:?}")
+        };
+        assert_eq!(
+            regions.plane.place(start(&regions.regions[0].outer[0])),
+            [2.0, 1.0, 0.0]
+        );
+        let Matched::Face { regions, .. } = &matched[1] else {
+            panic!("{matched:?}")
+        };
+        assert_eq!(regions.plane.normal(), [0.0, 0.0, -1.0]);
+        let walk: Vec<Xyz> = regions.regions[0]
+            .outer
+            .iter()
+            .map(|c| regions.plane.place(start(c)))
+            .collect();
+        assert_eq!(
+            walk,
+            [
+                [2.0, -1.0, 10.0],
+                [-2.0, -1.0, 10.0],
+                [-2.0, 1.0, 10.0],
+                [2.0, 1.0, 10.0]
+            ]
+        );
+        assert_eq!(matched[2], Matched::Point([0.0, 20.0, 0.0]));
+    }
+
+    #[test]
+    fn a_walk_exactly_1e_9_of_the_scale_from_the_nearest_ties_with_it() {
+        // Every value here is exact in binary, so the sums are too. The first loop is the
+        // rectangle of half-sides a = 32 · 1199 and b = 32 · 718, from (a, b): 1199² + 718² =
+        // 5⁹, so its scale, Σ |corner|², is 4 · 1024 · 5⁹ = 8e9, and 1e-9 of it 8. The second is
+        // the parallelogram e, f, −e, −f, e = (615, 1027) / 32, f = (615, 1925) / 32, 100 above
+        // it. With c = (a, b) and d = (−a, b), the walk from e sums Σ|c|² + Σ|w|² − 4(c·e + d·f)
+        // and the walk from f the same − 4(c·f − d·e): the walk from f exceeds the walk from e
+        // by 8(b e₁ − a f₀) = 8(718 · 1027 − 1199 · 615) = 8 · 1 = 8, exactly 1e-9 of the
+        // scale; the walks from −e and −f are far off. So the two tie, and the tie goes to the
+        // walk whose first point lies farther counter-clockwise about the loft from (a, b): f
+        // (at 0.72 rad from it; e at 0.49).
+        let (a, b) = (32.0 * 1199.0, 32.0 * 718.0);
+        let first = polygon(&[[a, b], [-a, b], [-a, -b], [a, -b]], 1);
+        let e = [615.0 / 32.0, 1027.0 / 32.0];
+        let f = [615.0 / 32.0, 1925.0 / 32.0];
+        let second = polygon(&[e, f, [-e[0], -e[1]], [-f[0], -f[1]]], 5);
+        // Each loop centred on the origin exactly: its opposite sides' terms cancel exactly
+        // (the parallelogram's sides 898 / 32 and 3,198 / 32 long, 1,230² + 2,952² = 3,198²).
+        assert_eq!(loop_centre(&first), [0.0, 0.0]);
+        assert_eq!(loop_centre(&second), [0.0, 0.0]);
+        let matched =
+            match_sections(&[face(level(0.0), first), face(level(100.0), second)]).unwrap();
+        let loops = outers(&matched);
+        assert_eq!(start(&loops[0][0]), [a, b]);
+        assert_eq!(start(&loops[1][0]), f);
+    }
+
+    #[test]
+    fn a_vertex_at_angle_0_cuts_the_other_loops_on_the_ray_along_x_exactly() {
+        // The diamond with a corner at (10, 0), then the triangle (5, −5), (5, 5), (−10, 0) 20
+        // above it, centred on the x axis (its sides from (−10, 0) mirror each other): the
+        // loops are cut, and the ray from the triangle's centre through the diamond's corner,
+        // along +x exactly, meets the triangle's side x = 5 at (5, 0).
+        let diamond = polygon(&[[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]], 1);
+        let triangle = polygon(&[[5.0, -5.0], [5.0, 5.0], [-10.0, 0.0]], 5);
+        assert_eq!(loop_centre(&triangle)[1], 0.0);
+        let matched =
+            match_sections(&[face(level(0.0), diamond), face(level(20.0), triangle)]).unwrap();
+        let loops = outers(&matched);
+        assert_eq!(loops[0].len(), 6);
+        // Each walked from the column of the diamond's least start ID, its corner (10, 0).
+        assert_eq!(start(&loops[0][0]), [10.0, 0.0]);
+        assert_eq!(start(&loops[1][0]), [5.0, 0.0]);
+    }
+
+    #[test]
     fn holes_and_points_centred_on_their_neighbours_are_refused() {
         // FreeCAD refuses each wire's loft whose neighbouring centres lie within 1e-7, holes
         // too: squares centred (0, −3, 0) on XY and (0, 0, 3) on XZ, each with a hole r 1 at
