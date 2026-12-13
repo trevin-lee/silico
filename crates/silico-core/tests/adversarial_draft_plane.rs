@@ -119,14 +119,13 @@ fn norm(v: [f64; 3]) -> f64 {
 
 #[test]
 fn a_draft_about_the_last_of_eleven_planes_each_40_degrees_from_the_one_before_is_drafted() {
-    // BREAKS: an angled plane's normal is cos·n + sin·(h × n), never made a unit again, so
-    // a chain of them drifts from unit length by an ulp or so a plane. Eleven planes 40°
-    // apart, hinged on x, end 4.5 ulps short (|n| − 1 = −4.5ε), past the 4ε `check_draft` takes:
-    // the plane is placed (a sketch can stand on it), and the draft about it is refused
-    // before the kernel is asked, `invalid_input` on `normal` (no field of a draft), "the
-    // neutral plane's normal must be a unit vector". A face's normal is made a unit before
-    // it's drafted about (section 7.1), as FreeCAD's gp_Dir makes any plane's
-    // (FeatureDraft.cpp, `gp_Pln(.., gp_Dir(n.x, n.y, n.z))`); a plane's should be too.
+    // Found by /break-it: an angled plane's normal is cos·n + sin·(h × n), a unit only to
+    // its rounding, so a chain of them drifts from unit length by an ulp or so a plane.
+    // Eleven planes 40° apart, hinged on x, end 4.5 ulps short (|n| − 1 = −4.5ε), past the
+    // 4ε `check_draft` takes, and the draft about it was refused on `normal`, no field of a
+    // draft. The plane's normal is now made exactly a unit before it's drafted about, as a
+    // face's is (section 7.1) and as FreeCAD's gp_Dir makes any plane's (FeatureDraft.cpp,
+    // `gp_Pln(.., gp_Dir(n.x, n.y, n.z))`).
     let angles = vec!["40".to_owned(); 11];
     let features = about(&chain("xy", &angles), &chain_id(11));
     let engine = engine();
@@ -148,10 +147,9 @@ fn a_draft_about_the_last_of_eleven_planes_each_40_degrees_from_the_one_before_i
 
 #[test]
 fn a_draft_about_any_chain_of_angled_planes_is_drafted_or_refused_on_neutral() {
-    // BREAKS (as above): chains of up to 24 planes at any angle a file can write, from xy
-    // or xz, hinged on x, half of them one angle repeated (which drifts furthest): every one
-    // is a plane, so every draft about it either drafts, or is refused naming `neutral`.
-    // Some are refused on `normal` instead.
+    // As above: chains of up to 24 planes at any angle a file can write, from xy or xz,
+    // hinged on x, half of them one angle repeated (which drifts furthest): every one is a
+    // plane, so every draft about it either drafts, or is refused naming `neutral`.
     let engine = engine();
     let mut runner = TestRunner::new(Config {
         cases: 1000,
