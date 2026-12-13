@@ -94,7 +94,12 @@ struct Rng {
   // Uniform in [lo, hi). The integer-to-double conversion and scaling are exact IEEE ops.
   double uni(double lo, double hi) { return lo + (hi - lo) * (double(next() >> 11) * 0x1.0p-53); }
   int pick(int n) { return int(next() % uint64_t(n)); }
-  gp_Pnt pnt(double r) { return gp_Pnt(uni(-r, r), uni(-r, r), uni(-r, r)); }
+  // x, y, then z, each its own statement: a call's arguments are unsequenced, and these are
+  // the order the pinned clang drew them in (left to right) when the reference was recorded.
+  gp_Pnt pnt(double r) {
+    double x = uni(-r, r), y = uni(-r, r), z = uni(-r, r);
+    return gp_Pnt(x, y, z);
+  }
   gp_Dir dir() {
     for (;;) {
       double x = uni(-1, 1), y = uni(-1, 1), z = uni(-1, 1);
