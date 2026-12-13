@@ -752,8 +752,12 @@ fn an_axis_line_ten_long_agrees_on_the_spring_and_fails_freecads_check_on_the_tu
     ];
     let found = differ(&features);
     assert_eq!(found.len(), 1, "{}", found.join("\n"));
+    // Silico's tube built, and to its values by hand (no "Silico's" miss); FreeCAD's failing
+    // its check.
     assert!(
-        found[0].contains("tube_axis_10") && found[0].contains("GeomAbs_C0"),
+        found[0].starts_with("tube_axis_10: Silico built it; FreeCAD failed:")
+            && found[0].contains("GeomAbs_C0")
+            && !found[0].contains("Silico's "),
         "{}",
         found[0]
     );
