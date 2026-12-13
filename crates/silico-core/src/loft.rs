@@ -1317,7 +1317,7 @@ fn cross2(a: Xy, b: Xy) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{FRAC_PI_4, PI};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     fn id(prefix: char, n: usize) -> ElementId {
         ElementId::new(&format!("{prefix}{n:07}")).unwrap()
@@ -3092,5 +3092,254 @@ mod tests {
         );
         // A circle the ray passes 9 from: no hit, not one where the root isn't a number.
         assert!(met(circle([10.0, 10.0]), [0.0, 0.0], [1.0, 0.0]).is_empty());
+    }
+
+    /// The ray from the origin at `angle`, as a unit direction.
+    fn heading(angle: f64) -> Xy {
+        [libm::cos(angle), libm::sin(angle)]
+    }
+
+    #[test]
+    fn an_arc_is_met_within_its_span_and_1e_12_past_its_ends_either_way_it_turns() {
+        // Rays from the centre of the circle r 1 about the origin meet it once, at their own
+        // unit direction (t = 1: b = 0, c = −1, so the root is 1 exactly). The arc from 1 rad
+        // turning 0.5 counter-clockwise, and the arc from 1.5 turning 0.5 clockwise, both
+        // span 1 to 1.5 rad: each is met inside it, and within 1e-12 past either end, but not
+        // 1e-11 past.
+        let arcs = [
+            Shape::Arc {
+                center: [0.0, 0.0],
+                radius: 1.0,
+                start_angle: 1.0,
+                span: 0.5,
+            },
+            Shape::Arc {
+                center: [0.0, 0.0],
+                radius: 1.0,
+                start_angle: 1.5,
+                span: -0.5,
+            },
+        ];
+        for arc in arcs {
+            for angle in [1.25, 1.0 - 5e-13, 1.5 + 5e-13] {
+                let d = heading(angle);
+                assert_eq!(met(arc, [0.0, 0.0], d), vec![d], "{arc:?} at {angle}");
+            }
+            for angle in [1.0 - 1e-11, 1.5 + 1e-11, 0.5, 2.0] {
+                assert!(
+                    met(arc, [0.0, 0.0], heading(angle)).is_empty(),
+                    "{arc:?} at {angle}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_arc_met_an_ulp_short_of_its_start_is_met_at_its_start() {
+        // A ray whose angle, as atan2 gives it back, is below the arc's start 1 rad by less
+        // than half an ulp of a turn (checked here): the angle round from the start, that
+        // shortfall plus a turn, rounds to a turn exactly, which is the start, so the arc
+        // from 1 rad turning 0.5 is met there.
+        let d = heading(1.0_f64.next_down());
+        let short = libm::atan2(d[1], d[0]) - 1.0;
+        assert!(short < 0.0 && short + std::f64::consts::TAU == std::f64::consts::TAU);
+        let arc = Shape::Arc {
+            center: [0.0, 0.0],
+            radius: 1.0,
+            start_angle: 1.0,
+            span: 0.5,
+        };
+        assert_eq!(met(arc, [0.0, 0.0], d), vec![d]);
+    }
+
+    /// The least distance from `o` to the segments of `shapes`.
+    fn reach(shapes: &[Shape], o: Xy) -> f64 {
+        let segs: Vec<Seg> = shapes
+            .iter()
+            .map(|&shape| Seg {
+                start: [0.0, 0.0],
+                start_id: id('p', 1),
+                from: 0,
+                shape,
+            })
+            .collect();
+        least_reach(&segs, o)
+    }
+
+    #[test]
+    fn a_loops_least_reach_is_its_nearest_curves_distance() {
+        let line = Shape::Line {
+            from: [1.0, 1.0],
+            to: [5.0, 4.0],
+        };
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-12;
+        // From (4, 0), the line (1, 1) to (5, 4) (direction (4, 3), length 5) is nearest at
+        // 9/25 of the way, (2.44, 2.08): (1.56, −2.08) away, 2.6.
+        assert!(close(reach(&[line], [4.0, 0.0]), 2.6));
+        // Before its start, (−2, −3) is (−3, −4) from it, 5; past its end, (9, 7) is (4, 3)
+        // past (5, 4), 5.
+        assert!(close(reach(&[line], [-2.0, -3.0]), 5.0));
+        assert!(close(reach(&[line], [9.0, 7.0]), 5.0));
+        // A line of no length is its point: (4, 5) is (3, 4) from (1, 1).
+        let point = Shape::Line {
+            from: [1.0, 1.0],
+            to: [1.0, 1.0],
+        };
+        assert!(close(reach(&[point], [4.0, 5.0]), 5.0));
+        // An arc reaches as its circle: r 3 about (1, 2), from (4, 6) (5 from its centre) 2
+        // outside, and from (1, 3) (1 from it) 2 inside.
+        let arc = |center: Xy| Shape::Arc {
+            center,
+            radius: 3.0,
+            start_angle: 0.0,
+            span: 0.5,
+        };
+        assert!(close(reach(&[arc([1.0, 2.0])], [4.0, 6.0]), 2.0));
+        assert!(close(reach(&[arc([1.0, 2.0])], [1.0, 3.0]), 2.0));
+        // Of several, the least, whichever comes first: from (4, 0), the line 2.6 and the
+        // circle r 3 about (4, 4) 1, or about (4, 10) 7.
+        assert!(close(reach(&[line, arc([4.0, 4.0])], [4.0, 0.0]), 1.0));
+        assert!(close(reach(&[arc([4.0, 4.0]), line], [4.0, 0.0]), 1.0));
+        assert!(close(reach(&[arc([4.0, 10.0]), line], [4.0, 0.0]), 2.6));
+    }
+
+    #[test]
+    fn a_reversed_loop_keeps_each_vertex_its_id() {
+        // A square lofted down: its frame's y reversed, its loop walked the other way, each
+        // curve starting where it ended as drawn. With its corners' IDs 3, 1, 4, 2 from
+        // (0, 0), the first loop's walk starts from its least start ID, 1's corner, (10, 0),
+        // from whichever corner it's drawn.
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        for from in 0..4 {
+            let first = drawn(&corners, &[3, 1, 4, 2], from);
+            let second = drawn(&corners, &[5, 6, 7, 8], 0);
+            let matched =
+                match_sections(&[face(level(0.0), first), face(level(-10.0), second)]).unwrap();
+            let Matched::Face { regions, .. } = &matched[0] else {
+                panic!("{matched:?}")
+            };
+            assert_eq!(
+                start(&regions.regions[0].outer[0]),
+                [10.0, 0.0],
+                "from {from}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_circles_vertex_is_at_angle_0() {
+        // The circle r 5 about (1, 2), its ID the least, lofted to the square of side 10
+        // about (1, 2): cut. The circle's one vertex is at angle 0, (6, 2); the ray from the
+        // centre through it meets the square's side x = 6 at (6, 2). Both walks start in that
+        // column, the circle's (the least start ID).
+        let square = polygon(&[[-4.0, -3.0], [6.0, -3.0], [6.0, 7.0], [-4.0, 7.0]], 1);
+        let matched = match_sections(&[
+            face(level(0.0), circle([1.0, 2.0], 5.0, 1)),
+            face(level(10.0), square),
+        ])
+        .unwrap();
+        for loop_ in outers(&matched) {
+            assert_eq!(start(&loop_[0]), [6.0, 2.0], "{loop_:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_cut_from_its_lesser_ids_end_however_it_is_drawn() {
+        // The line y = 1 between (1, 1), ID 1, and (−3, 1), ID 2, met by the ray from the
+        // origin along (0.6, 0.8) at about (3/4, 1). Measured from (1, 1), along it
+        // (1 · 0.8 − 1 · 0.6) / 3.2 and back 4 times that, the cut is (0.75, 1) as rounded;
+        // measured from (−3, 1), the same arithmetic gives 0.7500000000000004 (worked in
+        // Python's f64, which rounds as Rust's). Drawn either way, the line is cut from (1, 1).
+        let frame = Frame {
+            origin: [0.0; 3],
+            x: X,
+            y: Y,
+            flipped: false,
+        };
+        let (lesser, greater) = ([1.0, 1.0], [-3.0, 1.0]);
+        let d = [0.6, 0.8];
+        for (a, b, ends) in [
+            (lesser, greater, [id('p', 1), id('p', 2)]),
+            (greater, lesser, [id('p', 2), id('p', 1)]),
+        ] {
+            let curve = LoopCurve {
+                id: id('n', 1),
+                ends: Some(ends),
+                sent: Curve::Line { start: a, end: b },
+            };
+            let mut hits = Vec::new();
+            each_hit(&[seg(&curve, 0, frame, false)], [0.0, 0.0], d, |p, _| {
+                hits.push(p);
+                ControlFlow::Continue(())
+            });
+            assert_eq!(hits, vec![[0.75, 1.0]], "drawn from {a:?}");
+        }
+        assert_eq!(
+            met(
+                Shape::Line {
+                    from: greater,
+                    to: lesser
+                },
+                [0.0, 0.0],
+                d
+            ),
+            vec![[0.7500000000000004, 1.0]]
+        );
+    }
+
+    #[test]
+    fn a_loops_centre_weights_each_arc_at_its_own_centroid() {
+        // The quarter disc of radius 2: (0, 0) to (2, 0), the arc about the origin from 0 to
+        // π/2, and (0, 2) back to (0, 0). The lines' centroids are their midpoints, (1, 0)
+        // and (0, 1), each 2 long; the arc's lies 2 sin(π/4)/(π/4) = 4√2/π from its centre,
+        // at π/4, so at (4/π, 4/π), and it's π long. The centre is
+        // (2 · 1 + π · 4/π) / (4 + π) = 6/(4 + π) in x, and alike in y.
+        let quarter = vec![
+            LoopCurve {
+                id: id('n', 1),
+                ends: Some([id('p', 1), id('p', 2)]),
+                sent: Curve::Line {
+                    start: [0.0, 0.0],
+                    end: [2.0, 0.0],
+                },
+            },
+            LoopCurve {
+                id: id('n', 2),
+                ends: Some([id('p', 2), id('p', 3)]),
+                sent: Curve::Arc {
+                    center: [0.0, 0.0],
+                    start: [2.0, 0.0],
+                    end: [0.0, 2.0],
+                    radius: 2.0,
+                    start_angle: 0.0,
+                    end_angle: FRAC_PI_2,
+                },
+            },
+            LoopCurve {
+                id: id('n', 3),
+                ends: Some([id('p', 3), id('p', 1)]),
+                sent: Curve::Line {
+                    start: [0.0, 2.0],
+                    end: [0.0, 0.0],
+                },
+            },
+        ];
+        let want = 6.0 / (4.0 + PI);
+        let c = loop_centre(&quarter);
+        assert!(
+            (c[0] - want).abs() <= 1e-12 && (c[1] - want).abs() <= 1e-12,
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn a_loops_centre_weights_each_circle_by_its_length() {
+        // Circles r 1 about the origin and r 3 about (4, 0), as one loop's curves (no
+        // profile's, but the centre's rule is for any): lengths 2π and 6π, so the centre is
+        // (6π · 4)/(8π) = 3 along x. And no curves at all have no length: the origin.
+        let two = [circle([0.0, 0.0], 1.0, 1), circle([4.0, 0.0], 3.0, 2)].concat();
+        let c = loop_centre(&two);
+        assert!((c[0] - 3.0).abs() <= 1e-12 && c[1] == 0.0, "{c:?}");
+        assert_eq!(loop_centre(&[]), [0.0, 0.0]);
     }
 }
