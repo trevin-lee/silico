@@ -27,6 +27,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Two results compared by their coordinates' bits where the same module elsewhere takes -0 as 0 (joining nodes, writing f32): a node at -0 in one and 0 in the other is called a different result
 - Fixed decimals presented as a relative precision (a volume to 6 decimals, "precise to a relative 1e-9"): the smallest solid the gate admits (a 1 µm cube, 1e-9 mm³) reads as 0 mm³, and everything under 500 mm³ is held to less than promised; push the gate's smallest values through every rounded output
 - Directions a request gives that are valid but tiny or huge (1e-160, 1e-200, 1e200, `f64::MAX`), used without scaling: their squares underflow to subnormals (an angle off by thousandths of a degree) or to 0, or overflow to infinity, so a direction is refused as zero or answered wrong; scale by the largest component first
+- One bound checked twice on different measures of one value: a plane taken when |d| ≤ the reach, its frame refused when |n·d| is past it, n a unit only to rounding, so a tilted normal an ulp long puts the origin an ulp out and what the rebuild placed reads as a bug; forge a face whose n·p plus an offset lands on the bound exactly, and measure both checks the same way
 
 - A point rotated about a centre far from the origin (5e5 mm) on a radius just above the floor (1.0000001e-7): the rounded coordinates move the radius by an ulp of the coordinate, a thousandth of the radius, below the floor; and turns of a few nanodegrees that leave the point the same bit for bit, taken as an edit that changed something
 
@@ -368,6 +369,9 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A case the reference side builds from the other side's answer (an element described by Silico, found by geometry in FreeCAD) when that side refused it: the case must come back a difference, not abort the batch
 - Bounded point-to-face distances where the foot lands off the face (a hole's centre, in the hole): check OCCT's extrema against the point's distance from that face's mesh triangles, an independent answer to the mesh's deflection, for every hole centre against every flat face of a real part
 
+- Axis-angle values handed to another program that normalizes the axis itself (FreeCAD's `Rotation(axis, angle)` keeps +z when \|axis\| underflows or overflows: (1e-320, 0, 0) or (1e200, 0, 0) turn about z, without a word), and "whole turns" judged by `angle % 360 == 0` while the consumer turns degrees to radians and reduces by its own 2π (360 × 7e11° leaves 1e-3 rad): check both in the consumer's arithmetic
+- A case whose point is where something lands (a frame, a datum) but whose expected values are optional past the volume: a mirrored or turned frame keeps volume, area, and counts; require the centre for those cases at load
+
 ## Import
 
 - Malformed STEP, STL, or 3MF: truncated files, wrong units, inverted normals, non-manifold meshes, zero-area triangles
@@ -388,6 +392,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
 - Forged counts of `usize::MAX` in a fake's text form, read by `cond.then_some(count + 1)`: `then_some` evaluates its argument even when the condition fails, so the add overflows and panics where `then(|| ..)` would refuse
 - A fake's measure keyed on the tool's step kind (a copies cut that subtracts only a `Sweep` tool): pattern or mirror a cut whose tool is any other step (a loft cut) on the fake and on the real kernel, and compare the volumes
+- `FakeKernel::refuse` adds a rule: `refuse(|_| None)` doesn't take back an earlier one, so a "kernel well again" step leaves it refusing; gate the rule on a flag the test turns off. The fake's box faces aren't planes unless a test forges them (`answer_instead`).
 
 ## Caches and files the core writes
 

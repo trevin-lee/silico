@@ -55,7 +55,8 @@ pub use export::{
 pub use faces::{
     ArcEnd, AreaMoments, Curve, FACE_FRAME_SQUARENESS, FaceFrame, FaceFrameError, FaceRegions,
     MAX_ARC_ANGLE, MAX_FACE_CURVES, MAX_FRAME_ORIGIN, MIN_AXIS_OFF_NORMAL, Region, SizeProblem,
-    SketchPlane, area_and_perimeter, area_moments, distance, loop_area, on_circle, sliver,
+    SketchPlane, area_and_perimeter, area_moments, distance, loop_area, on_circle,
+    past_frame_reach, sliver,
 };
 pub use frame::{
     FrameError, FrameReader, MAX_FRAME_LEN, decode, encoded_len, write_message,

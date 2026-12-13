@@ -7,8 +7,8 @@
 //! sketch on a plane takes its frame from n and d alone, as a sketch on a face does (F1, F2).
 
 use silico_protocol::{
-    EdgeCurve, EdgeDescription, FaceFrame, FaceFrameError, LENGTH_TOLERANCE, MAX_FRAME_ORIGIN,
-    SketchPlane, vec3,
+    EdgeCurve, EdgeDescription, FaceFrame, FaceFrameError, LENGTH_TOLERANCE, SketchPlane,
+    past_frame_reach, vec3,
 };
 
 use crate::document::{
@@ -379,9 +379,11 @@ fn square_to(
     })
 }
 
-/// `placed`, if it's a plane a sketch can be placed on: finite, and within √3 · 1e6 mm of
-/// the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`); else refused, naming the
-/// plane and its `method`.
+/// `placed`, if it's a plane a sketch can be placed on: finite, and its origin n·d within
+/// √3 · 1e6 mm of the model's origin (a face sketch's reach, `MAX_FRAME_ORIGIN`), measured
+/// as a frame on it measures its origin ([`past_frame_reach`]: the length of n·d, which a
+/// unit n only to rounding makes an ulp longer or shorter than |d|), so a plane placed is
+/// one a frame can be made on; else refused, naming the plane and its `method`.
 fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
     let finite = placed.offset.is_finite() && placed.normal.iter().all(|c| c.is_finite());
     if !finite {
@@ -390,13 +392,13 @@ fn within_reach(id: &FeatureId, placed: PlaneAt) -> Result<PlaneAt, Stop> {
             id,
         )));
     }
-    if placed.offset.abs() > MAX_FRAME_ORIGIN {
+    if let Some(reach) = past_frame_reach(placed.origin()) {
         return Err(refused(
             Error::new(
                 ErrorCode::InvalidInput,
                 format!(
                     "plane {id} is {} mm from the model's origin: past √3 · 1e6 mm (a kilometre on each axis), as far as a sketch's plane may be",
-                    silico_protocol::format_number(placed.offset.abs())
+                    silico_protocol::format_number(reach)
                 ),
             )
             .with_feature(id.as_str())
@@ -1311,11 +1313,11 @@ mod tests {
         // The reach is a bound a plane may be at, as a face sketch's frame takes it.
         let at = PlaneAt {
             normal: [0.0, 0.0, 1.0],
-            offset: MAX_FRAME_ORIGIN,
+            offset: silico_protocol::MAX_FRAME_ORIGIN,
         };
         assert_eq!(within_reach(&id("w0000002"), at), Ok(at));
         let frame = at.frame(AxisToken::PlusX, false).unwrap();
-        assert_eq!(frame.origin, [0.0, 0.0, MAX_FRAME_ORIGIN]);
+        assert_eq!(frame.origin, [0.0, 0.0, silico_protocol::MAX_FRAME_ORIGIN]);
     }
 
     #[test]

@@ -1014,7 +1014,8 @@ fn schema_answers_the_document_and_each_command_as_committed() {
                 "redo",
                 "diff",
                 "pattern",
-                "hole_sizes"
+                "hole_sizes",
+                "plane"
             ]
         );
     }
@@ -2608,9 +2609,10 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
             }
         }
     }
-    // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, and M6.12's
-    // warning, `holes_changed_nothing`.
-    assert_eq!(errors, 83);
+    // 78 errors and the two warnings' examples, M6.5's pattern's two refusals, M6.12's
+    // warning, `holes_changed_nothing`, and Planes 2's plane's unplaced read and two
+    // refusals.
+    assert_eq!(errors, 86);
     assert_eq!(
         ranked,
         [
