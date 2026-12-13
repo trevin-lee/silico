@@ -876,3 +876,12 @@ crates/silico-core/src/hole.rs | against | replace > with >= | #645
 crates/silico-core/src/hole.rs | slender | replace > with >= | #645
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "" | #649
 crates/silico-app/src/viewport.rs | <impl egui::Plugin for CubeLabels>::debug_name | replace <impl egui::Plugin for CubeLabels>::debug_name -> &'static str with "xyzzy" | #649
+# A helix's profile reaching its axis by exactly OCCT's 1e-7, and how an edge reaches it at
+# exactly ±1e-7: unreachable. A reach is a sketch coordinate's distance from the axis; about an
+# origin axis or a line of the sketch parallel to one, it's a whole number of nanometres
+# (steps of 1e-6 mm), never 1e-7, and about a slanted line an f64 product lands on 1e-7 only
+# by an exact coincidence no document can be written for.
+crates/silico-core/src/helix.rs | check | replace > with >= | #674
+crates/silico-core/src/helix.rs | check | replace < with <= | #674
+crates/silico-core/src/helix.rs | check | replace > with >= | #674
+crates/silico-core/src/helix.rs | check | replace < with <= | #674

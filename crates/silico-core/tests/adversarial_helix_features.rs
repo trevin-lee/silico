@@ -484,3 +484,90 @@ fn a_triangle_off_a_slanted_axis_is_held_to_its_box_centres_radius() {
     let error = assert_refused_on(&sketch("40"), "extent.pitch");
     assert!(error.message().contains("radius, 0.0707"), "{error:?}");
 }
+
+#[test]
+fn an_edge_lying_on_the_axis_is_told_apart_from_one_touching_it() {
+    // A 10 by 5 rectangle on xz with a side on the sketch's y axis (x = 0), at x ≤ 0. Its
+    // sides on the axis's side: the one along it lies on it (both ends 0 from it), the two
+    // across it touch it (one end 0, the other 10 off), and the far one, 10 off, doesn't
+    // reach it. The message tells of the first that reaches it, and the elements are all
+    // three, in the order the profile's loop takes them (na000001, then back round through
+    // na000004).
+    let on_first = polygon(
+        "s0000001",
+        "xz",
+        &[[0.0, 5.0], [0.0, 0.0], [-10.0, 0.0], [-10.0, 5.0]],
+    );
+    let error = assert_refused_on(&[on_first, spring("10", "20")], "axis");
+    assert_eq!(
+        error.message(),
+        "helix x0000001's profile reaches its axis: line na000001 lies on it, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid",
+        "{error:?}"
+    );
+    assert_eq!(
+        error.elements(),
+        ["na000001", "na000004", "na000002"],
+        "{error:?}"
+    );
+    assert_eq!(error.elements_total(), 3, "{error:?}");
+    let touching_first = polygon(
+        "s0000001",
+        "xz",
+        &[[0.0, 0.0], [-10.0, 0.0], [-10.0, 5.0], [0.0, 5.0]],
+    );
+    let error = assert_refused_on(&[touching_first, spring("10", "20")], "axis");
+    assert_eq!(
+        error.message(),
+        "helix x0000001's profile reaches its axis: line na000001 touches it, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid",
+        "{error:?}"
+    );
+    assert_eq!(
+        error.elements(),
+        ["na000001", "na000004", "na000003"],
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_slanted_axis_off_the_origin_reaches_from_its_foot() {
+    // The axis: the construction line from (400060, −299920) 5 along (0.6, 0.8). The point of
+    // it nearest the sketch's origin, its foot, is (400000, −300000) (100 back along it; the
+    // foot · (0.6, 0.8) = 240000 − 240000 = 0), 500000 from the origin. The disc r 1 at the
+    // foot plus 100 along (0.8, −0.6), (400080, −300060), is 101 at most from the foot, so
+    // the profile reaches 500101 as it turns; 499900 up (100 turns of 4999) is past a
+    // kilometre by 1. Measured from the origin itself, or from the axis's first point, it
+    // would read otherwise: |(400080, −300060)| + 1 = 500101.01, and 101 + 100.
+    let sketch = sketch_of(
+        "s0000001",
+        "xz",
+        &[
+            point("pc000001", 400_080.0, -300_060.0, false),
+            point("pb000001", 400_060.0, -299_920.0, true),
+            point("pb000002", 400_063.0, -299_916.0, true),
+        ],
+        &[line("nb000001", "pb000001", "pb000002", true)],
+        &[
+            r#"{"id": "ca000001", "center": "pc000001", "radius": 1, "construction": false}"#
+                .to_owned(),
+        ],
+        &[],
+    );
+    let helix = Helix {
+        axis: "nb000001",
+        ..Helix::new("4999", "499900")
+    };
+    let error = assert_refused_on(&[sketch, helix.text()], "extent");
+    let reach: f64 = error
+        .message()
+        .strip_prefix("helix x0000001's profile reaches up to ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("{error:?}"));
+    assert!((reach - 500_101.0).abs() < 1e-6, "{reach}: {error:?}");
+    assert!(
+        error
+            .message()
+            .ends_with("and its height is 499900 mm: together past the 1000000 mm (a kilometre) a model may reach"),
+        "{error:?}"
+    );
+}
