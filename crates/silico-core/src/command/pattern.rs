@@ -459,6 +459,23 @@ fn anchor(
 /// had.
 fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])> {
     let operation = &model.feature(original)?.operation;
+    // A loft's: its face sections' profiles', each on its plane, by their areas, as several
+    // originals' are (a point section has none).
+    if let Operation::Loft { sections, .. } | Operation::LoftCut { sections, .. } = operation {
+        let (mut area, mut moment) = (0.0, [0.0; 3]);
+        for section in sections {
+            let Operation::Sketch(sketch) = &model.feature(section)?.operation else {
+                return None;
+            };
+            if crate::loft_sections::point_section(sketch).is_some() {
+                continue;
+            }
+            let (a, centre) = sketch_centre(model, section, sketch)?;
+            area += a;
+            moment = add(moment, centre.map(|c| c * a));
+        }
+        return Some((area, moment.map(|m| m / area)));
+    }
     let sketch_id = operation.sketch()?;
     let Operation::Sketch(sketch) = &model.feature(sketch_id)?.operation else {
         return None;
@@ -483,6 +500,24 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
             sum.map(|c| c / n),
         ));
     }
+    let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
+    let (area, centre) = profile.area_centre()?;
+    Some((area, plane.place(centre)))
+}
+
+/// The area of sketch `sketch_id`'s profile and its centre of area in 3D, on its plane as
+/// the rebuild resolved it.
+fn sketch_centre(
+    model: &Model,
+    sketch_id: &FeatureId,
+    sketch: &crate::document::Sketch,
+) -> Option<(f64, [f64; 3])> {
+    let diagnosed = model.diagnosed(sketch_id)?.ok()?;
+    let solution = diagnosed.outcome().ok()?;
+    let plane = match sketch.plane.origin() {
+        Some(origin) => SketchPlane::from(origin),
+        None => SketchPlane::Face(*model.frame(sketch_id)?),
+    };
     let profile = profile::of_sketch(sketch_id, sketch, solution).ok()?;
     let (area, centre) = profile.area_centre()?;
     Some((area, plane.place(centre)))

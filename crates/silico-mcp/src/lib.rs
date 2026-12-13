@@ -332,7 +332,7 @@ impl<P: Clients + 'static> Server<P> {
 }
 
 /// `initialize`'s instructions: the workspace, how to make a solid, how to repeat or mirror
-/// one, and how to drill holes in it, the three things an agent most needs, and that a part
+/// one, how to drill holes in it, and how to loft, the things an agent most needs, and that a part
 /// can be made with no file.
 fn instructions(workspace: Option<&str>) -> String {
     let paths = match workspace {
@@ -342,11 +342,12 @@ fn instructions(workspace: Option<&str>) -> String {
         None => "Paths are taken as the system resolves them.".to_owned(),
     };
     format!(
-        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures. {paths} {} {} {} {} {} {} {} {}",
+        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures. {paths} {} {} {} {} {} {} {} {} {}",
         tools::SKETCH_FIRST,
         tools::PATTERNS,
         tools::SHELLS,
         tools::HOLES,
+        tools::LOFTS,
         tools::IN_A_TRANSACTION,
         tools::UNTITLED,
         tools::READ_CURRENT,

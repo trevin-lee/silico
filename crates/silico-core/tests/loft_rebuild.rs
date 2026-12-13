@@ -459,3 +459,108 @@ fn each_rebuild_of_a_loft_names_it_alike() {
     let second = names(&map(&published(&engine(), &features), "k0000001"));
     assert_eq!(first, second);
 }
+
+#[test]
+fn a_square_lofted_to_a_circle_names_its_five_walls_by_the_curves_they_join_and_the_two_alike_by_their_causes()
+ {
+    // L6: the square of side 10 on xy (its corners pa000001 (−5, −5) to pa000004 (−5, 5)
+    // counter-clockwise, its side na000002 at x = 5), the circle r 5 20 above. The circle's
+    // vertex at angle 0 cuts the square's side na000002 at (5, 0); the square's corners cut
+    // the circle at 45°, 135°, 225°, and 315°: five columns, five walls.
+    let engine = engine();
+    let features = vec![
+        square("s0000001", 10.0),
+        offset("w0000001", 20.0),
+        on(
+            circles("s0000002", "xy", &[([0.0, 0.0], 5.0)]),
+            "w0000001",
+            false,
+        ),
+        loft(
+            "loft",
+            "k0000001",
+            None,
+            &["s0000001", "s0000002"],
+            true,
+            false,
+        ),
+    ];
+    let model = published(&engine, &features);
+    let lofted = map(&model, "k0000001");
+    let named = names(&lofted);
+    let has = |kind: ElementKind, name: &str| {
+        assert!(
+            named.contains(&(kind, name.to_owned())),
+            "{name}: {named:#?}"
+        );
+    };
+    let circle_vertex = "s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
+    // Three walls by a side and the circle alone; the cut side's two by their causes too:
+    // the one from the corner (5, −5), and the one from the circle's vertex.
+    for side in ["na000001", "na000003", "na000004"] {
+        has(
+            ElementKind::Face,
+            &format!(
+                "k0000001.loft.Face(G s0000001.sketch.Edge.{side}, G s0000002.sketch.Edge.ca000001)"
+            ),
+        );
+    }
+    has(
+        ElementKind::Face,
+        "k0000001.loft.Face(G s0000001.sketch.Vertex.pa000002, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)",
+    );
+    has(
+        ElementKind::Face,
+        &format!(
+            "k0000001.loft.Face(G {circle_vertex}, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)"
+        ),
+    );
+    // Each corner's side edge to the circle, and the circle's vertex's to the cut side.
+    for corner in 1..=4 {
+        has(
+            ElementKind::Edge,
+            &format!(
+                "k0000001.loft.Edge(G s0000001.sketch.Vertex.pa00000{corner}, G s0000002.sketch.Edge.ca000001)"
+            ),
+        );
+        // The circle cut where the corner's ray meets it.
+        has(
+            ElementKind::Vertex,
+            &format!(
+                "k0000001.loft.Vertex(G s0000001.sketch.Vertex.pa00000{corner}, G s0000002.sketch.Edge.ca000001)"
+            ),
+        );
+    }
+    has(
+        ElementKind::Edge,
+        &format!("k0000001.loft.Edge(G {circle_vertex}, G s0000001.sketch.Edge.na000002)"),
+    );
+    // The square cut at (5, 0), and the circle's own vertex.
+    has(
+        ElementKind::Vertex,
+        &format!("k0000001.loft.Vertex(G {circle_vertex}, G s0000001.sketch.Edge.na000002)"),
+    );
+    has(
+        ElementKind::Vertex,
+        &format!("k0000001.loft.Vertex(G {circle_vertex})"),
+    );
+    // 7 faces, 15 edges, 10 vertices, each named once, none by its number.
+    for (kind, count) in [
+        (ElementKind::Face, 7),
+        (ElementKind::Edge, 15),
+        (ElementKind::Vertex, 10),
+    ] {
+        assert_eq!(
+            named.iter().filter(|(k, _)| *k == kind).count(),
+            count,
+            "{kind:?}: {named:#?}"
+        );
+    }
+    let unstable: Vec<String> = lofted
+        .iter()
+        .flat_map(|(_, names)| names.iter())
+        .filter(|n| lofted.is_unstable(n))
+        .map(ToString::to_string)
+        .collect();
+    assert!(unstable.is_empty(), "{unstable:#?}");
+}

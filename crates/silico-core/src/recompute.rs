@@ -3474,7 +3474,8 @@ struct Planned {
     id: FeatureId,
     /// Its own steps, in order; the last makes its solid.
     steps: Vec<Key>,
-    /// A pattern's originals' faces and sweep steps, two an original, in timeline order: its
+    /// A pattern's originals' faces and sweep steps (a loft's every face section's faces, then
+    /// its loft), in timeline order: its
     /// copies' names are the sweeps' (N10, `ElementMap::copy`), so it's named from them too.
     tools: Vec<Key>,
     /// The earlier features it uses, base then tool (or a pattern's originals, in timeline
@@ -3881,13 +3882,15 @@ struct CopyNaming {
     instances: Arc<[Instance]>,
 }
 
-/// How a pattern's original's tool is named: a sweep feature's sweep step, or a hole's
+/// How a pattern's original's tool is named: a sweep feature's sweep step, a hole's
 /// revolution, named for each of its points, each copied in every instance (its points in
-/// ID order, the first's tool unmoved, docs/ports/hole.md, section 7.7).
+/// ID order, the first's tool unmoved, docs/ports/hole.md, section 7.7), or a loft's loft.
 #[derive(Debug)]
 enum OriginalNaming {
     Sweep(Arc<SweepNaming>),
     Hole(Arc<HoleNaming>),
+    /// A loft's or loft cut's loft, named from its sections' faces and the loft's history.
+    Loft(Arc<LoftNaming>),
 }
 
 /// What a pad's, pocket's, revolve's, or groove's names come from beside its steps'
@@ -4892,7 +4895,7 @@ impl Plan {
                 (Some(Naming::Sweep(naming)), [faces, sweep, ..], Made::Sweep(sweeps)) => (
                     original.id.clone(),
                     OriginalNaming::Sweep(Arc::clone(naming)),
-                    *faces,
+                    vec![*faces],
                     *sweep,
                     if sweeps.adds() {
                         CopiesOp::Fuse
@@ -4908,10 +4911,29 @@ impl Plan {
                     (
                         original.id.clone(),
                         OriginalNaming::Hole(Arc::clone(naming)),
-                        *faces,
+                        vec![*faces],
                         *turned,
                         CopiesOp::Cut,
                         Arc::clone(offsets),
+                    )
+                }
+                // A loft's tool is its loft, made of each face section's faces.
+                (Some(Naming::Loft(naming)), steps, Made::Loft { adds }) => {
+                    let faces = naming
+                        .sections
+                        .iter()
+                        .filter(|s| matches!(s.shape, crate::naming::LoftShape::Face { .. }))
+                        .count();
+                    let (Some(made), Some(&loft)) = (steps.get(..faces), steps.get(faces)) else {
+                        return planned;
+                    };
+                    (
+                        original.id.clone(),
+                        OriginalNaming::Loft(Arc::clone(naming)),
+                        made.to_vec(),
+                        loft,
+                        if adds { CopiesOp::Fuse } else { CopiesOp::Cut },
+                        Arc::<[[f64; 3]]>::from([]),
                     )
                 }
                 _ => return planned,
@@ -5034,10 +5056,10 @@ impl Plan {
                     },
                 );
                 planned.steps.push(key);
-                planned.tools.extend([faces, sweep]);
+                planned.tools.extend(faces.into_iter().chain([sweep]));
                 let points: Arc<[ElementId]> = match &naming {
                     OriginalNaming::Hole(hole) => Arc::from(hole.points.as_slice()),
-                    OriginalNaming::Sweep(_) => Arc::from([]),
+                    OriginalNaming::Sweep(_) | OriginalNaming::Loft(_) => Arc::from([]),
                 };
                 copies.push(CopyNaming {
                     copied: Copied::Tool,
@@ -6382,7 +6404,9 @@ impl<K: Kernel + 'static> Engine<K> {
                         .iter()
                         .filter_map(|step| match &step.original {
                             Some((_, OriginalNaming::Sweep(sweep))) => Some(sweep.faces),
-                            Some((_, OriginalNaming::Hole(_))) | None => None,
+                            Some((_, OriginalNaming::Hole(_) | OriginalNaming::Loft(_))) | None => {
+                                None
+                            }
                         })
                         .collect(),
                     Naming::Primitive(_)
@@ -9261,7 +9285,7 @@ fn named_as(
             if pattern.steps.is_empty() {
                 return Some((*base).clone());
             }
-            // Its own steps, then its originals' faces and sweeps, two an original.
+            // Its own steps, then its originals' faces and sweeps (a loft's faces and loft).
             let (own, tools) = steps.split_at_checked(pattern.steps.len())?;
             let mut on: Option<ElementMap> = None;
             let mut tool = 0;
@@ -9280,6 +9304,27 @@ fn named_as(
                         let turned = tools.get(tool + 1)?.history.as_ref()?;
                         tool += 2;
                         hole_tools(original, hole, faces, turned)
+                    }
+                    (Some((original, OriginalNaming::Loft(loft))), Copied::Tool) => {
+                        let faces = loft
+                            .sections
+                            .iter()
+                            .filter(|s| matches!(s.shape, crate::naming::LoftShape::Face { .. }))
+                            .count();
+                        let histories: Option<Vec<&History>> = (tool..tool + faces)
+                            .map(|t| tools.get(t).and_then(|built| built.history.as_ref()))
+                            .collect();
+                        let lofted = tools.get(tool + faces)?.history.as_ref()?;
+                        tool += faces + 1;
+                        vec![ElementMap::loft(
+                            original.clone(),
+                            loft.operation,
+                            &loft.sections,
+                            &histories?,
+                            lofted,
+                            loft.ruled,
+                            loft.closed,
+                        )]
                     }
                     (None, Copied::Solid) => vec![(*base).clone()],
                     _ => return None,
@@ -9473,6 +9518,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
                 match naming {
                     OriginalNaming::Sweep(sweep) => hash.update(sweep.faces.0),
                     OriginalNaming::Hole(hole) => hole_naming_hash(&mut hash, hole),
+                    OriginalNaming::Loft(loft) => hash.update(loft.digest),
                 }
             }
             hash.update((step.instances.len() as u64).to_be_bytes());

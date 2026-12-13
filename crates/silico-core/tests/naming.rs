@@ -1332,8 +1332,9 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
         assert!(op.bites(0), "{op:?}");
     }
     // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
-    // mirror (N10), scheme 7 the shell (N11), and scheme 8 the hole (N12): every type word
-    // the document writes.
+    // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), and the loft's scheme
+    // the loft and loft cut (docs/ports/loft.md, section 3): every type word the document
+    // writes.
     let words: Vec<&str> = OpCode::ALL.iter().map(|op| op.word()).collect();
     assert_eq!(
         words,
@@ -1352,7 +1353,9 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
             "polar_pattern",
             "mirror",
             "shell",
-            "hole"
+            "hole",
+            "loft",
+            "loft_cut"
         ]
     );
     // A hole's cut bites every input, its base and every hole (N12).

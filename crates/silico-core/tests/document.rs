@@ -304,10 +304,10 @@ fn a_value_that_doesnt_fit_is_refused_naming_its_feature_field_and_place() {
         ),
         (
             "\"type\": \"cut\"",
-            "\"type\": \"loft\"",
+            "\"type\": \"knurl\"",
             Some("m3tq8v0z"),
             Some("type"),
-            "\"loft\" isn't a feature type",
+            "\"knurl\" isn't a feature type",
             "line 8",
         ),
         (
