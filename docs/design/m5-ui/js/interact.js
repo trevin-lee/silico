@@ -74,12 +74,17 @@
       case 'mirror': PAT.open('mirror', null); return;
       case 'shell': SH.open('shell', null); return;
       case 'hole': SH.open('hole', null); return;
+      case 'cpOffset': PL.open('offset', null); return;
+      case 'cpAngle': PL.open('angle', null); return;
+      case 'cp3pt': PL.open('three_points', null); return;
+      case 'cpPath': PL.open('normal_to_edge', null); return;
       case 'measure': if (S.sketch) { SK.measure(); return; } A.toast('Measure: select two faces. The Properties panel shows their distance or angle.'); return;
       case 'filterFace': toggleFilter('face'); return;
       case 'filterEdge': toggleFilter('edge'); return;
       case 'filterVertex': toggleFilter('vertex'); return;
       case 'clearSel': A.setSel([]); return;
-      case 'hide': S.vis.body = !S.vis.body; VP.setBodyVisible(S.vis.body); A.render(); A.toast(S.vis.body ? 'Body1 shown' : 'Body1 hidden. H shows it again.'); return;
+      case 'hide': if (d && PL.isPlane(d, S.selFeature)) { const id = S.selFeature; S.vis.cp[id] = S.vis.cp[id] === false; PL.sync(); A.render(); A.toast(A.featName(d, id) + (S.vis.cp[id] ? ' shown' : ' hidden. H shows it again.')); return; }
+        S.vis.body = !S.vis.body; VP.setBodyVisible(S.vis.body); A.render(); A.toast(S.vis.body ? 'Body1 shown' : 'Body1 hidden. H shows it again.'); return;
       case 'fit': VP.fit(); return;
       case 'home': VP.home(); return;
       case 'vFront': VP.view('front'); return; case 'vBack': VP.view('back'); return; case 'vLeft': VP.view('left'); return; case 'vRight': VP.view('right'); return;
@@ -126,6 +131,7 @@
   }
   function sketchOn(target) {
     endPickPlane();
+    if (target.cplane) { PL.sketchOn(target.cplane); return; }
     if (target.plane) SK.enter({ plane: target.plane, name: 'Sketch' + ((doc().features.filter((f) => f.type === 'sketch').length) + 1) });
     else {
       const f = target.face; const fr = f.frame; let U = fr.U.clone(), V = fr.V.clone();
@@ -157,6 +163,23 @@
   }
 
   // ───────── Event delegation (every clickable thing names its action) ─────────
+  // What's under the pointer in the canvas: a vertex or an edge first, then a construction plane in front
+  // of the body, then a face (planes.js).
+  function canvasPick(e) {
+    const h = VP.pick(e.clientX, e.clientY);
+    if (h && h.kind !== 'face') return h;
+    const cp = VP.pickCPlane(e.clientX, e.clientY);
+    return cp ? { cplane: cp.id } : h;
+  }
+  // A construction plane clicked in the browser or the timeline while a dialog is open goes to that dialog's
+  // plane box; anything clicked while the plane dialog is open goes to it.
+  function pickFeature(id) {
+    const d = doc(); const isPlane = PL.isPlane(d, id);
+    if (S.dialog && S.dialog.cp) { PL.pick(isPlane ? { cplane: id } : { feature: id }); return true; }
+    if (isPlane && S.dialog && S.dialog.pattern) { PAT.pick({ cplane: id }); return true; }
+    if (isPlane && S.pickPlane) { sketchOn({ cplane: id }); return true; }
+    return false;
+  }
   const ACT = {
     noop() {},
     home() { if (S.sketch) SK.cancel(); S.view = 'start'; A.render(); },
@@ -193,6 +216,8 @@
     createMenu(el) { createMenu(el.getBoundingClientRect()); },
     // Fusion's MODIFY holds Shell after Fillet and Chamfer (fusion.md, *Shell*).
     modifyMenu(el) { modifyMenu(el.getBoundingClientRect()); },
+    // Fusion's CONSTRUCT holds the plane commands (fusion.md, *Construction planes*), Silico's four.
+    constructMenu(el) { constructMenu(el.getBoundingClientRect()); },
     selectMenu(el) {
       const r = el.getBoundingClientRect();
       menu(r.left, r.bottom + 2, [{ head: 'Selection filters' },
@@ -202,11 +227,11 @@
         'sep', { label: 'Select all filters', run: () => { S.filter = { face: true, edge: true, vertex: true }; VP.filter = S.filter; A.render(); } },
         { label: 'Clear selection', keys: ['Esc'], run: () => A.setSel([]) }]);
     },
-    row(el) { if (S.dialog && S.dialog.pattern && /^o-[XYZ]$/.test(el.dataset.id)) { PAT.pick({ word: el.dataset.id.slice(2).toLowerCase() }); return; } if (S.dialog && S.dialog.sh && /^o-[XYZ]$/.test(el.dataset.id)) { SH.pick({ word: el.dataset.id.slice(2).toLowerCase() }); return; } S.selRow = el.dataset.id; S.sel = []; S.selFeature = null; A.syncHighlight(); A.render(); },
+    row(el) { if (S.dialog && S.dialog.cp && /^o-[XYZ]$/.test(el.dataset.id)) { PL.pick({ word: el.dataset.id.slice(2).toLowerCase() }); return; } if (S.dialog && S.dialog.pattern && /^o-[XYZ]$/.test(el.dataset.id)) { PAT.pick({ word: el.dataset.id.slice(2).toLowerCase() }); return; } if (S.dialog && S.dialog.sh && /^o-[XYZ]$/.test(el.dataset.id)) { SH.pick({ word: el.dataset.id.slice(2).toLowerCase() }); return; } S.selRow = el.dataset.id; S.sel = []; S.selFeature = null; A.syncHighlight(); A.render(); },
     rootRow() { const d = doc(); if (d && d.problems.length) runCmd('whatsWrong'); else { S.selRow = 'root'; S.sel = []; S.selFeature = null; A.render(); } },
-    planeRow(el) { if (S.dialog && S.dialog.pattern) { PAT.pick({ word: el.dataset.id.slice(3).toLowerCase() }); return; } if (S.dialog && S.dialog.sh) { SH.pick({ word: el.dataset.id.slice(3).toLowerCase() }); return; } const pl = el.dataset.id.slice(3); S.selRow = S.selRow === el.dataset.id ? null : el.dataset.id; VP.setPlanes({ ...S.vis.planes, [pl]: S.vis.planes[pl] || S.selRow === el.dataset.id }, S.selRow ? pl : null); A.render(); },
+    planeRow(el) { if (S.dialog && S.dialog.cp) { PL.pick({ word: el.dataset.id.slice(3).toLowerCase() }); return; } if (S.pickPlane) { sketchOn({ plane: el.dataset.id.slice(3) }); return; } if (S.dialog && S.dialog.pattern) { PAT.pick({ word: el.dataset.id.slice(3).toLowerCase() }); return; } if (S.dialog && S.dialog.sh) { SH.pick({ word: el.dataset.id.slice(3).toLowerCase() }); return; } const pl = el.dataset.id.slice(3); S.selRow = S.selRow === el.dataset.id ? null : el.dataset.id; VP.setPlanes({ ...S.vis.planes, [pl]: S.vis.planes[pl] || S.selRow === el.dataset.id }, S.selRow ? pl : null); A.render(); },
     bodyRow() { S.selRow = 'body1'; S.sel = []; S.selFeature = null; VP.setHighlight({ maker: '*', sel: [], hover: null }); A.render(); },
-    featureRow(el) { if (S.dialog && S.dialog.pattern) { PAT.pick({ feature: el.dataset.feature }); return; } if (S.dialog && S.dialog.sh) { SH.pick({ feature: el.dataset.feature }); return; } selectFeature(el.dataset.feature); },
+    featureRow(el) { if (pickFeature(el.dataset.feature)) return; if (S.dialog && S.dialog.pattern) { PAT.pick({ feature: el.dataset.feature }); return; } if (S.dialog && S.dialog.sh) { SH.pick({ feature: el.dataset.feature }); return; } selectFeature(el.dataset.feature); },
     selectFeature(el) { selectFeature(el.dataset.id); },
     expand(el, e) { e.stopPropagation(); S.expanded[el.dataset.id] = !S.expanded[el.dataset.id]; A.renderBrowser(); },
     eye(el, e) {
@@ -215,12 +240,15 @@
       else if (id === 'origin') { const on = !Object.values(S.vis.planes).some(Boolean); S.vis.planes = { XY: on, XZ: on, YZ: on }; VP.setPlanes(S.vis.planes); }
       else if (id.startsWith('pl-')) { const k = id.slice(3); S.vis.planes[k] = !S.vis.planes[k]; VP.setPlanes(S.vis.planes); }
       else if (id.startsWith('sk-')) { const k = id.slice(3); S.vis.sketches[k] = !S.vis.sketches[k]; A.syncSketchLines(); }
+      else if (id === 'construction') { const d = doc(); const list = d.features.filter((f) => f.type === 'plane'); const on = !list.some((f) => S.vis.cp[f.id] !== false); list.forEach((f) => { S.vis.cp[f.id] = on; }); PL.sync(); }
+      else if (id.startsWith('cp-')) { const k = id.slice(3); S.vis.cp[k] = S.vis.cp[k] === false; PL.sync(); }
       A.render();
     },
     toggleBrowser() { $('#main').classList.toggle('browser-collapsed'); A.render(); },
     // Trevin's ask of 2026-11-09: ⌘/Ctrl-click on the selected item takes it out; a click on the track's
     // empty space clears the selection (tlTrack); neither while a dialog's boxes hold the selection.
     tlItem(el, e) {
+      if (pickFeature(el.dataset.id)) return;
       if (S.dialog && S.dialog.pattern) { PAT.pick({ feature: el.dataset.id }); return; }
       if (S.dialog && S.dialog.sh) { SH.pick({ feature: el.dataset.id }); return; }
       if (e && isMod(e) && S.selFeature === el.dataset.id && !S.dialog) { S.selFeature = null; A.syncHighlight(); A.render(); return; }
@@ -269,13 +297,16 @@
     protoToggle() { S.proto.collapsed = !S.proto.collapsed; A.render(); },
     proto(el) { S.proto.collapsed = true; proto(el.dataset.k); },
     protoSlow() { S.slow = !S.slow; A.render(); },
-    activateBox(el, e) { if (e.target.closest('[data-act="patClear"],[data-act="patRemoveObj"],[data-act="shRemoveFace"],[data-act="shClearPositions"]')) return; if (S.dialog) { S.dialog.activeBox = el.dataset.box; A.render(); } },
+    activateBox(el, e) { if (e.target.closest('[data-act="patClear"],[data-act="patRemoveObj"],[data-act="shRemoveFace"],[data-act="shClearPositions"],[data-act="cpClear"]')) return; if (S.dialog) { S.dialog.activeBox = el.dataset.box; A.render(); } },
     patDrop(el) { PAT.dropMenu(el, el.dataset.k); },
     patFlip(el) { PAT.flip(el.dataset.k); },
     patClear(el, e) { e.stopPropagation(); PAT.clearBox(el.dataset.k); },
     patRemoveObj(el, e) { e.stopPropagation(); PAT.removeObj(el.dataset.id); },
     patSuppression() { PAT.toggleSuppression(); },
     skipThem(el) { PAT.skipThem(el.dataset.id); },
+    cpDrop(el) { PL.dropMenu(el); },
+    cpFlip() { PL.flip(); },
+    cpClear(el, e) { e.stopPropagation(); PL.clearBox(el.dataset.k, el.dataset.i); },
     shSeg(el) { SH.seg(el.dataset.k, el.dataset.v); },
     shDrop(el) { SH.dropMenu(el, el.dataset.k); },
     shFlip() { SH.flip(); },
@@ -315,9 +346,10 @@
   function editFeature(id) {
     const d = doc(); const f = d && d.features.find((x) => x.id === id); if (!f) return;
     S.modal = null;
-    if (f.type === 'sketch') { if (id === 's0000001') SK.enter({ featureId: id, plane: 'XZ', mode: 'edit' }); else if (d.newSketches[id]) SK.enter({ plane: d.newSketches[id].plane in SK.FRAMES ? d.newSketches[id].plane : 'XY', name: f.name }); else A.toast('This prototype edits Bracket profile; ' + f.name + ' would open the same way.'); return; }
+    if (f.type === 'sketch') { if (id === 's0000001') SK.enter({ featureId: id, plane: 'XZ', mode: 'edit' }); else if (d.newSketches[id] && d.newSketches[id].on) { const fr = PL.sketchFrame(d, d.newSketches[id]); if (fr) SK.enter({ plane: d.newSketches[id].plane, frame: fr, name: f.name, on: d.newSketches[id].on }); else A.toast(A.featName(d, d.newSketches[id].on) + " isn't placed, so " + f.name + ' waits on it.', 'warn', 'err'); } else if (d.newSketches[id]) SK.enter({ plane: d.newSketches[id].plane in SK.FRAMES ? d.newSketches[id].plane : 'XY', name: f.name }); else A.toast('This prototype edits Bracket profile; ' + f.name + ' would open the same way.'); return; }
     if (PAT.isPattern(f.type)) { PAT.open(f.type, id); return; }
     if (f.type === 'shell' || f.type === 'hole') { SH.open(f.type, id); return; }
+    if (f.type === 'plane') { PL.open(null, id); return; }
     if (d.kind === 'enclosure') { A.toast('This prototype edits the enclosure\'s shell and hole; ' + f.name + ' opens its dialog as the bracket\'s do.'); return; }
     if (d.kind === 'plate') { A.toast('This prototype edits the plate\'s patterns and mirror; ' + f.name + ' opens its dialog as the bracket\'s do.'); return; }
     if (f.type === 'pad') A.openDialog('pad', id);
@@ -339,6 +371,7 @@
     if (k === 'dist' || k === 'rad' || k === 'name') A.dialogInput(k, e.target.value);
     else if (k === 'pat') PAT.input(e.target.dataset.k, e.target.value);
     else if (k === 'sh') SH.input(e.target.dataset.k, e.target.value);
+    else if (k === 'cp') PL.input(e.target.dataset.k, e.target.value);
     else if (k === 'scq') { S.modal.q = e.target.value; A.render(); }
     else if (k === 'palq') { S.palette.q = e.target.value; S.palette.idx = 0; A.render(); }
     else if (k === 'skmod') SK.modifyInput(e.target.value);
@@ -429,24 +462,36 @@
       const t = VP.pickPlane(e.clientX, e.clientY);
       const hp = t && t.plane ? t.plane : null; const hf = t && t.face ? { kind: 'face', id: t.face.id } : null;
       VP.setPlanes({ XY: true, XZ: true, YZ: true }, hp);
+      S.pickPlane.hoverCp = t && t.cplane ? t.cplane : null;
       S.hover = hf; A.syncHighlight(); return;
     }
     if (dragArrow) return;
-    const h = VP.pick(e.clientX, e.clientY);
-    const nh = h ? { kind: h.kind, id: h.id } : null;
-    if (JSON.stringify(nh) !== JSON.stringify(S.hover)) {
-      S.hover = nh; A.syncHighlight(); A.renderStatus();
+    const h = canvasPick(e);
+    const cp = h && h.cplane ? h.cplane : null;
+    if (cp !== S.hoverCp) { S.hoverCp = cp; PL.sync(); A.renderStatus(); }
+    const nh = h && !h.cplane ? { kind: h.kind, id: h.id } : null;
+    const linked = h ? (h.cplane || h.ref.maker) : null;
+    if (JSON.stringify(nh) !== JSON.stringify(S.hover) || linked !== S.hoverLinked) {
+      S.hover = nh; S.hoverLinked = linked; A.syncHighlight(); A.renderStatus();
       document.querySelectorAll('.tl-item.hovered-from-canvas').forEach((x) => x.classList.remove('hovered-from-canvas'));
-      if (h) { const ref = h.ref; const t = document.querySelector(`.tl-item[data-id="${ref.maker}"]`); t && t.classList.add('hovered-from-canvas'); }
+      if (linked) { const t = document.querySelector(`.tl-item[data-id="${linked}"]`); t && t.classList.add('hovered-from-canvas'); }
     }
-    $('#canvas-wrap').style.cursor = arrowHit(e) || SH.overHit(e) ? 'grab' : PAT.overHit(e) ? 'pointer' : '';
+    $('#canvas-wrap').style.cursor = arrowHit(e) || SH.overHit(e) || PL.overHit(e) ? 'grab' : PAT.overHit(e) ? 'pointer' : '';
   };
   VP.hooks.onLeave = () => { if (S.sketch) { SK.K && (SK.K.cursor = null); A.renderStatus(); VP.request(); } };
   VP.hooks.onClick = function (e) {
     if (S.menu) { closeMenu(); return; }
     if (S.sketch) { SK.onClick(e); return; }
     if (S.pickPlane) { const t = VP.pickPlane(e.clientX, e.clientY); if (t) sketchOn(t); return; }
-    const h = VP.pick(e.clientX, e.clientY);
+    const h = canvasPick(e);
+    if (h && h.cplane) {
+      if (S.dialog && S.dialog.cp) PL.pick({ cplane: h.cplane });
+      else if (S.dialog && S.dialog.pattern) PAT.pick({ cplane: h.cplane });
+      else if (S.dialog && S.dialog.sh) SH.pick({ feature: h.cplane });
+      else if (!S.dialog) selectFeature(h.cplane);
+      return;
+    }
+    if (S.dialog && S.dialog.cp) { if (h) PL.pick({ kind: h.kind, id: h.id, ref: h.ref }); return; }
     if (S.dialog && S.dialog.pattern) { if (h) PAT.pick({ kind: h.kind, id: h.id, ref: h.ref, feature: h.kind === 'face' ? h.ref.maker : null }); return; }
     if (S.dialog && S.dialog.sh) { if (h) SH.pick({ kind: h.kind, id: h.id, ref: h.ref }); return; }
     if (S.dialog) { if (h && S.dialog.type === 'fillet' && h.kind === 'edge') A.toast('Prototype: the edge would join the Edges box.'); return; }
@@ -522,17 +567,19 @@
     if (S.sketch && SK.pointerDown && SK.pointerDown(e)) return true;
     if (PAT.pointerDown(e)) return true;
     if (SH.pointerDown(e)) return true;
+    if (PL.pointerDown(e)) return true;
     if (arrowHit(e)) { const g = arrowGeom(); dragArrow = { x: e.clientX, y: e.clientY, D0: doc().p.D, g }; return true; }
     return false;
   };
   VP.hooks.onPointerDrag = function (e) {
     if (SH.pointerDrag(e)) return;
+    if (PL.pointerDrag(e)) return;
     if (!dragArrow) return; const g = dragArrow.g;
     const dd = ((e.clientX - dragArrow.x) * g.ux + (e.clientY - dragArrow.y) * g.uy) / g.ppu;
     const v = Math.max(0.5, Math.round((dragArrow.D0 + dd) * 2) / 2);
     if (v !== doc().p.D) { S.dialog.text = String(v); A.dialogInput('dist', String(v)); }
   };
-  VP.hooks.onPointerUp = function () { dragArrow = null; SH.pointerUp(); };
+  VP.hooks.onPointerUp = function () { dragArrow = null; SH.pointerUp(); PL.pointerUp(); };
   VP.hooks.overlay = function (w, h) {
     if (S.sketch) return SK.overlay(w, h);
     let s = '';
@@ -555,6 +602,7 @@
     }
     s += PAT.overlay();
     s += SH.overlay();
+    s += PL.overlay();
     return s;
   };
 
@@ -693,6 +741,7 @@
       { label: f.type === 'sketch' ? 'Edit Sketch' : 'Edit feature', icon: 'edit', sub: 'double-click', run: () => editFeature(id) },
       { label: 'Rename', keys: ['F2'], run: () => runCmd('rename') },
       { label: d.suppressed[id] ? 'Unsuppress' : 'Suppress', icon: 'suppress', run: () => ACT.suppress({ dataset: { id } }) },
+      ...(PL.isPlane(d, id) ? [{ label: S.vis.cp[id] === false ? 'Show' : 'Hide', icon: S.vis.cp[id] === false ? 'eye' : 'eyeOff', keys: ['H'], run: () => runCmd('hide') }] : []),
       t.dataset.act === 'tlItem' ? { label: 'Find in browser', run: () => { S.expanded.sketches = true; A.render(); } } : { label: 'Find in timeline', run: () => {} },
       { label: 'Roll back to here', run: () => { d.rollback = d.features.indexOf(f) + 1 >= d.features.length ? null : d.features.indexOf(f) + 1; A.evaluate(d); d.built = d.next; d.health = d.next.health; d.problems = d.next.problems; A.publish(d); A.render(); } },
       'sep', { label: 'Delete', danger: true, keys: ['Del'], run: () => runCmd('del') }]);
@@ -726,19 +775,23 @@
       case '6c': openBracket(true); setTimeout(() => agentEdit('radius'), 300); break;
       case '6d': openBracket(true); setTimeout(() => { A.edit((d) => { d.p.D = 45; }, { label: 'Legs: 40 mm → 45 mm' }); A.edit((d) => { d.p.r = 4; }, { label: 'Inside corner: 5 mm → 4 mm' }); setTimeout(() => agentEdit('radius'), 600); }, 300); break;
       case '7': openBracket(true); setTimeout(() => runCmd('shortcuts'), 300); break;
-      default: if (!PAT.protoState(k) && !SH.protoState(k)) SK.protoState(k, openBracket);
+      default: if (!PAT.protoState(k) && !SH.protoState(k) && !PL.protoState(k, openBracket)) SK.protoState(k, openBracket);
     }
     A.render();
   }
   function createMenu(r) {
     menu(r.left, r.bottom + 2, ['createSketch', 'sep', 'pad', 'pocket', 'revolve', 'groove', 'hole', 'sep', { head: 'Pattern' }, 'rectPattern', 'circPattern', 'sep', 'mirror'].map(cmdItem));
   }
+  function constructMenu(r) {
+    menu(r.left, r.bottom + 2, ['cpOffset', 'cpAngle', 'cp3pt', 'cpPath'].map(cmdItem));
+  }
   function modifyMenu(r) {
     menu(r.left, r.bottom + 2, ['fillet', 'chamfer', 'shell', 'sep', { head: 'Combine' }, 'union', 'subtract', 'intersect'].map(cmdItem));
   }
   PAT.setMenu((x, y, items) => menu(x, y, items));
   SH.setMenu((x, y, items, extra) => menu(x, y, items, extra));
-  window.PROTO = { proto, agentEdit, activate, createMenu, modifyMenu, menu, editFeature, runCmd };
+  PL.setMenu((x, y, items) => menu(x, y, items));
+  window.PROTO = { proto, agentEdit, activate, createMenu, modifyMenu, constructMenu, menu, editFeature, runCmd };
 
   // ───────── Start ─────────
   VP.init($('#canvas-wrap'), $('#gl'), $('#overlay'));

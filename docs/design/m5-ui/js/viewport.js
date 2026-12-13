@@ -93,7 +93,7 @@
     dim: 1,
   };
   let renderer, scene, camera, ocam, pcam, wrap, canvas, overlay;
-  let modelGroup, gridGroup, planeGroup, sketchGroup;
+  let modelGroup, gridGroup, planeGroup, sketchGroup, cplaneGroup;
   let faceMeshes = [], edgeMeshes = [], model = null;
   let cubeScene, cubeCam, cube, cubePatch, cubeHover = null;
   let needs = true, anim = null;
@@ -110,8 +110,8 @@
     scene = new T.Scene();
     ocam = new T.OrthographicCamera(-1, 1, 1, -1, 1, 8000);
     pcam = new T.PerspectiveCamera(30, 1, 1, 8000);
-    modelGroup = new T.Group(); gridGroup = new T.Group(); planeGroup = new T.Group(); sketchGroup = new T.Group();
-    scene.add(gridGroup, modelGroup, planeGroup, sketchGroup);
+    modelGroup = new T.Group(); gridGroup = new T.Group(); planeGroup = new T.Group(); sketchGroup = new T.Group(); cplaneGroup = new T.Group();
+    scene.add(gridGroup, modelGroup, planeGroup, cplaneGroup, sketchGroup);
     buildGrid();
     buildPlanes();
     buildCube();
@@ -408,14 +408,50 @@
     }
     return out;
   };
+  // Construction planes (planes.js): each a rectangle in its own frame, drawn as the origin planes are
+  // (fill #9f9f9f at 0.08, outline at 0.6), lit in the hover's and the selection's blue, and the one a
+  // dialog previews in the focus blue. Each is { id, o, U, V, u0, u1, v0, v1, look }.
+  const CP_LOOK = {
+    normal: ['#9f9f9f', 0.08, '#9f9f9f', 0.6], hover: ['#186add', 0.32, '#4676ff', 1], sel: ['#186add', 0.24, '#5b95ff', 1],
+    preview: ['#186add', 0.16, '#4676ff', 1], pick: ['#9f9f9f', 0.08, '#9f9f9f', 0.6],
+  };
+  VP.setCPlanes = function (list) {
+    cplaneGroup.clear();
+    for (const p of list || []) {
+      const o = new T.Vector3(...p.o), U = new T.Vector3(...p.U), V = new T.Vector3(...p.V);
+      const [fill, fa, line, la] = CP_LOOK[p.look] || CP_LOOK.normal;
+      const g = new T.ShapeGeometry(Geo.rectShape(p.u0, p.v0, p.u1, p.v1));
+      g.applyMatrix4(new T.Matrix4().makeBasis(U, V, new T.Vector3().crossVectors(U, V)).setPosition(o));
+      const m = new T.Mesh(g, new T.MeshBasicMaterial({ color: fill, transparent: true, opacity: fa, side: T.DoubleSide, depthWrite: false }));
+      m.userData = { cplane: p.id };
+      const corners = [[p.u0, p.v0], [p.u1, p.v0], [p.u1, p.v1], [p.u0, p.v1]].map(([u, v]) => o.clone().addScaledVector(U, u).addScaledVector(V, v));
+      const outline = lineMesh(corners, line, p.look === 'normal' || p.look === 'pick' ? 1 : 1.5, la, true);
+      cplaneGroup.add(m, outline);
+    }
+    VP.request();
+  };
+  // The construction plane under the pointer, unless a face of the body is nearer.
+  VP.pickCPlane = function (cx, cy) {
+    const rc = ray(cx, cy);
+    const ph = rc.intersectObjects(cplaneGroup.children.filter((o) => o.userData.cplane), false)[0];
+    if (!ph) return null;
+    const fh = model && modelGroup.visible ? rc.intersectObjects(faceMeshes, false)[0] : null;
+    if (fh && fh.distance < ph.distance - 0.01) return null;
+    return { id: ph.object.userData.cplane, distance: ph.distance };
+  };
   VP.pickPlane = function (cx, cy) {
     const rc = ray(cx, cy);
     const vis = planeGroup.children.filter((g) => g.visible).map((g) => g.userData.mesh);
     const ph = rc.intersectObjects(vis, false)[0];
     const fh = model && modelGroup.visible ? rc.intersectObjects(faceMeshes, false).find((h) => h.object.userData.face.kind === 'plane') : null;
     const fhAny = model && modelGroup.visible ? rc.intersectObjects(faceMeshes, false)[0] : null;
-    if (fhAny && fhAny.object.userData.face.kind === 'plane' && (!ph || fhAny.distance <= ph.distance + 0.01)) return { face: fhAny.object.userData.face };
-    if (ph) return { plane: ph.object.userData.plane };
+    // The nearest of a flat face, a shown origin plane, and a shown construction plane; a face wins a tie.
+    const cph = rc.intersectObjects(cplaneGroup.children.filter((o) => o.userData.cplane), false)[0];
+    const cands = [];
+    if (fhAny && fhAny.object.userData.face.kind === 'plane') cands.push([fhAny.distance - 0.01, { face: fhAny.object.userData.face }]);
+    if (ph) cands.push([ph.distance, { plane: ph.object.userData.plane }]);
+    if (cph) cands.push([cph.distance, { cplane: cph.object.userData.cplane }]);
+    if (cands.length) return cands.sort((a, b) => a[0] - b[0])[0][1];
     if (fh && !fhAny) return { face: fh.object.userData.face };
     return null;
   };

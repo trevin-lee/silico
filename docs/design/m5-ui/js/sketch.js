@@ -68,6 +68,8 @@
       points: Object.assign({ origin: { u: 0, v: 0, origin: true } }, opts.points || {}), lines: [], seq: 1,
       // A hole's positions (M6.13): the Point tool on, each point a hole, Finish back to the Hole dialog.
       holeFor: opts.holeFor || null,
+      // A construction plane it's on, by ID (planes.js): the sketch follows the plane when the plane moves.
+      on: opts.on || null,
     };
     if (K.holeFor) K.tool = 'point';
     if (K.kind === 'bracket') {
@@ -127,8 +129,8 @@
     const name = 'Sketch' + n;
     exit();
     A().edit((dd) => {
-      dd.newSketches[id] = { name, plane: k.plane, frame: { o: toV(k.frame.o).toArray(), U: toV(k.frame.U).toArray(), V: toV(k.frame.V).toArray() }, points: k.points, lines: k.lines };
-      dd.features.push({ id, type: 'sketch', name, plane: k.plane, inputs: [] });
+      dd.newSketches[id] = { name, plane: k.plane, on: k.on, frame: { o: toV(k.frame.o).toArray(), U: toV(k.frame.U).toArray(), V: toV(k.frame.V).toArray() }, points: k.points, lines: k.lines };
+      dd.features.push({ id, type: 'sketch', name, plane: k.plane, inputs: k.on ? [k.on] : [] });
       dd.sketchState[id] = 'under';
     }, { label: 'Add ' + name });
     A().S.vis.sketches[id] = true; A().syncSketchLines(); A().render();
