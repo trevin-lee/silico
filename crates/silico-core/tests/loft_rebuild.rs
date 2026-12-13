@@ -496,8 +496,8 @@ fn a_square_lofted_to_a_circle_names_its_five_walls_by_the_curves_they_join_and_
     };
     let circle_vertex = "s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
     // Three walls by a side and the circle alone; the cut side's two by the causes of the
-    // two columns each lies between too, walked counter-clockwise as the square's sketch
-    // (its first curve's) sees it: from the corner (5, −5) to the circle's vertex, and from
+    // two columns each lies between too, walked counter-clockwise about the loft's
+    // direction, +Z: from the corner (5, −5) to the circle's vertex, and from
     // the circle's vertex to the corner (5, 5).
     for side in ["na000001", "na000003", "na000004"] {
         has(
