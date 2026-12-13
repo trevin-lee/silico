@@ -495,8 +495,10 @@ fn a_square_lofted_to_a_circle_names_its_five_walls_by_the_curves_they_join_and_
         );
     };
     let circle_vertex = "s0000002.sketch.Vertex(U s0000002.sketch.Edge.ca000001)";
-    // Three walls by a side and the circle alone; the cut side's two by their causes too:
-    // the one from the corner (5, −5), and the one from the circle's vertex.
+    // Three walls by a side and the circle alone; the cut side's two by the causes of the
+    // two columns each lies between too, walked counter-clockwise about the loft's
+    // direction, +Z: from the corner (5, −5) to the circle's vertex, and from
+    // the circle's vertex to the corner (5, 5).
     for side in ["na000001", "na000003", "na000004"] {
         has(
             ElementKind::Face,
@@ -507,12 +509,14 @@ fn a_square_lofted_to_a_circle_names_its_five_walls_by_the_curves_they_join_and_
     }
     has(
         ElementKind::Face,
-        "k0000001.loft.Face(G s0000001.sketch.Vertex.pa000002, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)",
+        &format!(
+            "k0000001.loft.Face(G s0000001.sketch.Vertex.pa000002, G {circle_vertex}, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)"
+        ),
     );
     has(
         ElementKind::Face,
         &format!(
-            "k0000001.loft.Face(G {circle_vertex}, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)"
+            "k0000001.loft.Face(G {circle_vertex}, G s0000001.sketch.Vertex.pa000003, G s0000001.sketch.Edge.na000002, G s0000002.sketch.Edge.ca000001)"
         ),
     );
     // Each corner's side edge to the circle, and the circle's vertex's to the cut side.

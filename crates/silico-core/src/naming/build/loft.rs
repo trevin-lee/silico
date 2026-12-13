@@ -7,9 +7,19 @@
 //!   section's curve or a point section's point (the apex on its boundary), so a wall's
 //!   name never hangs on what's at the span's other end; smooth, its curves on the first and
 //!   last face sections; and, where two walls would be named alike (pieces of one cut
-//!   curve), the cause of the column each starts from, walking each loop counter-clockwise
-//!   as the first face section's sketch sees it. Toggling `ruled` on a loft with a point
-//!   section renames its walls, loudly (N14's residual).
+//!   curve), the causes of the two columns each lies between, the one it starts from and
+//!   then the one it ends at, walked counter-clockwise about the loft's direction, the loft
+//!   taken to run from the first of the wall's two ends, as its name writes them, to the
+//!   other, in that order, not the builder's (Fable, 2026-12-13, N14): the order the
+//!   matching walks every section's columns (a hole's too, though it's sent clockwise),
+//!   turned round for a wall to a last point section's apex and for a closed loft's wall
+//!   from its last section back to its first. No sketch's frame decides it, so a plane's
+//!   `reversed` or x moves only that section's own columns, and a kept name lies
+//!   counter-clockwise from its start cause's column to its end cause's. A loop of two
+//!   columns has two walls between the same two, told apart by the walk's way alone, which
+//!   no name shows: their causes are in the builder's order, so they stay alike (N3),
+//!   unstable. Toggling `ruled` on a loft with a point section renames its walls, loudly
+//!   (N14's residual).
 //! - **A side edge** by its two ends, each a corner (its section's own vertex in the column)
 //!   or else the curve that end cuts (a point section's apex its point), and, where neither
 //!   end is a corner, the column's cause.
@@ -29,7 +39,8 @@
 //!
 //! A name's sources are ordered by their role, then their section, then their name: a point
 //! section's point first, then any other vertex (a corner, a circle's vertex, a cause), a
-//! curve, a face (Fable, 2026-12-13, N14). So a name with one source of each role it has
+//! curve, a face (Fable, 2026-12-13, N14); an alike wall's two causes, in the walk's order,
+//! are the one exception. So a name with one source of each role it has
 //! keeps its order when the sections run the other way; one with two of a role from two
 //! sections (a wall between two face sections, a corner-to-corner or cut-to-cut side edge,
 //! a smooth side edge between two points) lists them the other way, a loud rename.
@@ -54,12 +65,11 @@ pub struct LoftSection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoftShape {
-    /// A face: its outer loop's pieces and its hole's as sent, and whether it was sent on
-    /// its sketch's frame with its y reversed.
+    /// A face: its outer loop's pieces and its hole's as sent (the outer counter-clockwise
+    /// about the loft's direction, the hole clockwise).
     Face {
         outer: Vec<LoftPiece>,
         hole: Vec<LoftPiece>,
-        flipped: bool,
     },
     /// A point, by its ID.
     Point(ElementId),
@@ -162,21 +172,26 @@ impl ElementMap {
             .collect();
         let topology = &lofted.topology;
         // Each element's name; the walls' last, so those named alike are found together.
-        let mut walls: Vec<(ElementRef, Vec<Keyed>, (Chain, usize))> = Vec::new();
+        let mut walls: Vec<(ElementRef, Vec<Keyed>, Walk)> = Vec::new();
         for (&result, parts) in &from {
             let keyed = match result.kind {
                 ElementKind::Face => match namer.wall(parts) {
-                    Some((mut keyed, start)) => {
+                    Some((mut keyed, mut walk)) => {
                         // A ruled wall joins the two ends of its span: a point section's
-                        // point too, the apex on its boundary.
+                        // point too, the apex on its boundary. Its name writes the apex
+                        // first, so a wall to a last point section's apex runs, as its name
+                        // reads, against the loft's direction: its walk is turned round.
                         if ruled {
                             for k in apexes_on(topology, result, &apexes) {
                                 if let Some(apex) = namer.apex(k) {
                                     keyed.push((APEX, k, apex, Relation::Generated));
+                                    if k > walk.section {
+                                        walk.turn();
+                                    }
                                 }
                             }
                         }
-                        walls.push((result, keyed, start));
+                        walls.push((result, keyed, walk));
                         continue;
                     }
                     None => namer.end_face(parts),
@@ -196,11 +211,24 @@ impl ElementMap {
         for (_, keyed, _) in &walls {
             *alike.entry(sorted(keyed.clone())).or_default() += 1;
         }
-        for (result, mut keyed, (chain, column)) in walls {
+        for (result, mut keyed, walk) in walls {
             if alike.get(&sorted(keyed.clone())).is_some_and(|&n| n > 1)
-                && let Some((k, cause)) = namer.cause(chain, column)
+                && let (Some(from), Some(to)) = (
+                    namer.cause(walk.chain, walk.from),
+                    namer.cause(walk.chain, walk.to),
+                )
             {
-                keyed.push((role(ElementKind::Vertex), k, cause, Relation::Generated));
+                // The two causes in the walk's order, the one it starts from and then the
+                // one it ends at, written before the curves; a loop of two columns, whose
+                // two walls lie between the same two, in the builder's order, so they stay
+                // alike and unstable (N3).
+                let mut pair = [from, to];
+                if walk.two {
+                    pair.sort();
+                }
+                let [(_, from), (_, to)] = pair;
+                keyed.push((role(ElementKind::Vertex), 0, from, Relation::Generated));
+                keyed.push((role(ElementKind::Vertex), 1, to, Relation::Generated));
             }
             if let Some(name) = derived(&feature, operation, ElementKind::Face, keyed) {
                 let name = builder.bounded(result, name);
@@ -346,29 +374,37 @@ fn apexes_on(
         .collect()
 }
 
+/// The columns a wall lies between on its loop (`chain`), counter-clockwise about the
+/// loft's direction as its name reads, from its first end to its other; the section of its
+/// first curve; and whether that loop has two columns only.
+struct Walk {
+    chain: Chain,
+    from: usize,
+    to: usize,
+    section: usize,
+    two: bool,
+}
+
+impl Walk {
+    /// The same two columns the other way round.
+    fn turn(&mut self) {
+        std::mem::swap(&mut self.from, &mut self.to);
+    }
+}
+
 /// What a loft's names are made of: its sections, and each column's corner on each.
 struct Namer<'a> {
     sections: &'a [LoftSection],
     ruled: bool,
     closed: bool,
-    /// The first face section's sketch's counter-clockwise is the loft's clockwise.
-    flipped: bool,
 }
 
 impl<'a> Namer<'a> {
     fn new(sections: &'a [LoftSection], ruled: bool, closed: bool) -> Self {
-        let flipped = sections
-            .iter()
-            .find_map(|s| match &s.shape {
-                LoftShape::Face { flipped, .. } => Some(*flipped),
-                LoftShape::Point(_) => None,
-            })
-            .unwrap_or(false);
         Namer {
             sections,
             ruled,
             closed,
-            flipped,
         }
     }
 
@@ -471,9 +507,10 @@ impl<'a> Namer<'a> {
 
     /// A wall's sources, if `parts` make one (the edges it was made from): its curves on the
     /// sections it joins (ruled, every one it was made from; smooth, the first and last),
-    /// and the column it starts from, counter-clockwise as the first face section's sketch
-    /// sees it.
-    fn wall(&self, parts: &BTreeSet<(usize, Part, bool)>) -> Option<(Vec<Keyed>, (Chain, usize))> {
+    /// and the columns it lies between, counter-clockwise about the loft's direction as its
+    /// name reads (a ruled wall to a last apex is turned round by its caller, which finds the
+    /// apex).
+    fn wall(&self, parts: &BTreeSet<(usize, Part, bool)>) -> Option<(Vec<Keyed>, Walk)> {
         let edges: Vec<(usize, Chain, usize)> = parts
             .iter()
             .filter_map(|&(k, part, _)| match part {
@@ -505,17 +542,35 @@ impl<'a> Namer<'a> {
                 ))
             })
             .collect::<Option<Vec<Keyed>>>()?;
-        // Its piece's start and end columns as sent; a hole is sent clockwise about the
-        // loft, and a flipped first sketch sees the loft's counter-clockwise as clockwise.
+        // Its first curve's piece's start and end columns as sent, every section's walking
+        // the same columns: an outer loop is sent counter-clockwise about the loft's
+        // direction, a hole clockwise, so a hole's are taken the other way round.
         let pieces = self.pieces(k0, chain);
         let start = pieces.get(piece)?.column;
         let end = pieces.get((piece + 1) % pieces.len())?.column;
-        let column = if (chain == Chain::Hole) != self.flipped {
-            end
+        let (from, to) = if chain == Chain::Hole {
+            (end, start)
         } else {
-            start
+            (start, end)
         };
-        Some((keyed, (chain, column)))
+        let mut walk = Walk {
+            chain,
+            from,
+            to,
+            section: k0,
+            two: pieces.len() == 2,
+        };
+        // A closed loft's wall from its last section back to its first: its name writes the
+        // first's curve first, against the loft's direction.
+        let last = self.sections.len().saturating_sub(1);
+        if self.closed
+            && last > 0
+            && edges.iter().any(|e| e.0 == 0)
+            && edges.iter().any(|e| e.0 == last)
+        {
+            walk.turn();
+        }
+        Some((keyed, walk))
     }
 
     /// An end face's source: the first section's face modified, the last's generated.

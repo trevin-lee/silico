@@ -464,7 +464,7 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
             "silico naming 10\n",
-            "f426e7a7f0390a116eb7c3174a6c97d7b6c24544b7af0ad3bd85a24f48f43d33"
+            "e9d9f71b98b645d08180f3b61b15243251f27d53613df3a3a603f28532cc50f9"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
     );

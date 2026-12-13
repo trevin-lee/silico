@@ -3935,12 +3935,8 @@ impl LoftNaming {
                     hash.update([0]);
                     id(&mut hash, point.as_str());
                 }
-                crate::naming::LoftShape::Face {
-                    outer,
-                    hole,
-                    flipped,
-                } => {
-                    hash.update([1, u8::from(*flipped)]);
+                crate::naming::LoftShape::Face { outer, hole } => {
+                    hash.update([1]);
                     for pieces in [outer, hole] {
                         hash.update((pieces.len() as u64).to_be_bytes());
                         for piece in pieces {
@@ -4708,7 +4704,7 @@ impl Plan {
                         hole_from,
                         outer_starts,
                         hole_starts,
-                        flipped,
+                        ..
                     },
                     crate::loft_sections::Read::Face { outer, hole },
                 ) => {
@@ -4740,11 +4736,7 @@ impl Plan {
                     };
                     named.push(crate::naming::LoftSection {
                         sketch: sketch.clone(),
-                        shape: crate::naming::LoftShape::Face {
-                            outer,
-                            hole,
-                            flipped: *flipped,
-                        },
+                        shape: crate::naming::LoftShape::Face { outer, hole },
                     });
                 }
                 (crate::loft::Matched::Point(at), crate::loft_sections::Read::Point(point)) => {
