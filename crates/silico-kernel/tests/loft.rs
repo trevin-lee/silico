@@ -705,6 +705,148 @@ fn what_occt_fails_comes_back_as_data() {
     );
 }
 
+/// A saddle: FreeCAD 1.1.3's `Part.BezierSurface()` of degree 1 by 1, its poles (5, −5, 0),
+/// (5, 5, 2), (−5, 5, 0), and (−5, −5, 2), `toShape()`, written by `exportBrepToString()`. Its
+/// one face's loop is four lines through those corners, which lie on no plane: the last is
+/// 20 / (3√3), about 3.85, off the plane through the other three.
+const SADDLE: &str = r"
+CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 4
+1 0 0 0 1
+1 0 0 1 0
+1 1 0 0 1
+1 0 1 1 0
+Curves 4
+6 0 1 5 -5 0  -5 -5 2
+6 0 1 5 -5 0  5 5 2
+6 0 1 5 5 2  -5 5 0
+6 0 1 -5 -5 2  -5 5 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+8 0 0 1 1 5 -5 0  -5 -5 2
+5 5 2  -5 5 0
+
+Triangulations 0
+
+TShapes 10
+Ve
+1e-07
+5 -5 0
+0 0
+
+0101101
+*
+Ve
+1e-07
+-5 -5 2
+0 0
+
+0101101
+*
+Ed
+ 1e-07 1 1 0
+1  1 0 0 1
+2  1 1 0 0 1
+0
+
+0101000
++10 0 -9 0 *
+Ve
+1e-07
+5 5 2
+0 0
+
+0101101
+*
+Ed
+ 1e-07 1 1 0
+1  2 0 0 1
+2  2 1 0 0 1
+0
+
+0101000
++10 0 -7 0 *
+Ve
+1e-07
+-5 5 0
+0 0
+
+0101101
+*
+Ed
+ 1e-07 1 1 0
+1  3 0 0 1
+2  3 1 0 0 1
+0
+
+0101000
++7 0 -5 0 *
+Ed
+ 1e-07 1 1 0
+1  4 0 0 1
+2  4 1 0 0 1
+0
+
+0101000
++9 0 -5 0 *
+Wi
+
+0101100
+-8 0 +6 0 +4 0 -3 0 *
+Fa
+0  1e-07 1 0
+
+1101000
++2 0 *
+
++1 0
+";
+
+#[test]
+fn an_end_whose_loop_lies_on_no_plane_is_left_without_its_face_and_refused_as_data() {
+    // OCCT faces each end on a plane through its loop or else on a surface all its edges lie
+    // on. The saddle's loop lies on no plane, and with its edges' curves on the saddle taken
+    // out of its text (each edge's `2` line), its edges share no surface either: four lines in
+    // space, the stress test's E1. So OCCT can't face that end of the loft, the first
+    // section's or the last's, of the outer loops' chain.
+    let lines: Vec<&str> = SADDLE
+        .lines()
+        .filter(|line| !line.starts_with("2  "))
+        .collect();
+    assert_eq!(lines.len(), SADDLE.lines().count() - 4);
+    let saddle = silico_kernel::from_text_brep(lines.join("\n").as_bytes()).unwrap();
+    let below = face(level(-10.0), square([0.0; 2], 5.0), vec![]);
+    let above = face(level(10.0), square([0.0; 2], 5.0), vec![]);
+    assert_eq!(
+        refusal(
+            &[LoftPart::Face(&saddle), LoftPart::Face(&above)],
+            true,
+            false
+        ),
+        Refusal::LoftNoEndFace { chain: 0 }
+    );
+    assert_eq!(
+        refusal(
+            &[LoftPart::Face(&below), LoftPart::Face(&saddle)],
+            true,
+            false
+        ),
+        Refusal::LoftNoEndFace { chain: 0 }
+    );
+    // With those curves, OCCT faces the end on the saddle itself, and the loft is built.
+    let whole = silico_kernel::from_text_brep(SADDLE.as_bytes()).unwrap();
+    assert!(
+        loft(
+            &[LoftPart::Face(&whole), LoftPart::Face(&above)],
+            true,
+            false
+        )
+        .is_ok()
+    );
+}
+
 fn edges_of(shape: &Shape) -> Vec<EdgeDescription> {
     describe(shape, ElementKind::Edge, 1, u32::MAX)
         .unwrap()
