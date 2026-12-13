@@ -17,11 +17,14 @@ use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
     PolarDistribution, Skipped, origin_plane,
 };
-use super::quantity::{ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError};
+use super::plane::{PlaneMethod, PlaneReference};
+use super::quantity::{
+    ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
+};
 use super::sketch::{
-    AxisToken, CONSTRAINT_TYPES, Coordinate, Direction, ElementId, ElementKind, FacePlane, Form,
-    LineSide, MemberPaths, Plane, Reference, Sketch, SketchArc, SketchCircle, SketchConstraint,
-    SketchLine, SketchPoint, TangentSide, member_id,
+    AxisToken, CONSTRAINT_TYPES, Coordinate, Direction, ElementId, ElementKind, FacePlane,
+    FeaturePlane, Form, LineSide, MemberPaths, Plane, Reference, Sketch, SketchArc, SketchCircle,
+    SketchConstraint, SketchLine, SketchPoint, TangentSide, member_id,
 };
 use crate::naming::{NAMING_SCHEME_NUMBER, NAMING_SCHEMES_READ, UNRECORDED_NAMING_SCHEME};
 use crate::{Error, ErrorCode};
@@ -670,7 +673,7 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
         "mirror" => Operation::Mirror {
             base: reference(fields, "base")?,
             copies: copies(fields)?,
-            plane: origin_or_name(fields, "plane", origin_plane)?,
+            plane: plane_reference(fields, "plane")?,
         },
         "shell" => Operation::Shell {
             base: reference(fields, "base")?,
@@ -689,6 +692,10 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             diameter: length(fields, "diameter")?,
             head: hole_head(fields)?,
             extent: hole_extent(fields)?,
+        },
+        "plane" => Operation::Plane {
+            method: plane_method(fields)?,
+            reversed: boolean(fields, "reversed")?,
         },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
@@ -794,6 +801,80 @@ fn hole_extent(fields: &mut Fields) -> Result<HoleExtent, Error> {
     };
     extent.finish()?;
     Ok(read)
+}
+
+/// A plane's `method` (docs/ports/construction-planes.md, section 7.1): its form, then its
+/// fields, each there, of its type, and nothing else. Whether each value is in range, and
+/// each name one, is the gate's to say.
+fn plane_method(fields: &mut Fields) -> Result<PlaneMethod, Error> {
+    let node = fields.take("method")?;
+    let mut method = Fields::of(node, fields.feature(), Some("method"), "method")?.under("method");
+    let form = form(&mut method, &PlaneMethod::TYPES)?;
+    let read = match form.as_str() {
+        "offset" => PlaneMethod::Offset {
+            from: plane_reference(&mut method, "from")?,
+            distance: length(&mut method, "distance")?,
+        },
+        "angle" => PlaneMethod::Angle {
+            from: plane_reference(&mut method, "from")?,
+            hinge: origin_or_name(&mut method, "hinge", OriginAxis::new)?,
+            angle: angle(&mut method, "angle")?,
+        },
+        "three_points" => PlaneMethod::ThreePoints {
+            points: element_names(&mut method, "points")?,
+        },
+        _ => PlaneMethod::NormalToEdge {
+            edge: element_name(&mut method, "edge")?,
+            at: proportion(&mut method, "at")?,
+        },
+    };
+    method.finish()?;
+    Ok(read)
+}
+
+/// A plane reference, `key` (section 7.2): an origin plane's word, a plane feature's ID (text
+/// with no dot that's an ID), or any other text, not empty, as a face's name. Whether an ID is
+/// a plane's before this feature, and a name a face's, is the gate's to say.
+fn plane_reference(fields: &mut Fields, key: &str) -> Result<PlaneReference, Error> {
+    let node = fields.take(key)?;
+    let at = node.at;
+    let name = fields.name(key);
+    let feature = fields.feature();
+    let text = string(node, feature, &name)?;
+    PlaneReference::read(&text).ok_or_else(|| {
+        refuse(
+            feature,
+            &name,
+            at,
+            format!("{name} is empty"),
+            "write xy, xz, or yz, a plane's ID, or a planar face's name, as Silico names it (feature.type.Face(...))",
+        )
+    })
+}
+
+/// An element's name, `key`: a string, not empty. Whether it's a name, and of what, is the
+/// gate's to say.
+fn element_name(fields: &mut Fields, key: &str) -> Result<ElementName, Error> {
+    let node = fields.take(key)?;
+    let name = fields.name(key);
+    let feature = fields.feature();
+    match &node.value {
+        Value::String(text) => ElementName::new(text).ok_or_else(|| {
+            refuse(
+                feature,
+                &name,
+                node.at,
+                format!("{name} is empty"),
+                "write the element's name, as Silico names it (feature.type.Kind(...))",
+            )
+        }),
+        _ => Err(wrong_kind(
+            feature,
+            &name,
+            &node,
+            "an element's name, a string",
+        )),
+    }
 }
 
 /// A blind hole's `drill_point`, under its `extent`.
@@ -979,16 +1060,17 @@ fn origin_or_name<O>(
 /// of what, is the gate's to say: it knows the features before this one.
 fn element_names(fields: &mut Fields, key: &str) -> Result<Vec<ElementName>, Error> {
     let node = fields.take(key)?;
+    let path = fields.name(key);
     let feature = fields.feature();
     let want = "an array of element names, each a string";
     let Value::Array(items) = node.value else {
-        return Err(wrong_kind(feature, key, &node, want));
+        return Err(wrong_kind(feature, &path, &node, want));
     };
     items
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let parameter = format!("{key}.{i}");
+            let parameter = format!("{path}.{i}");
             match &item.value {
                 Value::String(text) => ElementName::new(text).ok_or_else(|| {
                     refuse(
@@ -1378,21 +1460,30 @@ fn sketch(fields: &mut Fields) -> Result<Sketch, Error> {
     Ok(sketch)
 }
 
-/// A sketch's `plane`: an origin plane's word (`xy`, `xz`, `yz`), or a face plane's object
+/// A sketch's `plane`: an origin plane's word (`xy`, `xz`, `yz`), a face plane's object
 /// (`{"face": ..., "x": ..., "reversed": ...}`, docs/ports/attacher.md), read as an extent's
-/// object is ([`face_plane`]).
+/// object is ([`face_plane`]), or a plane feature's (`{"feature": ..., "x": ..., "reversed":
+/// ...}`, docs/ports/construction-planes.md, section 7.2): an object with `feature` and no
+/// `face` is a plane feature's, and any other a face plane's ([`feature_plane`]).
 fn plane(fields: &mut Fields) -> Result<Plane, Error> {
     let node = fields.take("plane")?;
     let feature = fields.feature();
     let text = match &node.value {
-        Value::Object(_) => return face_plane(node, feature).map(Plane::Face),
+        Value::Object(members) => {
+            let has = |key: &str| members.iter().any(|m| m.key == key);
+            return if has("feature") && !has("face") {
+                feature_plane(node, feature).map(Plane::Feature)
+            } else {
+                face_plane(node, feature).map(Plane::Face)
+            };
+        }
         Value::String(text) => text,
         _ => {
             return Err(wrong_kind(
                 feature,
                 "plane",
                 &node,
-                "an origin plane's word (xy, xz, or yz) or a face plane",
+                "an origin plane's word (xy, xz, or yz), a face plane, or a plane on a plane feature",
             ));
         }
     };
@@ -1404,7 +1495,7 @@ fn plane(fields: &mut Fields) -> Result<Plane, Error> {
                 "plane",
                 node.at,
                 format!("plane {} isn't a sketch plane", shown(text)),
-                r#"the planes are xy, xz, and yz, or a face's: {"face": "<its name>", "x": "+x", "reversed": false}"#,
+                r#"the planes are xy, xz, and yz, a face's: {"face": "<its name>", "x": "+x", "reversed": false}, or a plane feature's: {"feature": "<its ID>", "x": "+x", "reversed": false}"#,
             )
         })
 }
@@ -1434,10 +1525,34 @@ fn face_plane(node: Node, feature: Option<&str>) -> Result<FacePlane, Error> {
             ));
         }
     };
+    let x = axis_token(&mut plane, feature)?;
+    let reversed = boolean(&mut plane, "reversed")?;
+    plane.finish()?;
+    Ok(FacePlane { face, x, reversed })
+}
+
+/// A sketch's plane on a plane feature: its `feature`, a feature's ID (whether it's a plane's
+/// before the sketch is the gate's to say); its `x`, one of the six axis tokens; and its
+/// `reversed`, each there, of its type, and nothing else.
+fn feature_plane(node: Node, feature: Option<&str>) -> Result<FeaturePlane, Error> {
+    let mut plane = Fields::of(node, feature, Some("plane"), "plane")?.under("plane");
+    let id = self::id(plane.take("feature")?, feature, "plane.feature")?;
+    let x = axis_token(&mut plane, feature)?;
+    let reversed = boolean(&mut plane, "reversed")?;
+    plane.finish()?;
+    Ok(FeaturePlane {
+        feature: id,
+        x,
+        reversed,
+    })
+}
+
+/// A sketch plane's `x`: one of the six axis tokens.
+fn axis_token(plane: &mut Fields, feature: Option<&str>) -> Result<AxisToken, Error> {
     let x_node = plane.take("x")?;
     let at = x_node.at;
     let word = string(x_node, feature, "plane.x")?;
-    let x = AxisToken::of_word(&word).ok_or_else(|| {
+    AxisToken::of_word(&word).ok_or_else(|| {
         refuse(
             feature,
             "plane.x",
@@ -1445,10 +1560,7 @@ fn face_plane(node: Node, feature: Option<&str>) -> Result<FacePlane, Error> {
             format!("plane.x {} isn't an axis", shown(&word)),
             "write plane.x as one of +x, -x, +y, -y, +z, and -z: the global axis the sketch's x follows",
         )
-    })?;
-    let reversed = boolean(&mut plane, "reversed")?;
-    plane.finish()?;
-    Ok(FacePlane { face, x, reversed })
+    })
 }
 
 /// The list of `kind`'s elements, each item an object read by `item`, named as `paths`
@@ -1796,6 +1908,36 @@ fn angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
         .map_err(|e| number_refused(feature, &name, &node, text, &e, &angle_refused()))
 }
 
+/// A proportion, named by its dotted field (`method.at`): a number, to at most 9 decimals.
+fn proportion(fields: &mut Fields, key: &str) -> Result<Proportion, Error> {
+    let node = fields.take(key)?;
+    let name = fields.name(key);
+    let feature = fields.feature();
+    let Value::Number(text) = &node.value else {
+        if let Value::String(_) = &node.value {
+            return Err(refuse(
+                feature,
+                &name,
+                node.at,
+                format!("{name} is a string, not a proportion"),
+                format!(
+                    "write {name} as a number, such as 0.25: strings are reserved for expressions, which this Silico doesn't read yet"
+                ),
+            ));
+        }
+        return Err(wrong_kind(feature, &name, &node, "a proportion, a number"));
+    };
+    let said = Refused {
+        precise: ": proportions are whole billionths".to_owned(),
+        range: format!(
+            "a proportion is at most {} either way",
+            Proportion::from_billionths(i64::MAX)
+        ),
+        decimals: PROPORTION_DECIMALS,
+    };
+    Proportion::parse(text).map_err(|e| number_refused(feature, &name, &node, text, &e, &said))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -1803,7 +1945,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 20] = [
+    const FEATURES: [&str; 21] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -1824,6 +1966,7 @@ mod tests {
         r#"{"id": "b000000j", "type": "mirror", "v": 1, "name": "M", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "plane": "yz", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
         r#"{"id": "b000000m", "type": "hole", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "diameter": 6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "blind", "depth": 10, "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"}, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 9, "edges": 18, "vertices": 12}}"#,
+        r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
     ];
 
     #[test]

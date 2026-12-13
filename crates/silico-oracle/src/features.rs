@@ -38,8 +38,8 @@ use silico_core::command::rebuild;
 use silico_core::document::{
     Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HoleExtent,
     HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName, OriginPlane, PadExtent,
-    Plane, PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin, Sketch,
-    TurnExtent, read, skipped_in_range,
+    Plane, PlaneReference, PocketExtent, PolarDistribution, Position, ShellDirection, ShellJoin,
+    Sketch, TurnExtent, read, skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -394,7 +394,7 @@ fn tolerance(
             _ => false,
         };
         let own = match &feature.operation {
-            Operation::Sketch(_) => continue,
+            Operation::Sketch(_) | Operation::Plane { .. } => continue,
             Operation::Box { .. } => false,
             Operation::Revolve { .. } | Operation::Groove { .. } => true,
             Operation::Pad { sketch, .. } | Operation::Pocket { sketch, .. } => {
@@ -714,6 +714,14 @@ fn part_design(
                         feature.id
                     ));
                 }
+                // A construction plane's datum isn't in the harness yet
+                // (docs/ports/construction-planes.md, Planes 3).
+                Plane::Feature(_) => {
+                    return Err(format!(
+                        "{} is a sketch on a plane feature, which the oracle harness doesn't build in FreeCAD yet",
+                        feature.id
+                    ));
+                }
             },
             geometry: geometry(sketch)?,
         }),
@@ -881,10 +889,16 @@ fn part_design(
             id,
             originals: originals(copies, index)?,
             plane: match plane {
-                OriginOrName::Origin(plane) => Reference::Origin {
+                PlaneReference::Origin(plane) => Reference::Origin {
                     role: origin_plane(*plane),
                 },
-                OriginOrName::Name(name) => element(base, name.as_str()),
+                PlaneReference::Face(name) => element(base, name.as_str()),
+                PlaneReference::Feature(plane) => {
+                    return Err(format!(
+                        "{} mirrors about {plane}, a plane feature, which the oracle harness doesn't build in FreeCAD yet",
+                        feature.id
+                    ));
+                }
             },
         })),
         Operation::Shell {

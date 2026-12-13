@@ -67,6 +67,8 @@ mod adversarial_chamfer_report;
 mod adversarial_classify;
 #[path = "adversarial_copies.rs"]
 mod adversarial_copies;
+#[path = "adversarial_copies_cells.rs"]
+mod adversarial_copies_cells;
 #[path = "adversarial_describe.rs"]
 mod adversarial_describe;
 #[path = "adversarial_distance.rs"]
@@ -113,6 +115,8 @@ mod chamfer;
 mod classify;
 #[path = "copies.rs"]
 mod copies;
+#[path = "copies_cells.rs"]
+mod copies_cells;
 #[path = "describe.rs"]
 mod describe;
 #[path = "distance.rs"]

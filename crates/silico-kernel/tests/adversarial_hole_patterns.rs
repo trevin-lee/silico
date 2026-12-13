@@ -381,62 +381,63 @@ fn a_hole_drilled_onto_a_same_size_hole_is_named_and_onto_a_shallower_one_is_not
 }
 
 #[test]
-fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_named_though_it_alone_cuts_its_core() {
-    // The rule's residual, accepted and documented (Fable, 2026-12-03; docs/ports/patterns.md,
-    // decision 6, *What the warning can wrongly name*), pinned here until the follow-up
-    // closes it exactly in the kernel (the boolean's cells, BOPAlgo_Builder's Images and
-    // ShapesSD), not by a volume check for each input: ⌀2 holes through the
-    // plate at a 1.2 pitch, 3 × 3: the centre hole's wall lies wholly inside its neighbours,
-    // so none of its faces is in the result, yet it alone removes its core, about 0.1728 mm²
-    // of the 17.889602 mm² the nine cover (their union's area, integrated by hand in Python
-    // between the circles' crossings to 1e-12). So the volume is the nine holes' union,
-    // 178.896015 removed, and the centre, instance 1,1, is named though it cut.
-    let model = built(&with(
-        plate(),
-        &[
-            at("s0000002", "xy", &[[0.0, 0.0]]),
-            hole(
-                "h0000001",
-                "p0000001",
-                "s0000002",
-                "2",
-                NONE,
-                &through(false),
-            ),
-            pattern_docs::linear_as(
-                "t0000001",
-                "h0000001",
-                &of("h0000001"),
-                &[
-                    pattern_docs::direction("x", "spacing", "1.2", 3),
-                    pattern_docs::direction("y", "spacing", "1.2", 3),
-                ],
-                "[]",
-            ),
-        ],
-    ));
+fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_not_named_as_it_alone_cuts_its_core() {
+    // ⌀2 holes through the plate at a 1.2 pitch, 3 × 3: the centre hole's wall lies wholly
+    // inside its neighbours, so none of its faces is in the result, yet it alone removes its
+    // core. The faces' rule alone named it, instance 1,1 (pinned so until the boolean's
+    // cells closed it, docs/ports/boolean-cells.md); the cells show it holding a piece of
+    // the base no earlier copy holds, so nothing is said. The core, by hand: the points
+    // within 1 of the centre and further than 1 from each of its four neighbours 1.2 away
+    // (the diagonal ones, 1.697 away, reach none of it), 8 ∫₀ᵃ (1.2 − √(1 − y²) − y) dy
+    // with a = (1.2 − √0.56)/2 where the arc meets the diagonal: 0.172807 mm², 1.72807 mm³
+    // through the 10. The nine's union, 17.889602 mm² (integrated by hand in Python between
+    // the circles' crossings to 1e-12), is the volume removed, 178.896015.
+    let grid = |skip: &str| {
+        built(&with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[[0.0, 0.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "2",
+                    NONE,
+                    &through(false),
+                ),
+                pattern_docs::linear_as(
+                    "t0000001",
+                    "h0000001",
+                    &of("h0000001"),
+                    &[
+                        pattern_docs::direction("x", "spacing", "1.2", 3),
+                        pattern_docs::direction("y", "spacing", "1.2", 3),
+                    ],
+                    skip,
+                ),
+            ],
+        ))
+    };
+    let model = grid("[]");
     assert_close(
         "the nine holes' union",
         PLATE - built_valid(&model, "t0000001"),
         178.896_015_239_359_3,
         1e-9,
     );
-    assert_eq!(changed_nothing(&model, "t0000001"), ["1,1"]);
-    // A hole of one point is named by its point all the same, through the rebuild, with
-    // skip's words (Fable, 2026-12-04).
+    assert!(changed_nothing(&model, "t0000001").is_empty());
     let said = warnings(&model);
-    let warning = said
-        .iter()
-        .find(|w| w.code() == silico_core::WarningCode::InstancesChangedNothing)
-        .unwrap_or_else(|| panic!("{said:#?}"));
-    assert_eq!(
-        warning.message(),
-        "linear_pattern t0000001: the copy of the hole at point pa000001 in instance 1,1 removes nothing (none of its faces is in the result)"
+    assert!(
+        said.iter()
+            .all(|w| w.code() != silico_core::WarningCode::InstancesChangedNothing),
+        "{said:#?}"
     );
-    assert_eq!(
-        warning.suggestion(),
-        Some(
-            "lower count or add them to skip if they aren't meant; a copy inside the base, or a pocket's copy that misses it, is built exactly as asked; skip takes an instance whole, with every hole of it"
-        )
+    // That the centre cuts, shown another way: skipped, its core is left standing free of
+    // the plate, a second solid, which the step refuses (decision 6).
+    let skipped = grid("[[1, 1]]");
+    let message = refused(&skipped, "t0000001");
+    assert!(
+        message.contains("cuts its base") && message.contains("the result is 2 solids"),
+        "{message}"
     );
 }

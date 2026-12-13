@@ -5,9 +5,10 @@ works out each probe's solid again from the geometry alone (no OCCT): where each
 face ends up, and from that the solid's volume, centre of mass, and bounding box. It
 holds a stress run's entries to them: each built draft's volume, centre, and box within
 1e-6, its validity, and the faces it drafted; each draft that changes nothing keeps every
-element; and each refusal is the step, status, and element the note found. Every draft
-of the port note's kinds (11 and 12) must map its elements one to one, decision 5's rule;
-for OCCT's own draft tests and the harder random drafts (13 and 14) it's counted.
+element; and each refusal is the step, status, and element the note found. Every probe
+(draft_<row>) and random draft (draft000 on) must map its elements one to one, decision 5's
+rule; for OCCT's own draft tests (draft_occt_<file>) and the harder random drafts
+(draft_hard000 on) it's counted.
 
 Usage: python3 -I check-draft-hand.py <run.json>
 """
@@ -284,18 +285,20 @@ def main(path):
     drafts = 0
     harder = harder_one_to_one = 0
     for key, entry in run.items():
-        parts = key.split("_kind11_")
-        if len(parts) == 2:
-            rows[parts[1]] = entry
+        if not key.startswith("draft"):
+            continue
+        harder_kind = key.startswith("draft_occt_") or key.startswith("draft_hard")
+        if key.startswith("draft_") and not harder_kind:
+            rows[key[len("draft_"):]] = entry
         if "history" not in entry:
             continue
-        if "_kind11" in key or "_kind12" in key:
+        if harder_kind:
+            harder += 1
+            harder_one_to_one += one_to_one(entry)
+        else:
             drafts += 1
             if not one_to_one(entry):
                 failures.append(f"{key}: its history isn't one to one: {entry['history']!r}, {entry['counts']}")
-        elif "_kind13" in key or "_kind14" in key:
-            harder += 1
-            harder_one_to_one += one_to_one(entry)
     expected = set(BUILT) | set(UNCHANGED) | set(INVALID) | set(REFUSED)
     if set(rows) != expected:
         failures.append(f"rows {sorted(rows)}, expected {sorted(expected)}")

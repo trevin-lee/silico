@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# stress_corpus_bit_identical: runs the 707-case stress test (605 randomized operations, then
-# 102 drafts) 10 times against the OCCT built by build.sh and requires every run to match the
-# committed reference byte for byte, and the drafts the port note probed to match their
-# values by hand (check-draft-hand.py).
+# stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 60
+# helices, 131 sweeps, the lofts, and 102 drafts, built by the kernel's recipes) 10 times
+# against the OCCT built by build.sh and requires every run to match the committed reference
+# byte for byte, every helix to match its volume by hand (check-helix-hand.py), every sweep
+# its values by hand (check-sweep-hand.py), every fixed loft its values (check-loft-hand.py),
+# and the drafts the port note probed their values by hand (check-draft-hand.py).
 #
 # Run through pixi:  pixi run stress
 set -euo pipefail
@@ -31,7 +33,7 @@ mkdir -p "$work"
 
 libs=(TKernel TKMath TKG2d TKG3d TKGeomBase TKGeomAlgo TKBRep TKTopAlgo TKPrim TKBO TKBool TKFillet TKOffset TKMesh TKShHealing)
 clang++ -std=c++17 -O2 $SILICO_CXXFLAGS $SILICO_LDFLAGS \
-  -I"$occt/include/opencascade" "$dir/stress.cpp" -o "$work/stress" \
+  -I"$occt/include/opencascade" -I"$root/crates" "$dir/stress.cpp" -o "$work/stress" \
   -L"$occt/lib" "${libs[@]/#/-l}" \
   -Wl,-rpath,"$occt/lib" -Wl,-rpath,"$CONDA_PREFIX/lib" 2> "$work/compile.log" \
   || { cat "$work/compile.log" >&2; exit 1; }
@@ -51,6 +53,9 @@ done
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi
+python3 -I "$dir/check-helix-hand.py" "$work/run1.json"
+python3 -I "$dir/check-sweep-hand.py" "$work/run1.json"
+python3 -I "$dir/check-loft-hand.py" "$work/run1.json"
 python3 -I "$dir/check-draft-hand.py" "$work/run1.json"
-cases=$(grep -c '"case[0-9]' "$reference")
+cases=$(grep -c '^  ,\{0,1\}"' "$reference")
 echo "stress: $runs of $runs runs match the reference byte for byte ($cases cases)"
