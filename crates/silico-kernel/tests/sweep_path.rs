@@ -7,13 +7,17 @@
 
 use std::f64::consts::{FRAC_PI_4, PI};
 
-use silico_core::document::OriginPlane;
+use silico_core::document::{ElementId, OriginPlane};
 use silico_core::path::place;
-use silico_protocol::{FreecadMeasures, SketchPlane, SweepOrientation};
+use silico_core::profile::{Chain, CurveKind, Edge};
+use silico_protocol::{
+    Curve, FaceFrame, FreecadMeasures, SketchPlane, SweepOrientation, SweepPath,
+};
 
 use super::close::assert_close;
 use super::draw::{Draw, feature, messages};
 use super::kernel::kernel;
+use super::sweep_along::clockwise;
 
 /// Volumes and centres to this, relative; the sweep's own tolerance is 1e-7.
 const PRECISE: f64 = 1e-7;
@@ -232,4 +236,133 @@ fn a_profile_touching_an_arcs_axis_or_reaching_away_from_it_is_built_s12b() {
         SweepOrientation::Follow,
     );
     assert_close("reaching away", m.volume, 40.0 * PI, PRECISE);
+}
+
+/// `path`'s curves as a chain the reader could have made, closed, its curves and points
+/// named in walking order.
+fn chain_of(path: &SweepPath) -> Chain {
+    let id = |kind: char, k: usize| ElementId::new(&format!("{kind}{k:07}")).unwrap();
+    let n = path.curves.len();
+    let curves = path
+        .curves
+        .iter()
+        .enumerate()
+        .map(|(k, curve)| {
+            let (kind, center) = match curve {
+                Curve::Line { .. } => (CurveKind::Line, None),
+                Curve::Arc { .. } => (CurveKind::Arc, Some(id('c', k + 1))),
+                Curve::Circle { .. } => (CurveKind::Circle, Some(id('c', k + 1))),
+            };
+            Edge {
+                curve: id('n', k + 1),
+                kind,
+                center,
+                ends: Some([id('p', k + 1), id('p', (k + 1) % n + 1)]),
+                reversed: false,
+                sent: *curve,
+            }
+        })
+        .collect();
+    Chain {
+        plane: OriginPlane::Xz.into(),
+        curves,
+        closed: true,
+    }
+}
+
+#[test]
+fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
+    // M6.S2's snap cases (sweep_along.rs, whose hand values that test holds to OCCT's own
+    // placements to 1e-9): a circle r 2 on a plane near the joint at (20, 0, 10) of the
+    // clockwise rounded rectangle, 20 + 5π along. The core's pick, from the same frames,
+    // is each to 1e-9.
+    let path = chain_of(&clockwise());
+    let joint = 20.0 + 5.0 * PI;
+    let (sin, cos) = (0.5, 0.75f64.sqrt());
+    let x = [cos, 0.0, -sin];
+    let n = [sin, 0.0, cos];
+    let foot = |d: f64| [20.0 - d * n[0], 0.0, 10.0 - d * n[2]];
+    let level = [1.0, 0.0, 0.0];
+    let cases: Vec<(&str, [f64; 3], [f64; 3], f64, f64)> = vec![
+        (
+            "square, after",
+            [20.0, 0.0, 10.0 - 5e-6],
+            level,
+            0.0,
+            joint + 5e-6,
+        ),
+        (
+            "square, before",
+            [20.0 - 1.25e-12, 0.0, 10.0 + 5e-6],
+            level,
+            0.0,
+            joint - 5e-6,
+        ),
+        (
+            "turned 5e-6 after, past the foot",
+            foot(5e-6),
+            x,
+            -1.0,
+            joint,
+        ),
+        (
+            "turned 5e-6 after, the crossing's side",
+            foot(5e-6),
+            x,
+            1.0,
+            joint + 5e-6 / cos,
+        ),
+        (
+            "turned 5e-6 before, past the foot",
+            foot(-5e-6),
+            x,
+            1.0,
+            joint,
+        ),
+        (
+            "turned 5e-6 before, the crossing's side",
+            foot(-5e-6),
+            x,
+            -1.0,
+            joint - 5e-6 / cos,
+        ),
+        ("turned 9.9e-6 after", foot(9.9e-6), x, -1.0, joint),
+        ("turned 0.999e-5 after", foot(0.999e-5), x, -1.0, joint),
+        (
+            "turned 1.001e-5 after",
+            foot(1.001e-5),
+            x,
+            -1.0,
+            joint + 1.001e-5 / cos,
+        ),
+        (
+            "turned 1.2e-5 after",
+            foot(1.2e-5),
+            x,
+            -1.0,
+            joint + 1.2e-5 / cos,
+        ),
+    ];
+    for (what, origin, x, center, at) in cases {
+        let frame = FaceFrame {
+            origin,
+            x,
+            y: [0.0, 1.0, 0.0],
+        };
+        let region = disc(center, 0.0, 2.0).made().regions[0].clone();
+        let placed = place(
+            &feature(),
+            &path,
+            SketchPlane::Xz,
+            SketchPlane::Face(frame),
+            &region,
+            SweepOrientation::Follow,
+        )
+        .unwrap_or_else(|e| panic!("{what}: {}", e.message()));
+        assert!(
+            (placed.placement - at).abs() < 1e-9,
+            "{what}: the core places it at {}, OCCT at {at}",
+            placed.placement
+        );
+    }
 }
