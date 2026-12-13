@@ -239,6 +239,126 @@ fn a_profile_touching_an_arcs_axis_or_reaching_away_from_it_is_built_s12b() {
     assert_close("reaching away", m.volume, 40.0 * PI, PRECISE);
 }
 
+#[test]
+fn s12bs_disc_as_two_half_circles_and_a_square_reaching_away_are_built() {
+    // S12b's disc as two half circles joined at (3, 0), on the axis, smoothly: 13.5π².
+    let mut halves = Draw::new();
+    let (c, right, left) = (
+        halves.point(0.0, 0.0),
+        halves.point(3.0, 0.0),
+        halves.point(-3.0, 0.0),
+    );
+    halves.arc(&c, &right, &left);
+    halves.arc(&c, &left, &right);
+    let m = swept(&quarter(3.0, false), &halves, SweepOrientation::Follow);
+    assert_close("S12b in halves", m.volume, 13.5 * PI * PI, PRECISE);
+    // Section 2's square 10, x −11 to −1, along S12c's arc r 5, reaching away from its
+    // centre: its centroid 11 from the axis, 100 · 11 · π/2 = 550π.
+    let m = swept(
+        &quarter(5.0, false),
+        &square(-11.0, -5.0, -1.0, 5.0),
+        SweepOrientation::Follow,
+    );
+    assert_close("reaching away", m.volume, 550.0 * PI, PRECISE);
+}
+
+#[test]
+fn s13s_arc_and_its_mirror_swept_fixed_rise_parallel_through_the_joint() {
+    // S13's quarter arc r 20 from the origin to (20, 20), where it runs parallel to the
+    // plane, and its mirror in z = 20 on to (40, 40), rising again: the square x 3 to 7
+    // carried unturned, 16 · 40 = 640 by Cavalieri. Its centre: the square's (5, 0) moved by
+    // the path's mean x over its height, ((400 − 100π) + (400 + 100π)) / 40 = 20, at half
+    // its rise.
+    for flip in [false, true] {
+        let mut d = on_xz(Draw::new());
+        let (start, joint, end) = if flip {
+            let e = d.point(40.0, 40.0);
+            let j = d.point(20.0, 20.0);
+            (d.point(0.0, 0.0), j, e)
+        } else {
+            let s = d.point(0.0, 0.0);
+            let j = d.point(20.0, 20.0);
+            (s, j, d.point(40.0, 40.0))
+        };
+        let (low, high) = (d.point(20.0, 0.0), d.point(20.0, 40.0));
+        d.arc(&low, &joint, &start);
+        d.arc(&high, &joint, &end);
+        let m = swept(&d, &square(3.0, -2.0, 7.0, 2.0), SweepOrientation::Fixed);
+        assert_measures(
+            "S13 and its mirror, fixed",
+            &m,
+            640.0,
+            [25.0, 0.0, 20.0],
+            [[3.0, -2.0, 0.0], [47.0, 2.0, 40.0]],
+        );
+    }
+}
+
+/// The 40 × 40 rectangle on XZ about the origin with corners rounded r 10, its points and
+/// curves drawn from the `k`th on, so each draws a different point first.
+fn rounded(k: usize) -> Draw {
+    let corners = [
+        (-10.0, -20.0),
+        (10.0, -20.0),
+        (20.0, -10.0),
+        (20.0, 10.0),
+        (10.0, 20.0),
+        (-10.0, 20.0),
+        (-20.0, 10.0),
+        (-20.0, -10.0),
+    ];
+    let centres = [(10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)];
+    let mut d = on_xz(Draw::new());
+    let mut ids = vec![String::new(); 8];
+    for i in 0..8 {
+        let j = (i + k) % 8;
+        ids[j] = d.point(corners[j].0, corners[j].1);
+    }
+    let centre_ids: Vec<String> = centres.iter().map(|&(x, z)| d.point(x, z)).collect();
+    for i in 0..8 {
+        let j = (i + k) % 8;
+        let next = &ids[(j + 1) % 8];
+        if j.is_multiple_of(2) {
+            d.line(&ids[j], next);
+        } else {
+            d.arc(&centre_ids[j / 2], &ids[j], next);
+        }
+    }
+    d
+}
+
+#[test]
+fn a_closed_path_started_anywhere_on_its_loop_sweeps_the_same_solid() {
+    // A disc r 2 at (20, 0, 0) round the rounded rectangle (S8b): 4π(80 + 20π), centred on
+    // the origin, whichever point the path's walk starts from.
+    let mut placements = Vec::new();
+    for k in 0..8 {
+        let path = rounded(k);
+        let profile = disc(20.0, 0.0, 2.0);
+        let placed = place(
+            &feature(),
+            &path.chain().unwrap(),
+            SketchPlane::Xz,
+            SketchPlane::Xy,
+            &profile.made().regions[0],
+            SweepOrientation::Follow,
+        )
+        .unwrap();
+        placements.push(placed.placement);
+        let m = swept(&path, &profile, SweepOrientation::Follow);
+        assert_measures(
+            &format!("S8b drawn from {k}"),
+            &m,
+            4.0 * PI * (80.0 + 20.0 * PI),
+            [0.0, 0.0, 0.0],
+            [[-22.0, -2.0, -22.0], [22.0, 2.0, 22.0]],
+        );
+    }
+    placements.sort_by(f64::total_cmp);
+    placements.dedup();
+    assert!(placements.len() > 1, "{placements:?}");
+}
+
 /// `path`'s curves as a chain the reader could have made, closed, its curves and points
 /// named in walking order.
 fn chain_of(path: &SweepPath) -> Chain {

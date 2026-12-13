@@ -9,7 +9,8 @@ use silico_core::ErrorCode;
 use silico_core::document::OriginPlane;
 use silico_core::path::{Placed, place};
 use silico_core::profile::{Chain, Region};
-use silico_protocol::{Curve, SketchPlane, SweepOrientation};
+use silico_protocol::vec3::{cross, dot, normalize, sub};
+use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
 
 use super::draw::{Draw, close, feature, messages};
 
@@ -361,6 +362,86 @@ fn a_closed_path_running_along_the_plane_over_the_profile_is_refused() {
     );
 }
 
+#[test]
+fn a_closed_path_crossing_inside_and_touching_inside_meets_it_twice() {
+    // On XZ, walked from the left: up x = −5 (crossing at x −5, inside the disc r 10), over
+    // a half circle r 10 about (5, 5), down x = 15 (crossing outside), a half circle r 2.5
+    // under (12.5, −20), up x = 10, a half circle r 5 about (5, −5) whose top touches the
+    // plane at (5, 0, 0), inside, down x = 0, and a half circle r 2.5 under (−2.5, −20).
+    let mut d = on_xz(Draw::new());
+    let p = |d: &mut Draw, x: f64, z: f64| d.point(x, z);
+    let (l0, l1) = (p(&mut d, -5.0, -20.0), p(&mut d, -5.0, 5.0));
+    let (r0, r1) = (p(&mut d, 15.0, 5.0), p(&mut d, 15.0, -20.0));
+    let (u0, u1) = (p(&mut d, 10.0, -20.0), p(&mut d, 10.0, -5.0));
+    let (v0, v1) = (p(&mut d, 0.0, -5.0), p(&mut d, 0.0, -20.0));
+    let (top, right, bump, left) = (
+        p(&mut d, 5.0, 5.0),
+        p(&mut d, 12.5, -20.0),
+        p(&mut d, 5.0, -5.0),
+        p(&mut d, -2.5, -20.0),
+    );
+    d.line(&l0, &l1);
+    d.arc(&top, &r0, &l1);
+    d.line(&r0, &r1);
+    d.arc(&right, &u0, &r1);
+    d.line(&u0, &u1);
+    let touching = d.arc(&bump, &u1, &v0);
+    d.line(&v0, &v1);
+    d.arc(&left, &l0, &v1);
+    let profile = disc(0.0, 0.0, 10.0);
+    let twice = follow(&d, &profile).unwrap_err();
+    assert!(twice.contains("at 2 points inside the profile"), "{twice}");
+    // A smaller disc holds the crossing alone, and the path is placed there. The walk leaves
+    // (−5, −20) along the arc, whose ID is the smaller there, so it meets the crossing 20
+    // before its end, 80 + 20π round: at 60 + 20π.
+    let placed = follow(&d, &disc(-5.0, 0.0, 2.0)).unwrap();
+    assert_eq!(first_point(&placed), [-5.0, -20.0]);
+    assert!(
+        close(placed.placement, 60.0 + 20.0 * PI, 1e-12),
+        "{}",
+        placed.placement
+    );
+    // And a disc about the touch alone is refused as a touch, on the bump's arc.
+    let touch = follow(&d, &disc(5.0, 0.0, 2.0)).unwrap_err();
+    assert!(
+        touch.contains(&format!(
+            "touches the profile's plane inside the profile on arc {touching}"
+        )),
+        "{touch}"
+    );
+}
+
+#[test]
+fn a_closed_s_bend_whose_inflection_lies_in_the_plane_at_the_profile_is_refused() {
+    // On XZ: an arc r 5 about (0, 5) from (0, 10) down its left to the origin, heading +x,
+    // and on through the inflection along an arc r 5 about (0, −5) down its right to
+    // (0, −10); then round under (0, −18) r 8, up x = 8 (crossing at x 8, outside the disc
+    // r 2), and over (0, 2) r 8 back to (0, 10).
+    let mut d = on_xz(Draw::new());
+    let (origin, high, low) = (d.point(0.0, 0.0), d.point(0.0, 10.0), d.point(0.0, -10.0));
+    let (foot, head) = (d.point(8.0, -18.0), d.point(8.0, 2.0));
+    let (upper, lower, under, over) = (
+        d.point(0.0, 5.0),
+        d.point(0.0, -5.0),
+        d.point(0.0, -18.0),
+        d.point(0.0, 2.0),
+    );
+    d.arc(&upper, &high, &origin);
+    d.arc(&lower, &low, &origin);
+    d.arc(&under, &low, &foot);
+    d.line(&foot, &head);
+    d.arc(&over, &head, &high);
+    let made = chain(&d);
+    assert!(made.closed);
+    let inflection = follow(&d, &disc(0.0, 0.0, 2.0)).unwrap_err();
+    assert!(
+        inflection.contains("touches the profile's plane inside the profile"),
+        "{inflection}"
+    );
+    // The crossing at x 8 alone is a path's start.
+    assert!(follow(&d, &disc(8.0, 0.0, 2.0)).is_ok());
+}
+
 // --- Too tight (follow) -----------------------------------------------------------------
 
 /// A quarter arc of radius `r` about (r, 0), from the origin up to (r, r).
@@ -404,6 +485,163 @@ fn a_profile_touching_the_axis_smoothly_is_kept_at_a_corner_or_along_an_edge_ref
     assert!(follow(&quarter(3.0), &square(-10.0, -2.0, 0.0, 2.0)).is_ok());
 }
 
+#[test]
+fn s12bs_disc_as_two_half_circles_joined_on_the_axis_is_kept() {
+    // The joint at (3, 0) lies on the axis, but the half circles meet smoothly there.
+    let mut d = Draw::new();
+    let (c, right, left) = (d.point(0.0, 0.0), d.point(3.0, 0.0), d.point(-3.0, 0.0));
+    d.arc(&c, &right, &left);
+    d.arc(&c, &left, &right);
+    assert!(follow(&quarter(3.0), &region(&d)).is_ok());
+}
+
+/// The reach in a refusal of a profile past `arc`'s axis, rounded to 1e-12, its radius
+/// written `radius` to as many digits as given.
+fn past_axis(message: &str, arc: &str, radius: &str) -> f64 {
+    let prefix = format!("the profile, carried along arc {arc} (radius {radius}");
+    assert!(message.starts_with(&prefix), "{message}");
+    assert!(
+        message
+            .ends_with(" mm toward its centre, past the arc's axis: the sweep would cross itself"),
+        "{message}"
+    );
+    let reach: f64 = message
+        .split("), reaches ")
+        .nth(1)
+        .and_then(|rest| rest.split(" mm").next())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| panic!("no reach in {message}"));
+    libm::round(reach * 1e12) / 1e12
+}
+
+/// S14's S-curve with arcs of radius `r`: from the origin up and curving toward +x through
+/// 30° about (r, 0), then curving back through 30° about the other side.
+fn s_curve(r: f64) -> (Draw, String, String) {
+    let half = r * libm::sqrt(3.0) / 2.0;
+    let mut d = on_xz(Draw::new());
+    let (start, joint, end) = (
+        d.point(0.0, 0.0),
+        d.point(r - half, r / 2.0),
+        d.point(2.0 * r - 2.0 * half, r),
+    );
+    let (first_centre, second_centre) = (d.point(r, 0.0), d.point(r - 2.0 * half, r));
+    let first = d.arc(&first_centre, &joint, &start);
+    let second = d.arc(&second_centre, &joint, &end);
+    (d, first, second)
+}
+
+#[test]
+fn each_arc_of_an_s_curve_is_checked_on_its_own_side_s14() {
+    // S14: a square x 1 to 3 inside the first arc's turn and outside the second's, r 20.
+    let (s14, _, _) = s_curve(20.0);
+    assert!(follow(&s14, &square(1.0, -1.0, 3.0, 1.0)).is_ok());
+    assert!(follow(&s14, &square(-3.0, -1.0, -1.0, 1.0)).is_ok());
+    // At r 2.5 the square reaches 3 toward the first arc's centre, and the mirrored square
+    // 3 toward the second's, which turns the other way.
+    let (tight, first, second) = s_curve(2.5);
+    for (profile, arc_id) in [
+        (square(1.0, -1.0, 3.0, 1.0), first),
+        (square(-3.0, -1.0, -1.0, 1.0), second),
+    ] {
+        let refused = follow(&tight, &profile).unwrap_err();
+        assert_eq!(past_axis(&refused, &arc_id, "2.5"), 3.0, "{refused}");
+    }
+}
+
+#[test]
+fn the_stress_tests_sweep064_a_slot_past_a_34_degree_arcs_axis_is_refused() {
+    // sweep064 of tests/determinism/stress-reference.json, which OCCT builds valid and the
+    // self-interference check passes, its wedge past the axis swept inside out: a slot (two
+    // arcs r 1.186 and two lines) with a square hole, on a plane through the path's start,
+    // and an arc r 2.683 through 34°. Each sketch is drawn in its plane's frame; the profile
+    // reaches 0.46337 past the arc's axis, 3.1465546 toward its centre (the hand checker's
+    // reaches_past_axis on the same numbers: 3.146554590625047).
+    let o = [14.258208276325334, 17.124436505849225, 14.484871033162648];
+    let n = [0.4196413069782161, 0.8803557867023731, -0.2210765982578445];
+    let x = [
+        -0.5245609631796971,
+        0.036441314938166436,
+        -0.8505926325060462,
+    ];
+    let profile_frame = FaceFrame {
+        origin: o,
+        x,
+        y: normalize(cross(n, x)),
+    };
+    let centre = [11.714921504305558, 16.275892293969743, 14.590336773475775];
+    let axis = [-0.19277521238952872, 0.6672176139738591, 0.719484796984066];
+    let end = [13.42971213656614, 17.997868771848708, 13.452906334386139];
+    let path_x = normalize(sub(o, centre));
+    let path_frame = FaceFrame {
+        origin: centre,
+        x: path_x,
+        y: normalize(cross(axis, path_x)),
+    };
+    let local = |f: &FaceFrame, p: [f64; 3]| {
+        let w = sub(p, f.origin);
+        (dot(w, f.x), dot(w, f.y))
+    };
+    let mut path = Draw::new();
+    let at = |d: &mut Draw, f: &FaceFrame, p: [f64; 3]| {
+        let (u, v) = local(f, p);
+        d.point(u, v)
+    };
+    let (c, s, e) = (
+        at(&mut path, &path_frame, centre),
+        at(&mut path, &path_frame, o),
+        at(&mut path, &path_frame, end),
+    );
+    let arc_id = path.arc(&c, &s, &e);
+    let slot = [
+        [14.239600638891348, 16.841231306780095, 13.32179058437907],
+        [12.482688765039505, 17.962857551824165, 14.453332151077618],
+        [13.945687132259296, 17.861222874453755, 16.82563150210507],
+        [15.702599006111141, 16.739596629409686, 15.694089935406524],
+    ];
+    let slot_centres = [
+        [13.361144701965426, 17.40204442930213, 13.887561367728344],
+        [14.824143069185219, 17.30040975193172, 16.259860718755796],
+    ];
+    let hole = [
+        [14.468648278916922, 17.199867957683125, 15.184700115338591],
+        [14.028395975918686, 17.480928462101776, 15.468245231113292],
+        [13.716639492233725, 17.50258622355073, 14.96272197114555],
+        [14.15689179523196, 17.221525719132078, 14.679176855370848],
+    ];
+    let mut profile = Draw::new();
+    let corners: Vec<String> = slot
+        .iter()
+        .map(|&p| at(&mut profile, &profile_frame, p))
+        .collect();
+    let centres: Vec<String> = slot_centres
+        .iter()
+        .map(|&p| at(&mut profile, &profile_frame, p))
+        .collect();
+    profile.arc(&centres[0], &corners[0], &corners[1]);
+    profile.line(&corners[1], &corners[2]);
+    profile.arc(&centres[1], &corners[2], &corners[3]);
+    profile.line(&corners[3], &corners[0]);
+    let square: Vec<String> = hole
+        .iter()
+        .map(|&p| at(&mut profile, &profile_frame, p))
+        .collect();
+    for k in 0..4 {
+        profile.line(&square[k], &square[(k + 1) % 4]);
+    }
+    let refused = place(
+        &feature(),
+        &chain(&path),
+        SketchPlane::Face(path_frame),
+        SketchPlane::Face(profile_frame),
+        &region(&profile),
+        SweepOrientation::Follow,
+    )
+    .unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::InvalidInput);
+    let reach = past_axis(refused.message(), &arc_id, "2.6831805579619");
+    assert!(close(reach, 3.146554590625047, 1e-9), "{reach}");
+}
+
 // --- Fixed ------------------------------------------------------------------------------
 
 #[test]
@@ -442,4 +680,29 @@ fn a_fixed_path_that_turns_back_or_runs_along_the_plane_is_refused() {
     );
     // The same path followed is fine.
     assert!(follow(&d, &disc(0.0, 0.0, 2.0)).is_ok());
+}
+
+#[test]
+fn a_fixed_arc_just_past_a_quarter_turn_or_past_three_quarters_turns_back() {
+    let profile = square(-2.0, -2.0, 2.0, 2.0);
+    // About (20, 0), from the origin up and over, ending heading down by a millionth.
+    let delta = 1e-6;
+    let (sin, cos) = (libm::sin(delta), libm::cos(delta));
+    let just_past = arc(20.0, 0.0, (20.0 + 20.0 * sin, 20.0 * cos), (0.0, 0.0));
+    let refused = fixed(&just_past, &profile).unwrap_err();
+    assert!(
+        refused.contains("turns back toward the profile's plane"),
+        "{refused}"
+    );
+    // Stopped a millionth short of the quarter, heading up by a millionth at its end: kept.
+    let short = arc(20.0, 0.0, (20.0 - 20.0 * sin, 20.0 * cos), (0.0, 0.0));
+    assert!(fixed(&short, &profile).is_ok());
+    // Past three quarters: up, over, down through the plane, and climbing again at its end,
+    // so only its middle turns back.
+    let three = arc(20.0, 0.0, (20.0 - 20.0 * sin, -20.0 * cos), (0.0, 0.0));
+    let refused = fixed(&three, &profile).unwrap_err();
+    assert!(
+        refused.contains("turns back toward the profile's plane"),
+        "{refused}"
+    );
 }
