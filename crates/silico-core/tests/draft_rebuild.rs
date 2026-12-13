@@ -960,9 +960,9 @@ fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
 
 #[test]
 fn a_description_that_fails_is_asked_once_not_again_for_each_face() {
-    // Found by review: the seam search's batch, refused, was asked again for every face it
-    // looked at (32 requests on the cube, each a whole base, each a hang's wait where it
-    // hung). A request that failed fails again at once.
+    // Found by review: nothing held that the seam search's batch, refused, isn't asked again
+    // for every face it looks at (32 requests on the cube, each a whole base, each a hang's
+    // wait where it hung). A request that failed fails again at once.
     let engine = engine();
     engine.kernel().refuse_as_worker(|op| match op {
         Op::Draft { .. } | Op::Describe { .. } => Some(Failure::new(Refusal::Occt {
@@ -985,4 +985,83 @@ fn a_description_that_fails_is_asked_once_not_again_for_each_face() {
         .filter(|call| matches!(call.op, Op::Describe { .. }))
         .count();
     assert_eq!(described, 1);
+}
+
+#[test]
+fn a_failed_draft_of_a_face_past_the_thousandth_asks_the_batch_that_holds_it() {
+    // The seam search's batch on a base of more than DESCRIBE_BATCH faces: the plate's hole
+    // patterned 40 × 25 times, its last face drafted, and OCCT's exception. Each face the
+    // search looks at is asked with the batch of a thousand holding it, from k·1000 + 1,
+    // that of the face drafted among them, never the first batch for every face.
+    use super::pattern_docs::{direction, linear_as, of, plate_with_hole_at, summary};
+    let pattern = with(
+        plate_with_hole_at([-47.0, -27.0]),
+        &[linear_as(
+            "n0000001",
+            "q0000002",
+            &of("q0000002"),
+            &[
+                direction("x", "spacing", "2.25", 40),
+                direction("y", "spacing", "2", 25),
+            ],
+            "[]",
+        )],
+    );
+    let probe = published(&engine(), &pattern);
+    let faces = summary(&probe, "n0000001").faces;
+    assert!(faces > 1000, "{faces}");
+    let last = map(&probe, "n0000001")
+        .name(ElementRef::face(faces))
+        .map(|name| name.to_string())
+        .unwrap();
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| {
+        matches!(op, Op::Draft { .. }).then(|| {
+            Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Draft,
+                edges: Vec::new(),
+            })
+        })
+    });
+    let model = published(
+        &engine,
+        &with(
+            pattern,
+            &[draft("d0000001", "n0000001", &[&last], "5", "xy", false)],
+        ),
+    );
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    let batch = silico_protocol::DESCRIBE_BATCH;
+    let described: Vec<(u32, u32)> = engine
+        .kernel()
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::Describe {
+                kind: ElementKind::Face,
+                first,
+                count,
+                ..
+            } => Some((first, count)),
+            _ => None,
+        })
+        .collect();
+    // The rebuild's own description of the pattern's solid asks its faces in batches too,
+    // its last one only the faces left ((1001, faces − 1000)); the search's asks a whole
+    // batch's worth, DESCRIBE_BATCH, from its start.
+    assert_ne!(faces % batch, 0, "{faces}");
+    let holding = (faces - 1) / batch * batch + 1;
+    assert!(holding > 1000, "{holding}");
+    assert!(described.contains(&(holding, batch)), "{described:?}");
+    assert!(
+        described
+            .iter()
+            .filter(|&&(_, count)| count == batch)
+            .all(|&(first, _)| first % batch == 1),
+        "{described:?}"
+    );
 }
