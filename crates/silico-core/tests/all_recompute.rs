@@ -44,6 +44,8 @@ mod adversarial_described;
 mod adversarial_entries;
 #[path = "adversarial_hole.rs"]
 mod adversarial_hole;
+#[path = "adversarial_loft_feature.rs"]
+mod adversarial_loft_feature;
 #[path = "adversarial_measure_refusal.rs"]
 mod adversarial_measure_refusal;
 #[path = "adversarial_pattern_read.rs"]

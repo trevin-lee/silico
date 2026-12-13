@@ -175,6 +175,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Shells whose removed face is a fillet's round (a cube's rounded top edge, the round alone or with the top): OCCT gives the solid back unchanged and FreeCAD calls it valid; check the wall's volume is below its solid's. And the thinnest wall the gate takes (1 nm outward): OCCT stops, and advice keyed on its status ("try a thinner wall") points below the gate's minimum
 - Lofts whose sections turn back so two neighbours' frame normals are exactly opposite (z up to a section whose next lies below): a least rotation between them is undefined (cross product zero), and an identity in its place mirrors the walk carried onto the reversed frame; also the section cap with columns that merge late (cut loops' merges restarted from the first column each pass: minutes at 1,000 sections)
 - A rule that calls a circle whole when its ends meet within the tolerance: an arc shorter than the tolerance meets it too; give one 5e-8 long and see whether a quarter along it lands a quarter turn away
+- Features of several sketches (lofts) where a rule over all of them lives only in the kernel request's check (two point sections, a point beside a section with a hole): the core sends it, and the refusal comes back in the request's words, naming no section or sketch; try every combination of point and holed sections
 
 ## Feature tree and naming
 
@@ -209,6 +210,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Patterns of patterns, whole solid each level: every name in the deepest map parses back to the one element it's held for, none held twice, and a dress by the deepest nested name resolves.
 - A feature kind that makes no elements (a construction plane) named as a name's *source*, not its head (`p0000001.pad.Edge(G w0000001.plane.Edge1)`): the head's check words it, but the parser's maker lookup gives none and says "no feature w0000001 before this one" of a feature that is there
 - Reads of a feature whose outcome is `Blocked` by design (a sketch on a plane not yet placed): a blocked outcome carries no errors of its own, so a read's "nor why" fallback answers `internal` with Silico's bug's advice
+- A new list field naming parents (a loft's `sections`) beside the old single one (`sketch`): every walk over parents (removal, suppression, move's children check) must learn it; move each listed parent past its child and see whose words refuse it
 
 ## Files
 
@@ -385,6 +387,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fake's measure that's exact only for frames whose axes each lie along one model axis (a box of a sketch's box's corners placed): a circle on a frame tilted about X matches the kernel, one tilted about (1, 1, 0) doesn't; test fakes on frames tilted about a diagonal
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
 - Forged counts of `usize::MAX` in a fake's text form, read by `cond.then_some(count + 1)`: `then_some` evaluates its argument even when the condition fails, so the add overflows and panics where `then(|| ..)` would refuse
+- A fake's measure keyed on the tool's step kind (a copies cut that subtracts only a `Sweep` tool): pattern or mirror a cut whose tool is any other step (a loft cut) on the fake and on the real kernel, and compare the volumes
 
 ## Caches and files the core writes
 

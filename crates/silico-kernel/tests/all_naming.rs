@@ -35,6 +35,8 @@ mod adversarial_face_plane_rounds;
 mod adversarial_hole_documents;
 #[path = "adversarial_hole_patterns.rs"]
 mod adversarial_hole_patterns;
+#[path = "adversarial_loft_documents.rs"]
+mod adversarial_loft_documents;
 #[path = "adversarial_naming.rs"]
 mod adversarial_naming;
 #[path = "adversarial_patterns.rs"]
