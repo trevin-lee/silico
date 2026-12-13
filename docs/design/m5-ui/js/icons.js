@@ -31,6 +31,11 @@
     origin: '<circle cx="10" cy="10" r="2.2"/><path d="M10 2.5v4.5M10 13v4.5M2.5 10H7M13 10h4.5"/>',
     plane: '<path d="M2.5 14.5l4-8h11l-4 8z"/>',
     axis: '<path d="M4 16L16 4M11.5 4H16v4.5"/>',
+    // The four ways a construction plane is made (Fusion's Method), each the plane icon's parallelogram.
+    planeOffset: '<path d="M2.5 17l3-4.5h11.5l-3 4.5z" fill="currentColor" fill-opacity=".3"/><path d="M2.5 8.5L5.5 4H17l-3 4.5z"/><path d="M9.5 14V9.5M7.8 11.2l1.7-1.7 1.7 1.7"/>',
+    planeAngle: '<path d="M2 16.5l3-3.5h12.5l-3 3.5z" fill="currentColor" fill-opacity=".3"/><path d="M5 13l3.5-9.5H18L14.5 13"/><path d="M11 13a3.5 3.5 0 0 0-1.2-3"/>',
+    plane3pt: '<path d="M2.5 15.5l4-9h11l-4 9z"/><circle cx="6.5" cy="13" r="1.4" fill="currentColor"/><circle cx="13.5" cy="13" r="1.4" fill="currentColor"/><circle cx="11" cy="9" r="1.4" fill="currentColor"/>',
+    planePath: '<path d="M2 15.5c4 0 6-3 8-6s4-6 8-6" stroke-dasharray="2 1.6"/><path d="M7 17.5V8l6-4.5V13z" fill="currentColor" fill-opacity=".3"/>',
     doc: '<path d="M5 2.5h7l3.5 3.5v11.5H5z"/><path d="M12 2.5V6h3.5"/>',
     undo: '<path d="M7.5 4.5L4 8l3.5 3.5"/><path d="M4 8h8a4.5 4.5 0 0 1 0 9H9"/>',
     redo: '<path d="M12.5 4.5L16 8l-3.5 3.5"/><path d="M16 8H8a4.5 4.5 0 0 0 0 9h3"/>',

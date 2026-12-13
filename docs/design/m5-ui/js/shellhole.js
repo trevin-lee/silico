@@ -266,7 +266,7 @@
   const firstHole = () => ({ sketch: null, diameter: 6, head: { type: 'none' }, extent: { type: 'blind', depth: 25, drill_point: { type: 'angle', angle: 118, depth_to: 'shoulder' }, reversed: false } });
   function lastSolid(d, before) {
     const i = before ? d.features.findIndex((f) => f.id === before) : d.features.length;
-    return d.features.slice(0, i < 0 ? d.features.length : i).reverse().find((f) => f.type !== 'sketch');
+    return d.features.slice(0, i < 0 ? d.features.length : i).reverse().find((f) => f.type !== 'sketch' && f.type !== 'plane');
   }
   function open(type, featureId, opts = {}) {
     const app = A(); const d = app.doc(); if (!d) return;

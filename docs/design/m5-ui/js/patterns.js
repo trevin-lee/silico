@@ -234,7 +234,7 @@
       const named = (st) => list.filter((x) => x.state === st);
       const off = named('off_base'), none = named('changed_nothing'), run = list.filter((x) => x.state !== 'skipped');
       const cut = originals.some((o) => TOOLS[o].cut);
-      const baseId = (() => { const i = d.features.findIndex((x) => x.id === f.id); return d.features.slice(0, i).reverse().find((x) => x.type !== 'sketch' && ok(x.id)).id; })();
+      const baseId = (() => { const i = d.features.findIndex((x) => x.id === f.id); return d.features.slice(0, i).reverse().find((x) => x.type !== 'sketch' && x.type !== 'plane' && ok(x.id)).id; })();
       const listText = (xs) => { const t = xs.map((x) => idxText(x.index)); return t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t[t.length - 1] : t[0]; };
       if (off.length) {
         Object.assign(geo, before); health[f.id] = 'error';
@@ -351,7 +351,7 @@
       ${opts.flip ? `<button class="ab-btn flip ${opts.flipped ? 'on' : ''}" data-act="patFlip" data-k="${opts.flip}" ${opts.flipOff ? 'disabled' : ''} aria-label="Flip ${esc(label)}" aria-pressed="${!!opts.flipped}" data-tip="Flip" data-tipd="Turns the direction round (writes reversed). The arrow in the canvas flips it too">${icon('flip')}</button>` : ''}
     </div></div>`;
   }
-  function chipOf(r, k) { return `<span class="chip">${icon(r.word ? (r.word.length === 1 ? 'axis' : 'plane') : r.kind === 'face' ? 'selFace' : 'selEdge')} ${esc(refLabel(r))}</span><span style="flex:1"></span><button class="ab-btn" style="height:18px;min-width:18px" data-act="patClear" data-k="${k}" aria-label="Clear">${icon('close')}</button>`; }
+  function chipOf(r, k) { return `<span class="chip">${icon(r.cplane ? 'plane' : r.word ? (r.word.length === 1 ? 'axis' : 'plane') : r.kind === 'face' ? 'selFace' : 'selEdge')} ${esc(refLabel(r))}</span><span style="flex:1"></span><button class="ab-btn" style="height:18px;min-width:18px" data-act="patClear" data-k="${k}" aria-label="Clear">${icon('close')}</button>`; }
   function dropRow(label, k, value, opts = {}) {
     return `<div class="prop"><span class="k">${esc(label)}</span><button class="field select" data-act="patDrop" data-k="${k}" ${opts.disabled ? 'disabled' : ''} aria-haspopup="menu" data-tip="${esc(opts.tip || label)}" data-tipd="${esc(opts.tipd || '')}">${opts.icon ? `<span style="display:flex;align-items:center;gap:6px">${icon(opts.icon)}${esc(value)}</span>` : esc(value)} ${opts.disabled ? icon('lock') : icon('down')}</button></div>`;
   }
@@ -389,7 +389,7 @@
       rows += numRow('Quantity', 'q', D, '');
       if (D.polarDist !== 'full') rows += numRow('Angle', 'ang', D, '°');
     } else {
-      rows += selRow('Mirror Plane', 'plane', D, P.plane ? chipOf(P.plane, 'plane') : '', { empty: 'Select a plane or a flat face', tip: 'XY, XZ, or YZ under Origin in the browser, or a flat face in the canvas' });
+      rows += selRow('Mirror Plane', 'plane', D, P.plane ? chipOf(P.plane, 'plane') : '', { empty: 'Select a plane or a flat face', tip: 'XY, XZ, or YZ under Origin in the browser, a plane under Construction, or a flat face in the canvas' });
     }
     if (D.type !== 'mirror') rows += `<div class="prop"><span class="k"></span><button class="check ${D.suppression ? 'on' : ''}" data-act="patSuppression" role="checkbox" aria-checked="${D.suppression}" data-tip="Suppression" data-tipd="Shows a box over each instance in the canvas. Clear one to skip that instance">
       <span class="box"><svg viewBox="0 0 10 10"><path d="M2 5.2l2 2 4-4.4"/></svg></span>Suppression</button></div>`;
@@ -409,7 +409,7 @@
         ${A().sectionHtml('Preview')}${st}
         ${running || !complete(D) ? '' : probs.map((x) => A().errCard(x, { noEdit: true, noShow: true })).join('')}
         ${P.copies.type === 'solid' ? '<div class="hint-block">Prototype: the stand-in model draws a feature\'s copies only. In the app, Bodies copies the whole body.</div>' : ''}
-        ${D.activeBox ? `<div class="hint-block">${{ objects: 'The <b>Objects</b> box is active (blue). Click a feature in the timeline, or one of its faces in the canvas.', axis0: '<b>Axis 1</b> is active. Click X, Y, or Z under Origin in the browser, or an edge or a flat face.', axis1: '<b>Axis 2</b> is active. Click X, Y, or Z under Origin, or an edge or a flat face.', axis: '<b>Axis</b> is active. Click X, Y, or Z under Origin, or a straight or circular edge.', plane: '<b>Mirror Plane</b> is active. Click XY, XZ, or YZ under Origin, or a flat face.' }[D.activeBox]}</div>` : ''}
+        ${D.activeBox ? `<div class="hint-block">${{ objects: 'The <b>Objects</b> box is active (blue). Click a feature in the timeline, or one of its faces in the canvas.', axis0: '<b>Axis 1</b> is active. Click X, Y, or Z under Origin in the browser, or an edge or a flat face.', axis1: '<b>Axis 2</b> is active. Click X, Y, or Z under Origin, or an edge or a flat face.', axis: '<b>Axis</b> is active. Click X, Y, or Z under Origin, or a straight or circular edge.', plane: '<b>Mirror Plane</b> is active. Click XY, XZ, or YZ under Origin, a plane under Construction, or a flat face.' }[D.activeBox]}</div>` : ''}
         ${D.suppression ? '<div class="hint-block">Each instance has a box in the canvas. Clear one to skip it; the original has none.</div>' : ''}
       </div>
       <div class="dlg-footer"><button class="btn btn-secondary" data-act="cancelDialog">Cancel <span class="kbd">Esc</span></button><button class="btn btn-primary" data-act="okDialog" ${okDisabled ? 'disabled' : ''}>OK <span class="kbd">↵</span></button></div>`;
@@ -487,6 +487,9 @@
     const fitsBox = (b) => {
       // A feature from the timeline or the browser fits Objects whichever box is active; a face only while Objects is.
       if (b === 'objects') return what.feature != null && (what.kind == null || D.activeBox === 'objects');
+      // A construction plane, by its ID, fits Mirror Plane alone (construction-planes.md section 7.2); a plane's
+      // normal as a pattern's direction comes later (section 7.7).
+      if (what.cplane) return b === 'plane';
       if (b === 'plane') return what.word ? what.word.length === 2 : what.kind === 'face' && what.ref.kind === 'plane';
       if (b === 'axis') return what.word ? what.word.length === 1 : what.kind === 'edge';
       return what.word ? what.word.length === 1 : (what.kind === 'edge' && what.ref.kind === 'line') || (what.kind === 'face' && what.ref.kind === 'plane');
@@ -504,7 +507,8 @@
       }
     }
     if (!box) {
-      if (what.kind === 'edge' && D.type === 'linear_pattern') app.toast(`${what.id} is a circle: a direction is a straight edge or a flat face. A circle is a Circular Pattern's axis.`, 'warn', 'err');
+      if (what.cplane) app.toast(`${A().featName(d, what.cplane)} can't go here: a pattern's direction is an axis, a straight edge, or a flat face. A plane's normal as a direction comes later.`, 'warn', 'err');
+      else if (what.kind === 'edge' && D.type === 'linear_pattern') app.toast(`${what.id} is a circle: a direction is a straight edge or a flat face. A circle is a Circular Pattern's axis.`, 'warn', 'err');
       else if (what.word) app.toast(`${refLabel({ word: what.word })} can't go here: ${D.type === 'mirror' ? 'a mirror takes a plane' : 'this box takes an axis'}.`, 'warn', 'err');
       else app.toast(`A ${what.ref && what.ref.kind === 'cylinder' ? 'curved face' : what.kind} can't go in ${D.type === 'mirror' ? 'Mirror Plane: pick a plane or a flat face' : 'an axis box'}.`, 'warn', 'err');
       return;
@@ -526,7 +530,14 @@
       if (has) app.toast(f.name + ' taken out of Objects');
     } else {
       let r;
-      if (what.word) r = { word: what.word };
+      if (what.cplane) {
+        // A plane by its ID, before the mirror, and placed: the mirror holds its ID and mirrors about its n and d.
+        const at = d.features.findIndex((x) => x.id === D.featureId); const j = d.features.findIndex((x) => x.id === what.cplane);
+        if (at >= 0 && j > at) { app.toast(`${A().featName(d, what.cplane)} comes after ${D.name}: a feature may use only features before it.`, 'warn', 'err'); return; }
+        const pl = PL.placed(d, what.cplane);
+        if (!pl) { app.toast(`${A().featName(d, what.cplane)} isn't placed: fix it first, or pick another plane.`, 'warn', 'err'); return; }
+        r = { cplane: what.cplane, label: A().featName(d, what.cplane), normal: pl.n, origin: pl.o, vec: pl.n };
+      } else if (what.word) r = { word: what.word };
       else if (what.kind === 'edge' && what.ref.kind === 'line') { const [a, b] = [what.ref.pts[0], what.ref.pts[what.ref.pts.length - 1]]; const v = b.clone().sub(a).normalize(); r = { name: what.ref.stable, kind: 'edge', label: what.id + ' (edge)', vec: v.toArray().map((x) => R(x)), point: a.toArray().map(R) }; }
       else if (what.kind === 'edge') r = { name: what.ref.stable, kind: 'edge', label: what.id + ' (circle)', vec: [0, 0, 1], point: [what.ref.center[0], what.ref.center[1], 0] };
       else { const f = what.ref; const o = f.frame.o; r = { name: f.stable, kind: 'face', label: what.id + ' (face)', vec: f.normal, normal: f.normal, origin: [o.x, o.y, o.z].map(R) }; }

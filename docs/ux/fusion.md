@@ -137,6 +137,23 @@ Read on 2026-12-03 from [holeref], [holecreate], and [holes], with two support a
 
 The help doesn't give the drill point's default angle, whether the depth runs to the shoulder or the tip, whether a whole sketch can be picked or which of its points count, or what happens to a point off the body.
 
+## Construction planes
+
+Read on 2026-12-12 from [construct] and each plane command's page, for docs/ports/construction-planes.md.
+
+- **One dialog:** every plane command opens the *Construction Geometry* dialog with *Type* Plane and its *Method* set: "The Construction Geometry dialog displays, Type is set to Plane and Method is set to Offset" [offplane]. The release notes date it: January 2026, "Introduced a Unified Construction Geometry workflow that consolidates planes, axes, and points"; April 2026, "Added perpendicular plane option"; July 2026, "Added offset controls during Construction Plane creation" and "Added resize controls for Construction Planes and Construction Axes" [relinc].
+- **What they're for:** "Construction planes help you create sketches and bodies where planar faces do not already exist" [construct]; "Use planes as the input for other tools, like the cutting tool for the Split Body tool" [offplane].
+- **An Offset on most:** "Most Construction Plane commands include an Offset input in the Construction Geometry dialog. Enter a value to offset the plane from its computed position. The Offset value is saved with the construction plane feature … Offset is not available for Midplane or Perpendicular Plane" [construct].
+- **The methods,** each page's inputs in order, every one ending with *Resize* ("Default: Size the plane to fit the selected geometry", "Extended: Size the plane to fill the current view") and OK:
+  - *Offset Plane* [offplane]: "In the canvas, select a face or plane to offset from"; *Extent*, "Distance: Offsets the face or plane to a distance that you specify" ("Drag the manipulator handle in the canvas, or specify an exact value") or "To Object: Offsets the face or plane to a sketch point or vertex that you select"; then *Offset*.
+  - *Plane At Angle* [angleplane]: "In the canvas, select a linear edge or axis that will lie on the plane"; *Extent Type*; "Drag the Angle manipulator handle in the canvas, or specify an exact value"; then *Offset*. "To change the angle or the selected edge or axis later, select the plane in the Timeline or Browser and use Edit Feature."
+  - *Plane Through Three Points* [threepts]: "select the first vertex or snap point", the second, and the third; then *Offset*. "To change any of the three locations after you create the feature, select it in the timeline or browser and use Edit Feature."
+  - *Plane Along Path* [alongpath]: "select an edge, sketch line, chain of connected edges, or construction axis to use as the Path"; *Extent Type*, "Proportional — Specify the distance as a proportion of the path length", "Absolute — Specify the distance as a physical measurement along the path", or "To Object"; the result is "normal to the path at the location you chose". "Use the Proportional distance type when you want the location of the construction plane to adjust when you change the size and shape of the path."
+  - *Tangent Plane* [tanplane] (a cylindrical or conical face, an optional reference, an angle), *Midplane* [midplane] ("positioned an equal distance from each face or plane you selected", no *Offset*), *Plane Through Two Edges* [twoedges] ("If a mathematical plane doesn't exist with both edges or axes, you cannot select the second edge or axis"), and *Perpendicular Plane* [perpplane], served at the old *Plane Tangent to Face at Point* page's address.
+- **Names in the canvas:** "Each construction plane and origin plane (XY, XZ, YZ) shows its name on the canvas" [construct], switched by "Display Settings > Object Visibility", "Construction Plane Names or Origin Plane Names" [planenames].
+- **The help doesn't say** which side a positive distance or angle goes, which *Extent* is the default, what an angle is measured from, what happens with three collinear points, or what a plane does when its reference is deleted. No plane page has a flip.
+- **What Silico takes:** the dialog, *Type* Plane with its *Method*, and four methods' words and order: *Offset* (Distance only), *At Angle* (its edge or axis, then a plane it's measured from, which SolidWorks' At angle takes and Fusion's page doesn't name), *Through Three Points* (vertices), and *Along Path*'s Proportional, on one edge, written `normal_to_edge` (docs/ports/construction-planes.md, decision 2). Each plane's name in the canvas. Behaviour follows SolidWorks (docs/ux/solidworks.md, §5, *Reference planes*). *To Object*, the other methods, a chain path, and an *Offset* on every method wait (construction-planes.md, *Not in the first cut*).
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -286,6 +303,16 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [holes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-HOLE-THREAD.htm
 [holepts]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-place-holes-on-a-specific-point-in-Fusion-360.html
 [cbcustom]: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-set-custom-counterbore-diameter-and-depth-in-Fusion.html
+[relinc]: https://help.autodesk.com/cloudhelp/ENU/Fusion-ReleaseNotes/files/FIC-REL-NOTES-INC.htm
+[offplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-OFFSET-PLANE.htm
+[angleplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-AT-ANGLE.htm
+[tanplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-TANGENT-PLANE.htm
+[midplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-MIDPLANE.htm
+[twoedges]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-THROUGH-TWO-EDGES.htm
+[threepts]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-THROUGH-THREE-POINTS.htm
+[perpplane]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-TANGENT-TO-FACE-AT-POINT.htm
+[alongpath]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-ALONG-PATH.htm
+[planenames]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-CONSTRUCT-PLANE-NAMES.htm
 [sel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION.htm
 [selobj]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECT-OBJECTS.htm
 [selmodes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SELECTION-MODES.htm

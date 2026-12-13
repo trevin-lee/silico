@@ -31,6 +31,7 @@ It follows docs/design/m5.0-app.md (§3, §4, §8, §9, §12) and the two UX stu
 | 9a–9f | **Sketch: a driven dimension made driving, unjoining an end, Measure** (under review, below) | Double-click *Bracket profile*, then click or right-click a dimension, a point, or a line; INSPECT › Measure |
 | 10–10f | **Shell** (under review, below): MODIFY › Shell, Edit Feature, a new shell, an unstable face refused, the side flipped under a sketch, a wall too thick | Open `enclosure.silico` from Recent, then MODIFY ▾ › Shell, or double-click *Shell* in its timeline |
 | 11a–11g | **Hole** (under review, below): Edit Feature on Simple, a new hole, its positions in sketch mode, standard sizes, a blind tapped hole, a custom value and a refusal, a hole that cuts nothing | Open `enclosure.silico`, then CREATE ▾ › Hole, or double-click *M3 counterbore, normal fit* |
+| 12–12k | **Construction planes** (under review, below): CONSTRUCT ▾, a new Offset Plane, each method, a hinge that crosses its plane, an unstable face refused, the browser's Construction folder, Create Sketch on a plane, a sketch on one, and a mirror about one | Open `bracket.silico`, then CONSTRUCT ▾; Prototype ▾ › 12h for a bracket with three planes (double-click one to edit it), 12k for the plate's mirror |
 
 Also built: the command search (`S`), File menu, context menus on the canvas, timeline and browser, What's Wrong (click the red status or the document's root), Save As, close-with-unsaved-edits, the over-defining-dimension prompt (sketch palette › *Try: dimension a defined line*), suppress, rename (F2), the rollback bar, Undo/Redo with named steps in their tooltips, visibility eyes, view cube faces/edges/corners, orthographic/perspective, grid toggle, Look At.
 
@@ -211,6 +212,7 @@ The sheet (`?`) is generated from the same command registry as menus, tooltips a
 - `js/sketch.js`: sketch mode (states, glyphs, dimensions, Modify box, line tool with inference; selection, Driven, Unjoin, and Measure on Bracket profile).
 - `js/patterns.js`: the plate (docs/design/m6.0-patterns.md section 2.2) and its stand-in core, the pattern and mirror dialogs, and the instances in the canvas.
 - `js/shellhole.js`: the enclosure and its stand-in core (a shell of the box, holes at a sketch's points), `hole_sizes`' tables, the Shell and Hole dialogs, the hole's positions in sketch mode, and their arrows and marks in the canvas.
+- `js/planes.js`: construction planes: their stand-in core (each method's n and d, docs/ports/construction-planes.md §7.3, and its refusals), the Construction Geometry dialog, the planes, their names, and the dialog's arrows in the canvas, and the browser's Construction folder.
 - `js/viewport.js`: three.js stand-in for `re_renderer` (lighting, edges in points, picking, view cube, triad, Fusion navigation).
 - `js/geometry.js`: the bracket from §7, the plate, and the enclosure, face by face, with element names (a copy's in scheme 6's form; a shell's and a hole's in schemes 7's and 8's). `js/icons.js`: the icon set.
 - `vendor/three.min.js` (MIT), `fonts/Inter-Medium.otf` (OFL, copied from re_ui 0.38.1, `OFL.txt` beside it).
@@ -499,3 +501,71 @@ CREATE ▾ holds *Hole* after Groove, and the CREATE row has its button (fusion.
 - **The sketch bar's Finish** returns to the Hole dialog; ⌘↵ does too.
 
 Prototype limits: the enclosure's stand-in drills along z only, so positions go on XY or a face across z; it draws an outward Rounded Offset's edges sharp, and a hole whose widest circle crosses a wall not at all; its section of a hole is schematic; and the ground grid shows through an outward shell's floor, at z = 0, as it shows through any body below it (*The ground grid*, above).
+
+## Under review: Construction planes (2026-12-13)
+
+Drawn for Trevin's approval before Planes 4 ports the dialog and the canvas (docs/ports/construction-planes.md, *Proposed steps*). Prototype states 12 to 12k show them. The document's type is built: `plane` (construction-planes.md §7.1: `method`, one of `offset`, `angle`, `three_points`, and `normal_to_edge`, and `reversed`), a sketch's `plane` taking `{"feature", "x", "reversed"}`, and a mirror's `plane` taking a plane's ID (§7.2), placed in the rebuild with the `plane` read (§7.3, §7.4). The help each follows is in docs/ux/fusion.md (*Construction planes*) and docs/ux/solidworks.md (§5, *Reference planes*), read on 2026-12-12; as the rule has it, the behaviour is SolidWorks' and the layout Fusion's. The dialog is built of #608's parts: it docks at the right, with Name, Type, Method, INPUTS, a Normal row, PREVIEW with its status line and the step's cards, then Cancel and OK; Esc stops a running preview, then cancels. The stand-in core places each plane by §7.3's arithmetic, so the numbers in the status line and the properties are the rebuild's.
+
+The part is the bracket. States 12h to 12j add three planes to it: *Lid plane*, offset 20 from XY; *Ramp plane*, at 30° to the base's top about its outer top edge; and *Section*, along the upright's inner front edge at 0.25. State 12k is the plate with *Plane1*, offset −30 from YZ, and a new mirror of *Corner hole* about it. Each choice gives its recommendation and its basis, and the ones that are Trevin's call say so. Where a basis goes past what docs/ux records, it says so.
+
+### The command and the dialog (states 12 to 12g)
+
+The toolbar gains a CONSTRUCT panel between MODIFY and INSPECT, Fusion's order (outside docs/ux), its button Offset Plane and its menu the four commands, each with its icon: *Offset Plane*, *Plane At Angle*, *Plane Through Three Points*, *Plane Along Path*, Fusion's names (fusion.md). Each opens the one dialog, *Construction Geometry*, with Type Plane and its Method set ("Type is set to Plane and Method is set to Offset"). A new plane is added at the timeline's end once its inputs are complete; Edit Feature (a double-click on its row in the timeline or the browser, or the feature's menu) opens on its values.
+
+| Row | Control | Writes | Notes |
+|---|---|---|---|
+| Name | text field | `name` | "Plane1", "Plane2" for a new one (P19) |
+| Type | text: Plane | nothing | Fusion's *Type*; Axis and Point aren't built (C2) |
+| Method | drop-down with icons: Offset, At Angle, Through Three Points, Along Path | `method.type` | changing it keeps each reference that fits a box of the new method (C5) |
+| **Offset** › Plane | selection box | `method.from` | an origin plane, a construction plane, or a flat face |
+| **Offset** › Extent | text: Distance | nothing | Fusion's *Extent*; To Object waits (§7.7) |
+| **Offset** › Distance | number field, mm | `method.distance` | −1,000,000 to 1,000,000 mm, as the gate's; negative goes the other side of `from`; the canvas's arrow drags it |
+| **At Angle** › Line | selection box | `method.hinge` | a straight edge, or an origin axis from the browser: the line the plane turns about (Fusion's "a linear edge or axis that will lie on the plane") |
+| **At Angle** › Plane | selection box | `method.from` | what the angle is measured from (SolidWorks' At angle's plane; Fusion's page names none) |
+| **At Angle** › Angle | number field, ° | `method.angle` | above −180 and below 180, as the gate's; the canvas's handle on its arc drags it |
+| **Through Three Points** › Points | one selection box of three numbered chips, "N of 3" at its right | `method.points`, in order | the normal follows them by the right-hand rule; a vertex clicked again comes out, and a fourth is refused (C10) |
+| **Along Path** › Path | selection box | `method.edge` | a straight or circular edge |
+| **Along Path** › Distance Type | text: Proportional | nothing | Fusion's *Extent Type*; Absolute and To Object wait (§7.7) |
+| **Along Path** › Distance | number field, 0 to 1 | `method.at` | at most nine decimals (decision 6); the handle on the path drags it |
+| Normal | the plane's normal as text, and the flip button, blue while on | `reversed` | SolidWorks' *Flip Normal*: the plane stays where it is (decision 4). A click on the normal's arrow in the canvas flips it too |
+
+**Picks.** The selection boxes follow P8: a pick goes into the active box if it fits there, or else the first empty box it fits, and a box filled hands on to the next empty one. The references are lit in the canvas as a selection is (the Shell's faces, S6). A pick the method can't take is refused in a toast that says why, and nothing changes: a curved face; an arc or a circle as At Angle's Line ("a plane at an angle turns about a straight line"); a feature's row; the plane itself, or a plane after it in the timeline ("a feature may use only features before it"); a fourth vertex; and a face, edge, or vertex whose name is unstable, in the core's words, as the Shell's are (state 12g). Origin planes and axes and construction planes are picked by their browser rows, and construction planes in the canvas too.
+
+**The canvas.** Every plane is drawn at the model's box padded 5% (SolidWorks' automatic sizing), translucent with its outline, named at its corner (Fusion's names in the canvas), hovered and selected as an origin plane is; the selected plane's normal, and the dialog's, is an arrow at its middle. While the dialog is open the new plane is drawn in the preview's tone, and its method's handle stands on it: Offset, the Pad's arrow from its `from` along `from`'s normal, its value in a tag, dragged in steps of 0.5 mm; At Angle, an arc of 72 points from `from` to the plane about the hinge, a dashed wedge, and a handle at its end, dragged in steps of 1° (state 12c); Through Three Points, the numbers 1, 2, 3 at the vertices in their order (state 12e); Along Path, a handle on the path at its point, dragged in steps of 0.01 (state 12f). The normal's arrow, a click away, flips the plane.
+
+**The cards.** The rebuild's refusals are cards in the core's words, as every card's: a hinge neither in `from` nor parallel to it (state 12d, "Plane1's hinge crosses its plane"), three points on one line, and `reference_broken` with candidates for a reference lost upstream. A plane that isn't placed is marked in the timeline and the browser, and what's on it, a sketch and the features from it, a mirror about it, is blocked, never placed elsewhere (§7.4). OK is off until the method's boxes are filled and every number is valid, and on with a rebuild's error: the plane is kept with it, and what's on it waits.
+
+### Planes in the model (states 12h to 12k)
+
+**The browser** gains a *Construction* folder after *Origin*, each plane a row with its eye, its method at its right, its health marked as a feature's, in timeline order (state 12h). A selected plane's properties give its method, its references (each by its label, its stable name in the tooltip), its value, Flip Normal, and a PLACED section from the `plane` read: its normal, its offset, its frame's origin, and the x a sketch on it takes (F1's token and its vector). *Hide* (H), the eye, and the feature's menu hide and show it as an origin plane's do. Suppressing a feature suppresses the planes on its elements, and what's on them, as M6.2's children are.
+
+**Create Sketch** takes a visible construction plane in the canvas, lit as it's hovered, as an origin plane or a flat face is, whichever is nearest the eye under the pointer, a face winning a tie (state 12i), and any plane by its browser row, shown or not. The sketch sits on the plane's frame, F1's x and F2's origin, as on a face (state 12j), its bar naming the plane. A plane not placed can't take a sketch, said in a toast.
+
+**A mirror's Mirror Plane** takes a construction plane by its row or in the canvas (decision 8; state 12k); the plane's chip has the plane's icon. The other selection boxes of the patterns, the Shell, and the Hole refuse a plane in a toast.
+
+### Choices
+
+- C1. **The CONSTRUCT panel** between MODIFY and INSPECT, its button Offset Plane and its menu the four commands. *Basis:* Fusion's toolbar (outside docs/ux: fusion.md records the commands, not the toolbar's order); Offset Plane is the one used most, and Fusion's panel shows it.
+- C2. **One dialog, titled *Construction Geometry*, its Type shown as text.** *Basis:* fusion.md, "every plane command opens the Construction Geometry dialog with Type Plane and its Method set". Type is text, not a drop-down, while Plane is the only type built (H4's rule: a control with one choice can't act).
+- C3. **Each method's rows as fusion.md lists them, At Angle with a Plane box after its Line.** Fusion's At Angle takes the line alone; SolidWorks' At angle takes a plane too, and decision 2 stores `from`. The Line comes first, as Fusion's page does. *Alternative:* Plane first, as SolidWorks' example selects it first.
+- C4. **Flip Normal as the flip button on a Normal row, and the arrow in the canvas.** Fusion has no flip (fusion.md: "No plane page has a flip"); SolidWorks' *Flip Normal* is a check box. The row gives the normal as text, so a flip's effect is read, not guessed. *Basis:* #608's flip button, as the Hole's Flip Direction has it.
+- C5. **Method changes in Edit Feature,** keeping each reference that fits a box of the new method (a Plane stays a Plane; At Angle's Line becomes Along Path's Path). *Basis:* fusion.md's pages say Edit Feature changes a plane's "angle or the selected edge or axis" and its points; neither help says whether the method changes, and the file stores one method a plane, so a change writes `method` whole.
+- C6. **First values FreeCAD 1.1.3's: distance 0, angle 0°, and 0 along the path.** A new plane starts where its reference is, and a drag or a value moves it. *Alternative:* (b) values that show the plane apart from its reference at once: 10 mm, 45°, 0.5. Neither help gives defaults. Recommended: (a), as S4, H9, and P18 take FreeCAD's. **Trevin's call,** as S4 and H9 were.
+- C7. **The size is the model's box padded 5%,** not stored (§7.1), every plane the same size. *Basis:* solidworks.md's automatic sizing ("5% larger than the bounding box"). Fusion's *Resize* (Default and Extended) waits.
+- C8. **Each construction plane named in the canvas,** at its corner. *Basis:* fusion.md ("Each construction plane and origin plane … shows its name on the canvas"). The origin planes' names, and Fusion's switch for them all, wait for a display settings menu; the prototype draws the origin planes unnamed, as before.
+- C9. **The browser's *Construction* folder, after *Origin*.** *Alternative:* (b) the planes inside *Origin*, after XY, XZ, and YZ, as the port note's Planes 4 row has it ("under the origin's planes"). Recommended: (a), Fusion's browser (outside docs/ux), which keeps Origin to what every part has. **Trevin's call,** since it changes the port note's row.
+- C10. **Through Three Points is one box of three ordered chips,** not three boxes: a click on a vertex in it takes it out, and the order is the chips'. *Basis:* fusion.md ("select the first vertex …, the second, and the third"); one box keeps P8's rule simple, and the order is what the normal follows.
+- C11. **A new plane is shown,** and stays shown until hidden. *Basis:* a plane is made to be used next, by a sketch or a mirror, and is picked in the canvas; neither help says (outside docs/ux).
+- C12. **The manipulators' steps:** 0.5 mm, as the Pad's and the Shell's arrows; 1° for the angle; 0.01 for the proportion. A typed value is taken exactly.
+- C13. **An unstable reference is refused in a toast,** in the core's words, as the Shell's faces are (state 12g); the box keeps what it held.
+- C14. **Create Sketch takes a construction plane in the canvas only while it's shown;** a hidden one is taken from its browser row. *Basis:* what isn't drawn can't be clicked; the browser lists every plane, as it lists the origin planes.
+
+### For the port, not drawn
+
+- **OK** writes exactly what the typed `add_feature` would, and edits by `set_field` (Planes 4's done tests); Edit Feature writes only what the person changes. **Cancel** restores the text byte for byte.
+- **The planes in the canvas** are drawn and picked from the `plane` read, not worked out by the app; a pick of a plane in `plane_pick` is a construction plane beside an origin plane and a flat face.
+- **References** are stored by the names `selection::resolve` gives, and refused by its words; the prototype fakes an unstable name on the base's outer end in state 12g, where the app reads it from the model.
+- **A sketch on a plane** is added with its `x` left out, so it takes the plane's `default_x` (§7.2).
+- **Along Path** on an arc moves its handle along the arc as `normal_to_edge` places it (§7.3); the prototype follows the edge's display polyline.
+
+Prototype limits: the stand-in core places planes on the final model's elements, not on each feature's base, which the rebuild uses; three points on one line can't be shown, as no three of the bracket's vertices lie on one; the camera has no roll, so on a tilted plane the sketch's x isn't to the right (state 12j: Look At in the app squares it); and the mirror's own dashed square overlaps the construction plane it mirrors about (state 12k).

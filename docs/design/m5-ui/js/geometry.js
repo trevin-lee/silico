@@ -140,8 +140,20 @@
     upHoles.forEach((h, i) => {
       for (const x of [0, tu]) addEdge(circlePts(V3(x, h[0], h[1]), Y, Z, hr), 'circle', 'h0000002', `h0000002.pocket.Edge(G s0000003.cc00000${i + 1}, ${x ? 'Inner' : 'Outer'})`, { radius: hr });
     });
+    // Each vertex named from its cap and the profile's point (illustrative, as the edges' names are); the
+    // fillet's two tangent corners from the fillet and the face each lies on.
     let vi = 1;
-    for (const y of [0, D]) for (const c of corners) verts.push({ id: 'Vertex' + vi++, p: V3(c[0], y, c[1]), maker: 'p0000001' });
+    const pointIds = r > 0 ? ['pa000001', 'pa000002', 'pa000003', 'na000003', 'na000004', 'pa000005', 'pa000006'] : ['pa000001', 'pa000002', 'pa000003', 'pa000004', 'pa000005', 'pa000006'];
+    for (const y of [0, D]) {
+      const cap = y === 0 ? 'Start' : 'End';
+      corners.forEach((c, i) => {
+        const k = pointIds[i]; const onFillet = k.startsWith('na');
+        verts.push({ id: 'Vertex' + vi++, p: V3(c[0], y, c[1]), maker: onFillet ? 'f0000001' : 'p0000001',
+          stable: onFillet ? `f0000001.fillet.Vertex(${cap}, G p0000001.pad.Face(G s0000001.${k}))` : `p0000001.pad.Vertex(${cap}, G s0000001.${k})` });
+      });
+    }
+    // A face the stand-in names unstably (planes.js's state 12g), as the enclosure's 10d does.
+    if (p.unstable) { const f = faces.find((x) => x.id === p.unstable); if (f) { f.stable += '~2'; f.unstable = true; } }
 
     const vol = (W * tb + (H - tb) * tu) * D + (r > 0 ? r * r * (1 - Math.PI / 4) * D : 0)
       - Math.PI * hr * hr * (tb * baseHoles.length + tu * upHoles.length);
