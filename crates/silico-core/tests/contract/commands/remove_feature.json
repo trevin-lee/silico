@@ -1607,9 +1607,12 @@
           },
           {
             "$ref": "#/$defs/ElementName"
+          },
+          {
+            "$ref": "#/$defs/PlaneId"
           }
         ],
-        "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull."
+        "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull. Or a plane feature by its ID, of a plane before the draft, its normal the plane's own, its reversed taken."
       },
       "OriginAxis": {
         "description": "One of the model's axes from the origin, along +X, +Y, or +Z, as the origin's planes are\n`xy`, `xz`, `yz`; its sense is a pattern's `reversed`'s alone. Not a revolve's `x_axis`,\nwhich is its sketch's, nor a face sketch's `+x`.",

@@ -513,7 +513,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         }
         // The planes it names by ID (a sketch's `plane.feature`, a plane's `method.from`, a
-        // mirror's `plane`): each a plane before it, used, not consumed (section 7.2).
+        // mirror's `plane`, a draft's `neutral`): each a plane before it, used, not consumed
+        // (section 7.2).
         for (field, target) in feature.operation.planes() {
             let shown_id = shown(target.as_str());
             match holder(target) {
@@ -604,25 +605,6 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
-                continue;
-            }
-            // A feature's ID as a draft's neutral plane: a plane feature's comes after
-            // construction planes are placed (Fable, 2026-12-13), so none is taken yet.
-            if field == NameField::Neutral
-                && let Some(at) = FeatureId::new(stored.as_str()).and_then(|id| holder(&id))
-            {
-                problems.add(|| {
-                    refuse(
-                        &parameter,
-                        format!(
-                            "neutral, {}, is {}, a {}: a draft's neutral plane is xy, xz, yz, or a planar face by its name, not a feature",
-                            shown(stored.as_str()),
-                            label(at),
-                            features[at].operation.type_name()
-                        ),
-                        "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid".to_owned(),
-                    )
-                });
                 continue;
             }
             // An element of a plane, which has none: a plane is named by its ID. A name that
@@ -1072,8 +1054,8 @@ impl PatternField {
             ),
             NameField::Neutral => (
                 "xy, xz, or yz",
-                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid",
-                "name a planar face, as elements or query gives it, or give xy, xz, or yz",
+                "give xy, xz, or yz (the origin's planes), a plane's ID, or name a planar face of the base's solid",
+                "name a planar face, as elements or query gives it, or give xy, xz, yz, or a plane's ID",
             ),
             NameField::Edge(_)
             | NameField::Face
@@ -1126,7 +1108,7 @@ impl PatternField {
                         "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
                     }
                     NameField::Neutral => {
-                        "a neutral plane is xy, xz, yz, or a planar face by its name"
+                        "a neutral plane is xy, xz, yz, a plane's ID, or a planar face by its name"
                     }
                     _ => {
                         "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"

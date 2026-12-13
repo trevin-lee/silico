@@ -29,7 +29,7 @@ use silico_protocol::{FaceOrientation, Reply};
 
 use super::cache::{Scratch, cache};
 use super::cache_format::{decode, encode, entry_path};
-use super::drafts::{BOTTOM, TOP, block, draft, side, sides};
+use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::pattern_docs::{document, map, with};
 
 fn id(text: &str) -> FeatureId {
@@ -169,7 +169,11 @@ fn describe_face(engine: &Recompute<FakeKernel>, number: u32, description: FaceD
 }
 
 /// A plane face's description: its outward `normal` and a point on it, `location`.
-fn plane(normal: [f64; 3], location: [f64; 3], orientation: FaceOrientation) -> FaceDescription {
+fn plane_face(
+    normal: [f64; 3],
+    location: [f64; 3],
+    orientation: FaceOrientation,
+) -> FaceDescription {
     FaceDescription {
         surface: Surface::Plane { normal, location },
         area: 100.0,
@@ -300,6 +304,73 @@ fn an_origin_neutral_plane_is_read_as_the_step_sent_it_through_the_origin() {
 }
 
 #[test]
+fn a_plane_features_neutral_is_read_as_the_step_sent_it_or_why_it_couldnt_be() {
+    // D7: the plane as placed, through n·d, its normal n: offset 5 from xy and reversed, n
+    // −Z and d −5, the plane z = 5 pulled down.
+    let four = sides();
+    let refs: Vec<&str> = four.iter().map(String::as_str).collect();
+    let about = |planes: &[String], neutral: &str| -> Vec<String> {
+        let mut features = block(10.0, "10");
+        features.extend_from_slice(planes);
+        features.push(draft("d0000001", "p0000001", &refs, "5", neutral, false));
+        features
+    };
+    let engine = engine();
+    let model = published(
+        &engine,
+        &about(&[plane("w0000001", "xy", "5", true)], "w0000001"),
+    );
+    let read = read_of(&model, "d0000001");
+    let neutral = read.neutral.as_ref().unwrap();
+    assert_eq!(neutral.point.map(|c| c.nm()), [0, 0, 5_000_000]);
+    assert_eq!(neutral.normal, [0.0, 0.0, -1.0]);
+    assert_eq!(
+        sent_planes(engine.kernel()),
+        [([0.0, 0.0, 5.0], [0.0, 0.0, -1.0])]
+    );
+    assert_eq!((read.problems.len(), read.problems_total), (0, 0));
+    // Past a kilometre on z: no plane, the step's refusal once.
+    let far = [
+        plane("w0000001", "xy", "1000000", false),
+        plane("w0000002", "w0000001", "1", false),
+    ];
+    let model = published(&self::engine(), &about(&far, "w0000002"));
+    let error = failed(&model, "d0000001");
+    let read = read_of(&model, "d0000001");
+    assert_eq!(read.neutral, None);
+    assert_eq!(read.problems, std::slice::from_ref(&error));
+    assert_eq!(read.problems_total, 1);
+    assert_eq!(error.parameter(), Some("neutral"));
+    // A plane not placed (on the bottom, which the fake describes as no plane): the draft is
+    // blocked on it, and reads no plane and its block alone, its faces found but unstated.
+    let model = published(
+        &self::engine(),
+        &about(&[plane("w0000001", BOTTOM, "2", false)], "w0000001"),
+    );
+    assert_eq!(
+        model.outcome(&id("d0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("w0000001") })
+    );
+    let read = read_of(&model, "d0000001");
+    assert_eq!(read.neutral, None);
+    assert_eq!(read.problems_total, 1, "{:?}", read.problems);
+    assert!(
+        read.problems[0]
+            .message()
+            .starts_with("d0000001 didn't build, since it uses w0000001"),
+        "{}",
+        read.problems[0].message()
+    );
+    assert_eq!(
+        faces(&read),
+        in_face_order(&four)
+            .into_iter()
+            .map(|name| (name, None))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_neutral_face_is_read_as_its_described_plane_its_outward_normal_normalized() {
     // As the step sends it: describe's location, exactly, and the outward normal made a
     // unit vector (describe holds normals to unit length only to 1e-6).
@@ -308,7 +379,7 @@ fn a_neutral_face_is_read_as_its_described_plane_its_outward_normal_normalized()
     describe_face(
         &engine,
         bottom,
-        plane(
+        plane_face(
             [0.0, 0.0, -1.000_000_5],
             [2.5, -3.0, 0.0],
             FaceOrientation::Reversed,
@@ -862,7 +933,7 @@ fn a_neutral_face_of_a_base_whose_description_failed_reads_why_as_elements_says_
     describe_face(
         &engine,
         numbers(&[TOP])[0],
-        plane([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward),
+        plane_face([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward),
     );
     engine.kernel().refuse(|op| {
         matches!(op, Op::DescribeAll { .. }).then(|| {

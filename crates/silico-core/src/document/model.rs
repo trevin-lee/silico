@@ -1524,7 +1524,7 @@ impl Operation {
     }
 
     /// The plane features this one names by ID, each with its field's path: a sketch's
-    /// `plane.feature`, a plane's `method.from`, or a mirror's `plane`
+    /// `plane.feature`, a plane's `method.from`, a mirror's `plane`, or a draft's `neutral`
     /// (docs/ports/construction-planes.md, section 7.2). It uses them without consuming them,
     /// as a sweep uses its sketch.
     pub fn planes(&self) -> Vec<(&'static str, &FeatureId)> {
@@ -1544,6 +1544,11 @@ impl Operation {
             Operation::Mirror { plane, .. } => plane
                 .feature()
                 .map(|id| ("plane", id))
+                .into_iter()
+                .collect(),
+            Operation::Draft { neutral, .. } => neutral
+                .feature()
+                .map(|id| ("neutral", id))
                 .into_iter()
                 .collect(),
             _ => Vec::new(),

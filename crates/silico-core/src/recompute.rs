@@ -2975,7 +2975,7 @@ enum Step {
     /// shell's faces are, each turned by `angle` (radians, negative where the draft is
     /// `reversed`, as the kernel takes it) about its line on the neutral plane. `names` is the
     /// digest of the base feature's naming key, the faces as written, and the neutral plane
-    /// as written.
+    /// as written, and a plane feature's normal and offset as placed, by their bits.
     Draft {
         base: Key,
         names: [u8; 32],
@@ -3125,6 +3125,9 @@ struct Dress {
     names: Vec<ElementName>,
     /// A draft's neutral plane, as written: none for any other feature.
     neutral: Option<crate::document::NeutralPlane>,
+    /// A draft's neutral plane feature, as placed when the step was planned: none for an
+    /// origin plane, a face, or any other feature.
+    placed: Option<crate::plane::PlaneAt>,
 }
 
 /// What a feature's element map is named from, for a fillet or chamfer to read its base's:
@@ -3134,6 +3137,39 @@ enum MapSource {
     Named(Arc<ElementMap>),
     /// Its own steps' results, in order.
     Built(Vec<Arc<Built>>),
+}
+
+/// The digest a dress-up's step key holds of what it names (`Step::Dress`'s, `Step::Shell`'s,
+/// and `Step::Draft`'s `names`): SHA-256 of its base's naming key, then each name as written,
+/// its length first (eight bytes, big-endian). A draft's neutral plane follows as written,
+/// after a byte no name's length begins with (0xff), so a face moved between `faces` and
+/// `neutral` is another step; and then, for a plane feature, its normal and offset as placed,
+/// each by its bits (eight bytes, big-endian), so a plane that moves moves the key. An origin
+/// plane's and a face's draft hold no more than they did before planes could be neutral, so
+/// their keys are as they were, byte for byte.
+fn dress_digest(
+    naming: NamingKey,
+    names: &[ElementName],
+    neutral: Option<&crate::document::NeutralPlane>,
+    placed: Option<&crate::plane::PlaneAt>,
+) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(naming.0);
+    for name in names {
+        digest.update((name.as_str().len() as u64).to_be_bytes());
+        digest.update(name.as_str().as_bytes());
+    }
+    if let Some(neutral) = neutral {
+        digest.update([0xff]);
+        digest.update((neutral.as_str().len() as u64).to_be_bytes());
+        digest.update(neutral.as_str().as_bytes());
+    }
+    if let Some(at) = placed {
+        for v in at.normal.iter().chain([&at.offset]) {
+            digest.update(v.to_bits().to_be_bytes());
+        }
+    }
+    digest.finalize().into()
 }
 
 impl Step {
@@ -4132,22 +4168,32 @@ impl Plan {
                 Made::Sketch | Made::Plane => None,
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
-                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
+                    (own, uses) = plan.dress(
+                        document,
+                        feature,
+                        base_of(&stands),
+                        Dressed::Edges(dressing),
+                    );
                     Some(Naming::Operation(OpCode::Fillet))
                 }
                 Made::Chamfer { distance } => {
                     let dressing = Dressing::Chamfer { distance };
-                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
+                    (own, uses) = plan.dress(
+                        document,
+                        feature,
+                        base_of(&stands),
+                        Dressed::Edges(dressing),
+                    );
                     Some(Naming::Operation(OpCode::Chamfer))
                 }
                 Made::Shell { thickness, join } => {
                     let shell = Dressed::Shell { thickness, join };
-                    (own, uses) = plan.dress(feature, base_of(&stands), shell);
+                    (own, uses) = plan.dress(document, feature, base_of(&stands), shell);
                     Some(Naming::Operation(OpCode::Shell))
                 }
                 Made::Draft { angle } => {
                     let draft = Dressed::Draft { angle };
-                    (own, uses) = plan.dress(feature, base_of(&stands), draft);
+                    (own, uses) = plan.dress(document, feature, base_of(&stands), draft);
                     Some(Naming::Operation(OpCode::Draft))
                 }
                 Made::Pattern(kind) => {
@@ -5203,11 +5249,14 @@ impl Plan {
             .is_some_and(|planned| planned.waits_on().any(|u| refusals.dead.contains(u)))
     }
 
-    /// The step of a fillet, chamfer, or shell `feature` (the next feature planned), of its base
-    /// `base`, by place (its effective base: the feature whose solid stands for the one it
-    /// names): its steps, and the features it uses.
+    /// The step of a fillet, chamfer, shell, or draft `feature` (the next feature planned), of
+    /// its base `base`, by place (its effective base: the feature whose solid stands for the
+    /// one it names): its steps, and the features it uses. A draft about a plane feature
+    /// drafts about the plane as it's placed: one that isn't placed yet, or can't be, leaves
+    /// it no steps (it waits, or is blocked, on it), as a mirror's does.
     fn dress(
         &mut self,
+        document: &Checked,
         feature: &crate::document::Feature,
         base: Option<usize>,
         dressed: Dressed,
@@ -5236,20 +5285,14 @@ impl Plan {
             Operation::Draft { neutral, .. } => Some(neutral.clone()),
             _ => None,
         };
-        let mut digest = Sha256::new();
-        digest.update(naming.0);
-        for name in &names {
-            digest.update((name.as_str().len() as u64).to_be_bytes());
-            digest.update(name.as_str().as_bytes());
-        }
-        // A draft's neutral plane as written, after a byte no name's length begins with, so
-        // a face moved between `faces` and `neutral` is another step.
-        if let Some(neutral) = &neutral {
-            digest.update([0xff]);
-            digest.update((neutral.as_str().len() as u64).to_be_bytes());
-            digest.update(neutral.as_str().as_bytes());
-        }
-        let digest: [u8; 32] = digest.finalize().into();
+        let placed = match neutral.as_ref().and_then(PlaneReference::feature) {
+            Some(plane) => match placing_of(document, &self.features, plane) {
+                Ok(at) => Some(at),
+                Err(_) => return (Vec::new(), vec![b]),
+            },
+            None => None,
+        };
+        let digest = dress_digest(naming, &names, neutral.as_ref(), placed.as_ref());
         let (step, (field, kind)): (Step, Stores) = match dressed {
             Dressed::Edges(dressing) => (
                 Step::Dress {
@@ -5287,6 +5330,7 @@ impl Plan {
                 kind,
                 names,
                 neutral,
+                placed,
             },
         );
         (vec![key], vec![b])
@@ -7703,8 +7747,17 @@ impl<K: Kernel + 'static> Engine<K> {
             }
         };
         let neutral = match neutral {
-            crate::document::OriginOrName::Origin(plane) => crate::draft::origin_neutral(*plane),
-            crate::document::OriginOrName::Name(name) => {
+            PlaneReference::Origin(plane) => crate::draft::origin_neutral(*plane),
+            PlaneReference::Feature(plane) => {
+                let Some(at) = &dress.placed else {
+                    return bug("a draft about a plane was planned before the plane was placed");
+                };
+                match crate::draft::plane_neutral(plane, at) {
+                    Ok(neutral) => neutral,
+                    Err(error) => return Ran::Made(Outcome::Done(Err(error))),
+                }
+            }
+            PlaneReference::Face(name) => {
                 let Some(element) = found.get(dress.names.len()) else {
                     return bug("a draft's neutral face wasn't found with its faces");
                 };
@@ -12423,6 +12476,53 @@ mod tests {
         assert_ne!(
             shell(2.0, ShellJoin::Arc),
             shell(2.0, ShellJoin::Intersection)
+        );
+    }
+
+    /// A dress-up's digest of what it names, pinned (D7): its base's naming key, then each
+    /// name, its length first; a draft's neutral plane after 0xff, its length first; and a
+    /// plane feature's n and d as placed, by their bits. A fillet's (no neutral), an origin
+    /// plane's draft, and a face's are the digests they were before a plane could be
+    /// neutral. Computed by hand with Python's hashlib from bytes chosen here, not from any
+    /// digest the code makes.
+    #[test]
+    fn a_dress_ups_digest_holds_its_names_its_neutral_and_a_planes_place_by_its_bits() {
+        let name = |text: &str| ElementName::new(text).unwrap();
+        let names = [name("00000000.box.Face1")];
+        let digest = |neutral: Option<&crate::document::NeutralPlane>,
+                      placed: Option<&crate::plane::PlaneAt>| {
+            crate::hex(&dress_digest(NamingKey([1; 32]), &names, neutral, placed))
+        };
+        assert_eq!(
+            digest(None, None),
+            "07f55c83d6b2c2ef8e8b295970353d15184f16f8f1e5cad1cc1a9ae7f5d2eb90"
+        );
+        let xy = PlaneReference::Origin(crate::document::OriginPlane::Xy);
+        assert_eq!(
+            digest(Some(&xy), None),
+            "efdcd815dc115cc4a64769c684a32525e87f4db717a0bc5a12abf34086bd843c"
+        );
+        let face = PlaneReference::Face(name("00000000.box.Face5"));
+        assert_eq!(
+            digest(Some(&face), None),
+            "8f7413c5b5d9bb23911404e1f0919f98e9375e213caf51e0d5a5daa6323c011d"
+        );
+        let plane = PlaneReference::Feature(FeatureId::new("w0000001").unwrap());
+        let down = crate::plane::PlaneAt {
+            normal: [0.0, 0.0, -1.0],
+            offset: -5.0,
+        };
+        let up = crate::plane::PlaneAt {
+            normal: [0.0, 0.0, 1.0],
+            offset: 5.0,
+        };
+        assert_eq!(
+            digest(Some(&plane), Some(&down)),
+            "94f7512cd1d4938b2906ad7899e9a15866310fcccfc9dd77bafdf5b3736e776b"
+        );
+        assert_eq!(
+            digest(Some(&plane), Some(&up)),
+            "267aeac434c3417b952bb9427b38c9a85d5e658623e330eb0b4bd13a1ad07743"
         );
     }
 

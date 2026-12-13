@@ -498,8 +498,9 @@ fn chain<'a>(
             }
         };
     }
-    // The construction planes its sketches lie on and its mirrors mirror about, and those
-    // they're built from, each built before what uses it: FreeCAD's datums, in the body.
+    // The construction planes its sketches lie on, its mirrors mirror about, and its drafts
+    // draft about, and those they're built from, each built before what uses it: FreeCAD's
+    // datums, in the body.
     let mut planes: Vec<FeatureId> = wanted
         .iter()
         .filter_map(|&i| match &features[i].operation {
@@ -509,6 +510,10 @@ fn chain<'a>(
             },
             Operation::Mirror {
                 plane: PlaneReference::Feature(plane),
+                ..
+            }
+            | Operation::Draft {
+                neutral: PlaneReference::Feature(plane),
                 ..
             } => Some(plane.clone()),
             _ => None,
@@ -699,10 +704,11 @@ pub struct Datum {
 }
 
 /// A Draft, in FreeCAD's terms: the faces it drafts (each an element of its base, the
-/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, or a
-/// planar face of its base), and `Reversed`, as Silico stores it: the harness turns it round
-/// where FreeCAD's neutral face's axis points against Silico's outward normal (`neutral`'s
-/// `corrected`).
+/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, a planar
+/// face of its base, or a construction plane's datum, whose normal FreeCAD takes as its
+/// `MapReversed` leaves it, FeatureDraft.cpp:235), and `Reversed`, as Silico stores it: the
+/// harness turns it round where FreeCAD's neutral face's axis points against Silico's outward
+/// normal (`neutral`'s `corrected`), never for a datum's.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Draft {
     pub id: String,
@@ -1178,10 +1184,13 @@ fn part_design(
                 .collect(),
             angle: angle.degrees(),
             neutral: match neutral {
-                OriginOrName::Origin(plane) => Reference::Origin {
+                PlaneReference::Origin(plane) => Reference::Origin {
                     role: origin_plane(*plane),
                 },
-                OriginOrName::Name(name) => element(base, name.as_str()),
+                PlaneReference::Face(name) => element(base, name.as_str()),
+                PlaneReference::Feature(plane) => Reference::Datum {
+                    of: plane.as_str().to_owned(),
+                },
             },
             reversed: *reversed,
         })),

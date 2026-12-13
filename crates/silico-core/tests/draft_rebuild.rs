@@ -22,7 +22,7 @@ use silico_core::kernel::{
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::{DraftStatus, FaceOrientation, Failure, ImageFault, Refusal, Reply};
 
-use super::drafts::{BOTTOM, TOP, block, draft, side, sides};
+use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::pattern_docs::{checked, map, names, with};
 
 fn id(text: &str) -> FeatureId {
@@ -131,7 +131,11 @@ type RefusalCase<'a> = (
 
 /// A plane face's description: its outward `normal` and a point on it, `location`, oriented
 /// as `orientation`.
-fn plane(normal: [f64; 3], location: [f64; 3], orientation: FaceOrientation) -> FaceDescription {
+fn plane_face(
+    normal: [f64; 3],
+    location: [f64; 3],
+    orientation: FaceOrientation,
+) -> FaceDescription {
     FaceDescription {
         surface: Surface::Plane { normal, location },
         area: 100.0,
@@ -288,7 +292,7 @@ fn a_face_moved_from_faces_to_neutral_is_another_step() {
     describe_face(
         &engine,
         r,
-        plane([1.0, 0.0, 0.0], [10.0, 0.0, 0.0], FaceOrientation::Forward),
+        plane_face([1.0, 0.0, 0.0], [10.0, 0.0, 0.0], FaceOrientation::Forward),
     );
     let about_right = cube_draft(&[TOP], "5", &right, false);
     let about_xy = cube_draft(&[TOP, &right], "5", "xy", false);
@@ -298,6 +302,297 @@ fn a_face_moved_from_faces_to_neutral_is_another_step() {
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert_eq!(asked[0].3, [1.0, 0.0, 0.0]);
     assert_eq!(asked[1].3, [0.0, 0.0, 1.0]);
+}
+
+/// The cube's four sides drafted 5° by `d0000001` about `neutral`, after `planes`, the
+/// draft `reversed` as given.
+fn about(planes: &[String], neutral: &str, reversed: bool) -> Vec<String> {
+    let sides = four();
+    let mut features = block(10.0, "10");
+    features.extend_from_slice(planes);
+    features.push(draft(
+        "d0000001",
+        "p0000001",
+        &refs(&sides),
+        "5",
+        neutral,
+        reversed,
+    ));
+    features
+}
+
+/// `values`' bits, so +0 and −0 differ.
+fn bits(values: [f64; 3]) -> [u64; 3] {
+    values.map(f64::to_bits)
+}
+
+#[test]
+fn a_draft_about_a_plane_drafts_about_it_as_placed_its_reversed_taken_the_drafts_the_angle_alone() {
+    // D7: the plane as placed, n and d, the neutral plane through n·d, its normal n, the
+    // pull n. A plane offset 5 from xy is n +Z, d 5; reversed, n −Z and d −5, the same
+    // plane, z = 5, pulled down. The draft's own `reversed` negates the angle and leaves the
+    // pull, as an origin plane's does. A plane offset 3 from yz is x = 3, pulled +X.
+    for (from, distance, flipped, reversed, angle, point, normal) in [
+        (
+            "xy",
+            "5",
+            false,
+            false,
+            FIVE,
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, 1.0],
+        ),
+        (
+            "xy",
+            "5",
+            true,
+            false,
+            FIVE,
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, -1.0],
+        ),
+        (
+            "xy",
+            "5",
+            false,
+            true,
+            -FIVE,
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, 1.0],
+        ),
+        (
+            "xy",
+            "5",
+            true,
+            true,
+            -FIVE,
+            [0.0, 0.0, 5.0],
+            [0.0, 0.0, -1.0],
+        ),
+        (
+            "yz",
+            "3",
+            false,
+            false,
+            FIVE,
+            [3.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ),
+        (
+            "xz",
+            "-2",
+            false,
+            false,
+            FIVE,
+            [0.0, 2.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ),
+    ] {
+        let case = format!("{from} {distance} {flipped} {reversed}");
+        let engine = engine();
+        let model = published(
+            &engine,
+            &about(
+                &[plane("w0000001", from, distance, flipped)],
+                "w0000001",
+                reversed,
+            ),
+        );
+        assert!(built(&model, "d0000001"), "{case}");
+        let asked = drafts(engine.kernel());
+        assert_eq!(asked.len(), 1, "{case}: {asked:?}");
+        let (_, sent, at, n, pull) = &asked[0];
+        assert_eq!(*sent, angle, "{case}");
+        // No −0 reaches the kernel: every zero is +0, as a frame's are.
+        assert_eq!(bits(*at), bits(point), "{case}: {at:?}");
+        assert_eq!(bits(*n), bits(normal), "{case}: {n:?}");
+        assert_eq!(bits(*pull), bits(normal), "{case}: {pull:?}");
+    }
+}
+
+#[test]
+fn a_draft_about_a_plane_moves_its_key_with_the_planes_place_alone() {
+    // The key holds the plane's n and d by their bits, not its text: the plane renamed, or
+    // made another way to the same place (offset 2 from a plane offset 3 from xy), is the
+    // same step, kept; moved to 6, or reversed, another.
+    let engine = engine();
+    let renamed =
+        plane("w0000001", "xy", "5", false).replace(r#""name": "Plane""#, r#""name": "Neutral""#);
+    let cases: [Vec<String>; 6] = [
+        vec![plane("w0000001", "xy", "5", false)],
+        vec![plane("w0000001", "xy", "5", false)],
+        vec![renamed],
+        vec![
+            plane("w0000002", "xy", "3", false),
+            plane("w0000001", "w0000002", "2", false),
+        ],
+        vec![plane("w0000001", "xy", "6", false)],
+        vec![plane("w0000001", "xy", "6", true)],
+    ];
+    for planes in &cases {
+        assert!(
+            built(
+                &published(&engine, &about(planes, "w0000001", false)),
+                "d0000001"
+            ),
+            "{planes:?}"
+        );
+    }
+    let asked: Vec<([f64; 3], [f64; 3])> = drafts(engine.kernel())
+        .into_iter()
+        .map(|(_, _, point, normal, _)| (point, normal))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ([0.0, 0.0, 5.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 6.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 6.0], [0.0, 0.0, -1.0]),
+        ]
+    );
+    // An origin plane's draft and a face's are steps of their own beside it: xy is the
+    // plane z = 0, never the plane w0000001 at 0 either.
+    let at_zero = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    for (planes, neutral) in [
+        (vec![plane("w0000001", "xy", "0", false)], "w0000001"),
+        (vec![plane("w0000001", "xy", "0", false)], "xy"),
+    ] {
+        assert!(built(
+            &published(&at_zero, &about(&planes, neutral, false)),
+            "d0000001"
+        ));
+    }
+    assert_eq!(drafts(at_zero.kernel()).len(), 2);
+}
+
+#[test]
+fn a_draft_about_a_plane_on_its_bases_face_waits_for_it_and_is_blocked_on_one_not_placed() {
+    // A plane offset 2 from the cube's bottom, which the fake describes as a plane facing
+    // down through the origin: placed once the pad is built, n −Z and d 2, so the draft is
+    // asked about z = −2, pulled down.
+    let engine = engine();
+    let bottom = numbers(&[BOTTOM])[0];
+    // A plane on a face is placed from its solid's every face described at once.
+    engine.kernel().answer_instead(move |op| {
+        let Op::DescribeAll { shape } = op else {
+            return None;
+        };
+        let mut description = FakeKernel::described(shape)?;
+        if description.faces.len() != 6 {
+            return None;
+        }
+        *description.faces.get_mut(bottom as usize - 1)? =
+            plane_face([0.0, 0.0, -1.0], [0.0; 3], FaceOrientation::Forward);
+        Some(Reply::DescribedAll(description))
+    });
+    let planed = about(&[plane("w0000001", BOTTOM, "2", false)], "w0000001", false);
+    let model = published(&engine, &planed);
+    assert!(
+        built(&model, "d0000001"),
+        "{:?} {:?}",
+        model.outcome(&id("w0000001")),
+        model.outcome(&id("d0000001"))
+    );
+    let asked = drafts(engine.kernel());
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(bits(asked[0].2), bits([0.0, 0.0, -2.0]));
+    assert_eq!(bits(asked[0].3), bits([0.0, 0.0, -1.0]));
+    // Where the fake describes the bottom as it does by default, no plane, the plane is
+    // broken, and the draft is blocked on it, never asked.
+    let engine = self::engine();
+    let model = published(&engine, &planed);
+    assert!(
+        matches!(
+            model.outcome(&id("w0000001")),
+            Some(FeatureOutcome::Broken { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("w0000001"))
+    );
+    assert_eq!(
+        model.outcome(&id("d0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("w0000001") })
+    );
+    assert!(drafts(engine.kernel()).is_empty());
+}
+
+#[test]
+fn a_plane_past_a_kilometre_on_an_axis_is_refused_as_neutral_and_one_at_it_is_drafted() {
+    // A plane may lie √3 · 1e6 mm out; the kernel's draft takes a point within 1e6 on each
+    // axis. A plane offset 1 from one offset 1e6 from xy is z = 1000001: placed, and refused
+    // as the draft's neutral plane; z = 1e6 itself is drafted.
+    let far = [
+        plane("w0000001", "xy", "1000000", false),
+        plane("w0000002", "w0000001", "1", false),
+    ];
+    let engine = engine();
+    let model = published(&engine, &about(&far, "w0000002", false));
+    assert!(
+        matches!(
+            model.outcome(&id("w0000002")),
+            Some(FeatureOutcome::Plane(_))
+        ),
+        "{:?}",
+        model.outcome(&id("w0000002"))
+    );
+    let error = failed(&model, "d0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.feature(), Some("d0000001"));
+    assert_eq!(error.parameter(), Some("neutral"));
+    assert_eq!(
+        error.message(),
+        "neutral, w0000002, is a plane past a kilometre from the origin (its point nearest the origin at [0.0, 0.0, 1000001.0]): the kernel drafts about a plane through a point within 1e6 mm of it on each axis"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some("move w0000002 nearer the origin, or draft about xy, xz, yz, or a planar face")
+    );
+    assert!(drafts(engine.kernel()).is_empty());
+    // Reversed, the same plane: its point is n·d, (0, 0, −1)·(−1000001), refused alike.
+    let flipped = [
+        plane("w0000001", "xy", "1000000", false),
+        plane("w0000002", "w0000001", "1", true),
+    ];
+    let error = failed(
+        &published(&self::engine(), &about(&flipped, "w0000002", false)),
+        "d0000001",
+    );
+    assert_eq!(error.parameter(), Some("neutral"));
+    let engine = self::engine();
+    let model = published(&engine, &about(&far[..1], "w0000001", false));
+    assert!(built(&model, "d0000001"));
+    assert_eq!(drafts(engine.kernel())[0].2, [0.0, 0.0, 1_000_000.0]);
+}
+
+#[test]
+fn a_draft_about_a_plane_is_its_child_in_removal_suppression_moves_and_the_outline() {
+    let features = about(&[plane("w0000001", "xy", "5", false)], "w0000001", false);
+    let checked = checked(&features);
+    let e = silico_core::document::chain::remove(&checked, &id("w0000001")).unwrap_err();
+    assert_eq!(e.code(), ErrorCode::InvalidInput);
+    assert_eq!(e.feature(), Some("w0000001"));
+    assert_eq!(
+        e.suggestion(),
+        Some("remove d0000001 first, or set its neutral to another plane")
+    );
+    let suppressed =
+        silico_core::document::suppression::suppress(&checked, &id("w0000001")).unwrap();
+    assert_eq!(suppressed.suppressed, [id("w0000001"), id("d0000001")]);
+    // The draft moved before its plane, or the plane after the draft: refused.
+    let e = silico_core::document::chain::move_feature(
+        &checked,
+        &id("d0000001"),
+        Some(&id("w0000001")),
+    )
+    .unwrap_err();
+    assert_eq!(e.feature(), Some("d0000001"));
+    assert!(silico_core::document::chain::move_feature(&checked, &id("w0000001"), None).is_err());
+    let outline = silico_core::command::outline(checked.document());
+    assert!(
+        outline.lines().any(|line| line
+            == r#"d0000001 "Draft" draft base p0000001, angle 5, neutral w0000001, reversed false"#),
+        "{outline}"
+    );
 }
 
 #[test]
@@ -311,7 +606,7 @@ fn a_neutral_face_is_its_described_plane_its_outward_normal_normalized_the_pull(
     describe_face(
         &engine,
         bottom,
-        plane(long, [2.5, -3.0, 0.0], FaceOrientation::Reversed),
+        plane_face(long, [2.5, -3.0, 0.0], FaceOrientation::Reversed),
     );
     let sides = four();
     let model = published(&engine, &cube_draft(&refs(&sides), "5", BOTTOM, false));
@@ -347,7 +642,7 @@ fn a_neutral_faces_normal_within_1e_6_of_unit_length_is_drafted_a_unit_in_its_di
         describe_face(
             &engine,
             bottom,
-            plane(n, [1.0, 2.0, 3.0], FaceOrientation::Forward),
+            plane_face(n, [1.0, 2.0, 3.0], FaceOrientation::Forward),
         );
         let model = published(&engine, &cube_draft(&refs(&sides), "5", BOTTOM, false));
         assert!(built(&model, "d0000001"), "{length}");
@@ -384,7 +679,7 @@ fn a_neutral_faces_normal_past_1e_6_off_unit_length_is_the_workers_fault_and_nev
         describe_face(
             &engine,
             bottom,
-            plane(n, [1.0, 2.0, 3.0], FaceOrientation::Forward),
+            plane_face(n, [1.0, 2.0, 3.0], FaceOrientation::Forward),
         );
         let model = published(&engine, &cube_draft(&refs(&sides), "5", BOTTOM, false));
         let error = failed(&model, "d0000001");
@@ -416,7 +711,7 @@ fn a_neutral_face_thats_not_planar_or_has_no_outside_is_refused_naming_it() {
         },
         radius: 5.0,
     });
-    let inside = plane([0.0, 0.0, -1.0], [0.0; 3], FaceOrientation::Internal);
+    let inside = plane_face([0.0, 0.0, -1.0], [0.0; 3], FaceOrientation::Internal);
     let sides = four();
     for (description, message, suggestion) in [
         (
@@ -489,7 +784,7 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
     let [front, right, back, left] = sides();
     let n = |name: &str| numbers(&[name])[0];
     let (r, b, t) = (n(&right), n(&back), n(TOP));
-    let parallel = plane([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward);
+    let parallel = plane_face([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward);
     let tilted = face(Surface::Cone {
         axis: Axis {
             origin: [0.0; 3],

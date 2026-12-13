@@ -8,7 +8,8 @@
 //!
 //! A read asks no worker anything: its faces and a neutral face are found in its base's
 //! element map, as its step finds them (`references::find`); a neutral face is read from
-//! its base's description, which the rebuild kept (`Model::description`); and the faces it
+//! its base's description, which the rebuild kept (`Model::description`); a plane feature
+//! as the model placed it (`Model::plane`); and the faces it
 //! drafted are those its step's result keeps (`Model::drafted`), made, kept in memory, or
 //! read from the rebuild cache.
 
@@ -20,7 +21,7 @@ use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::Error;
 use crate::document::{
-    Angle, ElementName, FeatureId, NameField, NeutralPlane, Operation, OriginOrName,
+    Angle, ElementName, FeatureId, NameField, NeutralPlane, Operation, PlaneReference,
 };
 use crate::draft::Plane;
 use crate::kernel::{Clients, ElementKind, ElementRef};
@@ -82,10 +83,11 @@ pub use super::feature_read::Point;
 /// kernel, the normal its pull.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NeutralRead {
-    /// A point on it: the origin for an origin plane, or the point `describe` gives on a
-    /// face's plane.
+    /// A point on it: the origin for an origin plane, a plane feature's point nearest the
+    /// origin (n·d), or the point `describe` gives on a face's plane.
     pub point: Point,
-    /// Its unit normal, the pull: an origin plane's (+Z, −Y, +X), or a face's outward one.
+    /// Its unit normal, the pull: an origin plane's (+Z, −Y, +X), a plane feature's own n
+    /// (its `reversed` taken), or a face's outward one.
     pub normal: [f64; 3],
 }
 
@@ -173,13 +175,19 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
     };
     if let Some(found) = &found {
         match &found.neutral {
-            Ok(Plane { point, normal }) => {
+            Some(Ok(Plane { point, normal })) => {
                 read.neutral = Some(NeutralRead {
                     point: rounded(*point, "draft")?,
                     normal: *normal,
                 });
             }
-            Err(error) => problems.add(error.clone()),
+            Some(Err(error)) => problems.add(error.clone()),
+            // A plane not placed: the draft is blocked on it, which its problems say.
+            None if problems.total == 0 => problems.add(bug(
+                id,
+                "the draft's neutral plane wasn't placed, nor was the draft blocked on it",
+            )),
+            None => {}
         }
         let drafted = if draft_built {
             match model.drafted(id) {
@@ -249,11 +257,12 @@ enum Unfound {
 }
 
 /// What a draft's references come to in its base's solid: each listed face's number, and
-/// its neutral plane's point and unit normal, or why that couldn't be had; and the base's
-/// element map, which names its faces.
+/// its neutral plane's point and unit normal, or why that couldn't be had, or none for a
+/// plane feature not placed (the draft is blocked on it); and the base's element map, which
+/// names its faces.
 struct Found<'m> {
     listed: BTreeSet<u32>,
-    neutral: Result<Plane, Error>,
+    neutral: Option<Result<Plane, Error>>,
     map: &'m crate::naming::ElementMap,
 }
 
@@ -262,7 +271,8 @@ struct Found<'m> {
 /// at once (`references::find`, each broken one `reference_broken` with candidates); a
 /// neutral face read from `base`'s kept description, a plane with an outside, its normal
 /// made a unit vector as the step makes it; an origin plane through the origin, its normal
-/// the origin plane's. A base that didn't build is the draft's block, said already; a base
+/// the origin plane's; a plane feature as the model placed it, resolved as the step resolves
+/// it ([`crate::draft::plane_neutral`]). A base that didn't build is the draft's block, said already; a base
 /// whose description wasn't kept is refused as `elements` refuses it.
 fn found<'m>(
     model: &'m Model,
@@ -297,15 +307,18 @@ fn found<'m>(
         .map(|element| element.index)
         .collect();
     let neutral = match neutral {
-        OriginOrName::Origin(plane) => Ok(crate::draft::origin_neutral(*plane)),
-        OriginOrName::Name(name) => {
+        PlaneReference::Origin(plane) => Some(Ok(crate::draft::origin_neutral(*plane))),
+        PlaneReference::Feature(plane) => model.plane(plane).map(|at| {
+            crate::draft::plane_neutral(plane, at).map_err(|error| error.with_feature(id.as_str()))
+        }),
+        PlaneReference::Face(name) => {
             let Some(element) = elements.get(faces.len()) else {
                 return Err(Unfound::Because(vec![bug(
                     id,
                     "the draft's neutral face wasn't found with its faces",
                 )]));
             };
-            neutral_face(model, id, base, name, *element)?
+            Some(neutral_face(model, id, base, name, *element)?)
         }
     };
     Ok(Found {

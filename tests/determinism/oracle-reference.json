@@ -356,6 +356,33 @@
   "discs_overlapping": {
     "answer": "61e939da59614f75"
   },
+  "draft_about_plane": {
+    "brep": "215989951496c0f8",
+    "cameras": "8d946f8a752e266d",
+    "history": "464ed4df4af85938",
+    "measures": "219a223cacc574dd",
+    "mesh": "bfbfc47988a7549a",
+    "summary": "6d40ae3e35f07271",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "draft_about_plane_draft_reversed": {
+    "brep": "f3907c214f9bdbf5",
+    "cameras": "8d946f8a752e266d",
+    "history": "464ed4df4af85938",
+    "measures": "49a1ec6605696c42",
+    "mesh": "4472019a6ad7cfbd",
+    "summary": "ca591859030c7f0c",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "draft_about_plane_reversed": {
+    "brep": "157d22082d2cb2ec",
+    "cameras": "068c6b0690e603a4",
+    "history": "464ed4df4af85938",
+    "measures": "ce8a57322a65926d",
+    "mesh": "adfaef55827af215",
+    "summary": "d0626eeb96510d9f",
+    "topology": "24e6ef92cb7923ed"
+  },
   "draft_cone_seed": {
     "brep": "b6b4323a59bc4994",
     "cameras": "9185ae73fedd99e8",
@@ -573,6 +600,33 @@
     "topology": "24e6ef92cb7923ed"
   },
   "draft_one_side_10_cube": {
+    "brep": "dee32daef2b4de86",
+    "cameras": "068c6b0690e603a4",
+    "history": "f8233f40d30f41a9",
+    "measures": "9039cb085fcab921",
+    "mesh": "0492b114bbd97545",
+    "summary": "bdcc4adede74625c",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "draft_plane_draft_reversed_seed": {
+    "brep": "dee32daef2b4de86",
+    "cameras": "068c6b0690e603a4",
+    "history": "f8233f40d30f41a9",
+    "measures": "9039cb085fcab921",
+    "mesh": "0492b114bbd97545",
+    "summary": "bdcc4adede74625c",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "draft_plane_reversed_seed": {
+    "brep": "dee32daef2b4de86",
+    "cameras": "068c6b0690e603a4",
+    "history": "f8233f40d30f41a9",
+    "measures": "9039cb085fcab921",
+    "mesh": "0492b114bbd97545",
+    "summary": "bdcc4adede74625c",
+    "topology": "24e6ef92cb7923ed"
+  },
+  "draft_plane_seed": {
     "brep": "dee32daef2b4de86",
     "cameras": "068c6b0690e603a4",
     "history": "f8233f40d30f41a9",
