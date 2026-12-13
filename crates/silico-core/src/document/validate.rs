@@ -52,7 +52,7 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 /// A helix's last part turn is at least one of this many parts of a turn
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
-pub(crate) const HELIX_PARTS: i64 = 100_000;
+const HELIX_PARTS: i64 = 100_000;
 
 /// A turn's billionths, as a proportion counts them.
 const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();

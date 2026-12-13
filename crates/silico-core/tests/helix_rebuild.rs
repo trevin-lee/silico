@@ -1074,23 +1074,55 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
         // The extent to the nanometre, as the message gives it.
         "make the pitch more than 2 mm, or the profile shorter along the axis",
     );
-    // And a strip 1.5e-7 short of 100000 at H 1 in a turn: T 0.00001, a pitch of 100000,
-    // parts them past 99999.99999995, so fewer turns are offered.
-    let shorter = || rectangle("s0000001", "xz", [1000.0, 0.0], 1.0, 99999.99999985);
-    refused(
-        &[shorter(), Helix::height_turns("1", "1").text()],
-        "extent.turns",
-        "make the turns fewer, so the pitch is more than 100000 mm, or the profile shorter along the axis",
-    );
-    // The same 10 from the axis: a pitch past 100000 is more than 100 times its radius of
-    // 10.5, which the steepness check refuses, so no fewer turns are offered.
+    // A strip 1.5e-7 short of 100000 is 100000 to the nanometre, as the message gives it:
+    // T 0.00001 makes a pitch of exactly 100000, not more, so none is offered either.
     refused(
         &[
-            rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.99999985),
+            rectangle("s0000001", "xz", [1000.0, 0.0], 1.0, 99999.99999985),
             Helix::height_turns("1", "1").text(),
         ],
         "extent.turns",
         "make the profile shorter along the axis",
+    );
+    // And one 6e-7 short, 99999.999999 to the nanometre: T 0.00001, a pitch of 100000,
+    // parts them, so fewer turns are offered.
+    let shorter = || rectangle("s0000001", "xz", [1000.0, 0.0], 1.0, 99999.9999994);
+    refused(
+        &[shorter(), Helix::height_turns("1", "1").text()],
+        "extent.turns",
+        "make the turns fewer, so the pitch is more than 99999.999999 mm, or the profile shorter along the axis",
+    );
+    // The same 10 from the axis: a pitch past 99999.999999 is more than 100 times its
+    // radius of 10.5, which the steepness check refuses, so no fewer turns are offered.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [10.0, 0.0], 1.0, 99999.9999994),
+            Helix::height_turns("1", "1").text(),
+        ],
+        "extent.turns",
+        "make the profile shorter along the axis",
+    );
+    // Where the tolerance alone decides: a strip 999.99000005 tall at H 1000 in 2 turns.
+    // The most turns whose pitch is past 999.99000015 (the extent and 1e-7) are
+    // 1.000009999, a sliver, so 1: a pitch of 1000. Past the extent alone, 1.00001 would
+    // do, a pitch of 999.9900001, which still touches the next turn. 9.99996 from the axis
+    // (the strip from 9.49996) the steepest pitch is 999.996, under 1000: none offered.
+    // 10.00001 from it, the steepest is 1000.001, and fewer turns are offered.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [9.49996, 0.0], 1.0, 999.99000005),
+            Helix::height_turns("1000", "2").text(),
+        ],
+        "extent.turns",
+        "make the profile shorter along the axis",
+    );
+    refused(
+        &[
+            rectangle("s0000001", "xz", [9.50001, 0.0], 1.0, 999.99000005),
+            Helix::height_turns("1000", "2").text(),
+        ],
+        "extent.turns",
+        "make the turns fewer, so the pitch is more than 999.99 mm, or the profile shorter along the axis",
     );
     // A strip 1000002 tall, every point within a kilometre of the origin (its corner at
     // (10000, -500001), 10000.5 from the axis): any pitch past it is past the kilometre a
@@ -1132,14 +1164,41 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
         "x0000001",
     );
     // The same strip 1.5 from the axis: a pitch past 300 is more than 100 times its radius,
-    // so none is offered.
+    // so none is offered, by its height or by its turns.
+    let near = || rectangle("s0000001", "xz", [1.0, 0.0], 1.0, 300.0);
     refused(
-        &[
-            rectangle("s0000001", "xz", [1.0, 0.0], 1.0, 300.0),
-            spring("0.001", "0.003001"),
-        ],
+        &[near(), spring("0.001", "0.003001")],
         "extent.pitch",
         "make the profile shorter along the axis",
+    );
+    refused(
+        &[near(), Helix::pitch_turns("10", "2").text()],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    // A strip 299.9999998 tall, 3 from the axis, so the steepest pitch is 300: the message
+    // gives its extent as 300, and no pitch more than that is steep enough, though 300
+    // itself is past the extent and the tolerance. None is offered, by its height or its
+    // turns.
+    let tight = || rectangle("s0000001", "xz", [2.5, 0.0], 1.0, 299.9999998);
+    refused(
+        &[tight(), spring("10", "600.001")],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    refused(
+        &[tight(), Helix::pitch_turns("10", "2").text()],
+        "extent.pitch",
+        "make the profile shorter along the axis",
+    );
+    // A nanometre farther out, the steepest pitch is 300.0001, and the pitch is offered.
+    refused(
+        &[
+            rectangle("s0000001", "xz", [2.500001, 0.0], 1.0, 299.9999998),
+            Helix::pitch_turns("10", "2").text(),
+        ],
+        "extent.pitch",
+        "make the pitch more than 300 mm, or the profile shorter along the axis",
     );
 }
 

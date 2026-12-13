@@ -291,22 +291,23 @@ pub fn check(
         // (the reach check's own sum, which a height within a kilometre alone can still
         // pass); `height_turns`' fewer turns, strictly under the height over that extent, in
         // billionths of a turn, aren't a sliver, and the most of those makes the least pitch;
-        // and `pitch_height`'s least pitch past it is at most 100000 times its height, so
-        // some pitch from it on is one the gate takes there (the height itself, one whole
-        // turn, where it's at least that pitch; that pitch otherwise, a part turn of at
-        // least 1e-5).
+        // and `pitch_height`'s height stays, so of the pitches past it the gate takes only
+        // those that leave no sliver of a part turn there (`takeable_pitch`).
         let clear = tall + tolerance;
-        // The least pitch a document can say past the extent, and the most it may be, in
-        // nanometres.
-        let least = (clear * 1e6).floor() + 1.0;
+        // The pitch, in nanometres, is to be past the extent and the tolerance, and past the
+        // extent as the message gives it, to the nanometre: `least` the least a document can
+        // say, `most` the most it may be.
+        let low = (clear * 1e6).max((tall * 1e6).round());
+        let least = low.floor() + 1.0;
         let most = steepest_nm.min(MAX_LENGTH * 1e6);
         let (parameter, larger) = match extent {
             HelixExtent::HeightTurns {
                 height: given_height,
                 ..
             } => {
-                let under = given_height.nm() as f64 / 1e6 / clear
-                    * crate::document::Proportion::ONE.billionths() as f64;
+                let under = given_height.nm() as f64
+                    * crate::document::Proportion::ONE.billionths() as f64
+                    / low;
                 (
                     "extent.turns",
                     crate::document::takeable_turns(under.ceil() as i128 - 1, false)
@@ -328,9 +329,11 @@ pub fn check(
                 ..
             } => (
                 "extent.pitch",
-                (least <= most
-                    && least <= (given_height.nm() as f64) * crate::document::HELIX_PARTS as f64)
-                    .then_some("make the pitch"),
+                // The largest pitch at most `most` that the gate takes at this height, if
+                // it's past the extent.
+                crate::document::takeable_pitch(given_height.nm(), most as i64)
+                    .filter(|largest| *largest as f64 >= least)
+                    .map(|_| "make the pitch"),
             ),
         };
         return Err(refused(
