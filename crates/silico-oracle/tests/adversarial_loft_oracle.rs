@@ -22,7 +22,7 @@ fn load(features: Vec<Value>) -> Result<Option<Cases>, String> {
     let document = json!({
         "silico": 1,
         "units": {"length": "mm", "resolution": "1nm"},
-        "naming": 8,
+        "naming": 10,
         "features": features,
     });
     let temp = tempfile::Builder::new()
