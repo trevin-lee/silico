@@ -944,7 +944,119 @@ fn an_outer_loop_of_short_lines_reaches_freecad_before_a_wider_hole_curve() {
     assert_eq!((first("s0000001"), first("s0000002")), ("line", "line"));
 }
 
-/// Two rings centred on the origin, `first` drawn before `second`.
+/// The first section of the case `name`, a loft of `build`'s sketch on XY to the same sketch
+/// 10 up, as the harness hands it to FreeCAD.
+fn handed_first_section(
+    name: &str,
+    build: &dyn Fn(&str, &str, Value) -> Value,
+    expected: &str,
+) -> (Cases, Vec<SketchGeometry>) {
+    let cases = loaded(vec![
+        build("s0000001", "bottom", json!("xy")),
+        datum("w0000001", "top_plane", 10.0),
+        build("s0000002", "top", on("w0000001")),
+        loft("k0000001", name, &["s0000001", "s0000002"], true, expected),
+    ]);
+    let handed = geometry(&case(&cases.cases, name), "s0000001");
+    (cases, handed)
+}
+
+/// A pac-man round a circle r 4 at (-5, 0): an arc r 10 about the origin, counter-clockwise
+/// from (sqrt 99, 1) to (sqrt 99, -1), 348.5 degrees, closed by two lines to the centre. Its
+/// sweep passes +y, -x, and -y but not +x: its box is 19.95 by 20 (399), the hole's 64; from
+/// its ends alone, or with its sweep taken the other way, under 40.
+fn pacman(id: &str, name: &str, plane: Value) -> Value {
+    let y = 99.0_f64.sqrt();
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+            {"id": "pa000002", "x": y, "y": 1, "construction": false},
+            {"id": "pa000003", "x": y, "y": -1, "construction": false},
+            {"id": "pa000004", "x": -5, "y": 0, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+            {"id": "na000002", "from": "pa000003", "to": "pa000001", "construction": false},
+        ]),
+        json!([{"id": "ca000001", "center": "pa000004", "radius": 4, "construction": false}]),
+    );
+    s["arcs"] = json!([
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false},
+    ]);
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn a_pacman_outer_loop_reaches_freecad_before_its_hole() {
+    // An arc of more than half a turn, the outer loop's: the hole goes first if its sweep is
+    // read the other way round or its box taken from its ends.
+    let (_, handed) = handed_first_section("pacman", &pacman, "volume 1; center 0 0 5");
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { .. })),
+        "the hole is handed first: {handed:?}"
+    );
+}
+
+/// A stadium round a circle r 4.2: lines y = 5 and y = -5 from x -1 to 1, closed by half
+/// circles r 5 about (1, 0) and (-1, 0). Its box is 12 by 10 (120), the hole's 8.4 by 8.4
+/// (70.56); from its ends alone 2 by 10 (20), and with either half circle's reach along x
+/// taken to the wrong side, 7 by 10 (70).
+fn stadium(id: &str, name: &str, plane: Value) -> Value {
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": -1, "y": 5, "construction": false},
+            {"id": "pa000002", "x": 1, "y": 5, "construction": false},
+            {"id": "pa000003", "x": 1, "y": -5, "construction": false},
+            {"id": "pa000004", "x": -1, "y": -5, "construction": false},
+            {"id": "pa000005", "x": 1, "y": 0, "construction": false},
+            {"id": "pa000006", "x": -1, "y": 0, "construction": false},
+            {"id": "pa000007", "x": 0, "y": 0, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+            {"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false},
+        ]),
+        json!([{"id": "ca000001", "center": "pa000007", "radius": 4.2, "construction": false}]),
+    );
+    s["arcs"] = json!([
+        {"id": "aa000001", "center": "pa000005", "start": "pa000003", "end": "pa000002", "construction": false},
+        {"id": "aa000002", "center": "pa000006", "start": "pa000001", "end": "pa000004", "construction": false},
+    ]);
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn a_stadium_round_a_hole_lofts_to_itself_as_a_prism_by_hand() {
+    // An outer loop of arcs, handed to FreeCAD before its hole, and lofted to itself 10 up,
+    // ruled: a prism of the stadium less the hole. Volume 10 (20 + 25 pi - 17.64 pi) =
+    // 200 + 73.6 pi; area its caps 2 (20 + 7.36 pi), its sides 10 (4 + 10 pi), and the
+    // hole's 10 (8.4 pi): 80 + 198.72 pi; its centre the section's, 5 up.
+    let (cases, handed) = handed_first_section(
+        "stadium",
+        &stadium,
+        "volume 431.2212193042087; area 704.2972921213637; box -6 -5 0 6 5 10; center 0 0 5",
+    );
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { .. })),
+        "the hole is handed first: {handed:?}"
+    );
+    let found = differences(&cases);
+    assert!(found.is_empty(), "{}", report(&found));
+}
+
+/// A ring centred on the origin: circles of radius `first` and `second`, drawn in that order.
 fn ring(id: &str, name: &str, plane: Value, first: f64, second: f64) -> Value {
     let mut s = sketch(
         id,
