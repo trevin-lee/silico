@@ -350,10 +350,14 @@ fn square_to(
             };
             let turn = t * sweep;
             let (cos, sin) = (libm::cos(turn), libm::sin(turn));
+            // The start turned about a: v cos + (a × v) sin, without Rodrigues' term along a,
+            // (a · v)(1 − cos) a. The plane can't see a part of the point along a (its
+            // normal is a × (point − c), and a × a is 0; its offset is the normal, square
+            // to a, dotted with the point), and v, from the centre to a point on the
+            // circle, has none but the description's rounding.
             let v = vec3::sub(s, c);
             let av = vec3::cross(a, v);
-            let along = vec3::dot(a, v) * (1.0 - cos);
-            let point = [0, 1, 2].map(|k| c[k] + (v[k] * cos + av[k] * sin + a[k] * along));
+            let point = [0, 1, 2].map(|k| c[k] + (v[k] * cos + av[k] * sin));
             (point, vec3::normalize(vec3::cross(a, vec3::sub(point, c))))
         }
         _ => {
@@ -1141,6 +1145,198 @@ mod tests {
                 &mut found
             ),
             Err(Stop::Waits(id("w0000007")))
+        );
+    }
+
+    #[test]
+    fn a_hinge_crossing_by_exactly_the_sine_allowed_turns() {
+        // A hinge from (0, 2, 0) to (8, 2, 8.000000000000039e-7) made a unit is
+        // (1 − 5e-15, 0, 1e-7) to the bit (its length's square rounds to 64 + 6.4e-13, its
+        // root to 8 + 4e-14, and the rise over it to 1e-7 exactly, worked in f64 outside
+        // the code): it crosses xy by exactly the sine a hinge may, which is in. Squared to
+        // xy it's +X, so the plane is xy turned 30° about +X, n = cos 30° Z + sin 30°
+        // (X × Z) = (0, −1/2, √3/2), d = n · (0, 2, 0) = −1.
+        let rise = 8.000_000_000_000_039e-7;
+        let mut found = block();
+        found
+            .edges
+            .insert("tilt".into(), line([0.0, 2.0, 0.0], [8.0, 2.0, rise]));
+        assert_eq!(
+            vec3::normalize([8.0, 0.0, rise])[2],
+            HINGE_CROSSING,
+            "the test's premise"
+        );
+        let at = place(
+            &id("w0000002"),
+            &angle(
+                PlaneReference::Origin(OriginPlane::Xy),
+                OriginOrName::Name(name("tilt")),
+                30,
+            ),
+            false,
+            &mut found,
+        )
+        .unwrap();
+        near(at.normal, [0.0, -0.5, HALF_ROOT3], 1.0, "n");
+        assert!((at.offset + 1.0).abs() <= EPS4 * 2.0, "{at:?}");
+    }
+
+    /// The plane square to the circle of radius `r` about +Z through the origin, from
+    /// (r, 0, 0) to `end`, `length` long, half way along it.
+    fn half_way(r: f64, end: [f64; 3], length: f64) -> PlaneAt {
+        let mut found = block();
+        found.edges.insert(
+            "arc".into(),
+            EdgeDescription {
+                curve: EdgeCurve::Circle {
+                    axis: Axis {
+                        origin: [0.0; 3],
+                        direction: [0.0, 0.0, 1.0],
+                    },
+                    radius: r,
+                },
+                length,
+                start: [r, 0.0, 0.0],
+                end,
+                middle: [r, 0.0, 0.0],
+            },
+        );
+        place(
+            &id("w0000002"),
+            &square_to("arc", 500_000_000),
+            false,
+            &mut found,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_arc_is_a_whole_turn_only_if_its_ends_meet_and_it_runs_more_than_half_a_turn() {
+        use std::f64::consts::PI;
+        // Half way along an arc of radius r about +Z from (r, 0, 0), turned θ, the point is
+        // r (cos θ, sin θ, 0), its tangent (−sin θ, cos θ, 0) the plane's normal, d 0.
+        //
+        // Three quarters of a turn of radius 10, 15π long, to (0, −10, 0): its ends 10√2
+        // apart, so not whole; half way, θ = 3π/4, n = (−√2/2, −√2/2, 0). (Taken as whole,
+        // θ = π and n = −Y.)
+        let quarter_root2 = std::f64::consts::FRAC_1_SQRT_2;
+        let at = half_way(10.0, [0.0, -10.0, 0.0], 15.0 * PI);
+        near(
+            at.normal,
+            [-quarter_root2, -quarter_root2, 0.0],
+            1.0,
+            "¾ turn",
+        );
+        // Half a turn of radius 2^-27 (7.45e-9), π · r long, to (−r, 0, 0): its ends 2r,
+        // 1.49e-8, apart, within the tolerance, but it runs no more than half a turn, so not
+        // whole; half way, θ = π/2, n = −X. (Taken as whole, θ = π and n = −Y.)
+        let r = 1.0 / f64::from(1u32 << 27);
+        let at = half_way(r, [-r, 0.0, 0.0], PI * r);
+        near(at.normal, [-1.0, 0.0, 0.0], 1.0, "½ turn of a speck");
+        // Three quarters of a turn of radius 1e-8, 1.5π · 1e-8 long, to (0, −1e-8, 0): its
+        // ends 1.41e-8 apart, within the tolerance, and it runs more than half a turn (but
+        // less than π + r), so whole; half way, θ = π, n = −Y. (Taken as 1.5π, n is
+        // (−√2/2, −√2/2, 0).)
+        let at = half_way(1e-8, [0.0, -1e-8, 0.0], 1.5 * PI * 1e-8);
+        near(at.normal, [0.0, -1.0, 0.0], 1.0, "¾ turn of a speck");
+        // A sliver 1e-8 long of a circle of radius 1e9, to (1e9, 1e-8, 0): its ends within
+        // the tolerance, but it runs a turn of 1e-17 (more than π / r, less than π · r), so
+        // not whole; half way, θ = 5e-18, n = +Y to the bit. (Taken as whole, n = −Y.)
+        let at = half_way(1e9, [1e9, 1e-8, 0.0], 1e-8);
+        near(at.normal, [0.0, 1.0, 0.0], 1.0, "a sliver of a wide circle");
+    }
+
+    #[test]
+    fn a_plane_square_to_a_circle_on_an_oblique_axis_is_through_its_start_turned() {
+        // A whole circle of radius 5 centred (1, 2, 3) about a = (0, 3/5, 4/5), from
+        // (6, 2, 3) back to it: v = (5, 0, 0). A quarter along, turned π/2, the point is
+        // c + a × v = (1, 2, 3) + (0, 4, −3) = (1, 6, 0); its tangent a × (0, 4, −3) =
+        // (−5, 0, 0) made a unit, −X; d = n · (1, 6, 0) = −1.
+        let mut found = block();
+        found.edges.insert(
+            "ring".into(),
+            EdgeDescription {
+                curve: EdgeCurve::Circle {
+                    axis: Axis {
+                        origin: [1.0, 2.0, 3.0],
+                        direction: [0.0, 0.6, 0.8],
+                    },
+                    radius: 5.0,
+                },
+                length: 10.0 * std::f64::consts::PI,
+                start: [6.0, 2.0, 3.0],
+                end: [6.0, 2.0, 3.0],
+                middle: [-4.0, 2.0, 3.0],
+            },
+        );
+        let at = place(
+            &id("w0000002"),
+            &square_to("ring", 250_000_000),
+            false,
+            &mut found,
+        )
+        .unwrap();
+        for k in 0..3 {
+            assert!(
+                (at.normal[k] - [-1.0, 0.0, 0.0][k]).abs() <= 1e-12,
+                "{at:?}"
+            );
+        }
+        assert!((at.offset + 1.0).abs() <= 1e-12, "{at:?}");
+    }
+
+    #[test]
+    fn a_plane_not_finite_in_its_offset_or_its_normal_alone_is_a_bug() {
+        // Either alone not finite is Silico's fault, never a plane too far to sketch on (an
+        // infinite offset) nor one placed (a NaN normal).
+        for at in [
+            PlaneAt {
+                normal: [0.0, 0.0, 1.0],
+                offset: f64::INFINITY,
+            },
+            PlaneAt {
+                normal: [f64::NAN, 0.0, 1.0],
+                offset: 1.0,
+            },
+        ] {
+            match within_reach(&id("w0000002"), at) {
+                Err(Stop::Not(Placed::Failed(error))) => {
+                    assert_eq!(error.code(), ErrorCode::Internal, "{at:?}");
+                }
+                other => panic!("{at:?}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_plane_exactly_at_the_reach_is_within_it_and_framed() {
+        // The reach is a bound a plane may be at, as a face sketch's frame takes it.
+        let at = PlaneAt {
+            normal: [0.0, 0.0, 1.0],
+            offset: silico_protocol::MAX_FRAME_ORIGIN,
+        };
+        assert_eq!(within_reach(&id("w0000002"), at), Ok(at));
+        let frame = at.frame(AxisToken::PlusX, false).unwrap();
+        assert_eq!(frame.origin, [0.0, 0.0, silico_protocol::MAX_FRAME_ORIGIN]);
+    }
+
+    #[test]
+    fn no_zero_of_a_placed_plane_or_its_origin_is_minus_0() {
+        // `yz` offset 0, reversed: −X, every other zero +0, and its offset +0, not −0.
+        let at = placed(&offset(PlaneReference::Origin(OriginPlane::Yz), 0.0), true);
+        assert_eq!(
+            at.normal.map(f64::to_bits),
+            [-1.0, 0.0, 0.0].map(f64::to_bits)
+        );
+        assert_eq!(at.offset.to_bits(), 0.0_f64.to_bits());
+        // −Z at −5: its origin n · d is (0, 0, 5), its zeros +0 (0 · −5 is −0).
+        let at = PlaneAt {
+            normal: [0.0, 0.0, -1.0],
+            offset: -5.0,
+        };
+        assert_eq!(
+            at.origin().map(f64::to_bits),
+            [0.0, 0.0, 5.0].map(f64::to_bits)
         );
     }
 }

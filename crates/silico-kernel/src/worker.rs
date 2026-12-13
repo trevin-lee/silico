@@ -9,8 +9,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use silico_protocol::{
-    Blob, BuiltData, Description, Failure, FreecadMeasures, Generation, Op, Refusal, Reply,
-    RequestId, ShapeData, ShapeSummary,
+    Blob, BuiltData, Description, DraftedData, Failure, FreecadMeasures, Generation, Op, Refusal,
+    Reply, RequestId, ShapeData, ShapeSummary,
 };
 
 use crate::KernelError;
@@ -166,6 +166,22 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             let shape = shape_of(&shape)?;
             built_reply(crate::thick_solid(&shape, &faces, thickness, join).map_err(failure)?)
         }
+        Op::Draft {
+            shape,
+            faces,
+            angle,
+            point,
+            normal,
+            pull,
+        } => {
+            let shape = shape_of(&shape)?;
+            let drafted =
+                crate::draft(&shape, &faces, angle, point, normal, pull).map_err(failure)?;
+            Ok(Reply::Drafted(DraftedData {
+                built: built_data(drafted.built)?,
+                drafted: drafted.drafted,
+            }))
+        }
         Op::Tessellate {
             shape,
             deflection,
@@ -234,10 +250,14 @@ fn shape_reply(shape: &crate::Shape) -> Result<Reply, Failure> {
 
 /// An operation's result and its history.
 fn built_reply(built: crate::Built) -> Result<Reply, Failure> {
-    Ok(Reply::Built(BuiltData {
+    Ok(Reply::Built(built_data(built)?))
+}
+
+fn built_data(built: crate::Built) -> Result<BuiltData, Failure> {
+    Ok(BuiltData {
         shape: shape_data(&built.shape)?,
         history: built.history,
-    }))
+    })
 }
 
 /// A shape OCCT read but can't integrate gives NaN or infinity: never a result.

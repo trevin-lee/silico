@@ -9549,10 +9549,12 @@ mod tests {
 
     /// `features` rebuilt on `engine`, every pad built.
     fn published_wide(engine: &Recompute<crate::fake::FakeKernel>, features: &[String], k: usize) {
-        match engine
-            .start(checked_of(features))
-            .wait_timeout(Duration::from_secs(60))
-        {
+        every_pad_built(engine.start(checked_of(features)), k);
+    }
+
+    /// `run` published within a minute, with the pads of `wide(k)`'s first `k` boxes built.
+    fn every_pad_built(run: Run, k: usize) {
+        match run.wait_timeout(Duration::from_secs(60)) {
             Ok(Ok(RunOutcome::Published(model))) => {
                 for i in 0..k {
                     let pad = FeatureId::new(&format!("p{i:07}")).unwrap();
@@ -9791,9 +9793,25 @@ mod tests {
         // and the second is refused, so one starts; the look ahead, placing eighty pads'
         // steps once the kernel empties, starts the other 63: MOST_AT_ONCE in all, as with
         // none refused. Kept as started, the refused 63 would leave it none to start.
+        //
+        // The boxes' one make is held until the round's first look has ended, finding no box
+        // settled, so every box settles after it, on the one thread, and a later look, once
+        // the kernel empties, places all eighty sketches at once. Let run, a first look
+        // whose thread started late places the sketches of the boxes the one thread had
+        // settled by then, starting threads only for what's ready at that moment, and those
+        // threads, idle by the next look, serve what it places: fewer than MOST_AT_ONCE in
+        // all, by how far the one thread had got (47 to 62 in 9 of 3,000 runs under load,
+        // before the hold).
+        use crate::kernel::{Op, Primitive};
         let engine = planar_engine(1);
         engine.refuse_thread(1);
-        published_wide(&engine, &wide(80), 80);
+        let make = engine
+            .kernel()
+            .hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+        let run = engine.start(checked_of(&wide(80)));
+        assert!(engine.wait_looks(1, Duration::from_secs(60)));
+        make.release();
+        every_pad_built(run, 80);
         // The refusal came, and the round that met it, the first, started MOST_AT_ONCE: not
         // a later round, which starts afresh.
         assert_eq!(lock(&engine.engine.looks.state).refused, None);
@@ -10288,6 +10306,39 @@ mod tests {
         format!(
             r#"{{"id": "{id}", "type": "pad", "v": 1, "name": "P", "base": "{base}", "sketch": "{sketch}", "extent": {{"type": "one_side", "length": 1, "reversed": false}}}}"#
         )
+    }
+
+    #[test]
+    fn a_planned_plane_never_finds_an_element_and_says_so_as_a_bug_if_asked() {
+        // A plane that names an element waits for the rounds (`plane::names_elements`), so
+        // the plan's references never look one up; asked, they answer that Silico is at
+        // fault, never with a place.
+        use crate::plane::{References, Stop};
+        let document = checked_of(&[]);
+        let mut found = PlannedPlanes {
+            document: &document,
+            features: &[],
+        };
+        let name = crate::document::ElementName::new("b0000001.box.Face6").unwrap();
+        let bug = |stop: Stop| match stop {
+            Stop::Not(Placed::Failed(error)) => {
+                assert_eq!(error.code(), ErrorCode::Internal);
+                assert_eq!(
+                    error.message(),
+                    "a plane naming b0000001.box.Face6 was placed before the rounds looked for it"
+                );
+            }
+            other => panic!("{other:?}"),
+        };
+        bug(found
+            .face(&name, crate::document::NameField::From)
+            .unwrap_err());
+        bug(found
+            .edge(&name, crate::document::NameField::SquareTo)
+            .unwrap_err());
+        bug(found
+            .vertex(&name, crate::document::NameField::Point(0))
+            .unwrap_err());
     }
 
     fn checked_of(features: &[String]) -> Checked {

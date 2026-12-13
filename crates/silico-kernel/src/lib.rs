@@ -160,6 +160,43 @@ mod ffi {
         diagonal: f64,
     }
 
+    /// How a draft drafts: by `angle` (radians) about the plane through `point` square to
+    /// `normal`, pulled along `pull`.
+    struct DraftHow {
+        angle: f64,
+        point: Point3,
+        normal: Point3,
+        pull: Point3,
+    }
+
+    /// Where a draft stopped.
+    #[repr(u8)]
+    enum DraftStage {
+        /// It was built.
+        Built,
+        /// OCCT refused to add a face.
+        Add,
+        /// OCCT added every face but couldn't build.
+        Build,
+        /// The adds reached a face the caller said not to build with (one that comes to a
+        /// point, whose build crashes): stopped before the build.
+        Reached,
+    }
+
+    /// What OCCT said of a draft: where it stopped; the face whose `Add` was refused (from 1,
+    /// 0 for the build); its status, by DraftStatus's numbers; and the input's element
+    /// `ProblematicShape()` named, by kind and number (`Other` and 0 for none of the input's);
+    /// and the faces the adds reached (`ModifiedFaces()`, listed or by tangency), in
+    /// increasing order, once every add was done.
+    struct DraftReport {
+        stage: DraftStage,
+        face: u32,
+        status: u32,
+        problem_kind: Kind,
+        problem_index: u32,
+        reached: Vec<u32>,
+    }
+
     /// What makes a shape read from bytes unusable, as `brep_defect` finds it.
     #[repr(u8)]
     enum BrepDefect {
@@ -513,6 +550,15 @@ mod ffi {
             offsets: &mut Vec<FaceDistance>,
             status: &mut u32,
         ) -> Result<UniquePtr<Shape>>;
+        fn draft(
+            shape: &Shape,
+            faces: &[u32],
+            how: DraftHow,
+            pointed: &[u32],
+            history: &mut Vec<HistoryEntry>,
+            drafted: &mut Vec<u32>,
+            report: &mut DraftReport,
+        ) -> Result<UniquePtr<Shape>>;
         fn count_elements(shape: &Shape) -> Result<Counts>;
         fn topology(shape: &Shape) -> Result<TopologyFacts>;
         fn rough_amounts(shape: &Shape) -> Result<Amounts>;
@@ -630,10 +676,12 @@ use silico_protocol::{
     check_export_tolerance, check_export_triangles, export_angle, export_deflection,
 };
 
+mod draft;
 mod dressing;
 mod thick;
 pub mod worker;
 
+pub use draft::{Drafted, draft};
 pub use dressing::{chamfer, fillet};
 pub use thick::thick_solid;
 
