@@ -2176,7 +2176,11 @@ mod tests {
         // from T against 14 from N). With t half the band's width over 4.5, the midsections
         // tie and the least start ID decides; with twice it, the greater midsection, T's for
         // t > 0 and N's for t < 0, against the IDs. The band's scale is the moved loop's, as
-        // the matching takes it, which t moves by less than a millionth.
+        // the matching takes it, which t moves by less than a millionth. The same with the
+        // dart moved 99 sideways, so the loft runs along (99, 0, 10), its cosine with the
+        // planes' normal 10/√9901, about 0.1: the midsection is taken about the normal, so
+        // nothing changes (taken about the loft's direction, it would shrink by that cosine,
+        // twice the band's width to about a fifth of it, and the IDs would decide).
         let base: [Xy; 4] = [[0.0, -4.0], [2.0, 0.0], [0.0, 2.0], [-8.0, 0.0]];
         let scale_of = |points: &[Xy; 4]| -> f64 {
             let c = loop_centre(&drawn(points, &[1, 2, 3, 4], 0));
@@ -2186,21 +2190,74 @@ mod tests {
                 .sum()
         };
         let scale = scale_of(&base);
-        for (factor, ids, want) in [
-            (0.5, [7, 6, 5, 8], DART[2]),
-            (0.5, [5, 6, 7, 8], DART[0]),
-            (2.0, [7, 6, 5, 8], DART[0]),
-            (-2.0, [5, 6, 7, 8], DART[2]),
-        ] {
-            let t = factor * TIE * scale / 4.5;
-            let q: [Xy; 4] = [[2.0 * t, -4.0], [2.0, -t], [0.0, 2.0], [-8.0, 0.0]];
-            assert!((scale_of(&q) - scale).abs() <= 1e-6 * scale);
-            let first = drawn(&q, &[1, 2, 3, 4], 0);
-            for from in 0..4 {
+        let sideways = SketchPlane::Face(FaceFrame {
+            origin: [99.0, 0.0, 10.0],
+            x: X,
+            y: Y,
+        });
+        for second in [level(10.0), sideways] {
+            for (factor, ids, want) in [
+                (0.5, [7, 6, 5, 8], DART[2]),
+                (0.5, [5, 6, 7, 8], DART[0]),
+                (2.0, [7, 6, 5, 8], DART[0]),
+                (-2.0, [5, 6, 7, 8], DART[2]),
+            ] {
+                let t = factor * TIE * scale / 4.5;
+                let q: [Xy; 4] = [[2.0 * t, -4.0], [2.0, -t], [0.0, 2.0], [-8.0, 0.0]];
+                assert!((scale_of(&q) - scale).abs() <= 1e-6 * scale);
+                let first = drawn(&q, &[1, 2, 3, 4], 0);
+                for from in 0..4 {
+                    assert_eq!(
+                        start_between(level(0.0), first.clone(), second, drawn(&DART, &ids, from)),
+                        want,
+                        "{second:?} {factor} {ids:?} from {from}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tie_whose_greater_midsection_is_the_lesser_in_size() {
+        // Two hexagons, the first (15, 12), (−9, −7), (−5, −7), (3, 0), (7, −5), (5, 4) (area
+        // 45), the second T (13, 0), (0, 2), (−5, 4), N (4, 0), (−5, −4), (0, −2) (area 20).
+        // The walks from T and N differ in their sums by −2 Σ p_k · (h_k − h_(k+3)), with
+        // h_k − h_(k+3) = (9, 0), (5, 6), (−5, 6), (−9, 0), (−5, −6), (5, −6):
+        // −2(135 − 87 − 17 − 27 − 5 + 1) = 0, so they tie (641.965399 each; the next walk,
+        // from (−5, 4), is 156 farther). T and N lie on the x axis, the second's centre on it
+        // (its loop is symmetric about it), so on one ray. Their midsections, through the
+        // midpoints of p_k and the walk's k-th point: from T (14, 6), (−4.5, −2.5), (−5, −1.5),
+        // (3.5, 0), (1, −4.5), (2.5, 1), of area −5.5; from N (9.5, 6), (−7, −5.5),
+        // (−2.5, −4.5), (8, 0), (3.5, −1.5), (0, 4), of area 3.75. So N's, the greater, though
+        // −5.5 is the larger in size and T's ID is the least under the first deal. (Between
+        // quadrilaterals the sign never decides: the tied walks start two apart, so their
+        // midsections sum to half the two loops' areas, and the greater is the larger.)
+        let first = drawn(
+            &[
+                [15.0, 12.0],
+                [-9.0, -7.0],
+                [-5.0, -7.0],
+                [3.0, 0.0],
+                [7.0, -5.0],
+                [5.0, 4.0],
+            ],
+            &[1, 2, 3, 4, 5, 6],
+            0,
+        );
+        let hex: [Xy; 6] = [
+            [13.0, 0.0],
+            [0.0, 2.0],
+            [-5.0, 4.0],
+            [4.0, 0.0],
+            [-5.0, -4.0],
+            [0.0, -2.0],
+        ];
+        for ids in [[7, 8, 9, 10, 11, 12], [10, 8, 9, 7, 11, 12]] {
+            for from in 0..6 {
                 assert_eq!(
-                    second_start(first.clone(), drawn(&DART, &ids, from)),
-                    want,
-                    "{factor} {ids:?} from {from}"
+                    second_start(first.clone(), drawn(&hex, &ids, from)),
+                    hex[3],
+                    "{ids:?} from {from}"
                 );
             }
         }
