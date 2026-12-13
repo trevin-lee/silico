@@ -571,3 +571,55 @@ fn a_slanted_axis_off_the_origin_reaches_from_its_foot() {
         "{error:?}"
     );
 }
+
+#[test]
+fn a_profile_exactly_occts_tolerance_from_its_axis_reaches_it_and_a_tenth_of_a_nanometre_more_clears_it()
+ {
+    // About the sketch's y axis on xz, a point's signed distance is −x, exactly; the file's
+    // 0.0000001 reads as the same f64 as OCCT's 1e-7. A 10 by 5 rectangle whose near side
+    // is at x = −0.0000001 is 1e-7 off the axis: within the tolerance, it reaches it, its
+    // near side lying on it and the two sides across touching it; at x = −0.0000002 it
+    // clears it, and is sent. The same on the axis's other side, at x = 0.0000001 and
+    // 0.0000002.
+    let near = |x: f64, far: f64| {
+        polygon(
+            "s0000001",
+            "xz",
+            &[[x, 5.0], [x, 0.0], [far, 0.0], [far, 5.0]],
+        )
+    };
+    for (x, far) in [(-0.0000001, -10.0), (0.0000001, 10.0)] {
+        let error = assert_refused_on(&[near(x, far), spring("10", "20")], "axis");
+        assert_eq!(
+            error.message(),
+            "helix x0000001's profile reaches its axis: line na000001 lies on it, and a helix's profile must lie wholly off its axis, or the solid it sweeps is invalid",
+            "x {x}: {error:?}"
+        );
+        assert_eq!(error.elements_total(), 3, "x {x}: {error:?}");
+    }
+    for (x, far) in [(-0.0000002, -10.0), (0.0000002, 10.0)] {
+        assert_sent(&[near(x, far), spring("10", "20")]);
+    }
+}
+
+#[test]
+fn an_edge_past_its_axis_by_exactly_occts_tolerance_touches_it_and_never_crosses_it() {
+    // A side from x = 0.0000001 (−1e-7 from the y axis, exactly) to x = −10 (10 from it)
+    // runs past the axis by the tolerance alone: it touches it. So does a side from
+    // x = −0.0000001 (1e-7) to x = 5 (−5), reaching over the axis by the tolerance alone.
+    // Each is the rectangle's first side, which the message tells of.
+    for (x, far) in [(0.0000001, -10.0), (-0.0000001, 5.0)] {
+        let profile = polygon(
+            "s0000001",
+            "xz",
+            &[[x, 0.0], [far, 0.0], [far, 5.0], [x, 5.0]],
+        );
+        let error = assert_refused_on(&[profile, spring("10", "20")], "axis");
+        assert!(
+            error.message().starts_with(
+                "helix x0000001's profile reaches its axis: line na000001 touches it,"
+            ),
+            "x {x}: {error:?}"
+        );
+    }
+}
