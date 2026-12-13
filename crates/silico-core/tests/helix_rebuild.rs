@@ -1219,8 +1219,9 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
         &published(&rebuild, &[edge(), spring("300.000001", "600")]),
         "x0000001",
     );
-    // A nanometre farther out, the steepest pitch is 300.0001, and the pitch is offered, by
-    // its turns and by its height (300.0001 makes 600 a turn and 0.9999997 of another).
+    // A nanometre farther out than `tight`, the steepest pitch is 300.0001, and the pitch is
+    // offered, by its turns and by its height (300.0001 makes 600 a turn and 0.9999997 of
+    // another).
     let looser = || rectangle("s0000001", "xz", [2.500001, 0.0], 1.0, 299.9999998);
     refused(
         &[looser(), Helix::pitch_turns("10", "2").text()],
