@@ -59,6 +59,8 @@ mod history_fixtures;
 mod hole_documents;
 #[path = "hole_patterns.rs"]
 mod hole_patterns;
+#[path = "loft_documents.rs"]
+mod loft_documents;
 #[path = "name_collisions.rs"]
 mod name_collisions;
 #[path = "naming.rs"]
