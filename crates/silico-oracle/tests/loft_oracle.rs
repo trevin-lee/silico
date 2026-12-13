@@ -6,7 +6,8 @@
 //! pad on it, TestTopologicalNamingProblem's loft and loft cut, and three squares (a Silico
 //! case, pinning the order a loft's sections reach FreeCAD in), each checked against its
 //! expected values, worked by hand in its note. Every FreeCAD section is drawn from the case
-//! file alone, as FreeCAD's own test draws it, never from Silico's matching: that FreeCAD
+//! file alone, its curves as FreeCAD's own test draws them and its outer loop first (FreeCAD
+//! 1.1.3 pairs a section's loops by their order), never from Silico's matching: that FreeCAD
 //! walks a loft from its first section's drawing, so a profile drawn otherwise twists its
 //! solid, where Silico's rebuild doesn't (decision 3); that a loft built wrong disagrees; and
 //! Silico's rebuild, compared with FreeCAD's and the expected values.
@@ -114,8 +115,8 @@ fn loaded_editing(name: &str, edit: impl FnOnce(&mut Value)) -> Cases {
 #[test]
 fn the_loft_file_holds_every_case_of_the_step() {
     // TestLoft's cases but the two faces and the smoothed closed loft, the closed loft ruled,
-    // the TNP loft and loft cut, and the three squares: each built by FreeCAD as its loft, its sections in the
-    // document's order, ruled and closed as the document has them.
+    // the TNP loft and loft cut, and the three squares: each built by FreeCAD as its loft,
+    // its sections in the document's order, ruled and closed as the document has them.
     let cases = cases();
     let names: Vec<&str> = cases.cases.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, LOFTS);

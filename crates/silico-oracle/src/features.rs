@@ -1672,11 +1672,50 @@ fn loop_root<'a>(
     p
 }
 
+/// The box round the arc about `c` counter-clockwise from `s` to `e`, as Silico's arc runs:
+/// its ends, and each of the four points where its circle (of the radius to `s`) turns along
+/// an axis that its sweep passes.
+fn arc_box(c: [f64; 2], s: [f64; 2], e: [f64; 2]) -> [f64; 4] {
+    let (u, v) = ([s[0] - c[0], s[1] - c[1]], [e[0] - c[0], e[1] - c[1]]);
+    let r = (u[0] * u[0] + u[1] * u[1]).sqrt();
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    // `d` is on the sweep from `u` to `v`: within it where the sweep is half a turn or less,
+    // or else outside the sweep from `v` back to `u`.
+    let passes = |d: [f64; 2]| {
+        if cross(u, v) >= 0.0 {
+            cross(u, d) >= 0.0 && cross(d, v) >= 0.0
+        } else {
+            !(cross(v, d) > 0.0 && cross(d, u) > 0.0)
+        }
+    };
+    let mut b = [
+        s[0].min(e[0]),
+        s[1].min(e[1]),
+        s[0].max(e[0]),
+        s[1].max(e[1]),
+    ];
+    if passes([1.0, 0.0]) {
+        b[2] = b[2].max(c[0] + r);
+    }
+    if passes([0.0, 1.0]) {
+        b[3] = b[3].max(c[1] + r);
+    }
+    if passes([-1.0, 0.0]) {
+        b[0] = b[0].min(c[0] - r);
+    }
+    if passes([0.0, -1.0]) {
+        b[1] = b[1].min(c[1] - r);
+    }
+    b
+}
+
 /// Each curve of `sketch` that isn't construction, by its ID, and the place of its loop
 /// among the sketch's loops, the loop that reaches widest first: a loop is the curves joined
 /// through their ends (a circle alone), and a loop holding another reaches wider than it, by
-/// the area of the box round its lines' ends and its arcs' and circles' whole circles. Loops
-/// reaching as wide are taken by their least curve's ID.
+/// the area of the box round it: its lines' ends, its circles, and each arc's ends and the
+/// points where it turns along an axis, those its counter-clockwise sweep passes
+/// ([`arc_box`]), so a hole's box lies inside its outer loop's. Loops reaching as wide are
+/// taken by their least curve's ID.
 fn loop_ranks(sketch: &Sketch) -> BTreeMap<String, usize> {
     let at: BTreeMap<&ElementId, [f64; 2]> = sketch
         .points
@@ -1724,16 +1763,11 @@ fn loop_ranks(sketch: &Sketch) -> BTreeMap<String, usize> {
         }
     }
     for a in sketch.arcs.iter().filter(|a| !a.construction) {
-        if let (Some(&c), Some(&s)) = (at.get(&a.center), at.get(&a.start)) {
+        if let (Some(&c), Some(&s), Some(&e)) =
+            (at.get(&a.center), at.get(&a.start), at.get(&a.end))
+        {
             let key = loop_root(&parent, &a.start).as_str().to_owned();
-            curves.push((
-                key,
-                &a.id,
-                around(c, {
-                    let [dx, dy] = [s[0] - c[0], s[1] - c[1]];
-                    (dx * dx + dy * dy).sqrt()
-                }),
-            ));
+            curves.push((key, &a.id, arc_box(c, s, e)));
         }
     }
     for c in sketch.circles.iter().filter(|c| !c.construction) {

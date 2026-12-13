@@ -567,51 +567,53 @@ fn a_loft_cut_from_a_loft_builds_both_in_one_body() {
 
 // ---- three sections: the committed three squares, smoothed, and out of order ----
 
-/// Squares centred on Z: side 2 at z 0, 1 at z 1, 2 at z 3, as the committed
-/// `loft_three_squares` has them, the loft's note saying `expected`.
-fn three_squares(ruled: bool, expected: &str) -> Vec<Value> {
-    vec![
-        square("s0000001", "bottom", json!("xy"), [-1.0, -1.0, 1.0, 1.0]),
-        datum("w0000001", "waist_plane", 1.0),
-        square("s0000002", "waist", on("w0000001"), [-0.5, -0.5, 0.5, 0.5]),
-        datum("w0000002", "top_plane", 3.0),
-        square("s0000003", "top", on("w0000002"), [-1.0, -1.0, 1.0, 1.0]),
-        loft(
-            "k0000001",
-            "three_squares",
-            &["s0000001", "s0000002", "s0000003"],
-            ruled,
-            expected,
-        ),
-    ]
-}
-
-/// The committed case `name`'s expected values, as its note gives them, its full stop left
-/// off: one place for the hand values.
-fn committed_expected(name: &str) -> String {
-    let cases = features::load_lofts(Path::new(CASES)).unwrap().unwrap();
-    let note = case(&cases.cases, name).note;
-    let (_, values) = note.split_once(features::EXPECTED).unwrap();
-    values.strip_suffix('.').unwrap().to_owned()
+/// The committed loft file with the feature named `name` changed by `edit`, loaded from a
+/// directory of its own.
+fn committed_editing(name: &str, edit: impl FnOnce(&mut Value)) -> Cases {
+    let text = std::fs::read_to_string(Path::new(CASES).join(features::LOFTS)).unwrap();
+    let mut document: Value = serde_json::from_str(&text).unwrap();
+    let found = document["features"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["name"] == name)
+        .unwrap();
+    edit(found);
+    let temp = tempfile::Builder::new()
+        .prefix("silico-adversarial-loft-oracle-")
+        .tempdir()
+        .unwrap();
+    std::fs::write(
+        temp.path().join(features::LOFTS),
+        serde_json::to_string_pretty(&document).unwrap(),
+    )
+    .unwrap();
+    features::load_lofts(temp.path()).unwrap().unwrap()
 }
 
 #[test]
 fn three_squares_smoothed_agree_with_freecad() {
-    // Smoothed through three sections, the one place the kernel's `SetMaxDegree(5)` and
-    // FreeCAD's own approximation could part: no hand value (the note carries the ruled
-    // case's, which the smoothed loft doesn't meet), so FreeCAD's against Silico's alone, to
-    // the case's tolerance.
-    let cases = loaded(three_squares(
-        false,
-        &committed_expected("loft_three_squares"),
-    ));
+    // The committed three squares smoothed through their sections, the one place the
+    // kernel's `SetMaxDegree(5)` and FreeCAD's own approximation could part: no hand value
+    // (the note's is the ruled loft's, which the smoothed one doesn't meet), so FreeCAD's
+    // against Silico's alone, to the case's tolerance.
+    // Its fingerprint is the ruled loft's, so it goes, as a new feature's would be missing.
+    let cases = committed_editing("loft_three_squares", |loft| {
+        loft["ruled"] = json!(false);
+        loft.as_object_mut().unwrap().remove("fingerprint");
+    });
+    let at = cases
+        .cases
+        .iter()
+        .position(|c| c.name == "loft_three_squares")
+        .unwrap();
     let model = features::rebuilt(&cases).unwrap();
     let ours = features::silico(&cases, &model).unwrap();
-    let theirs = features::freecad(&cases.cases).unwrap();
-    let Ours::Built(built) = &ours[0] else {
-        panic!("{:?}", ours[0]);
+    let theirs = features::freecad(std::slice::from_ref(&cases.cases[at])).unwrap();
+    let Ours::Built(built) = &ours[at] else {
+        panic!("{:?}", ours[at]);
     };
-    let how = compare(&cases.cases[0], &Outcome::Built(built.clone()), &theirs[0]);
+    let how = compare(&cases.cases[at], &Outcome::Built(built.clone()), &theirs[0]);
     assert!(
         how.is_empty(),
         "{how:?}: ours {built:?}, FreeCAD's {:?}",
@@ -758,4 +760,300 @@ fn a_loft_sections_order_reaches_freecad_as_the_document_has_it_not_the_timeline
         "{:?}",
         theirs[0]
     );
+}
+
+// ---- loops reaching FreeCAD outer first, whatever their curves ----
+
+/// A square of side 10 round a shallow D: a line from (-2, 0) to (2, 0) closed by an arc of
+/// radius 6 about (0, -sqrt 32), bulging 0.34 above it; the arc's whole circle (12 across)
+/// reaches past the square, its sweep doesn't.
+fn square_round_shallow_d(id: &str, name: &str, plane: Value) -> Value {
+    let c = -(32.0_f64).sqrt();
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": -5, "y": 5, "construction": false},
+            {"id": "pa000002", "x": 5, "y": 5, "construction": false},
+            {"id": "pa000003", "x": 5, "y": -5, "construction": false},
+            {"id": "pa000004", "x": -5, "y": -5, "construction": false},
+            {"id": "pa000005", "x": 2, "y": 0, "construction": false},
+            {"id": "pa000006", "x": -2, "y": 0, "construction": false},
+            {"id": "pa000007", "x": 0, "y": c, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+            {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+            {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+            {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false},
+            {"id": "na000005", "from": "pa000006", "to": "pa000005", "construction": false},
+        ]),
+        json!([]),
+    );
+    s["arcs"] = json!([
+        {"id": "aa000001", "center": "pa000007", "start": "pa000005", "end": "pa000006", "construction": false},
+    ]);
+    s
+}
+
+#[test]
+fn a_hole_bounded_by_a_shallow_arc_reaches_freecad_after_its_outer_loop() {
+    // The D's arc boxed by its whole circle would rank the hole first, and FreeCAD would loft
+    // it to the next section's outer square, crosswise, an invalid 738.23; by its sweep, the
+    // D lies inside the square, and the square goes first, so FreeCAD lofts hole to hole and
+    // builds a valid solid. Not compared with Silico's: the D (a line and an arc) lofted to a
+    // circle is cut into columns by FreeCAD's matching otherwise than by Silico's (decision
+    // 3), 8 faces against 9, 977.01 against 977.30, and no hand value settles it.
+    let cases = loaded(vec![
+        square_round_shallow_d("s0000001", "square_round_d", json!("xy")),
+        datum("w0000001", "top_plane", 10.0),
+        circle_and_square("s0000002", "square_round_circle", on("w0000001"), 1.0, 10.0),
+        loft(
+            "k0000001",
+            "shallow_d",
+            &["s0000001", "s0000002"],
+            true,
+            // Not compared: the note must give a center for a case on a plane.
+            "volume 1; center 0 0 5",
+        ),
+    ]);
+    let d = case(&cases.cases, "shallow_d");
+    let handed = geometry(&d, "s0000001");
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { id, .. }) if id != "na000005"),
+        "the first section begins with {:?}",
+        handed.first()
+    );
+    let theirs = features::freecad(&cases.cases).unwrap();
+    let Outcome::Built(built) = &theirs[0] else {
+        panic!("{:?}", theirs[0]);
+    };
+    assert!(built.valid && built.volume > 950.0, "{built:?}");
+}
+
+#[test]
+fn a_lens_hole_inside_a_square_is_handed_after_the_square() {
+    // A lens of two arcs r 13 meeting at (12, 0) and (-12, 0), 24 by 16 inside a square of
+    // side 28: its arcs' whole circles' box (26 by 36) is wider than the square's, its
+    // sweeps' isn't.
+    let lens = |id: &str, name: &str, plane: Value| {
+        let mut s = sketch(
+            id,
+            name,
+            plane,
+            json!([
+                {"id": "pa000001", "x": -14, "y": 14, "construction": false},
+                {"id": "pa000002", "x": 14, "y": 14, "construction": false},
+                {"id": "pa000003", "x": 14, "y": -14, "construction": false},
+                {"id": "pa000004", "x": -14, "y": -14, "construction": false},
+                {"id": "pa000005", "x": -12, "y": 0, "construction": false},
+                {"id": "pa000006", "x": 12, "y": 0, "construction": false},
+                {"id": "pa000007", "x": 0, "y": -5, "construction": false},
+                {"id": "pa000008", "x": 0, "y": 5, "construction": false},
+            ]),
+            json!([
+                {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+                {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+                {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+                {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false},
+            ]),
+            json!([]),
+        );
+        s["arcs"] = json!([
+            {"id": "aa000001", "center": "pa000007", "start": "pa000006", "end": "pa000005", "construction": false},
+            {"id": "aa000002", "center": "pa000008", "start": "pa000005", "end": "pa000006", "construction": false},
+        ]);
+        if s["plane"].is_object() {
+            s["note"] = json!(ON_DATUM);
+        }
+        s
+    };
+    let cases = loaded(vec![
+        lens("s0000001", "bottom", json!("xy")),
+        datum("w0000001", "top_plane", 10.0),
+        lens("s0000002", "top", on("w0000001")),
+        loft(
+            "k0000001",
+            "lens",
+            &["s0000001", "s0000002"],
+            true,
+            "volume 1; center 0 0 5",
+        ),
+    ]);
+    let handed = geometry(&case(&cases.cases, "lens"), "s0000001");
+    assert!(
+        matches!(handed.first(), Some(SketchGeometry::Line { .. })),
+        "the hole is handed first: {handed:?}"
+    );
+}
+
+#[test]
+fn an_outer_loop_of_short_lines_reaches_freecad_before_a_wider_hole_curve() {
+    // A square of side 20 as eight lines of 10 round a circle r 6: each line alone reaches
+    // less far than the circle, the loop they make farther. Loops are ranked whole.
+    let corners = [
+        [-10.0, 10.0],
+        [0.0, 10.0],
+        [10.0, 10.0],
+        [10.0, 0.0],
+        [10.0, -10.0],
+        [0.0, -10.0],
+        [-10.0, -10.0],
+        [-10.0, 0.0],
+    ];
+    let mut points = vec![json!({"id": "pa000009", "x": 0, "y": 0, "construction": false})];
+    let mut lines = Vec::new();
+    for (k, [x, y]) in corners.iter().enumerate() {
+        points.push(
+            json!({"id": format!("pa00000{}", k + 1), "x": x, "y": y, "construction": false}),
+        );
+        lines.push(json!({
+            "id": format!("na00000{}", k + 1),
+            "from": format!("pa00000{}", k + 1),
+            "to": format!("pa00000{}", (k + 1) % 8 + 1),
+            "construction": false,
+        }));
+    }
+    let eight = sketch(
+        "s0000001",
+        "eight_round_six",
+        json!("xy"),
+        Value::Array(points),
+        Value::Array(lines),
+        json!([{"id": "ca000001", "center": "pa000009", "radius": 6, "construction": false}]),
+    );
+    let cases = loaded(vec![
+        eight,
+        datum("w0000001", "top_plane", 10.0),
+        circle_and_square("s0000002", "square_outside", on("w0000001"), 2.0, 20.0),
+        loft(
+            "k0000001",
+            "short_lines_outside",
+            &["s0000001", "s0000002"],
+            true,
+            "volume 1; center 0 0 5",
+        ),
+    ]);
+    let c = case(&cases.cases, "short_lines_outside");
+    let first = |id: &str| match geometry(&c, id).first() {
+        Some(SketchGeometry::Circle { .. }) => "circle",
+        Some(SketchGeometry::Line { .. }) => "line",
+        other => panic!("{id} begins with {other:?}"),
+    };
+    assert_eq!((first("s0000001"), first("s0000002")), ("line", "line"));
+}
+
+/// Two rings centred on the origin, `first` drawn before `second`.
+fn ring(id: &str, name: &str, plane: Value, first: f64, second: f64) -> Value {
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([{"id": "pa000001", "x": 0, "y": 0, "construction": false}]),
+        json!([]),
+        json!([
+            {"id": "ca000001", "center": "pa000001", "radius": first, "construction": false},
+            {"id": "ca000002", "center": "pa000001", "radius": second, "construction": false},
+        ]),
+    );
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn rings_drawn_inner_first_and_outer_first_loft_as_the_cones_by_hand() {
+    // L9b: the cones' rings, the bottom drawn inner circle first and the top outer circle
+    // first. FreeCAD 1.1.3 handed them as drawn pairs the bottom's inner with the top's outer
+    // (3,974.11); outer first in both, it lofts the cones, 2,560 pi, as Silico does.
+    let cases = loaded(vec![
+        ring("s0000001", "bottom_inner_first", json!("xy"), 12.5, 20.0),
+        datum("w0000001", "top_plane", 20.0),
+        ring("s0000002", "top_outer_first", on("w0000001"), 7.5, 4.0),
+        loft(
+            "k0000001",
+            "rings_drawn_apart",
+            &["s0000001", "s0000002"],
+            false,
+            "volume 8042.47719318987; area 4056.276404758122; box -20 -20 0 20 20 20; center 0 0 7.350260416666666",
+        ),
+    ]);
+    let found = differences(&cases);
+    assert!(found.is_empty(), "{}", report(&found));
+}
+
+#[test]
+fn a_point_section_off_the_origin_reaches_freecad_where_it_is() {
+    // The apex at (3, 4) of the plane 15 up, held by a construction line: handed over where
+    // it is, not swapped or at the origin. An oblique cone, 125 pi; ruled, its side the cone
+    // through the circle and the apex.
+    let mut apex = sketch(
+        "s0000002",
+        "cone_apex_off_axis",
+        on("w0000001"),
+        json!([
+            {"id": "pa000001", "x": 3, "y": 4, "construction": false},
+            {"id": "pa000002", "x": 8, "y": 4, "construction": true},
+        ]),
+        json!([{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}]),
+        json!([]),
+    );
+    apex["note"] = json!(ON_DATUM);
+    let cases = loaded(vec![
+        circle("s0000001", "cone_base", json!("xy"), 5.0),
+        datum("w0000001", "apex_plane", 15.0),
+        apex,
+        loft(
+            "k0000001",
+            "cone_to_off_axis_apex",
+            &["s0000001", "s0000002"],
+            true,
+            // An oblique cone's centre is a quarter of the way from its base's centre to its
+            // apex.
+            "volume 392.6990816987241; box -5 -5 0 5 5 15; center 0.75 1 3.75",
+        ),
+    ]);
+    let cone = case(&cases.cases, "cone_to_off_axis_apex");
+    let handed = geometry(&cone, "s0000002");
+    let points: Vec<[f64; 2]> = handed
+        .iter()
+        .filter_map(|g| match g {
+            SketchGeometry::Point {
+                at,
+                construction: false,
+                ..
+            } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        points,
+        [[3.0, 4.0]],
+        "the apex reaches FreeCAD as {handed:?}"
+    );
+    // FreeCAD's cone is where the hand puts it, so the apex reached it where it is: 125 pi,
+    // its centre a quarter of the way up to (3, 4). OCCT measures this oblique cone's centre
+    // 2.8e-6 off in x on both sides (FreeCAD's and Silico's, 0.7500028), past the case's
+    // tolerance, so the centre is held to 1e-5 here, and Silico's to FreeCAD's.
+    let theirs = features::freecad(std::slice::from_ref(&cone)).unwrap();
+    let Outcome::Built(measured) = &theirs[0] else {
+        panic!("{:?}", theirs[0]);
+    };
+    let [x, y, z] = measured.center.unwrap();
+    assert!(
+        (measured.volume - 125.0 * std::f64::consts::PI).abs() < 1e-6
+            && (x - 0.75).abs() < 1e-5
+            && (y - 1.0).abs() < 1e-5
+            && (z - 3.75).abs() < 1e-5,
+        "{measured:?}"
+    );
+    let model = features::rebuilt(&cases).unwrap();
+    let ours = features::silico(&cases, &model).unwrap();
+    let Ours::Built(built) = &ours[0] else {
+        panic!("{:?}", ours[0]);
+    };
+    let how = compare(&cone, &Outcome::Built(built.clone()), &theirs[0]);
+    assert!(how.is_empty(), "{how:?}");
 }
