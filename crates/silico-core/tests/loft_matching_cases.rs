@@ -450,3 +450,83 @@ fn every_curve_sent_says_its_column_and_its_sections_own_vertex_there() {
     let vertex = round.iter().position(|s| s.corner.is_some()).unwrap();
     assert_eq!(square[cut].column, round[vertex].column);
 }
+
+#[test]
+fn a_shallow_d_hole_lofted_to_a_circle_is_cut_into_three_walls_where_occts_snap_makes_two() {
+    // docs/ports/loft.md, section 2's recorded divergence (the lofts oracle's case): squares
+    // of side 10, the first round a shallow D, the line from (−2, 0) to (2, 0) and the arc
+    // r 6 about (0, −√32) above it, the second 10 up round a circle r 1 at the origin. By
+    // hand: the arc's half angle is asin(1/3), its length 12 asin(1/3) = 4.077668, and its
+    // centroid 6 (1/3) / asin(1/3) − √32 = 0.228843 up; weighted by length with the line's
+    // (4, at y 0), the D's centre is (0, 0.115264). Its vertices lie at atan2(∓0.115264, ±2):
+    // 356.701585° and 183.298415°; the circle's vertex's ray, at 0°, meets its arc at
+    // x = √(36 − (0.115264 + √32)²) = 1.637881. The holes are moved centre to centre on
+    // parallel planes, so each is cut at 0°, 183.298415°, and 356.701585° about its own
+    // centre: three walls each, which with the squares' four and the two ends make 9 faces.
+    // OCCT's polar method snaps the cut at 0° to the vertex 3.3° away (within its 10%), and
+    // FreeCAD builds 8.
+    let root = libm::sqrt(32.0);
+    let d = vec![
+        LoopCurve {
+            id: id('a', 1),
+            ends: Some([id('p', 1), id('p', 2)]),
+            sent: Curve::Arc {
+                center: [0.0, -root],
+                start: [-2.0, 0.0],
+                end: [2.0, 0.0],
+                radius: 6.0,
+                start_angle: libm::atan2(root, -2.0),
+                end_angle: libm::atan2(root, 2.0),
+            },
+        },
+        LoopCurve {
+            id: id('n', 1),
+            ends: Some([id('p', 2), id('p', 1)]),
+            sent: Curve::Line {
+                start: [2.0, 0.0],
+                end: [-2.0, 0.0],
+            },
+        },
+    ];
+    let sections = vec![
+        Section::Face {
+            plane: level(0.0),
+            outer: square([0.0, 0.0], 10.0, 11),
+            hole: Some(d),
+        },
+        Section::Face {
+            plane: level(10.0),
+            outer: square([0.0, 0.0], 10.0, 21),
+            hole: Some(circle([0.0, 0.0], 1.0, 1)),
+        },
+    ];
+    let matched = match_sections(&sections).unwrap();
+    let half = libm::asin(1.0 / 3.0);
+    let length = 12.0 * half;
+    let centre = [0.0, length * (2.0 / half - root) / (4.0 + length)];
+    assert!((centre[1] - 0.115264).abs() < 1e-6);
+    let cuts = [0.0, 183.298415, 356.701585];
+    let (outer, hole) = sent(&matched, 0);
+    assert_angles(
+        "first square",
+        &start_angles(&outer, [0.0, 0.0]),
+        &[45.0, 135.0, 225.0, 315.0],
+    );
+    assert_angles("D", &start_angles(&hole, centre), &cuts);
+    let on_arc = hole.iter().any(|curve| {
+        let Curve::Arc { start, end, .. } = *curve else {
+            return false;
+        };
+        [start, end]
+            .iter()
+            .any(|p| (p[0] - 1.637881).abs() < 1e-6 && (p[1] - 0.115264).abs() < 1e-6)
+    });
+    assert!(on_arc, "the D's arc isn't cut at 0°: {hole:?}");
+    let (outer, hole) = sent(&matched, 1);
+    assert_angles(
+        "second square",
+        &start_angles(&outer, [0.0, 0.0]),
+        &[45.0, 135.0, 225.0, 315.0],
+    );
+    assert_angles("circle", &start_angles(&hole, [0.0, 0.0]), &cuts);
+}
