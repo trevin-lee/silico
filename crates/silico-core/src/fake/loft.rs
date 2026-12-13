@@ -638,4 +638,245 @@ mod tests {
             }
         }
     }
+
+    /// A clockwise triangle about the origin, a hole's way round.
+    fn triangle() -> Vec<Curve> {
+        let p = [[0.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
+        (0..3)
+            .map(|i| Curve::Line {
+                start: p[i],
+                end: p[(i + 1) % 3],
+            })
+            .collect()
+    }
+
+    fn circle(z: f64) -> FaceRegions {
+        at(
+            z,
+            vec![Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 5.0,
+            }],
+            vec![],
+        )
+    }
+
+    fn counts(faces: u32, edges: u32, vertices: u32) -> ElementCounts {
+        ElementCounts {
+            solids: 1,
+            faces,
+            edges,
+            vertices,
+        }
+    }
+
+    #[test]
+    fn a_lofts_counts_are_the_module_rules_by_hand() {
+        // Each count by hand from the module's rule: a wall for each column in each span
+        // (ruled; a smoothed loft one row), a loop for each face section (ruled; smoothed,
+        // only its end sections'), a side edge for each column in each row, an end face for
+        // each end that is a face (none when closed), a vertex for each loop's column and for
+        // each point, and an apex edge for each point in each column where the loft is
+        // smoothed or its loop is one circle.
+        let sq = |z| at(z, square(5.0, false), vec![]);
+        let (s0, s1, s2) = (sq(0.0), sq(10.0), sq(20.0));
+        let (c0, c1) = (circle(0.0), circle(10.0));
+        let below = Section::Point([0.0, 0.0, -10.0]);
+        let above = Section::Point([0.0, 0.0, 30.0]);
+        let face = Section::Face;
+        let cases: [(&str, Vec<Section>, bool, bool, ElementCounts); 9] = [
+            // 2 ends + 2 spans × 4 walls; 3 loops × 4 + 2 × 4 sides; 3 × 4.
+            (
+                "three squares ruled",
+                vec![face(&s0), face(&s1), face(&s2)],
+                true,
+                false,
+                counts(10, 20, 12),
+            ),
+            // 2 ends + 4 walls; the end loops' 2 × 4 + 4 sides; 2 × 4.
+            (
+                "three squares smoothed",
+                vec![face(&s0), face(&s1), face(&s2)],
+                false,
+                false,
+                counts(6, 12, 8),
+            ),
+            // No ends, 3 spans × 4 walls; 3 loops × 4 + 3 × 4 sides; 3 × 4.
+            (
+                "three squares closed",
+                vec![face(&s0), face(&s1), face(&s2)],
+                true,
+                true,
+                counts(12, 24, 12),
+            ),
+            // The last end alone + 2 × 4 walls; 2 loops × 4 + 2 × 4 sides, the pyramid's
+            // walls meeting at the point with no apex edge; 2 × 4 + the point.
+            (
+                "point first, ruled",
+                vec![below, face(&s0), face(&s1)],
+                true,
+                false,
+                counts(9, 16, 9),
+            ),
+            (
+                "point last, ruled",
+                vec![face(&s0), face(&s1), above],
+                true,
+                false,
+                counts(9, 16, 9),
+            ),
+            // The first end + 4 walls; the first loop's 4, the middle's none, 4 sides, and
+            // the point's 4 apex edges; 4 + the point.
+            (
+                "point last, smoothed",
+                vec![face(&s0), face(&s1), above],
+                false,
+                false,
+                counts(5, 12, 5),
+            ),
+            // Two sections are ruled however asked: a pyramid, 5 faces, 8 edges, 5 vertices.
+            (
+                "square to a point, asked smoothed",
+                vec![face(&s0), above],
+                false,
+                false,
+                counts(5, 8, 5),
+            ),
+            // A cone: its base and its wall; the circle, the seam, the apex; the circle's
+            // vertex and the point.
+            (
+                "circle to a point",
+                vec![face(&c0), above],
+                true,
+                false,
+                counts(2, 3, 2),
+            ),
+            // The base + 2 spans' walls; 2 circles, 2 seams, the apex; 2 vertices + the point.
+            (
+                "two circles to a point",
+                vec![face(&c0), face(&c1), above],
+                true,
+                false,
+                counts(3, 5, 3),
+            ),
+        ];
+        for (what, sections, ruled, closed, expected) in &cases {
+            let made = lofted(sections, *ruled, *closed);
+            assert_eq!(made.counts, *expected, "{what}");
+            // The topology lists as many of each as the counts.
+            assert_eq!(
+                made.topology.face_edges.len(),
+                expected.faces as usize,
+                "{what}"
+            );
+            assert_eq!(
+                made.topology.edge_vertices.len(),
+                expected.edges as usize,
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_holed_lofts_walls_and_loops_go_round_by_hand() {
+        // A square with a triangular hole, lofted ruled to the same 10 above: 7 columns, the
+        // square's 0–3 and the hole's 4–6. Numbered by the module's rule: faces the bottom
+        // (1), the walls (2–8, column c at c + 2), the top (9); edges the bottom's loops
+        // (1–7, column c at c + 1), the top's (8–14), the side edges (15–21, column c at
+        // c + 15); vertices the bottom's (1–7) and the top's (8–14). Loop edge c runs from
+        // vertex c to the next round its own loop (3 to 0, 6 to 4), and wall c is bounded by
+        // its two loop edges and the side edges at its two ends.
+        let holed = |z| at(z, square(5.0, false), vec![triangle()]);
+        let (bottom, top) = (holed(0.0), holed(10.0));
+        let made = lofted(&[Section::Face(&bottom), Section::Face(&top)], true, false);
+        assert_eq!(made.counts, counts(9, 21, 14));
+        let walls: Vec<Vec<u32>> = vec![
+            vec![1, 16, 8, 15],
+            vec![2, 17, 9, 16],
+            vec![3, 18, 10, 17],
+            vec![4, 15, 11, 18],
+            vec![5, 20, 12, 19],
+            vec![6, 21, 13, 20],
+            vec![7, 19, 14, 21],
+        ];
+        let mut faces = vec![(1..=7).collect::<Vec<u32>>()];
+        faces.extend(walls);
+        faces.push((8..=14).collect());
+        assert_eq!(made.topology.face_edges, faces);
+        let mut edges: Vec<Vec<u32>> = Vec::new();
+        for first in [0, 7] {
+            for (from, to) in [(1, 2), (2, 3), (3, 4), (4, 1), (5, 6), (6, 7), (7, 5)] {
+                edges.push(vec![first + from, first + to]);
+            }
+        }
+        edges.extend((1..=7).map(|v| vec![v, v + 7]));
+        assert_eq!(made.topology.edge_vertices, edges);
+    }
+
+    fn near(what: &str, got: f64, want: f64) {
+        assert!(
+            (got - want).abs() <= 1e-9 * want.abs().max(1.0),
+            "{what}: {got} against {want}"
+        );
+    }
+
+    /// The measures, checked against the volume, area, the moment's z (x and y 0 by
+    /// symmetry), and the box.
+    fn check(what: &str, m: &Measured, volume: f64, area: f64, moment_z: f64, box_: [[f64; 3]; 2]) {
+        near(&format!("{what} volume"), m.volume, volume);
+        near(&format!("{what} area"), m.area, area);
+        near(&format!("{what} moment x"), m.moment[0], 0.0);
+        near(&format!("{what} moment y"), m.moment[1], 0.0);
+        near(&format!("{what} moment z"), m.moment[2], moment_z);
+        assert_eq!(m.bounds, box_, "{what} box");
+    }
+
+    #[test]
+    fn a_lofts_measures_are_its_frustums_by_hand() {
+        // Each span (d/3)(A + B + √(AB)), its centre halfway between its sections' centres;
+        // the area each open end's and each span's d times its mean perimeter; the box the
+        // sections'. Squares of side 10 at z 0 and 10 (A 100, P 40) and of side 20 at z 30
+        // (A 400, P 80).
+        let (a, b, c) = (
+            at(0.0, square(5.0, false), vec![]),
+            at(10.0, square(5.0, false), vec![]),
+            at(30.0, square(10.0, false), vec![]),
+        );
+        let sections = [Section::Face(&a), Section::Face(&b), Section::Face(&c)];
+        let box_ = [[-10.0, -10.0, 0.0], [10.0, 10.0, 30.0]];
+        // a to b: d 10, (10/3)(300) = 1,000, its centre at z 5; lateral 10 × 40 = 400.
+        // b to c: d 20, (20/3)(100 + 400 + 200) = 14,000/3, at z 20; lateral 20 × 60 = 1,200.
+        // Open: the ends 100 + 400.
+        check(
+            "open",
+            &measured(&sections, false),
+            1000.0 + 14000.0 / 3.0,
+            500.0 + 400.0 + 1200.0,
+            1000.0 * 5.0 + 14000.0 / 3.0 * 20.0,
+            box_,
+        );
+        // Closed: no ends, and c back to a: d 30, (30/3)(400 + 100 + 200) = 7,000, at z 15;
+        // lateral 30 × 60 = 1,800.
+        check(
+            "closed",
+            &measured(&sections, true),
+            1000.0 + 14000.0 / 3.0 + 7000.0,
+            400.0 + 1200.0 + 1800.0,
+            1000.0 * 5.0 + 14000.0 / 3.0 * 20.0 + 7000.0 * 15.0,
+            box_,
+        );
+        // A point 10 below a square at z 0, then a square at z 10: the point's span d 10,
+        // (10/3)(0 + 100 + 0) = 1,000/3 at z −5, lateral 10 × 20 = 200; the squares' 1,000
+        // at z 5, lateral 400; the ends the point's 0 and the top's 100; the box down to the
+        // point.
+        let point = Section::Point([0.0, 0.0, -10.0]);
+        check(
+            "pointed",
+            &measured(&[point, Section::Face(&a), Section::Face(&b)], false),
+            1000.0 / 3.0 + 1000.0,
+            100.0 + 200.0 + 400.0,
+            1000.0 / 3.0 * -5.0 + 1000.0 * 5.0,
+            [[-5.0, -5.0, -10.0], [5.0, 5.0, 10.0]],
+        );
+    }
 }
