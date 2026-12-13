@@ -312,11 +312,14 @@
     const hov = VP.hl.hover ? key(VP.hl.hover.kind, VP.hl.hover.id) : null;
     const cand = new Set(VP.hl.cand || []);
     const candHot = VP.hl.candHot;
+    // Faces a feature takes with those picked (a draft's tangent faces): a lighter tint of the selection's blue.
+    const also = new Set(VP.hl.also || []);
     for (const m of faceMeshes) {
       const f = m.userData.face; const k = key('face', f.id); const u = m.material.uniforms;
       u.uDim.value = VP.dim;
       if (sel.has(k)) { u.uTint.value.copy(SELECT); u.uTintAmt.value = 0.55; }
       else if (hov === k) { u.uTint.value.copy(HOVER); u.uTintAmt.value = 0.28; }
+      else if (also.has(f.id)) { u.uTint.value.copy(SELECT); u.uTintAmt.value = 0.25; }
       else if (VP.hl.maker && (VP.hl.maker === '*' || f.maker === VP.hl.maker)) { u.uTint.value.copy(MAKER); u.uTintAmt.value = 0.4; }
       else u.uTintAmt.value = 0;
     }
@@ -640,8 +643,8 @@
     r.setPixelRatio(2); r.setSize(w, h, false); r.setClearColor(0x000000, 0);
     const sc = new T.Scene(); let geo, edgesG;
     const grp = new T.Group();
-    if (kind === 'bracket' || kind === 'plate' || kind === 'enclosure') {
-      const b = kind === 'plate' ? Geo.buildPlate(PAT.defaultGeo()) : kind === 'enclosure' ? Geo.buildEnclosure(SH.defaultGeo()) : Geo.buildBracket({ W: 60, H: 50, tb: 5, tu: 5, D: 40, r: 5, baseHoles: true, uprightHoles: true });
+    if (kind === 'bracket' || kind === 'plate' || kind === 'enclosure' || FM.has(kind)) {
+      const b = FM.has(kind) ? FM.thumbModel(kind) : kind === 'plate' ? Geo.buildPlate(PAT.defaultGeo()) : kind === 'enclosure' ? Geo.buildEnclosure(SH.defaultGeo()) : Geo.buildBracket({ W: 60, H: 50, tb: 5, tu: 5, D: 40, r: 5, baseHoles: true, uprightHoles: true });
       b.faces.forEach((f) => grp.add(new T.Mesh(f.geom, faceMaterial())));
       b.edges.forEach((e) => { const m = lineMesh(e.pts, EDGE, 1.2, 1); m.material.uniforms.uRes.value.set(w * 2, h * 2); grp.add(m); });
     } else {

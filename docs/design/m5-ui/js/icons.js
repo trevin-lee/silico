@@ -110,6 +110,13 @@
     ortho: '<rect x="3.5" y="4.5" width="13" height="11"/>',
     agent: '<rect x="4" y="6" width="12" height="9.5" rx="2.5"/><path d="M10 3v3"/><circle cx="7.6" cy="10.6" r="1" fill="currentColor"/><circle cx="12.4" cy="10.6" r="1" fill="currentColor"/>',
     diff: '<path d="M6 3v8M2 7h8M12 15h6"/><path d="M14 3l-8 14" opacity=".35"/>',
+    draft: '<path d="M4 17l2.5-12h7L16 17z" fill="currentColor" fill-opacity=".3"/><path d="M10 2.5v4M8.3 4.2L10 2.5l1.7 1.7"/><path d="M6.5 5V17" stroke-dasharray="1.4 1.4" opacity=".6"/>',
+    sweep: '<path d="M3 16.5c0-6 3-9 9-9h5.5" stroke-dasharray="2 1.6"/><ellipse cx="3" cy="16.5" rx="1.8" ry=".9" fill="currentColor" fill-opacity=".3"/><path d="M1.2 16.5c0-6.8 3.6-10.8 10.8-10.8h5.5M4.8 16.5c0-5.2 2.4-7.2 7.2-7.2h5.5"/>',
+    loft: '<rect x="3.5" y="13" width="13" height="4" rx=".5" fill="currentColor" fill-opacity=".3"/><ellipse cx="10" cy="4.5" rx="3.5" ry="1.5"/><path d="M3.5 13l3-8.5M16.5 13l-3-8.5"/>',
+    coil: '<path d="M10 2v16" stroke-dasharray="1.5 1.5" opacity=".6"/><path d="M4 4.5c0 1 12 1.5 12 3S4 8.5 4 10s12 1.5 12 3S4 14 4 15.5"/>',
+    handRight: '<path d="M10 2.5v15" stroke-dasharray="1.5 1.5" opacity=".6"/><path d="M15.5 9.5A5.5 2.5 0 1 1 13 7.4"/><path d="M11.4 6.2l1.8 1.2-1.1 1.9"/>',
+    handLeft: '<path d="M10 2.5v15" stroke-dasharray="1.5 1.5" opacity=".6"/><path d="M4.5 9.5A5.5 2.5 0 1 0 7 7.4"/><path d="M8.6 6.2L6.8 7.4l1.1 1.9"/>',
+    up: '<path d="M5 12l5-5 5 5"/>',
     logo: '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><path d="M3 6l7 4 7-4M10 10v8" opacity=".6"/><path d="M10 10l7-4" stroke="#4676ff" stroke-width="1.8"/>',
   };
   window.icon = function (name, cls) {
