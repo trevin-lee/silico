@@ -3,7 +3,8 @@
 //! PartDesign's `AdditiveLoft` or `SubtractiveLoft` (`Refine = False`), its first section the
 //! `Profile` and the rest its `Sections`. TestLoft's simple additive and subtractive lofts,
 //! its closed loft ruled (L10r: smoothed, the gate refuses it), its loft between cones and the
-//! pad on it, and TestTopologicalNamingProblem's loft and loft cut, each checked against its
+//! pad on it, TestTopologicalNamingProblem's loft and loft cut, and three squares (a Silico
+//! case, pinning the order a loft's sections reach FreeCAD in), each checked against its
 //! expected values, worked by hand in its note. Every FreeCAD section is drawn from the case
 //! file alone, as FreeCAD's own test draws it, never from Silico's matching: that FreeCAD
 //! walks a loft from its first section's drawing, so a profile drawn otherwise twists its
@@ -113,7 +114,7 @@ fn loaded_editing(name: &str, edit: impl FnOnce(&mut Value)) -> Cases {
 #[test]
 fn the_loft_file_holds_every_case_of_the_step() {
     // TestLoft's cases but the two faces and the smoothed closed loft, the closed loft ruled,
-    // and the TNP loft and loft cut: each built by FreeCAD as its loft, its sections in the
+    // the TNP loft and loft cut, and the three squares: each built by FreeCAD as its loft, its sections in the
     // document's order, ruled and closed as the document has them.
     let cases = cases();
     let names: Vec<&str> = cases.cases.iter().map(|c| c.name.as_str()).collect();

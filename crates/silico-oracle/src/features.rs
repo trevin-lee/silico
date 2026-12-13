@@ -43,11 +43,12 @@
 //! loft and loft cut is a case, built by FreeCAD as PartDesign's `AdditiveLoft` or
 //! `SubtractiveLoft` (`Refine = False`), its first section the `Profile` and the rest its
 //! `Sections`, with `Ruled` and `Closed` as the document has them. Every FreeCAD section is
-//! drawn from the case file alone, its curves in ID order, as any sketch is, never from
-//! Silico's matching, which would make the oracle's input depend on the code under test:
-//! FreeCAD walks each section from how its first one is drawn, so a case's sketches are drawn
-//! as FreeCAD's own test draws them, and its expected values, worked by hand, say what the
-//! untwisted loft measures.
+//! drawn from the case file alone, as any sketch is, each loop's curves together and its
+//! outer loop's first, and a point section's point as a point ([`section_geometry`]), never
+//! from Silico's matching, which would make the oracle's input depend on the code under
+//! test: FreeCAD walks each section from how its first one is drawn, so a case's sketches are
+//! drawn as FreeCAD's own test draws them, and its expected values, worked by hand, say what
+//! the untwisted loft measures.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -1622,39 +1623,34 @@ fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
     Ok(geometry)
 }
 
-/// A loft section's curves in FreeCAD's terms, as [`geometry`] gives a sketch's, and each
-/// point that isn't construction which only construction curves hold, as a point of its own:
-/// FreeCAD's sketch leaves construction out of its shape, so a point section whose point a
-/// construction line holds would reach its loft as nothing, where Silico's rebuild lofts to
-/// the point (docs/ports/loft.md, decision 5: a sketch whose one element that isn't
-/// construction is a point).
+/// A loft section's curves in FreeCAD's terms, as [`geometry`] gives a sketch's, each loop's
+/// curves together and its outer loop's first; and a point section's point, where only
+/// construction curves hold it, as a point of its own.
+///
+/// FreeCAD 1.1.3 pairs a loft's loops by their order in each section's shape (`Loft::execute`
+/// takes `getSectionShape`'s wires as they come; FreeCAD sorts them by nesting only after
+/// 1.1.3, `fceab772d2`), and its sketch's shape gives its wires in the order their curves
+/// come, so a section whose hole is drawn before its outer loop would be lofted crosswise,
+/// where Silico pairs outer with outer (docs/ports/loft.md, decision 4). The loops are found
+/// from the sketch alone, by the points their curves share, never from Silico's matching.
+///
+/// FreeCAD's sketch leaves construction out of its shape, so a point section (decision 5, as
+/// the core reads it: [`silico_core::loft_sections::point_section`]) whose point a
+/// construction curve holds would reach its loft as nothing, where Silico lofts to the point.
 fn section_geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
     let mut found = geometry(sketch)?;
-    let held = held(sketch);
-    let drawn: BTreeSet<&ElementId> = sketch
-        .lines
-        .iter()
-        .filter(|l| !l.construction)
-        .flat_map(|l| [&l.from, &l.to])
-        .chain(
-            sketch
-                .circles
-                .iter()
-                .filter(|c| !c.construction)
-                .map(|c| &c.center),
-        )
-        .chain(
-            sketch
-                .arcs
-                .iter()
-                .filter(|a| !a.construction)
-                .flat_map(|a| [&a.center, &a.start, &a.end]),
-        )
-        .collect();
-    for p in sketch
-        .points
-        .iter()
-        .filter(|p| !p.construction && held.contains(&p.id) && !drawn.contains(&p.id))
+    let rank = loop_ranks(sketch);
+    // A stable sort: each loop's curves keep the order `geometry` gives them, and lone points
+    // and construction stay after every loop.
+    found.sort_by_key(|g| match g {
+        SketchGeometry::Line { id, .. }
+        | SketchGeometry::Circle { id, .. }
+        | SketchGeometry::Arc { id, .. } => rank.get(id.as_str()).copied().unwrap_or(usize::MAX),
+        SketchGeometry::Point { .. } => usize::MAX,
+    });
+    if let Some(point) = silico_core::loft_sections::point_section(sketch)
+        && held(sketch).contains(point)
+        && let Some(p) = sketch.points.iter().find(|p| &p.id == point)
     {
         found.push(SketchGeometry::Point {
             id: p.id.as_str().to_owned(),
@@ -1663,6 +1659,127 @@ fn section_geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
         });
     }
     Ok(found)
+}
+
+/// The root of `p`'s loop in [`loop_ranks`]'s union of a sketch's points.
+fn loop_root<'a>(
+    parent: &BTreeMap<&'a ElementId, &'a ElementId>,
+    mut p: &'a ElementId,
+) -> &'a ElementId {
+    while let Some(&up) = parent.get(p) {
+        p = up;
+    }
+    p
+}
+
+/// Each curve of `sketch` that isn't construction, by its ID, and the place of its loop
+/// among the sketch's loops, the loop that reaches widest first: a loop is the curves joined
+/// through their ends (a circle alone), and a loop holding another reaches wider than it, by
+/// the area of the box round its lines' ends and its arcs' and circles' whole circles. Loops
+/// reaching as wide are taken by their least curve's ID.
+fn loop_ranks(sketch: &Sketch) -> BTreeMap<String, usize> {
+    let at: BTreeMap<&ElementId, [f64; 2]> = sketch
+        .points
+        .iter()
+        .map(|p| (&p.id, [p.x.mm(), p.y.mm()]))
+        .collect();
+    // Each point's loop, by union over the ends each line and arc joins, the lesser ID the
+    // root, so the loops come out the same however they're joined.
+    let mut parent: BTreeMap<&ElementId, &ElementId> = BTreeMap::new();
+    let joined = sketch
+        .lines
+        .iter()
+        .filter(|l| !l.construction)
+        .map(|l| (&l.from, &l.to))
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .filter(|a| !a.construction)
+                .map(|a| (&a.start, &a.end)),
+        );
+    for (a, b) in joined {
+        let (ra, rb) = (loop_root(&parent, a), loop_root(&parent, b));
+        if ra != rb {
+            parent.insert(ra.max(rb), ra.min(rb));
+        }
+    }
+    // Each curve: its loop's key (its ends' root, or a circle's own ID), and its box.
+    let mut curves: Vec<(String, &ElementId, [f64; 4])> = Vec::new();
+    let around = |[x, y]: [f64; 2], r: f64| [x - r, y - r, x + r, y + r];
+    for l in sketch.lines.iter().filter(|l| !l.construction) {
+        if let (Some(&a), Some(&b)) = (at.get(&l.from), at.get(&l.to)) {
+            let [a, b] = [around(a, 0.0), around(b, 0.0)];
+            let key = loop_root(&parent, &l.from).as_str().to_owned();
+            curves.push((
+                key,
+                &l.id,
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ],
+            ));
+        }
+    }
+    for a in sketch.arcs.iter().filter(|a| !a.construction) {
+        if let (Some(&c), Some(&s)) = (at.get(&a.center), at.get(&a.start)) {
+            let key = loop_root(&parent, &a.start).as_str().to_owned();
+            curves.push((
+                key,
+                &a.id,
+                around(c, {
+                    let [dx, dy] = [s[0] - c[0], s[1] - c[1]];
+                    (dx * dx + dy * dy).sqrt()
+                }),
+            ));
+        }
+    }
+    for c in sketch.circles.iter().filter(|c| !c.construction) {
+        if let Some(&centre) = at.get(&c.center) {
+            curves.push((
+                c.id.as_str().to_owned(),
+                &c.id,
+                around(centre, c.radius.mm()),
+            ));
+        }
+    }
+    let mut loops: BTreeMap<String, ([f64; 4], Vec<&ElementId>)> = BTreeMap::new();
+    for (key, id, b) in curves {
+        let (into, ids) = loops.entry(key).or_insert((
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            Vec::new(),
+        ));
+        *into = [
+            into[0].min(b[0]),
+            into[1].min(b[1]),
+            into[2].max(b[2]),
+            into[3].max(b[3]),
+        ];
+        ids.push(id);
+    }
+    let mut order: Vec<(f64, Vec<&ElementId>)> = loops
+        .into_values()
+        .map(|(b, mut ids)| {
+            ids.sort();
+            ((b[2] - b[0]) * (b[3] - b[1]), ids)
+        })
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    order
+        .into_iter()
+        .enumerate()
+        .flat_map(|(place, (_, ids))| {
+            ids.into_iter()
+                .map(move |id| (id.as_str().to_owned(), place))
+        })
+        .collect()
 }
 
 /// A case as `oracle.py` takes it.

@@ -1,7 +1,6 @@
 //! Hostile and degenerate inputs to the loft oracle (docs/ports/loft.md, section 5, M6.L3):
 //! lofts the committed case file doesn't hold, built by the harness as it builds the file's,
-//! each checked against values worked by hand here and against FreeCAD. Tests marked
-//! `BREAKS:` fail on the harness as it stands, each saying what goes wrong. Needs the FreeCAD
+//! each checked against values worked by hand here and against FreeCAD. Needs the FreeCAD
 //! oracle (`pixi install -e oracle`) and the workers built, as loft_oracle.rs does.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -253,14 +252,12 @@ fn a_cone_lofted_to_a_point_sketched_on_a_plane_holding_the_loft_matches_freecad
     assert!(found.is_empty(), "{}", report(&found));
 }
 
-#[test]
-fn a_point_section_held_by_a_construction_line_reaches_freecad_as_a_point() {
-    // BREAKS: the apex is a point that isn't construction, and every curve of its sketch is
-    // construction (a centreline from it), so Silico lofts to it (`point_section`). But the
-    // harness hands FreeCAD a sketch's lone points only where no curve holds them (`held`
-    // counts construction curves too), so FreeCAD's sketch is the construction line alone,
-    // its shape empty, and FreeCAD's loft fails where Silico's builds the cone: a false
-    // difference the oracle reports as Silico's.
+/// The cone to an apex 15 above the circle's centre whose sketch holds the apex point and
+/// construction curves through it, added by `construction`: Silico lofts to the point
+/// (`point_section`), and FreeCAD, whose sketch leaves construction out of its shape, must be
+/// handed the point as a point of its own, or its loft fails where Silico's builds the cone,
+/// a false difference the oracle would report as Silico's.
+fn cone_to_held_apex(construction: impl FnOnce(&mut Value)) {
     let mut apex = sketch(
         "s0000002",
         "cone_apex_on_axis",
@@ -268,10 +265,12 @@ fn a_point_section_held_by_a_construction_line_reaches_freecad_as_a_point() {
         json!([
             {"id": "pa000001", "x": 0, "y": 0, "construction": false},
             {"id": "pa000002", "x": 5, "y": 0, "construction": true},
+            {"id": "pa000003", "x": 0, "y": 5, "construction": true},
         ]),
-        json!([{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}]),
+        json!([]),
         json!([]),
     );
+    construction(&mut apex);
     apex["note"] = json!(ON_DATUM);
     let cases = loaded(vec![
         circle("s0000001", "cone_base", json!("xy"), 5.0),
@@ -287,18 +286,54 @@ fn a_point_section_held_by_a_construction_line_reaches_freecad_as_a_point() {
     ]);
     let cone = case(&cases.cases, "cone_to_held_apex");
     let handed = geometry(&cone, "s0000002");
-    let found = differences(&cases);
-    assert!(
-        handed.iter().any(|g| matches!(
-            g,
+    let points: Vec<[f64; 2]> = handed
+        .iter()
+        .filter_map(|g| match g {
             SketchGeometry::Point {
+                at,
                 construction: false,
                 ..
-            }
-        )) && found.is_empty(),
-        "the apex reaches FreeCAD as {handed:?}, and {}",
-        report(&found)
+            } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        points,
+        [[0.0, 0.0]],
+        "the apex reaches FreeCAD as {handed:?}"
     );
+    let found = differences(&cases);
+    assert!(found.is_empty(), "{}", report(&found));
+}
+
+#[test]
+fn a_point_section_held_by_a_construction_line_reaches_freecad_as_a_point() {
+    // A centreline from the apex.
+    cone_to_held_apex(|apex| {
+        apex["lines"] = json!([
+            {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true},
+        ]);
+    });
+}
+
+#[test]
+fn a_point_section_held_by_a_construction_circle_reaches_freecad_as_a_point() {
+    // A construction circle about the apex, its centre.
+    cone_to_held_apex(|apex| {
+        apex["circles"] = json!([
+            {"id": "ca000001", "center": "pa000001", "radius": 5, "construction": true},
+        ]);
+    });
+}
+
+#[test]
+fn a_point_section_held_by_a_construction_arc_reaches_freecad_as_a_point() {
+    // A construction arc about the apex, its centre.
+    cone_to_held_apex(|apex| {
+        apex["arcs"] = json!([
+            {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": true},
+        ]);
+    });
 }
 
 #[test]
@@ -362,6 +397,79 @@ fn a_section_with_a_stray_point_lofts_as_without_it() {
     ]);
     let found = differences(&cases);
     assert!(found.is_empty(), "{}", report(&found));
+}
+
+/// A section centred on the origin: a circle r `circle` and a square of side `side`, each
+/// curve drawn as the case file would hold it, the square's lines before the circle.
+fn circle_and_square(id: &str, name: &str, plane: Value, circle: f64, side: f64) -> Value {
+    let h = side / 2.0;
+    let mut s = sketch(
+        id,
+        name,
+        plane,
+        json!([
+            {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+            {"id": "pa000002", "x": -h, "y": h, "construction": false},
+            {"id": "pa000003", "x": h, "y": h, "construction": false},
+            {"id": "pa000004", "x": h, "y": -h, "construction": false},
+            {"id": "pa000005", "x": -h, "y": -h, "construction": false},
+        ]),
+        json!([
+            {"id": "na000001", "from": "pa000002", "to": "pa000003", "construction": false},
+            {"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false},
+            {"id": "na000003", "from": "pa000004", "to": "pa000005", "construction": false},
+            {"id": "na000004", "from": "pa000005", "to": "pa000002", "construction": false},
+        ]),
+        json!([{"id": "ca000001", "center": "pa000001", "radius": circle, "construction": false}]),
+    );
+    if s["plane"].is_object() {
+        s["note"] = json!(ON_DATUM);
+    }
+    s
+}
+
+#[test]
+fn a_section_whose_hole_is_another_kind_of_curve_reaches_freecad_outer_loop_first() {
+    // FreeCAD 1.1.3 pairs a loft's loops by their order in each section's shape (it sorts them
+    // by nesting only after 1.1.3, fceab772d2), and a sketch's shape gives them in the order
+    // their curves come. A circle r 10 round a square hole of side 4, lofted ruled to a square
+    // of side 20 round a circle hole r 2, 10 above: handed over as drawn (lines, then
+    // circles), the first section's hole would come first and the second's outer loop, and
+    // FreeCAD would loft them crosswise (354.81, its centre outside its own box), where
+    // Silico pairs outer with outer (decision 4). The harness hands each section's outer
+    // loop first. No hand value: FreeCAD's against Silico's, to the case's tolerance.
+    let cases = loaded(vec![
+        circle_and_square("s0000001", "round_outside", json!("xy"), 10.0, 4.0),
+        datum("w0000001", "top_plane", 10.0),
+        circle_and_square("s0000002", "square_outside", on("w0000001"), 2.0, 20.0),
+        loft(
+            "k0000001",
+            "hole_of_another_kind",
+            &["s0000001", "s0000002"],
+            true,
+            // Not compared: the note must give a center for a case on a plane.
+            "volume 1; center 0 0 5",
+        ),
+    ]);
+    let crossed = case(&cases.cases, "hole_of_another_kind");
+    let first = |id: &str| match geometry(&crossed, id).first() {
+        Some(SketchGeometry::Circle { .. }) => "circle",
+        Some(SketchGeometry::Line { .. }) => "line",
+        other => panic!("{id} begins with {other:?}"),
+    };
+    assert_eq!((first("s0000001"), first("s0000002")), ("circle", "line"));
+    let model = features::rebuilt(&cases).unwrap();
+    let ours = features::silico(&cases, &model).unwrap();
+    let theirs = features::freecad(&cases.cases).unwrap();
+    let Ours::Built(built) = &ours[0] else {
+        panic!("{:?}", ours[0]);
+    };
+    let how = compare(&cases.cases[0], &Outcome::Built(built.clone()), &theirs[0]);
+    assert!(
+        how.is_empty(),
+        "{how:?}: ours {built:?}, FreeCAD's {:?}",
+        theirs[0]
+    );
 }
 
 // ---- bases: a loft onto a solid, and a loft cut from a loft ----
@@ -457,9 +565,10 @@ fn a_loft_cut_from_a_loft_builds_both_in_one_body() {
     assert!(found.is_empty(), "{}", report(&found));
 }
 
-// ---- three sections and more, open: none is in the committed file ----
+// ---- three sections: the committed three squares, smoothed, and out of order ----
 
-/// Squares centred on Z: side 2 at z 0, 1 at z 1, 2 at z 3.
+/// Squares centred on Z: side 2 at z 0, 1 at z 1, 2 at z 3, as the committed
+/// `loft_three_squares` has them, the loft's note saying `expected`.
 fn three_squares(ruled: bool, expected: &str) -> Vec<Value> {
     vec![
         square("s0000001", "bottom", json!("xy"), [-1.0, -1.0, 1.0, 1.0]),
@@ -477,25 +586,25 @@ fn three_squares(ruled: bool, expected: &str) -> Vec<Value> {
     ]
 }
 
-/// Ruled, two frustums of squares: 7/3 + 14/3 = 7; its center at 45/28 by their moments
-/// (11/12 and 197/12 over 7); its area the ends' 8 and the trapezoids' 4 (1.5)(sqrt 1.25)
-/// and 4 (1.5)(sqrt 4.25); 2 ends and 8 walls, the 3 squares' 12 edges and 8 side edges,
-/// 12 corners.
-const THREE_RULED: &str = "volume 7; area 27.07752080935235; faces 10; edges 20; vertices 12; box -1 -1 0 1 1 3; center 0 0 1.6071428571428572";
-
-#[test]
-fn three_squares_ruled_on_two_datums_match_freecad_and_by_hand() {
-    let cases = loaded(three_squares(true, THREE_RULED));
-    let found = differences(&cases);
-    assert!(found.is_empty(), "{}", report(&found));
+/// The committed case `name`'s expected values, as its note gives them, its full stop left
+/// off: one place for the hand values.
+fn committed_expected(name: &str) -> String {
+    let cases = features::load_lofts(Path::new(CASES)).unwrap().unwrap();
+    let note = case(&cases.cases, name).note;
+    let (_, values) = note.split_once(features::EXPECTED).unwrap();
+    values.strip_suffix('.').unwrap().to_owned()
 }
 
 #[test]
 fn three_squares_smoothed_agree_with_freecad() {
     // Smoothed through three sections, the one place the kernel's `SetMaxDegree(5)` and
-    // FreeCAD's own approximation could part: no hand value, so FreeCAD's against Silico's
-    // alone, to the case's tolerance.
-    let cases = loaded(three_squares(false, THREE_RULED));
+    // FreeCAD's own approximation could part: no hand value (the note carries the ruled
+    // case's, which the smoothed loft doesn't meet), so FreeCAD's against Silico's alone, to
+    // the case's tolerance.
+    let cases = loaded(three_squares(
+        false,
+        &committed_expected("loft_three_squares"),
+    ));
     let model = features::rebuilt(&cases).unwrap();
     let ours = features::silico(&cases, &model).unwrap();
     let theirs = features::freecad(&cases.cases).unwrap();
@@ -511,28 +620,12 @@ fn three_squares_smoothed_agree_with_freecad() {
 }
 
 #[test]
-fn the_oracle_catches_sections_handed_to_freecad_out_of_order() {
-    // A harness that hands FreeCAD the Sections after the Profile in reverse (or sorted by
-    // timeline, as `chain` sorts the sketches) is wrong. On three squares of different
-    // heights, FreeCAD's loft then doubles back, and the expected values say so.
-    let cases = loaded(three_squares(true, THREE_RULED));
-    let mut spoiled = cases.cases[0].clone();
-    loft_of(&mut spoiled).sections[1..].reverse();
-    let theirs = features::freecad(std::slice::from_ref(&spoiled)).unwrap();
-    assert!(
-        !against_expected(&spoiled, &theirs[0]).is_empty(),
-        "out of order passes: {:?}",
-        theirs[0]
-    );
-}
-
-#[test]
 fn the_committed_cases_catch_sections_handed_to_freecad_out_of_order() {
-    // BREAKS: every committed loft but the closed ring has two sections, so reversing the
-    // Sections after the Profile changes nothing, and the ring run the other way round is
-    // the same ring. A harness (oracle.py's `o.Sections = ...`) that reverses or otherwise
-    // reorders a loft's Sections passes every committed case: the oracle can't see it. A
-    // three-section open loft (three_squares above) would.
+    // A harness (oracle.py's `o.Sections = ...`) that hands FreeCAD the Sections after the
+    // Profile in reverse, or sorted by timeline as `chain` sorts the sketches, is wrong. Two
+    // sections reversed after the first are the same two, and the closed ring run the other
+    // way round is the same ring; the committed three squares, reversed after the first,
+    // double back, and their expected values say so.
     let described =
         features::described(&features::load_lofts(Path::new(CASES)).unwrap().unwrap()).unwrap();
     let spoiled: Vec<FeatureCase> = described
@@ -545,16 +638,13 @@ fn the_committed_cases_catch_sections_handed_to_freecad_out_of_order() {
         })
         .collect();
     let theirs = features::freecad(&spoiled).unwrap();
-    let caught = spoiled
+    let caught: Vec<&str> = spoiled
         .iter()
         .zip(&theirs)
         .filter(|(c, o)| !against_expected(c, o).is_empty())
-        .count();
-    let names: Vec<&str> = spoiled.iter().map(|c| c.name.as_str()).collect();
-    assert!(
-        caught > 0,
-        "no committed loft case catches its Sections reordered: {names:?}, FreeCAD's {theirs:?}"
-    );
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    assert_eq!(caught, ["loft_three_squares"], "FreeCAD's {theirs:?}");
 }
 
 // ---- a square to a circle: where the matching cuts ----
