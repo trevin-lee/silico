@@ -299,6 +299,74 @@ fn a_neutral_face_whose_plane_lies_past_a_kilometre_is_refused_as_the_drafts_nam
 }
 
 #[test]
+fn a_neutral_faces_point_at_a_kilometre_on_an_axis_is_drafted_and_the_next_value_past_refused() {
+    // The step's bound is the kernel request's (`check_draft`: within MAX_LENGTH, 1e6 mm, on
+    // each axis, the bound itself taken), on each axis and either side: at it, drafted about
+    // the face's point as described; the next value past it, refused naming `neutral` and
+    // never asked of the kernel.
+    let past = f64::from_bits(1e6f64.to_bits() + 1);
+    assert!(past > 1e6);
+    let four = sides();
+    let faces: Vec<&str> = four.iter().map(String::as_str).collect();
+    for axis in 0..3 {
+        for sign in [1.0, -1.0] {
+            for (reach, drafted) in [(1e6, true), (past, false)] {
+                let mut location = [0.0; 3];
+                location[axis] = sign * reach;
+                let engine = engine();
+                let probe = published(&engine, &block(10.0, "10"));
+                let top = face_number(&probe, "p0000001", TOP);
+                describe_face(
+                    &engine,
+                    top,
+                    FaceDescription {
+                        surface: Surface::Plane {
+                            normal: [0.0, 0.0, 1.0],
+                            location,
+                        },
+                        area: 100.0,
+                        centroid: location,
+                        orientation: FaceOrientation::Forward,
+                    },
+                );
+                let model = published(
+                    &engine,
+                    &with(
+                        block(10.0, "10"),
+                        &[draft("d0000001", "p0000001", &faces, "5", TOP, false)],
+                    ),
+                );
+                let asked = drafts(engine.kernel());
+                if drafted {
+                    assert!(
+                        matches!(
+                            model.outcome(&id("d0000001")),
+                            Some(FeatureOutcome::Built { .. })
+                        ),
+                        "{location:?}: {:?}",
+                        model.outcome(&id("d0000001"))
+                    );
+                    assert_eq!(asked.len(), 1, "{location:?}");
+                    assert_eq!(asked[0].1, location, "{location:?}");
+                } else {
+                    let error = failed(&model, "d0000001");
+                    assert_eq!(
+                        error.code(),
+                        ErrorCode::InvalidInput,
+                        "{location:?}: {error:?}"
+                    );
+                    assert_eq!(error.parameter(), Some("neutral"), "{location:?}");
+                    assert!(
+                        asked.is_empty(),
+                        "{location:?}: the kernel was asked to draft"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_neutral_face_of_another_body_is_reference_broken_naming_neutral_and_the_kernel_isnt_asked() {
     // Two bodies: the cube, and a second pad beside it that nothing consumes. A draft of the
     // cube about the other body's top names a face of a feature before it, so the gate takes

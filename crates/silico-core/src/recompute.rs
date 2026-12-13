@@ -7378,68 +7378,55 @@ impl<K: Kernel + 'static> Engine<K> {
             map: &map,
             faces: &named,
         };
-        // One face of the base's solid described, or why not: `None` if it was superseded.
-        let describe = |face: u32| -> Option<Result<silico_protocol::FaceDescription, Error>> {
-            let request = match KernelRequest::describe(&on.shape, ElementKind::Face, face, 1) {
+        // The base's faces described as the step needs them, each kept once described: face
+        // `face`, asked of the kernel with the `count` faces from `first` (at most
+        // DESCRIBE_BATCH) in one request where it isn't kept, or why not: `None` if it was
+        // superseded.
+        let mut described: BTreeMap<u32, silico_protocol::FaceDescription> = BTreeMap::new();
+        let mut describe = |face: u32,
+                            first: u32,
+                            count: u32|
+         -> Option<Result<silico_protocol::FaceDescription, Error>> {
+            if let Some(known) = described.get(&face) {
+                return Some(Ok(known.clone()));
+            }
+            let request = match KernelRequest::describe(&on.shape, ElementKind::Face, first, count)
+            {
                 Ok(request) => request,
                 Err(error) => return Some(Err(error)),
             };
             match self.kernel.submit(generation, request).wait() {
-                Outcome::Done(Ok(batch)) => Some(
-                    batch
-                        .description
-                        .faces
-                        .first()
-                        .cloned()
-                        .ok_or_else(|| silico_bug("the kernel described no face of a draft's")),
-                ),
+                Outcome::Done(Ok(batch)) => {
+                    described.extend((first..).zip(batch.description.faces));
+                    Some(
+                        described
+                            .get(&face)
+                            .cloned()
+                            .ok_or_else(|| silico_bug("the kernel described no face of a draft's")),
+                    )
+                }
                 Outcome::Done(Err(error)) => Some(Err(kept_if_hung(error, Hang::Draft))),
                 Outcome::Superseded => None,
             }
         };
-        let (point, normal) = match neutral {
-            crate::document::OriginOrName::Origin(plane) => (
-                [0.0; 3],
-                silico_protocol::SketchPlane::from(*plane).normal(),
-            ),
+        let neutral = match neutral {
+            crate::document::OriginOrName::Origin(plane) => crate::draft::origin_neutral(*plane),
             crate::document::OriginOrName::Name(name) => {
                 let Some(element) = found.get(dress.names.len()) else {
                     return bug("a draft's neutral face wasn't found with its faces");
                 };
-                let description = match describe(element.index) {
-                    Some(Ok(description)) => description,
-                    Some(Err(error)) => return Ran::Made(Outcome::Done(Err(error))),
+                let resolved = match describe(element.index, element.index, 1) {
+                    Some(Ok(face)) => crate::draft::neutral_face(name, base, &face),
+                    Some(Err(error)) => Err(error),
                     None => return Ran::Made(Outcome::Superseded),
                 };
-                match (&description.surface, description.orientation.has_outside()) {
-                    (silico_protocol::Surface::Plane { normal, location }, true) => (
-                        *location,
-                        // `describe`'s reply check holds a plane's normal a unit vector to
-                        // NORMAL_LENGTH_TOLERANCE, refusing one further off as the
-                        // worker's fault: the pull is made exactly a unit here.
-                        silico_protocol::vec3::normalize(*normal).map(|c| c + 0.0),
-                    ),
-                    (silico_protocol::Surface::Plane { .. }, false) => {
-                        let error = crate::draft::neutral_refused(name, base, None);
-                        return Ran::Made(Outcome::Done(Err(error)));
-                    }
-                    _ => {
-                        let what =
-                            crate::pattern::what(&crate::pattern::Geometry::Face(description));
-                        let error = crate::draft::neutral_refused(name, base, Some(&what));
-                        return Ran::Made(Outcome::Done(Err(error)));
-                    }
+                match resolved {
+                    Ok(plane) => plane,
+                    Err(error) => return Ran::Made(Outcome::Done(Err(error))),
                 }
             }
         };
-        if let Some(name) = neutral.name()
-            && !point
-                .iter()
-                .all(|c| c.is_finite() && c.abs() <= silico_protocol::MAX_LENGTH)
-        {
-            let error = crate::draft::neutral_far(name, point);
-            return Ran::Made(Outcome::Done(Err(error)));
-        }
+        let crate::draft::Plane { point, normal } = neutral;
         let request = match KernelRequest::draft(&on.shape, &faces, angle, point, normal, normal) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(words.refused(error, None)))),
@@ -7457,39 +7444,51 @@ impl<K: Kernel + 'static> Engine<K> {
             .with_drafted(data.drafted)))),
             Outcome::Done(Err(error)) => {
                 // Why OCCT refused to add a face, where the face it blamed says.
-                let why = match crate::draft::blamed_face(&error).map(describe) {
-                    Some(None) => return Ran::Made(Outcome::Superseded),
-                    Some(Some(Ok(face))) => Some(crate::draft::why(&face, normal)),
-                    Some(Some(Err(_))) | None => None,
-                };
+                let why =
+                    match crate::draft::blamed_face(&error).map(|face| describe(face, face, 1)) {
+                        Some(None) => return Ran::Made(Outcome::Superseded),
+                        Some(Some(Ok(face))) => Some(crate::draft::why(&face, normal)),
+                        Some(Some(Err(_))) | None => None,
+                    };
                 // Two faces in one plane joined along an edge, where OCCT failed, if the
-                // base's topology and its faces' planes show one: each face's plane asked of
-                // the kernel once, a description superseded superseding the step.
+                // base's topology and its faces' planes show one: the faces described a batch
+                // at a time, in one request for a base of at most DESCRIBE_BATCH faces, each
+                // batch asked once; a description superseded supersedes the step.
                 let mut superseded = false;
-                let mut planes: BTreeMap<u32, Option<crate::draft::FacePlane>> = BTreeMap::new();
+                let mut failed: BTreeSet<u32> = BTreeSet::new();
                 let mut plane = |face: u32| {
-                    *planes.entry(face).or_insert_with(|| match describe(face) {
+                    let first = face.checked_sub(1)? / DESCRIBE_BATCH * DESCRIBE_BATCH + 1;
+                    if failed.contains(&first) {
+                        return None;
+                    }
+                    match describe(face, first, DESCRIBE_BATCH) {
                         Some(Ok(description)) => match description.surface {
                             silico_protocol::Surface::Plane { normal, location } => {
-                                Some((silico_protocol::vec3::normalize(normal), location))
+                                Some(crate::draft::Plane {
+                                    point: location,
+                                    normal: silico_protocol::vec3::normalize(normal),
+                                })
                             }
                             _ => None,
                         },
-                        Some(Err(_)) => None,
+                        Some(Err(_)) => {
+                            failed.insert(first);
+                            None
+                        }
                         None => {
                             superseded = true;
                             None
                         }
-                    })
+                    }
                 };
                 let seam = on.history.as_ref().and_then(|history| {
-                    crate::draft::seam(&error, &faces, &history.topology, &mut plane)
+                    crate::draft::find_seam(&error, &faces, &history.topology, &mut plane)
                 });
                 if superseded {
                     return Ran::Made(Outcome::Superseded);
                 }
                 let worded = match seam {
-                    Some(seam) => words.seam(seam, &error),
+                    Some(seam) => words.seam_refused(seam, &error),
                     None => words.refused(error, why),
                 };
                 Ran::Made(Outcome::Done(Err(kept_if_hung(worded, Hang::Draft))))

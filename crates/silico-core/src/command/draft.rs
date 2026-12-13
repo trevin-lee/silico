@@ -14,19 +14,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use silico_protocol::{SketchPlane, Surface, vec3};
-
 use super::elements::{built, solid};
+use super::feature_read::{Gathered, Kind, bug, feature_of, rounded};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
+use crate::Error;
 use crate::document::{
-    Angle, ElementName, FeatureId, Length, NameField, NeutralPlane, Operation, OriginOrName,
-    PROBLEMS_LISTED,
+    Angle, ElementName, FeatureId, NameField, NeutralPlane, Operation, OriginOrName,
 };
+use crate::draft::Plane;
 use crate::kernel::{Clients, ElementKind, ElementRef};
 use crate::recompute::Model;
-use crate::references::CANDIDATES;
-use crate::worker::SILICO_BUG;
-use crate::{Error, ErrorCode};
 
 impl<P: Clients + 'static> Sessions<P> {
     /// `draft` (M6.16): the draft `draft` of the model `model` names, as its rebuild built
@@ -71,14 +68,14 @@ pub struct DraftRead {
     /// base didn't build or its faces couldn't be found.
     pub faces: Vec<DraftFace>,
     /// The draft's own problems, as `check` gives them, then any the read meets that they
-    /// don't hold already, the first [`PROBLEMS_LISTED`]: none when it built.
+    /// don't hold already, the first
+    /// [`PROBLEMS_LISTED`](crate::document::PROBLEMS_LISTED): none when it built.
     pub problems: Vec<Error>,
     /// How many problems there are, listed or not.
     pub problems_total: u64,
 }
 
-/// A point in global coordinates, each coordinate rounded to the nanometre.
-pub type Point = [Length; 3];
+pub use super::feature_read::Point;
 
 /// A draft's neutral plane, resolved: the point and the unit normal its step sent the
 /// kernel, the normal its pull.
@@ -138,26 +135,6 @@ impl FaceState {
     }
 }
 
-/// The problems a read gathers: the draft's own, as `check` gives them, then any the read
-/// meets that they don't hold already; the first [`PROBLEMS_LISTED`] listed, every one
-/// counted.
-struct Gathered {
-    errors: Vec<Error>,
-    total: u64,
-}
-
-impl Gathered {
-    fn add(&mut self, error: Error) {
-        if self.errors.contains(&error) {
-            return;
-        }
-        if self.errors.len() < PROBLEMS_LISTED {
-            self.errors.push(error);
-        }
-        self.total += 1;
-    }
-}
-
 /// The draft `id` of `model`, as its rebuild built it ([`DraftRead`]): what `draft` answers
 /// from the model it reads, refused as it refuses.
 pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
@@ -168,16 +145,7 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
         reversed,
     } = draft_of(model, id)?;
     // Its own problems, as a read of its solid gives them: none when it built.
-    let mut problems = match built(model, id, false) {
-        Ok(_) => Gathered {
-            errors: Vec::new(),
-            total: 0,
-        },
-        Err(refused) => Gathered {
-            errors: refused.errors().to_vec(),
-            total: refused.total(),
-        },
-    };
+    let mut problems = Gathered::of(model, id);
     let draft_built = problems.total == 0;
     let found = match model.standing_base(id) {
         Some(base) => found(model, id, base, faces, neutral),
@@ -204,9 +172,9 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
     };
     if let Some(found) = &found {
         match &found.neutral {
-            Ok((point, normal)) => {
+            Ok(Plane { point, normal }) => {
                 read.neutral = Some(NeutralRead {
-                    point: rounded(*point)?,
+                    point: rounded(*point, "draft")?,
                     normal: *normal,
                 });
             }
@@ -245,36 +213,18 @@ struct Draft<'m> {
     reversed: bool,
 }
 
-/// The draft `id` of `model`'s document, or why there's none: a feature the document
-/// doesn't have, or one that isn't a draft, each `invalid_input` naming `draft`, the
-/// document's first [`CANDIDATES`] drafts, in timeline order, the candidates (as `pattern`
-/// offers patterns); or a suppressed draft, which drafts nothing, refused naming `draft` and
-/// the feature, as `pattern` refuses a suppressed pattern.
+/// The draft `id` of `model`'s document, or why there's none, as [`feature_of`] refuses (as
+/// `pattern` offers patterns, and refuses a suppressed pattern).
 fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let drafts: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation, Operation::Draft { .. }))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if drafts.is_empty() {
-            "the document has no draft: add a draft, and read it by its ID"
-        } else {
-            "name a draft of the document, by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("draft")
-                .with_suggestion(suggestion)
-                .with_candidates(drafts),
-        )
+    const DRAFT: Kind = Kind {
+        read: "draft",
+        is: |operation| matches!(operation, Operation::Draft { .. }),
+        a: "a draft",
+        none: "the document has no draft: add a draft, and read it by its ID",
+        name_one: "name a draft of the document, by its ID",
+        suppressed_does: "drafts no faces",
     };
-    let Some(feature) = document.features.iter().find(|f| &f.id == id) else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
+    let feature = feature_of(model, id, &DRAFT)?;
     let Operation::Draft {
         faces,
         angle,
@@ -283,24 +233,8 @@ fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems>
         ..
     } = &feature.operation
     else {
-        return Err(refused(format!(
-            "{id} is {}, not a draft",
-            crate::error::article(feature.operation.type_name())
-        )));
+        return Err(Problems::from(bug(id, "a draft's feature isn't a draft's")));
     };
-    if feature.suppressed {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::InvalidInput,
-                format!("{id} is suppressed, so it drafts no faces"),
-            )
-            .with_feature(id.as_str())
-            .with_parameter("draft")
-            .with_suggestion(format!(
-                "unsuppress {id} first (suppress_feature with suppressed false), or name a draft that isn't suppressed"
-            )),
-        ));
-    }
     Ok(Draft {
         faces,
         angle: *angle,
@@ -315,9 +249,6 @@ enum Unfound {
     Unbuilt,
     Because(Vec<Error>),
 }
-
-/// A neutral plane's point and unit normal, unrounded, as a draft's step sends them.
-type Plane = ([f64; 3], [f64; 3]);
 
 /// What a draft's references come to in its base's solid: each listed face's number, and
 /// its neutral plane's point and unit normal, or why that couldn't be had; and the base's
@@ -368,7 +299,7 @@ fn found<'m>(
         .map(|element| element.index)
         .collect();
     let neutral = match neutral {
-        OriginOrName::Origin(plane) => Ok(([0.0; 3], SketchPlane::from(*plane).normal())),
+        OriginOrName::Origin(plane) => Ok(crate::draft::origin_neutral(*plane)),
         OriginOrName::Name(name) => {
             let Some(element) = elements.get(faces.len()) else {
                 return Err(Unfound::Because(vec![bug(
@@ -386,9 +317,9 @@ fn found<'m>(
     })
 }
 
-/// The neutral face `element`, named `name`, of `base`'s solid, as draft `id`'s step reads
-/// it: a plane with an outside, its point `describe`'s and its normal the face's outward
-/// one, made a unit vector; or the step's refusal of it, naming `id`.
+/// The neutral face `element`, named `name`, of `base`'s solid, as draft `id`'s step resolves
+/// it ([`crate::draft::neutral_face`]), from `base`'s kept description: its plane, or the
+/// step's refusal of it, naming `id`.
 fn neutral_face(
     model: &Model,
     id: &FeatureId,
@@ -414,25 +345,8 @@ fn neutral_face(
             "the draft's neutral face was found, but not described",
         )]));
     };
-    let named = |error: Error| error.with_feature(id.as_str());
-    Ok(match (&face.surface, face.orientation.has_outside()) {
-        // As the step makes it: `describe`'s reply check holds a plane's normal a unit vector
-        // to NORMAL_LENGTH_TOLERANCE, and the pull is made exactly a unit.
-        (Surface::Plane { normal, location }, true) => {
-            Ok((*location, vec3::normalize(*normal).map(|c| c + 0.0)))
-        }
-        (Surface::Plane { .. }, false) => {
-            Err(named(crate::draft::neutral_refused(name, base, None)))
-        }
-        _ => {
-            let what = crate::pattern::what(&crate::pattern::Geometry::Face(face.clone()));
-            Err(named(crate::draft::neutral_refused(
-                name,
-                base,
-                Some(&what),
-            )))
-        }
-    })
+    Ok(crate::draft::neutral_face(name, base, face)
+        .map_err(|error| error.with_feature(id.as_str())))
 }
 
 /// Every face `found` lists, and every face `drafted` holds, in the base's face order, each
@@ -467,29 +381,6 @@ fn faces_of(found: &Found<'_>, drafted: Option<&[u32]>) -> Result<Vec<DraftFace>
         .collect()
 }
 
-/// `point`, each coordinate rounded to the nanometre, once.
-fn rounded(point: [f64; 3]) -> Result<Point, Problems> {
-    Ok([length(point[0])?, length(point[1])?, length(point[2])?])
-}
-
-fn length(mm: f64) -> Result<Length, Problems> {
-    Length::rounded(mm).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("a draft's read worked out a length of {mm} mm, which isn't one"),
-        )
-        .with_suggestion(SILICO_BUG)
-        .into()
-    })
-}
-
-/// A bug's refusal, naming `feature`.
-fn bug(feature: &FeatureId, what: &str) -> Error {
-    Error::new(ErrorCode::Internal, format!("{feature}: {what}"))
-        .with_feature(feature.as_str())
-        .with_suggestion(SILICO_BUG)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,32 +395,5 @@ mod tests {
             FaceState::ALL.map(FaceState::as_str),
             ["named", "tangent", "unchanged"]
         );
-    }
-
-    #[test]
-    fn the_problems_a_read_gathers_are_each_listed_once_the_first_hundred_and_all_counted() {
-        let error = |n: usize| Error::new(ErrorCode::InvalidInput, format!("problem {n}"));
-        let mut gathered = Gathered {
-            errors: vec![error(0)],
-            total: 1,
-        };
-        // One already listed isn't listed again, nor counted.
-        gathered.add(error(0));
-        assert_eq!((gathered.errors.len(), gathered.total), (1, 1));
-        for n in 1..=PROBLEMS_LISTED {
-            gathered.add(error(n));
-        }
-        assert_eq!(gathered.errors.len(), PROBLEMS_LISTED);
-        assert_eq!(gathered.total, PROBLEMS_LISTED as u64 + 1);
-        assert_eq!(gathered.errors.last(), Some(&error(PROBLEMS_LISTED - 1)));
-    }
-
-    #[test]
-    fn a_length_that_isnt_one_is_a_bug_never_a_panic() {
-        for value in [f64::NAN, f64::INFINITY, 1e30] {
-            let problems = length(value).unwrap_err();
-            assert_eq!(problems.errors()[0].code(), ErrorCode::Internal, "{value}");
-        }
-        assert_eq!(length(-0.0).unwrap(), Length::from_nm(0));
     }
 }

@@ -17,16 +17,16 @@ use std::collections::BTreeSet;
 use silico_protocol::{Axis, Rigid, SketchPlane, vec3};
 
 use super::elements::{built, solid, summarized, worded};
+use super::feature_read::{self, Gathered, Kind, bug, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
 use crate::document::{
-    Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PROBLEMS_LISTED, PatternFeature,
+    Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PatternFeature,
 };
 use crate::kernel::{Clients, ElementKind};
 use crate::naming::Instance;
 use crate::pattern::{Geometry, Resolved, StepVerdict};
 use crate::profile;
 use crate::recompute::Model;
-use crate::references::CANDIDATES;
 use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
@@ -82,14 +82,13 @@ pub struct PatternRead {
     /// resolve.
     pub instances: Vec<InstanceRead>,
     /// The pattern's own problems, as `check` gives them, the first
-    /// [`PROBLEMS_LISTED`]: none when it built.
+    /// [`PROBLEMS_LISTED`](crate::document::PROBLEMS_LISTED): none when it built.
     pub problems: Vec<Error>,
     /// How many problems there are, listed or not.
     pub problems_total: u64,
 }
 
-/// A point in global coordinates, each coordinate rounded to the nanometre.
-pub type Point = [Length; 3];
+pub use super::feature_read::Point;
 
 /// One direction of a linear pattern, resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,41 +171,12 @@ impl InstanceState {
     }
 }
 
-/// The problems a read gathers: the pattern's own, as `check` gives them, then any the read
-/// meets that they don't hold already; the first [`PROBLEMS_LISTED`] listed, every one
-/// counted.
-struct Gathered {
-    errors: Vec<Error>,
-    total: u64,
-}
-
-impl Gathered {
-    fn add(&mut self, error: Error) {
-        if self.errors.contains(&error) {
-            return;
-        }
-        if self.errors.len() < PROBLEMS_LISTED {
-            self.errors.push(error);
-        }
-        self.total += 1;
-    }
-}
-
 /// The pattern `id` of `model`, as its rebuild built it ([`PatternRead`]): what `pattern`
 /// answers from the model it reads, refused as it refuses.
 pub fn read(model: &Model, id: &FeatureId) -> Result<PatternRead, Problems> {
     let (operation, kind) = pattern_of(model, id)?;
     // Its own problems, as a read of its solid gives them: none when it built.
-    let mut problems = match built(model, id, false) {
-        Ok(_) => Gathered {
-            errors: Vec::new(),
-            total: 0,
-        },
-        Err(refused) => Gathered {
-            errors: refused.errors().to_vec(),
-            total: refused.total(),
-        },
-    };
+    let mut problems = Gathered::of(model, id);
     let base = model.standing_base(id);
     let resolved = match base {
         Some(base) => resolved(model, id, operation, base),
@@ -258,58 +228,27 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<PatternRead, Problems> {
     Ok(read)
 }
 
-/// The pattern `id` of `model`'s document, and its type, or why there's none: a feature the
-/// document doesn't have, or one that isn't a pattern, each `invalid_input` naming
-/// `pattern`, the document's first [`CANDIDATES`] patterns, in timeline order, the
-/// candidates (as `sketch` offers sketches); or a suppressed pattern, which places nothing,
-/// refused naming `pattern` and the feature, as `sketch` refuses a suppressed sketch.
+/// The pattern `id` of `model`'s document, and its type, or why there's none, as
+/// [`feature_of`] refuses (as `sketch` offers sketches, and refuses a suppressed sketch).
 fn pattern_of<'m>(
     model: &'m Model,
     id: &FeatureId,
 ) -> Result<(&'m Operation, PatternFeature), Problems> {
-    let document = model.document();
-    let refused = |message: String| {
-        let patterns: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation.made(), Made::Pattern(_)))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if patterns.is_empty() {
-            "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID"
-        } else {
-            "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("pattern")
-                .with_suggestion(suggestion)
-                .with_candidates(patterns),
-        )
+    const PATTERN: Kind = Kind {
+        read: "pattern",
+        is: |operation| matches!(operation.made(), Made::Pattern(_)),
+        a: "a pattern",
+        none: "the document has no pattern: add a linear_pattern, polar_pattern, or mirror, and read it by its ID",
+        name_one: "name a pattern of the document (a linear_pattern, polar_pattern, or mirror), by its ID",
+        suppressed_does: "places no instances",
     };
-    let Some(feature) = document.features.iter().find(|f| &f.id == id) else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
+    let feature = feature_of(model, id, &PATTERN)?;
     let Made::Pattern(kind) = feature.operation.made() else {
-        return Err(refused(format!(
-            "{id} is {}, not a pattern",
-            crate::error::article(feature.operation.type_name())
+        return Err(Problems::from(bug(
+            id,
+            "a pattern's feature isn't a pattern's",
         )));
     };
-    if feature.suppressed {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::InvalidInput,
-                format!("{id} is suppressed, so it places no instances"),
-            )
-            .with_feature(id.as_str())
-            .with_parameter("pattern")
-            .with_suggestion(format!(
-                "unsuppress {id} first (suppress_feature with suppressed false), or name a pattern that isn't suppressed"
-            )),
-        ));
-    }
     Ok((&feature.operation, kind))
 }
 
@@ -659,18 +598,11 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// `point`, each coordinate rounded to the nanometre, once.
 fn rounded(point: [f64; 3]) -> Result<Point, Problems> {
-    Ok([length(point[0])?, length(point[1])?, length(point[2])?])
+    feature_read::rounded(point, "pattern")
 }
 
 fn length(mm: f64) -> Result<Length, Problems> {
-    Length::rounded(mm).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("a pattern's read worked out a length of {mm} mm, which isn't one"),
-        )
-        .with_suggestion(SILICO_BUG)
-        .into()
-    })
+    feature_read::length(mm, "pattern")
 }
 
 fn angle(degrees: f64) -> Result<Angle, Problems> {
@@ -682,13 +614,6 @@ fn angle(degrees: f64) -> Result<Angle, Problems> {
         .with_suggestion(SILICO_BUG)
         .into()
     })
-}
-
-/// A bug's refusal, naming `feature`.
-fn bug(feature: &FeatureId, what: &str) -> Error {
-    Error::new(ErrorCode::Internal, format!("{feature}: {what}"))
-        .with_feature(feature.as_str())
-        .with_suggestion(SILICO_BUG)
 }
 
 #[cfg(test)]
@@ -811,24 +736,6 @@ mod tests {
             )),
             [1.0, 4.0, 3.0]
         );
-    }
-
-    #[test]
-    fn the_problems_a_read_gathers_are_each_listed_once_the_first_hundred_and_all_counted() {
-        let error = |n: usize| Error::new(ErrorCode::InvalidInput, format!("problem {n}"));
-        let mut gathered = Gathered {
-            errors: vec![error(0)],
-            total: 1,
-        };
-        // One already listed isn't listed again, nor counted.
-        gathered.add(error(0));
-        assert_eq!((gathered.errors.len(), gathered.total), (1, 1));
-        for n in 1..=PROBLEMS_LISTED {
-            gathered.add(error(n));
-        }
-        assert_eq!(gathered.errors.len(), PROBLEMS_LISTED);
-        assert_eq!(gathered.total, PROBLEMS_LISTED as u64 + 1);
-        assert_eq!(gathered.errors.last(), Some(&error(PROBLEMS_LISTED - 1)));
     }
 
     #[test]

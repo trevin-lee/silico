@@ -475,4 +475,55 @@ fn the_refusals_occt_comes_to_are_the_drafts_with_their_code_parameter_and_eleme
         error.message()
     );
     assert_eq!(error.elements().len(), 1, "{error:?}");
+    // J2, FreeCAD's makeElementDraftTopoShapes through the document: `reversed` still
+    // refuses a face OCCT can't add (FreeCAD 1.1.3 retries without it, decision 6). The top
+    // and the sides at 5° reversed name the top at its place; the six faces at 45° reversed
+    // name the bottom (Face5, handed to OCCT before the top) at its own.
+    let mut five = refs(&four);
+    five.push(TOP);
+    let error = failure(&built(&cube_draft(&five, "5", "xy", true)), "d0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.parameter(), Some("faces.4"), "{error:?}");
+    assert_eq!(error.elements(), [TOP]);
+    assert_eq!(
+        error.message(),
+        format!(
+            "the draft can't draft {TOP}: it's a plane parallel to the neutral plane, so there's no line on it to turn it about"
+        )
+    );
+    let mut six = five.clone();
+    six.push(BOTTOM);
+    let error = failure(&built(&cube_draft(&six, "45", "xy", true)), "d0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.parameter(), Some("faces.5"), "{error:?}");
+    assert_eq!(error.elements(), [BOTTOM]);
+}
+
+#[test]
+fn a_side_whose_top_edge_is_filleted_is_refused_naming_the_fillet_its_tangent_chain_reaches() {
+    // Section 2's I through the document: x = 10's side, its top edge filleted, drafted about
+    // xy. Its tangent chain reaches the fillet, a cylinder along y, across the pull, which
+    // OCCT blames; the words say so from the fillet's description, naming both faces.
+    let [_, right, _, _] = sides();
+    let model = built(&with(
+        block(10.0, "10"),
+        &[
+            top_edge_fillet("p0000001"),
+            draft("d0000001", "f0000001", &[&right], "5", "xy", false),
+        ],
+    ));
+    let error = failure(&model, "d0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.parameter(), Some("faces.0"), "{error:?}");
+    let [listed, reached] = error.elements() else {
+        panic!("{error:?}");
+    };
+    assert_eq!(listed, &right);
+    assert_ne!(reached, &right);
+    assert_eq!(
+        error.message(),
+        format!(
+            "the draft can't draft {right}: {reached} is tangent to it, so it's drafted too, and it's a cylinder whose axis isn't the pull"
+        )
+    );
 }

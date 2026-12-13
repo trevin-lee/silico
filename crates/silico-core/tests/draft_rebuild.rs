@@ -1,8 +1,9 @@
 //! M6.16 on the fake kernel: a draft's step (docs/ports/draft.md, section 7.4). What it asks
 //! of the kernel (its faces found by name, numbered in its base's solid and sent in
 //! increasing order; its angle in radians, negated where it's `reversed`; its neutral plane's
-//! point and normal, the pull that normal), its key (the angle, `reversed`, and the neutral
-//! plane each another step, the faces' order none), its broken references, its neutral face
+//! point and normal, the pull that normal), its key (the angle, `reversed`, the neutral
+//! plane, and the faces' written order each another step, since a kept refusal names a face
+//! by its place in `faces`), its broken references, its neutral face
 //! read from its description, the kernel's refusals worded as the draft's with why the face
 //! can't be drafted where its description says, a draft that drafts nothing refused, its
 //! names its base's, and a hang kept for the session. The real kernel's geometry is pinned in
@@ -116,7 +117,7 @@ fn built(model: &Model, feature: &str) -> bool {
 }
 
 /// A kernel refusal, the face described for it (its number and description) if any, and
-/// the error's code, message, parameter, and elements.
+/// the error's code, message, parameter, elements, cause, and suggestion.
 type RefusalCase<'a> = (
     Refusal,
     Option<(u32, FaceDescription)>,
@@ -124,6 +125,8 @@ type RefusalCase<'a> = (
     String,
     Option<&'a str>,
     Vec<String>,
+    Option<&'a str>,
+    String,
 );
 
 /// A plane face's description: its outward `normal` and a point on it, `location`, oriented
@@ -214,6 +217,17 @@ fn faces_written_in_any_order_ask_one_request_in_increasing_order_and_name_alike
     assert_eq!(faces.len(), 4);
     assert!(faces.windows(2).all(|w| w[0] < w[1]), "{faces:?}");
     assert_eq!(names(&map(&one, "d0000001")), names(&map(&two, "d0000001")));
+    // On one engine, the faces' written order is another step all the same: a refusal kept
+    // with the step names a face by its place in `faces` (`faces.N`). The same order again
+    // is the same step, kept.
+    let engine = engine();
+    for faces in [&forward, &backward, &forward] {
+        assert!(built(
+            &published(&engine, &cube_draft(faces, "5", "xy", false)),
+            "d0000001"
+        ));
+    }
+    assert_eq!(drafts(engine.kernel()).len(), 2);
 }
 
 #[test]
@@ -508,6 +522,20 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
         .name(edge)
         .map(|name| name.to_string())
         .unwrap();
+    const ADDED: Option<&str> = Some("BRepOffsetAPI_DraftAngle::Add: FaceRecomputation");
+    let tangent = format!(
+        "draft the faces before the feature that joins {right} smoothly to {back}, or leave {right} out"
+    );
+    let smaller = format!("leave {right} out, or make the angle smaller");
+    // Listed in face-number order, as an exception's words list them.
+    let listed: Vec<String> = {
+        let mut listed: Vec<(u32, String)> = [TOP, &right, &front, &left]
+            .iter()
+            .map(|name| (n(name), (*name).to_owned()))
+            .collect();
+        listed.sort();
+        listed.into_iter().map(|(_, name)| name).collect()
+    };
     let cases: Vec<RefusalCase> = vec![
         (
             add(t, Some(ElementRef::face(t))),
@@ -518,6 +546,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces.0"),
             vec![TOP.to_owned()],
+            ADDED,
+            format!("leave {TOP} out, or draft it about a neutral plane it crosses"),
         ),
         (
             add(r, None),
@@ -528,6 +558,18 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces.1"),
             vec![right.clone()],
+            ADDED,
+            smaller.clone(),
+        ),
+        (
+            add(r, None),
+            Some((r, tilted.clone())),
+            ErrorCode::KernelFailed,
+            format!("the draft can't draft {right}: it's a cone whose axis isn't the pull"),
+            Some("faces.1"),
+            vec![right.clone()],
+            ADDED,
+            format!("leave {right} out, or draft it about a neutral plane square to its axis"),
         ),
         (
             add(r, Some(ElementRef::face(b))),
@@ -538,6 +580,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces.1"),
             vec![right.clone(), back.clone()],
+            ADDED,
+            tangent.clone(),
         ),
         (
             add(r, Some(ElementRef::face(b))),
@@ -548,6 +592,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces.1"),
             vec![right.clone(), back.clone()],
+            ADDED,
+            tangent,
         ),
         (
             add(r, Some(edge)),
@@ -558,6 +604,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces.1"),
             vec![right.clone(), edge_name.clone()],
+            ADDED,
+            smaller,
         ),
         (
             Refusal::DraftBuildRefused {
@@ -571,6 +619,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("angle"),
             vec![edge_name.clone()],
+            Some("BRepOffsetAPI_DraftAngle::Build: EdgeRecomputation"),
+            "make the angle smaller: drafted faces that would meet across the part, or shrink a face to nothing, can't be built".to_owned(),
         ),
         (
             Refusal::DraftFaceComesToAPoint { face: b, tip: 3 },
@@ -581,6 +631,10 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             Some("faces"),
             vec![back.clone(), edge_name.clone()],
+            None,
+            format!(
+                "leave {back} out, and any face that joins it smoothly, or end it short of its point with a face across it"
+            ),
         ),
         (
             Refusal::HistoryNotOneToOne {
@@ -596,6 +650,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
             None,
             vec![right.clone()],
+            None,
+            "report it with the document: a draft keeps the solid's faces, edges, and vertices, each modified into one of its own, and OCCT's result didn't".to_owned(),
         ),
         (
             Refusal::ResultNotOneSolid {
@@ -607,9 +663,29 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             "the kernel's draft of p0000001's solid made 2 solids, not one".to_owned(),
             None,
             Vec::new(),
+            None,
+            "make the angle smaller: a draft of one solid is one solid unless faces turned through it".to_owned(),
+        ),
+        // An exception OCCT threw, on a cube no seam explains: every listed face named, in
+        // face-number order, OCCT's words its cause.
+        (
+            Refusal::Occt {
+                operation: silico_protocol::Operation::Draft,
+                edges: Vec::new(),
+            },
+            None,
+            ErrorCode::KernelFailed,
+            format!(
+                "OCCT failed drafting {}, {}, {}, and {} of p0000001's solid 5° off the pull",
+                listed[0], listed[1], listed[2], listed[3]
+            ),
+            Some("faces"),
+            listed.clone(),
+            Some("OCCT couldn't build the draft"),
+            "draft the faces one at a time to find the one OCCT can't, and leave it out; if one face alone fails, report it with the document".to_owned(),
         ),
     ];
-    for (refusal, described, code, message, parameter, elements) in cases {
+    for (refusal, described, code, message, parameter, elements, cause, suggestion) in cases {
         let engine = engine();
         if let Some((number, description)) = described {
             describe_face(&engine, number, description);
@@ -628,6 +704,8 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
         assert_eq!(error.feature(), Some("d0000001"));
         assert_eq!(error.parameter(), parameter, "{refusal:?}: {error:?}");
         assert_eq!(error.elements(), elements, "{refusal:?}: {error:?}");
+        assert_eq!(error.cause(), cause, "{refusal:?}: {error:?}");
+        assert_eq!(error.suggestion(), Some(suggestion.as_str()), "{refusal:?}");
     }
 }
 
@@ -839,4 +917,43 @@ fn the_outline_writes_a_drafts_values_its_faces_and_its_neutral_face() {
             format!("  neutral \"{BOTTOM}\""),
         ]
     );
+}
+
+#[test]
+fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
+    // An exception no seam explains, on the cube: the step looks for two faces of one plane
+    // along every listed face's edges, and asks the kernel for its base's faces a batch at a
+    // time (one request for at most DESCRIBE_BATCH), never a face at a time, each request
+    // carrying the whole base.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| {
+        matches!(op, Op::Draft { .. }).then(|| {
+            Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Draft,
+                edges: Vec::new(),
+            })
+        })
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    let described: Vec<(u32, u32)> = engine
+        .kernel()
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::Describe {
+                kind: ElementKind::Face,
+                first,
+                count,
+                ..
+            } => Some((first, count)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(described, [(1, silico_protocol::DESCRIBE_BATCH)]);
 }

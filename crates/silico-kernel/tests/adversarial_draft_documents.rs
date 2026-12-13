@@ -122,6 +122,43 @@ fn a_neutral_face_past_a_kilometre_is_refused_naming_neutral() {
 }
 
 #[test]
+fn the_read_of_a_draft_whose_neutral_face_lies_past_a_kilometre_gives_no_neutral_plane() {
+    // Found by review: the read resolved the neutral face again by its own copy of the step's
+    // rules, which lacked the kilometre's, and gave a plane the step refused and never sent.
+    // Both now resolve it by one function: the read gives none, and the step's refusal as
+    // its one problem.
+    let model = built(&[
+        cube("b0000001", [0.0, 0.0, 999_995.0], 10.0),
+        draft(
+            "d0000001",
+            "b0000001",
+            &[
+                "b0000001.box.Face1",
+                "b0000001.box.Face2",
+                "b0000001.box.Face3",
+                "b0000001.box.Face4",
+            ],
+            "5",
+            "b0000001.box.Face6",
+            false,
+        ),
+    ]);
+    let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("d0000001")) else {
+        panic!("{:?}", model.outcome(&id("d0000001")));
+    };
+    let read = read(&model, &id("d0000001")).unwrap();
+    assert_eq!(read.neutral, None, "{read:#?}");
+    assert_eq!(read.problems, std::slice::from_ref(error), "{read:#?}");
+    assert_eq!(read.problems_total, 1);
+    // Its faces are read all the same, each with no state, since it didn't build.
+    assert_eq!(read.faces.len(), 4, "{read:#?}");
+    assert!(
+        read.faces.iter().all(|face| face.state.is_none()),
+        "{read:#?}"
+    );
+}
+
+#[test]
 fn a_drafted_solid_drafted_again_ends_at_the_new_angle_and_at_its_own_angle_changes_nothing() {
     // Decision 3: the angle is from the pull. The cube's sides drafted 5° about xy, then
     // drafted again by a second draft, by the same names (a draft renames nothing), at 10°:
