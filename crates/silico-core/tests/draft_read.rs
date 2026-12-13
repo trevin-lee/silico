@@ -851,3 +851,40 @@ fn the_current_model_is_read_after_an_edit_and_the_published_one_as_it_was_rebui
     assert_eq!(published.model.unwrap().revision, after);
     assert_eq!(published.result.unwrap().angle.degrees(), 7.0);
 }
+
+#[test]
+fn a_neutral_face_of_a_base_whose_description_failed_reads_why_as_elements_says_it() {
+    // The draft builds (its step asks for the neutral face alone), but the base's solid
+    // wasn't described whole, so the read has no kept description to read the face from: it
+    // reads no plane and no faces, and says why as `elements` says it of that solid, never a
+    // bug.
+    let engine = engine();
+    describe_face(
+        &engine,
+        numbers(&[TOP])[0],
+        plane([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward),
+    );
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::DescribeAll { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::KernelFailed, "the kernel couldn't describe it")
+        })
+    });
+    let four = sides();
+    let refs: Vec<&str> = four.iter().map(String::as_str).collect();
+    let model = published(&engine, &cube_draft(&refs, "5", TOP, false));
+    assert!(
+        matches!(
+            model.outcome(&id("d0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("d0000001"))
+    );
+    let read = read_of(&model, "d0000001");
+    assert_eq!(read.neutral, None, "{read:#?}");
+    assert!(read.faces.is_empty(), "{read:#?}");
+    assert_eq!(read.problems_total, 1, "{read:#?}");
+    let problem = &read.problems[0];
+    assert_eq!(problem.code(), ErrorCode::KernelFailed, "{problem:?}");
+    assert_eq!(problem.feature(), Some("p0000001"), "{problem:?}");
+}

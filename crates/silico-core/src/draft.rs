@@ -694,6 +694,30 @@ mod tests {
     }
 
     #[test]
+    fn a_neutral_faces_plane_is_its_point_and_its_normal_made_a_unit_its_zeros_positive() {
+        // The pull is sent as the kernel takes it and the step's key holds it: a unit, with
+        // no negative zero (`describe` may give one, as OCCT's frames carry its sign), so a
+        // face whose normal is −0 on an axis pulls exactly as one whose normal is +0.
+        let base = FeatureId::new("bbbbbbbb").unwrap();
+        let name = ElementName::new("bbbbbbbb.box.Face6").unwrap();
+        let top = |normal: [f64; 3]| FaceDescription {
+            surface: Surface::Plane {
+                normal,
+                location: [1.0, -2.0, 10.0],
+            },
+            area: 100.0,
+            centroid: [5.0, 5.0, 10.0],
+            orientation: silico_protocol::FaceOrientation::Forward,
+        };
+        let plane = neutral_face(&name, &base, &top([-0.0, -0.0, 2.0])).unwrap();
+        assert_eq!(plane.point, [1.0, -2.0, 10.0]);
+        assert_eq!(
+            plane.normal.map(f64::to_bits),
+            [0.0f64, 0.0, 1.0].map(f64::to_bits)
+        );
+    }
+
+    #[test]
     fn a_listed_face_is_named_as_written_and_another_by_the_bases_map_or_its_number() {
         let base = FeatureId::new("bbbbbbbb").unwrap();
         let map = ElementMap::primitive(
@@ -725,6 +749,20 @@ mod tests {
         let error = words(&map, &EdgeNames::default());
         assert_eq!(error.parameter(), Some("faces"));
         assert_eq!(error.elements(), ["bbbbbbbb.box.Face3"]);
+        // A listed face is named as the document writes it, though the map names it
+        // otherwise (a name written in FreeCAD's form, say); an edge of the same number is
+        // the map's.
+        let mut written = EdgeNames::default();
+        written.insert(3, 0, "Face3 as written");
+        let error = words(&map, &written);
+        assert_eq!(error.elements(), ["Face3 as written"]);
+        let draft = Draft {
+            base: &FeatureId::new("bbbbbbbb").unwrap(),
+            angle: Angle::from_ndeg(5_000_000_000),
+            map: &map,
+            faces: &written,
+        };
+        assert_eq!(draft.name(ElementRef::edge(3)), "bbbbbbbb.box.Edge3");
         // A face the map hasn't is named by its number.
         let base = FeatureId::new("bbbbbbbb").unwrap();
         let draft = Draft {
@@ -926,6 +964,22 @@ mod tests {
         // Facing the other way (a slot's far wall), or turned 1e-5 rad: not one plane.
         let facing = [front, plane([0.0, 1.0, 0.0], [7.0, 0.0, 3.0]), None, None];
         assert_eq!(seam_of(build(1), &facing), None);
+        // At SEAM_COSINE exactly (face 2's normal scaled so the dot is that value): not one
+        // plane, since the cosine must pass it.
+        let at_bound = [
+            front,
+            plane([0.0, -SEAM_COSINE, 0.0], [7.0, 0.0, 3.0]),
+            None,
+            None,
+        ];
+        assert_eq!(seam_of(build(1), &at_bound), None);
+        let past_bound = [
+            front,
+            plane([0.0, -(SEAM_COSINE + f64::EPSILON), 0.0], [7.0, 0.0, 3.0]),
+            None,
+            None,
+        ];
+        assert_eq!(seam_of(build(1), &past_bound), at_1);
         let turned = [
             front,
             plane([1e-5, -(1.0f64 - 1e-10).sqrt(), 0.0], [7.0, 0.0, 3.0]),
