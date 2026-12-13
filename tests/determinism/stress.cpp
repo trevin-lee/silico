@@ -2136,9 +2136,14 @@ DraftCase hardDraft(int variant, Rng& r) {
     default: {
       double major = r.uni(6, 10), minor = r.uni(2, major - 1);
       TopoDS_Shape torus = BRepPrimAPI_MakeTorus(gp_Ax2(ax.Location(), ax.XDirection()), major, minor).Shape();
-      gp_Ax2 base(ax.Location().Translated(gp_Vec(z) * r.uni(2, 8) + gp_Vec(ax.XDirection()) * r.uni(-2, 2)), z);
+      // Each draw its own statement, in the order the pinned clang evaluated them when the
+      // reference was recorded (left to right): an operator's operands and a call's
+      // arguments are unsequenced, so another compiler could draw them in another order.
+      double up = r.uni(2, 8), across = r.uni(-2, 2);
+      gp_Ax2 base(ax.Location().Translated(gp_Vec(z) * up + gp_Vec(ax.XDirection()) * across), z);
       double height = r.uni(8, 16);
-      TopoDS_Shape s = BRepAlgoAPI_Fuse(torus, BRepPrimAPI_MakeCone(base, r.uni(1, 3), r.uni(1, 4), height).Shape()).Shape();
+      double bottom = r.uni(1, 3), top = r.uni(1, 4);
+      TopoDS_Shape s = BRepAlgoAPI_Fuse(torus, BRepPrimAPI_MakeCone(base, bottom, top, height).Shape()).Shape();
       TopTools_IndexedMapOfShape all;
       TopExp::MapShapes(s, TopAbs_FACE, all);
       int face = 1 + r.pick(all.Extent());
