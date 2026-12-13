@@ -1,0 +1,344 @@
+{
+  "request": {
+    "$defs": {
+      "FeatureId": {
+        "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
+      "ModelChoice": {
+        "description": "Which model to read: the current one, or the newest published.",
+        "oneOf": [
+          {
+            "const": "current",
+            "description": "The session's current revision's model, rebuilt if it isn't yet: what an agent that\njust edited reads.",
+            "type": "string"
+          },
+          {
+            "const": "published",
+            "description": "The newest model published, which may be an older revision's, read at once: what a\nUI reads while a rebuild runs.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`plane`'s request: a construction plane as the model named placed it.",
+    "properties": {
+      "model": {
+        "$ref": "#/$defs/ModelChoice"
+      },
+      "plane": {
+        "$ref": "#/$defs/FeatureId",
+        "description": "The construction plane, by its feature's ID."
+      },
+      "session": {
+        "description": "The session's ID, as `open` gave it.",
+        "pattern": "^s[1-9][0-9]*$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "model",
+      "plane",
+      "session"
+    ],
+    "title": "PlaneRequest",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "AxisToken": {
+        "description": "A global axis, signed, as a sketch on a face names its x.",
+        "enum": [
+          "+x",
+          "-x",
+          "+y",
+          "-y",
+          "+z",
+          "-z"
+        ],
+        "type": "string"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+        "properties": {
+          "advice": {
+            "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+            "enum": [
+              "change_the_values",
+              "simplify_or_wait",
+              "try_again",
+              "try_once_more",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidates": {
+            "description": "What might have been meant, such as the names nearest one that found nothing.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cause": {
+            "description": "What lay under it, such as the kernel's own failure, if known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+            "enum": [
+              "invalid_input",
+              "kernel_failed",
+              "worker_crashed",
+              "worker_timeout",
+              "protocol_error",
+              "internal",
+              "invalid_result",
+              "resource_exhausted",
+              "drift",
+              "io_failed",
+              "reference_broken",
+              "over_constrained",
+              "solve_failed",
+              "conflict",
+              "worker_unavailable",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "elements": {
+            "description": "The elements at fault, by name: the first of them, if there are many.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "elements_total": {
+            "description": "How many elements are at fault, listed or not.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feature": {
+            "description": "The ID of the feature at fault, if one is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "What went wrong, in a sentence.",
+            "type": "string"
+          },
+          "parameter": {
+            "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ranking": {
+            "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+            "items": {
+              "$ref": "#/$defs/Rank"
+            },
+            "type": "array"
+          },
+          "suggestion": {
+            "description": "What to do about it, if Silico can say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "advice",
+          "candidates",
+          "cause",
+          "code",
+          "elements",
+          "elements_total",
+          "feature",
+          "message",
+          "parameter",
+          "ranking",
+          "suggestion"
+        ],
+        "type": "object"
+      },
+      "FeatureId": {
+        "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
+      "Nearest": {
+        "additionalProperties": false,
+        "description": "A candidate's element numbered nearest a broken name by number.",
+        "properties": {
+          "element": {
+            "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+            "type": "string"
+          },
+          "gap": {
+            "description": "How many numbers apart it and the broken name are.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "element",
+          "gap"
+        ],
+        "type": "object"
+      },
+      "PlacedPlane": {
+        "additionalProperties": false,
+        "description": "A placed construction plane: every point p with normal · p = offset, and the frame of a\nsketch on it whose `x` is left out (docs/ports/attacher.md, F1 and F2).",
+        "properties": {
+          "default_x": {
+            "$ref": "#/$defs/AxisToken",
+            "description": "The global axis a sketch on it takes as its x when `add_feature` leaves `plane.x`\nout (F1's token for its normal)."
+          },
+          "normal": {
+            "description": "Its normal, a unit vector, the plane's `reversed` taken: the normal a sketch on it,\nand a plane built on it, take.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "offset": {
+            "description": "Its signed distance from the model's origin along its normal (mm).",
+            "type": "number"
+          },
+          "origin": {
+            "description": "The point of it nearest the model's origin, normal times offset (mm): the origin of\na sketch on it.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "x": {
+            "description": "That sketch's x: `default_x`'s axis projected onto the plane, a unit vector.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "y": {
+            "description": "That sketch's y, normal × x, a unit vector.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "default_x",
+          "normal",
+          "offset",
+          "origin",
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "Rank": {
+        "additionalProperties": false,
+        "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+        "properties": {
+          "nearest": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Nearest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+          },
+          "same_feature": {
+            "description": "Whether the candidate is an element of the broken name's own feature.",
+            "type": "boolean"
+          },
+          "shared": {
+            "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unshared": {
+            "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nearest",
+          "same_feature",
+          "shared",
+          "unshared"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`plane`'s result: the construction plane as the model's rebuild placed it, for the app to\ndraw and pick and for an agent to check where it landed before sketching on it.",
+    "properties": {
+      "placed": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PlacedPlane"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Where the rebuild placed it: null when it didn't (a reference broken, or one that\ncan't make a plane, or a plane past a sketch plane's reach, or a feature it uses that\ndidn't build); `plane_problem` says why."
+      },
+      "plane": {
+        "$ref": "#/$defs/FeatureId",
+        "description": "The plane, by its feature's ID."
+      },
+      "plane_problem": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Error"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Why `placed` is null: the rebuild's one error for the plane, as `check` and a read of\na feature's solid give it: a reference broken (`reference_broken`, with candidates,\non the field that holds it, such as `method.from`); a reference that can't make a\nplane, or a plane past a sketch plane's reach (`invalid_input` on the field at\nfault); the feature it's blocked on, if one it uses didn't build; or the worker's\nfailure describing a solid it names. Null when the rebuild placed it."
+      }
+    },
+    "required": [
+      "placed",
+      "plane",
+      "plane_problem"
+    ],
+    "title": "PlaneResult",
+    "type": "object"
+  }
+}

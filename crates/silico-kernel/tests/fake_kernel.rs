@@ -763,12 +763,29 @@ fn the_fakes_helix_box_reaches_its_farthest_corner_and_its_steepness_reads_its_c
             );
         }
     }
-    // A square x 9 to 11, z -1 to 1, about the z axis through (2, 0, 0): its centre 8 from the
-    // axis, so a pitch of 150 × 8 = 1200 at most: 1199 builds, 1201 is too steep.
+    // The same square, z 2 to 4, about the z axis through (2, 0, 0): its corners from that
+    // point x 7 to 9 and z 2 to 4, the farthest (9, 0, 4), √97 from it; the centre (2, 0, 13),
+    // on the axis, 3 + 10 up. (From the point's mirror, the farthest would be √185.)
     let off = Axis {
         origin: [2.0, 0.0, 0.0],
         direction: [0.0, 0.0, 1.0],
     };
+    let reach = 97f64.sqrt() + 10.0;
+    let swept = sweep(&square([9.0, 11.0], [2.0, 4.0]), off, 5.0).unwrap();
+    let summary = done(fake.submit(fake.generation(), KernelRequest::summarize(&swept.shape)));
+    let [low, high] = summary.bounds.unwrap();
+    let want = [
+        [2.0 - reach, -reach, 13.0 - reach],
+        [2.0 + reach, reach, 13.0 + reach],
+    ];
+    for k in 0..3 {
+        assert!(
+            (low[k] - want[0][k]).abs() <= 1e-12 && (high[k] - want[1][k]).abs() <= 1e-12,
+            "off the origin: the box [{low:?}, {high:?}], by hand {want:?}"
+        );
+    }
+    // A square x 9 to 11, z -1 to 1, about the same axis: its centre 8 from the axis, so a
+    // pitch of 150 × 8 = 1200 at most: 1199 builds, 1201 is too steep.
     let centred = square([9.0, 11.0], [-1.0, 1.0]);
     assert!(sweep(&centred, off, 1199.0).is_ok());
     let error = sweep(&centred, off, 1201.0).unwrap_err();

@@ -77,13 +77,16 @@ pub(crate) enum Resolved {
     Waits(FeatureId),
 }
 
-/// What became of a sketch's face.
+/// What became of a sketch's face, or of a construction plane's references
+/// (docs/ports/construction-planes.md, section 7.4): placed, or why not, alike.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Placed {
     /// Found, and the sketch's frame worked out from it.
     Frame(FaceFrame),
-    /// The face's reference is broken, or its axis is parallel to it: a `reference_broken`
-    /// error on the sketch, with candidates.
+    /// A plane's references found, and the plane worked out from them: never a sketch's.
+    Plane(crate::plane::PlaneAt),
+    /// The face's reference is broken, or its axis is parallel to it (or a plane's reference
+    /// is broken): a `reference_broken` error on the sketch (or plane), with candidates.
     Broken(Error),
     /// A live solid it might be in failed or was blocked: blocked on the first one's root,
     /// `on`, through each such solid's feature, `through` (in the order looked in), which
@@ -146,22 +149,72 @@ pub(crate) fn default_x<'a>(
     others: &dyn Fn() -> Vec<Live<'a>>,
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
 ) -> Defaulted {
-    match found_face(sketch, face.as_str(), related, others, makers) {
+    let seeker = Seeker::sketch(sketch);
+    match found_element(
+        &seeker,
+        face.as_str(),
+        ElementKind::Face,
+        related,
+        others,
+        makers,
+    ) {
         Ok(Found::Plane { normal, .. }) => Defaulted::X(AxisToken::default_x(normal)),
+        // A face is found as a plane or not at all.
+        Ok(Found::Edge(_) | Found::Vertex(_)) => Defaulted::Refused(Placed::Failed(
+            silico_bug("a sketch's face was found as another kind of element")
+                .with_feature(sketch.as_str()),
+        )),
         Ok(Found::Not(placed)) => Defaulted::Refused(placed),
         Ok(Found::Undescribed(error)) => Defaulted::Undescribed(error),
         Err(on) => Defaulted::Waits(on),
     }
 }
 
-/// What a sketch's face is found to be among the solids live at its place ([`found_face`]).
-enum Found {
+/// Who looks for an element among the solids live at its place, and where the name is
+/// stored: a sketch's face (`plane.face`), or one of a construction plane's references
+/// (docs/ports/construction-planes.md, section 7.4), so a refusal names the field and says
+/// whose place it was looked for at.
+pub(crate) struct Seeker<'s> {
+    /// The sketch or plane.
+    pub(crate) feature: &'s FeatureId,
+    /// The field the name is stored in, as a refusal names it.
+    pub(crate) parameter: String,
+    /// What the feature is: `sketch` or `plane`.
+    pub(crate) noun: &'static str,
+}
+
+impl<'s> Seeker<'s> {
+    /// A sketch looking for its face, `plane.face`.
+    pub(crate) fn sketch(sketch: &'s FeatureId) -> Self {
+        Seeker {
+            feature: sketch,
+            parameter: "plane.face".to_owned(),
+            noun: "sketch",
+        }
+    }
+
+    /// The plane `plane` looking for the element its `field` names.
+    pub(crate) fn plane(plane: &'s FeatureId, field: crate::document::NameField) -> Self {
+        Seeker {
+            feature: plane,
+            parameter: field.to_string(),
+            noun: "plane",
+        }
+    }
+}
+
+/// What an element is found to be among the solids live at its place ([`found_element`]).
+pub(crate) enum Found {
     /// A face OCCT types a plane: its unit normal, out of its solid, and a point on it.
     Plane {
         normal: [f64; 3],
         location: [f64; 3],
     },
-    /// Not found, or not a face a sketch can sit on: why, as the sketch's placing.
+    /// An edge, as `describe` gives it.
+    Edge(silico_protocol::EdgeDescription),
+    /// A vertex's point.
+    Vertex([f64; 3]),
+    /// Not found, or not a face a sketch or plane can sit on: why, as the sketch's placing.
     Not(Placed),
     /// Found in a solid that couldn't be described: why, as the solid's own read has it.
     Undescribed(Error),
@@ -176,17 +229,26 @@ fn placed<'a>(
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
 ) -> Result<Placed, FeatureId> {
     let text = plane.face.as_str();
-    let (normal, location) = match found_face(sketch, text, related, others, makers)? {
-        Found::Plane { normal, location } => (normal, location),
-        Found::Not(placed) => return Ok(placed),
-        // As met: describing the solid, which names no feature of its own. A read of the
-        // sketch names it, the feature the fault stopped (`elements::worded_of`).
-        Found::Undescribed(error) => return Ok(Placed::Failed(error)),
-    };
+    let seeker = Seeker::sketch(sketch);
+    let (normal, location) =
+        match found_element(&seeker, text, ElementKind::Face, related, others, makers)? {
+            Found::Plane { normal, location } => (normal, location),
+            // A face is found as a plane or not at all.
+            Found::Edge(_) | Found::Vertex(_) => {
+                return Ok(Placed::Failed(
+                    silico_bug("a sketch's face was found as another kind of element")
+                        .with_feature(sketch.as_str()),
+                ));
+            }
+            Found::Not(placed) => return Ok(placed),
+            // As met: describing the solid, which names no feature of its own. A read of the
+            // sketch names it, the feature the fault stopped (`elements::worded_of`).
+            Found::Undescribed(error) => return Ok(Placed::Failed(error)),
+        };
     Ok(match frame(normal, location, plane.x, plane.reversed) {
         Ok(frame) => Placed::Frame(frame),
         Err(FaceFrameError::AxisAlongNormal(off)) => {
-            Placed::Broken(parallel(sketch, plane, normal, off))
+            Placed::Broken(parallel(sketch, plane.x, normal, off, On::Face))
         }
         // A normal that isn't a unit to `describe`'s tolerance (or not finite): the kernel
         // described the face badly, a fault in Silico, not the document's.
@@ -217,21 +279,24 @@ fn placed<'a>(
     })
 }
 
-/// The face `text` names of the sketch `sketch`, among the solids live at its place
-/// (`related`, those that can hold it, and `others`, read for a broken name's candidates),
-/// as [`place`] says: a face OCCT types a plane, or why it's none a sketch can sit on; or
-/// the feature whose solid it waits for.
-fn found_face<'a>(
-    sketch: &FeatureId,
+/// The element of `kind` that `text` names, which `seeker` stores, among the solids live at
+/// its place (`related`, those that can hold it, and `others`, read for a broken name's
+/// candidates), as [`place`] says: a face OCCT types a plane (a face of any other surface is
+/// refused: a sketch or a plane sits only on a plane), an edge, or a vertex; or why it's none
+/// the seeker can take; or the feature whose solid it waits for.
+pub(crate) fn found_element<'a>(
+    seeker: &Seeker<'_>,
     text: &str,
+    kind: ElementKind,
     related: &[Live<'a>],
     others: &dyn Fn() -> Vec<Live<'a>>,
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
 ) -> Result<Found, FeatureId> {
-    // The sketch's refusal of the face for `why`, its candidates the caller's to give.
-    let face_refused = |why: &str| {
-        refused("plane.face", text, why, ElementKind::Face).with_feature(sketch.as_str())
-    };
+    let feature = seeker.feature;
+    let noun = seeker.noun;
+    // The seeker's refusal of the element for `why`, its candidates the caller's to give.
+    let element_refused =
+        |why: &str| refused(&seeker.parameter, text, why, kind).with_feature(feature.as_str());
     let broken = |error: Error| Found::Not(Placed::Broken(error));
     let solids = built(related);
     let maps: Vec<&ElementMap> = solids.iter().map(|(map, _)| *map).collect();
@@ -248,24 +313,28 @@ fn found_face<'a>(
             .copied()
             .chain(built(&others).into_iter().map(|(map, _)| map))
             .collect();
-        Ok(broken(face_refused(why).with_ranked(
-            Candidates::of(&every, ElementKind::Face).of_name(name),
-        )))
+        Ok(broken(
+            element_refused(why).with_ranked(Candidates::of(&every, kind).of_name(name)),
+        ))
     };
     // Read as a fillet's edge is (`references::look_up`): only the related solids built can
     // hold it.
-    let (description, element, name) = match look_up(text, ElementKind::Face, &maps, makers) {
+    let (description, element, name) = match look_up(text, kind, &maps, makers) {
         Lookup::Found { map, element, name } => match solids.get(map) {
             Some((_, description)) => (*description, element, name),
             None => {
                 return Ok(Found::Not(Placed::Failed(
-                    silico_bug("a face was found in a solid that isn't among those searched")
-                        .with_feature(sketch.as_str()),
+                    silico_bug(&format!(
+                        "{} was found in a solid that isn't among those searched",
+                        kind.a_word()
+                    ))
+                    .with_feature(feature.as_str()),
                 )));
             }
         },
-        // The gate refuses a face that isn't a name: not reached from a checked document.
-        Lookup::Refused { why, name: None } => return Ok(broken(face_refused(&why))),
+        // The gate refuses a reference that isn't a name: not reached from a checked
+        // document.
+        Lookup::Refused { why, name: None } => return Ok(broken(element_refused(&why))),
         // Found, by an unstable name or as another kind of element.
         Lookup::Refused {
             why,
@@ -291,9 +360,12 @@ fn found_face<'a>(
                 }));
             }
             let why = retyped.unwrap_or_else(|| {
-                "names no face of the solids live at the sketch's place: it isn't one of the \
-                 faces they're made from, or an edit before this sketch removed or remade it"
-                    .to_owned()
+                format!(
+                    "names no {} of the solids live at the {noun}'s place: it isn't one of the \
+                     {} they're made from, or an edit before this {noun} removed or remade it",
+                    kind.word(),
+                    kind.plural()
+                )
             });
             return refusal(&why, &name);
         }
@@ -302,16 +374,35 @@ fn found_face<'a>(
         Ok(description) => *description,
         Err(error) => return Ok(Found::Undescribed(error.clone())),
     };
-    let face = element
-        .index
-        .checked_sub(1)
-        .and_then(|i| description.faces.get(i as usize));
-    let Some(face) = face else {
-        return Ok(Found::Not(Placed::Failed(
-            silico_bug("a face's name found it in a solid whose description hasn't it")
-                .with_feature(sketch.as_str())
-                .with_elements([cut_short(text)]),
-        )));
+    let unlisted = || {
+        Ok(Found::Not(Placed::Failed(
+            silico_bug(&format!(
+                "{}'s name found it in a solid whose description hasn't it",
+                kind.a_word()
+            ))
+            .with_feature(feature.as_str())
+            .with_elements([cut_short(text)]),
+        )))
+    };
+    let at = element.index.checked_sub(1).map(|i| i as usize);
+    let face = match kind {
+        ElementKind::Face => match at.and_then(|i| description.faces.get(i)) {
+            Some(face) => face,
+            None => return unlisted(),
+        },
+        ElementKind::Edge => {
+            return match at.and_then(|i| description.edges.get(i)) {
+                Some(edge) => Ok(Found::Edge(edge.clone())),
+                None => unlisted(),
+            };
+        }
+        ElementKind::Vertex => {
+            return match at.and_then(|i| description.vertices.get(i)) {
+                Some(point) => Ok(Found::Vertex(*point)),
+                None => unlisted(),
+            };
+        }
+        ElementKind::Solid => return unlisted(),
     };
     let Surface::Plane { normal, location } = face.surface else {
         // Its candidates are read from every live solid, so the refusal waits until each
@@ -321,10 +412,15 @@ fn found_face<'a>(
             return Err(on);
         }
         let what = crate::elements::surface_type(&face.surface).word();
+        let sits = if noun == "sketch" {
+            "a sketch sits only on a face typed a plane"
+        } else {
+            "a plane is built only on a face typed a plane"
+        };
         // The planar faces, by a rule of their own: unranked.
         return Ok(broken(
-            face_refused(&format!(
-                "names a face that isn't planar: OCCT types its surface a {what}, and a sketch sits only on a face typed a plane"
+            element_refused(&format!(
+                "names a face that isn't planar: OCCT types its surface a {what}, and {sits}"
             ))
             .with_candidates(planar_faces(&name, related, &others)),
         ));
@@ -405,15 +501,37 @@ pub(crate) fn beyond_reach(
     })
 }
 
-/// The refusal of a sketch whose axis `plane.x` leaves its face of normal `normal` only
-/// `off` (under [`MIN_AXIS_OFF_NORMAL`]): `reference_broken` on `plane.x`, the tokens that work the
-/// candidates.
-fn parallel(sketch: &FeatureId, plane: &FacePlane, normal: [f64; 3], off: f64) -> Error {
-    let word = plane.x.word();
+/// What a sketch is drawn on, for a refusal's words: a planar face, or a construction plane by
+/// its ID.
+#[derive(Clone, Copy)]
+pub(crate) enum On<'a> {
+    Face,
+    Plane(&'a FeatureId),
+}
+
+/// The refusal of a sketch whose axis `x` (its `plane.x`) leaves the face or plane it's on,
+/// of normal `normal`, only `off` (under [`MIN_AXIS_OFF_NORMAL`]): `reference_broken` on
+/// `plane.x`, the tokens that work the candidates.
+pub(crate) fn parallel(
+    sketch: &FeatureId,
+    x: AxisToken,
+    normal: [f64; 3],
+    off: f64,
+    on: On<'_>,
+) -> Error {
+    let word = x.word();
+    let (whose, onto, what) = match on {
+        On::Face => ("the face's".to_owned(), "the face", "the face's normal"),
+        On::Plane(plane) => (
+            format!("plane {plane}'s"),
+            "the plane",
+            "the plane's normal",
+        ),
+    };
     Error::new(
         ErrorCode::ReferenceBroken,
         format!(
-            "plane.x, \"{word}\", is parallel to the face's normal {normal:?}: projected onto the face it leaves {}, under the {} a sketch's x needs",
+            "plane.x, \"{word}\", is parallel to {whose} normal {normal:?}: projected onto {onto} it leaves {}, under the {} a sketch's x needs",
             silico_protocol::format_number(off),
             silico_protocol::format_number(MIN_AXIS_OFF_NORMAL)
         ),
@@ -422,9 +540,9 @@ fn parallel(sketch: &FeatureId, plane: &FacePlane, normal: [f64; 3], off: f64) -
     .with_parameter("plane.x")
     .with_element(word)
     .with_candidates(working_tokens(normal))
-    .with_suggestion(
-        "give plane.x one of the candidates, an axis that isn't the face's normal: none is taken for it",
-    )
+    .with_suggestion(format!(
+        "give plane.x one of the candidates, an axis that isn't {what}: none is taken for it"
+    ))
 }
 
 /// The planar faces of the live solids built, `related` and `others`, by their stable

@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "s0000001 is a sketch, not a construction plane", "feature": null, "elements": [], "elements_total": 0, "parameter": "plane", "cause": null, "suggestion": "name a construction plane of the document, by its ID", "candidates": ["w0000001", "w0000002", "w0000003", "w0000004"], "ranking": [], "advice": null}

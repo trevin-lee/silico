@@ -5,6 +5,7 @@
 #[path = "common/client.rs"]
 mod client;
 
+mod adversarial_plane_read;
 mod adversarial_server;
 mod adversarial_sketch_edits;
 mod adversarial_sketch_read;
