@@ -51,6 +51,7 @@ fn main() -> std::process::ExitCode {
         | Op::Boolean { .. }
         | Op::Copies { .. }
         | Op::ThickSolid { .. }
+        | Op::Draft { .. }
         | Op::Extrude { .. }
         | Op::Revolve { .. }
         | Op::MakeFaces(_)
@@ -64,7 +65,12 @@ fn main() -> std::process::ExitCode {
             ) =>
         {
             let mut reply = worker::handle(op)?;
-            if let Reply::Built(built) = &mut reply {
+            let built = match &mut reply {
+                Reply::Built(built) => Some(built),
+                Reply::Drafted(drafted) => Some(&mut drafted.built),
+                _ => None,
+            };
+            if let Some(built) = built {
                 if misbehavior == Some(Misbehavior::HistoryForNoInputs) {
                     built.history.inputs.clear();
                 } else if let Some(input) = built.history.inputs.first_mut() {

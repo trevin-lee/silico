@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 60
-# helices built by the kernel's recipe) 10 times against the OCCT built by build.sh and
-# requires every run to match the committed reference byte for byte, and every helix to
-# match its volume by hand (check-helix-hand.py).
+# helices, 131 sweeps, the lofts, and 102 drafts, built by the kernel's recipes) 10 times
+# against the OCCT built by build.sh and requires every run to match the committed reference
+# byte for byte, every helix to match its volume by hand (check-helix-hand.py), every sweep
+# its values by hand (check-sweep-hand.py), every fixed loft its values (check-loft-hand.py),
+# and the drafts the port note probed their values by hand (check-draft-hand.py).
 #
 # Run through pixi:  pixi run stress
 set -euo pipefail
@@ -52,5 +54,8 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 python3 -I "$dir/check-helix-hand.py" "$work/run1.json"
+python3 -I "$dir/check-sweep-hand.py" "$work/run1.json"
+python3 -I "$dir/check-loft-hand.py" "$work/run1.json"
+python3 -I "$dir/check-draft-hand.py" "$work/run1.json"
 cases=$(grep -c '^  ,\{0,1\}"' "$reference")
 echo "stress: $runs of $runs runs match the reference byte for byte ($cases cases)"

@@ -651,7 +651,7 @@ fn a_stored_names_makers_are_every_feature_it_writes_once_each_in_order() {
             .features
             .iter()
             .find(|f| f.id == *id)
-            .map(|f| Maker::of(&f.operation))
+            .and_then(|f| Maker::of(&f.operation))
     };
     let name = Name::parse(
         "p0000001.pad.Edge(G s0000001.sketch.Vertex.pa000004)",
@@ -1088,7 +1088,7 @@ mod hostile {
                 .features
                 .iter()
                 .find(|f| f.id == *id)
-                .map(|f| Maker::of(&f.operation))
+                .and_then(|f| Maker::of(&f.operation))
         };
         for (text, expected) in [
             ("aaaaaaaa.box.Edge1", &["aaaaaaaa"][..]),

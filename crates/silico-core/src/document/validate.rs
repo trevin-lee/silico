@@ -15,8 +15,11 @@
 //! ends the solve brings together) is the rebuild's. A hole (docs/ports/hole.md, section
 //! 7.5) drills a sketch before it, which has a point that isn't construction and at most a
 //! thousand, and its values are in range and, for a blind hole, draw a profile the kernel
-//! takes (`crate::hole`). A feature that depends on a suppressed one is suppressed too
-//! (`suppression`).
+//! takes (`crate::hole`). A construction plane (docs/ports/construction-planes.md, section
+//! 7.5) has its values in range and no fingerprint, and every plane named by its ID (a
+//! sketch's `plane.feature`, a plane's `method.from`, a mirror's `plane`) is a plane before
+//! the feature naming it; a plane has no elements, so no name may name one of its. A feature
+//! that depends on a suppressed one is suppressed too (`suppression`).
 
 use silico_protocol::{ChamferSize, MAX_LENGTH, check_fillet_radius, check_offset, format_number};
 
@@ -389,11 +392,79 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 });
             }
         }
+        // A plane's values on their own (docs/ports/construction-planes.md, section 7.5); and
+        // no fingerprint, since it makes no solid to measure.
+        if let Operation::Plane { method, .. } = &feature.operation {
+            for (parameter, message, suggestion) in
+                super::plane::values_refused(&label(index), method)
+            {
+                problems.add(|| refuse(&parameter, message, suggestion));
+            }
+            if feature.fingerprint.is_some() {
+                problems.add(|| {
+                    refuse(
+                        "fingerprint",
+                        "a plane has a fingerprint, but it makes no solid to measure".to_owned(),
+                        "remove the plane's fingerprint".to_owned(),
+                    )
+                });
+            }
+        }
+        // The planes it names by ID (a sketch's `plane.feature`, a plane's `method.from`, a
+        // mirror's `plane`): each a plane before it, used, not consumed (section 7.2).
+        for (field, target) in feature.operation.planes() {
+            let shown_id = shown(target.as_str());
+            match holder(target) {
+                None => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field}, {shown_id}, isn't the ID of any feature"),
+                        "use the ID of a plane before this feature, as the outline lists it"
+                            .to_owned(),
+                    )
+                }),
+                Some(used) if used == index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field}, {shown_id}, is this feature: a feature can't use itself"),
+                        "use the ID of a plane before this feature".to_owned(),
+                    )
+                }),
+                Some(used) if !matches!(features[used].operation, Operation::Plane { .. }) => {
+                    problems.add(|| {
+                        refuse(
+                            field,
+                            format!(
+                                "{field}, {shown_id}, is {}, a {}, not a plane: only a plane feature is named by its ID here",
+                                described(used),
+                                features[used].operation.type_name()
+                            ),
+                            "use the ID of a plane before this feature, or name a planar face of its solid by its stable name"
+                                .to_owned(),
+                        )
+                    });
+                }
+                Some(used) if used > index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!(
+                            "{field}, {shown_id}, is {}, a plane after this one: a feature may use only features before it",
+                            described(used)
+                        ),
+                        format!(
+                            "move {} before this {what}, or use another plane",
+                            label(used)
+                        ),
+                    )
+                }),
+                Some(_) => {}
+            }
+        }
         let makers = |id: &FeatureId| {
             holder(id)
                 .filter(|&h| h < index)
                 .and_then(|h| features.get(h))
-                .map(|f| Maker::of(&f.operation))
+                .and_then(|f| Maker::of(&f.operation))
         };
         // Each name's first place, to say which an edge named twice repeats.
         let mut first_place: std::collections::BTreeMap<&str, usize> =
@@ -412,6 +483,12 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 None if matches!(field, NameField::Removed(_)) => {
                     "write the face's name as Silico names it (feature.type.Face(...)), of the face of the base's solid to remove"
                 }
+                None if matches!(field, NameField::Point(_)) => {
+                    "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it"
+                }
+                None if matches!(field, NameField::SquareTo) => {
+                    "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it"
+                }
                 None => {
                     "write the edge's name as Silico names it (feature.type.Edge(...)), of a feature before this one"
                 }
@@ -422,6 +499,45 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
+                continue;
+            }
+            // An element of a plane, which has none: a plane is named by its ID. A name that
+            // begins with one is refused so; one that holds one deeper (a source's, which the
+            // parser finds no maker for) is too, once it doesn't parse.
+            let plane_before = |at: &usize| {
+                *at < index && matches!(features[*at].operation, Operation::Plane { .. })
+            };
+            let named_plane = super::model::leading_feature(stored)
+                .and_then(|plane| holder(&plane))
+                .filter(plane_before)
+                .or_else(|| {
+                    Name::parse(stored.as_str(), &makers).err()?;
+                    // Each ID written before a dot, as a maker's is.
+                    let text = stored.as_str();
+                    text.match_indices('.').find_map(|(dot, _)| {
+                        let start = dot.checked_sub(ID_LENGTH)?;
+                        let id = FeatureId::new(text.get(start..dot)?)?;
+                        holder(&id).filter(plane_before)
+                    })
+                });
+            if let Some(at) = named_plane {
+                let plane = &features[at].id;
+                problems.add(|| {
+                    let instead = if matches!(field, NameField::From | NameField::Plane) {
+                        format!("write {plane} alone to use the plane")
+                    } else {
+                        format!("name an element of a solid; {plane} is used by its ID alone")
+                    };
+                    refuse(
+                        &parameter,
+                        format!(
+                            "{parameter}, {}, names an element of {}, a plane, which has none: a plane is named by its ID",
+                            shown(stored.as_str()),
+                            label(at)
+                        ),
+                        instead,
+                    )
+                });
                 continue;
             }
             match Name::parse(stored.as_str(), &makers) {
@@ -765,7 +881,7 @@ fn made_of_sketch(
                 && base.operation.sketch() == Some(&sketch)
                 && matches!(base.operation.made(), super::Made::Sweep(_)) =>
         {
-            let word = Maker::of(&base.operation).type_word();
+            let word = Maker::of(&base.operation).map_or("", |maker| maker.type_word().word());
             let at_its_plane = matches!(
                 base.operation.extent(),
                 Some(
@@ -816,10 +932,24 @@ impl PatternField {
             ),
             NameField::Plane => (
                 "xy, xz, or yz",
-                "give xy, xz, or yz (the origin's planes), or name a planar face",
-                "name a planar face, as elements or query gives it, or give xy, xz, or yz",
+                "give xy, xz, or yz (the origin's planes), a plane's ID, or name a planar face",
+                "name a planar face, as elements or query gives it, or give xy, xz, yz, or a plane's ID",
             ),
-            NameField::Edge(_) | NameField::Face | NameField::Removed(_) => return None,
+            NameField::From => (
+                "xy, xz, yz, or a plane's ID",
+                "give xy, xz, or yz (the origin's planes), a plane's ID, or name a planar face",
+                "name a planar face, as elements or query gives it, or give xy, xz, yz, or a plane's ID",
+            ),
+            NameField::Hinge => (
+                "x, y, or z",
+                "give x, y, or z (the model's axes through the origin), or name a straight edge",
+                "name a straight edge, as elements or query gives it, or give x, y, or z",
+            ),
+            NameField::Edge(_)
+            | NameField::Face
+            | NameField::Removed(_)
+            | NameField::Point(_)
+            | NameField::SquareTo => return None,
         };
         Some(PatternField {
             field,
@@ -858,19 +988,35 @@ impl PatternField {
                     format!("give the plane's normal, {normal}, or {named}"),
                 ))
             }
-            NameField::Plane => {
+            NameField::Plane | NameField::From => {
                 let square = super::OriginAxis::new(text)?.square_plane();
+                let is = if self.field == NameField::Plane {
+                    "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
+                } else {
+                    "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
+                };
                 Some((
-                    format!(
-                        "{parameter}, {shown}, is an origin axis: a mirror plane is xy, xz, yz, or a planar face by its name"
-                    ),
+                    format!("{parameter}, {shown}, is an origin axis: {is}"),
                     format!(
                         "give the plane square to it, {}, or name a planar face",
                         square.as_str()
                     ),
                 ))
             }
-            NameField::Edge(_) | NameField::Face | NameField::Removed(_) => None,
+            NameField::Hinge => {
+                super::pattern::origin_plane(text)?;
+                Some((
+                    format!(
+                        "{parameter}, {shown}, is an origin plane: a hinge is x, y, or z, or a straight edge by its name"
+                    ),
+                    "give x, y, or z, an axis lying in the plane the angle is measured from, or name a straight edge".to_owned(),
+                ))
+            }
+            NameField::Edge(_)
+            | NameField::Face
+            | NameField::Removed(_)
+            | NameField::Point(_)
+            | NameField::SquareTo => None,
         }
     }
 }
