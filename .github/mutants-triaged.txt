@@ -409,11 +409,6 @@ crates/silico-protocol/src/faces.rs | FaceFrame::on_plane | replace > with >= | 
 crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
 crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
 crates/silico-core/src/plane.rs | PlaneAt::frame | replace * with / | #668
-crates/silico-core/src/plane.rs | square_to | replace * with + | #668
-crates/silico-core/src/plane.rs | square_to | replace * with + | #668
-crates/silico-core/src/plane.rs | square_to | replace - with + | #668
-crates/silico-core/src/plane.rs | square_to | replace - with / | #668
-crates/silico-core/src/plane.rs | square_to | replace + with - | #668
 # The sketch tools (#335). `to_segment`'s `span > 0.0`: a span of 0 is a line of no length,
 # which lies within the pick tolerance only where its point does, and the pointer shares a
 # point before it looks at curves, so the foot is never read. `tangent_arc`'s `s > 0.0`: `s` is

@@ -350,10 +350,14 @@ fn square_to(
             };
             let turn = t * sweep;
             let (cos, sin) = (libm::cos(turn), libm::sin(turn));
+            // The start turned about a: v cos + (a × v) sin, without Rodrigues' term along a,
+            // (a · v)(1 − cos) a. The plane can't see a part of the point along a (its
+            // normal is a × (point − c), and a × a is 0; its offset is the normal, square
+            // to a, dotted with the point), and v, from the centre to a point on the
+            // circle, has none but the description's rounding.
             let v = vec3::sub(s, c);
             let av = vec3::cross(a, v);
-            let along = vec3::dot(a, v) * (1.0 - cos);
-            let point = [0, 1, 2].map(|k| c[k] + (v[k] * cos + av[k] * sin + a[k] * along));
+            let point = [0, 1, 2].map(|k| c[k] + (v[k] * cos + av[k] * sin));
             (point, vec3::normalize(vec3::cross(a, vec3::sub(point, c))))
         }
         _ => {
@@ -1238,6 +1242,45 @@ mod tests {
         // not whole; half way, θ = 5e-18, n = +Y to the bit. (Taken as whole, n = −Y.)
         let at = half_way(1e9, [1e9, 1e-8, 0.0], 1e-8);
         near(at.normal, [0.0, 1.0, 0.0], 1.0, "a sliver of a wide circle");
+    }
+
+    #[test]
+    fn a_plane_square_to_a_circle_on_an_oblique_axis_is_through_its_start_turned() {
+        // A whole circle of radius 5 centred (1, 2, 3) about a = (0, 3/5, 4/5), from
+        // (6, 2, 3) back to it: v = (5, 0, 0). A quarter along, turned π/2, the point is
+        // c + a × v = (1, 2, 3) + (0, 4, −3) = (1, 6, 0); its tangent a × (0, 4, −3) =
+        // (−5, 0, 0) made a unit, −X; d = n · (1, 6, 0) = −1.
+        let mut found = block();
+        found.edges.insert(
+            "ring".into(),
+            EdgeDescription {
+                curve: EdgeCurve::Circle {
+                    axis: Axis {
+                        origin: [1.0, 2.0, 3.0],
+                        direction: [0.0, 0.6, 0.8],
+                    },
+                    radius: 5.0,
+                },
+                length: 10.0 * std::f64::consts::PI,
+                start: [6.0, 2.0, 3.0],
+                end: [6.0, 2.0, 3.0],
+                middle: [-4.0, 2.0, 3.0],
+            },
+        );
+        let at = place(
+            &id("w0000002"),
+            &square_to("ring", 250_000_000),
+            false,
+            &mut found,
+        )
+        .unwrap();
+        for k in 0..3 {
+            assert!(
+                (at.normal[k] - [-1.0, 0.0, 0.0][k]).abs() <= 1e-12,
+                "{at:?}"
+            );
+        }
+        assert!((at.offset + 1.0).abs() <= 1e-12, "{at:?}");
     }
 
     #[test]
