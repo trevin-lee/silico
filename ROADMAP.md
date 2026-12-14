@@ -14,6 +14,8 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M3 – Sketcher | [docs/roadmap/m3-sketcher.md](docs/roadmap/m3-sketcher.md) | Detailed |
 | M4 – MCP, before any UI | [docs/roadmap/m4-mcp.md](docs/roadmap/m4-mcp.md) | Detailed, with each step as built |
 | M5 | This file | Detailed when M4 ends |
+| M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed, under way |
+| M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions open; code waits on M6's milestone review |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
 **How to work through a plan:**
@@ -58,13 +60,20 @@ A Fusion-style layout with browser tree, timeline bar, and property panel. A vie
 
 The plan, its decisions taken: [docs/roadmap/m5-app.md](docs/roadmap/m5-app.md).
 
+### M7 – Parameters and expressions
+Named parameters at the top of the document, and any feature's value or sketch's driving dimension written as an expression over them (`"=width / 2"`), the strings the format reserved for them (docs/design/m2.1-document-format.md). Evaluated in the core on `libm`, checked at the gate before each field's range, and a parameter's edit rebuilding only the features that read it. A command first, so MCP has it before the app; the app's Parameters dialog drawn in the prototype first. Chosen by Fable as the milestone after M6; configurations and design tables stay out (its open decision 5).
+
+**Done when** M4.9's bracket, re-driven by parameters over MCP, rebuilds each variant to its volume by hand and to FreeCAD 1.1.3's build, its fillet's edge found by name in each.
+
+The plan, its decisions open: [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md).
+
 ### FreeCAD file import
 Once M2, M3, refine, and the `import` feature (with a deterministic STEP writer) exist; it doesn't block the slice. Silico opens a FreeCAD `.FCStd` file and saves it as a Silico document, one way: features Silico has become Silico features, checked against the shapes FreeCAD stored, and the rest come in as shapes with no history or are left out, reported. Silico never writes `.FCStd`.
 
 **Done when** each file in a corpus imports as its hand-written table says (what each object becomes: a Silico feature, a stored shape, or left out, and why), and every imported shape matches FreeCAD's own, within the import's tolerance, by FreeCAD's measures and cut against it both ways.
 
 ### After the slice: the rest of stage 1
-The full feature set (holes, loft, sweep, helix, draft, shell, patterns, mirror). Multi-body booleans. Parameters and their UX. Measure. Assembly with OndselSolver. STEP import.
+The full feature set (holes, loft, sweep, helix, draft, shell, patterns, mirror), M6 ([docs/roadmap/m6-features.md](docs/roadmap/m6-features.md)). Multi-body booleans. Parameters and their UX, M7 (above). Measure. Assembly with OndselSolver. STEP import.
 
 Deferred, not a milestone: **sketch solver quality, maybe later.** Decomposition into rigid clusters in the core, ahead of PlaneGCS; constructive solving with stable root selection; structural degree-of-freedom analysis and minimal-motion drags. The gap to commercial solvers (D-Cubed DCM) is algorithmic, not transport: M3.7 measured the worker's round trip at about 0.05 ms and dense SQP on a 120-link chain at 166 ms per frame.
 
