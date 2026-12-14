@@ -100,6 +100,22 @@ const DOCUMENTS: &[&str] = &[
 {"id": "s0000007", "type": "sketch", "v": 1, "name": "Large", "plane": {"feature": "w0000002", "x": "+x", "reversed": false}, "points": [{"id": "pa000001", "x": -10, "y": -10, "construction": false}, {"id": "pa000002", "x": 10, "y": -10, "construction": false}, {"id": "pa000003", "x": 10, "y": 10, "construction": false}, {"id": "pa000004", "x": -10, "y": 10, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
 {"id": "k0000003", "type": "loft_cut", "v": 1, "name": "Cut", "base": "b0000001", "sections": ["s0000006", "s0000007"], "ruled": true, "closed": false},
 {"id": "f0000001", "type": "fillet", "v": 1, "name": "Round", "base": "k0000003", "edges": ["k0000003.loft_cut.Edge(G s0000006.sketch.Vertex.pa000001, G s0000007.sketch.Vertex.pa000001)"], "radius": 0.5}]}"#,
+    // The sweep's (docs/ports/sweep.md, section 3): a square tube along a line, a quarter
+    // arc, and a line, a fillet on its rail along the arc by the rail's two sources; a bore
+    // swept `fixed` along a slanted line and cut from a block; and a ring, a circle swept
+    // round a circle (N15).
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Tube section", "plane": "xy", "points": [{"id": "pa000001", "x": -1, "y": -1, "construction": false}, {"id": "pa000002", "x": 1, "y": -1, "construction": false}, {"id": "pa000003", "x": 1, "y": 1, "construction": false}, {"id": "pa000004", "x": -1, "y": 1, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Tube path", "plane": "xz", "points": [{"id": "pb000001", "x": 0, "y": 0, "construction": false}, {"id": "pb000002", "x": 0, "y": 20, "construction": false}, {"id": "pb000003", "x": -10, "y": 20, "construction": false}, {"id": "pb000004", "x": -10, "y": 30, "construction": false}, {"id": "pb000005", "x": -40, "y": 30, "construction": false}], "lines": [{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}, {"id": "nb000002", "from": "pb000004", "to": "pb000005", "construction": false}], "circles": [], "arcs": [{"id": "ab000001", "center": "pb000003", "start": "pb000002", "end": "pb000004", "construction": false}], "constraints": []},
+{"id": "e0000001", "type": "sweep", "v": 1, "name": "Tube", "sketch": "s0000001", "path": "s0000002", "orientation": "follow"},
+{"id": "f0000001", "type": "fillet", "v": 1, "name": "Rail round", "base": "e0000001", "edges": ["e0000001.sweep.Edge(G s0000001.sketch.Vertex.pa000003, G s0000002.sketch.Edge.ab000001)"], "radius": 0.25},
+{"id": "k0000001", "type": "box", "v": 1, "name": "Block", "position": [95, -5, 0], "length": 20, "width": 10, "height": 10},
+{"id": "s0000003", "type": "sketch", "v": 1, "name": "Bore section", "plane": "xy", "points": [{"id": "pc000001", "x": 100, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "cc000001", "center": "pc000001", "radius": 1, "construction": false}], "arcs": [], "constraints": []},
+{"id": "s0000004", "type": "sketch", "v": 1, "name": "Bore path", "plane": "xz", "points": [{"id": "pd000001", "x": 100, "y": 0, "construction": false}, {"id": "pd000002", "x": 105, "y": 20, "construction": false}], "lines": [{"id": "nd000001", "from": "pd000001", "to": "pd000002", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "e0000002", "type": "sweep_cut", "v": 1, "name": "Slanted bore", "base": "k0000001", "sketch": "s0000003", "path": "s0000004", "orientation": "fixed"},
+{"id": "s0000005", "type": "sketch", "v": 1, "name": "Ring section", "plane": "xy", "points": [{"id": "pe000001", "x": -60, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "ce000001", "center": "pe000001", "radius": 2, "construction": false}], "arcs": [], "constraints": []},
+{"id": "s0000006", "type": "sketch", "v": 1, "name": "Ring path", "plane": "xz", "points": [{"id": "pf000001", "x": -80, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "cf000001", "center": "pf000001", "radius": 20, "construction": false}], "arcs": [], "constraints": []},
+{"id": "e0000003", "type": "sweep", "v": 1, "name": "Ring", "sketch": "s0000005", "path": "s0000006", "orientation": "follow"}]}"#,
 ];
 
 /// Every element name of every feature of every document, in timeline and element order.
@@ -449,6 +465,17 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
         "k0000002.loft.Vertex(G s0000003.sketch.Vertex(U s0000003.sketch.Edge.ca000001), G s0000004.sketch.Edge.na000002)",
         "k0000003.loft_cut.Face(G s0000006.sketch.Edge.na000001, G s0000007.sketch.Edge.na000001)",
         "k0000003.loft_cut.Edge(G s0000006.sketch.Vertex.pa000001, G s0000007.sketch.Vertex.pa000001)",
+        // The sweep's (N15): a wall by its profile curve and its path curve; a rail by its
+        // profile point and path curve; a section edge at a joint, the path's point first, and
+        // a vertex there; the end rim by its profile curve alone; a sweep cut's wall; and a
+        // closed circle path's joint at its vertex at angle 0.
+        "e0000001.sweep.Face(G s0000001.sketch.Edge.na000001, G s0000002.sketch.Edge.ab000001)",
+        "e0000001.sweep.Edge(G s0000001.sketch.Vertex.pa000003, G s0000002.sketch.Edge.ab000001)",
+        "e0000001.sweep.Edge(G s0000002.sketch.Vertex.pb000002, G s0000001.sketch.Edge.na000001)",
+        "e0000001.sweep.Vertex(G s0000001.sketch.Vertex.pa000001, G s0000002.sketch.Vertex.pb000004)",
+        "e0000001.sweep.Edge(G s0000001.sketch.Edge.na000003)",
+        "e0000002.sweep_cut.Face(G s0000003.sketch.Edge.cc000001, G s0000004.sketch.Edge.nd000001)",
+        "e0000003.sweep.Edge(G s0000006.sketch.Vertex(U s0000006.sketch.Edge.cf000001), G s0000005.sketch.Edge.ce000001)",
     ] {
         assert!(names.contains(needle), "no {needle} in:\n{names}");
     }
@@ -463,19 +490,39 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
     assert_eq!(
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
-            "silico naming 10\n",
-            "e9d9f71b98b645d08180f3b61b15243251f27d53613df3a3a603f28532cc50f9"
+            "silico naming 11\n",
+            "ad7f187ea841a6153691ff265cf16be6d85f5d932267ce96d4c6f8e43690d5a5"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
     );
 }
 
 #[test]
-fn scheme_10_names_every_older_documents_elements_as_scheme_9_did() {
-    // Scheme 10 is a strict superset of 9 (N14): without the loft's document, the digest is
-    // scheme 9's, as the helix pinned it, so no older name moved.
+fn scheme_11_names_every_older_documents_elements_as_scheme_10_did() {
+    // Scheme 11 is a strict superset of 10 (N15): without the sweep's document, the digest
+    // is scheme 10's, as the loft pinned it, so no older name moved.
     let older = &DOCUMENTS[..DOCUMENTS.len() - 1];
-    assert!(older.iter().all(|text| !text.contains("\"type\": \"loft")));
+    assert!(older.iter().all(|text| !text.contains("\"type\": \"sweep")));
+    let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "e9d9f71b98b645d08180f3b61b15243251f27d53613df3a3a603f28532cc50f9"
+    );
+}
+
+#[test]
+fn scheme_10_names_every_older_documents_elements_as_scheme_9_did() {
+    // Scheme 10 is a strict superset of 9 (N14): without the loft's and the sweep's
+    // documents, the digest is scheme 9's, as the helix pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 2];
+    assert!(
+        older
+            .iter()
+            .all(|text| !text.contains("\"type\": \"loft") && !text.contains("\"type\": \"sweep"))
+    );
     let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -488,14 +535,14 @@ fn scheme_10_names_every_older_documents_elements_as_scheme_9_did() {
 
 #[test]
 fn scheme_9_names_every_older_documents_elements_as_scheme_8_did() {
-    // Scheme 9 is a strict superset of 8 (N13): without the helix's and the loft's
-    // documents, the digest is scheme 8's, as M6.12 pinned it, so no older name moved.
-    let older = &DOCUMENTS[..DOCUMENTS.len() - 2];
-    assert!(
-        older
-            .iter()
-            .all(|text| !text.contains("\"type\": \"helix") && !text.contains("\"type\": \"loft"))
-    );
+    // Scheme 9 is a strict superset of 8 (N13): without the helix's, the loft's, and the
+    // sweep's documents, the digest is scheme 8's, as M6.12 pinned it, so no older name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 3];
+    assert!(older.iter().all(|text| {
+        !text.contains("\"type\": \"helix")
+            && !text.contains("\"type\": \"loft")
+            && !text.contains("\"type\": \"sweep")
+    }));
     let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -508,13 +555,15 @@ fn scheme_9_names_every_older_documents_elements_as_scheme_8_did() {
 
 #[test]
 fn scheme_8_names_every_older_documents_elements_as_scheme_7_did() {
-    // Scheme 8 is a strict superset of 7 (N12): without the hole's, the helix's, and the
-    // loft's documents, the digest is scheme 7's, as M6.10 pinned it, so no older name moved.
-    let older = &DOCUMENTS[..DOCUMENTS.len() - 3];
+    // Scheme 8 is a strict superset of 7 (N12): without the hole's, the helix's, the loft's,
+    // and the sweep's documents, the digest is scheme 7's, as M6.10 pinned it, so no older
+    // name moved.
+    let older = &DOCUMENTS[..DOCUMENTS.len() - 4];
     assert!(older.iter().all(|text| {
         !text.contains("\"type\": \"hole\"")
             && !text.contains("\"type\": \"helix")
             && !text.contains("\"type\": \"loft")
+            && !text.contains("\"type\": \"sweep")
     }));
     let digest: String = Sha256::digest((names_of(older) + &built()).as_bytes())
         .iter()

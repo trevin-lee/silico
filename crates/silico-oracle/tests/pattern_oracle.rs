@@ -268,10 +268,10 @@ fn uncorrected(reference: &mut Reference) {
     }
 }
 
-/// A document of `features` (JSON, after the header), under scheme 10.
+/// A document of `features` (JSON, after the header), under scheme 11.
 fn document(features: &str) -> Vec<u8> {
     format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 10, \"features\": [{features}]}}"
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 11, \"features\": [{features}]}}"
     )
     .into_bytes()
 }

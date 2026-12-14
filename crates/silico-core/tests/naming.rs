@@ -1334,8 +1334,8 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
     // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
     // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), scheme 9 the helix
     // and helix cut (docs/ports/helix.md, section 7.5), scheme 10 the loft and loft cut
-    // (docs/ports/loft.md, section 3, N14), and the sweep's scheme the sweep and sweep cut
-    // (docs/ports/sweep.md, section 3): every type word the document writes.
+    // (docs/ports/loft.md, section 3, N14), and scheme 11 the sweep and sweep cut
+    // (docs/ports/sweep.md, section 3, N15): every type word the document writes.
     let words: Vec<&str> = OpCode::ALL.iter().map(|op| op.word()).collect();
     assert_eq!(
         words,

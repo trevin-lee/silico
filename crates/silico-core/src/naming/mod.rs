@@ -32,21 +32,22 @@ use crate::kernel::{BooleanOp, ElementCounts, ElementKind, ElementRef};
 /// this, and its result is kept on disk, so a result another scheme made, from the edges
 /// its names found then, is never taken for this one's (the review found a warm cache
 /// re-pointing a fillet after the cone's numbers changed).
-pub const NAMING_SCHEME: &[u8] = b"silico naming 10\n";
+pub const NAMING_SCHEME: &[u8] = b"silico naming 11\n";
 
 /// The naming scheme's number, the one [`NAMING_SCHEME`] holds: what a document's header
 /// records (`naming`, M4.0) as the scheme its names were written under, and what every
 /// save writes. Bumped with it.
-pub const NAMING_SCHEME_NUMBER: u32 = 10;
+pub const NAMING_SCHEME_NUMBER: u32 = 11;
 
-/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, and 9, of
-/// which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy form and
-/// three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type word `hole`
-/// and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut` and a
-/// source's turn, N13, and scheme 10 the type words `loft` and `loft_cut`, N14; every older
-/// name is a newer scheme's, written alike, naming the same element). A document of any of
-/// them is read with no migration; any other is refused, naming its `naming`.
-pub const NAMING_SCHEMES_READ: [u32; 6] = [5, 6, 7, 8, 9, NAMING_SCHEME_NUMBER];
+/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, 9, and
+/// 10, of which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy
+/// form and three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type
+/// word `hole` and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut`
+/// and a source's turn, N13, scheme 10 the type words `loft` and `loft_cut`, N14, and scheme
+/// 11 the type words `sweep` and `sweep_cut`, N15; every older name is a newer scheme's,
+/// written alike, naming the same element). A document of any of them is read with no
+/// migration; any other is refused, naming its `naming`.
+pub const NAMING_SCHEMES_READ: [u32; 7] = [5, 6, 7, 8, 9, 10, NAMING_SCHEME_NUMBER];
 
 /// The scheme a document that records none is read as: 5, the scheme Silico named by when
 /// the header gained `naming` (M4.0). Only documents saved before then lack the field, and

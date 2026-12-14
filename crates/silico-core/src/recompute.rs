@@ -13119,7 +13119,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 10`, the loft's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 11`, the sweep's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -13142,7 +13142,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "206675125b203c082b65e87ab349b0ef2b289f1407cc8e60d4059bf42fb5de51"
+            "236906ba85bc07fc26b5c8cce4d51509c1a49bbf736d23c05fb0d576d09ec9da"
         );
         let cut = naming_key(
             made,
@@ -13152,7 +13152,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "3d8d6909e900f89646f1eb46e604664daeb291f99e2eaf7397eb37f8f4b663a2"
+            "6aba0d285abcd065fae8f54c4a3d37ff41e5bf94220480ea608e3199273893fd"
         );
         let shell = naming_key(
             made,
@@ -13162,7 +13162,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "a06e47bfc8cad236871747b8d6c43746b7408a98f6dfea1ca4789805a0b52784"
+            "b5a4aa6894f4a0937e67b275fd85b0d595296616596e14b0bf72f52fd5693f47"
         );
     }
 
@@ -13262,17 +13262,17 @@ mod tests {
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "3b558a78d0d3c61d35345a922d20f68f725d540dcafd815193faf6189e23449c"
+            "a76bd08389bf0ad5782f90974d7547c9ce01b730d2478eb33e3bec374154b523"
         );
         // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
         for (operation, want) in [
             (
                 OpCode::Helix,
-                "03e3a5d5f91c1b8827696b21b473a464735e79fb86b06f362d3a30137ff05463",
+                "591c99d8457a29803b6ba95b7239ab1c1f56529342204c7db6d13b8665139b85",
             ),
             (
                 OpCode::HelixCut,
-                "29dbec7a38da4ddd05c9becf3b0f6096d9d6b8db1462e5570927da1aebc52e79",
+                "ad50c106fe09768f379752448591be2b19b5aee63af2274fad6ea50d9473b286",
             ),
         ] {
             let helix = Naming::Sweep(Arc::new(SweepNaming {
@@ -13294,15 +13294,51 @@ mod tests {
         for (operation, want) in [
             (
                 OpCode::Loft,
-                "ff26c9c06ac1c802e5462edff838fdd4038faebaaf487e72d188e360a2153c70",
+                "fe1279ca3c848bf7806ebf9687ce7c5caff17ad27fa9eddbf333097cde284faf",
             ),
             (
                 OpCode::LoftCut,
-                "4fe89900c2a6165d8b5a88b37ae0e1e4182575bedb0894a74d51b119879dce07",
+                "5d7414acb5e2db4c130a02ece9afec57a721612ab1fa4dd4c2a4a8d31fce6516",
             ),
         ] {
             let loft = Naming::Loft(Arc::new(LoftNaming::of(operation, Vec::new(), true, false)));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &loft, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
+        // A path sweep's and a path sweep cut's, 20 and 21 (after the loft cut's 19), so 21
+        // and 22, its faces' key, then its path (docs/ports/sweep.md, section 3): `path` and
+        // a newline, its sketch's ID (its length first), its curves' and its points' IDs
+        // (each list's count first), and whether it's closed, a byte.
+        let element = |text: &str| ElementId::new(text).unwrap();
+        for (operation, want) in [
+            (
+                OpCode::PathSweep,
+                "f8b078d850ce45602e1766e468f141b60234cb26e2d485aea6ddd2a7f33d1bc7",
+            ),
+            (
+                OpCode::PathSweepCut,
+                "8203bd2b20290018a71871aa4e70633b503bbe97630a020414d5d9603a5b2ddc",
+            ),
+        ] {
+            let sweep = Naming::Sweep(Arc::new(SweepNaming {
+                operation,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+                path: Some(PathNaming {
+                    sketch: id("pppppppp"),
+                    curves: vec![element("na000001"), element("aa000001")],
+                    points: vec![
+                        element("pa000001"),
+                        element("pa000002"),
+                        element("pa000003"),
+                    ],
+                    closed: false,
+                }),
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &sweep, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
         }
     }
@@ -13333,7 +13369,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "f0d2bad90145e4800acb9d2a377741836b0c0398a02265e74c8c9d93e27c52d2"
+            "c3c22357ebc7b2ba223af7fc1e58573b7edb1a1160c34c1b2a14fe5f70f60213"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -13362,7 +13398,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "4005fae8fdb214aaba662b1ce062579c4a872af4ca929f871b7cb6239eb1f1ca"
+            "15ec2183329a816b3efa3a8d37d4e19e028a9d487ab199adf7528f22a6e68811"
         );
     }
 
@@ -13389,7 +13425,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "10ea665c0e841211d49badf7df6e6495f55d74733a97104decce96ff36a557ff"
+            "76885a138892a45f3590361b00652ec799452d46fb4b6502fe90b840989f822f"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -13919,7 +13955,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 10, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()
