@@ -105,7 +105,7 @@ fn a_path_line_of_no_length_between_two_points_is_refused_by_its_sketch() {
     assert_eq!(problems[0].elements(), ["pa000002", "pa000006", "na000003"]);
 }
 
-// --- Listing past the cap ---------------------------------------------------------------
+// --- What the gate reads of a path: its curves, construction or not -----------------
 
 fn graphs() -> impl Strategy<Value = (usize, Vec<(usize, usize, bool)>, Vec<usize>)> {
     (2usize..10).prop_flat_map(|n| {

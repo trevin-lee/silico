@@ -220,6 +220,27 @@ fn a_path_not_a_sketch_before_it_or_the_profiles_own_sketch_is_refused() {
         "path s0000002 is s0000002 (\"Sketch\"), which comes after this feature: a feature may use only features before it",
         "move this feature after the sketch it sweeps along, or use a sketch before it",
     );
+    // A path after the sweep, of construction curves only, is refused for coming after
+    // alone (`problem` takes exactly one): what it holds is read only of a sketch before.
+    let construction = sketch_of(
+        "s0000002",
+        "xz",
+        &[point("pa000001", 0.0, 0.0), point("pa000002", 0.0, 5.0)],
+        &[line_as("na000001", "pa000001", "pa000002", true)],
+        &[],
+        &[],
+    );
+    assert_refused(
+        &problem(&[
+            &profile,
+            &sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+            &construction,
+        ]),
+        "e0000001",
+        "path",
+        "path s0000002 is s0000002 (\"Sketch\"), which comes after this feature: a feature may use only features before it",
+        "move this feature after the sketch it sweeps along, or use a sketch before it",
+    );
     // The profile's own sketch: its curves would be the path and the profile at once.
     let both = sketch_of("s0000001", "xz", &points, &lines, &[], &arcs);
     assert_refused(
@@ -321,6 +342,17 @@ fn a_path_of_no_curve_but_construction_is_refused() {
         &[circle("ca000001", "pa000001", 5.0, true)],
         &[],
     );
+    assert_eq!(refusals.len(), 1, "{refusals:#?}");
+    assert_path_refusal(&refusals[0], message, &[], 0, advice);
+    // A construction arc alone, about pa000003 from pa000001 to pa000002.
+    let points = vec![
+        point("pa000001", 5.0, 0.0),
+        point("pa000002", 0.0, 5.0),
+        point("pa000003", 0.0, 0.0),
+    ];
+    let construction_arc = arc("aa000001", "pa000003", "pa000001", "pa000002")
+        .replace(r#""construction": false"#, r#""construction": true"#);
+    let refusals = problems_along(&points, &[], &[], &[construction_arc]);
     assert_eq!(refusals.len(), 1, "{refusals:#?}");
     assert_path_refusal(&refusals[0], message, &[], 0, advice);
 }

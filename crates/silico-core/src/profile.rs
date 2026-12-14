@@ -2176,8 +2176,10 @@ pub fn chain(
             }
             named.push(text);
         }
-        if pieces.len() > named.len() {
-            named.push(format!("and {} more pieces", pieces.len() - named.len()));
+        match pieces.len() - named.len() {
+            0 => {}
+            1 => named.push("and 1 more piece".to_owned()),
+            more => named.push(format!("and {more} more pieces")),
         }
         let elements = pieces
             .iter()

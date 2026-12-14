@@ -859,3 +859,51 @@ proptest! {
         prop_assert!(made.is_ok(), "{:?}", made.err().map(|r| messages(&r)));
     }
 }
+
+// Review, M6.S4 round 2: a refusal of `place` that names a closed path's curves names the
+// first hundred and counts them all, as every refusal's elements are listed.
+#[test]
+fn a_closed_ring_of_120_arcs_swept_fixed_lists_100_curves_and_counts_120() {
+    let ring = ring_of_arcs(20.0, 120, 0.0);
+    let e = place(
+        sweeping(),
+        &chain(&ring),
+        SketchPlane::Xz,
+        SketchPlane::Xy,
+        &disc(20.0, 0.0, 2.0),
+        SweepOrientation::Fixed,
+    )
+    .unwrap_err();
+    assert!(
+        e.message()
+            .starts_with("a closed path can't be swept fixed"),
+        "{e}"
+    );
+    assert_eq!(e.elements().len(), 100, "{e}");
+    assert_eq!(e.elements_total(), 120, "{e}");
+}
+
+// Review, M6.S4 round 2: the pieces' refusal names at most a hundred curves, a piece of
+// more cut short and counted: one piece of 150 lines up x = 0, and one line apart at
+// x = 50, names the first piece's first 100 lines and counts its other 50 and the piece
+// apart.
+#[test]
+fn a_piece_of_150_lines_beside_a_line_apart_names_at_most_100_curves() {
+    let mut d = on_xz(Draw::new());
+    let points: Vec<String> = (0..=150).map(|k| d.point(0.0, k as f64)).collect();
+    for k in 0..150 {
+        d.line(&points[k], &points[k + 1]);
+    }
+    let (a, b) = (d.point(50.0, 0.0), d.point(50.0, 10.0));
+    d.line(&a, &b);
+    let refused = refused_chain(&d);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    let (message, elements) = &refused[0];
+    assert_eq!(message.matches("line n").count(), 100, "{message}");
+    assert!(
+        message.contains(", and 50 more; and 1 more piece)"),
+        "{message}"
+    );
+    // Every curve is still an element: the 150 and the line apart.
+    assert_eq!(elements.len(), 151);
+}

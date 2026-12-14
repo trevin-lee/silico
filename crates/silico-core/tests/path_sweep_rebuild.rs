@@ -68,6 +68,13 @@ fn sweep(type_name: &str, base: Option<&str>, orientation: &str) -> String {
 fn tube_path(last: f64, reversed: bool) -> String {
     let path = path_sweeps::tube_path(20.0, 10.0, last);
     if reversed {
+        // Each line as the shared fixture writes it, so both replacements take.
+        for drawn in [
+            r#""from": "pa000001", "to": "pa000002""#,
+            r#""from": "pa000004", "to": "pa000005""#,
+        ] {
+            assert!(path.contains(drawn), "{path}");
+        }
         path.replace(
             r#""from": "pa000001", "to": "pa000002""#,
             r#""from": "pa000002", "to": "pa000001""#,

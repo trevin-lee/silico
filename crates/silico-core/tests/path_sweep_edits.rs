@@ -18,7 +18,7 @@ use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::FeatureOutcome;
 use silico_core::sketch::SketchSolver;
 
-use super::path_sweeps::{line, point};
+use super::path_sweeps::{line, path_sweep, point};
 use super::sessions::answer;
 use super::sweeps::{box_at, rectangle, sketch_of};
 
@@ -66,7 +66,7 @@ fn part(gap: bool) -> String {
     let features = [
         rectangle("s0000001", "xy", [-1.0, -1.0], 2.0, 2.0),
         path,
-        r#"{"id": "e0000001", "type": "sweep", "v": 1, "name": "Sweep", "sketch": "s0000001", "path": "s0000002", "orientation": "follow"}"#.to_owned(),
+        path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
         box_at("b0000001", [50.0, 50.0, 0.0], 10.0, 10.0, 10.0),
     ];
     format!(
@@ -80,6 +80,24 @@ fn part(gap: bool) -> String {
 /// pieces nb000001 and nb000003, by their curves in ID order); the block built.
 #[track_caller]
 fn assert_the_sweep_fails_and_the_block_builds(sessions: &Sessions<Arc<FakeKernel>>) {
+    assert_the_sweep_fails_in_pieces_and_the_block_builds(
+        sessions,
+        &[
+            "s0000002.sketch.Edge.nb000001",
+            "s0000002.sketch.Edge.nb000003",
+        ],
+        "the path is in 2 pieces (line nb000001; line nb000003)",
+    );
+}
+
+/// The session's model checked: the sweep its one problem, refused at `path` for its
+/// pieces, naming `elements` and its cause starting `cause`; the block built.
+#[track_caller]
+fn assert_the_sweep_fails_in_pieces_and_the_block_builds(
+    sessions: &Sessions<Arc<FakeKernel>>,
+    elements: &[&str],
+    cause: &str,
+) {
     let checked = answer(sessions.check(&s1(), CheckModel::Current { fresh: false }))
         .result
         .unwrap();
@@ -93,17 +111,9 @@ fn assert_the_sweep_fails_and_the_block_builds(sessions: &Sessions<Arc<FakeKerne
         error.message(),
         "sweep e0000001 follows sketch s0000002, which makes no path (1 refusal)"
     );
-    assert_eq!(
-        error.elements(),
-        [
-            "s0000002.sketch.Edge.nb000001",
-            "s0000002.sketch.Edge.nb000003"
-        ]
-    );
+    assert_eq!(error.elements(), elements);
     assert!(
-        error.cause().is_some_and(
-            |cause| cause.starts_with("the path is in 2 pieces (line nb000001; line nb000003)")
-        ),
+        error.cause().is_some_and(|said| said.starts_with(cause)),
         "{error:?}"
     );
     let published = sessions.published(&s1()).result.unwrap();
@@ -162,6 +172,17 @@ fn a_line_drawn_apart_from_a_sweeps_path_is_taken() {
         ),
     );
     assert!(added.result.is_ok(), "{:?}", added.result);
+    // Two pieces: the chain's three lines, and the line apart.
+    assert_the_sweep_fails_in_pieces_and_the_block_builds(
+        &sessions,
+        &[
+            "s0000002.sketch.Edge.nb000001",
+            "s0000002.sketch.Edge.nb000002",
+            "s0000002.sketch.Edge.nb000003",
+            "s0000002.sketch.Edge.nc000001",
+        ],
+        "the path is in 2 pieces (line nb000001, line nb000002, line nb000003; line nc000001)",
+    );
 }
 
 #[test]
