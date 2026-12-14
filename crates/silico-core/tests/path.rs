@@ -801,3 +801,319 @@ fn a_fixed_arc_just_past_a_quarter_turn_or_past_three_quarters_turns_back() {
         "{refused}"
     );
 }
+
+// --- Each rule at its edges -------------------------------------------------------------
+
+/// `path` on `path_plane` placed against `profile` on `profile_plane`, followed.
+fn follow_on(
+    path: &Draw,
+    path_plane: SketchPlane,
+    profile_plane: SketchPlane,
+    profile: &Region,
+) -> Result<Placed, String> {
+    place(
+        &feature(),
+        &chain(path),
+        path_plane,
+        profile_plane,
+        profile,
+        SweepOrientation::Follow,
+    )
+    .map_err(|e| {
+        assert_eq!(e.code(), ErrorCode::InvalidInput, "{e}");
+        e.message().to_owned()
+    })
+}
+
+/// XY's plane raised to height `z`.
+fn raised(z: f64) -> SketchPlane {
+    SketchPlane::Face(FaceFrame {
+        origin: [0.0, 0.0, z],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.0],
+    })
+}
+
+#[test]
+fn a_fixed_path_leaving_the_plane_against_its_normal_rises_from_it() {
+    // Straight down from XY's plane: it leaves along −z, and never turns back up toward it.
+    assert!(fixed(&line(0.0, 0.0, 0.0, -10.0), &disc(0.0, 0.0, 2.0)).is_ok());
+}
+
+#[test]
+fn a_path_leaving_the_plane_by_exactly_the_rule_tolerance_starts_along_it() {
+    // From the origin to (1, 1e-9): its unit heading's z is exactly 1e-9, the tolerance,
+    // not more, so it starts along XY's plane.
+    let refused = follow(&line(0.0, 0.0, 1.0, 1e-9), &disc(0.0, 0.0, 0.5)).unwrap_err();
+    assert_eq!(
+        refused,
+        "the path starts along the profile's plane at point p0000001, so it would sweep the profile edge on"
+    );
+}
+
+#[test]
+fn a_ring_crossing_a_yz_profile_at_30_degrees_is_placed_there_and_leaves_toward_minus_x() {
+    // A circle r 9 on XZ about (−9 cos 30°, 0) crosses YZ's plane at 30°, (0, 0, 4.5), and
+    // at 330°, (0, 0, −4.5); the profile, a disc r 1 about (0, 4.5) of YZ, holds the first,
+    // 9 · π/6 along. The circle heads (−sin 30°, 0, cos 30°) there, leaving toward −x, so the
+    // profile carried round keeps to the side away from its centre: kept.
+    let mut ring = on_xz(Draw::new());
+    ring.circle(-9.0 * libm::cos(PI / 6.0), 0.0, 9.0);
+    let p = follow_on(
+        &ring,
+        SketchPlane::Xz,
+        SketchPlane::Yz,
+        &disc(0.0, 4.5, 1.0),
+    )
+    .unwrap();
+    assert!(close(p.placement, 1.5 * PI, 1e-9), "{}", p.placement);
+}
+
+#[test]
+fn an_arcs_heading_where_it_crosses_a_yz_profile_decides_the_side_the_profile_keeps_to() {
+    // A circle r 5 on XZ about (−5 cos 160°, 0), drawn as two arcs, from −145° round to
+    // 180° and on to 215°: the first crosses YZ's plane at 160°, (0, 0, 5 sin 160°), 305°
+    // along it, where a disc r 1 of YZ holds it, and heads (−sin 160°, 0, cos 160°), toward
+    // −x; the second crosses at 200°, outside it. Kept, at 5 · 305° in radians.
+    let (r, at) = (5.0, 160f64.to_radians());
+    let cx = -r * libm::cos(at);
+    let on = |angle: f64| {
+        let a = angle.to_radians();
+        (cx + r * libm::cos(a), r * libm::sin(a))
+    };
+    let mut d = on_xz(Draw::new());
+    let (s, e) = (on(-145.0), on(180.0));
+    let (start, end, centre) = (d.point(s.0, s.1), d.point(e.0, e.1), d.point(cx, 0.0));
+    d.arc(&centre, &start, &end);
+    d.arc(&centre, &end, &start);
+    let profile = disc(0.0, r * libm::sin(at), 1.0);
+    let p = follow_on(&d, SketchPlane::Xz, SketchPlane::Yz, &profile).unwrap();
+    assert!(
+        close(p.placement, r * 305f64.to_radians(), 1e-9),
+        "{}",
+        p.placement
+    );
+}
+
+/// A stadium on XZ split at (5, 0) on its right side: lines from (5, −10) up to (5, 0) and
+/// on to (5, 10), an arc r 5 about (0, 10) over to (−5, 10), the line down to (−5, −10),
+/// and an arc r 5 about (0, −10) under, back to (5, −10). Walked from (5, 0) up, or, if not
+/// `from_the_joint`, from (5, −10) along the lower arc, the other way round: down the left
+/// side from its top, along the upper arc, down from (5, 10) to the joint, 30 + 10π along,
+/// and on down. 40 + 10π round.
+fn split_stadium(from_the_joint: bool) -> Draw {
+    let mut d = on_xz(Draw::new());
+    let (joint, low) = if from_the_joint {
+        let joint = d.point(5.0, 0.0);
+        (joint, d.point(5.0, -10.0))
+    } else {
+        let low = d.point(5.0, -10.0);
+        (d.point(5.0, 0.0), low)
+    };
+    let (high, left_high, left_low) = (
+        d.point(5.0, 10.0),
+        d.point(-5.0, 10.0),
+        d.point(-5.0, -10.0),
+    );
+    let (upper_centre, lower_centre) = (d.point(0.0, 10.0), d.point(0.0, -10.0));
+    d.line(&joint, &high);
+    d.line(&low, &joint);
+    d.arc(&upper_centre, &high, &left_high);
+    d.line(&left_high, &left_low);
+    d.arc(&lower_centre, &left_low, &low);
+    d
+}
+
+#[test]
+fn a_closed_path_is_placed_at_its_joint_on_the_plane_or_its_crossing_a_rounding_off_it() {
+    // A disc r 2 about (5, 0) on XY's plane raised to `z` holds the stadium's right side
+    // where it crosses; its left side crosses at x −5, outside.
+    let at = |from_the_joint: bool, z: f64| {
+        follow_on(
+            &split_stadium(from_the_joint),
+            SketchPlane::Xz,
+            raised(z),
+            &disc(5.0, 0.0, 2.0),
+        )
+        .unwrap_or_else(|e| panic!("{from_the_joint} {z}: {e}"))
+        .placement
+    };
+    // On the plane, the joint, the walk's start: the line from it finds it at its start, and
+    // the line into it at its end, the whole way round, one meeting. The line from (5, −10)
+    // reaches the plane only at its end, so it isn't taken as lying in it, its far end, held
+    // by the disc as seen along z, a second meeting.
+    assert_eq!(at(true, 0.0), 0.0);
+    // 5e-8 below the joint: the line up from it finds its crossing 5e-9 of its length
+    // before its start, within the length tolerance's 1e-8 of it, at its start, as the line
+    // into the joint does at its end: one meeting, and it at the joint.
+    assert_eq!(at(true, -5e-8), 0.0);
+    // 5e-7 above: the line up finds it 5e-7 along, and the line into the joint 5e-8 of its
+    // length past its end, beyond the tolerance's 1e-8: one meeting, not two.
+    assert!(close(at(true, 5e-7), 5e-7, 1e-15), "{}", at(true, 5e-7));
+    // The other way round, the joint 30 + 10π along: 5e-8 below it the line down to it finds
+    // its crossing 5e-9 of its length past its end, within the tolerance, at the joint, and
+    // the line on from it at 5e-8, one meeting, 5e-8 apart: placed at the joint.
+    assert!(close(at(false, -5e-8), 30.0 + 10.0 * PI, 1e-12));
+    // 5e-8 below (5, 10), the upper arc's end: it finds the plane 1e-8 of a turn past its
+    // end, within the tolerance, at its end, which OCCT's snap holds; not on the line on.
+    assert!(close(at(false, 10.0 - 5e-8), 20.0 + 10.0 * PI, 1e-12));
+    // 5e-8 above (5, −10), the walk's start, the lower arc's: it finds the plane 1e-8 of a
+    // turn before its start, a whole turn less, within the tolerance, at its start.
+    assert_eq!(at(false, -10.0 + 5e-8), 0.0);
+}
+
+#[test]
+fn a_closed_path_lying_in_the_profiles_plane_meets_it_on_an_arc_where_nearest_its_centre() {
+    // A stadium on XY's plane: an arc r 5 about (10, 0) from (10, −5) round through (15, 0)
+    // to (10, 5), the line to (−10, 5), an arc r 5 about (−10, 0) round to (−10, −5), and
+    // the line back. A disc r 1 about (15, 0) holds only the first arc's point nearest it,
+    // a quarter turn along: the path touches the plane there, running along it.
+    let mut d = Draw::new();
+    let (a, b, c, e) = (
+        d.point(10.0, -5.0),
+        d.point(10.0, 5.0),
+        d.point(-10.0, 5.0),
+        d.point(-10.0, -5.0),
+    );
+    let (right, left) = (d.point(10.0, 0.0), d.point(-10.0, 0.0));
+    let first = d.arc(&right, &a, &b);
+    d.line(&b, &c);
+    d.arc(&left, &c, &e);
+    d.line(&e, &a);
+    assert_eq!(
+        follow_on(&d, SketchPlane::Xy, SketchPlane::Xy, &disc(15.0, 0.0, 1.0)),
+        Err(format!(
+            "the closed path touches the profile's plane inside the profile on arc {first}, running along it, so it would sweep the profile edge on"
+        ))
+    );
+}
+
+#[test]
+fn a_profile_a_rounding_past_a_large_arcs_axis_is_within_its_radius_scaled_tolerance() {
+    // A disc reaching 5e-9 past the axis of an arc r 100: within 1e-9 · 100.
+    assert!(follow(&quarter(100.0), &disc(0.0, 0.0, 100.0 + 5e-9)).is_ok());
+}
+
+#[test]
+fn a_closed_path_placed_mid_arc_turns_the_profile_by_the_rest_of_that_arc_first() {
+    // A stadium on XZ: an arc r 5 about the origin from (0, −5) up through (5, 0) to (0, 5),
+    // the line to (−20, 5), an arc r 5 about (−20, 0) round to (−20, −5), and the line back:
+    // placed at (5, 0), halfway round the first arc, a disc r 4.9 there clears both arcs'
+    // axes by 0.1, carried a quarter turn to the line, not three quarters.
+    let mut d = on_xz(Draw::new());
+    let (a, b) = (d.point(0.0, -5.0), d.point(0.0, 5.0));
+    let (c, e) = (d.point(-20.0, 5.0), d.point(-20.0, -5.0));
+    let (right, left) = (d.point(0.0, 0.0), d.point(-20.0, 0.0));
+    d.arc(&right, &a, &b);
+    d.line(&b, &c);
+    d.arc(&left, &c, &e);
+    d.line(&e, &a);
+    let p = follow(&d, &disc(5.0, 0.0, 4.9)).unwrap();
+    assert!(close(p.placement, 2.5 * PI, 1e-12), "{}", p.placement);
+}
+
+#[test]
+fn a_closed_path_placed_along_a_line_carries_the_profile_the_rest_of_it_before_an_arc() {
+    // tilted_stadium's path, walked from (8, 0) round its first arc, 20 + 10π to (20, 16),
+    // and back down its line along (−0.6, −0.8): a disc r 2 on XY's plane raised to z, about
+    // the line's crossing `back` from (20, 16), carried the rest of the line, then round the
+    // arcs r 5, keeps off their axes, tilted to the path. Carried farther, it'd reach past.
+    for back in [10.0, 0.5] {
+        let (x, z) = (20.0 - 0.6 * back, 16.0 - 0.8 * back);
+        let p = follow_on(
+            &tilted_stadium(0.0),
+            SketchPlane::Xz,
+            raised(z),
+            &disc(x, 0.0, 2.0),
+        )
+        .unwrap_or_else(|e| panic!("{back}: {e}"));
+        assert!(
+            close(p.placement, 20.0 + 10.0 * PI + back, 1e-9),
+            "{back}: {}",
+            p.placement
+        );
+    }
+}
+
+#[test]
+fn a_profiles_arc_holds_a_crossing_by_its_bulge_whichever_way_its_loop_turns() {
+    // A keyhole: an arc r 5 about the origin from (−3, −4) round through (5, 0) to (−3, 4),
+    // and its chord; a ring r 20 about (−19, 0) crosses XY's plane at (1, 0), inside it.
+    let mut keyhole = Draw::new();
+    let (o, low, high) = (
+        keyhole.point(0.0, 0.0),
+        keyhole.point(-3.0, -4.0),
+        keyhole.point(-3.0, 4.0),
+    );
+    keyhole.arc(&o, &low, &high);
+    keyhole.line(&high, &low);
+    let mut ring = on_xz(Draw::new());
+    ring.circle(-19.0, 0.0, 20.0);
+    assert!(follow(&ring, &region(&keyhole)).is_ok());
+    // A rectangle (−8, −8) to (8, 3) notched from its top by an arc r 5 about (0, 3) down
+    // through (0, −2): a ring r 20 about (−18, 0) crosses at (2, 0), in the notch, so
+    // outside it, and at (−38, 0), outside too.
+    let mut notched = Draw::new();
+    let corners = [(-8.0, -8.0), (8.0, -8.0), (8.0, 3.0), (5.0, 3.0)];
+    let p: Vec<String> = corners.iter().map(|&(x, y)| notched.point(x, y)).collect();
+    let (left, top_left, centre) = (
+        notched.point(-5.0, 3.0),
+        notched.point(-8.0, 3.0),
+        notched.point(0.0, 3.0),
+    );
+    notched.line(&p[0], &p[1]);
+    notched.line(&p[1], &p[2]);
+    notched.line(&p[2], &p[3]);
+    notched.arc(&centre, &left, &p[3]);
+    notched.line(&left, &top_left);
+    notched.line(&top_left, &p[0]);
+    let mut ring = on_xz(Draw::new());
+    ring.circle(-18.0, 0.0, 20.0);
+    assert_eq!(
+        follow(&ring, &region(&notched)),
+        Err("the closed path doesn't meet the profile's plane inside the profile".to_owned())
+    );
+}
+
+/// The turn from a unit heading `a` to `b`, as the chain and the profile's outline take it.
+fn turn(a: [f64; 2], b: [f64; 2]) -> f64 {
+    libm::atan2((a[0] * b[1] - a[1] * b[0]).abs(), a[0] * b[0] + a[1] * b[1])
+}
+
+/// `(x, y)` as a unit heading, as the chain and the outline make one.
+fn unit(x: f64, y: f64) -> [f64; 2] {
+    let k = 1.0 / (x * x + y * y).sqrt();
+    [x * k, y * k]
+}
+
+#[test]
+fn a_path_joint_turning_exactly_the_joint_tolerance_is_smooth() {
+    // A line along x to (1, 0), then one to (2, t), t found so that the turn between them,
+    // as worked, is the tolerance, 1e-6, to the bit: a smooth joint, not a corner.
+    let t = 1.0000000000003333e-6;
+    assert_eq!(turn([1.0, 0.0], unit(1.0, t)), 1e-6);
+    let mut d = on_xz(Draw::new());
+    let (a, b, c) = (d.point(0.0, 0.0), d.point(1.0, 0.0), d.point(2.0, t));
+    d.line(&a, &b);
+    d.line(&b, &c);
+    assert_eq!(chain(&d).curves.len(), 2);
+}
+
+#[test]
+fn a_profiles_joint_turning_exactly_the_joint_tolerance_on_an_arcs_axis_is_no_corner() {
+    // A profile on XY's plane, its frame's origin at (3, 0, 0) on the axis of the quarter arc
+    // r 3 about it: lines from (−e, −1) up to the origin and on to (−e, 1), e found so that
+    // they turn the tolerance, 1e-6, to the bit, closed round by (−5, 1) and (−5, −1). Its
+    // joint at the origin touches the axis, all of it on the path's side; no corner there,
+    // so kept, as a smooth touch is.
+    let e = 5.000000000000416e-7;
+    assert_eq!(turn(unit(e, 1.0), unit(-e, 1.0)), 1e-6);
+    let mut d = Draw::new();
+    d.polygon(&[(0.0, 0.0), (-e, 1.0), (-5.0, 1.0), (-5.0, -1.0), (-e, -1.0)]);
+    let frame = SketchPlane::Face(FaceFrame {
+        origin: [3.0, 0.0, 0.0],
+        x: [1.0, 0.0, 0.0],
+        y: [0.0, 1.0, 0.0],
+    });
+    assert!(follow_on(&quarter(3.0), SketchPlane::Xz, frame, &region(&d)).is_ok());
+}

@@ -1439,4 +1439,23 @@ mod tests {
             [PI, 1.0],
         );
     }
+
+    #[test]
+    fn occts_centre_of_a_quarter_disc_weighs_each_lines_samples_from_its_start() {
+        // A quarter disc r 1: the line from the origin along x, the arc a quarter turn about
+        // the origin, and the line back down y, three spans. Each line's ten samples run
+        // from its start, so the first's sum x 4.5 and the last's sum y 5.5; the arc's,
+        // symmetric about the diagonal but for its start (1, 0) taken and its end not, sum
+        // 1 more in x than in y: the centre lies on the diagonal. The value by the same
+        // sampling worked in Python apart from this code.
+        let quarter = [
+            line([0.0, 0.0], [1.0, 0.0]),
+            arc([0.0, 0.0], 0.0, FRAC_PI_2),
+            line([0.0, 1.0], [0.0, 0.0]),
+        ];
+        assert_near(
+            occt_centre(&quarter, SketchPlane::Xy),
+            [0.377490753314133, 0.37749075331413295],
+        );
+    }
 }
