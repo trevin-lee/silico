@@ -6120,6 +6120,101 @@ mod tests {
         assert!(text.starts_with("fuse(fuse(fuse("));
         assert_eq!(text.matches("sphere(1)").count(), depth + 1);
     }
+
+    /// A loft's result through the fake kernel, as a client gets it.
+    fn lofted_shape(
+        sections: Vec<silico_protocol::LoftSection>,
+        ruled: bool,
+        closed: bool,
+    ) -> ShapeData {
+        let Reply::Built(built) = answer(&Op::Loft {
+            sections,
+            ruled,
+            closed,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        built.shape
+    }
+
+    #[test]
+    fn a_lofts_shape_reads_back_described_and_counted_by_hand() {
+        use silico_protocol::LoftSection;
+        // A square of side 10 about the loft's axis, on a frame at height z.
+        let square_at = |z: f64| {
+            LoftSection::Face(profile(
+                SketchPlane::Face(FaceFrame {
+                    origin: [0.0, 0.0, z],
+                    x: [1.0, 0.0, 0.0],
+                    y: [0.0, 1.0, 0.0],
+                }),
+                square(-5.0, 5.0),
+                Vec::new(),
+            ))
+        };
+        let square_text = "faces(frame, 1 regions, 4 curves)";
+        let three = format!("[{square_text}, {square_text}, {square_text}]");
+        // Each shape read back from its bytes (`describe` and `counts` read them), its
+        // words "smooth" and "closed" among them, and described as the fake writes a loft:
+        // `loft(ruled or smooth, open or closed, [its sections, in order])`. The counts by
+        // hand, as the loft's own tests have them: three squares smoothed, the two ends
+        // and four walls, the end loops' 8 edges and 4 side edges, 8 vertices; closed and
+        // ruled, 12 walls and no ends, 3 loops' 12 edges and 12 side edges, 12 vertices.
+        let smooth = lofted_shape(
+            vec![square_at(0.0), square_at(10.0), square_at(20.0)],
+            false,
+            false,
+        );
+        assert_eq!(
+            FakeKernel::describe(&smooth),
+            Some(format!("loft(smooth, open, {three})"))
+        );
+        assert_eq!(FakeKernel::counts(&smooth), Some(counts(6, 12, 8)));
+        let closed = lofted_shape(
+            vec![square_at(0.0), square_at(10.0), square_at(20.0)],
+            true,
+            true,
+        );
+        assert_eq!(
+            FakeKernel::describe(&closed),
+            Some(format!("loft(ruled, closed, {three})"))
+        );
+        assert_eq!(FakeKernel::counts(&closed), Some(counts(12, 24, 12)));
+        // A square to a point 30 above: a pyramid, its base and 4 walls, 4 base edges and
+        // 4 side edges, 4 corners and the point; its sections in order, comma-separated.
+        let pyramid = || {
+            lofted_shape(
+                vec![square_at(0.0), LoftSection::Point([0.0, 0.0, 30.0])],
+                true,
+                false,
+            )
+        };
+        let pyramid_text = format!("loft(ruled, open, [{square_text}, point(0, 0, 30)])");
+        assert_eq!(FakeKernel::describe(&pyramid()), Some(pyramid_text.clone()));
+        assert_eq!(FakeKernel::counts(&pyramid()), Some(counts(5, 8, 5)));
+        // Fused onto a box, the loft's steps follow the box's: still its own square and
+        // point, and the fuse's counts the two's together (a box's 6, 12, and 8 and the
+        // pyramid's), as the fake's booleans count.
+        let Reply::Built(fused) = answer(&Op::Boolean {
+            op: BooleanOp::Fuse,
+            base: Symbolic::primitive(Primitive::Box {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            })
+            .shape(),
+            tool: pyramid(),
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        assert_eq!(
+            FakeKernel::describe(&fused.shape),
+            Some(format!("fuse(box(10, 10, 10), {pyramid_text})"))
+        );
+        assert_eq!(FakeKernel::counts(&fused.shape), Some(counts(11, 20, 13)));
+    }
 }
 
 // --- A thread that never waits ----------------------------------------------------------
