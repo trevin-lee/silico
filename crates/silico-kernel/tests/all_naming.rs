@@ -79,6 +79,8 @@ mod hole_patterns;
 mod name_collisions;
 #[path = "naming.rs"]
 mod naming;
+#[path = "path_sweep_documents.rs"]
+mod path_sweep_documents;
 #[path = "pattern_read.rs"]
 mod pattern_read;
 #[path = "patterns.rs"]

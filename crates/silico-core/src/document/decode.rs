@@ -12,7 +12,7 @@ use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
     FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_LENGTH, Name, NamingScheme,
     Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature,
-    TurnExtent, Units,
+    SweepOrientation, TurnExtent, Units,
 };
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
@@ -719,6 +719,26 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             extent: helix_extent(fields, SweepFeature::HelixCut)?,
             hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
         },
+        "sweep" => Operation::PathSweep {
+            base: optional_reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            path: reference(fields, "path")?,
+            orientation: word(
+                fields,
+                "orientation",
+                &SweepOrientation::ALL.map(|o| (o.as_str(), o)),
+            )?,
+        },
+        "sweep_cut" => Operation::PathSweepCut {
+            base: reference(fields, "base")?,
+            sketch: reference(fields, "sketch")?,
+            path: reference(fields, "path")?,
+            orientation: word(
+                fields,
+                "orientation",
+                &SweepOrientation::ALL.map(|o| (o.as_str(), o)),
+            )?,
+        },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
             return Err(Error::new(
@@ -1134,12 +1154,13 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 /// one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" | "helix" => &["base", "note"],
+        "pad" | "revolve" | "helix" | "sweep" => &["base", "note"],
         _ => &["note"],
     }
 }
 
-/// A reference that may be left out (a pad's, revolve's, or helix's `base`): never `null`.
+/// A reference that may be left out (a pad's, revolve's, helix's, or sweep's `base`): never
+/// `null`.
 fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId>, Error> {
     match fields.optional(key) {
         Some(node) => id(node, fields.feature(), key).map(Some),
@@ -1241,6 +1262,15 @@ pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
         }
         SweepFeature::Helix | SweepFeature::HelixCut => {
             Extent::Helix(helix_extent(&mut fields, kind)?)
+        }
+        // A sweep goes the length of its path: it has no extent to read, and no field names
+        // one for it (`set_field` reads an extent only for a feature that has one).
+        SweepFeature::PathSweep | SweepFeature::PathSweepCut => {
+            return Err(Error::new(
+                ErrorCode::Internal,
+                format!("a {} has no extent to read", kind.word()),
+            )
+            .with_suggestion(crate::worker::SILICO_BUG));
         }
     })
 }
@@ -1999,7 +2029,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 24] = [
+    const FEATURES: [&str; 26] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -2024,6 +2054,8 @@ mod tests {
         r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
         r#"{"id": "b000000p", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
         r#"{"id": "b000000r", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000s", "type": "sweep", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "follow", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000t", "type": "sweep_cut", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "fixed", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
     ];
 
     #[test]

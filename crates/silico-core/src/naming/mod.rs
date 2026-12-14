@@ -100,6 +100,12 @@ pub enum OpCode {
     /// name a draft gives writes its word, which no name reads ([`OpCode::ALL`] leaves it
     /// out). Last, so the naming keys of the others are as they were.
     Draft,
+    /// A sweep's or sweep cut's steps (docs/ports/sweep.md, §3): the sweep of its profile
+    /// along its path, every element of it named from both sketches' IDs, a wall from its
+    /// profile edge and its path curve, and its fuse or cut. After the draft, so the others'
+    /// order is as it was. `PathSweep` until the sketch features' family is renamed.
+    PathSweep,
+    PathSweepCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -131,6 +137,8 @@ impl From<crate::document::SweepFeature> for OpCode {
             crate::document::SweepFeature::Groove => OpCode::Groove,
             crate::document::SweepFeature::Helix => OpCode::Helix,
             crate::document::SweepFeature::HelixCut => OpCode::HelixCut,
+            crate::document::SweepFeature::PathSweep => OpCode::PathSweep,
+            crate::document::SweepFeature::PathSweepCut => OpCode::PathSweepCut,
         }
     }
 }
@@ -148,7 +156,7 @@ impl From<BooleanOp> for OpCode {
 impl OpCode {
     /// Every operation whose word a name writes, and reads: all but a draft's, whose names
     /// are its base's (docs/ports/draft.md, section 7.5).
-    pub const ALL: [OpCode; 17] = [
+    pub const ALL: [OpCode; 19] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -166,6 +174,8 @@ impl OpCode {
         OpCode::Hole,
         OpCode::Helix,
         OpCode::HelixCut,
+        OpCode::PathSweep,
+        OpCode::PathSweepCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -189,6 +199,8 @@ impl OpCode {
             OpCode::Helix => "helix",
             OpCode::HelixCut => "helix_cut",
             OpCode::Draft => "draft",
+            OpCode::PathSweep => "sweep",
+            OpCode::PathSweepCut => "sweep_cut",
         }
     }
 
@@ -213,12 +225,14 @@ impl OpCode {
             | OpCode::Hole
             | OpCode::Helix
             | OpCode::HelixCut
-            | OpCode::Draft => None,
+            | OpCode::Draft
+            | OpCode::PathSweep
+            | OpCode::PathSweepCut => None,
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
-    /// helix cut's), or a hole's, whose revolution of its profile is a sweep too: the only
+    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, helix
+    /// cut's, sweep's, or sweep cut's), or a hole's, whose revolution of its profile is a sweep too: the only
     /// tools a pattern copies (N10: a copy marked `C` is of one), each named from its profile
     /// in one level.
     pub fn sweeps(self) -> bool {
@@ -231,6 +245,8 @@ impl OpCode {
                 | OpCode::Hole
                 | OpCode::Helix
                 | OpCode::HelixCut
+                | OpCode::PathSweep
+                | OpCode::PathSweepCut
         )
     }
 
@@ -279,7 +295,9 @@ impl OpCode {
                 | OpCode::Hole
                 | OpCode::Helix
                 | OpCode::HelixCut
-                | OpCode::Draft,
+                | OpCode::Draft
+                | OpCode::PathSweep
+                | OpCode::PathSweepCut,
                 _,
             ) => Side::Outside,
         }
@@ -320,6 +338,9 @@ impl OpCode {
             // `makeElementDraft`'s (docs/ports/draft.md, section 3), which only FreeCAD's form
             // of a draft's moved elements writes (`;:M;DFT`): Silico's names them as its base.
             OpCode::Draft => "DFT",
+            // `makeElementShape(mkPS, wires, PSH)`'s (FeaturePipe.cpp:386–388; docs/ports/
+            // sweep.md, §3).
+            OpCode::PathSweep | OpCode::PathSweepCut => "PSH",
         }
     }
 }

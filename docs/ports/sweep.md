@@ -246,6 +246,8 @@ A path is read from a sketch as a profile is (M3.5, `profile`), by a new reader 
 | `orientation` not one of its words | `orientation` |
 | `sweep_cut` with no `base`; a `base` that isn't a feature with a solid before this one, or one another feature consumes | `base` |
 
+As built (M6.S4, `path::gate_refusals`): a branch names each point three or more of the path's curves end at; pieces name each piece's ends (its points on one curve alone), the pieces in the order of their least curve's ID, or, for a piece with no end (a loop, a circle), that curve; each element in the path's sketch (`s.sketch.Vertex.<id>`), as the rebuild's refusals name theirs. A branch and pieces are two refusals, both given at once.
+
 ```json
 {"code": "invalid_input", "message": "sweep w0000001's path, s0000002, branches at point 4f2kq9xa, where three curves meet: a path is one chain of curves", "feature": "w0000001", "elements": ["s0000002.sketch.Vertex.4f2kq9xa"], "elements_total": 1, "parameter": "path", "cause": null, "suggestion": "remove or make construction the curves that aren't the path, so one chain is left", "candidates": [], "ranking": [], "advice": null}
 ```
@@ -256,13 +258,13 @@ A path is read from a sketch as a profile is (M3.5, `profile`), by a new reader 
 |---|---|---|---|
 | The profile's (open, crossing, several regions), as a pad's | as M3.5's and M3.6's | `sketch` | the profile's curves |
 | The path crosses itself | `invalid_input` | `path` | the crossing curves |
-| A corner in the path | `invalid_input` | `path` | the point, and its angle in the message |
+| A corner in the path | `invalid_input` | `path` | the two curves and the point where they meet, the angle in the cause (as the chain's refusals are worded, M6.S3) |
 | No end of the path on the profile's plane, both ends equally fit to start, or the path lying in the plane where it starts | `invalid_input` | `path` | the path's ends |
 | A closed path that crosses the profile's plane at no point inside or on its outer loop, or at two or more, or touches the plane there with its tangent in it | `invalid_input` | `path` | the points where it meets the plane (none if it never does) |
 | OCCT would place a loop of the profile at another crossing of the path than the core's (`BRepFill_SectionPlacement` asked before the sweep) | `kernel_failed` | `path` | none; the loop in the message |
 | Too tight: the profile reaches past an arc's axis, or touches it at a corner or along an edge | `invalid_input` | `path` | the arc, its radius and the reach (or the corner, or the edge) in the message; the elements the arc, and the profile's corner's point or its line on the axis |
 | OCCT threw, or the sweep isn't done | `kernel_failed` | none | none |
-| A `fixed` path that turns back toward the profile's plane, runs along it, or is closed | `invalid_input` | `orientation` | the point where its direction is furthest from the normal, the line along the plane, or none for a closed path |
+| A `fixed` path that turns back toward the profile's plane, runs along it, or is closed | `invalid_input` | `orientation` | the curve that turns back (the turn can begin mid-arc, where the sketch has no point), the line along the plane, or a closed path's curves (M6.S3) |
 | The result invalid, or inside out | `invalid_result` | none | none |
 | More than one solid, or nothing changed | as M3.6's S5 and S7 | | |
 
@@ -342,6 +344,7 @@ Each has a recommendation, for the maintainer, or for Fable under his standing b
      - (b) `pipe` and `pipe_cut`, FreeCAD's words, leaving the code's "sweep" alone.
      - (c) One type, `sweep`, with an `operation` field, as Fusion's dialog has it.
    - **Recommended: (a).** The words users and agents know are SolidWorks' and Fusion's, and a pad's pair is two types (`pad`, `pocket`), so a sweep's is too; the clash is in the code's names, not the format, and the rename is mechanical. (b) reads as a tube; (c) breaks the pad and pocket pattern every other feature follows.
+   - **Interim names (M6.S4):** the rename comes in its own pull request after M6.S4, changing no behavior, so it doesn't collide with the loft's. Until then the code's old family keeps "sweep" (`sweep.rs`, `SweepNaming`, `Naming::Sweep`), and the sweep feature's code says "path sweep" (`PathSweep…`) so neither reads as the other. The refactor renames the old family "sketch feature" and gives the path sweep's code its final name, leaving no interim name behind.
 2. **The path's source.**
    - Options:
      - (a) A sketch, every curve of it that isn't construction, one chain.

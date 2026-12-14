@@ -107,6 +107,79 @@ impl ElementMap {
         builder.map
     }
 
+    /// The map of a sweep's or sweep cut's sweep of its profile's faces (`faces`, the
+    /// sketch's map) along its path (`path`, [`ElementMap::path`]), by `history`, the raw
+    /// history the worker reported (docs/ports/sweep.md, §3), paired here by the running
+    /// core (`History::paired_path_sweep`, ARCHITECTURE.md's invariant 2): every element the
+    /// feature's own, named in one level from the profile's elements and the path's, a wall
+    /// from its profile edge and its path curve (`e.sweep.Face(G s.sketch.Edge.c, G
+    /// t.sketch.Edge.d)`), a rail from its profile point and its path curve, a section edge
+    /// at a joint from the joint and its profile edge, a vertex at a joint from its profile
+    /// point and the joint, and the start and end, as a pad's, from the profile alone. A
+    /// history that can't be paired, which the step's read refuses before it's kept, names
+    /// every element by its number.
+    pub fn path_swept(
+        feature: FeatureId,
+        operation: OpCode,
+        faces: &ElementMap,
+        path: &ElementMap,
+        history: &History,
+        closed: bool,
+    ) -> Self {
+        match history.paired_path_sweep(closed) {
+            Ok(paired) => Self::step(feature, operation, Stage::Sweep, &[faces, path], &paired),
+            Err(_) => {
+                let mut builder = Builder::new(feature, operation, Stage::Sweep);
+                builder.by_number(history);
+                builder.settle(&[faces, path]);
+                builder.map
+            }
+        }
+    }
+
+    /// The map of a sweep's path, the curves of sketch `feature` (docs/ports/sweep.md, §3), as
+    /// the kernel's history numbers them: curve `curves[i]`'s edge, the `i`th, named
+    /// `feature.sketch.Edge.<id>`; point `points[k]`'s vertex, the `k`th,
+    /// `feature.sketch.Vertex.<id>`; and a circle's one vertex, which no point is, from its
+    /// edge, `feature.sketch.Vertex(U feature.sketch.Edge.<id>)`, as a sketch's faces name it
+    /// ([`ElementMap::sketch`]).
+    pub fn path(feature: FeatureId, curves: &[ElementId], points: &[ElementId]) -> Self {
+        let mut builder = Builder::new(feature.clone(), OpCode::Sketch, Stage::Last);
+        let id_name = |kind, id: &ElementId| {
+            Arc::new(Name::Sketch {
+                feature: feature.clone(),
+                kind,
+                id: id.clone(),
+            })
+        };
+        for (n, id) in curves.iter().enumerate() {
+            builder.set(
+                element(ElementKind::Edge, n),
+                id_name(ElementKind::Edge, id),
+            );
+        }
+        for (n, id) in points.iter().enumerate() {
+            builder.set(
+                element(ElementKind::Vertex, n),
+                id_name(ElementKind::Vertex, id),
+            );
+        }
+        if let ([circle], []) = (curves, points) {
+            let name = Name::Upper {
+                feature: feature.clone(),
+                operation: OpCode::Sketch,
+                kind: ElementKind::Vertex,
+                upper: id_name(ElementKind::Edge, circle),
+                more: Vec::new(),
+                place: None,
+                nth: Raw(NonZeroU32::MIN),
+            };
+            builder.set(element(ElementKind::Vertex, 0), Arc::new(name));
+        }
+        builder.settle(&[]);
+        builder.map
+    }
+
     fn step(
         feature: FeatureId,
         operation: OpCode,

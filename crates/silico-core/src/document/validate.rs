@@ -949,6 +949,70 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 }),
             }
         }
+        // A path sweep's path: another sketch before it, its curves that aren't construction
+        // one chain by the points they share (docs/ports/sweep.md, section 7).
+        if let Some(path) = feature.operation.path() {
+            let path_advice = || "use the ID of a sketch before this feature".to_owned();
+            let along = holder(path);
+            match along {
+                None => problems.add(|| {
+                    refuse(
+                        "path",
+                        format!("path {path} isn't the ID of any feature"),
+                        path_advice(),
+                    )
+                }),
+                Some(along) if along == index => problems.add(|| {
+                    refuse(
+                        "path",
+                        format!("path {path} is this feature: a feature can't use itself"),
+                        path_advice(),
+                    )
+                }),
+                Some(along) if !matches!(features[along].operation, Operation::Sketch(_)) => {
+                    problems.add(|| {
+                        refuse(
+                            "path",
+                            format!(
+                                "path {path} is {}, a {}, not a sketch",
+                                described(along),
+                                features[along].operation.type_name()
+                            ),
+                            path_advice(),
+                        )
+                    })
+                }
+                Some(along) if along > index => problems.add(|| {
+                    refuse(
+                        "path",
+                        format!(
+                            "path {path} is {}, which comes after this feature: a feature may use only features before it",
+                            described(along)
+                        ),
+                        "move this feature after the sketch it sweeps along, or use a sketch before it"
+                            .to_owned(),
+                    )
+                }),
+                Some(_) if path == target => problems.add(|| {
+                    refuse(
+                        "path",
+                        format!(
+                            "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
+                        ),
+                        "draw the path in a sketch of its own".to_owned(),
+                    )
+                }),
+                Some(along) => {
+                    if let Operation::Sketch(sketch) = &features[along].operation {
+                        for refusal in
+                            crate::path::gate_refusals(what, &label(index), path, sketch)
+                        {
+                            problems.add(|| refusal);
+                        }
+                    }
+                }
+            }
+        }
     }
     problems.into_result()
 }

@@ -1330,8 +1330,9 @@ mod tests {
         // rows come with its dialog (M6.11), the hole (M6.12), whose rows come with its
         // dialog (M6.13), the draft (M6.16), whose rows come with its dialog (M6.17), the
         // construction plane, whose rows come with its dialog
-        // (docs/ports/construction-planes.md, Planes 4), and the helix and helix cut, whose
-        // rows come with their dialog (docs/ports/helix.md, Helix 5).
+        // (docs/ports/construction-planes.md, Planes 4), the helix and helix cut, whose
+        // rows come with their dialog (docs/ports/helix.md, Helix 5), and the sweep and
+        // sweep cut, whose rows come with their dialog (docs/ports/sweep.md, M6.S5).
         let none = [
             "box",
             "cylinder",
@@ -1347,6 +1348,8 @@ mod tests {
             "plane",
             "helix",
             "helix_cut",
+            "sweep",
+            "sweep_cut",
         ];
         for kind in silico_core::document::FEATURE_TYPES {
             assert_eq!(has_parameters(kind), !none.contains(&kind), "{kind}");

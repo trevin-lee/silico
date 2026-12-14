@@ -14,7 +14,7 @@ use super::fingerprint::{Fingerprint, Measure};
 use super::hole::{DrillPoint, HoleExtent, HoleHead};
 use super::model::{
     Axis, Document, ElementName, Extent, ExtentValue, Feature, FeatureId, FeatureVersion,
-    FormatVersion, NamingScheme, Operation, Position, Units,
+    FormatVersion, NamingScheme, Operation, Position, SweepOrientation, Units,
 };
 use super::pattern::{
     Copies, LinearDirection, PolarDistribution, Skipped, sorted_features, sorted_skip,
@@ -431,6 +431,18 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             fields.push(("hand", Out::Str(hand.as_str())));
             fields
         }
+        Operation::PathSweep {
+            base,
+            sketch,
+            path,
+            orientation,
+        } => path_sweep(base.as_ref(), sketch, path, *orientation),
+        Operation::PathSweepCut {
+            base,
+            sketch,
+            path,
+            orientation,
+        } => path_sweep(Some(base), sketch, path, *orientation),
         Operation::LinearPattern {
             base,
             copies,
@@ -637,6 +649,24 @@ fn skipped(skip: &[Skipped]) -> (&'static str, Out<'_>) {
 /// A pad's, pocket's, revolve's, groove's, or helix's fields, in schema order: its base, if
 /// it has one, its sketch, its axis, if it turns, and its extent, an object of scalars on one
 /// line (a helix's hand follows).
+/// A sweep's or sweep cut's fields: its base, if it has one, its profile's sketch, its path,
+/// and its orientation.
+fn path_sweep<'a>(
+    base: Option<&'a FeatureId>,
+    sketch: &'a FeatureId,
+    path: &'a FeatureId,
+    orientation: SweepOrientation,
+) -> Vec<(&'static str, Out<'a>)> {
+    let mut fields = Vec::new();
+    if let Some(base) = base {
+        fields.push(("base", reference(base)));
+    }
+    fields.push(("sketch", reference(sketch)));
+    fields.push(("path", reference(path)));
+    fields.push(("orientation", Out::Str(orientation.as_str())));
+    fields
+}
+
 fn sweep<'a>(
     base: Option<&'a FeatureId>,
     sketch: &'a FeatureId,

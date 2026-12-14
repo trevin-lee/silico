@@ -947,7 +947,7 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
     );
     // A new feature is the document's, its fingerprint only null, its id and v optional,
     // and each member the reader takes null for (its id, v, and note, and a pad's,
-    // revolve's, or helix's base) taking null.
+    // revolve's, helix's, or sweep's base) taking null.
     let new = &added["request"]["$defs"]["NewFeature"];
     assert_eq!(new["required"], serde_json::json!(["name"]));
     assert_eq!(new["properties"]["fingerprint"]["type"], "null");
@@ -967,7 +967,7 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
     let mut types = document["$defs"]["Feature"]["oneOf"].clone();
     for variant in types.as_array_mut().unwrap() {
         match variant["properties"]["type"]["const"].as_str() {
-            Some("pad" | "revolve" | "helix") => {
+            Some("pad" | "revolve" | "helix" | "sweep") => {
                 variant["properties"]["base"] = serde_json::json!({
                     "anyOf": [{"$ref": "#/$defs/FeatureId"}, {"type": "null"}],
                     "description": "Null is the same as left out.",

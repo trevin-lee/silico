@@ -771,6 +771,18 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             hand: silico_core::document::HelixHand::Left,
         },
+        Operation::PathSweep {
+            base: None,
+            sketch: id("00000000"),
+            path: id("00000001"),
+            orientation: silico_core::document::SweepOrientation::Follow,
+        },
+        Operation::PathSweepCut {
+            base: id("00000000"),
+            sketch: id("00000000"),
+            path: id("00000001"),
+            orientation: silico_core::document::SweepOrientation::Fixed,
+        },
     ];
     let names: Vec<&str> = samples.iter().map(Operation::type_name).collect();
     assert_eq!(names, FEATURE_TYPES);

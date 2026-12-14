@@ -15,7 +15,7 @@ use silico_core::profile::{Chain, Region};
 use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
 
-use super::draw::{Draw, feature, messages};
+use super::draw::{Draw, feature, messages, sweeping};
 
 // --- Helpers ----------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ fn placed_on(
     orientation: SweepOrientation,
 ) -> Result<Placed, String> {
     place(
-        &feature(),
+        sweeping(),
         &chain(path),
         path_plane,
         profile_plane,
@@ -371,7 +371,7 @@ fn an_open_path_along_the_plane_drawn_from_its_far_end_names_the_point_it_starts
     let (far, near) = (d.point(10.0, 0.0), d.point(0.0, 0.0));
     let l = d.line(&far, &near);
     let e = place(
-        &feature(),
+        sweeping(),
         &chain(&d),
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -385,7 +385,14 @@ fn an_open_path_along_the_plane_drawn_from_its_far_end_names_the_point_it_starts
             "the path starts along the profile's plane at point {near}, so it would sweep the profile edge on"
         )
     );
-    assert_eq!(e.elements(), [near, l]);
+    // Each in the path's sketch.
+    assert_eq!(
+        e.elements(),
+        [
+            format!("s0000002.sketch.Vertex.{near}"),
+            format!("s0000002.sketch.Edge.{l}")
+        ]
+    );
 }
 
 // --- A closed path whose joint lies on the profile's plane -------------------------------

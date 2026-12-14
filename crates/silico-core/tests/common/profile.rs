@@ -3,12 +3,14 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use silico_core::document::{
     Checked, Coordinate, Document, ElementId, Feature, FeatureId, FeatureVersion, FormatVersion,
     Invalid, Name, NamingScheme, Operation, OriginPlane, Sketch, SketchArc, SketchCircle,
     SketchLine, SketchPoint, Units,
 };
+use silico_core::path::Sweeping;
 use silico_core::profile::{Chain, Profile, Refused, chain, profile};
 use silico_core::sketch::SketchSolution;
 use silico_core::{Error, ErrorCode};
@@ -258,6 +260,22 @@ impl Draw {
 
 pub fn feature() -> FeatureId {
     FeatureId::new(FEATURE).unwrap()
+}
+
+/// The sketches a sweep test's profile and path are named in (`s0000001.sketch.Edge.<id>`).
+pub const PROFILE_SKETCH: &str = "s0000001";
+pub const PATH_SKETCH: &str = "s0000002";
+
+/// The sweep feature placing a test's path ([`FEATURE`]), its profile's sketch, and its path's.
+pub fn sweeping() -> Sweeping<'static> {
+    static IDS: LazyLock<[FeatureId; 3]> = LazyLock::new(|| {
+        [FEATURE, PROFILE_SKETCH, PATH_SKETCH].map(|id| FeatureId::new(id).unwrap())
+    });
+    Sweeping {
+        feature: &IDS[0],
+        profile: &IDS[1],
+        path: &IDS[2],
+    }
 }
 
 pub fn messages(r: &Refused) -> Vec<String> {
