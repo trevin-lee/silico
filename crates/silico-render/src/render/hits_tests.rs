@@ -1123,13 +1123,29 @@ fn a_far_cast_lands_within_its_points_rounding() {
     };
     let (size, pointer) = ([64, 48], [61.89247543963419, 0.0]);
     let face = face_hit(&camera, size, 1.0, &[(1, &body)], pointer).unwrap();
-    // Face2, the box's x high, met on its plane, x = 1e12 + 1 to the bit, 0.0037 deep.
+    // Face2, the box's x high, met on its plane, x = 1e12 + 1 to the bit. Where an ideal
+    // pinhole's ray through the pointer meets it, worked in exact fractions apart from the
+    // renderer's code: y = −999999999999.66272, 0.41 of f64's step from its f64 and 0.09
+    // from the next rounding boundary; z = 0.84729676392; and the depth 0.00369705303. The
+    // renderer's view is f32's: 179.5° in f32 radians is off by up to half its step, 1.2e-7,
+    // and tan of half of it, at 89.75°, by 6e-8 / (sin · cos) = 1.4e-5 of itself, so its
+    // focal length is too (its matrix's own f32 entries add 6e-8 each). That moves the depth
+    // by up to 1.4e-5 of it, 5.2e-8; z, whose two parts the focal length moves alike, by
+    // 1.9e-8 here and at most the entries' 1.2e-7 of it, 1e-7; and y by under 1e-6, far
+    // inside its 1.1e-5 to the boundary. So y to the bit, the depth within 1e-7, and z
+    // within 1e-6.
     assert_eq!(face.element, Element::Face(2));
     assert_eq!(face.point[0], 1e12 + 1.0);
-    assert!((0.0036..0.0038).contains(&face.depth), "{face:?}");
-    // Its point is f64's nearest to where the pointer's ray meets the face: each coordinate
-    // within half of f64's step there (2^-13 mm in x and y, which are past 2^39), and the
-    // ray's way from the eye, about 1.4 mm, that it adds within 1e-15 more. In all, rho =
+    assert_eq!(face.point[1], -999999999999.6627);
+    assert!(
+        (face.point[2] - 0.8472967639209624).abs() < 1e-6,
+        "{face:?}"
+    );
+    assert!((face.depth - 0.0036970530302).abs() < 1e-7, "{face:?}");
+    // So its point is f64's nearest to where the pointer's ray meets the face: each
+    // coordinate within half of f64's step there (2^-13 mm in x and y, which are past
+    // 2^39), plus 1e-15 for the rounding of the ray's step of about 1.4 mm from the eye,
+    // which is added to it. In all, rho =
     // 8.6317e-5 mm. By `rounding_slack`'s working, at the depth 0.0036971, f = 24 /
     // tan(89.75°) = 0.10472, and r = 38.335 pixels from the centre, that lands it at most
     // 8.6317e-5 · 0.10472 / (0.0036971 − 8.6317e-5) · (1 + 38.335 / 0.10472) = 0.91891
@@ -1153,7 +1169,7 @@ fn a_far_cast_lands_within_its_points_rounding() {
     let off = (dx * dx + dy * dy).sqrt();
     assert!(off <= bound, "{face:?} lands {off} off, within {bound}");
     assert_eq!(
-        rounding_slack(&camera, size, low, &face, pointer, 0.0),
+        rounding_slack(&camera, size, &face, pointer, 0.0),
         f64::INFINITY
     );
     // `hits` lists it first, the same.
@@ -1220,14 +1236,12 @@ fn coordinate() -> impl proptest::strategy::Strategy<Value = f64> {
 /// its angle off it, up to 229 · 5/3 at 179.5° in a 64 by 48 image. Where z ≤ rho, rounding
 /// can put the point at the eye or behind it, and there's no bound.
 ///
-/// So at the eye 1e12 out, the point 0.0037 deep and 38.3 pixels from the centre of a 179.5°
-/// view, where f is 0.105: rho is 0.01 mm, past the depth, and nothing is asserted; the
-/// point's own rounding, half of f64's step of 2^-13 mm there, moves it 0.48 pixels
-/// (`a_far_cast_lands_within_its_points_rounding`, which holds it to that step).
+/// So at the eye 1e12 out, the point 0.0037 deep, rho is 0.01 mm, past the depth, and
+/// nothing is asserted; `a_far_cast_lands_within_its_points_rounding` holds that case to
+/// half of f64's step there instead.
 fn rounding_slack(
     camera: &Camera,
     size_px: [u32; 2],
-    eye: [f64; 3],
     hit: &Hit,
     pointer: [f64; 2],
     reach: f64,
@@ -1235,7 +1249,7 @@ fn rounding_slack(
     let scale = hit
         .point
         .iter()
-        .chain(&eye)
+        .chain(&camera.eye)
         .map(|c| c.abs())
         .fold(1.0, f64::max);
     1e-3 + landing_moved(camera, size_px, hit, pointer, reach, scale * 1e-14)
@@ -1352,7 +1366,7 @@ proptest::proptest! {
                     Element::Edge(_) => HIT_EDGE_POINTS * f64::from(ppp),
                     Element::Vertex(_) => HIT_VERTEX_POINTS * f64::from(ppp),
                 };
-                let within = reach + rounding_slack(&camera, size_px, eye, hit, pointer, reach);
+                let within = reach + rounding_slack(&camera, size_px, hit, pointer, reach);
                 proptest::prop_assert!(off <= within, "{:?} lands {} off, within {}", hit, off, within);
             }
         }
@@ -1449,7 +1463,7 @@ proptest::proptest! {
                 Element::Edge(_) => HIT_EDGE_POINTS * ppp,
                 Element::Vertex(_) => HIT_VERTEX_POINTS * ppp,
             };
-            let within = reach + rounding_slack(&camera, size_px, eye, hit, pointer, reach);
+            let within = reach + rounding_slack(&camera, size_px, hit, pointer, reach);
             if let Some(at) = project(&camera, size_px, hit.point) {
                 proptest::prop_assert!(off(at) <= within, "{:?} lands {} off", hit, off(at));
             }
