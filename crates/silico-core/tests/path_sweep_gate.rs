@@ -560,7 +560,7 @@ fn a_sweep_is_a_child_of_its_path_in_removals_moves_and_suppression() {
     // sweep e0000001 along s0000002: its path can't be removed from under it, nor the sweep
     // moved before it, and a path suppressed while its sweep isn't is refused at `path`.
     let (points, lines, arcs) = tube_path();
-    let features = vec![
+    let features = [
         empty_sketch("s0000001", "Profile", "xy"),
         sketch_of("s0000002", "xz", &points, &lines, &[], &arcs),
         empty_sketch("s0000003", "Other", "yz"),
@@ -619,7 +619,7 @@ fn a_sweep_is_a_child_of_its_path_in_removals_moves_and_suppression() {
 fn a_path_suppressed_suppresses_its_sweep_and_the_sweep_unsuppressed_brings_it_back() {
     use silico_core::document::{Checked, suppression};
     let (points, lines, arcs) = tube_path();
-    let features = vec![
+    let features = [
         empty_sketch("s0000001", "Profile", "xy"),
         sketch_of("s0000002", "xz", &points, &lines, &[], &arcs),
         sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
