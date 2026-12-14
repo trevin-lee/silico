@@ -1097,6 +1097,93 @@ fn the_face_under_the_pointer_is_refused_as_a_cast_is_and_found_in_a_broken_mesh
 }
 
 #[test]
+fn a_far_cast_lands_within_its_points_rounding() {
+    // The case `any_cast_is_sane_and_agrees_with_the_projection` found (its seed cc 3f4ecd03…
+    // in proptest-regressions): a unit box at (1e12, −1e12, 0), the eye at its corner looking
+    // along (−0.2632, 0.6877, 0) from 0.001 away, in perspective at 179.5° (the 4633° asked,
+    // clamped), the pointer at (61.89, 0) in 64 by 48 pixels.
+    let low = [1e12, -1e12, 0.0];
+    let mesh = freecad_box(1.0, 1.0, 1.0);
+    let moved = |p: &[f64; 3]| std::array::from_fn(|k| p[k] + low[k]);
+    let mesh = Mesh {
+        positions: mesh.positions.iter().map(moved).collect(),
+        edge_points: mesh.edge_points.iter().map(moved).collect(),
+        vertex_points: mesh.vertex_points.iter().map(moved).collect(),
+        ..mesh
+    };
+    let body = Pickable::new(Arc::new(mesh));
+    let towards = [-0.2632291274832083, 0.6876956099059313, 0.0];
+    let camera = Camera {
+        projection: Projection::Perspective {
+            field_of_view: 179.5,
+        },
+        eye: low,
+        target: std::array::from_fn(|k| low[k] + towards[k] * 0.001),
+        up: [0.0, 0.0, 1.0],
+    };
+    let (size, pointer) = ([64, 48], [61.89247543963419, 0.0]);
+    let face = face_hit(&camera, size, 1.0, &[(1, &body)], pointer).unwrap();
+    // Face2, the box's x high, met on its plane, x = 1e12 + 1 to the bit. Where an ideal
+    // pinhole's ray through the pointer meets it, worked about the eye apart from the
+    // renderer's code: y = −999999999999.66272, 0.41 of f64's step from its f64 and 0.09
+    // from the next rounding boundary; z = 0.84729676392; and the depth 0.00369705303. The
+    // renderer's view is f32's: 179.5° in f32 radians is off by up to half its step, 1.2e-7,
+    // and tan of half of it, at 89.75°, by 6e-8 / (sin · cos) = 1.4e-5 of itself, so its
+    // focal length is too (its matrix's own f32 entries add 6e-8 each). That moves the depth
+    // by up to 1.4e-5 of it, 5.2e-8; z, whose two parts the focal length moves alike, by
+    // 1.9e-8 here and at most the entries' 1.2e-7 of it, 1e-7; and y by under 1e-6, far
+    // inside its 1.1e-5 to the boundary. So y to the bit, the depth within 1e-7, and z
+    // within 1e-6.
+    assert_eq!(face.element, Element::Face(2));
+    assert_eq!(face.point[0], 1e12 + 1.0);
+    assert_eq!(face.point[1], -999999999999.6627);
+    assert!(
+        (face.point[2] - 0.8472967639209624).abs() < 1e-6,
+        "{face:?}"
+    );
+    assert!((face.depth - 0.0036970530302).abs() < 1e-7, "{face:?}");
+    // So its point is f64's nearest to where the pointer's ray meets the face: each
+    // coordinate within half of f64's step there (2^-13 mm in x and y, which are past
+    // 2^39), plus 1e-15 for the rounding of the ray's step of about 1.4 mm from the eye,
+    // which is added to it. In all, rho =
+    // 8.6317e-5 mm. By `rounding_slack`'s working, at the depth 0.0036971, f = 24 /
+    // tan(89.75°) = 0.10472, and r = 38.335 pixels from the centre, that lands it at most
+    // 8.6317e-5 · 0.10472 / (0.0036971 − 8.6317e-5) · (1 + 38.335 / 0.10472) = 0.91891
+    // pixels off; the cast's point lands 0.4839 off. The proptest's allowance of the
+    // rounding of scale · 1e-14 = 0.01 mm, past the depth, asserts nothing here; before it
+    // counted the depth it allowed 0.2843, the move across the view alone.
+    let rho = face
+        .point
+        .iter()
+        .map(|c| {
+            let half_step = (f64::from_bits(c.abs().to_bits() + 1) - c.abs()) / 2.0 + 1e-15;
+            half_step * half_step
+        })
+        .sum::<f64>()
+        .sqrt();
+    assert!((rho - 8.6317e-5).abs() < 1e-9, "{rho}");
+    let bound = landing_moved(&camera, size, &face, pointer, 0.0, rho);
+    assert!((bound - 0.91891).abs() < 1e-4, "{bound}");
+    let at = project(&camera, size, face.point).unwrap();
+    let (dx, dy) = (at[0] - pointer[0], at[1] - pointer[1]);
+    let off = (dx * dx + dy * dy).sqrt();
+    assert!(off <= bound, "{face:?} lands {off} off, within {bound}");
+    assert_eq!(
+        rounding_slack(&camera, size, &face, pointer, 0.0),
+        f64::INFINITY
+    );
+    // `hits` lists it first, the same.
+    let under = hits(&camera, size, 1.0, &[(1, &body)], pointer);
+    assert_eq!(
+        under
+            .iter()
+            .find(|h| matches!(h.element, Element::Face(_)))
+            .copied(),
+        Some(face)
+    );
+}
+
+#[test]
 fn a_cast_is_the_same_each_time_and_for_its_bodies_in_any_order() {
     // Deterministic: the same list, bit for bit, however the bodies are given.
     let cube = Pickable::new(Arc::new(freecad_box(20.0, 20.0, 20.0)));
@@ -1126,6 +1213,76 @@ fn coordinate() -> impl proptest::strategy::Strategy<Value = f64> {
         -1e3..1e3f64,
         -1e9..1e9f64,
     ]
+}
+
+/// How far, in pixels, `hit`'s point may land from where the cast met it for the point's own
+/// rounding, in a view from `camera` `size_px` with its pointer at `pointer` and the hit
+/// taken within `reach` pixels of it (0 for a face, whose point is on the pointer's ray).
+///
+/// The point is in the document's coordinates, in f64, so it's off by up to `rho` in all:
+/// scale · 1e-14, some 45 parts in 2^52 of its largest coordinate or the eye's, where the
+/// cast's sums round each coordinate by a few. Its move across the view and its move along
+/// it are each at most `rho`. Orthographic, only the move across counts: at most
+/// `rho / pixel_mm` pixels, a pixel `view_height / rows` mm. In perspective its depth
+/// counts too. The point at (x, y) across the view and z deep (about the eye) lands
+/// f · (x, y) / z from the image's centre, f = (rows / 2) / tan(fov / 2) the focal length in
+/// pixels. Moved by (dx, dy) across and dz along, |(dx, dy)| and |dz| each at most `rho`, it
+/// lands
+/// f · ((x + dx, y + dy) / (z + dz) − (x, y) / z) = f · (z (dx, dy) − (x, y) dz) / (z (z + dz))
+/// away, at most f · rho · (z + |(x, y)|) / (z (z − rho)) = (rho · f / (z − rho)) · (1 + r / f),
+/// r = f |(x, y)| / z its distance from the centre in pixels (at most the pointer's and
+/// `reach`). The first factor is `rho` in pixels at the depth less `rho`, and the second is
+/// what a move along the view adds, for a point off the view's axis: r / f is the tangent of
+/// its angle off it, up to 229 · 5/3 at 179.5° in a 64 by 48 image. Where z ≤ rho, rounding
+/// can put the point at the eye or behind it, and there's no bound.
+///
+/// So at the eye 1e12 out, the point 0.0037 deep, rho is 0.01 mm, past the depth, and
+/// nothing is asserted; `a_far_cast_lands_within_its_points_rounding` holds that case to
+/// half of f64's step there instead.
+fn rounding_slack(
+    camera: &Camera,
+    size_px: [u32; 2],
+    hit: &Hit,
+    pointer: [f64; 2],
+    reach: f64,
+) -> f64 {
+    let scale = hit
+        .point
+        .iter()
+        .chain(&camera.eye)
+        .map(|c| c.abs())
+        .fold(1.0, f64::max);
+    1e-3 + landing_moved(camera, size_px, hit, pointer, reach, scale * 1e-14)
+}
+
+/// The most `hit`'s point, off by up to `rho` mm in all, lands from where it would, in
+/// pixels, as [`rounding_slack`] works it out; infinite where `rho` reaches the eye.
+fn landing_moved(
+    camera: &Camera,
+    size_px: [u32; 2],
+    hit: &Hit,
+    pointer: [f64; 2],
+    reach: f64,
+    rho: f64,
+) -> f64 {
+    let rows = f64::from(size_px[1]);
+    match camera.projection {
+        Projection::Orthographic { view_height } => rho / (view_height / rows),
+        Projection::Perspective { field_of_view } => {
+            let focal = rows / 2.0 / libm::tan(field_of_view.to_radians() / 2.0);
+            let (dx, dy) = (
+                pointer[0] - f64::from(size_px[0]) / 2.0,
+                pointer[1] - rows / 2.0,
+            );
+            let r = (dx * dx + dy * dy).sqrt() + reach;
+            let near = hit.depth - rho;
+            if near > 0.0 {
+                rho * focal / near * (1.0 + r / focal)
+            } else {
+                f64::INFINITY
+            }
+        }
+    }
 }
 
 /// A side of a box: tiny, unit, or large.
@@ -1199,23 +1356,17 @@ proptest::proptest! {
             }
             // Where its point lands, by the renderer's projection: on the pointer's pixel for
             // a face, within the threshold for an edge or a vertex; give or take the point's
-            // own rounding (a hundred parts in 2^52 of its largest coordinate, or the eye's),
-            // in pixels at its depth.
+            // own rounding, across the view and, in perspective, along it
+            // ([`rounding_slack`]).
             if let Some(at) = project(&camera, size_px, hit.point) {
                 let (dx, dy) = (at[0] - pointer[0], at[1] - pointer[1]);
                 let off = (dx * dx + dy * dy).sqrt();
-                let scale = hit.point.iter().chain(&eye).map(|c| c.abs()).fold(1.0, f64::max);
-                let pixel_mm = if perspective {
-                    2.0 * libm::tan(across.clamp(0.5, 179.5).to_radians() / 2.0) * hit.depth / 48.0
-                } else {
-                    across / 48.0
+                let reach = match hit.element {
+                    Element::Face(_) => 0.0,
+                    Element::Edge(_) => HIT_EDGE_POINTS * f64::from(ppp),
+                    Element::Vertex(_) => HIT_VERTEX_POINTS * f64::from(ppp),
                 };
-                let slack = 1e-3 + scale * 1e-14 / pixel_mm;
-                let within = match hit.element {
-                    Element::Face(_) => slack,
-                    Element::Edge(_) => HIT_EDGE_POINTS * f64::from(ppp) + slack,
-                    Element::Vertex(_) => HIT_VERTEX_POINTS * f64::from(ppp) + slack,
-                };
+                let within = reach + rounding_slack(&camera, size_px, hit, pointer, reach);
                 proptest::prop_assert!(off <= within, "{:?} lands {} off, within {}", hit, off, within);
             }
         }
@@ -1305,21 +1456,14 @@ proptest::proptest! {
         };
         for hit in &under {
             proptest::prop_assert!(hit.depth.is_finite() && hit.point.iter().all(|c| c.is_finite()));
-            // Give or take the point's own rounding (a hundred parts in 2^52 of its largest
-            // coordinate, or the eye's), in pixels at its depth.
-            let scale = hit.point.iter().chain(&eye).map(|c| c.abs()).fold(1.0, f64::max);
-            let pixel_mm = match camera.projection {
-                Projection::Perspective { field_of_view } => {
-                    2.0 * libm::tan(field_of_view.to_radians() / 2.0) * hit.depth / 48.0
-                }
-                Projection::Orthographic { view_height } => view_height / 48.0,
+            // Give or take the point's own rounding, across the view and, in perspective,
+            // along it ([`rounding_slack`]).
+            let reach = match hit.element {
+                Element::Face(_) => 0.0,
+                Element::Edge(_) => HIT_EDGE_POINTS * ppp,
+                Element::Vertex(_) => HIT_VERTEX_POINTS * ppp,
             };
-            let slack = 1e-3 + scale * 1e-14 / pixel_mm;
-            let within = match hit.element {
-                Element::Face(_) => slack,
-                Element::Edge(_) => HIT_EDGE_POINTS * ppp + slack,
-                Element::Vertex(_) => HIT_VERTEX_POINTS * ppp + slack,
-            };
+            let within = reach + rounding_slack(&camera, size_px, hit, pointer, reach);
             if let Some(at) = project(&camera, size_px, hit.point) {
                 proptest::prop_assert!(off(at) <= within, "{:?} lands {} off", hit, off(at));
             }
