@@ -13,7 +13,7 @@ The port note for M7: named values a document defines, and feature and sketch fi
   - `src/Mod/Spreadsheet/App/Sheet.cpp`, `PropertySheet.cpp`, `Cell.cpp`;
   - `src/Gui/Dialogs/DlgExpressionInput.cpp` (DEI), `src/Gui/SpinBox.cpp`.
 - **FreeCAD's main** at `876271d660` (2026-10-07), for history. 1.1 branched at `af2d42a4aa` (2025-11-13); the tag isn't an ancestor of main. Section 4 has what main changed since.
-- **Probes,** 2026-12-14, on macOS arm64, in the 1.1.3 release bundle (`/Applications/FreeCAD.app`, `freecadcmd`, "1.1.3R20260725"), not the oracle's environment on the CI VM. Scripts `probe.py`, `sketch.py`, `p3.py`, `p4.py`, and `p5.py`, in this note's pull request description (#694). A claim marked *(probed)* was observed. One result is platform-dependent (section 2, row N6) and wasn't run on x86-64.
+- **Probes,** 2026-12-14, run twice: on macOS arm64, in the 1.1.3 release bundle (`/Applications/FreeCAD.app`, `freecadcmd`, "1.1.3R20260725"); and on the CI VM (x86-64 Linux), in the oracle's environment (`pixi run -e oracle freecadcmd`, "FreeCAD 1.1.3 Revision: 20260725"), the FreeCAD the oracle compares with. Their outputs agree line for line but in two places: row N6, and the C++ type name in the message for a complex result (`NSt3__110shared_ptrI15PyObjectWrapperEE` under macOS's libc++, `St10shared_ptrI15PyObjectWrapperE` under Linux's libstdc++, section 1.5), the same refusal. Scripts `probe.py`, `sketch.py`, `p3.py`, `p4.py`, and `p5.py`, in this note's pull request description (#694). A claim marked *(probed)* was observed. One result is platform-dependent (section 2, row N6).
 
 ## 1. What FreeCAD 1.1.3 does
 
@@ -186,7 +186,7 @@ Each row is FreeCAD 1.1.3's answer *(probed)* and the rule that gives it. "Saved
 | N3 | `2.5`, `-2.5`, `3.4mm` (an integer) | 3, −3, 3 | PS:151–157 |
 | N4 | `-5` (a non-negative length) | −5 mm | `setPathValue` doesn't clamp |
 | N5 | `1 rad`, `90` (an angle) | 57.29577951308232°, 90° | `rad` is 180/π |
-| N6 | `3000000000` (a float) | **2147483647** | EX:351 casts to `int`, not `long`: undefined, saturating on arm64; x86-64's `cvttsd2si` would give −2147483648 (not run). Hits literals and aggregate results between 2³¹ and 2⁶³ |
+| N6 | `3000000000` (a float) | **2147483647** on arm64, **−2147483648** on x86-64 | EX:351 casts to `int`, not `long`: undefined, saturating on arm64; **−2147483648 on the oracle's x86-64** (`cvttsd2si`'s integer indefinite), so the two platforms disagree. Hits literals and aggregate results between 2³¹ and 2⁶³ |
 | N7 | `2^64 + 1 - 2^64` | 1 | Python integers |
 | N8 | `1mm/0`; `1/0` | `inf mm`, no error; "division by zero" | C++ double vs Python |
 | N9 | `sqrt(-1)` | `nan`, no error | NaN checked only in the GUI |

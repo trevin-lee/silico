@@ -33,7 +33,7 @@
 
 - **docs/ports/expressions.md is written** (this PR). It covers:
   - FreeCAD 1.1.3's grammar, numbers, names and reserved words, 68 functions, units (eight integer exponents, angle its own dimension), how a result reaches a property, what an expression may read, dependencies and cycles, deletion and renaming, what the file holds, sketch constraints, VarSet and the spreadsheet;
-  - its edge cases, probed on FreeCAD 1.1.3 (macOS arm64; the CI VM's oracle environment still to run them), among them `-2^2` = 4, `2^3^2` = 64, `max(1,2)` = 1.2, unit checks made only by the GUI, and an expression's saved text that reads back as another value;
+  - its edge cases, probed on FreeCAD 1.1.3 on macOS arm64 and in the oracle's environment on the CI VM, which agree but for one platform-dependent cast, among them `-2^2` = 4, `2^3^2` = 64, `max(1,2)` = 1.2, unit checks made only by the GUI, and an expression's saved text that reads back as another value;
   - its fixes by hash, how main differs, the tests to port, and its determinism (the platform's libm, an exact-integer path, one undefined behaviour);
   - thirteen observations for the design, none of them decisions.
 - **docs/ux/ gains SolidWorks' equations and Fusion's parameters** (this PR):
