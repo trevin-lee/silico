@@ -15,9 +15,9 @@ pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
     Distance, DraftedData, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind,
     ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, Hand,
-    History, InputHistory, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive, Profile, Region,
-    Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind, SweepOrientation,
-    SweepPath, ThickJoin, Topology,
+    History, InputHistory, LoftSection, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive,
+    Profile, Region, Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind,
+    SweepOrientation, SweepPath, ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
 
@@ -570,6 +570,25 @@ impl KernelRequest<BuiltData> {
             placement,
         };
         Ok(Self::new(op, read_path_sweep(closed)))
+    }
+
+    /// The solid through `sections` in order (docs/ports/loft.md, §7): each a face as
+    /// [`make_faces`](Self::make_faces) makes one region, its loops walked as the core matched
+    /// and cut them, or a point; ruled or smoothed, and closed through the first section again.
+    /// Values the request refuses ([`silico_protocol::check_loft`]: the count, a closed loft
+    /// not ruled or of fewer than three, a point not first or last, a point's coordinates not
+    /// finite or past a kilometre) are refused here, before a worker, by the rule the worker
+    /// checks again. The history has section k as input k.
+    pub fn loft(sections: &[LoftSection], ruled: bool, closed: bool) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_loft(sections, ruled, closed) {
+            return Err(refused("loft", None, invalid));
+        }
+        let op = Op::Loft {
+            sections: sections.to_vec(),
+            ruled,
+            closed,
+        };
+        Ok(Self::new(op, read_built(sections.len())))
     }
 
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
@@ -1655,6 +1674,16 @@ impl KernelWorker {
             orientation,
             placement,
         )?)
+    }
+
+    /// A loft ([`KernelRequest::loft`]).
+    pub fn loft(
+        &mut self,
+        sections: &[LoftSection],
+        ruled: bool,
+        closed: bool,
+    ) -> Result<BuiltData, Error> {
+        self.run(KernelRequest::loft(sections, ruled, closed)?)
     }
 
     /// A draft ([`KernelRequest::draft`]).

@@ -3,6 +3,7 @@
 #include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
 #include "silico-kernel/cpp/helix.h"
+#include "silico-kernel/cpp/loft.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -2529,6 +2530,254 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
     }
   }
   return std::make_unique<Shape>(Shape{result});
+}
+
+struct Loft::Impl {
+  silico_loft::LoftInput input;
+  // Each section as it was given: its face, or its point's vertex. Section k is history input k.
+  std::vector<Shape> sections;
+};
+
+Loft::Loft(bool ruled, bool closed) : impl_(std::make_unique<Impl>()) {
+  impl_->input.ruled = ruled;
+  impl_->input.closed = closed;
+}
+
+Loft::~Loft() = default;
+
+std::unique_ptr<Loft> new_loft(bool ruled, bool closed) {
+  return std::make_unique<Loft>(ruled, closed);
+}
+
+namespace {
+// A loop's fault as the bridge reports it, by name.
+LoftLoopFault loft_loop_fault(silico_loft::detail::LoopFault fault) {
+  switch (fault) {
+  case silico_loft::detail::LoopFault::None:
+    return LoftLoopFault::None;
+  case silico_loft::detail::LoopFault::NotClosed:
+    return LoftLoopFault::NotClosed;
+  case silico_loft::detail::LoopFault::EdgeTwice:
+    return LoftLoopFault::EdgeTwice;
+  case silico_loft::detail::LoopFault::NotOneLoop:
+    return LoftLoopFault::NotOneLoop;
+  }
+  return LoftLoopFault::NotOneLoop;
+}
+
+// OCCT's status by its name, or Other.
+LoftStatusKind loft_status(int status) {
+  switch (static_cast<BRepFill_ThruSectionErrorStatus>(status)) {
+  case BRepFill_ThruSectionErrorStatus_Done:
+    return LoftStatusKind::Done;
+  case BRepFill_ThruSectionErrorStatus_NotDone:
+    return LoftStatusKind::NotDone;
+  case BRepFill_ThruSectionErrorStatus_NotSameTopology:
+    return LoftStatusKind::NotSameTopology;
+  case BRepFill_ThruSectionErrorStatus_ProfilesInconsistent:
+    return LoftStatusKind::ProfilesInconsistent;
+  case BRepFill_ThruSectionErrorStatus_WrongUsage:
+    return LoftStatusKind::WrongUsage;
+  case BRepFill_ThruSectionErrorStatus_Null3DCurve:
+    return LoftStatusKind::Null3DCurve;
+  case BRepFill_ThruSectionErrorStatus_Failed:
+    return LoftStatusKind::Failed;
+  }
+  return LoftStatusKind::Other;
+}
+} // namespace
+
+LoftFace Loft::add_face(const Shape &face) {
+  LoftFace facts{};
+  ShapeMap faces;
+  TopExp::MapShapes(face.shape, TopAbs_FACE, faces);
+  facts.faces = static_cast<uint32_t>(faces.Extent());
+  facts.other = face.shape.IsNull() || face.shape.ShapeType() != TopAbs_FACE;
+  silico_loft::LoftSection section;
+  if (!facts.other && facts.faces == 1) {
+    // The face's loops in the order it holds them, the outer first, as `make_faces` adds them.
+    std::vector<TopoDS_Wire> wires;
+    for (TopoDS_Iterator at(face.shape); at.More(); at.Next()) {
+      if (at.Value().ShapeType() != TopAbs_WIRE) {
+        facts.other = true;
+        continue;
+      }
+      const TopoDS_Wire wire = TopoDS::Wire(at.Value());
+      LoftLoopFault fault = loft_loop_fault(silico_loft::detail::loop_fault(wire));
+      for (const TopoDS_Wire &earlier : wires) {
+        if (earlier.IsSame(wire)) {
+          fault = LoftLoopFault::Shared;
+        }
+      }
+      facts.loops.push_back(
+          LoftLoop{static_cast<uint32_t>(silico_loft::detail::edge_count(wire)), fault});
+      wires.push_back(wire);
+    }
+    if (wires.size() == 1) {
+      section = silico_loft::wire_section(wires[0]);
+    } else if (wires.size() >= 2) {
+      section = silico_loft::holed_section(wires[0], wires[1]);
+    }
+  }
+  impl_->input.sections.push_back(section);
+  impl_->sections.push_back(Shape{face.shape});
+  return facts;
+}
+
+void Loft::add_point(const Point3 &point) {
+  TopoDS_Vertex vertex;
+  BRep_Builder().MakeVertex(vertex, gp_Pnt(point.x, point.y, point.z), Precision::Confusion());
+  impl_->input.sections.push_back(silico_loft::point_section(vertex));
+  impl_->sections.push_back(Shape{vertex});
+}
+
+const Shape &Loft::section(uint32_t k) const {
+  if (k >= impl_->sections.size()) {
+    throw Standard_OutOfRange("a loft's section number out of range");
+  }
+  return impl_->sections[k];
+}
+
+namespace {
+// A loft's history (docs/ports/loft.md, section 3), section k as input k, numbered in its own
+// shape's TopExp::MapShapes order. Ruled (OCCT rules two sections however it's asked), each
+// section's edges and vertices are the walls' own: an edge generates the walls it bounds,
+// and a vertex the side edges that end at it, read from the result's boundaries, since
+// OCCT's Generated gives every wall of an edge's column, the spans it doesn't bound too.
+// Smoothed, a middle section has no element in the result and the end sections' edges are
+// rebuilt: each edge and vertex generates what OCCT's Generated gives, the one wall and side
+// edge of its column. The first section's face is modified into the first end face and the
+// last generates the last (a closed loft has none). For each element, `Kept` comes first.
+void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> &sections,
+                  const silico_loft::LoftBuild &built, rust::Vec<HistoryEntry> &history) {
+  const ResultMaps maps(built.solid);
+  const ShapeMap &result_vertices = maps.kinds[0];
+  const ShapeMap &result_edges = maps.kinds[1];
+  const ShapeMap &result_faces = maps.kinds[2];
+  const size_t n = sections.size();
+  const bool ruled = input.ruled || n == 2;
+  ShapeMap section_edges;
+  for (const Shape &section : sections) {
+    TopExp::MapShapes(section.shape, TopAbs_EDGE, section_edges);
+  }
+  TopTools_IndexedDataMapOfShapeListOfShape edge_faces, vertex_edges;
+  TopExp::MapShapesAndAncestors(built.solid, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+  TopExp::MapShapesAndAncestors(built.solid, TopAbs_VERTEX, TopAbs_EDGE, vertex_edges);
+  auto is_end = [&](const TopoDS_Shape &face) {
+    return (!built.first_face.IsNull() && face.IsSame(built.first_face)) ||
+           (!built.last_face.IsNull() && face.IsSame(built.last_face));
+  };
+  // Each of `outputs` that the result has, once, in the result's order.
+  auto in_result = [](const ShapeMap &result, const TopTools_ListOfShape &outputs) {
+    std::vector<int> found;
+    for (const TopoDS_Shape &output : outputs) {
+      const int index = result.FindIndex(output);
+      if (index > 0 && std::find(found.begin(), found.end(), index) == found.end()) {
+        found.push_back(index);
+      }
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+  };
+  for (size_t k = 0; k < n; ++k) {
+    const uint32_t in = static_cast<uint32_t>(k);
+    const TopoDS_Shape &source = sections[k].shape;
+    auto push = [&](Kind input_kind, int i, Relation relation, Kind output_kind, int output,
+                    uint32_t position) {
+      history.push_back(HistoryEntry{in, input_kind, static_cast<uint32_t>(i), relation,
+                                     output_kind, static_cast<uint32_t>(output), position});
+    };
+    ShapeMap faces, edges, vertices;
+    TopExp::MapShapes(source, TopAbs_FACE, faces);
+    TopExp::MapShapes(source, TopAbs_EDGE, edges);
+    TopExp::MapShapes(source, TopAbs_VERTEX, vertices);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+      if (const int kept = result_faces.FindIndex(faces(i))) {
+        push(Kind::Face, i, Relation::Kept, Kind::Face, kept, 0);
+      }
+      if (!input.closed && k == 0 && !built.first_face.IsNull()) {
+        push(Kind::Face, i, Relation::Modified, Kind::Face,
+             result_faces.FindIndex(built.first_face), 1);
+      }
+      if (!input.closed && k + 1 == n && !built.last_face.IsNull()) {
+        push(Kind::Face, i, Relation::Generated, Kind::Face,
+             result_faces.FindIndex(built.last_face), 1);
+      }
+    }
+    for (int i = 1; i <= edges.Extent(); ++i) {
+      const TopoDS_Shape &edge = edges(i);
+      if (const int kept = result_edges.FindIndex(edge)) {
+        push(Kind::Edge, i, Relation::Kept, Kind::Edge, kept, 0);
+      }
+      TopTools_ListOfShape walls;
+      if (ruled) {
+        if (const int at = edge_faces.FindIndex(edge)) {
+          for (const TopoDS_Shape &face : edge_faces(at)) {
+            if (!is_end(face)) {
+              walls.Append(face);
+            }
+          }
+        }
+      } else {
+        for (const auto &maker : built.makers) {
+          for (const TopoDS_Shape &face : maker->Generated(edge)) {
+            walls.Append(face);
+          }
+        }
+      }
+      uint32_t position = 0;
+      for (int wall : in_result(result_faces, walls)) {
+        push(Kind::Edge, i, Relation::Generated, Kind::Face, wall, ++position);
+      }
+    }
+    for (int i = 1; i <= vertices.Extent(); ++i) {
+      const TopoDS_Shape &vertex = vertices(i);
+      if (const int kept = result_vertices.FindIndex(vertex)) {
+        push(Kind::Vertex, i, Relation::Kept, Kind::Vertex, kept, 0);
+      }
+      TopTools_ListOfShape sides;
+      if (ruled) {
+        if (const int at = vertex_edges.FindIndex(vertex)) {
+          for (const TopoDS_Shape &edge : vertex_edges(at)) {
+            if (!section_edges.Contains(edge)) {
+              sides.Append(edge);
+            }
+          }
+        }
+      } else {
+        for (const auto &maker : built.makers) {
+          for (const TopoDS_Shape &edge : maker->Generated(vertex)) {
+            sides.Append(edge);
+          }
+        }
+      }
+      uint32_t position = 0;
+      for (int side : in_result(result_edges, sides)) {
+        push(Kind::Vertex, i, Relation::Generated, Kind::Edge, side, ++position);
+      }
+    }
+  }
+}
+} // namespace
+
+std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &end) {
+  const silico_loft::LoftBuild built = silico_loft::build_loft(impl_->input);
+  end.chain = static_cast<uint32_t>(built.chain);
+  end.status = loft_status(built.status);
+  end.code = static_cast<uint32_t>(built.status);
+  switch (built.outcome) {
+  case silico_loft::LoftOutcome::NotDone:
+    end.kind = LoftEndKind::NotDone;
+    return nullptr;
+  case silico_loft::LoftOutcome::NoEndFace:
+    end.kind = LoftEndKind::NoEndFace;
+    return nullptr;
+  case silico_loft::LoftOutcome::Built:
+    break;
+  }
+  end.kind = LoftEndKind::Built;
+  loft_history(impl_->input, impl_->sections, built, history);
+  return std::make_unique<Shape>(Shape{built.solid});
 }
 
 namespace {

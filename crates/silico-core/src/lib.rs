@@ -35,6 +35,7 @@ pub mod helix;
 pub mod hole;
 pub mod hole_sizes;
 pub mod kernel;
+pub mod loft;
 pub mod logging;
 pub mod meshes;
 pub mod naming;

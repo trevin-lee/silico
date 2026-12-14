@@ -21,6 +21,8 @@ mod hostile;
 mod model;
 #[path = "common/sweeps.rs"]
 mod sweeps;
+#[path = "common/within.rs"]
+mod within;
 
 #[path = "adversarial_axis_regions.rs"]
 mod adversarial_axis_regions;
@@ -34,6 +36,8 @@ mod adversarial_export_unraised;
 mod adversarial_fake_face_frame;
 #[path = "adversarial_fake_kernel.rs"]
 mod adversarial_fake_kernel;
+#[path = "adversarial_loft_matching.rs"]
+mod adversarial_loft_matching;
 #[path = "adversarial_meshes.rs"]
 mod adversarial_meshes;
 #[path = "adversarial_profile.rs"]
