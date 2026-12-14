@@ -41,6 +41,7 @@ pub mod logging;
 pub mod meshes;
 pub mod naming;
 pub mod notify;
+pub mod path;
 pub mod pattern;
 pub mod plane;
 pub mod pool;

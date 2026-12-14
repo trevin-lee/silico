@@ -1509,6 +1509,53 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_of_one_curve_with_ends_starts_at_its_point_and_a_whole_circle_at_its_own() {
+        // Circles r 5 about Z at z 0 and 10, matched as `match_sections` takes any section:
+        // each loop one curve, so one column, its vertex at angle 0. Given with ends (the
+        // curve starting at a sketch point, p0000001 and p0000002), each starts at that
+        // point, a corner `Point`; given with none (a whole circle), each at the circle's own
+        // vertex, a corner `Circle` of the circle's ID.
+        let with_ends = |n: usize| {
+            vec![LoopCurve {
+                id: id('c', n),
+                ends: Some([id('p', n), id('p', n)]),
+                sent: Curve::Circle {
+                    center: [0.0, 0.0],
+                    radius: 5.0,
+                },
+            }]
+        };
+        for (ends, corner) in [
+            (true, Corner::Point as fn(ElementId) -> Corner),
+            (false, Corner::Circle as fn(ElementId) -> Corner),
+        ] {
+            let looped = |n: usize| {
+                if ends {
+                    (with_ends(n), id('p', n))
+                } else {
+                    (circle([0.0; 2], 5.0, n), id('c', n))
+                }
+            };
+            let ((low, low_id), (high, high_id)) = (looped(1), looped(2));
+            let sections = vec![face(level(0.0), low), face(level(10.0), high)];
+            let matched = match_sections(&sections).unwrap();
+            for (m, own) in matched.iter().zip([low_id, high_id]) {
+                let Matched::Face { outer_starts, .. } = m else {
+                    panic!("{m:?}")
+                };
+                assert_eq!(
+                    outer_starts,
+                    &vec![Start {
+                        column: 0,
+                        corner: Some(corner(own)),
+                    }],
+                    "ends {ends}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn columns_within_1e_7_on_any_loop_are_one() {
         // L6 turned 45° − ε: the corner at −ε lies by the circle's vertex at 0. On the circle
         // the two columns' points are 5ε apart, on the square about 10ε: one column while 5ε

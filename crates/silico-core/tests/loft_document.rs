@@ -445,3 +445,44 @@ fn a_loft_is_a_child_of_every_section_in_removals_and_suppression() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_loft_moves_anywhere_after_its_sections_and_never_before_one() {
+    use silico_core::document::chain;
+    // Squares s0000001 to s0000003, a fourth sketch s0000004, then the loft of the first
+    // three: moved before s0000004 it still comes after all three of its sections, so it
+    // moves from place 4 to place 3, nothing else changing; moved before s0000002 it would
+    // come before that section (and after s0000001), so it's refused naming s0000002.
+    let mut features = squares();
+    features.push(rectangle("s0000004", "xy", [-5.0, -5.0], 10.0, 10.0));
+    let lofted = loft(
+        "loft",
+        "k0000001",
+        None,
+        &["s0000001", "s0000002", "s0000003"],
+        true,
+        false,
+    );
+    features.push(lofted.clone());
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let checked = checked_document(&texts);
+    let moved = chain::move_feature(&checked, &id("k0000001"), Some(&id("s0000004"))).unwrap();
+    let mut reordered = squares();
+    reordered.push(lofted);
+    reordered.push(rectangle("s0000004", "xy", [-5.0, -5.0], 10.0, 10.0));
+    assert_eq!(moved.document, read(doc(&reordered).as_bytes()).unwrap());
+    assert_eq!((moved.from, moved.to, moved.changed), (4, 3, true));
+    assert!(moved.rewired.is_empty(), "{:?}", moved.rewired);
+    let refused =
+        chain::move_feature(&checked, &id("k0000001"), Some(&id("s0000002"))).unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "k0000001 would come before s0000002, which it lofts as a section"
+    );
+    assert_eq!(refused.feature(), Some("k0000001"));
+    assert_eq!(refused.parameter(), Some("before"));
+    assert_eq!(
+        refused.suggestion(),
+        Some("move s0000002 first, or move k0000001 after it")
+    );
+}
