@@ -355,6 +355,10 @@ fn a_path_of_no_curve_but_construction_is_refused() {
     let refusals = problems_along(&points, &[], &[], &[construction_arc]);
     assert_eq!(refusals.len(), 1, "{refusals:#?}");
     assert_path_refusal(&refusals[0], message, &[], 0, advice);
+    // The same arc not construction, alone: a path, so the gate reads an arc's flag.
+    let drawn_arc = arc("aa000001", "pa000003", "pa000001", "pa000002");
+    let refusals = problems_along(&points, &[], &[], &[drawn_arc]);
+    assert!(refusals.is_empty(), "{refusals:#?}");
 }
 
 #[test]

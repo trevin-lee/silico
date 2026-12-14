@@ -865,6 +865,10 @@ proptest! {
 #[test]
 fn a_closed_ring_of_120_arcs_swept_fixed_lists_100_curves_and_counts_120() {
     let ring = ring_of_arcs(20.0, 120, 0.0);
+    // The chain walks from its least-ID point, the first on the ring, along the smaller-ID
+    // of its two arcs, the first drawn: the arcs in the order drawn.
+    let arcs: Vec<String> = ring.sketch.arcs.iter().map(|a| a.id.to_string()).collect();
+    assert_eq!(arcs.len(), 120);
     let e = place(
         sweeping(),
         &chain(&ring),
@@ -881,6 +885,13 @@ fn a_closed_ring_of_120_arcs_swept_fixed_lists_100_curves_and_counts_120() {
     );
     assert_eq!(e.elements().len(), 100, "{e}");
     assert_eq!(e.elements_total(), 120, "{e}");
+    // The first hundred: the first arc first, the hundredth last.
+    for (k, element) in [(0, &e.elements()[0]), (99, &e.elements()[99])] {
+        assert!(
+            element.ends_with(&format!(".sketch.Edge.{}", arcs[k])),
+            "{k}: {element}"
+        );
+    }
 }
 
 // Review, M6.S4 round 2: the pieces' refusal names at most a hundred curves, a piece of
@@ -900,6 +911,19 @@ fn a_piece_of_150_lines_beside_a_line_apart_names_at_most_100_curves() {
     assert_eq!(refused.len(), 1, "{refused:#?}");
     let (message, elements) = &refused[0];
     assert_eq!(message.matches("line n").count(), 100, "{message}");
+    // The piece's first 100 lines, in ID order: the first drawn first, the 100th last.
+    let lines: Vec<String> = d.sketch.lines.iter().map(|l| l.id.to_string()).collect();
+    assert!(
+        message.starts_with(&format!("the path is in 2 pieces (line {}, ", lines[0])),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "line {}, and 50 more; and 1 more piece)",
+            lines[99]
+        )),
+        "{message}"
+    );
     assert!(
         message.contains(", and 50 more; and 1 more piece)"),
         "{message}"
