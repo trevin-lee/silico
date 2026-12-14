@@ -1205,6 +1205,31 @@ fn a_closed_path_placed_at_an_arcs_end_carries_the_profile_round_to_that_arc_las
 }
 
 #[test]
+fn a_closed_path_placed_at_its_largest_arcs_end_is_carried_from_there_to_its_smallest() {
+    // A loop on XZ: an arc r 3 about the origin from (0, −3) up to (3, 0), its end on XY's
+    // plane to the bit; up to (3, 10); an arc r 2 about (1, 10) over to (−1, 10); down to
+    // (−1, −2); and an arc r 1 about (0, −2) round to (0, −3). Placed at the first arc's end,
+    // a disc r 1.5 about it is carried from there: clear of the r 2 arc's axis by 0.5, and
+    // 0.5 past the r 1 arc's. Carried from the first arc's start instead, a quarter turn
+    // early, every later arc's axis would sit level with the first arc's centre, 3 from the
+    // disc, and all would be clear.
+    let mut d = on_xz(Draw::new());
+    let start = d.point(0.0, -3.0);
+    let (joint, top_right, top_left) = (d.point(3.0, 0.0), d.point(3.0, 10.0), d.point(-1.0, 10.0));
+    let left_low = d.point(-1.0, -2.0);
+    let (a, b, c) = (d.point(0.0, 0.0), d.point(1.0, 10.0), d.point(0.0, -2.0));
+    d.arc(&a, &start, &joint);
+    d.line(&joint, &top_right);
+    d.arc(&b, &top_right, &top_left);
+    d.line(&top_left, &left_low);
+    let last = d.arc(&c, &left_low, &start);
+    let refused = follow(&d, &disc(3.0, 0.0, 1.5)).unwrap_err();
+    assert_eq!(past_axis(&refused, &last, "1"), 1.5, "{refused}");
+    // A disc r 0.9 stays clear of all three axes, and is kept.
+    assert!(follow(&d, &disc(3.0, 0.0, 0.9)).is_ok());
+}
+
+#[test]
 fn a_profile_reaching_past_an_arcs_axis_by_exactly_its_tolerance_is_kept() {
     // The quarter arc r 953.67431640625, whose tolerance, 1e-9 · r, is 2⁻²⁰ to the bit, and
     // a disc about the path's start reaching exactly 2⁻²⁰ past its axis: within it.
