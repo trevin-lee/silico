@@ -931,3 +931,26 @@ fn a_piece_of_150_lines_beside_a_line_apart_names_at_most_100_curves() {
     // Every curve is still an element: the 150 and the line apart.
     assert_eq!(elements.len(), 151);
 }
+
+// Review, M6.S4 round 4: a piece's curves are named in ID order, not in the order a walk
+// meets them: a chain drawn from its middle, l1 then l2 above it and l3 below, is named
+// l1, l2, l3, though a walk from l1 meets l3 before l2's far end.
+#[test]
+fn a_piece_drawn_from_its_middle_is_named_in_id_order() {
+    let mut d = on_xz(Draw::new());
+    let p: Vec<String> = (0..4).map(|k| d.point(0.0, k as f64 * 10.0)).collect();
+    let l1 = d.line(&p[1], &p[2]);
+    let l2 = d.line(&p[2], &p[3]);
+    let l3 = d.line(&p[0], &p[1]);
+    let (a, b) = (d.point(50.0, 0.0), d.point(50.0, 10.0));
+    let l4 = d.line(&a, &b);
+    let refused = refused_chain(&d);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert!(
+        refused[0].0.starts_with(&format!(
+            "the path is in 2 pieces (line {l1}, line {l2}, line {l3}; line {l4})"
+        )),
+        "{}",
+        refused[0].0
+    );
+}
