@@ -934,7 +934,7 @@ fn a_piece_of_150_lines_beside_a_line_apart_names_at_most_100_curves() {
 
 // Review, M6.S4 round 4: a piece's curves are named in ID order, not in the order a walk
 // meets them: a chain drawn from its middle, l1 then l2 above it and l3 below, is named
-// l1, l2, l3, though a walk from l1 meets l3 before l2's far end.
+// l1, l2, l3, whichever way a walk from l1 goes first.
 #[test]
 fn a_piece_drawn_from_its_middle_is_named_in_id_order() {
     let mut d = on_xz(Draw::new());
