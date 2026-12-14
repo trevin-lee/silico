@@ -496,6 +496,18 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             ("head", hole_head(*head)),
             ("extent", hole_extent(*extent)),
         ],
+        Operation::Loft {
+            base,
+            sections,
+            ruled,
+            closed,
+        } => loft(base.as_ref(), sections, *ruled, *closed),
+        Operation::LoftCut {
+            base,
+            sections,
+            ruled,
+            closed,
+        } => loft(Some(base), sections, *ruled, *closed),
         Operation::Plane { method, reversed } => vec![
             ("method", plane_method(method)),
             ("reversed", boolean(*reversed)),
@@ -694,6 +706,29 @@ fn sweep<'a>(
         )
     }));
     fields.push(("extent", Out::Object(members)));
+    fields
+}
+
+/// A loft's or loft cut's fields, in schema order: its base, if it has one, its sections in
+/// the loft's order (an order, not a set) on one line, and whether it's ruled and closed.
+fn loft<'a>(
+    base: Option<&'a FeatureId>,
+    sections: &'a [FeatureId],
+    ruled: bool,
+    closed: bool,
+) -> Vec<(&'static str, Out<'a>)> {
+    let mut fields = Vec::new();
+    if let Some(base) = base {
+        fields.push(("base", reference(base)));
+    }
+    fields.extend([
+        (
+            "sections",
+            Out::Array(sections.iter().map(reference).collect()),
+        ),
+        ("ruled", boolean(ruled)),
+        ("closed", boolean(closed)),
+    ]);
     fields
 }
 

@@ -195,8 +195,8 @@ fn the_document_saved_under_naming_scheme_5_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    let nine = committed.replacen(line, "\n  \"naming\": 9,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), nine);
+    let ten = committed.replacen(line, "\n  \"naming\": 10,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ten);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     let rechecked = silico(&scratch, &["check", "--json"], &file);
@@ -273,8 +273,8 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 6 and read under 9, a strict superset of 6 (N11, N12, N13), it isn't in
-    // canonical form until one `fmt` writes its `naming` line as 9, the only line that changes: every
+    // Saved under 6 and read under 10, a strict superset of 6 (N11, N12, N13, N14), it isn't in
+    // canonical form until one `fmt` writes its `naming` line as 10, the only line that changes: every
     // feature rebuilt to the fingerprint stored (M6.10).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
@@ -292,8 +292,8 @@ fn the_document_saved_under_naming_scheme_6_rebuilds_with_every_name_finding_its
     );
     let line = "\n  \"naming\": 6,\n";
     assert_eq!(committed.matches(line).count(), 1);
-    let nine = committed.replacen(line, "\n  \"naming\": 9,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), nine);
+    let ten = committed.replacen(line, "\n  \"naming\": 10,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ten);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     std::fs::write(&file, &committed).unwrap();
@@ -371,8 +371,8 @@ fn the_document_saved_under_naming_scheme_7_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 7 and read under 9, a strict superset of 7 (N12, N13), it isn't in canonical
-    // form until one `fmt` writes its `naming` line as 9, the only line that changes: every
+    // Saved under 7 and read under 10, a strict superset of 7 (N12, N13, N14), it isn't in
+    // canonical form until one `fmt` writes its `naming` line as 10, the only line that changes: every
     // feature rebuilt to the fingerprint stored (M6.12).
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
@@ -389,8 +389,8 @@ fn the_document_saved_under_naming_scheme_7_rebuilds_with_every_name_finding_its
         String::from_utf8_lossy(&saved.stderr)
     );
     let line = "\n  \"naming\": 7,\n";
-    let nine = committed.replacen(line, "\n  \"naming\": 9,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), nine);
+    let ten = committed.replacen(line, "\n  \"naming\": 10,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ten);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     std::fs::write(&file, &committed).unwrap();
@@ -430,7 +430,7 @@ fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatte
     // M4.0: a document saved before the header recorded its naming scheme reads as scheme
     // 5. `check` finds nothing wrong with it (as with any layout that isn't canonical);
     // `fmt --check` says `fmt` would rewrite it; `fmt` writes exactly the committed model,
-    // its one new line `"naming": 9` (the scheme every save writes, the helix's), and nothing else;
+    // its one new line `"naming": 10` (the scheme every save writes, the loft's), and nothing else;
     // and then leaves it as it is.
     for model in ["chamfered-box.silico", "plate-with-boss.silico"] {
         let scratch = Scratch::new(&format!(
@@ -438,7 +438,7 @@ fn a_golden_model_saved_before_naming_was_recorded_is_checked_clean_and_formatte
             model.trim_end_matches(".silico")
         ));
         let committed = std::fs::read_to_string(golden().join(model)).unwrap();
-        let line = "  \"naming\": 9,\n";
+        let line = "  \"naming\": 10,\n";
         assert_eq!(committed.matches(line).count(), 1, "{model}");
         let before = committed.replacen(line, "", 1);
         let file = scratch.0.join(model);
@@ -944,8 +944,8 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 8 and read under 9, a strict superset of 8 (N13), it isn't in canonical
-    // form until one `fmt` writes its `naming` line as 9, the only line that changes: every
+    // Saved under 8 and read under 10, a strict superset of 8 (N13, N14), it isn't in canonical
+    // form until one `fmt` writes its `naming` line as 10, the only line that changes: every
     // feature rebuilt to the fingerprint stored.
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
@@ -961,8 +961,8 @@ fn the_document_saved_under_naming_scheme_8_rebuilds_with_every_name_finding_its
         "{}",
         String::from_utf8_lossy(&saved.stderr)
     );
-    let nine = committed.replacen("\n  \"naming\": 8,\n", "\n  \"naming\": 9,\n", 1);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), nine);
+    let ten = committed.replacen("\n  \"naming\": 8,\n", "\n  \"naming\": 10,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ten);
     let again = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(again.status.code(), Some(0));
     std::fs::write(&file, &committed).unwrap();
@@ -1074,15 +1074,28 @@ fn the_document_saved_under_naming_scheme_9_rebuilds_with_every_name_finding_its
         out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
         "{out}"
     );
-    // Saved under 9, the scheme written: in canonical form, every feature rebuilt to the
-    // fingerprint stored.
+    // Saved under 9 and read under 10, a strict superset of 9 (N14), it isn't in canonical
+    // form until one `fmt` writes its `naming` line as 10, the only line that changes: every
+    // feature rebuilt to the fingerprint stored.
     let canonical = silico(&scratch, &["fmt", "--check"], &file);
     assert_eq!(
         canonical.status.code(),
-        Some(0),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&canonical.stderr)
     );
+    let saved = silico(&scratch, &["fmt"], &file);
+    assert_eq!(saved.status.code(), Some(0));
+    assert!(
+        saved.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let ten = committed.replacen("\n  \"naming\": 9,\n", "\n  \"naming\": 10,\n", 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), ten);
+    let again = silico(&scratch, &["fmt", "--check"], &file);
+    assert_eq!(again.status.code(), Some(0));
+    std::fs::write(&file, &committed).unwrap();
 
     // And the check can fail: a fifth turn of a coil of four, and the end face's edge from a
     // line the profile hasn't, name nothing, each a `reference_broken` of the chamfer.
@@ -1109,4 +1122,227 @@ fn the_document_saved_under_naming_scheme_9_rebuilds_with_every_name_finding_its
             "{out}"
         );
     }
+}
+
+#[test]
+fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_its_element() {
+    // silico-core's tests/contract/naming-scheme-10.silico (M6.L3, protected): saved by
+    // `silico fmt` under scheme 10. On the real kernel every name finds its element and every
+    // feature rebuilds to its fingerprint, worked by hand:
+    // - the pyramid, a square of side 10 on XY lofted to a point 15 above its centre: volume
+    //   100 x 15 / 3 = 500; area 100 and four triangles of base 10 and slant height
+    //   sqrt(15^2 + 5^2) = sqrt(250), 100 + 20 sqrt(250) = 416.227766; centre a quarter of
+    //   the way up, z 3.75; 5 faces, 8 edges, 5 vertices;
+    // - the ring, ruled and closed: a circle r 5, a square of side 10, and the square again
+    //   (the same point IDs), each centred 20 out along its sketch's x on a vertical plane
+    //   through Z at 0, 120, and -120 degrees, x radial and y +Z (construction-planes.md,
+    //   7.3). Its box: x from 25 cos 120 = -12.5 to 25, y within 25 sin 120 = 12.5 sqrt 3
+    //   = 21.650635, z within 5. Its counts: five columns (the circle's vertex at angle 0
+    //   and the squares' four corners, the rays through them from each centre cutting the
+    //   others, loft.md 7), so 5 walls, 5 side edges, 5 section edges, and 5 points on
+    //   each of 3 spans and sections: 15 faces, 30 edges, 15 vertices. Its volume, area,
+    //   and centre, by Gauss-Legendre (96 points a side on each wall) in Python, with no
+    //   Silico code: the matching carries each section onto the next by a turn about Z, so a point
+    //   (u, w) about one centre goes to (u, w) about the next's, and the columns are the rays
+    //   at 0, 45, 135, 225, and 315 degrees on all three; OCCT's ruled wall between two
+    //   pieces (BRepFill_Generator, GeomFill_Profiler reparametrising both to one range)
+    //   pairs an arc's points by angle and a line's by length at the same fraction s (an
+    //   arc's by angle to about 1e-7: GeomFill_Profiler::AddCurve approximates a conic by
+    //   GeomConvert_ApproxCurve to Precision::Confusion, 1e-7, its parameter still the
+    //   angle, inside the 1e-6 these values are checked to), so
+    //   each wall is P(s, t) = (1 - t) A(s) + t B(s), and, the walls closing the ring,
+    //     V = (1/3) sum of the integral of P . (P_s x P_t) ds dt = 4833.246763043
+    //       (the field (0, 0, z) gives the same, 4833.246763043),
+    //     area = sum of the integral of |P_s x P_t| = 2882.028847032,
+    //     x of the centre = (sum of the integral of (x^2 / 2) n_x) / V = -0.792401654,
+    //   the same in either ring order; its y and z 0 by its symmetries;
+    // - the double pyramid, ruled: a point at (40, 0, 0), a square of side 10 about
+    //   (40, 0, 10), and a point at (40, 0, 20), two pyramids of base 100 and height 10:
+    //   volume 2 x 100 x 10 / 3 = 2000/3; area eight triangles of base 10 and slant height
+    //   sqrt(10^2 + 5^2) = sqrt(125), 8 x 5 sqrt(125) = 200 sqrt(5) = 447.213595; centre
+    //   (40, 0, 10) by its symmetry; box [35, -5, 0, 45, 5, 20]; 8 faces (four walls to each
+    //   point, flat triangles with no degenerate edge), 12 edges (four sides and eight to
+    //   the points), and 6 vertices. A sketch on its lower wall by the wall's name, both its
+    //   ends (Fable, 2026-12-13, N14).
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../silico-core/tests/contract/naming-scheme-10.silico");
+    let committed = std::fs::read_to_string(&fixture).unwrap();
+    assert_eq!(committed.matches("\n  \"naming\": 10,\n").count(), 1);
+    let document: serde_json::Value = serde_json::from_str(&committed).unwrap();
+    let fingerprint = |id: &str| {
+        document["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == id)
+            .unwrap()["fingerprint"]
+            .clone()
+    };
+    let near = |got: &serde_json::Value, hand: f64, what: &str| {
+        let got = got.as_f64().unwrap();
+        // The file's values are rounded to six decimals.
+        assert!((got - hand).abs() <= 1e-6, "{what}: {got} against {hand}");
+    };
+    let pyramid = fingerprint("k0000001");
+    near(&pyramid["volume"], 500.0, "the pyramid's volume");
+    near(
+        &pyramid["area"],
+        100.0 + 20.0 * 250f64.sqrt(),
+        "the pyramid's area",
+    );
+    for (axis, hand) in [0.0, 0.0, 3.75].into_iter().enumerate() {
+        near(&pyramid["center"][axis], hand, "the pyramid's centre");
+    }
+    for (place, hand) in [-5.0, -5.0, 0.0, 5.0, 5.0, 15.0].into_iter().enumerate() {
+        near(&pyramid["bbox"][place], hand, "the pyramid's box");
+    }
+    assert_eq!(
+        (
+            pyramid["faces"].as_u64(),
+            pyramid["edges"].as_u64(),
+            pyramid["vertices"].as_u64()
+        ),
+        (Some(5), Some(8), Some(5))
+    );
+    let ring = fingerprint("k0000002");
+    near(&ring["volume"], 4833.246763043, "the ring's volume");
+    near(&ring["area"], 2882.028847032, "the ring's area");
+    for (axis, hand) in [-0.792401654, 0.0, 0.0].into_iter().enumerate() {
+        near(&ring["center"][axis], hand, "the ring's centre");
+    }
+    let reach = 12.5 * 3f64.sqrt();
+    for (place, hand) in [-12.5, -reach, -5.0, 25.0, reach, 5.0]
+        .into_iter()
+        .enumerate()
+    {
+        near(&ring["bbox"][place], hand, "the ring's box");
+    }
+    assert_eq!(
+        (
+            ring["faces"].as_u64(),
+            ring["edges"].as_u64(),
+            ring["vertices"].as_u64()
+        ),
+        (Some(15), Some(30), Some(15))
+    );
+    let double = fingerprint("k0000003");
+    near(
+        &double["volume"],
+        2000.0 / 3.0,
+        "the double pyramid's volume",
+    );
+    near(
+        &double["area"],
+        200.0 * 5f64.sqrt(),
+        "the double pyramid's area",
+    );
+    for (axis, hand) in [40.0, 0.0, 10.0].into_iter().enumerate() {
+        near(&double["center"][axis], hand, "the double pyramid's centre");
+    }
+    for (place, hand) in [35.0, -5.0, 0.0, 45.0, 5.0, 20.0].into_iter().enumerate() {
+        near(&double["bbox"][place], hand, "the double pyramid's box");
+    }
+    assert_eq!(
+        (
+            double["faces"].as_u64(),
+            double["edges"].as_u64(),
+            double["vertices"].as_u64()
+        ),
+        (Some(8), Some(12), Some(6))
+    );
+    let lower_wall =
+        "k0000003.loft.Face(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Edge.na000001)";
+    assert_eq!(
+        committed
+            .matches(&format!("\"plane\": {{\"face\": \"{lower_wall}\""))
+            .count(),
+        1
+    );
+
+    // The plane through three of the circle's cut points names each by its column's cause, the
+    // earlier square's corner (its point ID ties with the later square's, so the least
+    // sketch ID decides: N14, loft.md section 3), and the circle it cuts.
+    let cut = |corner: &str| {
+        format!(
+            "k0000002.loft.Vertex(G s0000004.sketch.Vertex.{corner}, G s0000003.sketch.Edge.ca000001)"
+        )
+    };
+    for corner in ["pa000001", "pa000002", "pa000003"] {
+        assert_eq!(
+            committed.matches(&format!("\"{}\"", cut(corner))).count(),
+            1
+        );
+    }
+    let forward = r#""sections": ["s0000003", "s0000004", "s0000005"]"#;
+    assert_eq!(committed.matches(forward).count(), 1);
+    let scratch = Scratch::new("naming-scheme-10");
+    let file = scratch.0.join("naming-scheme-10.silico");
+    // In either ring order: the causes need no section order, so the ring run the other way
+    // finds every name, and rebuilds to the same fingerprint, byte for byte.
+    let backward = committed.replacen(
+        forward,
+        r#""sections": ["s0000003", "s0000005", "s0000004"]"#,
+        1,
+    );
+    for text in [&committed, &backward] {
+        std::fs::write(&file, text).unwrap();
+        let checked = silico(&scratch, &["check", "--json"], &file);
+        let out = String::from_utf8_lossy(&checked.stdout);
+        assert_eq!(
+            checked.status.code(),
+            Some(0),
+            "{out}{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        assert!(
+            out.contains(r#""ok":true"#) && out.contains(r#""total":0"#),
+            "{out}"
+        );
+        // Saved under 10, the scheme written: in canonical form, every feature rebuilt to
+        // the fingerprint stored.
+        let canonical = silico(&scratch, &["fmt", "--check"], &file);
+        assert_eq!(
+            canonical.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&canonical.stderr)
+        );
+
+        // And the check can fail: the same corner of the later square, which isn't its
+        // column's cause, names nothing, in either order, a `reference_broken` of the plane.
+        let wrong = text.replacen(
+            &cut("pa000002"),
+            "k0000002.loft.Vertex(G s0000005.sketch.Vertex.pa000002, G s0000003.sketch.Edge.ca000001)",
+            1,
+        );
+        assert_ne!(&wrong, text);
+        std::fs::write(&file, &wrong).unwrap();
+        let broken = silico(&scratch, &["check", "--json"], &file);
+        let out = String::from_utf8_lossy(&broken.stdout);
+        assert_eq!(broken.status.code(), Some(1), "{out}");
+        assert!(
+            out.contains(r#""code":"reference_broken""#)
+                && out.contains(r#""feature":"w0000006""#)
+                && out.contains(r#""total":1"#),
+            "{out}"
+        );
+    }
+    // And the wall's name as a smooth loft would give it, its side alone, without the point
+    // at its end, names nothing: a `reference_broken` of the sketch on it.
+    let smooth = committed.replacen(
+        lower_wall,
+        "k0000003.loft.Face(G s0000007.sketch.Edge.na000001)",
+        1,
+    );
+    assert_ne!(smooth, committed);
+    std::fs::write(&file, &smooth).unwrap();
+    let broken = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&broken.stdout);
+    assert_eq!(broken.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(r#""code":"reference_broken""#)
+            && out.contains(r#""feature":"s0000009""#)
+            && out.contains(r#""total":1"#),
+        "{out}"
+    );
 }

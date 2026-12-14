@@ -367,6 +367,41 @@ fn top_level_members_each_side_alone_has_come_in_the_order_the_writer_gives_them
     }
 }
 
+#[test]
+fn a_lofts_base_on_one_side_alone_comes_in_the_writers_order_as_a_pads_does() {
+    // A loft's `base` may be left out, as a pad's may: the writer puts `suppressed` right
+    // after the name, before `base`, the operation's first field, whichever side holds
+    // which (review, M6.L3: `base` came first).
+    let loft = |members: &str| {
+        format!(
+            r#"{{"id": "k0000001", "type": "loft", "v": 1, "name": "Loft", {members}"sections": ["s0000001", "s0000002"], "ruled": false, "closed": false}}"#
+        )
+    };
+    let (suppressed, based) = (
+        loft(r#""suppressed": true, "#),
+        loft(r#""base": "b0000001", "#),
+    );
+    let of = |field: &str, before: &str, after: &str| {
+        format!(
+            r#"{{"feature": "k0000001", "name": "Loft", "field": "{field}", "before": {before}, "after": {after}}}"#
+        )
+    };
+    assert_eq!(
+        diffed(&[&based], &[&suppressed]),
+        [
+            of("suppressed", "null", "true"),
+            of("base", r#""b0000001""#, "null"),
+        ]
+    );
+    assert_eq!(
+        diffed(&[&suppressed], &[&based]),
+        [
+            of("suppressed", "true", "null"),
+            of("base", "null", r#""b0000001""#),
+        ]
+    );
+}
+
 // --- Places: added, removed, moved, by rank among the features both hold. ---
 
 #[test]

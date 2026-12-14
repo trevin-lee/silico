@@ -1,0 +1,251 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 10,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "Pyramid base",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -5, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 5, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 5, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -5, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000001",
+      "type": "plane",
+      "v": 1,
+      "name": "Apex plane",
+      "method": {"type": "offset", "from": "xy", "distance": 15},
+      "reversed": false
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "Apex",
+      "plane": {"feature": "w0000001", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pp000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000001",
+      "type": "loft",
+      "v": 1,
+      "name": "Pyramid",
+      "sections": ["s0000001", "s0000002"],
+      "ruled": true,
+      "closed": false,
+      "fingerprint": {"volume": 500, "area": 416.227766, "center": [0, 0, 3.75], "bbox": [-5, -5, 0, 5, 5, 15], "faces": 5, "edges": 8, "vertices": 5}
+    },
+    {
+      "id": "w0000003",
+      "type": "plane",
+      "v": 1,
+      "name": "Spoke at 0",
+      "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": 0},
+      "reversed": false
+    },
+    {
+      "id": "w0000004",
+      "type": "plane",
+      "v": 1,
+      "name": "Spoke at 120",
+      "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": 120},
+      "reversed": false
+    },
+    {
+      "id": "w0000005",
+      "type": "plane",
+      "v": 1,
+      "name": "Spoke at -120",
+      "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": -120},
+      "reversed": false
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "Ring circle",
+      "plane": {"feature": "w0000003", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pc000001", "x": 20, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "Ring square",
+      "plane": {"feature": "w0000004", "x": "-x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 15, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 25, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 25, "y": 5, "construction": false},
+        {"id": "pa000004", "x": 15, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "Ring square, its IDs the same",
+      "plane": {"feature": "w0000005", "x": "-x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 15, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 25, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 25, "y": 5, "construction": false},
+        {"id": "pa000004", "x": 15, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000002",
+      "type": "loft",
+      "v": 1,
+      "name": "Ring",
+      "sections": ["s0000003", "s0000004", "s0000005"],
+      "ruled": true,
+      "closed": true,
+      "fingerprint": {"volume": 4833.246763, "area": 2882.028847, "center": [-0.792402, 0, 0], "bbox": [-12.5, -21.650635, -5, 25, 21.650635, 5], "faces": 15, "edges": 30, "vertices": 15}
+    },
+    {
+      "id": "w0000006",
+      "type": "plane",
+      "v": 1,
+      "name": "Through the ring's cut points",
+      "method": {"type": "three_points", "points": ["k0000002.loft.Vertex(G s0000004.sketch.Vertex.pa000001, G s0000003.sketch.Edge.ca000001)", "k0000002.loft.Vertex(G s0000004.sketch.Vertex.pa000002, G s0000003.sketch.Edge.ca000001)", "k0000002.loft.Vertex(G s0000004.sketch.Vertex.pa000003, G s0000003.sketch.Edge.ca000001)"]},
+      "reversed": false
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "Lower apex",
+      "plane": "xy",
+      "points": [
+        {"id": "pp000001", "x": 40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000007",
+      "type": "plane",
+      "v": 1,
+      "name": "Square plane",
+      "method": {"type": "offset", "from": "xy", "distance": 10},
+      "reversed": false
+    },
+    {
+      "id": "s0000007",
+      "type": "sketch",
+      "v": 1,
+      "name": "Middle square",
+      "plane": {"feature": "w0000007", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": 35, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 45, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 45, "y": 5, "construction": false},
+        {"id": "pa000004", "x": 35, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000008",
+      "type": "plane",
+      "v": 1,
+      "name": "Upper apex plane",
+      "method": {"type": "offset", "from": "xy", "distance": 20},
+      "reversed": false
+    },
+    {
+      "id": "s0000008",
+      "type": "sketch",
+      "v": 1,
+      "name": "Upper apex",
+      "plane": {"feature": "w0000008", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pp000001", "x": 40, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000003",
+      "type": "loft",
+      "v": 1,
+      "name": "Double pyramid",
+      "sections": ["s0000006", "s0000007", "s0000008"],
+      "ruled": true,
+      "closed": false,
+      "fingerprint": {"volume": 666.666667, "area": 447.213595, "center": [40, 0, 10], "bbox": [35, -5, 0, 45, 5, 20], "faces": 8, "edges": 12, "vertices": 6}
+    },
+    {
+      "id": "s0000009",
+      "type": "sketch",
+      "v": 1,
+      "name": "On the lower wall",
+      "plane": {"face": "k0000003.loft.Face(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Edge.na000001)", "x": "+x", "reversed": false},
+      "points": [],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    }
+  ]
+}

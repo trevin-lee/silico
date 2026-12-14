@@ -543,9 +543,9 @@ fn the_three_words_copy_and_bite_every_input_and_no_other_word_copies() {
             _ => None,
         };
         assert_eq!(op.directions(), directions, "{op:?}");
-        // A hole's revolution of its section is a sweep too (M6.12), a helix's pipe
-        // (docs/ports/helix.md, section 7.6), and a sweep along a path (docs/ports/sweep.md,
-        // section 7): its tool is copied.
+        // A hole's revolution of its section is a sweep too (M6.12), a loft's loft of its
+        // sections (docs/ports/loft.md), a helix's pipe (docs/ports/helix.md, section 7.6),
+        // and a sweep along a path (docs/ports/sweep.md, section 7): its tool is copied.
         assert_eq!(
             op.sweeps(),
             matches!(
@@ -555,6 +555,8 @@ fn the_three_words_copy_and_bite_every_input_and_no_other_word_copies() {
                     | OpCode::Revolve
                     | OpCode::Groove
                     | OpCode::Hole
+                    | OpCode::Loft
+                    | OpCode::LoftCut
                     | OpCode::Helix
                     | OpCode::HelixCut
                     | OpCode::PathSweep

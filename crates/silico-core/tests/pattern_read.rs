@@ -504,7 +504,7 @@ fn a_skipped_instance_is_listed_skipped_in_its_place() {
 /// A document under scheme 6 of these features.
 fn document(features: &[String]) -> String {
     format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 9, \"features\": [{}]}}\n",
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 10, \"features\": [{}]}}\n",
         features.join(", ")
     )
 }
@@ -778,4 +778,97 @@ fn a_holes_original_is_anchored_by_its_circles_areas_and_its_points_mean() {
         read.instances[0].anchor,
         Some(point([anchor[0] + 15.0, anchor[1], 0.0]))
     );
+}
+
+/// `sketch` (on xy) moved onto a plane `plane` `z` above xy, written before it.
+fn lifted(sketch: String, plane: &str, z: f64) -> Vec<String> {
+    vec![
+        format!(
+            r#"{{"id": "{plane}", "type": "plane", "v": 1, "name": "W", "method": {{"type": "offset", "from": "xy", "distance": {z}}}, "reversed": false}}"#
+        ),
+        sketch.replace(
+            r#""plane": "xy""#,
+            &format!(r#""plane": {{"feature": "{plane}", "x": "+x", "reversed": false}}"#),
+        ),
+    ]
+}
+
+/// A sketch of one point at (`x`, `y`).
+fn point_sketch(id: &str, [x, y]: [f64; 2]) -> String {
+    format!(
+        r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{{"id": "pq000001", "x": {x}, "y": {y}, "construction": false}}], "lines": [], "circles": [], "arcs": [], "constraints": []}}"#
+    )
+}
+
+/// The pattern read of `sections`' loft `k0000001`, copied 50 along x.
+fn loft_read(mut features: Vec<String>, sections: &[&str]) -> PatternRead {
+    let listed: Vec<String> = sections.iter().map(|s| format!(r#""{s}""#)).collect();
+    features.push(format!(
+        r#"{{"id": "k0000001", "type": "loft", "v": 1, "name": "L", "sections": [{}], "ruled": true, "closed": false}}"#,
+        listed.join(", ")
+    ));
+    features.push(r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "T", "base": "k0000001", "copies": {"type": "features", "features": ["k0000001"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "spacing", "length": 50}, "count": 2}], "skip": []}"#.to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let (sessions, session, _) = opened(dir.path(), &document(&features));
+    answered(sessions.pattern(&session, ModelChoice::Current, id("t0000001")))
+        .result
+        .unwrap_or_else(|p| panic!("{:?}", p.errors()))
+}
+
+#[test]
+fn a_lofts_original_is_anchored_at_its_face_sections_centre_of_area() {
+    // Fable's rule (2026-12-13): a loft counts as its sections' profiles, each on its plane,
+    // by their areas, a point section none. Squares 10 and 20 30 apart, both about the
+    // origin: (100 · 0 + 400 · 30) / 500 = 24 up the axis.
+    let mut squares = vec![sketch("s0000001", 'a', (-5.0, -5.0, 10.0, 10.0), &[])];
+    squares.extend(lifted(
+        sketch("s0000002", 'b', (-10.0, -10.0, 20.0, 20.0), &[]),
+        "w0000002",
+        30.0,
+    ));
+    let read = loft_read(squares, &["s0000001", "s0000002"]);
+    assert_eq!(read.anchor, Some(point([0.0, 0.0, 24.0])));
+    assert_eq!(read.instances[0].anchor, Some(point([50.0, 0.0, 24.0])));
+    // A circle r 5 about (3, 4) to a point 10 above: the circle's centre.
+    let mut cone = vec![circle_sketch("s0000001", [3.0, 4.0], 5.0)];
+    cone.extend(lifted(
+        point_sketch("s0000002", [3.0, 4.0]),
+        "w0000002",
+        10.0,
+    ));
+    let read = loft_read(cone, &["s0000001", "s0000002"]);
+    assert_eq!(read.anchor, Some(point([3.0, 4.0, 0.0])));
+    // A point 10 below, a square 10 about (2, −1), and a point 10 above: the square's centre.
+    let mut spindle = lifted(point_sketch("s0000001", [2.0, -1.0]), "w0000001", -10.0);
+    spindle.push(sketch("s0000002", 'a', (-3.0, -6.0, 10.0, 10.0), &[]));
+    spindle.extend(lifted(
+        point_sketch("s0000003", [2.0, -1.0]),
+        "w0000003",
+        10.0,
+    ));
+    let read = loft_read(spindle, &["s0000001", "s0000002", "s0000003"]);
+    assert_eq!(read.anchor, Some(point([2.0, -1.0, 0.0])));
+}
+
+#[test]
+fn a_loft_of_points_alone_has_no_anchor_and_the_read_says_why() {
+    // Two point sections pass the gate; their loft has no profile to centre, so the read's
+    // anchor is null and its problems say why, never an internal error.
+    let mut points = vec![point_sketch("s0000001", [0.0, 0.0])];
+    points.extend(lifted(
+        point_sketch("s0000002", [0.0, 0.0]),
+        "w0000002",
+        10.0,
+    ));
+    let read = loft_read(points, &["s0000001", "s0000002"]);
+    assert_eq!(read.anchor, None);
+    let [problem] = read.problems.as_slice() else {
+        panic!("{:?}", read.problems);
+    };
+    assert_eq!(problem.code(), silico_core::ErrorCode::InvalidInput);
+    assert_eq!(
+        problem.message(),
+        "t0000001 didn't build, since it uses k0000001, which failed"
+    );
+    assert_eq!(problem.parameter(), None);
 }

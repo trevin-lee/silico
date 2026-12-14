@@ -365,7 +365,7 @@ fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
     ))
 }
 
-/// The schemes this Silico reads, as a message lists them: `5, 6, 7, 8, and 9`.
+/// The schemes this Silico reads, as a message lists them: `5, 6, 7, 8, 9, and 10`.
 fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
     crate::error::listed(&words)
@@ -701,6 +701,18 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             head: hole_head(fields)?,
             extent: hole_extent(fields)?,
         },
+        "loft" => Operation::Loft {
+            base: optional_reference(fields, "base")?,
+            sections: sections(fields)?,
+            ruled: boolean(fields, "ruled")?,
+            closed: boolean(fields, "closed")?,
+        },
+        "loft_cut" => Operation::LoftCut {
+            base: reference(fields, "base")?,
+            sections: sections(fields)?,
+            ruled: boolean(fields, "ruled")?,
+            closed: boolean(fields, "closed")?,
+        },
         "plane" => Operation::Plane {
             method: plane_method(fields)?,
             reversed: boolean(fields, "reversed")?,
@@ -748,6 +760,27 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             .with_suggestion(crate::worker::SILICO_BUG));
         }
     })
+}
+
+/// The sketches a loft joins, `sections`: their IDs, in the loft's order (how many there are,
+/// whether each is a sketch before the loft, and whether any is repeated, are the gate's to
+/// say).
+fn sections(fields: &mut Fields) -> Result<Vec<FeatureId>, Error> {
+    let node = fields.take("sections")?;
+    let feature = fields.feature();
+    let Value::Array(items) = node.value else {
+        return Err(wrong_kind(
+            feature,
+            "sections",
+            &node,
+            "an array of sketch IDs",
+        ));
+    };
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| id(item, feature, &format!("sections.{i}")))
+        .collect()
 }
 
 /// What a pattern or mirror copies, `copies`: `{"type": "features", "features": [...]}`, its
@@ -1149,18 +1182,18 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 }
 
 /// The members a feature of type `type_name` may leave out that an edit may give it, or
-/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, or helix's base
-/// ([`optional_reference`]). Its fingerprint may be left out too, but only a commit writes
-/// one. The reader below is held to it by a test.
+/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, loft's, or
+/// helix's base ([`optional_reference`]). Its fingerprint may be left out too, but only a
+/// commit writes one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" | "helix" | "sweep" => &["base", "note"],
+        "pad" | "revolve" | "loft" | "helix" | "sweep" => &["base", "note"],
         _ => &["note"],
     }
 }
 
-/// A reference that may be left out (a pad's, revolve's, helix's, or sweep's `base`): never
-/// `null`.
+/// A reference that may be left out (a pad's, revolve's, loft's, helix's, or sweep's
+/// `base`): never `null`.
 fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId>, Error> {
     match fields.optional(key) {
         Some(node) => id(node, fields.feature(), key).map(Some),
@@ -2029,7 +2062,7 @@ mod tests {
     use super::*;
 
     /// One feature of each type, written by hand, with every member it may have.
-    const FEATURES: [&str; 26] = [
+    const FEATURES: [&str; 28] = [
         r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
         r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
@@ -2051,11 +2084,13 @@ mod tests {
         r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
         r#"{"id": "b000000p", "type": "draft", "v": 1, "name": "D", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face1"], "angle": 5, "neutral": "xy", "reversed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000m", "type": "hole", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "diameter": 6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "blind", "depth": 10, "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"}, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 9, "edges": 18, "vertices": 12}}"#,
+        r#"{"id": "b000000p", "type": "loft", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q"], "ruled": false, "closed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000r", "type": "loft_cut", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q", "b000000s"], "ruled": true, "closed": true, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
         r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
-        r#"{"id": "b000000p", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
-        r#"{"id": "b000000r", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
-        r#"{"id": "b000000s", "type": "sweep", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "follow", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000t", "type": "sweep_cut", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "fixed", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000t", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000v", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000w", "type": "sweep", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "follow", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000x", "type": "sweep_cut", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "fixed", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
     ];
 
     #[test]

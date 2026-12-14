@@ -606,7 +606,9 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Mirror { .. }
         | Operation::Shell { .. }
         | Operation::Draft { .. }
-        | Operation::Hole { .. } => {
+        | Operation::Hole { .. }
+        | Operation::Loft { .. }
+        | Operation::LoftCut { .. } => {
             let mut body = features::part_design_model(features, id)?;
             features::describe_model(&mut body, model)?;
             json!({"part_design": {"features": body}})

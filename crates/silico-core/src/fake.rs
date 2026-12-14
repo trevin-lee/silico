@@ -3505,7 +3505,7 @@ impl Symbolic {
                 Step::Boolean { op, base, tool } => {
                     let swept = matches!(
                         self.0.get(*tool),
-                        Some(Step::Sweep { .. } | Step::Along { .. })
+                        Some(Step::Sweep { .. } | Step::Loft { .. } | Step::Along { .. })
                     );
                     // An M2 cut's and common's box is the two's together, as the fake has
                     // always given it: only their volume, area, and moment are the overlap's.
@@ -3533,7 +3533,7 @@ impl Symbolic {
                 } => {
                     let swept = matches!(
                         self.0.get(*tool),
-                        Some(Step::Sweep { .. } | Step::Along { .. })
+                        Some(Step::Sweep { .. } | Step::Loft { .. } | Step::Along { .. })
                     );
                     let combine = |made: Measured, copy: Measured| match op {
                         CopiesOp::Cut if swept => made.less(copy),

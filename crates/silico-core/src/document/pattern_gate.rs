@@ -498,7 +498,10 @@ impl<'a> Gate<'a, '_> {
                     "use the ID of a feature before this one".to_owned(),
                 )),
                 Ordering::Less
-                    if !matches!(copied.operation.made(), Made::Sweep(_) | Made::Hole) =>
+                    if !matches!(
+                        copied.operation.made(),
+                        Made::Sweep(_) | Made::Hole | Made::Loft { .. }
+                    ) =>
                 {
                     let suggestion = match &copied.operation {
                         Operation::Fillet { .. } => {
@@ -508,12 +511,12 @@ impl<'a> Gate<'a, '_> {
                             "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid"
                         }
                         _ => {
-                            "copy the pads, pockets, revolves, grooves, or holes it's built from; or copy the whole base with a copies of type solid"
+                            "copy the pads, pockets, revolves, grooves, holes, or lofts it's built from; or copy the whole base with a copies of type solid"
                         }
                     };
                     Some((
                         format!(
-                            "is {}, a {}, not a pad, pocket, revolve, groove, or hole",
+                            "is {}, a {}, not a pad, pocket, revolve, groove, hole, or loft",
                             copied.name.as_str(),
                             copied.operation.type_name()
                         ),

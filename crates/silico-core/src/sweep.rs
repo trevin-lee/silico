@@ -605,6 +605,24 @@ pub fn unprofiled(
     sketch: &FeatureId,
     refused: &crate::profile::Refused,
 ) -> Error {
+    unprofiled_as(
+        &format!("{} {feature} sweeps sketch {sketch}", kind.word()),
+        feature,
+        "sketch",
+        &format!("fix sketch {sketch} where the cause says, or sweep another sketch"),
+        refused,
+    )
+}
+
+/// [`unprofiled`]'s error in `what`'s words (`pad p sweeps sketch s`), its `parameter`
+/// and `suggestion` given: a loft's section's too.
+pub(crate) fn unprofiled_as(
+    what: &str,
+    feature: &FeatureId,
+    parameter: &str,
+    suggestion: &str,
+    refused: &crate::profile::Refused,
+) -> Error {
     let listed = refused.errors();
     let code = listed
         .iter()
@@ -633,23 +651,17 @@ pub fn unprofiled(
         n => format!("{n} refusals"),
     };
     let suggestion = if code == ErrorCode::Internal {
-        crate::worker::SILICO_BUG.to_owned()
+        crate::worker::SILICO_BUG
     } else {
-        format!("fix sketch {sketch} where the cause says, or sweep another sketch")
+        suggestion
     };
-    Error::new(
-        code,
-        format!(
-            "{} {feature} sweeps sketch {sketch}, which makes no profile ({count})",
-            kind.word()
-        ),
-    )
-    .with_feature(feature.as_str())
-    .with_parameter("sketch")
-    .with_elements(refused.elements())
-    .with_elements_total(refused.elements_total())
-    .with_cause(cause)
-    .with_suggestion(suggestion)
+    Error::new(code, format!("{what}, which makes no profile ({count})"))
+        .with_feature(feature.as_str())
+        .with_parameter(parameter)
+        .with_elements(refused.elements())
+        .with_elements_total(refused.elements_total())
+        .with_cause(cause)
+        .with_suggestion(suggestion)
 }
 
 /// A solid as a sketch feature's checks see it: its volume, by the precise measure, and how
@@ -823,19 +835,98 @@ pub fn check_boolean_solids(
 ///   comparison, and an inverted base making the threshold negative).
 pub fn check_result(
     feature: &FeatureId,
-    kind: SweepFeature,
+    kind: impl Into<Sketched>,
     base: &FeatureId,
     before: &Measured,
     after: &Measured,
 ) -> Result<(), Error> {
-    judged(feature.as_str(), kind, base.as_str(), before, after)
+    judged(feature.as_str(), kind.into(), base.as_str(), before, after)
 }
 
 /// Whether [`check_result`] passes a result, whatever feature it's for: the verdict is the
 /// measures', the same for every feature sharing the step (only the words are each
 /// feature's), so the scheduler stops the work only a refused feature's users need by it.
-pub fn result_holds(kind: SweepFeature, before: &Measured, after: &Measured) -> bool {
-    judged("", kind, "", before, after).is_ok()
+pub fn result_holds(kind: impl Into<Sketched>, before: &Measured, after: &Measured) -> bool {
+    judged("", kind.into(), "", before, after).is_ok()
+}
+
+/// A feature made of sketches whose result S5 and S7 judge: a pad, pocket, revolve, or
+/// groove, or a loft or loft cut (docs/ports/loft.md, section 7), which adds to its base or
+/// takes from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sketched {
+    Sweep(SweepFeature),
+    Loft { adds: bool },
+}
+
+impl From<SweepFeature> for Sketched {
+    fn from(kind: SweepFeature) -> Self {
+        Sketched::Sweep(kind)
+    }
+}
+
+impl Changes for Sketched {
+    fn word(self) -> &'static str {
+        match self {
+            Sketched::Sweep(kind) => Changes::word(kind),
+            Sketched::Loft { adds: true } => "loft",
+            Sketched::Loft { adds: false } => "loft_cut",
+        }
+    }
+
+    fn adds(self) -> bool {
+        match self {
+            Sketched::Sweep(kind) => Changes::adds(kind),
+            Sketched::Loft { adds } => adds,
+        }
+    }
+
+    fn when_lost(self) -> &'static str {
+        match self {
+            Sketched::Sweep(kind) => kind.when_lost(),
+            Sketched::Loft { adds: true } => "OCCT lost both shapes: move a section slightly",
+            Sketched::Loft { adds: false } => {
+                "move the sections, so the loft cut leaves some of its base"
+            }
+        }
+    }
+
+    fn when_parted(self) -> String {
+        match self {
+            Sketched::Sweep(kind) => kind.when_parted(),
+            Sketched::Loft { adds: true } => {
+                "move the sections so the loft reaches its base, or loft with no base".to_owned()
+            }
+            Sketched::Loft { adds: false } => {
+                "move the sections, so the loft cut leaves its base in one piece".to_owned()
+            }
+        }
+    }
+
+    fn when_too_small(self) -> String {
+        match self {
+            Sketched::Sweep(kind) => kind.when_too_small(),
+            Sketched::Loft { adds: true } => {
+                "make the loft larger, or make it on a smaller part".to_owned()
+            }
+            Sketched::Loft { adds: false } => {
+                "make the loft cut larger, or make it on a smaller part".to_owned()
+            }
+        }
+    }
+
+    fn when_unchanged(self) -> String {
+        match self {
+            Sketched::Sweep(kind) => kind.when_unchanged(),
+            Sketched::Loft { adds: true } => {
+                "if the loft lies inside its base, move its sections so it reaches out of it"
+                    .to_owned()
+            }
+            Sketched::Loft { adds: false } => {
+                "if the loft cut misses its base, move its sections onto it".to_owned()
+            }
+        }
+    }
 }
 
 /// What an M2 `fuse`, `cut`, or `common` feature's result must be, once

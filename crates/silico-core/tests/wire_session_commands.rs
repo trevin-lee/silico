@@ -967,7 +967,7 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
     let mut types = document["$defs"]["Feature"]["oneOf"].clone();
     for variant in types.as_array_mut().unwrap() {
         match variant["properties"]["type"]["const"].as_str() {
-            Some("pad" | "revolve" | "helix" | "sweep") => {
+            Some("pad" | "revolve" | "loft" | "helix" | "sweep") => {
                 variant["properties"]["base"] = serde_json::json!({
                     "anyOf": [{"$ref": "#/$defs/FeatureId"}, {"type": "null"}],
                     "description": "Null is the same as left out.",

@@ -23,6 +23,10 @@
 //! neither side of its profile, so its start elements are its own, one `M`, never collapsed.
 //! A sketch's faces are named by its IDs ([`ElementMap::sketch`]), not from history.
 
+mod loft;
+
+pub use loft::{LoftPiece, LoftSection, LoftShape};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
