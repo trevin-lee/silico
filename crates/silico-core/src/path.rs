@@ -1458,4 +1458,24 @@ mod tests {
             [0.377490753314133, 0.37749075331413295],
         );
     }
+
+    #[test]
+    fn a_rows_lines_in_line_after_two_kept_corners_are_one_span() {
+        // After a half circle r 1, lines from (0, 1) to (−2, 1), a corner down to (−2, 0.5),
+        // a corner left to (−3, 0.5), and on in line to (−4, 0.5), then the seam's line back
+        // to the arc's start. The row's knots, by lengths, 0, 2, 2.5, 3.5, and 4.5: the
+        // corners' kept at 2, the last joint's tested at 3.5 and removed, as the independent
+        // transcription of OCCT's removal leaves them, 0, 2, 2.5, 4.5. Five spans.
+        let row = [
+            arc([0.0, 0.0], -FRAC_PI_2, FRAC_PI_2),
+            line([0.0, 1.0], [-2.0, 1.0]),
+            line([-2.0, 1.0], [-2.0, 0.5]),
+            line([-2.0, 0.5], [-3.0, 0.5]),
+            line([-3.0, 0.5], [-4.0, 0.5]),
+            line([-4.0, 0.5], [0.0, -1.0]),
+        ];
+        let spans = occt_spans(&row, SketchPlane::Xy);
+        assert_eq!(spans.len(), 5, "{spans:?}");
+        assert_eq!(spans[3], line([-2.0, 0.5], [-4.0, 0.5]));
+    }
 }
