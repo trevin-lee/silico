@@ -1200,8 +1200,28 @@ fn turns_that_meet_offer_a_value_only_where_it_clears_the_tolerance_and_is_taken
         "extent.pitch",
         "make the profile shorter along the axis",
     );
-    // A nanometre farther out, the steepest pitch is 300.0001, and the pitch is offered, by
-    // its turns and by its height (300.0001 makes 600 a turn and 0.9999997 of another).
+    // Where the largest pitch the gate takes is exactly the least past the extent: the strip
+    // 3.000000015 from the axis (from 2.500000015), so the steepest pitch is
+    // floor(100 · 3.000000015 · 10^6) = floor(300000001.5) = 300000001 nm. Its extent and
+    // the tolerance, 299999999.90000004 nm, and the extent rounded, 300000000, make the
+    // least 300000001.0; and at H 600 a pitch of 300000001 nm is a turn and 299999999 nm of
+    // another, which the gate takes, so the largest is 300000001 as well. In f64 the two are
+    // 300000001.0 and 300000001.0, bit for bit: the pitch is offered.
+    let edge = || rectangle("s0000001", "xz", [2.500000015, 0.0], 1.0, 299.9999998);
+    refused(
+        &[edge(), spring("10", "600")],
+        "extent.pitch",
+        "make the pitch more than 300 mm, or the profile shorter along the axis",
+    );
+    // And followed, it builds: 300.000001 is within 100 times the radius, 300.0000015.
+    let rebuild = engine();
+    summary(
+        &published(&rebuild, &[edge(), spring("300.000001", "600")]),
+        "x0000001",
+    );
+    // A nanometre farther out than `tight`, the steepest pitch is 300.0001, and the pitch is
+    // offered, by its turns and by its height (300.0001 makes 600 a turn and 0.9999997 of
+    // another).
     let looser = || rectangle("s0000001", "xz", [2.500001, 0.0], 1.0, 299.9999998);
     refused(
         &[looser(), Helix::pitch_turns("10", "2").text()],
