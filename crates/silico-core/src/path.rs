@@ -81,6 +81,12 @@ impl Placing {
     }
 }
 
+/// Whether a curve has a length, finite and above 0.
+fn has_length(curve: &Curve) -> bool {
+    let l = length(curve);
+    l.is_finite() && l > 0.0
+}
+
 /// A curve's length, as the request measures it.
 fn length(curve: &Curve) -> f64 {
     match *curve {
@@ -627,6 +633,24 @@ pub fn place(
         )
         .with_feature(feature.as_str()));
     }
+    // The rules below read curves as `profile::chain` and `profile::profile` make them: each
+    // of some length, so no arc's two angles are one, and an outer loop of one curve a
+    // circle. A chain or region built otherwise is refused, never read.
+    let outer_curves = &region.outer.curves;
+    if chain
+        .curves
+        .iter()
+        .chain(outer_curves)
+        .any(|e| !has_length(&e.sent))
+        || outer_curves.is_empty()
+        || matches!(outer_curves.as_slice(), [e] if !matches!(e.sent, Curve::Circle { .. }))
+    {
+        return Err(Error::new(
+            ErrorCode::Internal,
+            "a sweep's path was placed with a curve of no length, or a profile whose outer loop is one curve but not a circle".to_owned(),
+        )
+        .with_feature(feature.as_str()));
+    }
     let plane = ProfilePlane::of(profile_plane);
     let outer = region.outer.sent();
     let centre = profile_plane.place(occt_centre(&outer, profile_plane));
@@ -650,10 +674,11 @@ pub fn place(
         closed_placement(&scene)?
     } else {
         open_start(&mut scene)?;
-        0.0
+        (0, 0.0, 0.0)
     };
+    let (curve, along, placement) = placement;
     match orientation {
-        SweepOrientation::Follow => clear_of_axes(&scene, placement)?,
+        SweepOrientation::Follow => clear_of_axes(&scene, curve, along)?,
         SweepOrientation::Fixed => never_turns_back(&scene)?,
     }
     Ok(Placed {
@@ -743,7 +768,7 @@ fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
 /// A closed path's placement: the one point where it meets the profile's plane inside the
 /// profile's outer loop or on it, crossing it, as a distance along the path from its first
 /// point, the joint or the crossing OCCT would take there (`IntTol`'s snap).
-fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
+fn closed_placement(scene: &Scene<'_>) -> Result<(usize, f64, f64), Error> {
     let lengths: Vec<f64> = scene.edges.iter().map(|e| length(&e.sent)).collect();
     let total: f64 = lengths.iter().sum();
     let mut before = 0.0;
@@ -844,34 +869,32 @@ fn closed_placement(scene: &Scene<'_>) -> Result<f64, Error> {
         ));
     }
     let start: f64 = lengths[..c].iter().sum();
-    Ok(start + along)
+    Ok((c, along, start + along))
 }
 
 /// The profile carried along the path, `follow` (decision 6): along each arc it stays on
 /// the path's side of the arc's axis, touching it only at a smooth point of its outline,
-/// never along an edge or at a corner (`check-sweep-hand.py`'s `reaches_past_axis`).
-fn clear_of_axes(scene: &Scene<'_>, placement: f64) -> Result<(), Error> {
-    // The walk from the placement: (curve, from, to) pieces, once round a closed path.
+/// never along an edge or at a corner (`check-sweep-hand.py`'s `reaches_past_axis`). The
+/// sweep starts `along` its path's curve `curve`, where `leaves` found it leaving the plane.
+fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Error> {
+    // The walk from the placement, once round a closed path, as (curve, from, to) pieces: the
+    // rest of its curve, or from the next curve's start where it's its curve's end, then each
+    // curve in turn. Its curve's part before it is never carried over: along an arc the
+    // profile keeps to its axis as it is anywhere on it.
     let lengths: Vec<f64> = scene.edges.iter().map(|e| length(&e.sent)).collect();
-    let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
-    let mut at = placement;
-    let mut first = 0;
-    for (c, &l) in lengths.iter().enumerate() {
-        if at <= l || c == lengths.len() - 1 {
-            first = c;
-            break;
-        }
-        at -= l;
-    }
-    pieces.push((first, at.min(lengths[first]), lengths[first]));
-    for k in 1..lengths.len() {
-        let c = (first + k) % lengths.len();
+    let n = lengths.len();
+    let (first, from) = if along < lengths[curve] {
+        (curve, along)
+    } else {
+        ((curve + 1) % n, 0.0)
+    };
+    let mut pieces: Vec<(usize, f64, f64)> = vec![(first, from, lengths[first])];
+    for k in 1..n {
+        let c = (first + k) % n;
         pieces.push((c, 0.0, lengths[c]));
     }
-    if at > 0.0 {
-        pieces.push((first, 0.0, at.min(lengths[first])));
-    }
-    let start_heading = scene.heading(first, at.min(lengths[first]));
+    // The way the path leaves the plane there: the heading `leaves` took, so never along it.
+    let start_heading = scene.heading(curve, along);
     let n0 = if dot(scene.plane.normal, start_heading) > 0.0 {
         scene.plane.normal
     } else {
@@ -1109,9 +1132,8 @@ fn never_turns_back(scene: &Scene<'_>) -> Result<(), Error> {
                 let (p, q) = (dot(n, cross(axis, e)), -dot(n, e));
                 let end = length(curve) / radius;
                 let mut lowest = p.min(p * libm::cos(end) + q * libm::sin(end));
-                if (libm::atan2(q, p) + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-                    <= end
-                {
+                // The heading falls lowest where φ points along −(p, q).
+                if libm::atan2(-q, -p).rem_euclid(std::f64::consts::TAU) <= end {
                     lowest = -libm::hypot(p, q);
                 }
                 lowest
