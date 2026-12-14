@@ -45,6 +45,16 @@
 //! face, found in FreeCAD's build of its base by their geometry, and `Reversed` turned round
 //! where a neutral face's surface axis points into the solid, against Silico's outward
 //! normal (decision 1).
+//! Loft cases (M6.L3, docs/ports/loft.md, section 5) are a seventh document, [`LOFTS`]: each
+//! loft and loft cut is a case, built by FreeCAD as PartDesign's `AdditiveLoft` or
+//! `SubtractiveLoft` (`Refine = False`), its first section the `Profile` and the rest its
+//! `Sections`, with `Ruled` and `Closed` as the document has them. Every FreeCAD section is
+//! drawn from the case file alone, as any sketch is, each loop's curves together and its
+//! outer loop's first, and a point section's point as a point ([`section_geometry`]), never
+//! from Silico's matching, which would make the oracle's input depend on the code under
+//! test: FreeCAD walks each section from how its first one is drawn, so a case's sketches are
+//! drawn as FreeCAD's own test draws them, and its expected values, worked by hand, say what
+//! the untwisted loft measures.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -86,6 +96,9 @@ pub const HOLES: &str = "holes.silico";
 /// The file of helix cases in an oracle directory (Helix 4): a Silico document, whose
 /// helices and helix cuts are cases as its pads are.
 pub const HELICES: &str = "helices.silico";
+/// The file of loft cases in an oracle directory (M6.L3): a Silico document, whose lofts and
+/// loft cuts are cases as its pads are.
+pub const LOFTS: &str = "lofts.silico";
 
 /// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
 /// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
@@ -337,6 +350,12 @@ pub fn load_drafts(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, DRAFTS)
 }
 
+/// The cases in `dir`'s [`LOFTS`], as [`load`] reads [`FILE`]'s, each loft and loft cut a
+/// case too; none if it has none.
+pub fn load_lofts(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, LOFTS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -377,7 +396,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, shell, or draft, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, shell, draft, loft, or loft cut, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -424,7 +443,8 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
 }
 
 /// A pad, pocket, revolve, groove, hole, helix, or helix cut (each a feature of a sketch), a
-/// linear pattern, polar pattern, or mirror, a shell, or a draft: what a case is.
+/// linear pattern, polar pattern, or mirror, a shell, a draft, or a loft or loft cut: what a
+/// case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -434,6 +454,8 @@ fn is_case(operation: &Operation) -> bool {
                 | Operation::Mirror { .. }
                 | Operation::Shell { .. }
                 | Operation::Draft { .. }
+                | Operation::Loft { .. }
+                | Operation::LoftCut { .. }
         )
 }
 
@@ -456,10 +478,11 @@ pub(crate) fn part_design_model(
 }
 
 /// The features `id` is built from, and it, in timeline order: its bases, back to a
-/// primitive or a sweep with none, the sketches each sweep uses, and the construction
-/// planes its sketches lie on and its mirrors mirror about, with the planes those are
-/// built on. A case's bases are one line, as a PartDesign body's features are; a plane on
-/// a solid off that line is refused, since FreeCAD would fuse that solid into the body.
+/// primitive or a sweep or loft with none, the sketches each sweep or loft uses, and the
+/// construction planes its sketches lie on and its mirrors mirror about, with the planes
+/// those are built on. A case's bases are one line, as a PartDesign body's features are; a
+/// plane on a solid off that line is refused, since FreeCAD would fuse that solid into the
+/// body.
 fn chain<'a>(
     features: &'a [Feature],
     index: &BTreeMap<&FeatureId, usize>,
@@ -479,10 +502,14 @@ fn chain<'a>(
         if let Some(sketch) = feature.operation.sketch() {
             wanted.insert(place(sketch)?);
         }
+        for section in feature.operation.sections() {
+            wanted.insert(place(section)?);
+        }
         at = match &feature.operation {
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
-            | Operation::Helix { base, .. } => base.as_ref().map(place).transpose()?,
+            | Operation::Helix { base, .. }
+            | Operation::Loft { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -492,7 +519,8 @@ fn chain<'a>(
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
             | Operation::Draft { base, .. }
-            | Operation::Hole { base, .. } => Some(place(base)?),
+            | Operation::Hole { base, .. }
+            | Operation::LoftCut { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -710,6 +738,8 @@ pub enum PartDesignFeature {
     },
     /// A Draft (M6.16): no `PullDirection`, unrefined.
     Draft(Draft),
+    /// An AdditiveLoft or SubtractiveLoft (M6.L3), unrefined.
+    Loft(Loft),
 }
 
 /// An AdditiveHelix or SubtractiveHelix, in FreeCAD's terms (docs/ports/helix.md, section
@@ -729,6 +759,18 @@ pub struct Helix {
     pub turns: Option<f64>,
     pub left_handed: bool,
     pub reversed: bool,
+}
+
+/// A loft in FreeCAD's terms: an `AdditiveLoft`, or a `SubtractiveLoft` where `subtractive`,
+/// its `Profile` the first of `sections` and its `Sections` the rest, in order, each a sketch
+/// by its ID; `Ruled` and `Closed` as the document has them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Loft {
+    pub id: String,
+    pub sections: Vec<String>,
+    pub ruled: bool,
+    pub closed: bool,
+    pub subtractive: bool,
 }
 
 /// A construction plane in FreeCAD's terms: a `PartDesign::Plane` attached by `mode`
@@ -990,34 +1032,48 @@ fn part_design(
             radius1,
             radius2,
         } => primitive("torus", position, vec![radius1.mm(), radius2.mm()]),
-        Operation::Sketch(sketch) => match &sketch.plane {
-            Plane::Origin(plane) => Ok(PartDesignFeature::Sketch {
-                id,
-                plane: origin_plane(*plane),
-                geometry: geometry(sketch)?,
-            }),
-            // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
-            // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
-            Plane::Face(_) => Err(format!(
-                "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
-                feature.id
-            )),
-            Plane::Feature(on) => {
-                let attachment = attachment(feature)?;
-                if !attachment.in_plane() {
-                    return Err(format!(
-                        "{}'s FreeCAD attachment moves it off its datum's plane: a sketch on a plane is moved only within it, by an offset with no z and a turn about z",
-                        feature.id
-                    ));
+        Operation::Sketch(sketch) => {
+            // A loft's section gives FreeCAD its lone point as a point of its own even where
+            // only construction curves hold it, as Silico's point section reads it.
+            let section = features
+                .iter()
+                .any(|f| f.operation.sections().contains(&feature.id));
+            let curves = |sketch| {
+                if section {
+                    section_geometry(sketch)
+                } else {
+                    geometry(sketch)
                 }
-                Ok(PartDesignFeature::SketchOnDatum {
+            };
+            match &sketch.plane {
+                Plane::Origin(plane) => Ok(PartDesignFeature::Sketch {
                     id,
-                    datum: on.feature.as_str().to_owned(),
-                    attachment,
-                    geometry: geometry(sketch)?,
-                })
+                    plane: origin_plane(*plane),
+                    geometry: curves(sketch)?,
+                }),
+                // FreeCAD's FlatFace attachment, with the AttachmentOffset that turns its x onto
+                // the token's (docs/ports/attacher.md, *Tests to port*), isn't in the harness yet.
+                Plane::Face(_) => Err(format!(
+                    "{} is a sketch on a face, which the oracle harness doesn't build in FreeCAD yet",
+                    feature.id
+                )),
+                Plane::Feature(on) => {
+                    let attachment = attachment(feature)?;
+                    if !attachment.in_plane() {
+                        return Err(format!(
+                            "{}'s FreeCAD attachment moves it off its datum's plane: a sketch on a plane is moved only within it, by an offset with no z and a turn about z",
+                            feature.id
+                        ));
+                    }
+                    Ok(PartDesignFeature::SketchOnDatum {
+                        id,
+                        datum: on.feature.as_str().to_owned(),
+                        attachment,
+                        geometry: curves(sketch)?,
+                    })
+                }
             }
-        },
+        }
         Operation::Pad { sketch, extent, .. } => {
             sketch_of(sketch)?;
             let (side_type, length, length2, reversed) = match *extent {
@@ -1367,6 +1423,29 @@ fn part_design(
                 support,
                 at,
                 attachment: attachment(feature)?,
+            }))
+        }
+        Operation::Loft {
+            sections,
+            ruled,
+            closed,
+            ..
+        }
+        | Operation::LoftCut {
+            sections,
+            ruled,
+            closed,
+            ..
+        } => {
+            for section in sections {
+                sketch_of(section)?;
+            }
+            Ok(PartDesignFeature::Loft(Loft {
+                id,
+                sections: sections.iter().map(|s| s.as_str().to_owned()).collect(),
+                ruled: *ruled,
+                closed: *closed,
+                subtractive: matches!(feature.operation, Operation::LoftCut { .. }),
             }))
         }
         other => Err(format!(
@@ -1732,6 +1811,199 @@ fn geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
     Ok(geometry)
 }
 
+/// A loft section's curves in FreeCAD's terms, as [`geometry`] gives a sketch's, each loop's
+/// curves together and its outer loop's first; and a point section's point, where only
+/// construction curves hold it, as a point of its own.
+///
+/// FreeCAD 1.1.3 pairs a loft's loops by their order in each section's shape (`Loft::execute`
+/// takes `getSectionShape`'s wires as they come; FreeCAD sorts them by nesting only after
+/// 1.1.3, `fceab772d2`), and its sketch's shape gives its wires in the order their curves
+/// come, so a section whose hole is drawn before its outer loop would be lofted crosswise,
+/// where Silico pairs outer with outer (docs/ports/loft.md, decision 4). The loops are found
+/// from the sketch alone, by the points their curves share, never from Silico's matching.
+///
+/// FreeCAD's sketch leaves construction out of its shape, so a point section (decision 5, as
+/// the core reads it: [`silico_core::loft_sections::point_section`]) whose point a
+/// construction curve holds would reach its loft as nothing, where Silico lofts to the point.
+fn section_geometry(sketch: &Sketch) -> Result<Vec<SketchGeometry>, String> {
+    let mut found = geometry(sketch)?;
+    let rank = loop_ranks(sketch);
+    // A stable sort: each loop's curves keep the order `geometry` gives them, and lone points
+    // and construction stay after every loop.
+    found.sort_by_key(|g| match g {
+        SketchGeometry::Line { id, .. }
+        | SketchGeometry::Circle { id, .. }
+        | SketchGeometry::Arc { id, .. } => rank.get(id.as_str()).copied().unwrap_or(usize::MAX),
+        SketchGeometry::Point { .. } => usize::MAX,
+    });
+    if let Some(point) = silico_core::loft_sections::point_section(sketch)
+        && held(sketch).contains(point)
+        && let Some(p) = sketch.points.iter().find(|p| &p.id == point)
+    {
+        found.push(SketchGeometry::Point {
+            id: p.id.as_str().to_owned(),
+            at: [p.x.mm(), p.y.mm()],
+            construction: false,
+        });
+    }
+    Ok(found)
+}
+
+/// The root of `p`'s loop in [`loop_ranks`]'s union of a sketch's points.
+fn loop_root<'a>(
+    parent: &BTreeMap<&'a ElementId, &'a ElementId>,
+    mut p: &'a ElementId,
+) -> &'a ElementId {
+    while let Some(&up) = parent.get(p) {
+        p = up;
+    }
+    p
+}
+
+/// The box round the arc about `c` counter-clockwise from `s` to `e`, as Silico's arc runs:
+/// its ends, and each of the four points where its circle (of the radius to `s`) turns along
+/// an axis that its sweep passes.
+fn arc_box(c: [f64; 2], s: [f64; 2], e: [f64; 2]) -> [f64; 4] {
+    let (u, v) = ([s[0] - c[0], s[1] - c[1]], [e[0] - c[0], e[1] - c[1]]);
+    let r = (u[0] * u[0] + u[1] * u[1]).sqrt();
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    // `d` is on the sweep from `u` to `v`: within it where the sweep is half a turn or less,
+    // or else outside the sweep from `v` back to `u`.
+    let passes = |d: [f64; 2]| {
+        if cross(u, v) >= 0.0 {
+            cross(u, d) >= 0.0 && cross(d, v) >= 0.0
+        } else {
+            !(cross(v, d) > 0.0 && cross(d, u) > 0.0)
+        }
+    };
+    let mut b = [
+        s[0].min(e[0]),
+        s[1].min(e[1]),
+        s[0].max(e[0]),
+        s[1].max(e[1]),
+    ];
+    if passes([1.0, 0.0]) {
+        b[2] = b[2].max(c[0] + r);
+    }
+    if passes([0.0, 1.0]) {
+        b[3] = b[3].max(c[1] + r);
+    }
+    if passes([-1.0, 0.0]) {
+        b[0] = b[0].min(c[0] - r);
+    }
+    if passes([0.0, -1.0]) {
+        b[1] = b[1].min(c[1] - r);
+    }
+    b
+}
+
+/// Each curve of `sketch` that isn't construction, by its ID, and the place of its loop
+/// among the sketch's loops, the loop that reaches widest first: a loop is the curves joined
+/// through their ends (a circle alone), and a loop holding another reaches wider than it, by
+/// the area of the box round it: its lines' ends, its circles, and each arc's ends and the
+/// points where it turns along an axis, those its counter-clockwise sweep passes
+/// ([`arc_box`]), so a hole's box lies inside its outer loop's. Loops reaching as wide are
+/// taken by their least curve's ID.
+fn loop_ranks(sketch: &Sketch) -> BTreeMap<String, usize> {
+    let at: BTreeMap<&ElementId, [f64; 2]> = sketch
+        .points
+        .iter()
+        .map(|p| (&p.id, [p.x.mm(), p.y.mm()]))
+        .collect();
+    // Each point's loop, by union over the ends each line and arc joins, the lesser ID the
+    // root, so the loops come out the same however they're joined.
+    let mut parent: BTreeMap<&ElementId, &ElementId> = BTreeMap::new();
+    let joined = sketch
+        .lines
+        .iter()
+        .filter(|l| !l.construction)
+        .map(|l| (&l.from, &l.to))
+        .chain(
+            sketch
+                .arcs
+                .iter()
+                .filter(|a| !a.construction)
+                .map(|a| (&a.start, &a.end)),
+        );
+    for (a, b) in joined {
+        let (ra, rb) = (loop_root(&parent, a), loop_root(&parent, b));
+        if ra != rb {
+            parent.insert(ra.max(rb), ra.min(rb));
+        }
+    }
+    // Each curve: its loop's key (its ends' root, or a circle's own ID), and its box.
+    let mut curves: Vec<(String, &ElementId, [f64; 4])> = Vec::new();
+    let around = |[x, y]: [f64; 2], r: f64| [x - r, y - r, x + r, y + r];
+    for l in sketch.lines.iter().filter(|l| !l.construction) {
+        if let (Some(&a), Some(&b)) = (at.get(&l.from), at.get(&l.to)) {
+            let [a, b] = [around(a, 0.0), around(b, 0.0)];
+            let key = loop_root(&parent, &l.from).as_str().to_owned();
+            curves.push((
+                key,
+                &l.id,
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ],
+            ));
+        }
+    }
+    for a in sketch.arcs.iter().filter(|a| !a.construction) {
+        if let (Some(&c), Some(&s), Some(&e)) =
+            (at.get(&a.center), at.get(&a.start), at.get(&a.end))
+        {
+            let key = loop_root(&parent, &a.start).as_str().to_owned();
+            curves.push((key, &a.id, arc_box(c, s, e)));
+        }
+    }
+    for c in sketch.circles.iter().filter(|c| !c.construction) {
+        if let Some(&centre) = at.get(&c.center) {
+            curves.push((
+                c.id.as_str().to_owned(),
+                &c.id,
+                around(centre, c.radius.mm()),
+            ));
+        }
+    }
+    let mut loops: BTreeMap<String, ([f64; 4], Vec<&ElementId>)> = BTreeMap::new();
+    for (key, id, b) in curves {
+        let (into, ids) = loops.entry(key).or_insert((
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            Vec::new(),
+        ));
+        *into = [
+            into[0].min(b[0]),
+            into[1].min(b[1]),
+            into[2].max(b[2]),
+            into[3].max(b[3]),
+        ];
+        ids.push(id);
+    }
+    let mut order: Vec<(f64, Vec<&ElementId>)> = loops
+        .into_values()
+        .map(|(b, mut ids)| {
+            ids.sort();
+            ((b[2] - b[0]) * (b[3] - b[1]), ids)
+        })
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    order
+        .into_iter()
+        .enumerate()
+        .flat_map(|(place, (_, ids))| {
+            ids.into_iter()
+                .map(move |id| (id.as_str().to_owned(), place))
+        })
+        .collect()
+}
+
 /// A case as `oracle.py` takes it.
 #[derive(Serialize)]
 struct FreecadCase<'a> {
@@ -2037,5 +2309,47 @@ mod tests {
             "2 feature cases gave 1 outcomes from Silico, and FreeCAD 2 for the 2 it was asked"
         );
         assert!(placed(described(), 2, vec![answer("a"), answer("b")]).is_ok());
+    }
+
+    #[test]
+    fn an_arcs_box_is_the_box_round_its_sweep_traced_point_by_point() {
+        // Arcs from each of nine starts through each of twelve sweeps, short of half a turn,
+        // half a turn, past it, and nearly whole, about two centres at two radii: each box
+        // agrees with the box round 20,000 points traced along the arc counter-clockwise from
+        // its start, which falls short of the true one by at most r (1 - cos(dt / 2)), under
+        // 1e-7 here.
+        let starts = [0.0, 7.0, 45.0, 90.0, 100.0, 180.0, 200.0, 270.0, 330.0];
+        let sweeps = [
+            10.0, 60.0, 90.0, 120.0, 179.0, 180.0, 181.0, 270.0, 300.0, 348.5, 355.0, 359.0,
+        ];
+        for c in [[0.0, 0.0], [3.0, -2.0]] {
+            for r in [1.0, 6.5] {
+                for a in starts {
+                    for sweep in sweeps {
+                        let (a, sweep): (f64, f64) = (a, sweep);
+                        let at = |t: f64| [c[0] + r * libm::cos(t), c[1] + r * libm::sin(t)];
+                        let (from, turn) = (a.to_radians(), sweep.to_radians());
+                        let mut traced = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+                        for k in 0..=20_000 {
+                            let p = at(from + turn * f64::from(k) / 20_000.0);
+                            traced = [
+                                traced[0].min(p[0]),
+                                traced[1].min(p[1]),
+                                traced[2].max(p[0]),
+                                traced[3].max(p[1]),
+                            ];
+                        }
+                        let boxed = arc_box(c, at(from), at(from + turn));
+                        for side in 0..4 {
+                            assert!(
+                                (boxed[side] - traced[side]).abs() < 1e-6,
+                                "about {c:?} r {r} from {a} through {sweep}: {boxed:?}, \
+                                 traced {traced:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

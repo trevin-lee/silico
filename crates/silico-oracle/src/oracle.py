@@ -553,6 +553,16 @@ def part_design(doc, features):
             last = solids[f["id"]] = helix(body, sketches, f)
         elif kind == "draft":
             last = solids[f["id"]] = recomputed(doc, draft(body, origin, solids, datums, f))
+        elif kind == "loft":
+            # PartDesign's loft: its first section the Profile and the rest its Sections, in
+            # order, each the sketch the case file draws, never re-walked by the harness.
+            o = body.newObject("PartDesign::SubtractiveLoft" if f["subtractive"] else "PartDesign::AdditiveLoft", "loft")
+            o.Profile = sketches[f["sections"][0]][0]
+            o.Sections = [sketches[section][0] for section in f["sections"][1:]]
+            o.Ruled = f["ruled"]
+            o.Closed = f["closed"]
+            o.Refine = False
+            last = solids[f["id"]] = recomputed(doc, o)
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:
