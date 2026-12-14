@@ -9,6 +9,7 @@
 //! names its base's, and a hang kept for the session. The real kernel's geometry is pinned in
 //! silico-kernel's draft_documents.rs.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -981,7 +982,7 @@ fn the_kernels_refusals_are_worded_as_the_drafts_naming_the_faces_by_the_bases_m
             ),
         ),
         (
-            Refusal::HistoryNotOneToOne {
+            Refusal::DraftNotOneToOne {
                 fault: ImageFault::NotOneImage {
                     element: ElementRef::face(r),
                     images: 0,
@@ -1285,8 +1286,15 @@ fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
         error.message().starts_with("OCCT failed drafting"),
         "{error:?}"
     );
-    let described: Vec<(u32, u32)> = engine
-        .kernel()
+    assert_eq!(
+        face_descriptions(engine.kernel()),
+        [(1, silico_protocol::DESCRIBE_BATCH)]
+    );
+}
+
+/// Each face description the kernel was asked for: its first face and how many.
+fn face_descriptions(kernel: &FakeKernel) -> Vec<(u32, u32)> {
+    kernel
         .calls()
         .into_iter()
         .filter_map(|call| match call.op {
@@ -1298,15 +1306,17 @@ fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
             } => Some((first, count)),
             _ => None,
         })
-        .collect();
-    assert_eq!(described, [(1, silico_protocol::DESCRIBE_BATCH)]);
+        .collect()
 }
 
 #[test]
 fn a_description_that_fails_is_asked_once_not_again_for_each_face() {
     // Found by review: nothing held that the seam search's batch, refused, isn't asked again
     // for every face it looks at (32 requests on the cube, each a whole base, each a hang's
-    // wait where it hung). A request that failed fails again at once.
+    // wait where it hung). A request that failed fails again at once: the batch is asked
+    // once, and each face it looks at alone once (a batch fails whole for one face the
+    // kernel can't describe), never twice, though the search looks at each side's face
+    // from each of its edges.
     let engine = engine();
     engine.kernel().refuse_as_worker(|op| match op {
         Op::Draft { .. } | Op::Describe { .. } => Some(Failure::new(Refusal::Occt {
@@ -1322,13 +1332,162 @@ fn a_description_that_fails_is_asked_once_not_again_for_each_face() {
         error.message().starts_with("OCCT failed drafting"),
         "{error:?}"
     );
-    let described = engine
-        .kernel()
-        .calls()
-        .into_iter()
-        .filter(|call| matches!(call.op, Op::Describe { .. }))
-        .count();
-    assert_eq!(described, 1);
+    let described = face_descriptions(engine.kernel());
+    assert_eq!(
+        described.first(),
+        Some(&(1, silico_protocol::DESCRIBE_BATCH))
+    );
+    let alone: Vec<u32> = described[1..]
+        .iter()
+        .map(|&(first, count)| {
+            assert_eq!(count, 1, "{described:?}");
+            first
+        })
+        .collect();
+    let once: BTreeSet<u32> = alone.iter().copied().collect();
+    assert_eq!(once.len(), alone.len(), "{described:?}");
+    // Every face of the cube's sides' edges: each side, and the top and bottom.
+    assert_eq!(once, (1..=6).collect(), "{described:?}");
+}
+
+#[test]
+fn a_seam_search_whose_batch_hangs_asks_no_face_alone() {
+    // A hang isn't asked again for each face: one wait, the batch's, and the draft's own
+    // words.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| {
+        matches!(op, Op::Draft { .. }).then(|| {
+            Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Draft,
+                edges: Vec::new(),
+            })
+        })
+    });
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::Describe { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    assert_eq!(
+        face_descriptions(engine.kernel()),
+        [(1, silico_protocol::DESCRIBE_BATCH)]
+    );
+}
+
+#[test]
+fn a_seam_search_whose_face_alone_hangs_asks_no_other_face() {
+    // Found by review: a batch refused, then a face asked alone that hangs, was followed by
+    // every other face asked alone, each another wait for the kernel's timeout. The search
+    // ends at the hang: the batch, the first face alone, and the draft's own words.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| match op {
+        Op::Draft { .. } => Some(Failure::new(Refusal::Occt {
+            operation: silico_protocol::Operation::Draft,
+            edges: Vec::new(),
+        })),
+        Op::Describe { count, .. } if *count == silico_protocol::DESCRIBE_BATCH => {
+            Some(Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Other,
+                edges: Vec::new(),
+            }))
+        }
+        _ => None,
+    });
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::Describe { count: 1, .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    let described = face_descriptions(engine.kernel());
+    assert_eq!(described.len(), 2, "{described:?}");
+    assert_eq!(described[0], (1, silico_protocol::DESCRIBE_BATCH));
+    assert_eq!(described[1].1, 1, "{described:?}");
+}
+
+#[test]
+fn a_face_the_kernel_cant_describe_doesnt_hide_a_seam() {
+    // Found by review (R4): a batch fails whole for one face the kernel can't describe, which
+    // hid every face of it from the seam search. OCCT refuses to build edge 3; the batch is
+    // refused, and each face asked alone is described in one plane, so edge 3 joins two
+    // faces of one plane: the seam is said, its faces asked alone, once each.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| match op {
+        Op::Draft { .. } => Some(Failure::new(Refusal::DraftBuildRefused {
+            status: DraftStatus::EdgeRecomputation,
+            problem: Some(ElementRef::edge(3)),
+        })),
+        Op::Describe { count, .. } if *count == silico_protocol::DESCRIBE_BATCH => {
+            Some(Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Other,
+                edges: Vec::new(),
+            }))
+        }
+        _ => None,
+    });
+    engine.kernel().answer_instead(|op| {
+        let Op::Describe {
+            kind: ElementKind::Face,
+            count: 1,
+            ..
+        } = op
+        else {
+            return None;
+        };
+        Some(Reply::Described {
+            total: 6,
+            description: Description {
+                faces: vec![plane_face(
+                    [0.0, 0.0, -1.0],
+                    [0.0; 3],
+                    FaceOrientation::Forward,
+                )],
+                edges: Vec::new(),
+                vertices: Vec::new(),
+            },
+        })
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    let edge = map(&model, "p0000001")
+        .name(ElementRef::edge(3))
+        .map(|name| name.to_string())
+        .unwrap();
+    assert!(
+        error
+            .message()
+            .starts_with(&format!("the draft can't draft across {edge}: it joins ")),
+        "{error:?}"
+    );
+    let [_, first, second] = error.elements() else {
+        panic!("{error:?}")
+    };
+    let joined = [
+        face_number(&model, "p0000001", first),
+        face_number(&model, "p0000001", second),
+    ];
+    assert_eq!(
+        face_descriptions(engine.kernel()),
+        [
+            (1, silico_protocol::DESCRIBE_BATCH),
+            (joined[0], 1),
+            (joined[1], 1)
+        ]
+    );
 }
 
 #[test]

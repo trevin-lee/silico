@@ -7,7 +7,7 @@
 //! draft's own problems.
 //!
 //! A read asks no worker anything: its faces and a neutral face are found in its base's element
-//! map, as its step finds them (`references::find`); a neutral face is read from its base's
+//! map, as its step finds them (`references::resolve`); a neutral face is read from its base's
 //! description, which the rebuild kept (`Model::description`); a plane feature as the model placed
 //! it (`Model::plane`); and the faces it drafted are those its step's result keeps
 //! (`Model::drafted`), made, kept in memory, or read from the rebuild cache.
@@ -224,24 +224,25 @@ fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems>
     let kind = Kind {
         field: "draft",
         noun: "a draft",
-        suppressed: "drafts no faces",
         none: "the document has no draft: add a draft, and read it by its ID",
         some: "name a draft of the document, by its ID",
     };
-    feature_of(model, id, &kind, |f| match &f.operation {
-        Operation::Draft {
-            faces,
-            angle,
-            neutral,
-            reversed,
-            ..
-        } => Some(Draft {
-            faces,
-            angle: *angle,
-            neutral,
-            reversed: *reversed,
-        }),
-        _ => None,
+    feature_of(model, id, &kind, "drafts no faces", |f| {
+        match &f.operation {
+            Operation::Draft {
+                faces,
+                angle,
+                neutral,
+                reversed,
+                ..
+            } => Some(Draft {
+                faces,
+                angle: *angle,
+                neutral,
+                reversed: *reversed,
+            }),
+            _ => None,
+        }
     })
 }
 
@@ -264,12 +265,12 @@ struct Found<'m> {
 
 /// Draft `id`'s faces and neutral plane, found in `base`'s solid as its step finds them
 /// (docs/ports/draft.md, section 7.4): its faces and a neutral face found in `base`'s map at once
-/// (`references::find`, each broken one `reference_broken` with candidates); a neutral face read
-/// from `base`'s kept description, a plane with an outside, its normal made a unit vector as the
-/// step makes it; an origin plane through the origin, its normal the origin plane's; a plane
-/// feature as the model placed it, resolved as the step resolves it
-/// ([`crate::draft::plane_neutral`]). A base that didn't build is the draft's block, said already;
-/// a base whose description wasn't kept is refused as `elements` refuses it.
+/// by the step's own lookup (`references::resolve`, each broken one `reference_broken` with
+/// candidates); a neutral face read from `base`'s kept description, a plane with an outside, its
+/// normal made a unit vector as the step makes it; an origin plane through the origin, its
+/// normal the origin plane's; a plane feature as the model placed it, resolved as the step
+/// resolves it ([`crate::draft::plane_neutral`]). A base that didn't build is the draft's block,
+/// said already; a base whose description wasn't kept is refused as `elements` refuses it.
 fn found<'m>(
     model: &'m Model,
     id: &FeatureId,
@@ -287,34 +288,31 @@ fn found<'m>(
         )]));
     };
     let makers = |f: &FeatureId| model.maker(f);
-    let mut wanted: Vec<(NameField, &ElementName, ElementKind)> = faces
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (NameField::Drafted(i), name, ElementKind::Face))
-        .collect();
-    if let Some(name) = neutral.name() {
-        wanted.push((NameField::Neutral, name, ElementKind::Face));
-    }
-    let elements = crate::references::find(id, &wanted, map, &makers)
-        .map_err(|broken| Unfound::Because(broken.errors))?;
-    let listed: BTreeSet<u32> = elements
-        .iter()
-        .take(faces.len())
-        .map(|element| element.index)
-        .collect();
+    let (listed, _, neutral_element) = crate::references::resolve(
+        id,
+        faces,
+        (NameField::Drafted, ElementKind::Face),
+        neutral
+            .name()
+            .map(|name| (NameField::Neutral, name, ElementKind::Face)),
+        map,
+        &makers,
+    )
+    .map_err(|broken| Unfound::Because(broken.errors))?;
+    let listed: BTreeSet<u32> = listed.into_iter().collect();
     let neutral = match neutral {
         PlaneReference::Origin(plane) => Some(Ok(crate::draft::origin_neutral(*plane))),
         PlaneReference::Feature(plane) => model.plane(plane).map(|at| {
             crate::draft::plane_neutral(plane, at).map_err(|error| error.with_feature(id.as_str()))
         }),
         PlaneReference::Face(name) => {
-            let Some(element) = elements.get(faces.len()) else {
+            let Some(element) = neutral_element else {
                 return Err(Unfound::Because(vec![bug(
                     id,
                     "the draft's neutral face wasn't found with its faces",
                 )]));
             };
-            Some(neutral_face(model, id, base, name, *element)?)
+            Some(neutral_face(model, id, base, name, element)?)
         }
     };
     Ok(Found {

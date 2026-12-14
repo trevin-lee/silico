@@ -2456,12 +2456,8 @@ fn thick(
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    let loose = silico_protocol::loose_elements(counts, &made.topology());
-    if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
-        return Err(refused(refusal));
-    }
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
+    let faces =
+        silico_protocol::thick_solid_faces(counts, &made.topology(), faces).map_err(refused)?;
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
     steps.push(Step::Thick {
@@ -2486,7 +2482,8 @@ fn thick(
 
 /// The fake's draft of `shape`'s `faces` by `angle` about the plane through `point` square to
 /// `normal`, pulled along `pull` (docs/ports/draft.md, §7.1): every element kept, as
-/// numbered, and `drafted` the listed faces alone (the fake has no tangency). Its measures are
+/// numbered, but the listed faces, each modified into the face of its own number, and
+/// `drafted` those faces alone (the fake has no tangency). Its measures are
 /// its input's. The faces are a set, as the kernel takes them: written in increasing order.
 /// What the kernel refuses before OCCT (the values, a shape that isn't one solid and nothing
 /// else, a face it hasn't) is refused with the kernel's refusal, worded as the core words a
@@ -2510,12 +2507,7 @@ fn draft(
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    let loose = silico_protocol::loose_elements(counts, &made.topology());
-    if let Some(refusal) = silico_protocol::draft_refusal(counts, loose, faces) {
-        return Err(refused(refusal));
-    }
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
+    let faces = silico_protocol::draft_faces(counts, &made.topology(), faces).map_err(refused)?;
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
     steps.push(Step::Draft {
@@ -2528,7 +2520,7 @@ fn draft(
     });
     let made = Symbolic(steps);
     let history = History {
-        inputs: vec![kept(counts, ElementCounts::default())],
+        inputs: vec![modifying(counts, &faces)],
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
@@ -2547,10 +2539,27 @@ fn draft(
 /// the result's face of its own number, each other face kept as itself and generating its
 /// offset, numbered after the input's faces in turn; every edge and vertex kept.
 fn thickened(counts: ElementCounts, removed: &[u32]) -> InputHistory {
-    let mut history = kept(counts, ElementCounts::default());
+    let mut history = modifying(counts, removed);
     let mut next = counts.faces;
     for (number, fate) in (1u32..).zip(history.faces.iter_mut()) {
-        if removed.contains(&number) {
+        if !removed.contains(&number) {
+            next += 1;
+            fate.generated = vec![Reported {
+                element: ElementRef::face(next),
+                position: 1,
+            }];
+        }
+    }
+    history
+}
+
+/// An input history of a shape of `counts` with every element kept as itself, but `faces`,
+/// each modified into the result's face of its own number: a thick solid's removed faces
+/// (the rim each becomes), a draft's drafted ones (each a new face, on its new surface).
+fn modifying(counts: ElementCounts, faces: &[u32]) -> InputHistory {
+    let mut history = kept(counts, ElementCounts::default());
+    for (number, fate) in (1u32..).zip(history.faces.iter_mut()) {
+        if faces.contains(&number) {
             *fate = ElementFate {
                 modified: vec![Reported {
                     element: ElementRef::face(number),
@@ -2558,12 +2567,6 @@ fn thickened(counts: ElementCounts, removed: &[u32]) -> InputHistory {
                 }],
                 ..ElementFate::default()
             };
-        } else {
-            next += 1;
-            fate.generated = vec![Reported {
-                element: ElementRef::face(next),
-                position: 1,
-            }];
         }
     }
     history

@@ -96,9 +96,20 @@ fn written<T: ToWire>(value: &T) -> String {
     write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
+/// Face `face`'s fate where a draft makes it anew: modified into the face of its own number.
+fn modified_into_itself(face: u32) -> silico_protocol::ElementFate {
+    silico_protocol::ElementFate {
+        modified: vec![silico_protocol::Reported {
+            element: silico_protocol::ElementRef::face(face),
+            position: 1,
+        }],
+        ..silico_protocol::ElementFate::default()
+    }
+}
+
 /// Has every draft the kernel is sent answered as the fake answers it, but with `drafted` its
-/// drafted faces: as OCCT answers a face's tangent chain, or a listed face it gave no new
-/// surface.
+/// drafted faces, each modified into itself: as OCCT answers a face's tangent chain, or a
+/// listed face it gave no new surface.
 fn drafting(kernel: &FakeKernel, drafted: Vec<u32>) {
     kernel.answer_instead(move |op| match op {
         Op::Draft {
@@ -116,6 +127,17 @@ fn drafting(kernel: &FakeKernel, drafted: Vec<u32>) {
                 silico_core::pool::Outcome::Done(Ok(answer)) => answer,
                 _ => return None,
             };
+            // Each face drafted is a new face, modified into itself as OCCT's draft makes it.
+            if let Some(input) = answer.built.history.inputs.first_mut() {
+                for &face in &drafted {
+                    let fate = usize::try_from(face - 1)
+                        .ok()
+                        .and_then(|index| input.faces.get_mut(index));
+                    if let Some(fate) = fate {
+                        *fate = modified_into_itself(face);
+                    }
+                }
+            }
             answer.drafted = drafted.clone();
             Some(Reply::Drafted(answer))
         }
@@ -552,9 +574,10 @@ fn a_draft_taken_from_the_cache_reads_the_faces_its_step_drafted() {
 
 #[test]
 fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made_again() {
-    // Out of order, a face twice, face 0, a face past the input's, and a set kept with no
-    // history: each an entry that doesn't hold together, so the draft is asked again, and
-    // the read gives what this session's kernel drafted (the listed face alone).
+    // Out of order, a face twice, face 0, a face past the input's, a face the history keeps,
+    // and a set kept with no history: each an entry that doesn't hold together, so the draft
+    // is asked again, and the read gives what this session's kernel drafted (the listed face
+    // alone).
     let [_, right, _, left] = sides();
     let features = cube_draft(&[&right], "5", "xy", false);
     let [r, l] = [numbers(&[&right])[0], numbers(&[&left])[0]];
@@ -564,6 +587,7 @@ fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made
         ("a face twice", vec![r, r], true),
         ("face 0", vec![0, r], true),
         ("past the input's faces", vec![r, 7], true),
+        ("a face the history keeps", vec![low, high], true),
         ("with no history", vec![r], false),
     ] {
         let dir = Scratch::new(&format!("draft-read-forged-{}", what.replace(' ', "-")));
@@ -589,13 +613,20 @@ fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made
         let entry = decode(&std::fs::read(&path).unwrap());
         assert_eq!(entry.drafted, Some(vec![r]), "{what}");
     }
-    // The same forging of a set that keeps its promises is taken: no draft asked, and the
-    // read says what the entry holds.
+    // The same forging of a set that keeps its promises, its history modifying the left
+    // side too, is taken: no draft asked, and the read says what the entry holds.
     let dir = Scratch::new("draft-read-forged-kept");
     let model = published(&cached(&dir.0), &features);
     let path = entry_path(&dir.0, &key_of(&model, "d0000001"));
     let mut entry = decode(&std::fs::read(&path).unwrap());
     entry.drafted = Some(vec![low, high]);
+    let left_fate = entry
+        .history
+        .as_mut()
+        .and_then(|history| history.inputs.first_mut())
+        .and_then(|input| input.faces.get_mut(usize::try_from(l - 1).unwrap()))
+        .unwrap();
+    *left_fate = modified_into_itself(l);
     std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
     let second = cached(&dir.0);
     let model = published(&second, &features);

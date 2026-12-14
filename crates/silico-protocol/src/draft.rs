@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::history::{ElementFate, ElementKind, ElementRef, History};
 use crate::primitive::{InvalidParameter, format_number};
 use crate::sweep::{check_point, check_unit};
-use crate::{BuiltData, ElementCounts, LooseElements, Operation, Refusal};
+use crate::{BuiltData, ElementCounts, LooseElements, Operation, Refusal, Topology};
 
 /// OCCT's least draft angle, in radians: `BRepOffsetAPI_DraftAngle::Add` returns at once for
 /// an angle of this or less either way, drafting nothing and saying nothing ("POP-DPF :
@@ -26,7 +26,7 @@ pub const DRAFT_ANGLE_FLOOR: f64 = 1e-4;
 /// that isn't a place within a kilometre of the origin on each axis; and a plane's `normal`
 /// or a `pull` that isn't a unit vector, to the rounding a face frame's axes may have
 /// (`FaceFrame::check`'s). Whether each face is the shape's depends on the shape, and the
-/// worker checks it there ([`draft_refusal`]).
+/// worker checks it there ([`draft_faces`]).
 pub fn check_draft(
     faces: &[u32],
     angle: f64,
@@ -50,10 +50,26 @@ pub fn check_draft(
     Ok(())
 }
 
+/// The faces a draft drafts (their values already checked by [`check_draft`]) of a shape of
+/// `counts` and `topology`, in increasing order, or its refusal before it's built
+/// ([`draft_refusal`]). The kernel and the fake kernel both start by it, and give the faces
+/// in this order: OCCT drafts them in the order it's given them, and a refusal names the
+/// first it can't, so the same set always goes in the same order.
+pub fn draft_faces(
+    counts: ElementCounts,
+    topology: &Topology,
+    faces: &[u32],
+) -> Result<Vec<u32>, Refusal> {
+    crate::thick::increasing_unless(
+        draft_refusal(counts, crate::loose_elements(counts, topology), faces),
+        faces,
+    )
+}
+
 /// The refusal of a draft of `faces` (their values already checked by [`check_draft`]) of a
 /// shape of `counts` with `loose` elements in no solid ([`crate::loose_elements`]), if it's
 /// refused before it's built: a shape that isn't one solid and nothing else, then a face it
-/// hasn't. The kernel and the fake kernel both refuse by it.
+/// hasn't.
 pub fn draft_refusal(
     counts: ElementCounts,
     loose: LooseElements,
@@ -119,9 +135,9 @@ pub struct DraftedData {
 
 impl DraftedData {
     /// What breaks a draft's promises, if anything: its history not one to one
-    /// ([`History::draft_fault`]), or `drafted` not in increasing order, or naming a face the
-    /// input hasn't. Run it, after [`History::validate`], on a draft that came from another
-    /// process.
+    /// ([`History::draft_fault`]), or `drafted` not in increasing order, naming a face the
+    /// input hasn't, or naming one the history doesn't modify ([`drafted_fault`]). Run it,
+    /// after [`History::validate`], on a draft that came from another process.
     pub fn fault(&self) -> Option<String> {
         if let Some(fault) = self.built.history.draft_fault() {
             return Some(fault.words(&|e| e.to_string()));
@@ -131,17 +147,35 @@ impl DraftedData {
 }
 
 /// What breaks `drafted`'s promises as a draft's drafted faces, the draft's history being
-/// `history`, if anything: not in increasing order, or naming a face the input hasn't.
-/// [`DraftedData::fault`] runs it on a worker's reply, and the core's rebuild cache on a
-/// drafted set it reads back.
+/// `history`, if anything: not in increasing order, naming a face the input hasn't, or
+/// naming one the history keeps rather than modifies (a face drafted is a new face, on its
+/// new surface, as the bridge reads it from `Generated`; a listed face OCCT leaves as it was,
+/// already at the angle, isn't drafted, section 2's T2, so the faces listed aren't all
+/// drafted). [`DraftedData::fault`] runs it on a worker's reply, and the core's rebuild cache
+/// on a drafted set it reads back.
 pub fn drafted_fault(drafted: &[u32], history: &History) -> Option<String> {
     if !drafted.windows(2).all(|w| w[0] < w[1]) {
         return Some("the drafted faces aren't in increasing order, or repeat one".to_owned());
     }
-    let faces = history.inputs.first().map_or(0, |input| input.faces.len());
+    let fates = history
+        .inputs
+        .first()
+        .map_or(&[][..], |input| &input.faces[..]);
+    let faces = fates.len();
     if let Some(face) = drafted.iter().find(|&&f| f == 0 || f as usize > faces) {
         return Some(format!(
             "the drafted faces name face {face}, which the input, of {faces} faces, hasn't"
+        ));
+    }
+    let unmodified = |&&face: &&u32| {
+        (face as usize)
+            .checked_sub(1)
+            .and_then(|at| fates.get(at))
+            .is_some_and(|fate| fate.modified.is_empty())
+    };
+    if let Some(face) = drafted.iter().find(unmodified) {
+        return Some(format!(
+            "the drafted faces name face {face}, which the history doesn't modify: a face drafted is a new face"
         ));
     }
     None
@@ -787,10 +821,20 @@ mod tests {
             None,
             "nothing drafted is a fact"
         );
-        assert_eq!(drafted(vec![6]).fault(), None);
+        // The input's last face, drafted where the history modifies it.
+        let mut last = drafted(vec![6]);
+        fates(&mut last.built.history, ElementKind::Face)[5] = modified(ElementKind::Face, 6);
+        assert_eq!(last.fault(), None);
         for bad in [vec![2, 1], vec![1, 1], vec![0], vec![7], vec![1, 7]] {
             assert!(drafted(bad.clone()).fault().is_some(), "{bad:?}");
         }
+        // The top, face 6, which the history keeps as it was: no drafted face.
+        assert_eq!(
+            drafted(vec![1, 6]).fault().as_deref(),
+            Some(
+                "the drafted faces name face 6, which the history doesn't modify: a face drafted is a new face"
+            )
+        );
         let mut broken = drafted(vec![1]);
         fates(&mut broken.built.history, ElementKind::Face)[0] = ElementFate::default();
         assert_eq!(

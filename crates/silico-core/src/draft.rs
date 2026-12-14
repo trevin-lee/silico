@@ -376,7 +376,7 @@ impl Draft<'_> {
             .with_suggestion(
                 "make the angle smaller, or set reversed: a face turned until it meets another, as a top turned 45° about one side meets the bottom at the other, leaves no valid solid",
             ),
-            Refusal::HistoryNotOneToOne { fault } => Error::new(
+            Refusal::DraftNotOneToOne { fault } => Error::new(
                 ErrorCode::KernelFailed,
                 format!(
                     "the kernel's draft of {base}'s solid doesn't map its elements one for one: {}",
