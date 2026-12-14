@@ -455,277 +455,15 @@ pub(crate) fn of_sketch(
             .with_elements(elements)
             .with_suggestion(suggestion)
     };
-
-    let Gathered {
-        points,
+    let Joined {
         ids,
         curves,
-        unbuilt,
-    } = gather(feature, sketch, solution)?;
-    if curves.is_empty() && unbuilt.is_empty() {
-        return Err(Refused::of(refuse(
-            "the sketch has no curves to make a profile of".to_owned(),
-            Vec::new(),
-            "draw a closed outline of lines, arcs, or circles that aren't construction geometry",
-        )));
-    }
-
-    // 2. Curves the request can't build, by its own rules on the curve as it would be
-    // sent: too small, or an arc with an end off its circle; and arcs whose points make
-    // none. By curve ID.
-    let mut small: BTreeMap<&ElementId, Error> = unbuilt.into_iter().collect();
-    for curve in &curves {
-        let Some(as_sent) = sent(curve.drawn(), false) else {
-            continue;
-        };
-        let (problem, off) = (as_sent.size_problem(), as_sent.off_circle());
-        let mut elements = vec![curve.id.to_string()];
-        for p in curve
-            .center
-            .iter()
-            .map(|id| id.to_string())
-            .chain(curve.ends.into_iter().flatten().map(|p| ids[p].to_string()))
-        {
-            if !elements.contains(&p) {
-                elements.push(p);
-            }
-        }
-        let rule = format!(
-            "a profile's lines and arcs are longer than {} mm between their ends",
-            format_number(LENGTH_TOLERANCE)
-        );
-        let error = match (problem, off, curve.kind) {
-            (None, None, _) => continue,
-            (None, Some((end, d)), _) => refuse(
-                format!(
-                    "{}'s {} is {} mm from its circle (the circle about its centre through its start): a profile's arcs end within {} mm of their circles",
-                    curve.named(),
-                    end.as_str(),
-                    format_number(d),
-                    format_number(LENGTH_TOLERANCE)
-                ),
-                elements,
-                "solve the sketch again, or put the arc's end on its circle",
-            ),
-            (Some(SizeProblem::Ends(d)), _, CurveKind::Line) => refuse(
-                format!("{} is {} mm long: {rule}", curve.named(), format_number(d)),
-                elements,
-                "lengthen it, or remove it and end its neighbours at one point",
-            ),
-            (Some(SizeProblem::Ends(d)), _, _) => refuse(
-                format!(
-                    "{}'s ends are {} mm apart: {rule}",
-                    curve.named(),
-                    format_number(d)
-                ),
-                elements,
-                "draw a circle instead, or open the arc",
-            ),
-            (Some(SizeProblem::Radius(r)), _, _) => refuse(
-                format!(
-                    "{}'s radius is {} mm: a profile's arcs and circles have a radius above {} mm",
-                    curve.named(),
-                    format_number(r),
-                    format_number(LENGTH_TOLERANCE)
-                ),
-                elements,
-                "draw it larger, or remove it",
-            ),
-        };
-        small.insert(curve.id, error);
-    }
-    let mut found = Found::default();
-    for (_, error) in small {
-        found.add(error.elements().to_vec(), |_| error);
-    }
-    found.into_result()?;
-
-    let mut found = Found::default();
-    // Each point's curves, once for each end of theirs there.
-    let mut at_point: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
-    for (i, curve) in curves.iter().enumerate() {
-        for end in curve.ends.into_iter().flatten() {
-            at_point[end].push(i);
-        }
-    }
-    let point_name = |p: usize| ids[p].to_string();
-
-    // 3. Open ends, and open ends that should be one point (never one curve's own two:
-    // those are a curve too small, refused above).
-    let open: Vec<usize> = (0..points.len())
-        .filter(|&p| at_point[p].len() == 1)
-        .collect();
-    let groups = one_place_groups(&open, &points, |p, q| touching(distance(p, q)));
-    // Each point as the meet test takes it: an open end grouped with others is the group's
-    // first, so curves ending there are neighbours, not a meeting.
-    let mut shared_as: Vec<usize> = (0..points.len()).collect();
-    for group in &groups {
-        for &p in group {
-            shared_as[p] = group[0];
-        }
-    }
-    for group in &groups {
-        if let [p] = group.as_slice() {
-            let curve = &curves[at_point[*p][0]];
-            let elements = vec![point_name(*p), curve.id.to_string()];
-            found.add(elements, |elements| {
-                refuse(
-                    format!(
-                        "point {} ends {} and no other profile curve, so the profile is open there",
-                        ids[*p],
-                        curve.named()
-                    ),
-                    elements,
-                    "end another curve at the point to close the outline, or make the curve construction geometry",
-                )
-            });
-        } else {
-            let names: Vec<String> = group.iter().map(|&p| point_name(p)).collect();
-            // A curve with both its ends here would collapse if they shared a point: a line
-            // to nothing, an arc to a circle or to nothing. By ID, as `check`'s warning names
-            // them.
-            let mut both_ends: Vec<Collapsing<&ElementId>> = group
-                .iter()
-                .flat_map(|&p| &at_point[p])
-                .map(|&c| &curves[c])
-                .filter(|curve| {
-                    curve
-                        .ends
-                        .is_some_and(|ends| ends.iter().all(|p| group.contains(p)))
-                })
-                .map(|curve| Collapsing {
-                    id: curve.id,
-                    kind: curve.kind,
-                    past_half_turn: match curve.shape {
-                        Shape::Round {
-                            c, arc: Some(arc), ..
-                        } => sweeps_past_half_turn(c, arc.start, arc.end),
-                        Shape::Round { arc: None, .. } | Shape::Line { .. } => false,
-                    },
-                })
-                .collect();
-            both_ends.sort();
-            both_ends.dedup();
-            let suggestion = if both_ends.is_empty() {
-                "share the point: end the curves at one point".to_owned()
-            } else {
-                collapsing_advice(&both_ends, "end the curves at one point")
-            };
-            // The points alone, which are what isn't joined, as `check`'s warning of the
-            // same ends names them; a curve that would collapse is named in the advice.
-            let elements: Vec<String> = names.clone();
-            found.add(elements, |elements| {
-                refuse(
-                    format!(
-                        "points {} end curves within {} mm of each other, but aren't one point, so the profile is open there",
-                        names.join(", "),
-                        format_number(LENGTH_TOLERANCE)
-                    ),
-                    elements,
-                    &suggestion,
-                )
-            });
-        }
-    }
-
-    // 4. Points where three or more curves meet.
-    for (p, there) in at_point.iter().enumerate() {
-        if there.len() >= 3 {
-            let mut named: Vec<&ElementId> = there.iter().map(|&c| curves[c].id).collect();
-            named.dedup();
-            let elements: Vec<String> = std::iter::once(point_name(p))
-                .chain(named.iter().map(|id| id.to_string()))
-                .collect();
-            found.add(elements, |elements| {
-                refuse(
-                    format!(
-                        "{} curve ends meet at point {}: a profile's points each join two curves",
-                        there.len(),
-                        ids[p]
-                    ),
-                    elements,
-                    "draw each outline so its points join two curves each, or make the extra curves construction geometry",
-                )
-            });
-        }
-    }
-
-    // 5. Curves that meet away from a point they share.
-    let (meets, unlisted, unkept) = meetings(&curves, &points, &shared_as);
-    let rule = format!(
-        "a profile's curves must be more than {} mm apart except at a point they share",
-        format_number(LENGTH_TOLERANCE)
-    );
-    let redraw = "move or remove one of them: a profile's curves meet only at the points they share, and each point joins two curves";
-    let part_name = |part: &Part| match *part {
-        Part::Curve(c) => curves[c].id.to_string(),
-        Part::Point(p) => point_name(p),
-    };
-    for (&(a, b), &how) in &meets {
-        let elements: Vec<String> = how.parts(a, b).iter().map(part_name).collect();
-        let (a, b) = (&curves[a], &curves[b]);
-        found.add(elements, |elements| match how {
-            Meeting::Cross => refuse(
-                format!("{} and {} cross", a.named(), b.named()),
-                elements,
-                redraw,
-            ),
-            Meeting::Overlap => refuse(
-                format!("{} and {} overlap", a.named(), b.named()),
-                elements,
-                redraw,
-            ),
-            Meeting::Apart(d) => refuse(
-                format!(
-                    "{} and {} are {} mm apart: {rule}",
-                    a.named(),
-                    b.named(),
-                    format_number(d)
-                ),
-                elements,
-                &format!(
-                    "move them more than {} mm apart",
-                    format_number(LENGTH_TOLERANCE)
-                ),
-            ),
-            Meeting::End {
-                point,
-                of,
-                distance,
-                built,
-            } => {
-                let (end, other) = if of == 0 { (a, b) } else { (b, a) };
-                // Near only where the kernel ends the arc, the point itself further: said so,
-                // as the point is what's measured otherwise.
-                let at = if built {
-                    ", measured where the kernel ends the arc (at the point's angle on its circle)"
-                } else {
-                    ""
-                };
-                refuse(
-                    format!(
-                        "point {}, the end of {}, is {} mm from {}{at}: {rule}",
-                        ids[point],
-                        end.named(),
-                        format_number(distance),
-                        other.named()
-                    ),
-                    elements,
-                    &format!(
-                        "move point {} more than {} mm from {}, or redraw so they share a point",
-                        ids[point],
-                        format_number(LENGTH_TOLERANCE),
-                        other.id
-                    ),
-                )
-            }
-        });
-    }
-    found.count(unlisted, unkept.iter().map(part_name));
-    found.into_result()?;
+        at_point,
+    } = joined(feature, sketch, solution, Reading::Profile)?;
 
     // The loops, then 6: loops and regions with no area, measured as the request measures
     // them.
+
     let loops =
         walk(&curves, &at_point).map_err(|e| Refused::of(e.with_feature(feature.as_str())))?;
     let profile = regions(&curves, &ids, &loops, sketch.plane.clone())
@@ -784,6 +522,351 @@ pub(crate) fn of_sketch(
     }
     found.into_result()?;
     Ok(profile)
+}
+
+/// What a sketch's curves are read as: a profile's loops, or a sweep's path, one chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading {
+    Profile,
+    Path,
+}
+
+impl Reading {
+    /// As messages name what the curves make.
+    fn noun(self) -> &'static str {
+        match self {
+            Reading::Profile => "profile",
+            Reading::Path => "path",
+        }
+    }
+}
+
+/// A sketch's curves where the solve put them, each joined only to the curves it shares a
+/// point with.
+pub(crate) struct Joined<'a> {
+    /// Each point's ID, by place in the points table (in ID order).
+    ids: Vec<&'a ElementId>,
+    /// The curves, in ID order.
+    curves: Vec<ProfileCurve<'a>>,
+    /// Each point's curves, once for each end of theirs there.
+    at_point: Vec<Vec<usize>>,
+}
+
+/// The non-construction curves of `sketch`, the sketch `feature` names, where `solution`
+/// puts them, read as `reading` says, or why they can't be: none (1); one the request
+/// can't build (2); ends that should be one point (3), and, for a profile, an open end;
+/// a point where three or more meet (4); and curves that meet away from a point they share
+/// (5).
+fn joined<'a>(
+    feature: &FeatureId,
+    sketch: &'a Sketch,
+    solution: &SketchSolution,
+    reading: Reading,
+) -> Result<Joined<'a>, Refused> {
+    let refuse = |message: String, elements: Vec<String>, suggestion: &str| {
+        Error::new(ErrorCode::InvalidInput, message)
+            .with_feature(feature.as_str())
+            .with_elements(elements)
+            .with_suggestion(suggestion)
+    };
+    let noun = reading.noun();
+
+    let Gathered {
+        points,
+        ids,
+        curves,
+        unbuilt,
+    } = gather(feature, sketch, solution)?;
+    if curves.is_empty() && unbuilt.is_empty() {
+        return Err(Refused::of(refuse(
+            format!("the sketch has no curves to make a {noun} of"),
+            Vec::new(),
+            match reading {
+                Reading::Profile => {
+                    "draw a closed outline of lines, arcs, or circles that aren't construction geometry"
+                }
+                Reading::Path => {
+                    "draw a chain of lines and arcs, or a circle, that aren't construction geometry"
+                }
+            },
+        )));
+    }
+
+    // 2. Curves the request can't build, by its own rules on the curve as it would be
+    // sent: too small, or an arc with an end off its circle; and arcs whose points make
+    // none. By curve ID.
+    let mut small: BTreeMap<&ElementId, Error> = unbuilt.into_iter().collect();
+    for curve in &curves {
+        let Some(as_sent) = sent(curve.drawn(), false) else {
+            continue;
+        };
+        let (problem, off) = (as_sent.size_problem(), as_sent.off_circle());
+        let mut elements = vec![curve.id.to_string()];
+        for p in curve
+            .center
+            .iter()
+            .map(|id| id.to_string())
+            .chain(curve.ends.into_iter().flatten().map(|p| ids[p].to_string()))
+        {
+            if !elements.contains(&p) {
+                elements.push(p);
+            }
+        }
+        let rule = format!(
+            "a {noun}'s lines and arcs are longer than {} mm between their ends",
+            format_number(LENGTH_TOLERANCE)
+        );
+        let error = match (problem, off, curve.kind) {
+            (None, None, _) => continue,
+            (None, Some((end, d)), _) => refuse(
+                format!(
+                    "{}'s {} is {} mm from its circle (the circle about its centre through its start): a {noun}'s arcs end within {} mm of their circles",
+                    curve.named(),
+                    end.as_str(),
+                    format_number(d),
+                    format_number(LENGTH_TOLERANCE)
+                ),
+                elements,
+                "solve the sketch again, or put the arc's end on its circle",
+            ),
+            (Some(SizeProblem::Ends(d)), _, CurveKind::Line) => refuse(
+                format!("{} is {} mm long: {rule}", curve.named(), format_number(d)),
+                elements,
+                "lengthen it, or remove it and end its neighbours at one point",
+            ),
+            (Some(SizeProblem::Ends(d)), _, _) => refuse(
+                format!(
+                    "{}'s ends are {} mm apart: {rule}",
+                    curve.named(),
+                    format_number(d)
+                ),
+                elements,
+                "draw a circle instead, or open the arc",
+            ),
+            (Some(SizeProblem::Radius(r)), _, _) => refuse(
+                format!(
+                    "{}'s radius is {} mm: a {noun}'s arcs and circles have a radius above {} mm",
+                    curve.named(),
+                    format_number(r),
+                    format_number(LENGTH_TOLERANCE)
+                ),
+                elements,
+                "draw it larger, or remove it",
+            ),
+        };
+        small.insert(curve.id, error);
+    }
+    let mut found = Found::default();
+    for (_, error) in small {
+        found.add(error.elements().to_vec(), |_| error);
+    }
+    found.into_result()?;
+
+    let mut found = Found::default();
+    // Each point's curves, once for each end of theirs there.
+    let mut at_point: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (i, curve) in curves.iter().enumerate() {
+        for end in curve.ends.into_iter().flatten() {
+            at_point[end].push(i);
+        }
+    }
+    let point_name = |p: usize| ids[p].to_string();
+
+    // 3. Open ends, and open ends that should be one point (never one curve's own two:
+    // those are a curve too small, refused above).
+    let open: Vec<usize> = (0..points.len())
+        .filter(|&p| at_point[p].len() == 1)
+        .collect();
+    let groups = one_place_groups(&open, &points, |p, q| touching(distance(p, q)));
+    // Each point as the meet test takes it: an open end grouped with others is the group's
+    // first, so curves ending there are neighbours, not a meeting.
+    let mut shared_as: Vec<usize> = (0..points.len()).collect();
+    for group in &groups {
+        for &p in group {
+            shared_as[p] = group[0];
+        }
+    }
+    for group in &groups {
+        if let [p] = group.as_slice() {
+            // A path has open ends: whether it has two, in one piece, is the chain's.
+            if reading == Reading::Path {
+                continue;
+            }
+            let curve = &curves[at_point[*p][0]];
+            let elements = vec![point_name(*p), curve.id.to_string()];
+            found.add(elements, |elements| {
+                refuse(
+                    format!(
+                        "point {} ends {} and no other profile curve, so the profile is open there",
+                        ids[*p],
+                        curve.named()
+                    ),
+                    elements,
+                    "end another curve at the point to close the outline, or make the curve construction geometry",
+                )
+            });
+        } else {
+            let names: Vec<String> = group.iter().map(|&p| point_name(p)).collect();
+            // A curve with both its ends here would collapse if they shared a point: a line
+            // to nothing, an arc to a circle or to nothing. By ID, as `check`'s warning names
+            // them.
+            let mut both_ends: Vec<Collapsing<&ElementId>> = group
+                .iter()
+                .flat_map(|&p| &at_point[p])
+                .map(|&c| &curves[c])
+                .filter(|curve| {
+                    curve
+                        .ends
+                        .is_some_and(|ends| ends.iter().all(|p| group.contains(p)))
+                })
+                .map(|curve| Collapsing {
+                    id: curve.id,
+                    kind: curve.kind,
+                    past_half_turn: match curve.shape {
+                        Shape::Round {
+                            c, arc: Some(arc), ..
+                        } => sweeps_past_half_turn(c, arc.start, arc.end),
+                        Shape::Round { arc: None, .. } | Shape::Line { .. } => false,
+                    },
+                })
+                .collect();
+            both_ends.sort();
+            both_ends.dedup();
+            let suggestion = if both_ends.is_empty() {
+                "share the point: end the curves at one point".to_owned()
+            } else {
+                collapsing_advice(&both_ends, "end the curves at one point")
+            };
+            // The points alone, which are what isn't joined, as `check`'s warning of the
+            // same ends names them; a curve that would collapse is named in the advice.
+            let elements: Vec<String> = names.clone();
+            found.add(elements, |elements| {
+                refuse(
+                    format!(
+                        "points {} end curves within {} mm of each other, but aren't one point, so the {noun} {} there",
+                        names.join(", "),
+                        format_number(LENGTH_TOLERANCE),
+                        match reading {
+                            Reading::Profile => "is open",
+                            Reading::Path => "breaks",
+                        }
+                    ),
+                    elements,
+                    &suggestion,
+                )
+            });
+        }
+    }
+
+    // 4. Points where three or more curves meet.
+    for (p, there) in at_point.iter().enumerate() {
+        if there.len() >= 3 {
+            let mut named: Vec<&ElementId> = there.iter().map(|&c| curves[c].id).collect();
+            named.dedup();
+            let elements: Vec<String> = std::iter::once(point_name(p))
+                .chain(named.iter().map(|id| id.to_string()))
+                .collect();
+            found.add(elements, |elements| {
+                refuse(
+                    format!(
+                        "{} curve ends meet at point {}: a {noun}'s points each join two curves",
+                        there.len(),
+                        ids[p]
+                    ),
+                    elements,
+                    match reading {
+                        Reading::Profile => {
+                            "draw each outline so its points join two curves each, or make the extra curves construction geometry"
+                        }
+                        Reading::Path => {
+                            "draw the path as one chain, each point joining two curves, or make the extra curves construction geometry"
+                        }
+                    },
+                )
+            });
+        }
+    }
+
+    // 5. Curves that meet away from a point they share.
+    let (meets, unlisted, unkept) = meetings(&curves, &points, &shared_as);
+    let rule = format!(
+        "a {noun}'s curves must be more than {} mm apart except at a point they share",
+        format_number(LENGTH_TOLERANCE)
+    );
+    let redraw = format!(
+        "move or remove one of them: a {noun}'s curves meet only at the points they share, and each point joins two curves"
+    );
+    let part_name = |part: &Part| match *part {
+        Part::Curve(c) => curves[c].id.to_string(),
+        Part::Point(p) => point_name(p),
+    };
+    for (&(a, b), &how) in &meets {
+        let elements: Vec<String> = how.parts(a, b).iter().map(part_name).collect();
+        let (a, b) = (&curves[a], &curves[b]);
+        found.add(elements, |elements| match how {
+            Meeting::Cross => refuse(
+                format!("{} and {} cross", a.named(), b.named()),
+                elements,
+                &redraw,
+            ),
+            Meeting::Overlap => refuse(
+                format!("{} and {} overlap", a.named(), b.named()),
+                elements,
+                &redraw,
+            ),
+            Meeting::Apart(d) => refuse(
+                format!(
+                    "{} and {} are {} mm apart: {rule}",
+                    a.named(),
+                    b.named(),
+                    format_number(d)
+                ),
+                elements,
+                &format!(
+                    "move them more than {} mm apart",
+                    format_number(LENGTH_TOLERANCE)
+                ),
+            ),
+            Meeting::End {
+                point,
+                of,
+                distance,
+                built,
+            } => {
+                let (end, other) = if of == 0 { (a, b) } else { (b, a) };
+                // Near only where the kernel ends the arc, the point itself further: said so,
+                // as the point is what's measured otherwise.
+                let at = if built {
+                    ", measured where the kernel ends the arc (at the point's angle on its circle)"
+                } else {
+                    ""
+                };
+                refuse(
+                    format!(
+                        "point {}, the end of {}, is {} mm from {}{at}: {rule}",
+                        ids[point],
+                        end.named(),
+                        format_number(distance),
+                        other.named()
+                    ),
+                    elements,
+                    &format!(
+                        "move point {} more than {} mm from {}, or redraw so they share a point",
+                        ids[point],
+                        format_number(LENGTH_TOLERANCE),
+                        other.id
+                    ),
+                )
+            }
+        });
+    }
+    found.count(unlisted, unkept.iter().map(part_name));
+    found.into_result()?;
+    Ok(Joined {
+        ids,
+        curves,
+        at_point,
+    })
 }
 
 /// A sketch's profile curves and their points, where the solve put them.
@@ -1618,14 +1701,63 @@ fn walk(curves: &[ProfileCurve<'_>], at_point: &[Vec<usize>]) -> Result<Vec<Walk
 /// (an end counts as above the ray when it's above `p`); a round is split at its circle's
 /// top and bottom so each piece runs one way in y.
 fn crossings(p: Xy, curves: &[ProfileCurve<'_>], edges: &[(usize, bool)]) -> usize {
+    crossings_of(p, edges.iter().map(|&(c, _)| curves[c].shape))
+}
+
+/// Whether `p` is inside the loop of `curves`, as the faces request takes them, or within
+/// [`LENGTH_TOLERANCE`] of it.
+pub(crate) fn encloses(p: Xy, curves: &[silico_protocol::Curve]) -> bool {
+    use silico_protocol::Curve;
+    let shape = |curve: &Curve| match *curve {
+        Curve::Line { start, end } => Shape::Line { a: start, b: end },
+        Curve::Circle { center, radius } => Shape::Round {
+            c: center,
+            r: radius,
+            arc: None,
+        },
+        Curve::Arc {
+            center,
+            start,
+            end,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            // Counter-clockwise from its lower angle, whichever way it's walked.
+            let (from, to, a, b) = if end_angle > start_angle {
+                (start_angle, end_angle, start, end)
+            } else {
+                (end_angle, start_angle, end, start)
+            };
+            Shape::Round {
+                c: center,
+                r: radius,
+                arc: Some(Arc {
+                    start: a,
+                    end: b,
+                    from,
+                    to,
+                    built: [a, b],
+                }),
+            }
+        }
+    };
+    let on = curves
+        .iter()
+        .any(|curve| touching(point_distance(p, &shape(curve))));
+    on || crossings_of(p, curves.iter().map(shape)) % 2 == 1
+}
+
+/// How many times the ray from `p` along +x crosses the curves ([`crossings`]).
+fn crossings_of(p: Xy, shapes: impl Iterator<Item = Shape>) -> usize {
     let mut count = 0;
     let mut piece = |a: Xy, b: Xy, x: &dyn Fn() -> f64| {
         if (a[1] > p[1]) != (b[1] > p[1]) && x() > p[0] {
             count += 1;
         }
     };
-    for &(c, _) in edges {
-        match curves[c].shape {
+    for shape in shapes {
+        match shape {
             Shape::Line { a, b } => piece(a, b, &|| {
                 a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
             }),
@@ -1892,6 +2024,268 @@ impl Profile {
                 .collect(),
         }
     }
+}
+
+/// The most a path may turn where two of its curves meet, in radians: well above a solved
+/// tangency's residue, and far below OCCT's 1e-2 rad (`Angmin`), at which `MakePipeShell`
+/// starts treating a joint as a corner (docs/ports/sweep.md, section 7).
+pub const PATH_JOINT_TOLERANCE: f64 = 1e-6;
+
+/// A sweep's path: a sketch's non-construction curves as one chain (docs/ports/sweep.md,
+/// section 7, *The path*), smooth where its curves meet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chain {
+    /// The sketch's plane, as its document writes it.
+    pub plane: Plane,
+    /// Its curves in walking order, each starting where the one before ends: a closed
+    /// chain's from its point with the least ID, along the curve there with the smaller
+    /// ID (a circle alone, its one curve); an open chain's from its end with the least ID.
+    pub curves: Vec<Edge>,
+    /// Whether it's a loop. An open chain has two ends.
+    pub closed: bool,
+}
+
+impl Chain {
+    /// Its points in walking order, each curve's start, and an open chain's last end after
+    /// them; none for a circle.
+    pub fn points(&self) -> Vec<&ElementId> {
+        let starts = self
+            .curves
+            .iter()
+            .filter_map(|e| e.ends.as_ref().map(|[a, _]| a));
+        let last = (!self.closed)
+            .then(|| {
+                self.curves
+                    .last()
+                    .and_then(|e| e.ends.as_ref().map(|[_, b]| b))
+            })
+            .flatten();
+        starts.chain(last).collect()
+    }
+}
+
+/// Where a curve sent as the request takes it heads at its start, or at its end if
+/// `at_end`, as a unit vector; none for a circle, or a curve of no length.
+pub(crate) fn heading(curve: &silico_protocol::Curve, at_end: bool) -> Option<Xy> {
+    use silico_protocol::Curve;
+    let direction = match *curve {
+        Curve::Line { start, end } => sub(end, start),
+        Curve::Arc {
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let angle = if at_end { end_angle } else { start_angle };
+            let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+            // Counter-clockwise when its angles increase, as the request builds it.
+            if end_angle > start_angle {
+                [-sin, cos]
+            } else {
+                [sin, -cos]
+            }
+        }
+        Curve::Circle { .. } => return None,
+    };
+    let length = dot(direction, direction).sqrt();
+    (length > 0.0).then(|| scale(direction, 1.0 / length))
+}
+
+/// The angle between two unit headings, in radians, from 0 to π.
+pub(crate) fn turn_between(a: Xy, b: Xy) -> f64 {
+    libm::atan2(cross(a, b).abs(), dot(a, b))
+}
+
+/// `sketch`'s non-construction curves, the sketch `feature` names, read as a sweep's path
+/// from `solution`, its solve: one chain, open or closed, smooth where its curves meet; or
+/// why they make none, as `invalid_input` errors naming the feature and the elements at
+/// fault: no curve, a curve the request can't build, ends that should be one point, a
+/// point where three or more curves meet, curves meeting away from a point they share
+/// (each as a profile's are), the chain in pieces, and a corner.
+pub fn chain(
+    feature: &FeatureId,
+    sketch: &Sketch,
+    solution: &SketchSolution,
+) -> Result<Chain, Refused> {
+    let _span = tracing::debug_span!("path", feature = feature.as_str()).entered();
+    let refuse = |message: String, elements: Vec<String>, suggestion: &str| {
+        Error::new(ErrorCode::InvalidInput, message)
+            .with_feature(feature.as_str())
+            .with_elements(elements)
+            .with_suggestion(suggestion)
+    };
+    let Joined {
+        ids,
+        curves,
+        at_point,
+    } = joined(feature, sketch, solution, Reading::Path)?;
+    let broken = || {
+        Refused::of(
+            Error::new(
+                ErrorCode::Internal,
+                "a path's chain didn't walk, though no point joins more than two curves",
+            )
+            .with_feature(feature.as_str()),
+        )
+    };
+
+    // The pieces: curves joined through the points they share, each piece by its curves in
+    // ID order, the pieces by their first curves.
+    let mut piece_of: Vec<Option<usize>> = vec![None; curves.len()];
+    let mut pieces: Vec<Vec<usize>> = Vec::new();
+    for first in 0..curves.len() {
+        if piece_of[first].is_some() {
+            continue;
+        }
+        let piece = pieces.len();
+        let mut members = vec![first];
+        piece_of[first] = Some(piece);
+        let mut next = 0;
+        while let Some(&c) = members.get(next) {
+            next += 1;
+            for end in curves[c].ends.into_iter().flatten() {
+                for &other in &at_point[end] {
+                    if piece_of[other].is_none() {
+                        piece_of[other] = Some(piece);
+                        members.push(other);
+                    }
+                }
+            }
+        }
+        members.sort_unstable();
+        pieces.push(members);
+    }
+    if pieces.len() > 1 {
+        let named: Vec<String> = pieces
+            .iter()
+            .map(|piece| {
+                piece
+                    .iter()
+                    .map(|&c| curves[c].named())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect();
+        let elements = pieces
+            .iter()
+            .flatten()
+            .map(|&c| curves[c].id.to_string())
+            .collect();
+        return Err(Refused::of(refuse(
+            format!(
+                "the path is in {} pieces ({}): a path is one chain of curves, each ending where the next starts",
+                pieces.len(),
+                named.join("; ")
+            ),
+            elements,
+            "join the pieces end to end, or make all but one construction geometry",
+        )));
+    }
+
+    // The walk: from the end with the least ID, or, closed, from the point with the least
+    // ID along its curve with the smaller ID.
+    let ends: Vec<usize> = (0..at_point.len())
+        .filter(|&p| at_point[p].len() == 1)
+        .collect();
+    let closed = ends.is_empty();
+    let start = match ends.first() {
+        Some(&p) => Some(p),
+        None => (0..at_point.len()).find(|&p| !at_point[p].is_empty()),
+    };
+    let mut walked: Vec<(usize, bool)> = Vec::with_capacity(curves.len());
+    match start {
+        // A circle alone: no points of its own.
+        None => walked.push((0, false)),
+        Some(start) => {
+            let mut at = start;
+            let mut previous = None;
+            while let Some(next) = at_point[at]
+                .iter()
+                .copied()
+                .filter(|&c| Some(c) != previous)
+                .min()
+            {
+                if walked.len() == curves.len() {
+                    break;
+                }
+                let [from, to] = curves[next].ends.ok_or_else(broken)?;
+                let reversed = from != at;
+                walked.push((next, reversed));
+                at = if reversed { from } else { to };
+                previous = Some(next);
+                if at == start {
+                    break;
+                }
+            }
+        }
+    }
+    if walked.len() != curves.len() {
+        return Err(broken());
+    }
+    let edges: Vec<Edge> = walked
+        .iter()
+        .map(|&(c, reversed)| {
+            let curve = &curves[c];
+            sent(curve.drawn(), reversed).map(|sent| Edge {
+                curve: curve.id.clone(),
+                kind: curve.kind,
+                center: curve.center.cloned(),
+                ends: curve.ends.map(|[a, b]| {
+                    let (a, b) = (ids[a].clone(), ids[b].clone());
+                    if reversed { [b, a] } else { [a, b] }
+                }),
+                reversed,
+                sent,
+            })
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(broken)?;
+
+    // Corners: where two curves meet with headings more than the tolerance apart.
+    let mut found = Found::default();
+    let joints = if closed {
+        edges.len()
+    } else {
+        edges.len().saturating_sub(1)
+    };
+    for k in 0..joints {
+        let (before, after) = (&edges[k], &edges[(k + 1) % edges.len()]);
+        let (Some(into), Some(out_of)) = (heading(&before.sent, true), heading(&after.sent, false))
+        else {
+            continue;
+        };
+        let turn = turn_between(into, out_of);
+        if turn > PATH_JOINT_TOLERANCE {
+            let Some([_, point]) = &before.ends else {
+                continue;
+            };
+            let elements = vec![
+                point.to_string(),
+                before.curve.to_string(),
+                after.curve.to_string(),
+            ];
+            found.add(elements, |elements| {
+                refuse(
+                    format!(
+                        "the path turns {} rad at point {point}, from {} {} to {} {}: a path's curves meet smoothly, their directions within {} rad",
+                        format_number(turn),
+                        before.kind.noun(),
+                        before.curve,
+                        after.kind.noun(),
+                        after.curve,
+                        format_number(PATH_JOINT_TOLERANCE)
+                    ),
+                    elements,
+                    "round the corner with a sketch fillet, or make the curves tangent there",
+                )
+            });
+        }
+    }
+    found.into_result()?;
+    Ok(Chain {
+        plane: sketch.plane.clone(),
+        curves: edges,
+        closed,
+    })
 }
 
 #[cfg(test)]

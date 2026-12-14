@@ -9,7 +9,7 @@ use silico_core::document::{
     Invalid, Name, NamingScheme, Operation, OriginPlane, Sketch, SketchArc, SketchCircle,
     SketchLine, SketchPoint, Units,
 };
-use silico_core::profile::{Profile, Refused, profile};
+use silico_core::profile::{Chain, Profile, Refused, chain, profile};
 use silico_core::sketch::SketchSolution;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::Algorithm;
@@ -214,6 +214,11 @@ impl Draw {
     /// The profile, solved where it's drawn.
     pub fn profile(&self) -> Result<Profile, Refused> {
         self.profile_from(&self.solution())
+    }
+
+    /// The sketch read as a sweep's path, solved where it's drawn.
+    pub fn chain(&self) -> Result<Chain, Refused> {
+        chain(&feature(), &self.sketch, &self.solution())
     }
 
     /// The profile, which must be one.

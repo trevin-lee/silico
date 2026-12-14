@@ -696,7 +696,7 @@ fn a_loop_placed_elsewhere_than_the_core_says_is_refused_naming_it() {
 /// The 40 × 40 rounded rectangle on XZ clockwise from `(−10, 0, 20)`: its top, then the
 /// corner about `(10, 0, 10)` to the joint at `(20, 0, 10)`, 20 + 5π along, then down its
 /// right side.
-fn clockwise() -> SweepPath {
+pub(super) fn clockwise() -> SweepPath {
     path(
         SketchPlane::Xz,
         vec![

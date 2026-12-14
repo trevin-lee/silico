@@ -40,6 +40,8 @@ mod adversarial_fake_kernel;
 mod adversarial_loft_matching;
 #[path = "adversarial_meshes.rs"]
 mod adversarial_meshes;
+#[path = "adversarial_path.rs"]
+mod adversarial_path;
 #[path = "adversarial_profile.rs"]
 mod adversarial_profile;
 #[path = "adversarial_profile_faces.rs"]
@@ -68,6 +70,8 @@ mod export_command;
 mod fake_kernel;
 #[path = "loft_matching_cases.rs"]
 mod loft_matching_cases;
+#[path = "path.rs"]
+mod path;
 #[path = "pool.rs"]
 mod pool;
 #[path = "profile.rs"]
