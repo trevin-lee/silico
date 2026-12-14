@@ -215,7 +215,8 @@ An ID and a name can't be mistaken: every name has a dot, and no ID has one. A p
 
 - **A sketch's `plane`** gains a third form beside an origin plane's word and the face plane: `{"feature": "w0000001", "x": "+x", "reversed": false}`, those three keys in that order, each always written, as the face plane's are. It's placed exactly as a sketch on a face whose plane is the plane's: F1's x, the stored token projected; F2's origin, the global origin projected; `reversed` flips n and x and keeps y (section 7.3). `add_feature` may leave out `x`, and gets the plane's `default_x`, F1's table for its normal, as a face's.
 - **A mirror's `plane`** takes a plane's ID beside an origin plane and a planar face's name (`"plane": "w0000001"`), and mirrors about it as about a face: m6.0-patterns.md mirrors about a face's plane through n(n·p), which is n·d here. A mirror has no side, so the plane's `reversed` changes nothing for it.
-- **Later:** draft's neutral plane, a loft's sections (through their sketches), and a pattern's direction as a plane's normal (*Not in the first cut*).
+- **A draft's `neutral`** takes a plane's ID too (`"neutral": "w0000001"`, Fable's D7, docs/ports/draft.md, section 7.13), and drafts about it as placed, through n·d, its normal n the pull: unlike a mirror's, the side matters, so the plane's `reversed` turns the pull round. Its step key holds the plane's n and d by their bits, as a mirror's does, and a plane past a kilometre on an axis is refused as its `neutral`, since the kernel's draft takes no point further out.
+- **Later:** a loft's sections (through their sketches), and a pattern's direction as a plane's normal (*Not in the first cut*).
 
 A plane on a plane on a face is allowed, to any depth; each level is placed in the rebuild's rounds (section 7.4).
 
@@ -268,7 +269,7 @@ A plane on a plane on a face is allowed, to any depth; each level is placed in t
 
 **Keys.** A sketch's faces step holds its frame by its bits, never the face's or the plane's name (attacher.md, *The key*), so a sketch on a plane needs nothing new, and an edit that moves the plane moves the key. **A mirror's step key** today holds its `plane` as written (m6.0-patterns.md, M6.3); with a plane's ID that would miss a moved plane, so a mirror about a plane holds the plane's n and d by their bits in its key line, as the faces step holds a frame. A mirror about an origin plane or a face keeps its key line byte for byte.
 
-**`timeline`** shows a plane as a feature with no solid: its inputs the features its references name, its health built (placed), failed, or blocked. **Suppressing** a plane suppresses what uses it (sketches on it, planes on it, mirrors about it, and what they make), as M5.1's dependents. **Removing** a plane something uses is refused, naming both, as a sketch's removal is (A9); **moving** it after a user, or before a feature its references name, is refused as a cycle.
+**`timeline`** shows a plane as a feature with no solid: its inputs the features its references name, its health built (placed), failed, or blocked. **Suppressing** a plane suppresses what uses it (sketches on it, planes on it, mirrors and drafts about it, and what they make), as M5.1's dependents. **Removing** a plane something uses is refused, naming both, as a sketch's removal is (A9); **moving** it after a user, or before a feature its references name, is refused as a cycle.
 
 **The `plane` read** (decision 7), a published read on the session's read lane, answered from the model's kept data, asking no worker: the plane's n and d, its frame for drawing (origin n·d, its `default_x` token, x and y), and `placed` null with the refusal in `plane_problem` when it wasn't placed, as `sketch` reports a face sketch's plane (`plane` is the request's field and the result's ID, as `sketch` and `pattern` name theirs). The app draws and picks planes from it, and an agent can check where a plane landed before sketching on it. A plane that isn't one, or is suppressed, is refused, naming `plane`, as `sketch` and `pattern` refuse theirs.
 
@@ -368,7 +369,7 @@ Each is a method or a field added later without changing these:
 - **An *Offset* on every method,** Fusion's: an angled plane offset along its own normal is an `offset` plane on it today.
 - **`normal_to_edge` on other curves** (an ellipse, a B-spline, a helix's edge), which needs the kernel to measure a length along a curve (decision 5).
 - **Sketch points** as `three_points`' points, and as a hinge, a sketch's line.
-- **A plane as a pattern's direction** (its normal), and as draft's neutral plane, with draft.
+- **A plane as a pattern's direction** (its normal). (A draft's neutral plane takes one since D7, section 7.2.)
 - **SolidWorks' *Number of planes*.**
 
 ### 7.8 Tests and hand values

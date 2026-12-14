@@ -709,6 +709,183 @@
       "reversed": false,
       "note": "draft.md section 2's K: the hole's four walls drafted 5 degrees about xy, the pull +Z, so the hole widens by zt a side going up: 1000 - the integral of (4 + 2zt)^2 from 0 to 10, 1000 - (160 + 800t + 4000t^2/3); z-bar (5000 - (800 + 16000t/3 + 10000t^2)) / V. Expected: volume 759.803380852; faces 10; edges 24; vertices 16; box 0 0 0 10 10 10; center 5 5 4.81289136668.",
       "fingerprint": {"volume": 759.803381, "area": 746.680424, "center": [5, 5, 4.812891], "bbox": [0, 0, 0, 10, 10, 10], "faces": 10, "edges": 24, "vertices": 16}
+    },
+    {
+      "id": "s0000021",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_plane_seed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000021",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_plane_seed",
+      "sketch": "s0000021",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "w0000001",
+      "type": "plane",
+      "v": 1,
+      "name": "draft_neutral_plane_5",
+      "method": {"type": "offset", "from": "xy", "distance": 5},
+      "reversed": false,
+      "note": "D7: n +Z, d 5, the plane z = 5; FreeCAD's datum FlatFace on XY_Plane moved 5 along z. FreeCAD: offset 0 0 5; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "d0000021",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_about_plane",
+      "base": "p0000021",
+      "faces": [
+        "p0000021.pad.Face(G s0000021.sketch.Edge.na000001)",
+        "p0000021.pad.Face(G s0000021.sketch.Edge.na000002)",
+        "p0000021.pad.Face(G s0000021.sketch.Edge.na000003)",
+        "p0000021.pad.Face(G s0000021.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "w0000001",
+      "reversed": false,
+      "note": "D7 (draft.md section 7.13): the cube's four sides drafted 5 degrees about the plane z = 5, the pull its normal +Z, each turning about its line at z = 5, so a side is 10 - 2t(z - 5), t = tan 5: the integral of (10 - 2tu)^2 for u from -5 to 5, 1000 + 1000t^2/3, as draft.md section 2's mid-plane face; z-bar 5 - (10000t/3) / V; the area the bottom (10 + 10t)^2, the top (10 - 10t)^2, and four trapezoids of mean width 10, 10 / cos 5 high. Expected: volume 1002.551422082; area 603.058788266; faces 6; edges 12; vertices 8; box -0.437443318 -0.437443318 0 10.437443318 10.437443318 10; center 5 5 4.709113296339.",
+      "fingerprint": {"volume": 1002.551422, "area": 603.058788, "center": [5, 5, 4.709113], "bbox": [-0.437443, -0.437443, 0, 10.437443, 10.437443, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000022",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_plane_reversed_seed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000022",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_plane_reversed_seed",
+      "sketch": "s0000022",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "w0000002",
+      "type": "plane",
+      "v": 1,
+      "name": "draft_neutral_plane_10_reversed",
+      "method": {"type": "offset", "from": "xy", "distance": 10},
+      "reversed": true,
+      "note": "D7: n -Z, d -10, the plane z = 10; FreeCAD's datum FlatFace on XY_Plane reversed (z -Z), so moved -10 along its z to (0, 0, 10). FreeCAD: offset 0 0 -10; axis 0 0 1; angle 0; reversed true."
+    },
+    {
+      "id": "d0000022",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_about_plane_reversed",
+      "base": "p0000022",
+      "faces": [
+        "p0000022.pad.Face(G s0000022.sketch.Edge.na000001)",
+        "p0000022.pad.Face(G s0000022.sketch.Edge.na000002)",
+        "p0000022.pad.Face(G s0000022.sketch.Edge.na000003)",
+        "p0000022.pad.Face(G s0000022.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "w0000002",
+      "reversed": false,
+      "note": "D7 (draft.md section 7.13): the cube's four sides drafted 5 degrees about the plane z = 10 reversed, the pull its normal -Z, so the part loses material below the plane: a side is 10 - 2t(10 - z), t = tan 5, A turned upside down: its volume and area A's, z-bar 10 - A's. Expected: volume 835.228361276; area 534.465033702; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.31861305236.",
+      "fingerprint": {"volume": 835.228361, "area": 534.465034, "center": [5, 5, 5.318613], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000023",
+      "type": "sketch",
+      "v": 1,
+      "name": "draft_plane_draft_reversed_seed_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000023",
+      "type": "pad",
+      "v": 1,
+      "name": "draft_plane_draft_reversed_seed",
+      "sketch": "s0000023",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "draft.md section 2's 10 mm cube from the origin, a square sketched on xy and padded 10. Expected: volume 1000; area 600; faces 6; edges 12; vertices 8; box 0 0 0 10 10 10; center 5 5 5.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "w0000003",
+      "type": "plane",
+      "v": 1,
+      "name": "draft_neutral_plane_5_again",
+      "method": {"type": "offset", "from": "xy", "distance": 5},
+      "reversed": false,
+      "note": "D7: n +Z, d 5, the plane z = 5, as draft_neutral_plane_5. FreeCAD: offset 0 0 5; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "d0000023",
+      "type": "draft",
+      "v": 1,
+      "name": "draft_about_plane_draft_reversed",
+      "base": "p0000023",
+      "faces": [
+        "p0000023.pad.Face(G s0000023.sketch.Edge.na000001)",
+        "p0000023.pad.Face(G s0000023.sketch.Edge.na000002)",
+        "p0000023.pad.Face(G s0000023.sketch.Edge.na000003)",
+        "p0000023.pad.Face(G s0000023.sketch.Edge.na000004)"
+      ],
+      "angle": 5,
+      "neutral": "w0000003",
+      "reversed": true,
+      "note": "D7 (draft.md section 7.13): draft_about_plane with the draft reversed, the angle negated and the pull +Z still, so a side is 10 + 2t(z - 5), t = tan 5: draft_about_plane upside down, its volume and area, z-bar 5 + (10000t/3) / V. Expected: volume 1002.551422082; area 603.058788266; faces 6; edges 12; vertices 8; box -0.437443318 -0.437443318 0 10.437443318 10.437443318 10; center 5 5 5.290886703661.",
+      "fingerprint": {"volume": 1002.551422, "area": 603.058788, "center": [5, 5, 5.290887], "bbox": [-0.437443, -0.437443, 0, 10.437443, 10.437443, 10], "faces": 6, "edges": 12, "vertices": 8}
     }
   ]
 }

@@ -12,10 +12,12 @@
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/helices.rs"]
+mod helices;
+
+use helices::helix_of;
 use silico_oracle::compare::Tolerance;
-use silico_oracle::features::{
-    self, Cases, Helix, PartDesignFeature, SketchGeometry, against_expected,
-};
+use silico_oracle::features::{self, Cases, PartDesignFeature, SketchGeometry, against_expected};
 
 /// A document of `features` (JSON, after the header), under scheme 9.
 fn document(features: &str) -> Vec<u8> {
@@ -515,13 +517,6 @@ fn an_axis_of_no_length_is_refused_as_the_file_loads_naming_its_line() {
         why.contains("na000001") && why.contains("0 mm long"),
         "{why}"
     );
-}
-
-fn helix_of(f: &mut PartDesignFeature) -> &mut Helix {
-    match f {
-        PartDesignFeature::AdditiveHelix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]

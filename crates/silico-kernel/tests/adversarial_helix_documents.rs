@@ -6,42 +6,16 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, spring};
-use super::pattern_docs::{self, map, names};
+use super::helix_built::{VOLUME, built, id};
+use super::pattern_docs::{map, names};
 use super::sweeps::{box_at, circles, polygon, rectangle, sketch_of};
 
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::document::FeatureId;
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::ElementKind;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::Surface;
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-/// A helix's volume against Pappus's, at scale 1 (section 7.8).
-const VOLUME: f64 = 1e-5;
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    pattern_docs::published(&engine(), features, HANG)
-}
-
-fn id(text: &str) -> FeatureId {
-    FeatureId::new(text).unwrap()
-}
 
 /// `feature` built, valid, of `volume` by Pappus; or refused by a structured error naming
 /// it: the core's `invalid_input`, or the kernel's failure or invalid result. A panic, a
@@ -214,14 +188,15 @@ fn a_turn_a_nanometre_short_of_whole_whose_end_lies_on_its_start_is_refused() {
     // 1e-7, which the kernel builds and `BRepCheck` calls valid (on the CI VM, 2026-12-12).
     // Its travel P − H, 1 nm, is its distance from the start moved a pitch, not from the
     // start, which a strip taller than the pitch has beside its end. Refused as `turns
-    // meet`, on `extent.pitch`, as the note's T 0.999999999 case.
+    // meet`, as the note's T 0.999999999 case, on `extent.height`, which its suggestion
+    // makes smaller.
     let model = built(&tall_strip("149.999999"));
     let error = match model.outcome(&id("x0000001")) {
         Some(FeatureOutcome::Failed(error)) => error.clone(),
         other => panic!("a turn ending on its start wasn't refused: {other:?}"),
     };
     assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
-    assert_eq!(error.parameter(), Some("extent.pitch"), "{error:?}");
+    assert_eq!(error.parameter(), Some("extent.height"), "{error:?}");
 }
 
 #[test]

@@ -201,11 +201,41 @@ pub fn loose_elements(counts: ElementCounts, topology: &Topology) -> LooseElemen
     }
 }
 
+/// The faces a thick solid removes (their values already checked by [`check_thick_solid`])
+/// from a shape of `counts` and `topology`, in increasing order, or its refusal before it's
+/// built ([`thick_solid_refusal`]). The kernel and the fake kernel both start by it, and give
+/// the faces in this order: OCCT keeps them in the order it's given them, and its result can
+/// follow that order (docs/ports/shell.md, §0), so the same set always goes in the same order.
+pub fn thick_solid_faces(
+    counts: ElementCounts,
+    topology: &Topology,
+    faces: &[u32],
+) -> Result<Vec<u32>, Refusal> {
+    increasing_unless(
+        thick_solid_refusal(counts, loose_elements(counts, topology), faces),
+        faces,
+    )
+}
+
+/// `faces` in increasing order, unless `refusal` refuses them.
+pub(crate) fn increasing_unless(
+    refusal: Option<Refusal>,
+    faces: &[u32],
+) -> Result<Vec<u32>, Refusal> {
+    match refusal {
+        Some(refusal) => Err(refusal),
+        None => {
+            let mut increasing = faces.to_vec();
+            increasing.sort_unstable();
+            Ok(increasing)
+        }
+    }
+}
+
 /// The refusal of a thick solid removing `faces` (their values already checked by
 /// [`check_thick_solid`]) of a shape of `counts` with `loose` elements in no solid
 /// ([`loose_elements`]), if it's refused before it's built: a shape that isn't one solid and
-/// nothing else, then a face it hasn't, then every face of it. The kernel and the fake kernel
-/// both refuse by it.
+/// nothing else, then a face it hasn't, then every face of it.
 pub fn thick_solid_refusal(
     counts: ElementCounts,
     loose: LooseElements,
@@ -354,6 +384,94 @@ mod tests {
         assert_eq!(
             loose_elements(counts(1, 1, 1, 1), &closed),
             LooseElements::default()
+        );
+    }
+
+    /// A cube's topology: vertex v (1 to 8) at corner v - 1's bits, each edge two corners
+    /// one bit apart, and each face the edges whose corners share a bit's value.
+    fn cube_topology() -> Topology {
+        let mut corners = Vec::new();
+        for a in 0u32..8 {
+            for bit in [1, 2, 4] {
+                if a & bit == 0 {
+                    corners.push([a, a | bit]);
+                }
+            }
+        }
+        let mut face_edges = Vec::new();
+        for bit in [1, 2, 4] {
+            for side in [0, bit] {
+                face_edges.push(
+                    (1u32..)
+                        .zip(&corners)
+                        .filter(|(_, [a, b])| a & bit == side && b & bit == side)
+                        .map(|(edge, _)| edge)
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        Topology {
+            outer_edges: face_edges.clone(),
+            face_edges,
+            edge_vertices: corners.iter().map(|[a, b]| vec![a + 1, b + 1]).collect(),
+            solid_faces: vec![(1..=6).collect()],
+        }
+    }
+
+    #[test]
+    fn faces_go_to_occt_in_increasing_order_unless_the_shape_refuses_them() {
+        let cube = cube_topology();
+        let six = counts(6, 12, 8, 1);
+        assert_eq!(loose_elements(six, &cube), LooseElements::default());
+        assert_eq!(thick_solid_faces(six, &cube, &[5, 2, 3]), Ok(vec![2, 3, 5]));
+        assert_eq!(
+            crate::draft_faces(six, &cube, &[4, 1, 3, 2]),
+            Ok(vec![1, 2, 3, 4])
+        );
+        // Every face: a draft drafts them, a thick solid has nothing left to offset.
+        let every = [6, 5, 4, 3, 2, 1];
+        assert_eq!(
+            crate::draft_faces(six, &cube, &every),
+            Ok(vec![1, 2, 3, 4, 5, 6])
+        );
+        assert_eq!(
+            thick_solid_faces(six, &cube, &every),
+            Err(Refusal::EveryFaceRemoved { faces: 6 })
+        );
+        let missing = Err(Refusal::ElementMissing {
+            parameter: "faces".to_owned(),
+            element: ElementRef::face(7),
+            count: 6,
+        });
+        assert_eq!(crate::draft_faces(six, &cube, &[3, 7, 0]), missing);
+        assert_eq!(thick_solid_faces(six, &cube, &[3, 7, 0]), missing);
+        // A seventh face beside the solid, on an edge and two vertices of its own: the loose
+        // elements read from the topology, before the face missing.
+        let mut beside = cube.clone();
+        beside.face_edges.push(vec![13]);
+        beside.outer_edges.push(vec![13]);
+        beside.edge_vertices.push(vec![9, 10]);
+        let loose = LooseElements {
+            faces: 1,
+            edges: 1,
+            vertices: 2,
+        };
+        let seven = counts(7, 13, 10, 1);
+        assert_eq!(
+            crate::draft_faces(seven, &beside, &[99]),
+            Err(Refusal::NotOneSolid {
+                operation: Operation::Draft,
+                solids: 1,
+                loose
+            })
+        );
+        assert_eq!(
+            thick_solid_faces(seven, &beside, &[99]),
+            Err(Refusal::NotOneSolid {
+                operation: Operation::ThickSolid,
+                solids: 1,
+                loose
+            })
         );
     }
 

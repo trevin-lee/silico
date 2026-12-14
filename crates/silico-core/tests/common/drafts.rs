@@ -15,7 +15,8 @@ pub fn sides() -> [String; 4] {
 }
 
 /// Draft `id` of `base`, drafting `faces` (each a name) by `angle` (as the file writes it)
-/// about `neutral` (an origin plane's word or a face's name), `reversed` as given.
+/// about `neutral` (an origin plane's word, a plane feature's ID, or a face's name),
+/// `reversed` as given.
 pub fn draft(
     id: &str,
     base: &str,
@@ -28,5 +29,13 @@ pub fn draft(
     format!(
         r#"{{"id": "{id}", "type": "draft", "v": 1, "name": "Draft", "base": "{base}", "faces": [{}], "angle": {angle}, "neutral": "{neutral}", "reversed": {reversed}}}"#,
         faces.join(", ")
+    )
+}
+
+/// A plane `id` offset `distance` (as the file writes it) from `from`, `reversed` as given,
+/// on one line.
+pub fn plane(id: &str, from: &str, distance: &str, reversed: bool) -> String {
+    format!(
+        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": {reversed}}}"#
     )
 }

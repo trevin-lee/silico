@@ -507,8 +507,9 @@ fn chain<'a>(
             }
         };
     }
-    // The construction planes its sketches lie on and its mirrors mirror about, and those
-    // they're built from, each built before what uses it: FreeCAD's datums, in the body.
+    // The construction planes its sketches lie on, its mirrors mirror about, and its drafts
+    // draft about, and those they're built from, each built before what uses it: FreeCAD's
+    // datums, in the body.
     let mut planes: Vec<FeatureId> = wanted
         .iter()
         .filter_map(|&i| match &features[i].operation {
@@ -518,6 +519,10 @@ fn chain<'a>(
             },
             Operation::Mirror {
                 plane: PlaneReference::Feature(plane),
+                ..
+            }
+            | Operation::Draft {
+                neutral: PlaneReference::Feature(plane),
                 ..
             } => Some(plane.clone()),
             _ => None,
@@ -739,10 +744,11 @@ pub struct Datum {
 }
 
 /// A Draft, in FreeCAD's terms: the faces it drafts (each an element of its base, the
-/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, or a
-/// planar face of its base), and `Reversed`, as Silico stores it: the harness turns it round
-/// where FreeCAD's neutral face's axis points against Silico's outward normal (`neutral`'s
-/// `corrected`).
+/// body's feature before it), `Angle` in degrees, `NeutralPlane` (an origin plane, a planar
+/// face of its base, or a construction plane's datum, whose normal FreeCAD takes as its
+/// `MapReversed` leaves it, FeatureDraft.cpp:235), and `Reversed`, as Silico stores it: the
+/// harness turns it round where FreeCAD's neutral face's axis points against Silico's outward
+/// normal (`neutral`'s `corrected`), never for a datum's.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Draft {
     pub id: String,
@@ -1175,15 +1181,7 @@ fn part_design(
         } => Ok(PartDesignFeature::Mirrored(Mirrored {
             id,
             originals: originals(copies, index)?,
-            plane: match plane {
-                PlaneReference::Origin(plane) => Reference::Origin {
-                    role: origin_plane(*plane),
-                },
-                PlaneReference::Face(name) => element(base, name.as_str()),
-                PlaneReference::Feature(plane) => Reference::Datum {
-                    of: plane.as_str().to_owned(),
-                },
-            },
+            plane: plane_of(base, plane),
         })),
         Operation::Shell {
             base,
@@ -1217,12 +1215,7 @@ fn part_design(
                 .map(|face| element(base, face.as_str()))
                 .collect(),
             angle: angle.degrees(),
-            neutral: match neutral {
-                OriginOrName::Origin(plane) => Reference::Origin {
-                    role: origin_plane(*plane),
-                },
-                OriginOrName::Name(name) => element(base, name.as_str()),
-            },
+            neutral: plane_of(base, neutral),
             reversed: *reversed,
         })),
         Operation::Hole {
@@ -1482,6 +1475,20 @@ fn attachment(feature: &Feature) -> Result<Attachment, String> {
                 feature.id
             )
         })
+}
+
+/// A mirror's plane or a draft's neutral plane in FreeCAD's terms: an origin plane, a
+/// plane's datum, or a face of `base`'s solid.
+fn plane_of(base: &FeatureId, plane: &PlaneReference) -> Reference {
+    match plane {
+        PlaneReference::Origin(plane) => Reference::Origin {
+            role: origin_plane(*plane),
+        },
+        PlaneReference::Face(name) => element(base, name.as_str()),
+        PlaneReference::Feature(plane) => Reference::Datum {
+            of: plane.as_str().to_owned(),
+        },
+    }
 }
 
 /// A plane's `from` in FreeCAD's terms: an origin plane, a plane's datum, or a face.

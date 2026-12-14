@@ -2463,12 +2463,8 @@ fn thick(
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    let loose = silico_protocol::loose_elements(counts, &made.topology());
-    if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
-        return Err(refused(refusal));
-    }
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
+    let faces =
+        silico_protocol::thick_solid_faces(counts, &made.topology(), faces).map_err(refused)?;
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
     steps.push(Step::Thick {
@@ -2580,7 +2576,8 @@ fn lofted(
 
 /// The fake's draft of `shape`'s `faces` by `angle` about the plane through `point` square to
 /// `normal`, pulled along `pull` (docs/ports/draft.md, §7.1): every element kept, as
-/// numbered, and `drafted` the listed faces alone (the fake has no tangency). Its measures are
+/// numbered, but the listed faces, each modified into the face of its own number, and
+/// `drafted` those faces alone (the fake has no tangency). Its measures are
 /// its input's. The faces are a set, as the kernel takes them: written in increasing order.
 /// What the kernel refuses before OCCT (the values, a shape that isn't one solid and nothing
 /// else, a face it hasn't) is refused with the kernel's refusal, worded as the core words a
@@ -2604,12 +2601,7 @@ fn draft(
     }
     let made = Symbolic::read(shape)?;
     let counts = made.counts();
-    let loose = silico_protocol::loose_elements(counts, &made.topology());
-    if let Some(refusal) = silico_protocol::draft_refusal(counts, loose, faces) {
-        return Err(refused(refusal));
-    }
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
+    let faces = silico_protocol::draft_faces(counts, &made.topology(), faces).map_err(refused)?;
     let Symbolic(mut steps) = made;
     let input = steps.len() - 1;
     steps.push(Step::Draft {
@@ -2622,7 +2614,7 @@ fn draft(
     });
     let made = Symbolic(steps);
     let history = History {
-        inputs: vec![kept(counts, ElementCounts::default())],
+        inputs: vec![modifying(counts, &faces)],
         result: made.counts(),
         ends: Ends::default(),
         topology: made.topology(),
@@ -2641,10 +2633,27 @@ fn draft(
 /// the result's face of its own number, each other face kept as itself and generating its
 /// offset, numbered after the input's faces in turn; every edge and vertex kept.
 fn thickened(counts: ElementCounts, removed: &[u32]) -> InputHistory {
-    let mut history = kept(counts, ElementCounts::default());
+    let mut history = modifying(counts, removed);
     let mut next = counts.faces;
     for (number, fate) in (1u32..).zip(history.faces.iter_mut()) {
-        if removed.contains(&number) {
+        if !removed.contains(&number) {
+            next += 1;
+            fate.generated = vec![Reported {
+                element: ElementRef::face(next),
+                position: 1,
+            }];
+        }
+    }
+    history
+}
+
+/// An input history of a shape of `counts` with every element kept as itself, but `faces`,
+/// each modified into the result's face of its own number: a thick solid's removed faces
+/// (the rim each becomes), a draft's drafted ones (each a new face, on its new surface).
+fn modifying(counts: ElementCounts, faces: &[u32]) -> InputHistory {
+    let mut history = kept(counts, ElementCounts::default());
+    for (number, fate) in (1u32..).zip(history.faces.iter_mut()) {
+        if faces.contains(&number) {
             *fate = ElementFate {
                 modified: vec![Reported {
                     element: ElementRef::face(number),
@@ -2652,12 +2661,6 @@ fn thickened(counts: ElementCounts, removed: &[u32]) -> InputHistory {
                 }],
                 ..ElementFate::default()
             };
-        } else {
-            next += 1;
-            fate.generated = vec![Reported {
-                element: ElementRef::face(next),
-                position: 1,
-            }];
         }
     }
     history
@@ -6125,6 +6128,101 @@ mod tests {
         let text = read.describe();
         assert!(text.starts_with("fuse(fuse(fuse("));
         assert_eq!(text.matches("sphere(1)").count(), depth + 1);
+    }
+
+    /// A loft's result through the fake kernel, as a client gets it.
+    fn lofted_shape(
+        sections: Vec<silico_protocol::LoftSection>,
+        ruled: bool,
+        closed: bool,
+    ) -> ShapeData {
+        let Reply::Built(built) = answer(&Op::Loft {
+            sections,
+            ruled,
+            closed,
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        built.shape
+    }
+
+    #[test]
+    fn a_lofts_shape_reads_back_described_and_counted_by_hand() {
+        use silico_protocol::LoftSection;
+        // A square of side 10 about the loft's axis, on a frame at height z.
+        let square_at = |z: f64| {
+            LoftSection::Face(profile(
+                SketchPlane::Face(FaceFrame {
+                    origin: [0.0, 0.0, z],
+                    x: [1.0, 0.0, 0.0],
+                    y: [0.0, 1.0, 0.0],
+                }),
+                square(-5.0, 5.0),
+                Vec::new(),
+            ))
+        };
+        let square_text = "faces(frame, 1 regions, 4 curves)";
+        let three = format!("[{square_text}, {square_text}, {square_text}]");
+        // Each shape read back from its bytes (`describe` and `counts` read them), its
+        // words "smooth" and "closed" among them, and described as the fake writes a loft:
+        // `loft(ruled or smooth, open or closed, [its sections, in order])`. The counts by
+        // hand, as the loft's own tests have them: three squares smoothed, the two ends
+        // and four walls, the end loops' 8 edges and 4 side edges, 8 vertices; closed and
+        // ruled, 12 walls and no ends, 3 loops' 12 edges and 12 side edges, 12 vertices.
+        let smooth = lofted_shape(
+            vec![square_at(0.0), square_at(10.0), square_at(20.0)],
+            false,
+            false,
+        );
+        assert_eq!(
+            FakeKernel::describe(&smooth),
+            Some(format!("loft(smooth, open, {three})"))
+        );
+        assert_eq!(FakeKernel::counts(&smooth), Some(counts(6, 12, 8)));
+        let closed = lofted_shape(
+            vec![square_at(0.0), square_at(10.0), square_at(20.0)],
+            true,
+            true,
+        );
+        assert_eq!(
+            FakeKernel::describe(&closed),
+            Some(format!("loft(ruled, closed, {three})"))
+        );
+        assert_eq!(FakeKernel::counts(&closed), Some(counts(12, 24, 12)));
+        // A square to a point 30 above: a pyramid, its base and 4 walls, 4 base edges and
+        // 4 side edges, 4 corners and the point; its sections in order, comma-separated.
+        let pyramid = || {
+            lofted_shape(
+                vec![square_at(0.0), LoftSection::Point([0.0, 0.0, 30.0])],
+                true,
+                false,
+            )
+        };
+        let pyramid_text = format!("loft(ruled, open, [{square_text}, point(0, 0, 30)])");
+        assert_eq!(FakeKernel::describe(&pyramid()), Some(pyramid_text.clone()));
+        assert_eq!(FakeKernel::counts(&pyramid()), Some(counts(5, 8, 5)));
+        // Fused onto a box, the loft's steps follow the box's: still its own square and
+        // point, and the fuse's counts the two's together (a box's 6, 12, and 8 and the
+        // pyramid's), as the fake's booleans count.
+        let Reply::Built(fused) = answer(&Op::Boolean {
+            op: BooleanOp::Fuse,
+            base: Symbolic::primitive(Primitive::Box {
+                dx: 10.0,
+                dy: 10.0,
+                dz: 10.0,
+            })
+            .shape(),
+            tool: pyramid(),
+        })
+        .unwrap() else {
+            panic!("not built");
+        };
+        assert_eq!(
+            FakeKernel::describe(&fused.shape),
+            Some(format!("fuse(box(10, 10, 10), {pyramid_text})"))
+        );
+        assert_eq!(FakeKernel::counts(&fused.shape), Some(counts(11, 20, 13)));
     }
 }
 

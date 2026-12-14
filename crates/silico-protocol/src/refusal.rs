@@ -245,9 +245,9 @@ pub enum Refusal {
     /// tangency) comes to a point at edge `tip`, a degenerated edge (a cone's tip): its build
     /// would crash, as FreeCAD 1.1.3's does, so it's refused before it's built.
     DraftFaceComesToAPoint { face: u32, tip: u32 },
-    /// A result whose history doesn't map its input's faces, edges, and vertices one for one
-    /// onto its own (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
-    HistoryNotOneToOne { fault: ImageFault },
+    /// A draft whose history doesn't map its input's faces, edges, and vertices one for one
+    /// onto its result's (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
+    DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
 }
@@ -461,7 +461,7 @@ impl Refusal {
             | Refusal::DraftAddRefused { .. }
             | Refusal::DraftBuildRefused { .. }
             | Refusal::DraftFaceComesToAPoint { .. }
-            | Refusal::HistoryNotOneToOne { .. }
+            | Refusal::DraftNotOneToOne { .. }
             | Refusal::ResultNotOneSolid { .. } => FailureKind::KernelFailed,
             Refusal::NoAdapter { .. } => FailureKind::Unavailable,
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
@@ -518,7 +518,7 @@ impl Refusal {
             Refusal::DraftFaceComesToAPoint { face, tip } => {
                 vec![ElementRef::face(*face), ElementRef::edge(*tip)]
             }
-            Refusal::HistoryNotOneToOne { fault } => fault.input_elements(),
+            Refusal::DraftNotOneToOne { fault } => fault.input_elements(),
             _ => Vec::new(),
         }
     }
@@ -1032,9 +1032,9 @@ impl Refusal {
                     )),
                 )
             }
-            Refusal::HistoryNotOneToOne { fault } => (
+            Refusal::DraftNotOneToOne { fault } => (
                 format!(
-                    "the result doesn't map the solid's elements one for one: {}",
+                    "the draft's result doesn't map the solid's elements one for one: {}",
                     fault.words(name)
                 ),
                 Some(REPORT_DRAFT.to_owned()),
@@ -1580,7 +1580,7 @@ mod tests {
                 problem: Some(ElementRef::edge(2)),
             },
             Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 },
-            Refusal::HistoryNotOneToOne {
+            Refusal::DraftNotOneToOne {
                 fault: ImageFault::NotOneImage {
                     element: ElementRef::edge(4),
                     images: 2,
@@ -1908,7 +1908,7 @@ mod tests {
             [ElementRef::edge(2)]
         );
         assert_eq!(
-            Refusal::HistoryNotOneToOne {
+            Refusal::DraftNotOneToOne {
                 fault: ImageFault::Shared {
                     element: ElementRef::face(2),
                     other: 1,
@@ -1919,7 +1919,7 @@ mod tests {
             [ElementRef::face(1), ElementRef::face(2)]
         );
         assert_eq!(
-            said(Refusal::HistoryNotOneToOne {
+            said(Refusal::DraftNotOneToOne {
                 fault: ImageFault::Shared {
                     element: ElementRef::face(2),
                     other: 1,
@@ -1927,7 +1927,7 @@ mod tests {
                 },
             }),
             (
-                "the result doesn't map the solid's elements one for one: Face1 and Face2 have one image in the result, its face 1".to_owned(),
+                "the draft's result doesn't map the solid's elements one for one: Face1 and Face2 have one image in the result, its face 1".to_owned(),
                 REPORT_DRAFT.to_owned()
             )
         );
@@ -2202,7 +2202,7 @@ mod tests {
             KernelFailed,      // DraftAddRefused (new with M6.15)
             KernelFailed,      // DraftBuildRefused
             KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
-            KernelFailed,      // HistoryNotOneToOne (docs/ports/draft.md, §7.4)
+            KernelFailed,      // DraftNotOneToOne (docs/ports/draft.md, §7.4)
             KernelFailed,      // ResultNotOneSolid
         ];
         let refusals = every_refusal();
@@ -2271,7 +2271,7 @@ mod tests {
             Some("faces"),      // DraftAddRefused
             Some("angle"),      // DraftBuildRefused
             Some("faces"),      // DraftFaceComesToAPoint
-            None,               // HistoryNotOneToOne
+            None,               // DraftNotOneToOne
             None,               // ResultNotOneSolid
         ];
         let refusals = every_refusal();

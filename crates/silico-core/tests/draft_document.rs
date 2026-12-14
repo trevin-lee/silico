@@ -7,12 +7,12 @@
 
 use silico_core::document::json::shown;
 use silico_core::document::{
-    MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane, Operation, OriginOrName, OriginPlane, read,
+    MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane, Operation, OriginPlane, PlaneReference, read,
     validate, write,
 };
 use silico_core::{Error, ErrorCode};
 
-use super::drafts::{BOTTOM, TOP, block, draft, side};
+use super::drafts::{BOTTOM, TOP, block, draft, plane, side};
 use super::pattern_docs::{document as doc, with};
 
 /// The 10 mm cube and `draft` after it.
@@ -188,7 +188,7 @@ fn a_neutral_plane_is_an_origin_planes_word_or_a_faces_name_and_nothing_else() {
         assert_eq!(
             error.message(),
             format!(
-                "neutral, \"{axis}\", is an origin axis: a neutral plane is xy, xz, yz, or a planar face by its name"
+                "neutral, \"{axis}\", is an origin axis: a neutral plane is xy, xz, yz, a plane's ID, or a planar face by its name"
             )
         );
         assert_eq!(
@@ -209,7 +209,7 @@ fn a_neutral_plane_is_an_origin_planes_word_or_a_faces_name_and_nothing_else() {
         assert_eq!(
             error.suggestion(),
             Some(
-                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid"
+                "give xy, xz, or yz (the origin's planes), a plane's ID, or name a planar face of the base's solid"
             )
         );
     }
@@ -222,33 +222,71 @@ fn a_neutral_plane_is_an_origin_planes_word_or_a_faces_name_and_nothing_else() {
     );
     assert_eq!(
         error.suggestion(),
-        Some("name a planar face, as elements or query gives it, or give xy, xz, or yz")
+        Some(
+            "name a planar face, as elements or query gives it, or give xy, xz, yz, or a plane's ID"
+        )
     );
 }
 
 #[test]
-fn a_features_id_as_the_neutral_plane_is_refused_plainly() {
-    // Fable, 2026-12-13: a plane feature as a neutral plane comes after construction planes
-    // are placed, so an ID is refused as what it is, whatever the feature.
-    for (target, what) in [("p0000001", "a pad"), ("s0000001", "a sketch")] {
-        let error = refused(
-            &cube_and(draft("d0000001", "p0000001", &[TOP], "5", target, false)),
-            "neutral",
-        );
-        assert_eq!(
-            error.message(),
-            format!(
-                "neutral, \"{target}\", is {target}, {what}: a draft's neutral plane is xy, xz, yz, or a planar face by its name, not a feature"
-            ),
-            "{error:?}"
-        );
-        assert_eq!(
-            error.suggestion(),
-            Some(
-                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid"
-            )
-        );
+fn a_plane_features_id_as_the_neutral_plane_is_taken_and_any_other_id_refused_as_a_mirrors() {
+    // D7 (Fable, 2026-12-13): a plane before the draft passes, read as the plane's ID; an ID
+    // that's no feature's, a solid's or a sketch's, or a plane's after the draft is refused
+    // in the plane reference's words, as a mirror's plane is.
+    let on = |target: &str, planes: &[String], after: &[String]| -> Vec<String> {
+        let mut features = block(10.0, "10");
+        features.extend_from_slice(planes);
+        features.push(draft("d0000001", "p0000001", &[TOP], "5", target, false));
+        features.extend_from_slice(after);
+        features
+    };
+    let before = plane("w0000001", "xy", "5", true);
+    passes(&on("w0000001", std::slice::from_ref(&before), &[]));
+    // A plane on a face of the base, and one on that plane, pass too.
+    passes(&on(
+        "w0000002",
+        &[
+            plane("w0000001", BOTTOM, "2", false),
+            plane("w0000002", "w0000001", "1", false),
+        ],
+        &[],
+    ));
+    for (target, message, suggestion) in [
+        (
+            "w0000009",
+            r#"neutral, "w0000009", isn't the ID of any feature"#,
+            "use the ID of a plane before this feature, as the outline lists it",
+        ),
+        (
+            "d0000001",
+            r#"neutral, "d0000001", is this feature: a feature can't use itself"#,
+            "use the ID of a plane before this feature",
+        ),
+        (
+            "p0000001",
+            r#"neutral, "p0000001", is p0000001 ("Pad"), a pad, not a plane: only a plane feature is named by its ID here"#,
+            "use the ID of a plane before this feature, or name a planar face of its solid by its stable name",
+        ),
+        (
+            "s0000001",
+            r#"neutral, "s0000001", is s0000001 ("Sketch"), a sketch, not a plane: only a plane feature is named by its ID here"#,
+            "use the ID of a plane before this feature, or name a planar face of its solid by its stable name",
+        ),
+    ] {
+        let error = refused(&on(target, &[], &[]), "neutral");
+        assert_eq!(error.message(), message, "{target}");
+        assert_eq!(error.suggestion(), Some(suggestion), "{target}");
     }
+    let after = plane("w0000001", "xy", "5", false);
+    let error = refused(&on("w0000001", &[], &[after]), "neutral");
+    assert_eq!(
+        error.message(),
+        r#"neutral, "w0000001", is w0000001 ("Plane"), a plane after this one: a feature may use only features before it"#
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some("move w0000001 before this draft, or use another plane")
+    );
 }
 
 #[test]
@@ -321,7 +359,7 @@ fn a_draft_reads_as_its_fields_and_is_written_canonically_its_faces_as_written()
     assert_eq!(faces.len(), 2);
     assert_eq!(angle.ndeg(), 1_500_000_000);
     assert_eq!(neutral.as_str(), BOTTOM);
-    assert!(matches!(neutral, OriginOrName::Name(_)));
+    assert!(matches!(neutral, PlaneReference::Face(_)));
     assert!(*reversed);
     let written = write(&document).unwrap();
     let block = r#"    {
@@ -348,8 +386,33 @@ fn a_draft_reads_as_its_fields_and_is_written_canonically_its_faces_as_written()
     else {
         panic!()
     };
-    let xy: NeutralPlane = OriginOrName::Origin(OriginPlane::Xy);
+    let xy: NeutralPlane = PlaneReference::Origin(OriginPlane::Xy);
     assert_eq!(neutral, &xy);
+    // A plane feature reads as its ID, and writes back as it, byte for byte.
+    let features = with(
+        super::drafts::block(10.0, "10"),
+        &[
+            plane("w0000001", "xy", "5", true),
+            draft("d0000001", "p0000001", &[TOP], "5", "w0000001", false),
+        ],
+    );
+    let planed = read(doc(&features).as_bytes()).unwrap();
+    let Some(Operation::Draft { neutral, .. }) = planed.features.last().map(|f| &f.operation)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        neutral,
+        &PlaneReference::Feature(silico_core::document::FeatureId::new("w0000001").unwrap())
+    );
+    let written = write(&planed).unwrap();
+    assert!(
+        written.contains("      \"neutral\": \"w0000001\",\n      \"reversed\": false\n    }"),
+        "{written}"
+    );
+    let again = read(written.as_bytes()).unwrap();
+    assert_eq!(again, planed);
+    assert_eq!(write(&again).unwrap(), written);
 }
 
 #[test]

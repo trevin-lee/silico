@@ -879,4 +879,229 @@ mod tests {
             [[-5.0, -5.0, -10.0], [5.0, 5.0, 10.0]],
         );
     }
+
+    /// `elements` at their places in a history's list, from 1.
+    fn placed(elements: &[ElementRef]) -> Vec<Reported> {
+        let mut out = Vec::new();
+        for (i, element) in elements.iter().enumerate() {
+            out.push(Reported {
+                element: *element,
+                position: u32::try_from(i + 1).unwrap(),
+            });
+        }
+        out
+    }
+
+    fn fate(kept: Option<u32>, modified: &[ElementRef], generated: &[ElementRef]) -> ElementFate {
+        ElementFate {
+            kept,
+            modified: placed(modified),
+            generated: placed(generated),
+        }
+    }
+
+    fn faces(list: &[u32]) -> Vec<ElementRef> {
+        list.iter().map(|&i| ElementRef::face(i)).collect()
+    }
+
+    fn edges(list: &[u32]) -> Vec<ElementRef> {
+        list.iter().map(|&i| ElementRef::edge(i)).collect()
+    }
+
+    /// A face section's history: its face's fate, then for each column its edge's kept
+    /// number and the walls it generates, and its vertex's kept number and the side edges
+    /// it generates.
+    fn face_section(
+        face: ElementFate,
+        edge_fates: &[(Option<u32>, &[u32])],
+        vertex_fates: &[(Option<u32>, &[u32])],
+    ) -> InputHistory {
+        InputHistory {
+            faces: vec![face],
+            edges: edge_fates
+                .iter()
+                .map(|&(kept, walls)| fate(kept, &[], &faces(walls)))
+                .collect(),
+            vertices: vertex_fates
+                .iter()
+                .map(|&(kept, sides)| fate(kept, &[], &edges(sides)))
+                .collect(),
+        }
+    }
+
+    fn point_section(kept: u32, generated: &[u32]) -> InputHistory {
+        InputHistory {
+            faces: Vec::new(),
+            edges: Vec::new(),
+            vertices: vec![fate(Some(kept), &[], &edges(generated))],
+        }
+    }
+
+    #[test]
+    fn each_sections_history_is_written_out_by_hand() {
+        // Every number by hand from the numbering the tests above pin (the module's note):
+        // section 0's face modified into the first end face, the last's generating the
+        // last; each edge kept as its loop's edge where the loft is ruled and generating
+        // the walls it bounds; each vertex kept as its loop's and generating its side edges;
+        // a point's vertex kept and generating its side edges and apex edges.
+        let sq = |z| at(z, square(5.0, false), vec![]);
+        let (s0, s1, s2) = (sq(0.0), sq(10.0), sq(20.0));
+        let (c0, c1) = (circle(0.0), circle(10.0));
+        let none = ElementFate::default();
+
+        // Two squares, ruled: faces the bottom 1, walls 2–5, the top 6; edges the bottom's
+        // 1–4, the top's 5–8, the sides 9–12; vertices the bottom's 1–4, the top's 5–8.
+        let made = lofted(&[Section::Face(&s0), Section::Face(&s1)], true, false);
+        assert_eq!(
+            made.inputs,
+            vec![
+                face_section(
+                    fate(None, &faces(&[1]), &[]),
+                    &[
+                        (Some(1), &[2]),
+                        (Some(2), &[3]),
+                        (Some(3), &[4]),
+                        (Some(4), &[5])
+                    ],
+                    &[
+                        (Some(1), &[9]),
+                        (Some(2), &[10]),
+                        (Some(3), &[11]),
+                        (Some(4), &[12])
+                    ],
+                ),
+                face_section(
+                    fate(None, &[], &faces(&[6])),
+                    &[
+                        (Some(5), &[2]),
+                        (Some(6), &[3]),
+                        (Some(7), &[4]),
+                        (Some(8), &[5])
+                    ],
+                    &[
+                        (Some(5), &[9]),
+                        (Some(6), &[10]),
+                        (Some(7), &[11]),
+                        (Some(8), &[12])
+                    ],
+                ),
+            ],
+            "two squares, ruled"
+        );
+
+        // Three squares, smoothed: one row, so faces the bottom 1, walls 2–5, the top 6;
+        // edges the end loops' 1–4 and 5–8, the sides 9–12; vertices the ends' 1–4 and 5–8.
+        // No section's edge is kept, each generating its column's one wall; the middle's
+        // vertices aren't kept, but generate their column's side edge as the ends' do.
+        let made = lofted(
+            &[Section::Face(&s0), Section::Face(&s1), Section::Face(&s2)],
+            false,
+            false,
+        );
+        let walls: [(Option<u32>, &[u32]); 4] =
+            [(None, &[2]), (None, &[3]), (None, &[4]), (None, &[5])];
+        assert_eq!(
+            made.inputs,
+            vec![
+                face_section(
+                    fate(None, &faces(&[1]), &[]),
+                    &walls,
+                    &[
+                        (Some(1), &[9]),
+                        (Some(2), &[10]),
+                        (Some(3), &[11]),
+                        (Some(4), &[12])
+                    ],
+                ),
+                face_section(
+                    none.clone(),
+                    &walls,
+                    &[(None, &[9]), (None, &[10]), (None, &[11]), (None, &[12])],
+                ),
+                face_section(
+                    fate(None, &[], &faces(&[6])),
+                    &walls,
+                    &[
+                        (Some(5), &[9]),
+                        (Some(6), &[10]),
+                        (Some(7), &[11]),
+                        (Some(8), &[12])
+                    ],
+                ),
+            ],
+            "three squares, smoothed"
+        );
+
+        // Two squares and a point 10 above, ruled: faces the bottom 1, the first span's walls
+        // 2–5, the second's 6–9 (no top face); edges the loops' 1–4 and 5–8, the first span's
+        // sides 9–12, the second's 13–16, and no apex edges (a pyramid's walls meet at the
+        // point); vertices the loops' 1–8 and the point 9. The middle square bounds a wall
+        // on each side and has a side edge on each side of each vertex.
+        let above = Section::Point([0.0, 0.0, 30.0]);
+        let made = lofted(
+            &[Section::Face(&s0), Section::Face(&s1), above],
+            true,
+            false,
+        );
+        assert_eq!(
+            made.inputs,
+            vec![
+                face_section(
+                    fate(None, &faces(&[1]), &[]),
+                    &[
+                        (Some(1), &[2]),
+                        (Some(2), &[3]),
+                        (Some(3), &[4]),
+                        (Some(4), &[5])
+                    ],
+                    &[
+                        (Some(1), &[9]),
+                        (Some(2), &[10]),
+                        (Some(3), &[11]),
+                        (Some(4), &[12])
+                    ],
+                ),
+                face_section(
+                    none.clone(),
+                    &[
+                        (Some(5), &[2, 6]),
+                        (Some(6), &[3, 7]),
+                        (Some(7), &[4, 8]),
+                        (Some(8), &[5, 9])
+                    ],
+                    &[
+                        (Some(5), &[9, 13]),
+                        (Some(6), &[10, 14]),
+                        (Some(7), &[11, 15]),
+                        (Some(8), &[12, 16])
+                    ],
+                ),
+                point_section(9, &[13, 14, 15, 16]),
+            ],
+            "two squares to a point, ruled"
+        );
+
+        // A point 10 below two circles, ruled: one column, the cone's wall 1, the cylinder's
+        // 2, the top 3 (no bottom face); edges the circles 1 and 2, the seams 3 and 4, the
+        // apex edge 5; vertices the circles' 1 and 2, the point 3.
+        let below = Section::Point([0.0, 0.0, -10.0]);
+        let made = lofted(
+            &[below, Section::Face(&c0), Section::Face(&c1)],
+            true,
+            false,
+        );
+        assert_eq!(
+            made.inputs,
+            vec![
+                point_section(3, &[3, 5]),
+                face_section(none, &[(Some(1), &[1, 2])], &[(Some(1), &[3, 4])]),
+                face_section(
+                    fate(None, &[], &faces(&[3])),
+                    &[(Some(2), &[2])],
+                    &[(Some(2), &[4])],
+                ),
+            ],
+            "a point to two circles, ruled"
+        );
+    }
 }

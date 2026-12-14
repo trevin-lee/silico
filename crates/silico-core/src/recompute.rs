@@ -64,8 +64,8 @@ use crate::document::{
 use crate::elements::Entry;
 use crate::face_plane::{Defaulted, Live, Placed};
 use crate::kernel::{
-    BooleanOp, BuiltData, DESCRIBE_BATCH, DescribedBatch, ElementKind, FaceRegions, Generation,
-    History, Kernel, KernelRequest, Primitive, ShapeData, ShapeSummary, SweepKind,
+    BooleanOp, BuiltData, DESCRIBE_BATCH, DescribedBatch, ElementKind, ElementRef, FaceRegions,
+    Generation, History, Kernel, KernelRequest, Primitive, ShapeData, ShapeSummary, SweepKind,
 };
 use crate::naming::{Copied, ElementMap, Instance, Maker, NAMING_SCHEME, Name, OpCode, Role};
 use crate::pattern::StepVerdict;
@@ -2975,7 +2975,7 @@ enum Step {
     /// shell's faces are, each turned by `angle` (radians, negative where the draft is
     /// `reversed`, as the kernel takes it) about its line on the neutral plane. `names` is the
     /// digest of the base feature's naming key, the faces as written, and the neutral plane
-    /// as written.
+    /// as written, and a plane feature's normal and offset as placed, by their bits.
     Draft {
         base: Key,
         names: [u8; 32],
@@ -3068,12 +3068,14 @@ struct CopiesJob<'a> {
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
-/// What a fillet's, chamfer's, or shell's names found ([`Engine::resolve`]): the elements
-/// they name, each once, in the order first named; the names by number, for the kernel's
-/// errors; and the base's map they were found in.
+/// What a fillet's, chamfer's, shell's, or draft's names found ([`Engine::resolve`]): the
+/// elements they name, each once, in the order first named; the names by number, for the
+/// kernel's errors; a draft's neutral face, where it names one; and the base's map they were
+/// found in.
 struct Resolved {
     elements: Vec<u32>,
     names: EdgeNames,
+    neutral: Option<ElementRef>,
     map: Arc<ElementMap>,
 }
 
@@ -3138,8 +3140,29 @@ struct Dress {
     kind: ElementKind,
     /// The names it stores: a fillet's or chamfer's edges, a shell's or draft's faces.
     names: Vec<ElementName>,
-    /// A draft's neutral plane, as written: none for any other feature.
-    neutral: Option<crate::document::NeutralPlane>,
+    /// A draft's neutral plane, as its step was planned: none for any other feature.
+    neutral: Option<PlannedNeutral>,
+}
+
+/// A draft's neutral plane as its step was planned: an origin plane, a face by its stored
+/// name, or a plane feature with its place when the step was planned (a plane not placed
+/// yet, or that can't be, leaves the draft no step).
+#[derive(Debug, Clone)]
+enum PlannedNeutral {
+    Origin(crate::document::OriginPlane),
+    Face(ElementName),
+    Plane(FeatureId, crate::plane::PlaneAt),
+}
+
+impl PlannedNeutral {
+    /// As the file writes it.
+    fn as_str(&self) -> &str {
+        match self {
+            PlannedNeutral::Origin(plane) => plane.as_str(),
+            PlannedNeutral::Face(name) => name.as_str(),
+            PlannedNeutral::Plane(id, _) => id.as_str(),
+        }
+    }
 }
 
 /// What a feature's element map is named from, for a fillet or chamfer to read its base's:
@@ -3149,6 +3172,38 @@ enum MapSource {
     Named(Arc<ElementMap>),
     /// Its own steps' results, in order.
     Built(Vec<Arc<Built>>),
+}
+
+/// The digest a dress-up's step key holds of what it names (`Step::Dress`'s, `Step::Shell`'s,
+/// and `Step::Draft`'s `names`): SHA-256 of its base's naming key, then each name as written,
+/// its length first (eight bytes, big-endian). A draft's neutral plane follows as written,
+/// after a byte no name's length begins with (0xff), so a face moved between `faces` and
+/// `neutral` is another step; and then, for a plane feature, its normal and offset as placed,
+/// each by its bits (eight bytes, big-endian), so a plane that moves moves the key. An origin
+/// plane's and a face's draft hold no more than they did before planes could be neutral, so
+/// their keys are as they were, byte for byte.
+fn dress_digest(
+    naming: NamingKey,
+    names: &[ElementName],
+    neutral: Option<&PlannedNeutral>,
+) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(naming.0);
+    for name in names {
+        digest.update((name.as_str().len() as u64).to_be_bytes());
+        digest.update(name.as_str().as_bytes());
+    }
+    if let Some(neutral) = neutral {
+        digest.update([0xff]);
+        digest.update((neutral.as_str().len() as u64).to_be_bytes());
+        digest.update(neutral.as_str().as_bytes());
+        if let PlannedNeutral::Plane(_, at) = neutral {
+            for v in at.normal.iter().chain([&at.offset]) {
+                digest.update(v.to_bits().to_be_bytes());
+            }
+        }
+    }
+    digest.finalize().into()
 }
 
 impl Step {
@@ -4286,22 +4341,32 @@ impl Plan {
                 }
                 Made::Fillet { radius } => {
                     let dressing = Dressing::Fillet { radius };
-                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
+                    (own, uses) = plan.dress(
+                        document,
+                        feature,
+                        base_of(&stands),
+                        Dressed::Edges(dressing),
+                    );
                     Some(Naming::Operation(OpCode::Fillet))
                 }
                 Made::Chamfer { distance } => {
                     let dressing = Dressing::Chamfer { distance };
-                    (own, uses) = plan.dress(feature, base_of(&stands), Dressed::Edges(dressing));
+                    (own, uses) = plan.dress(
+                        document,
+                        feature,
+                        base_of(&stands),
+                        Dressed::Edges(dressing),
+                    );
                     Some(Naming::Operation(OpCode::Chamfer))
                 }
                 Made::Shell { thickness, join } => {
                     let shell = Dressed::Shell { thickness, join };
-                    (own, uses) = plan.dress(feature, base_of(&stands), shell);
+                    (own, uses) = plan.dress(document, feature, base_of(&stands), shell);
                     Some(Naming::Operation(OpCode::Shell))
                 }
                 Made::Draft { angle } => {
                     let draft = Dressed::Draft { angle };
-                    (own, uses) = plan.dress(feature, base_of(&stands), draft);
+                    (own, uses) = plan.dress(document, feature, base_of(&stands), draft);
                     Some(Naming::Operation(OpCode::Draft))
                 }
                 Made::Pattern(kind) => {
@@ -5562,11 +5627,14 @@ impl Plan {
             .is_some_and(|planned| planned.waits_on().any(|u| refusals.dead.contains(u)))
     }
 
-    /// The step of a fillet, chamfer, or shell `feature` (the next feature planned), of its base
-    /// `base`, by place (its effective base: the feature whose solid stands for the one it
-    /// names): its steps, and the features it uses.
+    /// The step of a fillet, chamfer, shell, or draft `feature` (the next feature planned), of
+    /// its base `base`, by place (its effective base: the feature whose solid stands for the
+    /// one it names): its steps, and the features it uses. A draft about a plane feature
+    /// drafts about the plane as it's placed: one that isn't placed yet, or can't be, leaves
+    /// it no steps (it waits, or is blocked, on it), as a mirror's does.
     fn dress(
         &mut self,
+        document: &Checked,
         feature: &crate::document::Feature,
         base: Option<usize>,
         dressed: Dressed,
@@ -5592,23 +5660,19 @@ impl Plan {
             .map(|(_, name)| name.clone())
             .collect();
         let neutral = match &feature.operation {
-            Operation::Draft { neutral, .. } => Some(neutral.clone()),
+            Operation::Draft { neutral, .. } => Some(match neutral {
+                PlaneReference::Origin(plane) => PlannedNeutral::Origin(*plane),
+                PlaneReference::Face(name) => PlannedNeutral::Face(name.clone()),
+                PlaneReference::Feature(plane) => {
+                    match placing_of(document, &self.features, plane) {
+                        Ok(at) => PlannedNeutral::Plane(plane.clone(), at),
+                        Err(_) => return (Vec::new(), vec![b]),
+                    }
+                }
+            }),
             _ => None,
         };
-        let mut digest = Sha256::new();
-        digest.update(naming.0);
-        for name in &names {
-            digest.update((name.as_str().len() as u64).to_be_bytes());
-            digest.update(name.as_str().as_bytes());
-        }
-        // A draft's neutral plane as written, after a byte no name's length begins with, so
-        // a face moved between `faces` and `neutral` is another step.
-        if let Some(neutral) = &neutral {
-            digest.update([0xff]);
-            digest.update((neutral.as_str().len() as u64).to_be_bytes());
-            digest.update(neutral.as_str().as_bytes());
-        }
-        let digest: [u8; 32] = digest.finalize().into();
+        let digest = dress_digest(naming, &names, neutral.as_ref());
         let (step, (field, kind)): (Step, Stores) = match dressed {
             Dressed::Edges(dressing) => (
                 Step::Dress {
@@ -7843,8 +7907,9 @@ impl<K: Kernel + 'static> Engine<K> {
     }
 
     /// The element numbers `dress`'s names find in its base feature's solid (a fillet's
-    /// edges, a shell's faces), its map named from `sources` (`Plan::sources`), the names by
-    /// number, and the map; or, for every name that finds none (or an element whose name is
+    /// edges, a shell's or draft's faces), its map named from `sources` (`Plan::sources`),
+    /// the names by number, a draft's neutral face where it names one (found in the same
+    /// call), and the map; or, for every name that finds none (or an element whose name is
     /// unstable, N3), its `reference_broken` error, with candidates (N4, N6).
     fn resolve(
         &self,
@@ -7863,24 +7928,32 @@ impl<K: Kernel + 'static> Engine<K> {
         .entered();
         let Some(map) = plan.map_of(dress.base, sources, known) else {
             return Err(crate::references::Broken::bug(silico_bug(
-                "a fillet's base was built, but its elements couldn't be named",
+                "a dress-up's base was built, but its elements couldn't be named",
             )));
         };
         let Some(feature) = plan.feature_id(dress.feature) else {
             return Err(crate::references::Broken::bug(silico_bug(
-                "a fillet's feature wasn't planned",
+                "a dress-up's feature wasn't planned",
             )));
         };
-        let (elements, names) = crate::references::resolve(
+        let neutral = match &dress.neutral {
+            Some(PlannedNeutral::Face(name)) => {
+                Some((crate::document::NameField::Neutral, name, ElementKind::Face))
+            }
+            _ => None,
+        };
+        let (elements, names, neutral) = crate::references::resolve(
             feature,
             &dress.names,
             (dress.field, dress.kind),
+            neutral,
             &map,
             &|f| plan.maker(f),
         )?;
         Ok(Resolved {
             elements,
             names,
+            neutral,
             map,
         })
     }
@@ -7968,6 +8041,11 @@ impl<K: Kernel + 'static> Engine<K> {
             sources,
         } = *job;
         let bug = |message: &str| Ran::Made(Outcome::Done(Err(silico_bug(message))));
+        // Its faces and its neutral face, found at once, so every broken one is said.
+        let resolved = match self.resolve(plan, dress, sources, known) {
+            Ok(resolved) => resolved,
+            Err(broken) => return Ran::Unresolved(broken),
+        };
         let (Some(feature), Some(base)) =
             (plan.feature_id(dress.feature), plan.feature_id(dress.base))
         else {
@@ -7987,44 +8065,15 @@ impl<K: Kernel + 'static> Engine<K> {
         let Some(on) = inputs.first() else {
             return bug("a draft's step ran before its base was built");
         };
-        let Some(map) = plan.map_of(dress.base, sources, known) else {
-            return bug("a draft's base was built, but its elements couldn't be named");
-        };
-        // Its faces and its neutral face, found at once, so every broken one is said.
-        let mut wanted: Vec<(crate::document::NameField, &ElementName, ElementKind)> = dress
-            .names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| ((dress.field)(i), name, dress.kind))
-            .collect();
-        if let Some(name) = neutral.name() {
-            wanted.push((crate::document::NameField::Neutral, name, ElementKind::Face));
-        }
-        let found = {
-            let _span = tracing::debug_span!("resolve", names = wanted.len()).entered();
-            match crate::references::find(feature, &wanted, &map, &|f| plan.maker(f)) {
-                Ok(found) => found,
-                Err(broken) => return Ran::Unresolved(broken),
-            }
-        };
-        let mut named = EdgeNames::default();
-        for (i, (name, element)) in dress.names.iter().zip(&found).enumerate() {
-            named.insert(element.index, i, name.as_str());
-        }
         // In increasing order, as the kernel hands OCCT them; each face once (two names
         // finding one face draft it once).
-        let faces: Vec<u32> = found
-            .iter()
-            .take(dress.names.len())
-            .map(|element| element.index)
-            .collect::<BTreeSet<u32>>()
-            .into_iter()
-            .collect();
+        let mut faces = resolved.elements;
+        faces.sort_unstable();
         let words = crate::draft::Draft {
             base,
             angle: *written,
-            map: &map,
-            faces: &named,
+            map: &resolved.map,
+            faces: &resolved.names,
         };
         // The base's faces described as the step needs them, each kept once described: face
         // `face`, asked of the kernel with the `count` faces from `first` (at most
@@ -8067,17 +8116,21 @@ impl<K: Kernel + 'static> Engine<K> {
             }
         };
         let neutral = match neutral {
-            crate::document::OriginOrName::Origin(plane) => crate::draft::origin_neutral(*plane),
-            crate::document::OriginOrName::Name(name) => {
-                let Some(element) = found.get(dress.names.len()) else {
+            PlannedNeutral::Origin(plane) => crate::draft::origin_neutral(*plane),
+            PlannedNeutral::Plane(plane, at) => match crate::draft::plane_neutral(plane, at) {
+                Ok(neutral) => neutral,
+                Err(error) => return Ran::Made(Outcome::Done(Err(error))),
+            },
+            PlannedNeutral::Face(name) => {
+                let Some(element) = resolved.neutral else {
                     return bug("a draft's neutral face wasn't found with its faces");
                 };
-                let resolved = match describe(element.index, element.index, 1) {
+                let placed = match describe(element.index, element.index, 1) {
                     Some(Ok(face)) => crate::draft::neutral_face(name, base, &face),
                     Some(Err(error)) => Err(error),
                     None => return Ran::Made(Outcome::Superseded),
                 };
-                match resolved {
+                match placed {
                     Ok(plane) => plane,
                     Err(error) => return Ran::Made(Outcome::Done(Err(error))),
                 }
@@ -8110,14 +8163,23 @@ impl<K: Kernel + 'static> Engine<K> {
                 // Two faces in one plane joined along an edge, where OCCT failed, if the
                 // base's topology and its faces' planes show one: the faces described a batch
                 // at a time, in one request for a base of at most DESCRIBE_BATCH faces, each
-                // batch asked once; a description superseded supersedes the step, asking
-                // nothing more.
+                // batch asked once. A batch fails whole for any one face the kernel can't
+                // describe, so a face of a batch that failed is asked alone, once. A hang, of
+                // a batch or of a face alone, ends the search, asking nothing more: waiting
+                // again for each face would only repeat it. A description superseded
+                // supersedes the step, asking nothing more.
                 let mut superseded = false;
+                let mut hung = false;
                 let mut plane = |face: u32| {
-                    if superseded {
+                    if superseded || hung {
                         return None;
                     }
-                    match describe(face, crate::draft::batch_start(face)?, DESCRIBE_BATCH) {
+                    let batch = describe(face, crate::draft::batch_start(face)?, DESCRIBE_BATCH);
+                    let described = match batch {
+                        Some(Err(error)) if !kept_hang(&error) => describe(face, face, 1),
+                        batch => batch,
+                    };
+                    match described {
                         Some(Ok(description)) => match description.surface {
                             silico_protocol::Surface::Plane { normal, location } => {
                                 Some(crate::draft::Plane {
@@ -8127,7 +8189,10 @@ impl<K: Kernel + 'static> Engine<K> {
                             }
                             _ => None,
                         },
-                        Some(Err(_)) => None,
+                        Some(Err(error)) => {
+                            hung = kept_hang(&error);
+                            None
+                        }
                         None => {
                             superseded = true;
                             None
@@ -12869,6 +12934,52 @@ mod tests {
         assert_ne!(
             shell(2.0, ShellJoin::Arc),
             shell(2.0, ShellJoin::Intersection)
+        );
+    }
+
+    /// A dress-up's digest of what it names, pinned (D7): its base's naming key, then each
+    /// name, its length first; a draft's neutral plane after 0xff, its length first; and a
+    /// plane feature's n and d as placed, by their bits. A fillet's (no neutral), an origin
+    /// plane's draft, and a face's are the digests they were before a plane could be
+    /// neutral. Computed by hand with Python's hashlib from bytes chosen here, not from any
+    /// digest the code makes.
+    #[test]
+    fn a_dress_ups_digest_holds_its_names_its_neutral_and_a_planes_place_by_its_bits() {
+        let name = |text: &str| ElementName::new(text).unwrap();
+        let names = [name("00000000.box.Face1")];
+        let digest = |neutral: Option<&PlannedNeutral>| {
+            crate::hex(&dress_digest(NamingKey([1; 32]), &names, neutral))
+        };
+        assert_eq!(
+            digest(None),
+            "07f55c83d6b2c2ef8e8b295970353d15184f16f8f1e5cad1cc1a9ae7f5d2eb90"
+        );
+        let xy = PlannedNeutral::Origin(crate::document::OriginPlane::Xy);
+        assert_eq!(
+            digest(Some(&xy)),
+            "efdcd815dc115cc4a64769c684a32525e87f4db717a0bc5a12abf34086bd843c"
+        );
+        let face = PlannedNeutral::Face(name("00000000.box.Face5"));
+        assert_eq!(
+            digest(Some(&face)),
+            "8f7413c5b5d9bb23911404e1f0919f98e9375e213caf51e0d5a5daa6323c011d"
+        );
+        let plane = FeatureId::new("w0000001").unwrap();
+        let down = crate::plane::PlaneAt {
+            normal: [0.0, 0.0, -1.0],
+            offset: -5.0,
+        };
+        let up = crate::plane::PlaneAt {
+            normal: [0.0, 0.0, 1.0],
+            offset: 5.0,
+        };
+        assert_eq!(
+            digest(Some(&PlannedNeutral::Plane(plane.clone(), down))),
+            "94f7512cd1d4938b2906ad7899e9a15866310fcccfc9dd77bafdf5b3736e776b"
+        );
+        assert_eq!(
+            digest(Some(&PlannedNeutral::Plane(plane, up))),
+            "267aeac434c3417b952bb9427b38c9a85d5e658623e330eb0b4bd13a1ad07743"
         );
     }
 

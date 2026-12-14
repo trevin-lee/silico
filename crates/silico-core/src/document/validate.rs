@@ -517,7 +517,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         }
         // The planes it names by ID (a sketch's `plane.feature`, a plane's `method.from`, a
-        // mirror's `plane`): each a plane before it, used, not consumed (section 7.2).
+        // mirror's `plane`, a draft's `neutral`): each a plane before it, used, not consumed
+        // (section 7.2).
         for (field, target) in feature.operation.planes() {
             let shown_id = shown(target.as_str());
             match holder(target) {
@@ -608,25 +609,6 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
-                continue;
-            }
-            // A feature's ID as a draft's neutral plane: a plane feature's comes after
-            // construction planes are placed (Fable, 2026-12-13), so none is taken yet.
-            if field == NameField::Neutral
-                && let Some(at) = FeatureId::new(stored.as_str()).and_then(|id| holder(&id))
-            {
-                problems.add(|| {
-                    refuse(
-                        &parameter,
-                        format!(
-                            "neutral, {}, is {}, a {}: a draft's neutral plane is xy, xz, yz, or a planar face by its name, not a feature",
-                            shown(stored.as_str()),
-                            label(at),
-                            features[at].operation.type_name()
-                        ),
-                        "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid".to_owned(),
-                    )
-                });
                 continue;
             }
             // An element of a plane, which has none: a plane is named by its ID. A name that
@@ -1206,8 +1188,8 @@ impl PatternField {
             ),
             NameField::Neutral => (
                 "xy, xz, or yz",
-                "give xy, xz, or yz (the origin's planes), or name a planar face of the base's solid",
-                "name a planar face, as elements or query gives it, or give xy, xz, or yz",
+                "give xy, xz, or yz (the origin's planes), a plane's ID, or name a planar face of the base's solid",
+                "name a planar face, as elements or query gives it, or give xy, xz, yz, or a plane's ID",
             ),
             NameField::Edge(_)
             | NameField::Face
@@ -1260,7 +1242,7 @@ impl PatternField {
                         "a mirror plane is xy, xz, yz, a plane's ID, or a planar face by its name"
                     }
                     NameField::Neutral => {
-                        "a neutral plane is xy, xz, yz, or a planar face by its name"
+                        "a neutral plane is xy, xz, yz, a plane's ID, or a planar face by its name"
                     }
                     _ => {
                         "a plane is built from xy, xz, yz, a plane's ID, or a planar face by its name"
@@ -1609,7 +1591,10 @@ fn helix_turns(
     }
     let least = whole * per_turn + (per_turn + HELIX_PARTS - 1) / HELIX_PARTS;
     let word = if whole == 1 { "turn" } else { "turns" };
-    match extent {
+    // The turn forms' least part turn after the whole ones is offered only where the length
+    // it derives is one the gate takes: P · T within a kilometre, or H / T a nanometre at
+    // least. `pitch_height`'s refusal is its own.
+    let least_taken = match extent {
         HelixExtent::PitchHeight { pitch, .. } => {
             let p = pitch.nm();
             problems.add(|| {
@@ -1637,37 +1622,30 @@ fn helix_turns(
                     },
                 )
             });
+            return;
         }
-        HelixExtent::PitchTurns { .. } | HelixExtent::HeightTurns { .. } => {
-            // The least part turn after the whole ones, offered only where the length it
-            // derives is one the gate takes: P · T within a kilometre, or H / T a
-            // nanometre at least.
-            let least_taken = match extent {
-                HelixExtent::PitchTurns { pitch, .. } => {
-                    i128::from(pitch.nm()) * i128::from(least) <= km * per
-                }
-                HelixExtent::HeightTurns { height, .. } => {
-                    i128::from(least) <= i128::from(height.nm()) * per
-                }
-                HelixExtent::PitchHeight { .. } => true,
-            };
-            let least = Proportion::from_billionths(least);
-            problems.add(|| {
-                refuse(
-                    "extent.turns",
-                    format!(
-                        "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
-                        part_of_turn(rest, per_turn)
-                    ),
-                    match (whole, least_taken) {
-                        (0, _) => format!("make the turns at least {least}"),
-                        (_, true) => format!("make the turns {whole}, or at least {least}"),
-                        (_, false) => format!("make the turns {whole}"),
-                    },
-                )
-            });
+        HelixExtent::PitchTurns { pitch, .. } => {
+            i128::from(pitch.nm()) * i128::from(least) <= km * per
         }
-    }
+        HelixExtent::HeightTurns { height, .. } => {
+            i128::from(least) <= i128::from(height.nm()) * per
+        }
+    };
+    let least = Proportion::from_billionths(least);
+    problems.add(|| {
+        refuse(
+            "extent.turns",
+            format!(
+                "{what} {id}'s last part turn is {} of a turn; a part turn must be at least 0.00001",
+                part_of_turn(rest, per_turn)
+            ),
+            match (whole, least_taken) {
+                (0, _) => format!("make the turns at least {least}"),
+                (_, true) => format!("make the turns {whole}, or at least {least}"),
+                (_, false) => format!("make the turns {whole}"),
+            },
+        )
+    });
 }
 
 /// `rest` of a turn of `pitch`, `0 < rest < pitch` (in nanometres, or a turn's billionths),
