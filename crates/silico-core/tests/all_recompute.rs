@@ -60,6 +60,8 @@ mod adversarial_hole;
 mod adversarial_loft_feature;
 #[path = "adversarial_measure_refusal.rs"]
 mod adversarial_measure_refusal;
+#[path = "adversarial_path_sweep_rebuild.rs"]
+mod adversarial_path_sweep_rebuild;
 #[path = "adversarial_pattern_read.rs"]
 mod adversarial_pattern_read;
 #[path = "adversarial_pattern_rebuild.rs"]

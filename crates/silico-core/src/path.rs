@@ -786,17 +786,19 @@ pub fn gate_refusals(word: &str, label: &str, path: &FeatureId, sketch: &Sketch)
     let roots: Vec<usize> = (0..curves.len()).map(|c| root(&mut piece, c)).collect();
     let firsts: BTreeSet<usize> = roots.iter().copied().collect();
     if firsts.len() > 1 {
+        // Each piece's ends, in one pass over the points (in ID order), so the check takes
+        // time in proportion to the path's curves however many pieces it's in.
+        let mut ends: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for (id, joined) in &at {
+            if let [only] = joined.as_slice() {
+                ends.entry(roots[*only]).or_default().push(point(id));
+            }
+        }
         let mut elements = Vec::new();
         for &first in &firsts {
-            let ends: Vec<String> = at
-                .iter()
-                .filter(|(_, joined)| joined.len() == 1 && roots[joined[0]] == first)
-                .map(|(id, _)| point(id))
-                .collect();
-            if ends.is_empty() {
-                elements.push(curve(curves[first].0));
-            } else {
-                elements.extend(ends);
+            match ends.remove(&first) {
+                Some(piece_ends) => elements.extend(piece_ends),
+                None => elements.push(curve(curves[first].0)),
             }
         }
         refusals.push(refuse(
