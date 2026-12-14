@@ -624,6 +624,8 @@ fn tolerance(
             Operation::Draft { .. } => false,
             // A hole's walls are revolutions: cylinders and cones.
             Operation::Hole { .. } => true,
+            // A loft's walls are ruled or smoothed surfaces between its sections.
+            Operation::Loft { .. } | Operation::LoftCut { .. } => true,
             // A helix's sides are swept surfaces, approximated.
             Operation::Helix { .. } | Operation::HelixCut { .. } => {
                 helix = true;

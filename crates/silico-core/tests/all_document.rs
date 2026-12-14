@@ -156,6 +156,8 @@ mod helix_names;
 mod hole_document;
 #[path = "hole_sizes.rs"]
 mod hole_sizes;
+#[path = "loft_document.rs"]
+mod loft_document;
 #[path = "mass_properties.rs"]
 mod mass_properties;
 #[path = "measures.rs"]

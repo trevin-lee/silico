@@ -237,6 +237,13 @@ pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, 
 /// How to sweep a coil, a spring, or a thread (docs/ports/helix.md), extending
 /// [`SKETCH_FIRST`]: said after [`PLANES`] in `initialize`'s instructions.
 pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none. To fix its turns instead, give the `extent` as `{\"type\": \"pitch_turns\", \"pitch\": P, \"turns\": T, \"reversed\": false}` or `{\"type\": \"height_turns\", \"height\": H, \"turns\": T, \"reversed\": false}`, T to nine decimals, the third value worked out exactly.";
+/// That a pattern or mirror copies a loft (M6.L3): said last in the descriptions
+/// [`PATTERNS`] is in, so each description's old text is its new one's prefix.
+pub const LOFT_COPIES: &str =
+    "`copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.";
+
+/// How to loft a solid through sketches, for the server's instructions.
+pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each on a plane of its own (a `plane`, as above) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`). A pattern or mirror copies a loft as it copies a pad or pocket.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -445,9 +452,10 @@ fn words(command: Command) -> (&'static str, String) {
             IN_A_TRANSACTION,
             READ_CURRENT,
             PLANES,
+            LOFT_COPIES,
         ],
         Command::Plane => &[READ_CURRENT, PLANES],
-        Command::Pattern => &[PATTERNS, READ_CURRENT],
+        Command::Pattern => &[PATTERNS, READ_CURRENT, LOFT_COPIES],
         Command::Begin
         | Command::Commit
         | Command::SetField

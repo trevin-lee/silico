@@ -261,11 +261,10 @@ fn union(before: &Feature, after: &Feature) -> Option<Feature> {
     if union.fingerprint.is_none() {
         union.fingerprint.clone_from(fingerprint);
     }
-    if let (
-        Operation::Pad { base, .. } | Operation::Revolve { base, .. },
-        Operation::Pad { base: other, .. } | Operation::Revolve { base: other, .. },
-    ) = (&mut union.operation, operation)
-        && base.is_none()
+    if let (Some(base), Some(other)) = (
+        union.operation.optional_base_mut(),
+        operation.optional_base(),
+    ) && base.is_none()
     {
         base.clone_from(other);
     }

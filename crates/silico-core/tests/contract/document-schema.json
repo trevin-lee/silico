@@ -54,7 +54,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance.",
+          "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
           "properties": {
             "features": {
               "items": {
@@ -843,6 +843,73 @@
           "type": "object"
         },
         {
+          "description": "`sections`' profiles joined in order by one solid (each section a sketch's one region,\nor its one point, as the first section or the last), ruled between each pair of\nsections when `ruled`, or else one smooth surface through them all, and the last joined\nback to the first when `closed` (which takes three sections or more, none a point, and\n`ruled`); fused with `base`'s solid, if it has one (left out when it has none)\n(docs/ports/loft.md, section 7).",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/FeatureId"
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "ruled": {
+              "type": "boolean"
+            },
+            "sections": {
+              "items": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "maxItems": 1000,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": {
+              "const": "loft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sections",
+            "ruled",
+            "closed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A loft of `sections`, as `loft` makes it, cut from `base`'s solid.",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/FeatureId"
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "ruled": {
+              "type": "boolean"
+            },
+            "sections": {
+              "items": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "maxItems": 1000,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": {
+              "const": "loft_cut",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "base",
+            "sections",
+            "ruled",
+            "closed"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A construction plane, made by `method`, its normal flipped where `reversed` (which\nnever moves it): no solid, referenced by its ID by sketches drawn on it, planes built\non it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).",
           "properties": {
             "method": {
@@ -1377,13 +1444,14 @@
       "type": "string"
     },
     "NamingScheme": {
-      "description": "The naming scheme the document's element names were written under: 5, 6, 7, 8, or 9, and every save writes 9. A document without it was saved before Silico recorded it, and is read as scheme 5.",
+      "description": "The naming scheme the document's element names were written under: 5, 6, 7, 8, 9, or 10, and every save writes 10. A document without it was saved before Silico recorded it, and is read as scheme 5.",
       "enum": [
         5,
         6,
         7,
         8,
-        9
+        9,
+        10
       ]
     },
     "NeutralPlane": {

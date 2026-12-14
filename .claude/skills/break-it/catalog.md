@@ -183,6 +183,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - History capture that asks OCCT per profile vertex on a face with a hole (`BRepFill_Pipe::Edge(spine, vertex)`): OCCT numbers a second wire's vertices globally and finds none ("Vertex not in the Profile"); sweep an annulus whenever a sweep's history is read element by element
 - A time cap measured on simple profiles only (a helix's turns on a disc and a square): the time grows with the profile's edges too; time a 100- or 200-gon at the cap
 - A rule that calls a circle whole when its ends meet within the tolerance: an arc shorter than the tolerance meets it too; give one 5e-8 long and see whether a quarter along it lands a quarter turn away
+- Features of several sketches (lofts) where a rule over all of them lives only in the kernel request's check (two point sections, a point beside a section with a hole): the core sends it, and the refusal comes back in the request's words, naming no section or sketch; try every combination of point and holed sections
 - One rule checked twice, in the core and the kernel, on a "box centre" each takes in its own frame (the sketch's axes, the model's): they differ by factors, not last bits, on a face frame whose x is a projected model axis (a chamfer's corner face square to (1, 1, 1)), so a margin sized for rounding lets the kernel refuse what the core sent
 - A reach bound for a turn taken as the profile's distance from the sketch's origin plus a length: turned about an axis far from that origin (a line 600 m off), the solid reaches the axis's distance plus the profile's from it
 - A "turn short of whole" sliver rule that measures the end against the start moved one pitch (its axial shortfall, at least 1 nm in a nanometre document): with a profile taller than the pitch the start face itself is there, an angle of 2π(1 − f) away, under 1e-7 at a pitch past ~63 times the radius
@@ -223,6 +224,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Patterns of patterns, whole solid each level: every name in the deepest map parses back to the one element it's held for, none held twice, and a dress by the deepest nested name resolves.
 - A feature kind that makes no elements (a construction plane) named as a name's *source*, not its head (`p0000001.pad.Edge(G w0000001.plane.Edge1)`): the head's check words it, but the parser's maker lookup gives none and says "no feature w0000001 before this one" of a feature that is there
 - Reads of a feature whose outcome is `Blocked` by design (a sketch on a plane not yet placed): a blocked outcome carries no errors of its own, so a read's "nor why" fallback answers `internal` with Silico's bug's advice
+- A new list field naming parents (a loft's `sections`) beside the old single one (`sketch`): every walk over parents (removal, suppression, move's children check) must learn it; move each listed parent past its child and see whose words refuse it
 
 ## Files
 
@@ -404,6 +406,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A fake's measure that's exact only for frames whose axes each lie along one model axis (a box of a sketch's box's corners placed): a circle on a frame tilted about X matches the kernel, one tilted about (1, 1, 0) doesn't; test fakes on frames tilted about a diagonal
 - A step's transient failure (worker timeout of the step or of a reference's describe) in one session must not reach the disk cache: a second session on the same cache asks again.
 - Forged counts of `usize::MAX` in a fake's text form, read by `cond.then_some(count + 1)`: `then_some` evaluates its argument even when the condition fails, so the add overflows and panics where `then(|| ..)` would refuse
+- A fake's measure keyed on the tool's step kind (a copies cut that subtracts only a `Sweep` tool): pattern or mirror a cut whose tool is any other step (a loft cut) on the fake and on the real kernel, and compare the volumes
 - A fake's bytes read back checking the request's value rules but not the operation's own refusals that depend on the input (a helix's steepness from its faces' reach): forge a line `answer` would refuse and see the fake take it
 - `FakeKernel::refuse` adds a rule: `refuse(|_| None)` doesn't take back an earlier one, so a "kernel well again" step leaves it refusing; gate the rule on a flag the test turns off. The fake's box faces aren't planes unless a test forges them (`answer_instead`).
 

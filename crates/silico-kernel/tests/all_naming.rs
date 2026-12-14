@@ -45,6 +45,8 @@ mod adversarial_helix_documents;
 mod adversarial_hole_documents;
 #[path = "adversarial_hole_patterns.rs"]
 mod adversarial_hole_patterns;
+#[path = "adversarial_loft_documents.rs"]
+mod adversarial_loft_documents;
 #[path = "adversarial_naming.rs"]
 mod adversarial_naming;
 #[path = "adversarial_patterns.rs"]
@@ -75,6 +77,8 @@ mod history_fixtures;
 mod hole_documents;
 #[path = "hole_patterns.rs"]
 mod hole_patterns;
+#[path = "loft_documents.rs"]
+mod loft_documents;
 #[path = "name_collisions.rs"]
 mod name_collisions;
 #[path = "naming.rs"]

@@ -12,6 +12,7 @@ mod build;
 pub mod freecad;
 mod parse;
 
+pub use build::{LoftPiece, LoftSection, LoftShape};
 #[cfg(test)]
 pub(crate) use parse::makers_read;
 pub use parse::{Maker, NameError};
@@ -31,21 +32,21 @@ use crate::kernel::{BooleanOp, ElementCounts, ElementKind, ElementRef};
 /// this, and its result is kept on disk, so a result another scheme made, from the edges
 /// its names found then, is never taken for this one's (the review found a warm cache
 /// re-pointing a fillet after the cone's numbers changed).
-pub const NAMING_SCHEME: &[u8] = b"silico naming 9\n";
+pub const NAMING_SCHEME: &[u8] = b"silico naming 10\n";
 
 /// The naming scheme's number, the one [`NAMING_SCHEME`] holds: what a document's header
 /// records (`naming`, M4.0) as the scheme its names were written under, and what every
 /// save writes. Bumped with it.
-pub const NAMING_SCHEME_NUMBER: u32 = 9;
+pub const NAMING_SCHEME_NUMBER: u32 = 10;
 
-/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, and 8, of
+/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, and 9, of
 /// which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy form and
 /// three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type word `hole`
-/// and its sources' roles, N12, and scheme 9 the type words `helix` and `helix_cut` and a
-/// source's turn, N13; every older name is a newer scheme's, written alike, naming the same
-/// element). A document of any of them is read with no migration; any other is refused,
-/// naming its `naming`.
-pub const NAMING_SCHEMES_READ: [u32; 5] = [5, 6, 7, 8, NAMING_SCHEME_NUMBER];
+/// and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut` and a
+/// source's turn, N13, and scheme 10 the type words `loft` and `loft_cut`, N14; every older
+/// name is a newer scheme's, written alike, naming the same element). A document of any of
+/// them is read with no migration; any other is refused, naming its `naming`.
+pub const NAMING_SCHEMES_READ: [u32; 6] = [5, 6, 7, 8, 9, NAMING_SCHEME_NUMBER];
 
 /// The scheme a document that records none is read as: 5, the scheme Silico named by when
 /// the header gained `naming` (M4.0). Only documents saved before then lack the field, and
@@ -98,8 +99,14 @@ pub enum OpCode {
     /// A draft's step (docs/ports/draft.md, section 7.5): its input bitten, and every element
     /// of its result kept or modified one from one, so each keeps its base's name (N7) and no
     /// name a draft gives writes its word, which no name reads ([`OpCode::ALL`] leaves it
-    /// out). Last, so the naming keys of the others are as they were.
+    /// out). After the helix's, so the naming keys of those before it are as they were.
     Draft,
+    /// A loft's or loft cut's steps (docs/ports/loft.md, section 3): the loft of its
+    /// sections' profiles, every element of it named from its sections' elements and its
+    /// columns' causes, and its fuse with its base or its cut from it, as a pad's or
+    /// pocket's.
+    Loft,
+    LoftCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -148,7 +155,7 @@ impl From<BooleanOp> for OpCode {
 impl OpCode {
     /// Every operation whose word a name writes, and reads: all but a draft's, whose names
     /// are its base's (docs/ports/draft.md, section 7.5).
-    pub const ALL: [OpCode; 17] = [
+    pub const ALL: [OpCode; 19] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -166,6 +173,8 @@ impl OpCode {
         OpCode::Hole,
         OpCode::Helix,
         OpCode::HelixCut,
+        OpCode::Loft,
+        OpCode::LoftCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -189,6 +198,8 @@ impl OpCode {
             OpCode::Helix => "helix",
             OpCode::HelixCut => "helix_cut",
             OpCode::Draft => "draft",
+            OpCode::Loft => "loft",
+            OpCode::LoftCut => "loft_cut",
         }
     }
 
@@ -213,14 +224,17 @@ impl OpCode {
             | OpCode::Hole
             | OpCode::Helix
             | OpCode::HelixCut
-            | OpCode::Draft => None,
+            | OpCode::Draft
+            | OpCode::Loft
+            | OpCode::LoftCut => None,
         }
     }
 
     /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
-    /// helix cut's), or a hole's, whose revolution of its profile is a sweep too: the only
-    /// tools a pattern copies (N10: a copy marked `C` is of one), each named from its profile
-    /// in one level.
+    /// helix cut's), a hole's, whose revolution of its profile is a sweep too, or a loft's or
+    /// loft cut's: the only tools a pattern copies (N10: a copy marked `C` is of one), each
+    /// named in one level, a sweep's and a hole's from its profile, a loft's from its
+    /// sections' (N14).
     pub fn sweeps(self) -> bool {
         matches!(
             self,
@@ -231,6 +245,8 @@ impl OpCode {
                 | OpCode::Hole
                 | OpCode::Helix
                 | OpCode::HelixCut
+                | OpCode::Loft
+                | OpCode::LoftCut
         )
     }
 
@@ -279,7 +295,9 @@ impl OpCode {
                 | OpCode::Hole
                 | OpCode::Helix
                 | OpCode::HelixCut
-                | OpCode::Draft,
+                | OpCode::Draft
+                | OpCode::Loft
+                | OpCode::LoftCut,
                 _,
             ) => Side::Outside,
         }
@@ -320,6 +338,9 @@ impl OpCode {
             // `makeElementDraft`'s (docs/ports/draft.md, section 3), which only FreeCAD's form
             // of a draft's moved elements writes (`;:M;DFT`): Silico's names them as its base.
             OpCode::Draft => "DFT",
+            // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
+            // as a pad's `XTR` names its fuse or cut (S4).
+            OpCode::Loft | OpCode::LoftCut => "LFT",
         }
     }
 }

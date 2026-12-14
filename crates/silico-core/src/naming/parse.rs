@@ -169,6 +169,8 @@ impl Maker {
             Made::Shell { .. } => Maker::By(OpCode::Shell),
             Made::Draft { .. } => Maker::By(OpCode::Draft),
             Made::Hole => Maker::By(OpCode::Hole),
+            Made::Loft { adds: true } => Maker::By(OpCode::Loft),
+            Made::Loft { adds: false } => Maker::By(OpCode::LoftCut),
             Made::Plane => return None,
         })
     }

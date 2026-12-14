@@ -121,7 +121,7 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, 7, 8, or 9`: the schemes read, as a sentence offers them.
+        // `5, 6, 7, 8, 9, or 10`: the schemes read, as a sentence offers them.
         let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
@@ -718,6 +718,30 @@ pub enum Operation {
         head: HoleHead,
         extent: HoleExtent,
     },
+    /// `sections`' profiles joined in order by one solid (each section a sketch's one region,
+    /// or its one point, as the first section or the last), ruled between each pair of
+    /// sections when `ruled`, or else one smooth surface through them all, and the last joined
+    /// back to the first when `closed` (which takes three sections or more, none a point, and
+    /// `ruled`); fused with `base`'s solid, if it has one (left out when it has none)
+    /// (docs/ports/loft.md, section 7).
+    Loft {
+        #[serde(default)]
+        #[schemars(with = "FeatureId")]
+        base: Option<FeatureId>,
+        #[schemars(length(min = 2, max = 1000))]
+        sections: Vec<FeatureId>,
+        ruled: bool,
+        closed: bool,
+    },
+    /// A loft of `sections`, as `loft` makes it, cut from `base`'s solid.
+    #[serde(rename = "loft_cut")]
+    LoftCut {
+        base: FeatureId,
+        #[schemars(length(min = 2, max = 1000))]
+        sections: Vec<FeatureId>,
+        ruled: bool,
+        closed: bool,
+    },
     /// A construction plane, made by `method`, its normal flipped where `reversed` (which
     /// never moves it): no solid, referenced by its ID by sketches drawn on it, planes built
     /// on it, and mirrors about it (docs/ports/construction-planes.md, section 7.1).
@@ -1253,6 +1277,9 @@ pub enum Made {
     Draft { angle: f64 },
     /// Holes drilled at a sketch's points and cut from its `base` (M6.12).
     Hole,
+    /// Sketches' profiles lofted, and fused with its `base`, if it has one, where it `adds`
+    /// (a loft), or cut from it (a loft cut).
+    Loft { adds: bool },
     /// No solid: a construction plane, placed by the rebuild (Planes 2).
     Plane,
 }
@@ -1369,6 +1396,8 @@ impl Operation {
                 }
             }
             Operation::Hole { .. } => Made::Hole,
+            Operation::Loft { .. } => Made::Loft { adds: true },
+            Operation::LoftCut { .. } => Made::Loft { adds: false },
             Operation::Plane { .. } => Made::Plane,
         }
     }
@@ -1387,6 +1416,7 @@ impl Operation {
             | Made::Shell { .. }
             | Made::Draft { .. }
             | Made::Hole
+            | Made::Loft { .. }
             | Made::Plane => None,
         }
     }
@@ -1417,6 +1447,8 @@ impl Operation {
             | Operation::Shell { .. }
             | Operation::Draft { .. }
             | Operation::Hole { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -1458,14 +1490,17 @@ impl Operation {
             | Operation::Shell { .. }
             | Operation::Draft { .. }
             | Operation::Hole { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => parameter,
         }
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, mirror's, shell's, or hole's `base`, and a
-    /// pad's or revolve's if it has one; none for a primitive or a sketch. (A sketch a feature
-    /// sweeps is used, not consumed: [`sketch`](Self::sketch); nor is an original a pattern
+    /// chamfer's, pocket's, groove's, pattern's, mirror's, shell's, hole's, or loft cut's
+    /// `base`, and a pad's, revolve's, or loft's if it has one; none for a primitive or a
+    /// sketch. (A sketch a feature sweeps or lofts is used, not consumed:
+    /// [`sketches`](Self::sketches); nor is an original a pattern
     /// copies: [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
@@ -1482,11 +1517,13 @@ impl Operation {
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
             | Operation::Draft { base, .. }
-            | Operation::Hole { base, .. } => {
+            | Operation::Hole { base, .. }
+            | Operation::LoftCut { base, .. } => {
                 vec![("base", base)]
             }
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. }
             | Operation::Helix { base, .. } => base.iter().map(|base| ("base", base)).collect(),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
@@ -1499,7 +1536,8 @@ impl Operation {
     }
 
     /// Every feature this one uses: those it consumes ([`inputs`](Self::inputs)), then the
-    /// sketch it sweeps ([`sketch`](Self::sketch)), then, for a sketch on a face, the face's
+    /// sketch it sweeps ([`sketch`](Self::sketch)) or the sections it lofts, in order
+    /// ([`sections`](Self::sections)), then, for a sketch on a face, the face's
     /// own feature ([`FacePlane::feature`](super::FacePlane::feature)), whose edit moves the
     /// face and so the sketch, then the planes it names by ID ([`planes`](Self::planes)), then,
     /// for a plane, the features its names begin with, whose edits move it, then the
@@ -1536,6 +1574,7 @@ impl Operation {
             .into_iter()
             .map(|(_, id)| id.clone())
             .chain(self.sketch().cloned())
+            .chain(self.sections().iter().cloned())
             .chain(face)
             .chain(self.planes().into_iter().map(|(_, id)| id.clone()))
             .chain(named)
@@ -1711,6 +1750,8 @@ impl Operation {
             | Operation::Shell { .. }
             | Operation::Draft { .. }
             | Operation::Hole { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => &[],
         }
     }
@@ -1742,8 +1783,123 @@ impl Operation {
             | Operation::Mirror { .. }
             | Operation::Shell { .. }
             | Operation::Draft { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => None,
         }
+    }
+
+    /// The sketches a loft or loft cut joins (`sections`), in its order; none for another
+    /// feature.
+    pub fn sections(&self) -> &[FeatureId] {
+        match self {
+            Operation::Loft { sections, .. } | Operation::LoftCut { sections, .. } => sections,
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pad { .. }
+            | Operation::Pocket { .. }
+            | Operation::Revolve { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Draft { .. }
+            | Operation::Hole { .. }
+            | Operation::Plane { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. } => &[],
+        }
+    }
+
+    /// Its `base`, for a feature that may be built with none (a pad, revolve, loft, or helix,
+    /// which leave it out when they have none); `None` for a feature whose base is required, or
+    /// that takes none.
+    pub fn optional_base(&self) -> Option<&Option<FeatureId>> {
+        match self {
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. }
+            | Operation::Helix { base, .. } => Some(base),
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pocket { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Draft { .. }
+            | Operation::Hole { .. }
+            | Operation::LoftCut { .. }
+            | Operation::Plane { .. }
+            | Operation::HelixCut { .. } => None,
+        }
+    }
+
+    /// [`Operation::optional_base`], to be changed.
+    pub fn optional_base_mut(&mut self) -> Option<&mut Option<FeatureId>> {
+        match self {
+            Operation::Pad { base, .. }
+            | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. }
+            | Operation::Helix { base, .. } => Some(base),
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pocket { .. }
+            | Operation::Groove { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Draft { .. }
+            | Operation::Hole { .. }
+            | Operation::LoftCut { .. }
+            | Operation::Plane { .. }
+            | Operation::HelixCut { .. } => None,
+        }
+    }
+
+    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, or a
+    /// loft's `sections.N`, in its order.
+    pub fn sketches(&self) -> Vec<(String, &FeatureId)> {
+        self.sketch()
+            .map(|sketch| ("sketch".to_owned(), sketch))
+            .into_iter()
+            .chain(
+                self.sections()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, section)| (format!("sections.{i}"), section)),
+            )
+            .collect()
     }
 
     /// What a revolve, groove, helix, or helix cut turns about; none for another feature.
@@ -1772,6 +1928,8 @@ impl Operation {
             | Operation::Shell { .. }
             | Operation::Draft { .. }
             | Operation::Hole { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -1805,6 +1963,8 @@ impl Operation {
             | Operation::Shell { .. }
             | Operation::Draft { .. }
             | Operation::Hole { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -1839,6 +1999,8 @@ impl Operation {
             Operation::Shell { .. } => "shell",
             Operation::Draft { .. } => "draft",
             Operation::Hole { .. } => "hole",
+            Operation::Loft { .. } => "loft",
+            Operation::LoftCut { .. } => "loft_cut",
             Operation::Plane { .. } => "plane",
             Operation::Helix { .. } => "helix",
             Operation::HelixCut { .. } => "helix_cut",
@@ -1847,7 +2009,7 @@ impl Operation {
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 24] = [
+pub const FEATURE_TYPES: [&str; 26] = [
     "box",
     "cylinder",
     "sphere",
@@ -1869,6 +2031,8 @@ pub const FEATURE_TYPES: [&str; 24] = [
     "shell",
     "draft",
     "hole",
+    "loft",
+    "loft_cut",
     "plane",
     "helix",
     "helix_cut",

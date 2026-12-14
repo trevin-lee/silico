@@ -35,6 +35,8 @@ use crate::{Error, ErrorCode};
 pub(crate) enum Cause {
     /// Its sketch is suppressed.
     Sketch,
+    /// A section it lofts is suppressed: which, by its place in `sections`.
+    Section(usize),
     /// A plane it names by ID is suppressed: which, by its field's path (`plane.feature`,
     /// `method.from`, `plane`; docs/ports/construction-planes.md, section 7.4).
     Plane(&'static str),
@@ -350,10 +352,14 @@ pub(crate) fn effective_inputs(
         .collect()
 }
 
-/// Whether `operation` needs its input `field` to build: every input but a pad's or
-/// revolve's base, which can begin a body.
+/// Whether `operation` needs its input `field` to build: every input but a pad's,
+/// revolve's, or loft's base, which can begin a body.
 pub(crate) fn needs(operation: &Operation, field: &str) -> bool {
-    !(field == "base" && matches!(operation, Operation::Pad { .. } | Operation::Revolve { .. }))
+    !(field == "base"
+        && matches!(
+            operation,
+            Operation::Pad { .. } | Operation::Revolve { .. } | Operation::Loft { .. }
+        ))
 }
 
 /// The suppressed feature the feature at `at` is a dependent of, if it's one, by its place
@@ -378,6 +384,13 @@ pub(crate) fn suppressed_parent(
         && suppressed(sketch)
     {
         return Some((sketch, Cause::Sketch));
+    }
+    for (k, section) in feature.operation.sections().iter().enumerate() {
+        if let Some(p) = before(section)
+            && suppressed(p)
+        {
+            return Some((p, Cause::Section(k)));
+        }
     }
     for (field, plane) in feature.operation.planes() {
         if let Some(p) = before(plane)
@@ -577,6 +590,7 @@ pub(crate) fn unsuppressed_dependent(
     };
     let (parameter, why) = match cause {
         Cause::Sketch => ("sketch".to_owned(), format!("its sketch {p} {is}")),
+        Cause::Section(k) => (format!("sections.{k}"), format!("its section {p} {is}")),
         Cause::Plane(field) => (field.to_owned(), format!("its {field} {p} {is}")),
         Cause::Names(field) => (
             field.to_string(),
@@ -745,6 +759,7 @@ fn unsuppressing(
             };
             let before = |id: &FeatureId| place(id).filter(|&p| p < w);
             direct.extend(feature.operation.sketch().and_then(before));
+            direct.extend(feature.operation.sections().iter().filter_map(before));
             direct.extend(
                 feature
                     .operation
@@ -1076,6 +1091,13 @@ mod tests {
         {
             return Some((sketch, Cause::Sketch));
         }
+        for (k, section) in feature.operation.sections().iter().enumerate() {
+            if let Some(p) = before(section)
+                && suppressed(p)
+            {
+                return Some((p, Cause::Section(k)));
+            }
+        }
         let made = makers(features, feature, &before);
         for &(i, maker) in &made {
             if suppressed(maker) {
@@ -1169,6 +1191,7 @@ mod tests {
                 };
                 let before = |id: &FeatureId| place(id).filter(|&p| p < w);
                 direct.extend(feature.operation.sketch().and_then(before));
+                direct.extend(feature.operation.sections().iter().filter_map(before));
                 direct.extend(
                     makers(features, feature, &before)
                         .into_iter()

@@ -279,6 +279,10 @@ pub fn removal_refusals(checked: &Checked, id: &FeatureId, listed: usize) -> Ref
             .with_parameter("feature")
             .with_suggestion(match why {
                 Child::Sketch => format!("remove {} first", child.id),
+                Child::Section => format!(
+                    "remove {} first, or take {} out of its sections",
+                    child.id, removed.id
+                ),
                 Child::Plane(field) => format!(
                     "remove {} first, or set its {field} to another plane",
                     child.id
@@ -369,6 +373,14 @@ pub fn move_feature(
     {
         return Err(come_before(moving, sketch, "which it uses as its sketch"));
     }
+    if let Some(section) = moving
+        .operation
+        .sections()
+        .iter()
+        .find(|section| others(section).is_some_and(|p| p >= place_to))
+    {
+        return Err(come_before(moving, section, "which it lofts as a section"));
+    }
     if let Some((_, tool)) = moving
         .operation
         .inputs()
@@ -401,7 +413,12 @@ pub fn move_feature(
     // rule's to refuse (open item 2b), below: a stored name whose makers its base was built
     // from must keep them.
     if let Some((child, why)) = children(document, &index, id)
-        .filter(|(_, why)| matches!(why, Child::Sketch | Child::Plane(_) | Child::Copies))
+        .filter(|(_, why)| {
+            matches!(
+                why,
+                Child::Sketch | Child::Section | Child::Plane(_) | Child::Copies
+            )
+        })
         .find(|(child, _)| others(&child.id).is_some_and(|p| p < place_to))
     {
         let (which, suggestion) = match why {
@@ -778,10 +795,15 @@ impl<'a> Lineage<'a> {
         }
         let mut users: BTreeMap<&'a FeatureId, BTreeSet<usize>> = BTreeMap::new();
         for (at, feature) in features.iter().enumerate() {
-            if let Some(sketch) = feature.operation.sketch()
-                && let Some(Some((walk, _))) = spans.get(at)
-            {
-                users.entry(sketch).or_default().insert(*walk);
+            if let Some(Some((walk, _))) = spans.get(at) {
+                for sketch in feature
+                    .operation
+                    .sketch()
+                    .into_iter()
+                    .chain(feature.operation.sections())
+                {
+                    users.entry(sketch).or_default().insert(*walk);
+                }
             }
         }
         Lineage {
@@ -816,6 +838,7 @@ impl<'a> Lineage<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Child {
     Sketch,
+    Section,
     Plane(&'static str),
     Names,
     Copies,
@@ -826,6 +849,7 @@ impl Child {
     fn why(self, parent: &FeatureId) -> String {
         match self {
             Child::Sketch => format!("uses {parent} as its sketch"),
+            Child::Section => format!("lofts {parent} as a section"),
             Child::Plane(field) => format!("uses {parent} as its {field}"),
             Child::Names => format!("names {parent}'s elements"),
             Child::Copies => format!("copies {parent}"),
@@ -848,6 +872,8 @@ fn children<'a>(
         .filter_map(move |f| {
             if f.operation.sketch() == Some(id) {
                 Some((f, Child::Sketch))
+            } else if f.operation.sections().contains(id) {
+                Some((f, Child::Section))
             } else if let Some((field, _)) = f
                 .operation
                 .planes()
@@ -894,9 +920,11 @@ fn names_instead(operation: &Operation) -> &'static str {
         | Operation::Pocket { .. }
         | Operation::Revolve { .. }
         | Operation::Groove { .. }
+        | Operation::Hole { .. }
+        | Operation::Loft { .. }
+        | Operation::LoftCut { .. }
         | Operation::Helix { .. }
-        | Operation::HelixCut { .. }
-        | Operation::Hole { .. } => "edges to names of other features' elements",
+        | Operation::HelixCut { .. } => "edges to names of other features' elements",
     }
 }
 
@@ -1007,13 +1035,10 @@ fn has_base_field(operation: &Operation) -> bool {
     !input_fields(operation).is_empty()
 }
 
-/// Whether its `base` may be left out: a pad's, a revolve's, or a helix's, which can begin a
-/// body.
+/// Whether its `base` may be left out: a pad's, a revolve's, a loft's, or a helix's, which
+/// can begin a body.
 fn base_optional(operation: &Operation) -> bool {
-    matches!(
-        operation,
-        Operation::Pad { .. } | Operation::Revolve { .. } | Operation::Helix { .. }
-    )
+    operation.optional_base().is_some()
 }
 
 /// Its `base` and `tool` fields, each with what it names.
@@ -1032,9 +1057,11 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Mirror { base, .. }
         | Operation::Shell { base, .. }
         | Operation::Draft { base, .. }
-        | Operation::Hole { base, .. } => vec![("base", Some(base))],
+        | Operation::Hole { base, .. }
+        | Operation::LoftCut { base, .. } => vec![("base", Some(base))],
         Operation::Pad { base, .. }
         | Operation::Revolve { base, .. }
+        | Operation::Loft { base, .. }
         | Operation::Helix { base, .. } => vec![("base", base.as_ref())],
         Operation::Box { .. }
         | Operation::Cylinder { .. }
@@ -1064,7 +1091,8 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::Mirror { base, .. }
             | Operation::Shell { base, .. }
             | Operation::Draft { base, .. }
-            | Operation::Hole { base, .. },
+            | Operation::Hole { base, .. }
+            | Operation::LoftCut { base, .. },
             "base",
         ) => {
             if let Some(to) = to {
@@ -1084,6 +1112,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
         (
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
+            | Operation::Loft { base, .. }
             | Operation::Helix { base, .. },
             "base",
         ) => *base = to,

@@ -83,7 +83,7 @@ fn every_feature_type_reads_and_writes_on_one_line() {
     let text = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 9,
+  "naming": 10,
   "features": [
     {"id": "00000000", "type": "sphere", "v": 1, "name": "S", "position": [1, 2, 3], "radius": 0.000001},
     {"id": "11111111", "type": "cone", "v": 1, "name": "C", "position": [0, 0, 0], "radius1": 5, "radius2": 0, "height": 7.25},
@@ -128,7 +128,7 @@ fn every_feature_type_reads_and_writes_on_one_line() {
 
 #[test]
 fn a_document_with_no_features_writes_an_empty_array() {
-    let text = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 9,\n  \"features\": []\n}\n";
+    let text = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 10,\n  \"features\": []\n}\n";
     let document = read(text.as_bytes()).unwrap();
     assert!(document.features.is_empty());
     assert_eq!(write(&document).unwrap(), text);
@@ -177,7 +177,7 @@ fn any_spelling_of_the_same_document_writes_the_same_canonical_bytes() {
     let tidy = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 9,
+  "naming": 10,
   "features": [
     {"id": "m3tq8v0z", "type": "cut", "v": 1, "name": "Hole", "base": "k7f2qx3m", "tool": "a91cw0de", "note": "Clearance for an M5 bolt"}
   ]
@@ -304,10 +304,10 @@ fn a_value_that_doesnt_fit_is_refused_naming_its_feature_field_and_place() {
         ),
         (
             "\"type\": \"cut\"",
-            "\"type\": \"loft\"",
+            "\"type\": \"knurl\"",
             Some("m3tq8v0z"),
             Some("type"),
-            "\"loft\" isn't a feature type",
+            "\"knurl\" isn't a feature type",
             "line 8",
         ),
         (
@@ -738,6 +738,18 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             diameter: Length::from_nm(6_000_000),
             head: silico_core::document::HoleHead::None,
             extent: silico_core::document::HoleExtent::ThroughAll { reversed: false },
+        },
+        Operation::Loft {
+            base: None,
+            sections: vec![id("00000000"), id("00000001")],
+            ruled: false,
+            closed: false,
+        },
+        Operation::LoftCut {
+            base: id("00000000"),
+            sections: vec![id("00000001"), id("00000002"), id("00000003")],
+            ruled: true,
+            closed: true,
         },
         Operation::Plane {
             method: silico_core::document::PlaneMethod::Angle {

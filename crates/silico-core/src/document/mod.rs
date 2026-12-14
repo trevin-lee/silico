@@ -239,6 +239,9 @@ fn smaller(feature: &Feature) -> &'static str {
         Operation::Shell { .. } => "remove fewer faces, or shorten this feature's name or note",
         Operation::Draft { .. } => "draft fewer faces, or shorten this feature's name or note",
         Operation::Plane { .. } => "shorten this plane's names, its name, or its note",
+        Operation::Loft { .. } | Operation::LoftCut { .. } => {
+            "loft fewer sections, or shorten this feature's name or note"
+        }
         Operation::LinearPattern { .. } | Operation::PolarPattern { .. } => {
             "skip fewer instances, or shorten this feature's name or note"
         }
