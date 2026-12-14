@@ -740,6 +740,51 @@ fn a_sound_helixs_entry_of_a_part_turn_is_a_hit() {
     assert_eq!(cached.shape.brep(), fresh.shape.brep());
 }
 
+// Review, M6.S4: a path sweep's entry is checked as the worker's reply is (its history
+// paired with its path and judged by the path sweep's rule, `History::checked_path_sweep`),
+// but nothing showed it. Expected: an entry whose history holds together but can't be
+// paired, its first path curve generating no wall, is a miss, the sweep run again and its
+// history the kernel's; and a sound entry a hit.
+#[test]
+fn a_path_sweeps_entry_whose_history_cant_be_paired_is_a_miss() {
+    use super::path_sweeps::{annulus, path_sweep, tube_path};
+    let dir = Scratch::new("forged-path-sweep");
+    let path = tube_path(20.0, 10.0, 30.0);
+    let sweep = path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow");
+    let text = sweeps::document(&[&annulus(), &path, &sweep]);
+    let session = || {
+        Recompute::with_cache(FakeKernel::new(2).unwrap(), cache::cache(&dir.0))
+            .with_sketches(FakeSketches::new())
+    };
+    let first = session();
+    let model = published(&first, checked(&text));
+    let sent = calls(&first);
+    assert!(sent.contains(&"Sweep"), "{sent:?}");
+    let (key, fresh) = built(&model, "e0000001");
+    drop(first);
+    // A sound entry: a hit, no kernel call.
+    let again = session();
+    let model = published(&again, checked(&text));
+    assert!(calls(&again).is_empty(), "{:?}", calls(&again));
+    assert_eq!(built(&model, "e0000001").1.history, fresh.history);
+    drop(again);
+    // The path's first curve, na000001, generates the walls along it; one that generates
+    // none still holds together, but isn't a sweep along that path.
+    let entry_at = entry_path(&dir.0, &key);
+    let mut entry = decode(&std::fs::read(&entry_at).unwrap());
+    let history = entry.history.as_mut().expect("a sweep has a history");
+    let curve = &mut history.inputs[1].edges[0];
+    assert!(!curve.generated.is_empty());
+    curve.generated.clear();
+    assert_eq!(history.validate(2), Ok(()));
+    assert!(history.checked_path_sweep(false).is_err());
+    std::fs::write(&entry_at, encode(&dir.0, &entry)).unwrap();
+    let next = session();
+    let model = published(&next, checked(&text));
+    assert_eq!(calls(&next), ["Sweep"]);
+    assert_eq!(built(&model, "e0000001").1.history, fresh.history);
+}
+
 // Once: an entry's checksum was a bare SHA-256, and its key a hash of public parts (the
 // kernel's identity, the same for every user of a release, the platform, and the document's
 // steps), so anyone could write an entry every check passes. A `.silico-cache/` committed

@@ -3,12 +3,15 @@
 //! fillet on a rail, found again by its two-source name after the path's later curves are
 //! edited, and on the end rim, following the end when a tangent line is added there, each
 //! checked by the solid's volume worked by hand; S8's and S8b's names written out exactly,
-//! and S8b's again with its points' IDs permuted, every name the same. Sketches are solved
-//! as stored, by the fake sketch solver.
+//! and S8b's again with its points' IDs permuted, every name the same; each rail's name
+//! on its own path curve and each section edge's at its own joint; and FreeCAD's
+//! TestPipe and element-map pipe cases, by hand. Sketches are solved as stored, by the
+//! fake sketch solver.
 
 use super::close::assert_close;
 use super::helices::fillet;
 use super::helix_built::{built, id};
+use super::path_sweeps::{annulus, arc, line, path_sweep, point, tube_path};
 use super::pattern_docs::{failure, map, names, summary};
 use super::sweeps::{circles, polygon, rectangle, sketch_of};
 
@@ -23,65 +26,10 @@ use silico_protocol::EdgeDescription;
 /// values hold to 1e-7).
 const VOLUME: f64 = 1e-7;
 
-fn point(id: &str, x: f64, y: f64) -> String {
-    format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
-}
-
-fn line(id: &str, from: &str, to: &str) -> String {
-    format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": false}}"#)
-}
-
-fn arc(id: &str, center: &str, start: &str, end: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "center": "{center}", "start": "{start}", "end": "{end}", "construction": false}}"#
-    )
-}
-
 /// Sweep `e0000001` of `type_name`, `base` if any, profile s0000001 along s0000002.
 fn sweep(type_name: &str, base: Option<&str>) -> String {
-    let base = base.map_or(String::new(), |b| format!(r#""base": "{b}", "#));
-    format!(
-        r#"{{"id": "e0000001", "type": "{type_name}", "v": 1, "name": "Sweep", {base}"sketch": "s0000001", "path": "s0000002", "orientation": "follow"}}"#
-    )
-}
-
-/// The path of the note's tube on XZ: up from the origin `first` (na000001, pa000001 to
-/// pa000002), a quarter arc r `radius` about (−`radius`, `first`) turning toward −x
-/// (aa000001, to pa000004), and on along −x `last` (na000002, to pa000005).
-fn path(first: f64, radius: f64, last: f64) -> String {
-    sketch_of(
-        "s0000002",
-        "xz",
-        &[
-            point("pa000001", 0.0, 0.0),
-            point("pa000002", 0.0, first),
-            point("pa000003", -radius, first),
-            point("pa000004", -radius, first + radius),
-            point("pa000005", -radius - last, first + radius),
-        ],
-        &[
-            line("na000001", "pa000001", "pa000002"),
-            line("na000002", "pa000004", "pa000005"),
-        ],
-        &[],
-        &[arc("aa000001", "pa000003", "pa000002", "pa000004")],
-    )
-}
-
-/// S11's annulus about the origin on XY, r 2 and r 1, its area 3π.
-fn annulus() -> String {
-    sketch_of(
-        "s0000001",
-        "xy",
-        &[point("pc000001", 0.0, 0.0)],
-        &[],
-        &[
-            r#"{"id": "ca000001", "center": "pc000001", "radius": 2, "construction": false}"#
-                .to_owned(),
-            r#"{"id": "ca000002", "center": "pc000001", "radius": 1, "construction": false}"#
-                .to_owned(),
-        ],
-        &[],
+    path_sweep(
+        "e0000001", type_name, base, "s0000001", "s0000002", "follow",
     )
 }
 
@@ -98,7 +46,7 @@ fn square() -> String {
 #[test]
 fn a_tube_along_a_line_an_arc_and_a_line_sweeps_three_pi_times_its_length() {
     // 3π along 20 + 5π + 30: 3π(50 + 5π).
-    let model = built(&[annulus(), path(20.0, 10.0, 30.0), sweep("sweep", None)]);
+    let model = built(&[annulus(), tube_path(20.0, 10.0, 30.0), sweep("sweep", None)]);
     let s = summary(&model, "e0000001");
     assert!(s.valid);
     assert_close("tube", s.volume, 3.0 * PI * (50.0 + 5.0 * PI), VOLUME);
@@ -120,7 +68,7 @@ fn a_sweep_cut_through_a_pad_removes_what_lies_inside_it() {
             r#"{"type": "one_side", "length": 40, "reversed": false}"#,
         ),
         circles("s0000001", "xy", &[([0.0, 0.0], 1.0)]),
-        path(20.0, 10.0, 30.0),
+        tube_path(20.0, 10.0, 30.0),
         sweep("sweep_cut", Some("p0000001")),
     ]);
     let s = summary(&model, "e0000001");
@@ -195,21 +143,21 @@ fn a_fillet_on_a_rail_stays_on_it_as_the_path_is_edited() {
     let quarter = PI / 2.0;
     // The path as drawn: 20 up, the arc r 10, 30 on. The corner (1, 1) is on the arc's
     // outside: the arc's centre is at −x, and the profile's +x stays outward along it.
-    let model = built(&filleted(path(20.0, 10.0, 30.0)));
+    let model = built(&filleted(tube_path(20.0, 10.0, 30.0)));
     assert_fillet(
         "as drawn",
         &model,
         filleted_volume(50.0, &[(10.0, quarter, true)]),
     );
     // The last line 45.
-    let model = built(&filleted(path(20.0, 10.0, 45.0)));
+    let model = built(&filleted(tube_path(20.0, 10.0, 45.0)));
     assert_fillet(
         "the last line 45",
         &model,
         filleted_volume(65.0, &[(10.0, quarter, true)]),
     );
     // The arc r 15.
-    let model = built(&filleted(path(20.0, 15.0, 30.0)));
+    let model = built(&filleted(tube_path(20.0, 15.0, 30.0)));
     assert_fillet(
         "the arc r 15",
         &model,
@@ -308,7 +256,7 @@ fn a_fillet_on_the_end_rim_follows_the_end_when_a_tangent_line_is_added() {
     let rim = "e0000001.sweep.Edge(G s0000001.sketch.Edge.na000003)";
     let (area, _) = spandrel(0.25);
     let tube = |extended: bool| {
-        let drawn = path(20.0, 10.0, 30.0);
+        let drawn = tube_path(20.0, 10.0, 30.0);
         let drawn = if extended {
             // A line on along −x from the end, 10: the end at (−50, 30), and pa000005 a
             // joint.
@@ -524,7 +472,7 @@ fn s8bs_names_are_its_curves_and_joints_whichever_point_is_least() {
 
 #[test]
 fn each_sweep_rebuilt_twice_gives_the_same_bytes_and_names() {
-    let features = [annulus(), path(20.0, 10.0, 30.0), sweep("sweep", None)];
+    let features = [annulus(), tube_path(20.0, 10.0, 30.0), sweep("sweep", None)];
     let a = built(&features);
     let b = built(&features);
     let bytes = |model: &Model| match model.outcome(&id("e0000001")) {
@@ -536,11 +484,175 @@ fn each_sweep_rebuilt_twice_gives_the_same_bytes_and_names() {
     // And a refusal, twice the same.
     let tight = [
         annulus().replace(r#""radius": 2"#, r#""radius": 12"#),
-        path(20.0, 10.0, 30.0),
+        tube_path(20.0, 10.0, 30.0),
         sweep("sweep", None),
     ];
     assert_eq!(
         format!("{:?}", failure(&built(&tight), "e0000001")),
         format!("{:?}", failure(&built(&tight), "e0000001"))
     );
+}
+
+/// The square's corners, each with where it lies on the profile's plane.
+const CORNERS: [(&str, f64, f64); 4] = [
+    ("pa000001", -1.0, -1.0),
+    ("pa000002", 1.0, -1.0),
+    ("pa000003", 1.0, 1.0),
+    ("pa000004", -1.0, 1.0),
+];
+
+#[track_caller]
+fn assert_at(what: &str, got: [f64; 3], want: [f64; 3]) {
+    for (axis, (g, w)) in got.iter().zip(want).enumerate() {
+        assert!(
+            (g - w).abs() < 1e-6,
+            "{what}: axis {axis}: {got:?} against {want:?}"
+        );
+    }
+}
+
+#[test]
+fn each_rail_name_lies_along_its_own_path_curve() {
+    // Review, M6.S4: the square along the tube's path, 20 up z, the quarter arc r 10 about
+    // (−10, ·, 20) toward −x, and 30 on along −x. Its corner (x, y) rides up the first line
+    // at (x, y, z), round the arc at x + 10 from its axis, and, the profile's x turned to
+    // +z, along the last line at (·, y, 30 + x). Each rail named from a corner and a path
+    // curve has its middle on that curve's stretch: a name moved to another curve's rail
+    // is off by metres.
+    let model = built(&[square(), tube_path(20.0, 10.0, 30.0), sweep("sweep", None)]);
+    let rail = |corner: &str, curve: &str| {
+        edge_named(
+            &model,
+            "e0000001",
+            &format!(
+                "e0000001.sweep.Edge(G s0000001.sketch.Vertex.{corner}, G s0000002.sketch.Edge.{curve})"
+            ),
+        )
+        .middle
+    };
+    for (corner, x, y) in CORNERS {
+        assert_at(corner, rail(corner, "na000001"), [x, y, 10.0]);
+        assert_at(corner, rail(corner, "na000002"), [-25.0, y, 30.0 + x]);
+        // Round the arc: at its corner's distance from the axis, strictly inside the
+        // quarter turn (its parameter's middle needn't be the angle's).
+        let m = rail(corner, "aa000001");
+        let (dx, dz) = (m[0] + 10.0, m[2] - 20.0);
+        let reach = (dx * dx + dz * dz).sqrt();
+        assert!((reach - (10.0 + x)).abs() < 1e-6, "{corner}: {m:?}");
+        assert!((m[1] - y).abs() < 1e-6, "{corner}: {m:?}");
+        assert!(m[0] > -10.0 + 1e-3 && m[2] > 20.0 + 1e-3, "{corner}: {m:?}");
+    }
+}
+
+#[test]
+fn each_section_edge_name_lies_at_its_own_joint() {
+    // The same sweep's section edges: the square's sides where the path's curves meet, at
+    // pa000002, (0, ·, 20), and at pa000004, (−10, ·, 30), where the profile's x has
+    // turned to +z. A side's middle (x, y) lies at (x, y, 20) at the first and at
+    // (−10, y, 30 + x) at the second.
+    let model = built(&[square(), tube_path(20.0, 10.0, 30.0), sweep("sweep", None)]);
+    let sides = [
+        ("na000001", 0.0, -1.0),
+        ("na000002", 1.0, 0.0),
+        ("na000003", 0.0, 1.0),
+        ("na000004", -1.0, 0.0),
+    ];
+    for (side, x, y) in sides {
+        let at = |joint: &str| {
+            edge_named(
+                &model,
+                "e0000001",
+                &format!(
+                    "e0000001.sweep.Edge(G s0000002.sketch.Vertex.{joint}, G s0000001.sketch.Edge.{side})"
+                ),
+            )
+            .middle
+        };
+        assert_at(side, at("pa000002"), [x, y, 20.0]);
+        assert_at(side, at("pa000004"), [-10.0, y, 30.0 + x]);
+    }
+}
+
+// --- FreeCAD's tests (docs/ports/sweep.md, section 5) -------------------------------------
+
+/// FreeCAD's spine in its tests: a line 1 long up the sketch's y on XZ, which is +z.
+fn unit_spine(id: &str) -> String {
+    sketch_of(
+        id,
+        "xz",
+        &[point("pa000001", 0.0, 0.0), point("pa000002", 0.0, 1.0)],
+        &[line("na000001", "pa000001", "pa000002")],
+        &[],
+        &[],
+    )
+}
+
+#[track_caller]
+fn assert_every_element_named(model: &Model, feature: &str, counts: [u32; 3]) {
+    let s = summary(model, feature);
+    assert_eq!([s.faces, s.edges, s.vertices], counts);
+    let map = map(model, feature);
+    assert_eq!(
+        map.iter().count() as u32,
+        counts.iter().sum::<u32>(),
+        "{:#?}",
+        names(&map)
+    );
+    assert!(map.iter().all(|(_, names)| !names.is_empty()));
+}
+
+#[test]
+fn freecads_element_map_pipe_is_a_unit_cube_every_element_named() {
+    // testPartDesignElementMapPipe: the unit square at the origin on XY along the unit
+    // spine: a cube, volume 1, its box (0, 0, 0) to (1, 1, 1), 6/12/8, 26 names.
+    let model = built(&[
+        rectangle("s0000001", "xy", [0.0, 0.0], 1.0, 1.0),
+        unit_spine("s0000002"),
+        sweep("sweep", None),
+    ]);
+    let s = summary(&model, "e0000001");
+    assert!(s.valid);
+    assert_close("pipe", s.volume, 1.0, VOLUME);
+    let [low, high] = s.bounds.unwrap();
+    assert_at("low", low, [0.0; 3]);
+    assert_at("high", high, [1.0; 3]);
+    assert_every_element_named(&model, "e0000001", [6, 12, 8]);
+}
+
+#[test]
+fn freecads_element_map_sub_pipe_cuts_a_unit_cube_from_a_box_every_element_named() {
+    // testPartDesignElementMapSubPipe: the same sweep cut from a 10 mm box at the origin:
+    // 1000 − 1 = 999, its box the box's, 9/21/14 (the cube's corner taken: three faces
+    // more, nine edges, seven vertices), 44 names.
+    let model = built(&[
+        super::sweeps::box_at("k0000001", [0.0; 3], 10.0, 10.0, 10.0),
+        rectangle("s0000001", "xy", [0.0, 0.0], 1.0, 1.0),
+        unit_spine("s0000002"),
+        sweep("sweep_cut", Some("k0000001")),
+    ]);
+    let s = summary(&model, "e0000001");
+    assert!(s.valid);
+    assert_close("sub pipe", s.volume, 999.0, VOLUME);
+    let [low, high] = s.bounds.unwrap();
+    assert_at("low", low, [0.0; 3]);
+    assert_at("high", high, [10.0; 3]);
+    assert_every_element_named(&model, "e0000001", [9, 21, 14]);
+}
+
+#[test]
+fn freecads_simple_subtractive_pipe_bores_a_unit_cylinder_through_a_plate() {
+    // TestPipe.testSimpleSubtractivePipeCase: a circle r 1 at the origin along the unit
+    // spine, cut from a pad of the 10 × 10 square about the origin, 1 thick: 100 − π, a
+    // plate with a hole through it, 7/15/10 (the bore one face with its seam).
+    let model = built(&[
+        rectangle("s0000003", "xy", [-5.0, -5.0], 10.0, 10.0),
+        super::sweeps::pad("p0000001", None, "s0000003", &super::sweeps::one_side("1")),
+        circles("s0000001", "xy", &[([0.0, 0.0], 1.0)]),
+        unit_spine("s0000002"),
+        sweep("sweep_cut", Some("p0000001")),
+    ]);
+    let s = summary(&model, "e0000001");
+    assert!(s.valid);
+    assert_close("subtractive pipe", s.volume, 100.0 - PI, VOLUME);
+    assert_eq!([s.faces, s.edges, s.vertices], [7, 15, 10]);
 }

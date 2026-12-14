@@ -5,7 +5,7 @@
 //! as `tests/determinism/check-sweep-hand.py` has it, so the core refuses what OCCT would
 //! build wrong before the kernel is asked.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{
@@ -394,10 +394,14 @@ impl Scene<'_> {
         elements: Vec<String>,
         suggestion: &str,
     ) -> Error {
+        // A closed path's refusals name its every curve: the first [`PROBLEMS_LISTED`], and
+        // how many.
+        let total = elements.len() as u64;
         Error::new(ErrorCode::InvalidInput, message)
             .with_feature(self.sweeping.feature.as_str())
             .with_parameter(parameter)
-            .with_elements(elements)
+            .with_elements(elements.into_iter().take(PROBLEMS_LISTED))
+            .with_elements_total(total)
             .with_suggestion(suggestion)
     }
 
@@ -682,156 +686,28 @@ impl Run {
 }
 
 /// What the gate refuses of `sketch`, sketch `path`, as the path of sweep `label` (a `word`,
-/// `sweep` or `sweep cut`), from its text alone (docs/ports/sweep.md, §7, the gate's table),
-/// every one at once: no curve but construction; a point three or more of its curves meet
-/// at, a branch; and its curves in more than one piece, by the points they share. Each an
-/// `invalid_input` error naming the feature and its `path`, and the points at fault, each in
-/// the path's sketch (`s.sketch.Vertex.<id>`), the first [`PROBLEMS_LISTED`] and their
-/// total: a branch's points; for pieces, each piece's ends (its points on one curve), or,
-/// for a piece with none (a loop, a circle), its curve with the least ID. Whether the curves
-/// as solved meet where they share no point, and how they turn where they meet, is the
-/// rebuild's (`profile::chain`, [`place`]).
-pub fn gate_refusals(word: &str, label: &str, path: &FeatureId, sketch: &Sketch) -> Vec<Error> {
-    let refuse = |message: String, elements: Vec<String>, suggestion: String| {
-        let total = elements.len() as u64;
-        Error::new(ErrorCode::InvalidInput, message)
-            .with_feature(label)
-            .with_parameter("path")
-            .with_elements(elements.into_iter().take(PROBLEMS_LISTED))
-            .with_elements_total(total)
-            .with_suggestion(suggestion)
-    };
-    let point = |id: &ElementId| Sweeping::named(path, ElementKind::Vertex, id);
-    let curve = |id: &ElementId| Sweeping::named(path, ElementKind::Edge, id);
-    // Its curves that aren't construction, by ID, each with its ends (none for a circle).
-    let mut curves: Vec<(&ElementId, Option<[&ElementId; 2]>)> = sketch
-        .lines
-        .iter()
-        .filter(|l| !l.construction)
-        .map(|l| (&l.id, Some([&l.from, &l.to])))
-        .chain(
-            sketch
-                .arcs
-                .iter()
-                .filter(|a| !a.construction)
-                .map(|a| (&a.id, Some([&a.start, &a.end]))),
-        )
-        .chain(
-            sketch
-                .circles
-                .iter()
-                .filter(|c| !c.construction)
-                .map(|c| (&c.id, None)),
-        )
-        .collect();
-    curves.sort_by(|a, b| a.0.cmp(b.0));
-    if curves.is_empty() {
-        return vec![refuse(
+/// its type word), from its text alone (docs/ports/sweep.md, §7, the gate's table): no curve
+/// but construction, an `invalid_input` error naming the feature and its `path`, as a hole's
+/// sketch with no point is refused. How its curves join (a branch, pieces) is the rebuild's
+/// (`profile::chain`, [`unchained`]), so a path sketch can be edited through a state that
+/// isn't one chain, the sweep failing meanwhile, as a pad's profile can.
+pub fn gate_refusal(word: &str, label: &str, path: &FeatureId, sketch: &Sketch) -> Option<Error> {
+    let drawn = sketch.lines.iter().any(|l| !l.construction)
+        || sketch.arcs.iter().any(|a| !a.construction)
+        || sketch.circles.iter().any(|c| !c.construction);
+    (!drawn).then(|| {
+        Error::new(
+            ErrorCode::InvalidInput,
             format!(
                 "{word} {label}'s path, sketch {path}, has no curve but construction: a path is its sketch's curves that aren't construction"
             ),
-            Vec::new(),
-            format!("draw the path in sketch {path}, or switch its curves from construction"),
-        )];
-    }
-    // How many curve ends each point is, and which curves it joins.
-    let mut at: BTreeMap<&ElementId, Vec<usize>> = BTreeMap::new();
-    for (c, (_, ends)) in curves.iter().enumerate() {
-        for end in ends.iter().flatten() {
-            at.entry(end).or_default().push(c);
-        }
-    }
-    let mut refusals = Vec::new();
-    let branches: Vec<String> = at
-        .iter()
-        .filter(|(_, joined)| joined.len() >= 3)
-        .map(|(id, _)| point(id))
-        .collect();
-    if !branches.is_empty() {
-        let points: Vec<String> = at
-            .iter()
-            .filter(|(_, joined)| joined.len() >= 3)
-            .map(|(id, _)| id.to_string())
-            .collect();
-        refusals.push(refuse(
-            format!(
-                "{word} {label}'s path, sketch {path}, branches at point{} {}, where three or more curves meet: a path is one chain of curves",
-                if points.len() == 1 { "" } else { "s" },
-                listed(&points)
-            ),
-            branches,
-            "remove the curves that aren't the path, or make them construction, so one chain is left"
-                .to_owned(),
-        ));
-    }
-    // The pieces: the curves joined through the points they share, each piece by its curve
-    // with the least ID (curves are in ID order).
-    let mut piece: Vec<usize> = (0..curves.len()).collect();
-    let root = |piece: &mut Vec<usize>, mut c: usize| {
-        while piece[c] != c {
-            piece[c] = piece[piece[c]];
-            c = piece[c];
-        }
-        c
-    };
-    for joined in at.values() {
-        for pair in joined.windows(2) {
-            let (a, b) = (root(&mut piece, pair[0]), root(&mut piece, pair[1]));
-            if a != b {
-                let (low, high) = (a.min(b), a.max(b));
-                piece[high] = low;
-            }
-        }
-    }
-    let roots: Vec<usize> = (0..curves.len()).map(|c| root(&mut piece, c)).collect();
-    let firsts: BTreeSet<usize> = roots.iter().copied().collect();
-    if firsts.len() > 1 {
-        // Each piece's ends, in one pass over the points (in ID order), so the check takes
-        // time in proportion to the path's curves however many pieces it's in.
-        let mut ends: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        for (id, joined) in &at {
-            if let [only] = joined.as_slice() {
-                ends.entry(roots[*only]).or_default().push(point(id));
-            }
-        }
-        let mut elements = Vec::new();
-        for &first in &firsts {
-            match ends.remove(&first) {
-                Some(piece_ends) => elements.extend(piece_ends),
-                None => elements.push(curve(curves[first].0)),
-            }
-        }
-        refusals.push(refuse(
-            format!(
-                "{word} {label}'s path, sketch {path}, is in {} pieces that share no point: a path is one chain of curves",
-                firsts.len()
-            ),
-            elements,
-            "join the pieces end to end, or make the curves that aren't the path construction"
-                .to_owned(),
-        ));
-    }
-    refusals
-}
-
-/// `a`, `a and b`, `a, b, and c`, the first [`PROBLEMS_LISTED`], and how many more.
-fn listed(items: &[String]) -> String {
-    let shown: Vec<&str> = items
-        .iter()
-        .take(PROBLEMS_LISTED)
-        .map(String::as_str)
-        .collect();
-    let more = items.len().saturating_sub(PROBLEMS_LISTED);
-    let mut text = match shown.as_slice() {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [a, b] => format!("{a} and {b}"),
-        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-    };
-    if more > 0 {
-        text.push_str(&format!(", and {more} more"));
-    }
-    text
+        )
+        .with_feature(label)
+        .with_parameter("path")
+        .with_suggestion(format!(
+            "draw the path in sketch {path}, or switch its curves from construction"
+        ))
+    })
 }
 
 /// Why sketch `sketch`, `sweeping`'s path, makes no path: `refused`, `profile::chain`'s
@@ -840,41 +716,6 @@ fn listed(items: &[String]) -> String {
 /// its cause, and the elements at fault each in the path's sketch, as a sketch feature's
 /// profile refusals are worded (`sweep::unprofiled`).
 pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &Refused) -> Error {
-    let listed = refused.errors();
-    let code = listed
-        .iter()
-        .map(Error::code)
-        .find(|&code| code != ErrorCode::InvalidInput)
-        .unwrap_or(ErrorCode::InvalidInput);
-    // Each refusal's message, with its advice the first time that advice is given.
-    let mut given: Vec<&str> = Vec::new();
-    let mut cause = listed
-        .iter()
-        .map(|e| match e.suggestion() {
-            Some(advice) if !given.contains(&advice) => {
-                given.push(advice);
-                format!("{} ({advice})", e.message())
-            }
-            _ => e.message().to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    let more = refused.total().saturating_sub(listed.len() as u64);
-    if more > 0 {
-        cause.push_str(&format!("; and {more} more"));
-    }
-    let count = match refused.total() {
-        1 => "1 refusal".to_owned(),
-        n => format!("{n} refusals"),
-    };
-    let suggestion = if code == ErrorCode::Internal {
-        crate::worker::SILICO_BUG.to_owned()
-    } else {
-        format!(
-            "fix sketch {} where the cause says, or follow another sketch",
-            sweeping.path
-        )
-    };
     // Each element in the path's sketch: a point a vertex, a curve an edge.
     let kinds: BTreeMap<&str, (&ElementId, SketchKind)> = sketch
         .elements()
@@ -891,19 +732,21 @@ pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &
             Some((_, SketchKind::Constraint)) | None => text,
         })
         .collect();
-    Error::new(
-        code,
-        format!(
-            "{word} {} follows sketch {}, which makes no path ({count})",
+    crate::sweep::refused_as(
+        &format!(
+            "{word} {} follows sketch {}",
             sweeping.feature, sweeping.path
         ),
+        "path",
+        sweeping.feature,
+        "path",
+        &format!(
+            "fix sketch {} where the cause says, or follow another sketch",
+            sweeping.path
+        ),
+        refused,
+        elements,
     )
-    .with_feature(sweeping.feature.as_str())
-    .with_parameter("path")
-    .with_elements(elements)
-    .with_elements_total(refused.elements_total())
-    .with_cause(cause)
-    .with_suggestion(suggestion)
 }
 
 /// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against

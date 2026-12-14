@@ -658,9 +658,6 @@ fn skipped(skip: &[Skipped]) -> (&'static str, Out<'_>) {
     ("skip", field_list("skip", items))
 }
 
-/// A pad's, pocket's, revolve's, groove's, or helix's fields, in schema order: its base, if
-/// it has one, its sketch, its axis, if it turns, and its extent, an object of scalars on one
-/// line (a helix's hand follows).
 /// A sweep's or sweep cut's fields: its base, if it has one, its profile's sketch, its path,
 /// and its orientation.
 fn path_sweep<'a>(
@@ -679,6 +676,9 @@ fn path_sweep<'a>(
     fields
 }
 
+/// A pad's, pocket's, revolve's, groove's, or helix's fields, in schema order: its base, if
+/// it has one, its sketch, its axis, if it turns, and its extent, an object of scalars on one
+/// line (a helix's hand follows).
 fn sweep<'a>(
     base: Option<&'a FeatureId>,
     sketch: &'a FeatureId,

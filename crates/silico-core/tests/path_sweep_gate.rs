@@ -1,50 +1,15 @@
 //! Sweep 4: `sweep` and `sweep_cut` read, written, and checked by the gate
-//! (docs/ports/sweep.md, section 7, the gate's table). Each refusal's points and pieces are
-//! worked by hand from the sketch's text: a point three or more curves end at is a branch,
-//! and the curves joined through the points they share are the pieces, each named by its
-//! ends (its points on one curve alone) or, with none, by its curve with the least ID.
+//! (docs/ports/sweep.md, section 7, the gate's table): the path a sketch before the sweep,
+//! not its profile's, with a curve that isn't construction. Whether its curves make one
+//! chain is the rebuild's (path_sweep_rebuild.rs).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::path_sweeps::{arc, circle, line_as, path_sweep as sweep, point};
 use super::sweeps;
 
 use silico_core::ErrorCode;
 use silico_core::document::{Operation, SweepOrientation, read, write, write_feature};
 use sweeps::*;
-
-/// A sweep's text: `type_name`, `base` if any, profile sketch `sketch` along sketch `path`.
-fn sweep(
-    id: &str,
-    type_name: &str,
-    base: Option<&str>,
-    sketch: &str,
-    path: &str,
-    orientation: &str,
-) -> String {
-    let base = base.map_or(String::new(), |b| format!(r#""base": "{b}", "#));
-    format!(
-        r#"{{"id": "{id}", "type": "{type_name}", "v": 1, "name": "Sweep", {base}"sketch": "{sketch}", "path": "{path}", "orientation": "{orientation}"}}"#
-    )
-}
-
-fn point(id: &str, x: f64, y: f64) -> String {
-    format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
-}
-
-fn line(id: &str, from: &str, to: &str, construction: bool) -> String {
-    format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": {construction}}}"#)
-}
-
-fn arc(id: &str, center: &str, start: &str, end: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "center": "{center}", "start": "{start}", "end": "{end}", "construction": false}}"#
-    )
-}
-
-fn circle(id: &str, center: &str, radius: f64, construction: bool) -> String {
-    format!(
-        r#"{{"id": "{id}", "center": "{center}", "radius": {radius}, "construction": {construction}}}"#
-    )
-}
 
 /// The profile, an empty sketch s0000001 on XY (the gate reads none of its curves), and
 /// the path, sketch s0000002 on XZ of these elements; then the sweep e0000001 along it.
@@ -85,8 +50,8 @@ fn tube_path() -> (Vec<String>, Vec<String>, Vec<String>) {
             point("pa000005", 60.0, 60.0),
         ],
         vec![
-            line("na000001", "pa000001", "pa000002", false),
-            line("na000002", "pa000004", "pa000005", false),
+            line_as("na000001", "pa000001", "pa000002", false),
+            line_as("na000002", "pa000004", "pa000005", false),
         ],
         vec![arc("aa000001", "pa000003", "pa000002", "pa000004")],
     )
@@ -308,7 +273,7 @@ fn a_chain_open_or_closed_of_lines_arcs_or_one_circle_is_a_path_by_its_text() {
         .collect();
     let sides: Vec<String> = (0..4)
         .map(|i| {
-            line(
+            line_as(
                 &format!("na00000{}", 4 - i),
                 &format!("pa00000{}", i + 1),
                 &format!("pa00000{}", (i + 1) % 4 + 1),
@@ -329,8 +294,8 @@ fn a_chain_open_or_closed_of_lines_arcs_or_one_circle_is_a_path_by_its_text() {
         .is_empty()
     );
     let mut lines_too = lines.clone();
-    lines_too.push(line("nz000001", "pa000002", "pa000003", true));
-    lines_too.push(line("nz000002", "pa000002", "pa000005", true));
+    lines_too.push(line_as("nz000001", "pa000002", "pa000003", true));
+    lines_too.push(line_as("nz000002", "pa000002", "pa000005", true));
     assert!(
         problems_along(
             &points,
@@ -352,7 +317,7 @@ fn a_path_of_no_curve_but_construction_is_refused() {
     let points = vec![point("pa000001", 0.0, 0.0), point("pa000002", 5.0, 0.0)];
     let refusals = problems_along(
         &points,
-        &[line("na000001", "pa000001", "pa000002", true)],
+        &[line_as("na000001", "pa000001", "pa000002", true)],
         &[circle("ca000001", "pa000001", 5.0, true)],
         &[],
     );
@@ -361,139 +326,11 @@ fn a_path_of_no_curve_but_construction_is_refused() {
 }
 
 #[test]
-fn a_point_three_curves_end_at_is_a_branch_named_by_its_point() {
-    // A T: three lines from pa000001, and a fourth line on from pa000004 too.
-    let points = vec![
-        point("pa000001", 0.0, 0.0),
-        point("pa000002", 10.0, 0.0),
-        point("pa000003", -10.0, 0.0),
-        point("pa000004", 0.0, 10.0),
-        point("pa000005", 0.0, 20.0),
-    ];
-    let lines = vec![
-        line("na000001", "pa000001", "pa000002", false),
-        line("na000002", "pa000003", "pa000001", false),
-        line("na000003", "pa000001", "pa000004", false),
-        line("na000004", "pa000004", "pa000005", false),
-    ];
-    let refusals = problems_along(&points, &lines, &[], &[]);
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(
-        &refusals[0],
-        "sweep e0000001's path, sketch s0000002, branches at point pa000001, where three or more curves meet: a path is one chain of curves",
-        &["s0000002.sketch.Vertex.pa000001"],
-        1,
-        "remove the curves that aren't the path, or make them construction, so one chain is left",
-    );
-    // A construction line there is no branch.
-    let mut construction = lines.clone();
-    construction[2] = line("na000003", "pa000001", "pa000004", true);
-    construction.pop();
-    assert!(problems_along(&points, &construction, &[], &[]).is_empty());
-    // Two branches, an arc's end among them: both points, in ID order.
-    let mut points_too = points.clone();
-    points_too.push(point("pa000006", 10.0, 10.0));
-    points_too.push(point("pa000007", 5.0, 15.0));
-    points_too.push(point("pa000008", 5.0, 10.0));
-    let mut lines_too = lines.clone();
-    lines_too.push(line("na000005", "pa000004", "pa000006", false));
-    let refusals = problems_along(
-        &points_too,
-        &lines_too,
-        &[],
-        &[arc("aa000001", "pa000008", "pa000007", "pa000004")],
-    );
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_eq!(
-        refusals[0].message(),
-        "sweep e0000001's path, sketch s0000002, branches at points pa000001 and pa000004, where three or more curves meet: a path is one chain of curves"
-    );
-    assert_eq!(
-        refusals[0].elements(),
-        [
-            "s0000002.sketch.Vertex.pa000001",
-            "s0000002.sketch.Vertex.pa000004"
-        ]
-    );
-}
-
-#[test]
-fn curves_that_share_no_point_are_pieces_each_named_by_its_ends_or_its_least_curve() {
-    let advice = "join the pieces end to end, or make the curves that aren't the path construction";
-    // Two lines apart: each piece's two ends, the pieces by their least curve.
-    let points = vec![
-        point("pa000001", 0.0, 0.0),
-        point("pa000002", 10.0, 0.0),
-        point("pa000003", 0.0, 10.0),
-        point("pa000004", 10.0, 10.0),
-    ];
-    let refusals = problems_along(
-        &points,
-        &[
-            line("na000002", "pa000001", "pa000002", false),
-            line("na000001", "pa000004", "pa000003", false),
-        ],
-        &[],
-        &[],
-    );
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(
-        &refusals[0],
-        "sweep e0000001's path, sketch s0000002, is in 2 pieces that share no point: a path is one chain of curves",
-        &[
-            "s0000002.sketch.Vertex.pa000003",
-            "s0000002.sketch.Vertex.pa000004",
-            "s0000002.sketch.Vertex.pa000001",
-            "s0000002.sketch.Vertex.pa000002",
-        ],
-        4,
-        advice,
-    );
-    // A chain and a circle: the chain's ends, then the circle, which has none.
-    let (mut chain_points, lines, arcs) = tube_path();
-    chain_points.push(point("pz000001", 100.0, 100.0));
-    let refusals = problems_along(
-        &chain_points,
-        &lines,
-        &[circle("ca000001", "pz000001", 5.0, false)],
-        &arcs,
-    );
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(
-        &refusals[0],
-        "sweep e0000001's path, sketch s0000002, is in 2 pieces that share no point: a path is one chain of curves",
-        &[
-            "s0000002.sketch.Vertex.pa000001",
-            "s0000002.sketch.Vertex.pa000005",
-            "s0000002.sketch.Edge.ca000001",
-        ],
-        3,
-        advice,
-    );
-    // Two circles about one centre share no point: their centres join nothing.
-    let centre = vec![point("pa000001", 0.0, 0.0)];
-    let refusals = problems_along(
-        &centre,
-        &[],
-        &[
-            circle("ca000002", "pa000001", 5.0, false),
-            circle("ca000001", "pa000001", 3.0, false),
-        ],
-        &[],
-    );
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_eq!(
-        refusals[0].elements(),
-        [
-            "s0000002.sketch.Edge.ca000001",
-            "s0000002.sketch.Edge.ca000002"
-        ]
-    );
-}
-
-#[test]
-fn a_branch_and_pieces_are_both_refused_at_once() {
-    // A T at pa000001 and a line apart.
+fn a_path_that_branches_or_is_in_pieces_is_taken_by_the_gate_and_left_to_the_rebuild() {
+    // Whether a path's curves make one chain is the rebuild's (docs/ports/sweep.md, section
+    // 7): the gate takes a T, two lines apart, a chain beside a circle, two circles about one
+    // centre, and a T beside a line apart, so the path's sketch can be edited through them
+    // (path_sweep_rebuild.rs has the sweep's refusals of each).
     let points = vec![
         point("pa000001", 0.0, 0.0),
         point("pa000002", 10.0, 0.0),
@@ -502,33 +339,37 @@ fn a_branch_and_pieces_are_both_refused_at_once() {
         point("pa000005", 50.0, 50.0),
         point("pa000006", 60.0, 50.0),
     ];
-    let refusals = problems_along(
-        &points,
-        &[
-            line("na000001", "pa000001", "pa000002", false),
-            line("na000002", "pa000001", "pa000003", false),
-            line("na000003", "pa000001", "pa000004", false),
-            line("na000004", "pa000005", "pa000006", false),
-        ],
-        &[],
-        &[],
+    let t = vec![
+        line_as("na000001", "pa000001", "pa000002", false),
+        line_as("na000002", "pa000003", "pa000001", false),
+        line_as("na000003", "pa000001", "pa000004", false),
+    ];
+    assert!(problems_along(&points, &t, &[], &[]).is_empty());
+    let apart = vec![
+        line_as("na000001", "pa000001", "pa000002", false),
+        line_as("na000002", "pa000005", "pa000006", false),
+    ];
+    assert!(problems_along(&points, &apart, &[], &[]).is_empty());
+    let (mut chain_points, lines, arcs) = tube_path();
+    chain_points.push(point("pz000001", 100.0, 100.0));
+    assert!(
+        problems_along(
+            &chain_points,
+            &lines,
+            &[circle("ca000001", "pz000001", 5.0, false)],
+            &arcs
+        )
+        .is_empty()
     );
-    assert_eq!(refusals.len(), 2, "{refusals:#?}");
-    assert_eq!(refusals[0].elements(), ["s0000002.sketch.Vertex.pa000001"]);
-    assert_eq!(
-        refusals[1].elements(),
-        [
-            "s0000002.sketch.Vertex.pa000002",
-            "s0000002.sketch.Vertex.pa000003",
-            "s0000002.sketch.Vertex.pa000004",
-            "s0000002.sketch.Vertex.pa000005",
-            "s0000002.sketch.Vertex.pa000006",
-        ]
-    );
-    assert_eq!(
-        refusals[1].message(),
-        "sweep e0000001's path, sketch s0000002, is in 2 pieces that share no point: a path is one chain of curves"
-    );
+    let centre = vec![point("pa000001", 0.0, 0.0)];
+    let circles = [
+        circle("ca000002", "pa000001", 5.0, false),
+        circle("ca000001", "pa000001", 3.0, false),
+    ];
+    assert!(problems_along(&centre, &[], &circles, &[]).is_empty());
+    let mut both = t.clone();
+    both.push(line_as("na000004", "pa000005", "pa000006", false));
+    assert!(problems_along(&points, &both, &[], &[]).is_empty());
 }
 
 #[test]
@@ -631,4 +472,40 @@ fn a_path_suppressed_suppresses_its_sweep_and_the_sweep_unsuppressed_brings_it_b
     let back = suppression::unsuppress(&checked, &id("e0000001")).unwrap();
     assert_eq!(back.unsuppressed, [id("s0000002"), id("e0000001")]);
     Checked::new(back.document).unwrap();
+}
+
+#[test]
+fn the_outline_says_a_sweeps_and_a_sweep_cuts_path_and_orientation() {
+    // Each sweep's line: its base if it has one, its profile's sketch, its path, and its
+    // orientation, as the document writes them.
+    let text = document(&[
+        &empty_sketch("s0000001", "Profile", "xy"),
+        &empty_sketch("s0000002", "Path", "xz"),
+        &sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+        &block("k7f2qx3m"),
+        &sweep(
+            "e0000002",
+            "sweep_cut",
+            Some("k7f2qx3m"),
+            "s0000001",
+            "s0000002",
+            "fixed",
+        ),
+    ]);
+    let outline = silico_core::command::outline(&read(text.as_bytes()).unwrap());
+    let line = |id: &str| {
+        outline
+            .lines()
+            .find(|l| l.starts_with(id))
+            .unwrap_or_else(|| panic!("{outline}"))
+            .to_owned()
+    };
+    assert_eq!(
+        line("e0000001"),
+        "e0000001 \"Sweep\" sweep sketch s0000001, path s0000002, orientation follow"
+    );
+    assert_eq!(
+        line("e0000002"),
+        "e0000002 \"Sweep\" sweep_cut base k7f2qx3m, sketch s0000001, path s0000002, orientation fixed"
+    );
 }

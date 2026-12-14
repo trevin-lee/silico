@@ -27,6 +27,8 @@ mod lateness;
 mod listing;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/path_sweeps.rs"]
+mod path_sweeps;
 #[path = "common/patterns.rs"]
 mod pattern_docs;
 #[path = "common/recompute.rs"]

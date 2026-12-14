@@ -38,6 +38,8 @@ mod listing;
 mod logged;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/path_sweeps.rs"]
+mod path_sweeps;
 #[path = "common/references.rs"]
 mod references;
 #[path = "common/session.rs"]
@@ -168,6 +170,8 @@ mod measures;
 mod meshes_read;
 #[path = "meshes_read_worker_faults.rs"]
 mod meshes_read_worker_faults;
+#[path = "path_sweep_edits.rs"]
+mod path_sweep_edits;
 #[path = "path_sweep_gate.rs"]
 mod path_sweep_gate;
 #[path = "pattern_read.rs"]

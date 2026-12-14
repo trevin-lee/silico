@@ -13510,6 +13510,72 @@ mod tests {
         assert_eq!(prism.history_inputs(), 1);
     }
 
+    /// A path sweep's key holds its path's plane (a face frame's nine numbers, each zero as
+    /// +0), its orientation, its placement, and every curve, each by its bits: the digests
+    /// worked independently (SHA-256 of the domain line and the line, written out by hand),
+    /// so the same curves on another plane, or swept the other way, are another step.
+    #[test]
+    fn a_path_sweeps_key_is_the_sha256_of_its_plane_orientation_placement_and_curves() {
+        use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation, SweepPath};
+        let key = |plane: SketchPlane, orientation: SweepOrientation| {
+            Step::PathSweep {
+                faces: Key([7; 32]),
+                path: Arc::new(SweepPath {
+                    plane,
+                    curves: vec![
+                        Curve::Line {
+                            start: [0.0, 0.0],
+                            end: [0.0, 20.0],
+                        },
+                        Curve::Arc {
+                            center: [-10.0, 20.0],
+                            start: [0.0, 20.0],
+                            end: [-10.0, 30.0],
+                            radius: 10.0,
+                            start_angle: 0.0,
+                            end_angle: std::f64::consts::FRAC_PI_2,
+                        },
+                        Curve::Line {
+                            start: [-10.0, 30.0],
+                            end: [-40.0, 30.0],
+                        },
+                    ],
+                }),
+                orientation,
+                placement: 2.5,
+            }
+            .key()
+            .to_string()
+        };
+        // "path-sweep 0707…07 follow 4004000000000000 path xz line 0…0 0…0 0…0
+        // 4034000000000000 arc c024000000000000 … line …".
+        assert_eq!(
+            key(SketchPlane::Xz, SweepOrientation::Follow),
+            "913ba54601ed0ada9ec3379a3e8285a6d51e4ce9a3016b4f99bc9b537a9c0273"
+        );
+        assert_eq!(
+            key(SketchPlane::Yz, SweepOrientation::Follow),
+            "1ccdf464fcd600da75653e39f432fcbb17e749638d3f34dcc32e9aff8ec13f32"
+        );
+        assert_eq!(
+            key(SketchPlane::Xz, SweepOrientation::Fixed),
+            "863aa5386759b28eaa91f935aa9f4466b1759ed6c098aa79bd13bcd1cf7a9bf1"
+        );
+        // "… path frame 0000000000000000 0000000000000000 4014000000000000 3ff0… …": the
+        // frame at (0, 0, 5), its x along +x and y along +z, its −0s written as +0.
+        for zero in [0.0, -0.0] {
+            let frame = FaceFrame {
+                origin: [zero, zero, 5.0],
+                x: [1.0, zero, zero],
+                y: [zero, zero, 1.0],
+            };
+            assert_eq!(
+                key(SketchPlane::Face(frame), SweepOrientation::Follow),
+                "3c32dd0b31d2939473652bab94d9253d47be71aa7148720d49c520cd55a37f0c"
+            );
+        }
+    }
+
     /// A −0 in a faces step is another request than +0 (an arc's angle from atan2(±0, −1)
     /// is ±π), so another key (design S3): nothing is normalized. And a region with a hole
     /// is another line than two regions of the same curves.

@@ -17,6 +17,7 @@ use silico_core::kernel::{ElementKind, Op};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 use silico_protocol::{Curve, SketchPlane, SweepOrientation, SweepPath};
 
+use super::path_sweeps::{self, annulus, arc, construction_line, line, path_sweep, point};
 use super::pattern_docs::{failure, map, names, summary};
 use super::sweeps::{box_at, circles, id, sketch_of};
 
@@ -48,48 +49,15 @@ fn sweeps(kernel: &FakeKernel) -> Vec<Sent> {
         .collect()
 }
 
-fn point(id: &str, x: f64, y: f64) -> String {
-    format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
-}
-
-fn line(id: &str, from: &str, to: &str) -> String {
-    format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": false}}"#)
-}
-
-fn construction_line(id: &str, from: &str, to: &str) -> String {
-    format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": true}}"#)
-}
-
-fn arc(id: &str, center: &str, start: &str, end: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "center": "{center}", "start": "{start}", "end": "{end}", "construction": false}}"#
-    )
-}
-
 /// Sweep `e0000001` of `type_name`, `base` if any, profile s0000001 along s0000002.
 fn sweep(type_name: &str, base: Option<&str>, orientation: &str) -> String {
-    let base = base.map_or(String::new(), |b| format!(r#""base": "{b}", "#));
-    format!(
-        r#"{{"id": "e0000001", "type": "{type_name}", "v": 1, "name": "Sweep", {base}"sketch": "s0000001", "path": "s0000002", "orientation": "{orientation}"}}"#
-    )
-}
-
-/// The tube's profile, S11's annulus: circles r 2 and r 1 about the origin on XY, its area
-/// 3π.
-fn annulus() -> String {
-    // One centre for both, pc000001.
-    sketch_of(
+    path_sweep(
+        "e0000001",
+        type_name,
+        base,
         "s0000001",
-        "xy",
-        &[point("pc000001", 0.0, 0.0)],
-        &[],
-        &[
-            r#"{"id": "ca000001", "center": "pc000001", "radius": 2, "construction": false}"#
-                .to_owned(),
-            r#"{"id": "ca000002", "center": "pc000001", "radius": 1, "construction": false}"#
-                .to_owned(),
-        ],
-        &[],
+        "s0000002",
+        orientation,
     )
 }
 
@@ -98,31 +66,19 @@ fn annulus() -> String {
 /// (−10, 30) (aa000001, 5π), and along −x (na000002, from pa000004). 50 + 5π long at 30.
 /// `reversed` draws each line the other way, so the end on the profile's plane is a `to`.
 fn tube_path(last: f64, reversed: bool) -> String {
-    let (first, second) = if reversed {
-        (
-            line("na000001", "pa000002", "pa000001"),
-            line("na000002", "pa000005", "pa000004"),
+    let path = path_sweeps::tube_path(20.0, 10.0, last);
+    if reversed {
+        path.replace(
+            r#""from": "pa000001", "to": "pa000002""#,
+            r#""from": "pa000002", "to": "pa000001""#,
+        )
+        .replace(
+            r#""from": "pa000004", "to": "pa000005""#,
+            r#""from": "pa000005", "to": "pa000004""#,
         )
     } else {
-        (
-            line("na000001", "pa000001", "pa000002"),
-            line("na000002", "pa000004", "pa000005"),
-        )
-    };
-    sketch_of(
-        "s0000002",
-        "xz",
-        &[
-            point("pa000001", 0.0, 0.0),
-            point("pa000002", 0.0, 20.0),
-            point("pa000003", -10.0, 20.0),
-            point("pa000004", -10.0, 30.0),
-            point("pa000005", -10.0 - last, 30.0),
-        ],
-        &[first, second],
-        &[],
-        &[arc("aa000001", "pa000003", "pa000002", "pa000004")],
-    )
+        path
+    }
 }
 
 fn tube(last: f64) -> Vec<String> {
@@ -609,4 +565,235 @@ fn a_pattern_copies_a_sweep_cut_its_copies_named_from_the_sweeps_names() {
     for name in &copies {
         assert!(name.contains("(C1 e0000001.sweep_cut."), "{name}");
     }
+}
+
+/// A path sketch s0000002 on XZ of these points and lines.
+fn path_of(points: &[(&str, f64, f64)], lines: &[(&str, &str, &str)]) -> String {
+    let points: Vec<String> = points.iter().map(|&(id, x, y)| point(id, x, y)).collect();
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|&(id, from, to)| line(id, from, to))
+        .collect();
+    sketch_of("s0000002", "xz", &points, &lines, &[], &[])
+}
+
+#[test]
+fn a_path_that_branches_fails_its_sweep_naming_the_point_and_its_curves() {
+    // A T at the origin, pa000001: up z (na000003), and out along ±x (na000001, na000002),
+    // a block apart beside it. The gate takes it (the sketch may be mid-edit); the rebuild
+    // refuses the sweep, naming the three curves that end there and the point, by ID, each
+    // in the path's sketch, and the block builds.
+    let t = path_of(
+        &[
+            ("pa000001", 0.0, 0.0),
+            ("pa000002", 10.0, 0.0),
+            ("pa000003", -10.0, 0.0),
+            ("pa000004", 0.0, 10.0),
+        ],
+        &[
+            ("na000001", "pa000001", "pa000002"),
+            ("na000002", "pa000003", "pa000001"),
+            ("na000003", "pa000001", "pa000004"),
+        ],
+    );
+    let features = [
+        annulus(),
+        t,
+        sweep("sweep", None, "follow"),
+        box_at("k0000001", [50.0, 50.0, 0.0], 10.0, 10.0, 10.0),
+    ];
+    let error = assert_refused(
+        &features,
+        "path",
+        &[
+            "s0000002.sketch.Edge.na000001",
+            "s0000002.sketch.Edge.na000002",
+            "s0000002.sketch.Edge.na000003",
+            "s0000002.sketch.Vertex.pa000001",
+        ],
+    );
+    assert_eq!(
+        error.message(),
+        "sweep e0000001 follows sketch s0000002, which makes no path (1 refusal)"
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "3 curve ends meet at point pa000001: a path's points each join two curves (draw the path as one chain, each point joining two curves, or make the extra curves construction geometry)"
+        )
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some("fix sketch s0000002 where the cause says, or follow another sketch")
+    );
+    let model = published(&engine(), &features);
+    assert!(
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
+}
+
+#[test]
+fn a_path_in_pieces_fails_its_sweep_naming_each_pieces_curves() {
+    // Two lines apart: na000001 up z from the origin, na000002 from (50, 50) to (60, 50).
+    let apart = path_of(
+        &[
+            ("pa000001", 0.0, 0.0),
+            ("pa000002", 0.0, 10.0),
+            ("pa000005", 50.0, 50.0),
+            ("pa000006", 60.0, 50.0),
+        ],
+        &[
+            ("na000002", "pa000005", "pa000006"),
+            ("na000001", "pa000001", "pa000002"),
+        ],
+    );
+    let error = assert_refused(
+        &[
+            box_at("k0000001", [-5.0, -5.0, 0.0], 10.0, 10.0, 10.0),
+            annulus(),
+            apart,
+            sweep("sweep_cut", Some("k0000001"), "follow"),
+        ],
+        "path",
+        &[
+            "s0000002.sketch.Edge.na000001",
+            "s0000002.sketch.Edge.na000002",
+        ],
+    );
+    // A sweep cut's words are the spaced type word's.
+    assert_eq!(
+        error.message(),
+        "sweep cut e0000001 follows sketch s0000002, which makes no path (1 refusal)"
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "the path is in 2 pieces (line na000001; line na000002): a path is one chain of curves, each ending where the next starts (join the pieces end to end, or make all but one construction geometry)"
+        )
+    );
+}
+
+#[test]
+fn two_sweeps_along_one_branched_path_each_fail_at_their_own_path() {
+    // Both refused, each once, naming the same point and curves in the path's sketch.
+    let branched = path_of(
+        &[
+            ("pa000001", 0.0, 0.0),
+            ("pa000002", 0.0, 10.0),
+            ("pa000003", 5.0, 15.0),
+            ("pa000004", -5.0, 15.0),
+        ],
+        &[
+            ("na000001", "pa000001", "pa000002"),
+            ("na000002", "pa000002", "pa000003"),
+            ("na000003", "pa000002", "pa000004"),
+        ],
+    );
+    let second = sweep("sweep", None, "follow").replace("e0000001", "e0000002");
+    let model = published(
+        &engine(),
+        &[annulus(), branched, sweep("sweep", None, "follow"), second],
+    );
+    for feature in ["e0000001", "e0000002"] {
+        let error = failure(&model, feature);
+        assert_eq!(error.feature(), Some(feature), "{error:?}");
+        assert_eq!(error.parameter(), Some("path"), "{error:?}");
+        assert_eq!(
+            error.elements(),
+            [
+                "s0000002.sketch.Edge.na000001",
+                "s0000002.sketch.Edge.na000002",
+                "s0000002.sketch.Edge.na000003",
+                "s0000002.sketch.Vertex.pa000002",
+            ]
+        );
+    }
+    assert_eq!(model.errors().count(), 2);
+}
+
+#[test]
+fn the_paths_plane_alone_changed_sweeps_again() {
+    // The tube's path, the same numbers on YZ in place of XZ: another solid, so another
+    // sweep, its request on YZ (the step's key holds the plane: recompute's own test pins
+    // its line).
+    let rebuild = engine();
+    published(&rebuild, &tube(30.0));
+    let mut on_yz = tube(30.0);
+    on_yz[1] = on_yz[1].replace(r#""plane": "xz""#, r#""plane": "yz""#);
+    assert_ne!(on_yz[1], tube(30.0)[1]);
+    published(&rebuild, &on_yz);
+    let sent = sweeps(rebuild.kernel());
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].0, tube_sent(30.0));
+    assert_eq!(
+        sent[1].0,
+        SweepPath {
+            plane: SketchPlane::Yz,
+            ..tube_sent(30.0)
+        }
+    );
+}
+
+#[test]
+fn names_follow_the_walk_when_the_sweep_starts_from_the_chains_other_end() {
+    // The tube's path with its ends' IDs swapped: pa000005, at the origin on the profile's
+    // plane, is now the end with the greater ID, so the chain, read from its least-ID end,
+    // is walked backward to start the sweep there. The request is the tube's, curve for
+    // curve, and so is every name: each wall and rail by its own curve, each section edge
+    // at its own joint (pa000002, pa000004), none by where the chain was read from.
+    let swapped = tube_path(30.0, false)
+        .replace("pa000001", "pa000009")
+        .replace("pa000005", "pa000001")
+        .replace("pa000009", "pa000005");
+    let (a, b) = (engine(), engine());
+    let first = published(&a, &tube(30.0));
+    let second = published(&b, &[annulus(), swapped, sweep("sweep", None, "follow")]);
+    assert_eq!(sweeps(a.kernel()), sweeps(b.kernel()));
+    assert_eq!(sweeps(b.kernel())[0].0, tube_sent(30.0));
+    let named = names(&map(&second, "e0000001"));
+    assert_eq!(names(&map(&first, "e0000001")), named);
+    // Not vacuous: the walls along the first and last curves are both there.
+    for curve in ["na000001", "aa000001", "na000002"] {
+        let wall = format!(
+            "e0000001.sweep.Face(G s0000001.sketch.Edge.ca000001, G s0000002.sketch.Edge.{curve})"
+        );
+        assert!(
+            named.iter().any(|(_, n)| *n == wall),
+            "{wall} in {named:#?}"
+        );
+    }
+}
+
+#[test]
+fn freecads_form_of_a_sweeps_names_writes_both_sources_and_its_op_code() {
+    // N15: FreeCAD's form of a two-source name writes its first source, then the second in
+    // parentheses with its signed position (generated, so negative), then `PSH`; a sketch's
+    // curve `g<id>;SKT`, its point `g<id>v;SKT`. FreeCAD's own names of a pipe have the
+    // profile's source alone, so this form isn't compared with them.
+    let model = published(&engine(), &tube(30.0));
+    let map = map(&model, "e0000001");
+    let form = |silico: &str| {
+        map.iter()
+            .flat_map(|(_, names)| names.iter())
+            .find(|n| n.to_string() == silico)
+            .map(|n| silico_core::naming::freecad::text(n))
+            .unwrap_or_else(|| panic!("{silico} names nothing"))
+    };
+    assert_eq!(
+        form(
+            "e0000001.sweep.Face(G s0000001.sketch.Edge.ca000001, G s0000002.sketch.Edge.na000001)"
+        ),
+        "gca000001;SKT;:G(gna000001;SKT;K-1);PSH"
+    );
+    assert_eq!(
+        form(
+            "e0000001.sweep.Edge(G s0000002.sketch.Vertex.pa000002, G s0000001.sketch.Edge.ca000001)"
+        ),
+        "gpa000002v;SKT;:G(gca000001;SKT;K-1);PSH"
+    );
 }

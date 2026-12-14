@@ -990,52 +990,57 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         }
 
+        // A sketch a feature uses by `field` (its `sketch`, a sweep's `path`): `id`, held at
+        // `held`, a sketch before it, or the one refusal of it, `after` the advice when it
+        // comes later.
+        let used_sketch = |field: &str, id: &FeatureId, held: Option<usize>, after: &str| {
+            let advice = || "use the ID of a sketch before this feature".to_owned();
+            match held {
+                None => Some(refuse(
+                    field,
+                    format!("{field} {id} isn't the ID of any feature"),
+                    advice(),
+                )),
+                Some(held) if held == index => Some(refuse(
+                    field,
+                    format!("{field} {id} is this feature: a feature can't use itself"),
+                    advice(),
+                )),
+                Some(held) if !matches!(features[held].operation, Operation::Sketch(_)) => {
+                    Some(refuse(
+                        field,
+                        format!(
+                            "{field} {id} is {}, a {}, not a sketch",
+                            described(held),
+                            features[held].operation.type_name()
+                        ),
+                        advice(),
+                    ))
+                }
+                Some(held) if held > index => Some(refuse(
+                    field,
+                    format!(
+                        "{field} {id} is {}, which comes after this feature: a feature may use only features before it",
+                        described(held)
+                    ),
+                    after.to_owned(),
+                )),
+                Some(_) => None,
+            }
+        };
         // The sketch a sweep uses: a sketch before it. It isn't consumed, so any number of
         // features may use it.
         let Some(target) = feature.operation.sketch() else {
             continue;
         };
-        let sketch_advice = || "use the ID of a sketch before this feature".to_owned();
         let used = holder(target);
-        match used {
-            None => problems.add(|| {
-                refuse(
-                    "sketch",
-                    format!("sketch {target} isn't the ID of any feature"),
-                    sketch_advice(),
-                )
-            }),
-            Some(used) if used == index => problems.add(|| {
-                refuse(
-                    "sketch",
-                    format!("sketch {target} is this feature: a feature can't use itself"),
-                    sketch_advice(),
-                )
-            }),
-            Some(used) if !matches!(features[used].operation, Operation::Sketch(_)) => problems
-                .add(|| {
-                    refuse(
-                        "sketch",
-                        format!(
-                            "sketch {target} is {}, a {}, not a sketch",
-                            described(used),
-                            features[used].operation.type_name()
-                        ),
-                        sketch_advice(),
-                    )
-                }),
-            Some(used) if used > index => problems.add(|| {
-                refuse(
-                    "sketch",
-                    format!(
-                        "sketch {target} is {}, which comes after this feature: a feature may use only features before it",
-                        described(used)
-                    ),
-                    "move this feature after the sketch it uses, or use a sketch before it"
-                        .to_owned(),
-                )
-            }),
-            Some(_) => {}
+        if let Some(refusal) = used_sketch(
+            "sketch",
+            target,
+            used,
+            "move this feature after the sketch it uses, or use a sketch before it",
+        ) {
+            problems.add(|| refusal);
         }
         // The line it turns about: one of that sketch's, construction or not. (An axis
         // naming an element of a sketch the feature can't use is still checked against it.)
@@ -1083,67 +1088,36 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 }),
             }
         }
-        // A path sweep's path: another sketch before it, its curves that aren't construction
-        // one chain by the points they share (docs/ports/sweep.md, section 7).
+        // A path sweep's path: another sketch before it, not its profile's, with a curve that
+        // isn't construction (docs/ports/sweep.md, section 7). Whether its curves make one
+        // chain is the rebuild's, so the sketch can be edited through a state that doesn't.
         if let Some(path) = feature.operation.path() {
-            let path_advice = || "use the ID of a sketch before this feature".to_owned();
             let along = holder(path);
-            match along {
-                None => problems.add(|| {
-                    refuse(
-                        "path",
-                        format!("path {path} isn't the ID of any feature"),
-                        path_advice(),
-                    )
-                }),
-                Some(along) if along == index => problems.add(|| {
-                    refuse(
-                        "path",
-                        format!("path {path} is this feature: a feature can't use itself"),
-                        path_advice(),
-                    )
-                }),
-                Some(along) if !matches!(features[along].operation, Operation::Sketch(_)) => {
+            if let Some(refusal) = used_sketch(
+                "path",
+                path,
+                along,
+                "move this feature after the sketch it sweeps along, or use a sketch before it",
+            ) {
+                problems.add(|| refusal);
+            }
+            if let Some(along) = along.filter(|&along| along < index)
+                && let Operation::Sketch(sketch) = &features[along].operation
+            {
+                if path == target {
                     problems.add(|| {
                         refuse(
                             "path",
                             format!(
-                                "path {path} is {}, a {}, not a sketch",
-                                described(along),
-                                features[along].operation.type_name()
+                                "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
                             ),
-                            path_advice(),
+                            "draw the path in a sketch of its own".to_owned(),
                         )
-                    })
-                }
-                Some(along) if along > index => problems.add(|| {
-                    refuse(
-                        "path",
-                        format!(
-                            "path {path} is {}, which comes after this feature: a feature may use only features before it",
-                            described(along)
-                        ),
-                        "move this feature after the sketch it sweeps along, or use a sketch before it"
-                            .to_owned(),
-                    )
-                }),
-                Some(_) if path == target => problems.add(|| {
-                    refuse(
-                        "path",
-                        format!(
-                            "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
-                        ),
-                        "draw the path in a sketch of its own".to_owned(),
-                    )
-                }),
-                Some(along) => {
-                    if let Operation::Sketch(sketch) = &features[along].operation {
-                        for refusal in
-                            crate::path::gate_refusals(what, &label(index), path, sketch)
-                        {
-                            problems.add(|| refusal);
-                        }
-                    }
+                    });
+                } else if let Some(refusal) =
+                    crate::path::gate_refusal(what, &label(index), path, sketch)
+                {
+                    problems.add(|| refusal);
                 }
             }
         }

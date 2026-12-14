@@ -623,6 +623,29 @@ pub(crate) fn unprofiled_as(
     suggestion: &str,
     refused: &crate::profile::Refused,
 ) -> Error {
+    refused_as(
+        what,
+        "profile",
+        feature,
+        parameter,
+        suggestion,
+        refused,
+        refused.elements(),
+    )
+}
+
+/// `refused` as one error, as [`unprofiled_as`] words it, of a sketch that makes no `noun`
+/// (`profile`, a sweep's `path`), its `elements` as the caller names them (the first
+/// [`crate::document::PROBLEMS_LISTED`] of `refused`'s, `refused`'s total kept).
+pub(crate) fn refused_as(
+    what: &str,
+    noun: &str,
+    feature: &FeatureId,
+    parameter: &str,
+    suggestion: &str,
+    refused: &crate::profile::Refused,
+    elements: Vec<String>,
+) -> Error {
     let listed = refused.errors();
     let code = listed
         .iter()
@@ -655,10 +678,10 @@ pub(crate) fn unprofiled_as(
     } else {
         suggestion
     };
-    Error::new(code, format!("{what}, which makes no profile ({count})"))
+    Error::new(code, format!("{what}, which makes no {noun} ({count})"))
         .with_feature(feature.as_str())
         .with_parameter(parameter)
-        .with_elements(refused.elements())
+        .with_elements(elements)
         .with_elements_total(refused.elements_total())
         .with_cause(cause)
         .with_suggestion(suggestion)

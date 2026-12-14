@@ -22,6 +22,8 @@ mod imports;
 mod numbers;
 #[path = "common/oracle.rs"]
 mod oracle;
+#[path = "../../silico-core/tests/common/path_sweeps.rs"]
+mod path_sweeps;
 #[path = "../../silico-core/tests/common/patterns.rs"]
 mod pattern_docs;
 #[path = "common/planes.rs"]
