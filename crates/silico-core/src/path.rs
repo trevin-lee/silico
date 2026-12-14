@@ -635,7 +635,9 @@ pub fn place(
     }
     // The rules below read curves as `profile::chain` and `profile::profile` make them: each
     // of some length, so no arc's two angles are one, and an outer loop of one curve a
-    // circle. A chain or region built otherwise is refused, never read.
+    // circle. A curve of no length, or none finite, or an outer loop of one curve but not a
+    // circle, is refused here; the rest of what they guarantee, a chain's curves end to end
+    // and smooth at each joint, is read as given.
     let outer_curves = &region.outer.curves;
     if chain
         .curves
@@ -879,8 +881,9 @@ fn closed_placement(scene: &Scene<'_>) -> Result<(usize, f64, f64), Error> {
 fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Error> {
     // The walk from the placement, once round a closed path, as (curve, from, to) pieces: the
     // rest of its curve, or from the next curve's start where it's its curve's end, then each
-    // curve in turn. Its curve's part before it is never carried over: along an arc the
-    // profile keeps to its axis as it is anywhere on it.
+    // curve in turn. Mid-curve, its curve's part before it isn't carried over: along an arc
+    // the profile keeps to its axis as it is anywhere on it. At its curve's end, that curve
+    // is carried last, whole.
     let lengths: Vec<f64> = scene.edges.iter().map(|e| length(&e.sent)).collect();
     let n = lengths.len();
     let (first, from) = if along < lengths[curve] {
