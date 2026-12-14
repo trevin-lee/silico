@@ -663,7 +663,7 @@ fn a_part_turns_height_exactly_occts_tolerance_under_the_profile_touches_its_sta
     // tall, and 4.9999991 − 1e-7 is 4.999999 exactly in f64: the end touches the start.
     let error = assert_refused_on(
         &[bar(0.05, 1.0, 4.9999991), spring("5", "4.999999")],
-        "extent.pitch",
+        "extent.height",
     );
     assert!(
         error.message().ends_with("so its end touches its start"),
@@ -709,7 +709,7 @@ fn a_part_turns_side_passing_its_start_is_bounded_from_the_nearest_angle_between
     //   rise of 1000 mod 2π, it's under 1e-7.
     let error = assert_refused_on(
         &[bar(14.5, 1.0, 999.9999989), spring("1000", "999.999999")],
-        "extent.pitch",
+        "extent.height",
     );
     assert!(
         error

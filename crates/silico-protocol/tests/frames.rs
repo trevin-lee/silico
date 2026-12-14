@@ -10,9 +10,10 @@ use silico_protocol::{
 use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, DebugOp, DressingKind, ElementCounts,
     ElementFate, ElementKind, ElementRef, Ends, ExportMesh, ExportStep, Failure, FailureKind,
-    FrameError, FrameReader, FreecadMeasures, Generation, History, InputHistory, MAX_FRAME_LEN,
-    Mesh, Misbehavior, Op, Operation, OutOfTurn, Primitive, Profile, Refusal, Reply, Reported,
-    Request, RequestId, Response, ShapeData, ShapeSummary, Topology, TraceId, write_message,
+    FrameError, FrameReader, FreecadMeasures, Generation, History, InputHistory, LoftSection,
+    LoftStatus, MAX_FRAME_LEN, Mesh, Misbehavior, Op, Operation, OutOfTurn, Primitive, Profile,
+    Refusal, Reply, Reported, Request, RequestId, Response, ShapeData, ShapeSummary, Topology,
+    TraceId, write_message,
 };
 use silico_protocol::{
     Camera, EDGE_BIT, Projection, RenderBody, RenderScene, StepCount, StepFile, StepPart,
@@ -413,6 +414,23 @@ fn every_op() -> Vec<Op> {
             thickness: 1.000_000_000_000_000_2e-7,
             join: ThickJoin::Intersection,
         },
+        // A loft of a point, faces, and a point at the edge of what's allowed, and a closed
+        // ruled one of faces alone.
+        Op::Loft {
+            sections: vec![
+                LoftSection::Point([-1e6, -0.0, 1e-300]),
+                LoftSection::Face(ShapeData::checked(Blob::inline(vec![4, 2]), true)),
+                LoftSection::Face(ShapeData::unchecked(Blob::inline(vec![]))),
+                LoftSection::Point([1e6, 5e-324, -1e6]),
+            ],
+            ruled: false,
+            closed: false,
+        },
+        Op::Loft {
+            sections: vec![LoftSection::Face(ShapeData::unchecked(Blob::inline(vec![1]))); 3],
+            ruled: true,
+            closed: true,
+        },
         // A draft, with values at the edges of what's allowed and past them.
         Op::Draft {
             shape: ShapeData::checked(Blob::inline(vec![4, 2]), true),
@@ -585,9 +603,11 @@ fn every_op() -> Vec<Op> {
                 orientation: SweepOrientation::Fixed,
                 ..
             } => 58,
+            Op::Loft { closed: false, .. } => 59,
+            Op::Loft { closed: true, .. } => 60,
         })
         .collect();
-    assert_eq!(indices, (0..59).collect(), "an operation has no case");
+    assert_eq!(indices, (0..61).collect(), "an operation has no case");
     ops
 }
 
@@ -942,6 +962,15 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             ],
             thickness: 6.0,
         })),
+        Err(Failure::new(Refusal::LoftNotDone {
+            chain: u32::MAX,
+            status: LoftStatus::Other { code: u32::MAX },
+        })),
+        Err(Failure::new(Refusal::LoftNotDone {
+            chain: 0,
+            status: LoftStatus::Done,
+        })),
+        Err(Failure::new(Refusal::LoftNoEndFace { chain: 1 })),
         // A draft's reply and refusals.
         Ok(Reply::Drafted(DraftedData {
             built: BuiltData {
@@ -1003,14 +1032,14 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             face: 1,
             tip: 3,
         })),
-        Err(Failure::new(Refusal::HistoryNotOneToOne {
+        Err(Failure::new(Refusal::DraftNotOneToOne {
             fault: ImageFault::Shared {
                 element: ElementRef::edge(5),
                 other: 2,
                 image: u32::MAX,
             },
         })),
-        Err(Failure::new(Refusal::HistoryNotOneToOne {
+        Err(Failure::new(Refusal::DraftNotOneToOne {
             fault: ImageFault::Unimaged {
                 element: ElementRef {
                     kind: ElementKind::Vertex,
@@ -1535,6 +1564,8 @@ fn every_op_has_its_own_name() {
             "CutCopies",
             "ThickSolid",
             "ThickSolid",
+            "Loft",
+            "Loft",
             "Draft",
             "HelixSweep",
             "HelixSweep",

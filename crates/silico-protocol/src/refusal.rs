@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
-    LENGTH_TOLERANCE, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus, format_number,
-    loop_name,
+    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
+    format_number, loop_name,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -220,6 +220,12 @@ pub enum Refusal {
         abscissa: f64,
         expected: f64,
     },
+    /// OCCT's loft isn't done: `chain`, the loops it was lofting (0 the outer loops, 1 the
+    /// hole's), and `status`, OCCT's status for it.
+    LoftNotDone { chain: u32, status: LoftStatus },
+    /// OCCT lofted `chain`'s loops (0 the outer loops, 1 the hole's) but left an end that
+    /// isn't a point without its face: it found no plane for that end's loop.
+    LoftNoEndFace { chain: u32 },
     /// OCCT's draft refused to add `face` (numbered from 1 in the input): `status`, as
     /// `BRepOffsetAPI_DraftAngle::Status()` said it, and `problem`, the input's element it
     /// blamed (`ProblematicShape()`), or none where it blamed nothing of the input's. A face
@@ -239,9 +245,9 @@ pub enum Refusal {
     /// tangency) comes to a point at edge `tip`, a degenerated edge (a cone's tip): its build
     /// would crash, as FreeCAD 1.1.3's does, so it's refused before it's built.
     DraftFaceComesToAPoint { face: u32, tip: u32 },
-    /// A result whose history doesn't map its input's faces, edges, and vertices one for one
-    /// onto its own (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
-    HistoryNotOneToOne { fault: ImageFault },
+    /// A draft whose history doesn't map its input's faces, edges, and vertices one for one
+    /// onto its result's (docs/ports/draft.md, decision 5): `fault`, the first way it doesn't.
+    DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
 }
@@ -280,6 +286,8 @@ pub enum Operation {
     ThickSolid,
     /// A profile swept along a path.
     Sweep,
+    /// A solid through sections (a loft's).
+    Loft,
     /// Faces of a solid tapered about a neutral plane (a draft's).
     Draft,
     /// A profile swept along a helix.
@@ -448,10 +456,12 @@ impl Refusal {
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
             | Refusal::SweepNotDone { .. }
+            | Refusal::LoftNotDone { .. }
+            | Refusal::LoftNoEndFace { .. }
             | Refusal::DraftAddRefused { .. }
             | Refusal::DraftBuildRefused { .. }
             | Refusal::DraftFaceComesToAPoint { .. }
-            | Refusal::HistoryNotOneToOne { .. }
+            | Refusal::DraftNotOneToOne { .. }
             | Refusal::ResultNotOneSolid { .. } => FailureKind::KernelFailed,
             Refusal::NoAdapter { .. } => FailureKind::Unavailable,
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
@@ -508,7 +518,7 @@ impl Refusal {
             Refusal::DraftFaceComesToAPoint { face, tip } => {
                 vec![ElementRef::face(*face), ElementRef::edge(*tip)]
             }
-            Refusal::HistoryNotOneToOne { fault } => fault.input_elements(),
+            Refusal::DraftNotOneToOne { fault } => fault.input_elements(),
             _ => Vec::new(),
         }
     }
@@ -926,6 +936,21 @@ impl Refusal {
                 "the thick solid offset no face: OCCT gave the solid back unchanged".to_owned(),
                 Some("make the wall thinner than half the solid's least width".to_owned()),
             ),
+            Refusal::LoftNotDone { chain, status } => (
+                format!(
+                    "OCCT couldn't loft the sections' {}: {}",
+                    loft_chain(*chain),
+                    status.words()
+                ),
+                Some(LOFT_ADVICE.to_owned()),
+            ),
+            Refusal::LoftNoEndFace { chain } => (
+                format!(
+                    "OCCT lofted the sections' {} but couldn't close an end: it found no plane for that end's loop",
+                    loft_chain(*chain)
+                ),
+                Some("make each end section flat, on its sketch's plane".to_owned()),
+            ),
             Refusal::OffsetsOff { offsets, thickness } => {
                 let off: Vec<String> = offsets
                     .iter()
@@ -1007,9 +1032,9 @@ impl Refusal {
                     )),
                 )
             }
-            Refusal::HistoryNotOneToOne { fault } => (
+            Refusal::DraftNotOneToOne { fault } => (
                 format!(
-                    "the result doesn't map the solid's elements one for one: {}",
+                    "the draft's result doesn't map the solid's elements one for one: {}",
                     fault.words(name)
                 ),
                 Some(REPORT_DRAFT.to_owned()),
@@ -1092,6 +1117,7 @@ impl Operation {
             Operation::MakeFaces => "make the profile's faces".to_owned(),
             Operation::ThickSolid => "build the thick solid".to_owned(),
             Operation::Sweep => "sweep the profile along its path".to_owned(),
+            Operation::Loft => "loft the sections".to_owned(),
             Operation::Draft => "build the draft".to_owned(),
             Operation::Helix => "sweep the helix".to_owned(),
         }
@@ -1111,6 +1137,7 @@ impl Operation {
             Operation::MakeFaces => "profile's faces".to_owned(),
             Operation::ThickSolid => "thick solid".to_owned(),
             Operation::Sweep => "sweep".to_owned(),
+            Operation::Loft => "loft".to_owned(),
             Operation::Draft => "draft".to_owned(),
             Operation::Helix => "helix".to_owned(),
         }
@@ -1178,6 +1205,7 @@ fn occt_advice(
         Operation::MakeFaces => Some(FACES_FAILED.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID.to_owned()),
         Operation::Sweep => Some(SWEEP.to_owned()),
+        Operation::Loft => Some(LOFT_ADVICE.to_owned()),
         Operation::Draft => Some(DRAFT.to_owned()),
         Operation::Helix => Some(HELIX.to_owned()),
         Operation::Primitive { .. } | Operation::Translate | Operation::Other => None,
@@ -1200,6 +1228,7 @@ fn invalid_result_advice(
         Operation::MakeFaces => Some(FACES_INVALID.to_owned()),
         Operation::ThickSolid => Some(THICK_SOLID_INVALID.to_owned()),
         Operation::Sweep => Some(SWEEP_INVALID.to_owned()),
+        Operation::Loft => Some(LOFT_INVALID.to_owned()),
         Operation::Draft => Some(DRAFT_INVALID.to_owned()),
         Operation::Helix => Some(HELIX_INVALID.to_owned()),
         Operation::Translate | Operation::Tessellate | Operation::Other => None,
@@ -1217,6 +1246,21 @@ fn sweep_advice(operation: &Operation) -> Option<String> {
                 .to_owned(),
         ),
         _ => None,
+    }
+}
+
+/// What to try when OCCT can't loft the sections.
+const LOFT_ADVICE: &str = "check that no section sits on a corner or another section, and that each section's loops are as the others'";
+
+/// What to try when a loft's result is refused as invalid or empty.
+const LOFT_INVALID: &str = "move or turn the sections so the loft doesn't pass through itself: a hole that leaves its outer loop, or sections that fold back, make no solid";
+
+/// The loops a loft's chain lofts, in words: 0 the outer loops, 1 the holes.
+fn loft_chain(chain: u32) -> String {
+    match chain {
+        0 => "outer loops".to_owned(),
+        1 => "holes".to_owned(),
+        chain => format!("loops {chain}"),
     }
 }
 
@@ -1521,6 +1565,11 @@ mod tests {
                 abscissa: 65.707963,
                 expected: 45.707963,
             },
+            Refusal::LoftNotDone {
+                chain: 0,
+                status: LoftStatus::Done,
+            },
+            Refusal::LoftNoEndFace { chain: 1 },
             Refusal::DraftAddRefused {
                 face: 1,
                 status: DraftStatus::FaceRecomputation,
@@ -1531,7 +1580,7 @@ mod tests {
                 problem: Some(ElementRef::edge(2)),
             },
             Refusal::DraftFaceComesToAPoint { face: 1, tip: 3 },
-            Refusal::HistoryNotOneToOne {
+            Refusal::DraftNotOneToOne {
                 fault: ImageFault::NotOneImage {
                     element: ElementRef::edge(4),
                     images: 2,
@@ -1542,6 +1591,42 @@ mod tests {
                 solids: 2,
             },
         ]
+    }
+
+    #[test]
+    fn a_lofts_refusals_name_its_chain_and_say_what_to_do() {
+        let said = |refusal: Refusal| {
+            let d = refusal.describe(None, &|e| e.to_string());
+            (d.message, d.suggestion)
+        };
+        assert_eq!(
+            said(Refusal::LoftNotDone {
+                chain: 0,
+                status: LoftStatus::Done
+            }),
+            (
+                "OCCT couldn't loft the sections' outer loops: OCCT failed inside the loft and caught its own error".to_owned(),
+                Some(LOFT_ADVICE.to_owned())
+            )
+        );
+        assert_eq!(
+            said(Refusal::LoftNotDone {
+                chain: 1,
+                status: LoftStatus::WrongUsage
+            })
+            .0,
+            "OCCT couldn't loft the sections' holes: OCCT's WrongUsage"
+        );
+        assert_eq!(
+            said(Refusal::LoftNoEndFace { chain: 1 }),
+            (
+                "OCCT lofted the sections' holes but couldn't close an end: it found no plane for that end's loop".to_owned(),
+                Some("make each end section flat, on its sketch's plane".to_owned())
+            )
+        );
+        assert_eq!(loft_chain(0), "outer loops");
+        assert_eq!(loft_chain(1), "holes");
+        assert_eq!(loft_chain(2), "loops 2");
     }
 
     #[test]
@@ -1823,7 +1908,7 @@ mod tests {
             [ElementRef::edge(2)]
         );
         assert_eq!(
-            Refusal::HistoryNotOneToOne {
+            Refusal::DraftNotOneToOne {
                 fault: ImageFault::Shared {
                     element: ElementRef::face(2),
                     other: 1,
@@ -1834,7 +1919,7 @@ mod tests {
             [ElementRef::face(1), ElementRef::face(2)]
         );
         assert_eq!(
-            said(Refusal::HistoryNotOneToOne {
+            said(Refusal::DraftNotOneToOne {
                 fault: ImageFault::Shared {
                     element: ElementRef::face(2),
                     other: 1,
@@ -1842,7 +1927,7 @@ mod tests {
                 },
             }),
             (
-                "the result doesn't map the solid's elements one for one: Face1 and Face2 have one image in the result, its face 1".to_owned(),
+                "the draft's result doesn't map the solid's elements one for one: Face1 and Face2 have one image in the result, its face 1".to_owned(),
                 REPORT_DRAFT.to_owned()
             )
         );
@@ -2112,10 +2197,12 @@ mod tests {
             KernelFailed,      // OffsetsOff
             KernelFailed,      // SweepNotDone
             InvalidInput,      // LoopMisplaced
+            KernelFailed,      // LoftNotDone (new with M6.L2)
+            KernelFailed,      // LoftNoEndFace (new with M6.L2)
             KernelFailed,      // DraftAddRefused (new with M6.15)
             KernelFailed,      // DraftBuildRefused
             KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
-            KernelFailed,      // HistoryNotOneToOne (docs/ports/draft.md, §7.4)
+            KernelFailed,      // DraftNotOneToOne (docs/ports/draft.md, §7.4)
             KernelFailed,      // ResultNotOneSolid
         ];
         let refusals = every_refusal();
@@ -2179,10 +2266,12 @@ mod tests {
             Some("thickness"),  // OffsetsOff
             None,               // SweepNotDone
             Some("path"),       // LoopMisplaced
+            None,               // LoftNotDone
+            None,               // LoftNoEndFace
             Some("faces"),      // DraftAddRefused
             Some("angle"),      // DraftBuildRefused
             Some("faces"),      // DraftFaceComesToAPoint
-            None,               // HistoryNotOneToOne
+            None,               // DraftNotOneToOne
             None,               // ResultNotOneSolid
         ];
         let refusals = every_refusal();

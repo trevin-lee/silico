@@ -161,6 +161,7 @@ fn main() -> BuildResult<()> {
         "cpp/wire.h",
         "cpp/boolean.h",
         "cpp/helix.h",
+        "cpp/loft.h",
         "cpp/step.h",
         "cpp/step.cpp",
         "cxx_env.rs",

@@ -327,10 +327,11 @@ def thickness(body, solids, f):
 
 def draft(body, origin, solids, datums, f):
     """A Draft of the faces `f` lists, each found in its feature's shape by its geometry as
-    Silico's rebuild describes it (`element`), about `f`'s neutral plane (an origin plane, or
-    a planar face found alike), with no PullDirection, so the pull is the plane's normal:
-    FreeCAD's a face's surface axis, Silico's its outward normal, so `Reversed` is turned
-    round where the two differ (docs/ports/draft.md, decision 1); unrefined."""
+    Silico's rebuild describes it (`element`), about `f`'s neutral plane (an origin plane, a
+    construction plane's datum, or a planar face found alike), with no PullDirection, so the
+    pull is the plane's normal: for a face, FreeCAD's its surface axis, Silico's its outward
+    normal, so `Reversed` is turned round where the two differ (docs/ports/draft.md, decision
+    1); a datum's is its own, never turned (section 7.13); unrefined."""
     o = body.newObject("PartDesign::Draft", "draft")
     of = {r["of"] for r in f["faces"]}
     if len(of) != 1:

@@ -1,0 +1,38 @@
+//! For the helix's document tests on the real kernel (docs/ports/helix.md, section 7.8):
+//! documents rebuilt on a pool of kernel workers, their sketches solved as stored by the fake
+//! sketch solver.
+#![allow(dead_code)]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use silico_core::document::FeatureId;
+use silico_core::fake::FakeSketches;
+use silico_core::pool::KernelPool;
+use silico_core::recompute::{Model, Recompute};
+
+use super::pattern_docs;
+
+pub const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
+
+/// Long enough for any rebuild here, so one that hangs fails instead.
+pub const HANG: Duration = Duration::from_secs(300);
+
+/// A helix's volume against Pappus's, at scale 1 (section 7.8).
+pub const VOLUME: f64 = 1e-5;
+
+/// A rebuild on two kernel workers.
+pub fn engine() -> Recompute<KernelPool> {
+    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
+    Recompute::new(pool).with_sketches(FakeSketches::new())
+}
+
+/// `features` rebuilt and published.
+pub fn built(features: &[String]) -> Arc<Model> {
+    pattern_docs::published(&engine(), features, HANG)
+}
+
+pub fn id(text: &str) -> FeatureId {
+    FeatureId::new(text).unwrap()
+}

@@ -18,6 +18,7 @@ mod faces;
 pub mod frame;
 mod helix;
 mod history;
+mod loft;
 mod path;
 mod primitive;
 mod profile;
@@ -46,8 +47,8 @@ pub use distance::{
     Distance, MAX_POINT_COORDINATE, check_distance, check_point_distance, witness, witness_within,
 };
 pub use draft::{
-    DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_refusal,
-    drafted_fault,
+    DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_faces,
+    draft_refusal, drafted_fault,
 };
 pub use export::{
     DEFAULT_EXPORT_TOLERANCE, ExportMesh, MAX_EXPORT_TOLERANCE, MAX_EXPORT_TRIANGLES,
@@ -72,6 +73,10 @@ pub use helix::{
 pub use history::{
     ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported,
     Topology,
+};
+pub use loft::{
+    FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_EDGES, MAX_LOFT_SECTIONS,
+    check_loft, check_loft_points, loft_sections_refusal,
 };
 pub use path::{PipeStatus, SweepOrientation, SweepPath, check_sweep, loop_name};
 pub use primitive::{
@@ -113,7 +118,7 @@ pub use sweep::{
 };
 pub use thick::{
     FaceOffset, LooseElements, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, THICK_SOLID_TOLERANCE,
-    ThickJoin, check_thick_solid, loose_elements, thick_solid_refusal,
+    ThickJoin, check_thick_solid, loose_elements, thick_solid_faces, thick_solid_refusal,
 };
 
 /// The file descriptor a worker inherits its end of the socket pair as.
@@ -426,6 +431,20 @@ pub enum Op {
         hand: Hand,
         reversed: bool,
     },
+    /// A solid through `sections` in order (docs/ports/loft.md, §7, *The kernel request*):
+    /// OCCT's `BRepOffsetAPI_ThruSections`, ruled or smoothed, at most degree 5, its matching
+    /// off, on one thread, one loft of the outer loops and one of the holes, a closed loft
+    /// through the first section again. The values are checked by [`check_loft`] and the
+    /// sections' faces by [`loft_sections_refusal`]. Replies with [`Reply::Built`], whose
+    /// history has section k as input k (a point a vertex): each loop's edge generating the
+    /// walls it bounds (ruled) or the wall through its column (smoothed), each vertex its side
+    /// edges, the first section's face modified into the first end face, and the last
+    /// generating the last.
+    Loft {
+        sections: Vec<LoftSection>,
+        ruled: bool,
+        closed: bool,
+    },
 }
 
 impl Op {
@@ -467,6 +486,7 @@ impl Op {
             Op::Sweep { .. } => "Sweep",
             Op::Draft { .. } => "Draft",
             Op::HelixSweep { .. } => "HelixSweep",
+            Op::Loft { .. } => "Loft",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }

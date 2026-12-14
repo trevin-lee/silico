@@ -25718,14 +25718,20 @@ fn toasts_till_settled(h: &mut AppHarness) -> Vec<String> {
         .collect()
 }
 
-/// A line drawn in the open sketch by the Line tool (L), clicked at `from` then at `to`, and
-/// its add answered.
+/// A line drawn in the open sketch by the Line tool (L), clicked at `from` then at `to`, once
+/// the sketch is read (a click before it has no read to work against, and is dropped), and
+/// its add answered and read.
 fn draw_line(f: &Fixture, h: &mut AppHarness, from: [f64; 2], to: [f64; 2]) {
+    sketch_read(h);
+    let lines = sketch_mode(h)
+        .and_then(|mode| mode.drawable())
+        .map_or(0, |read| read.members.lines.len());
     h.key_press(eframe::egui::Key::L);
     step(h);
     sketch_events(f, h, &clicked(from[0], from[1]));
     sketch_events(f, h, &clicked(to[0], to[1]));
     settled(h);
+    read_with_lines(h, lines + 1);
 }
 
 /// Whether the timeline or the browser lists `name`, once each has read the tab's revision.

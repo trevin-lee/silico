@@ -212,12 +212,14 @@ def hand_counts(sections, edges, ruled, hole_edges=0, points=0, closed=False, ap
     """Faces, edges, and vertices of a loft of `sections` (`points` of them points) whose
     loops have `edges` edges and holes `hole_edges`: OCCT rules two sections however it's
     asked, so each span is a wall for each edge and each section a loop; a smoothed one has
-    a wall for each edge and only its end loops. Each column is an edge, each wire end a
-    face, and each point a vertex; `apex_edges`, OCCT's degenerate edge at a cone's apex."""
+    a wall for each edge and only its end loops, one at each end that isn't a point (a
+    smoothed loft is open, its points only at its ends: 2 - points). Each column is an edge,
+    each wire end a face, and each point a vertex; `apex_edges`, OCCT's degenerate edges at
+    a point, one for a cone and one for each column of a smoothed loft."""
     ruled = ruled or sections == 2
     spans = sections if closed else sections - 1
     wires = sections - points
-    loops = wires if ruled else min(wires, 2)
+    loops = wires if ruled else 2 - points
     faces = 0 if closed else 2 - points
     edge_total, vertices = apex_edges, points
     for e in (edges, hole_edges):
@@ -250,7 +252,28 @@ COUNTS = {
     "S7s": (7, 1, False), "S8s": (8, 1, False),
 }
 
+def self_check():
+    """hand_counts against lofts counted by hand, edge by edge, none of them a row of
+    COUNTS, so a rule that's wrong for a case no row uses yet is caught here first."""
+    # Two squares 10 and a point above them, smoothed: four walls, each through its column
+    # from the first square to the point, and the first square's face, 5 faces; the first
+    # square's loop's 4 edges, a side edge up each of the 4 columns, and OCCT's degenerate
+    # edge at the point in each column (smoothed, it keeps one in every column), 12 edges;
+    # the first square's 4 corners and the point, 5 vertices. The middle square is no loop
+    # of the result: a smoothed loft passes through it.
+    assert hand_counts(3, 4, False, 0, 1, False, 4) == "5/12/5", hand_counts(3, 4, False, 0, 1, False, 4)
+    # A point, a square 10, and a point, smoothed: four walls and no end face, 4 faces; four
+    # side edges, one up each column through the square's corners, and four degenerate edges
+    # at each point, 12 edges; the two points, 2 vertices (the square's corners aren't
+    # vertices of the result, as its loop isn't).
+    assert hand_counts(3, 4, False, 0, 2, False, 8) == "4/12/2", hand_counts(3, 4, False, 0, 2, False, 8)
+    # Three squares, smoothed: four walls and two end faces, 6; two end loops of 4 and 4
+    # side edges, 12; two loops' 4 corners, 8.
+    assert hand_counts(3, 4, False) == "6/12/8", hand_counts(3, 4, False)
+
+
 def main(path):
+    self_check()
     run = json.load(open(path))
     failures = []
     rows = {k[len("loft_"):]: v for k, v in run.items() if k.startswith("loft_")}

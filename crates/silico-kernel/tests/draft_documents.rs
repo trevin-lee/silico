@@ -11,7 +11,7 @@
 //! fake sketch solver.
 
 use super::close::assert_close;
-use super::drafts::{BOTTOM, TOP, block, draft, side, sides};
+use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::pattern_docs::{self, failure, map, names, summary, up, with};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
@@ -193,6 +193,30 @@ fn testdrafts_top_reversed_is_1500_and_unreversed_an_invalid_solid() {
     let error = failure(&built(&cube_draft(&[TOP], "45", "yz", false)), "d0000001");
     assert_eq!(error.code(), ErrorCode::InvalidResult, "{error:?}");
     assert_eq!(error.feature(), Some("d0000001"));
+    assert_eq!(
+        error.message(),
+        "the kernel's draft of p0000001's solid isn't a valid solid"
+    );
+}
+
+#[test]
+fn testdraft_literally_about_a_datum_plane_on_yz_is_as_about_yz() {
+    // FreeCAD's testSimpleDraft drafts about a PartDesign::Plane attached FlatFace to
+    // YZ_Plane (TestDraft.py, 44–47 and 69), which D7 writes as it is: a plane offset 0
+    // from yz, its normal +X, through the origin. Reversed, 1,500 as about yz itself;
+    // unreversed, the same invalid solid.
+    let about_plane = |reversed: bool| {
+        with(
+            block(10.0, "10"),
+            &[
+                plane("w0000001", "yz", "0", false),
+                draft("d0000001", "p0000001", &[TOP], "45", "w0000001", reversed),
+            ],
+        )
+    };
+    volume(&built(&about_plane(true)), "d0000001", 1500.0);
+    let error = failure(&built(&about_plane(false)), "d0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidResult, "{error:?}");
     assert_eq!(
         error.message(),
         "the kernel's draft of p0000001's solid isn't a valid solid"

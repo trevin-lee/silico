@@ -30,6 +30,8 @@ mod facts;
 mod fixture;
 #[path = "common/mesh_geometry.rs"]
 mod geometry;
+#[path = "common/helix_profiles.rs"]
+mod helix_profiles;
 #[path = "../../silico-core/tests/common/hostile_profiles.rs"]
 mod hostile;
 #[path = "common/imports.rs"]
@@ -87,6 +89,8 @@ mod adversarial_faces;
 mod adversarial_fillet;
 #[path = "adversarial_helix.rs"]
 mod adversarial_helix;
+#[path = "adversarial_loft.rs"]
+mod adversarial_loft;
 #[path = "adversarial_measure_refine_u.rs"]
 mod adversarial_measure_refine_u;
 #[path = "adversarial_mesh.rs"]
@@ -149,6 +153,8 @@ mod fillet;
 mod finite;
 #[path = "helix.rs"]
 mod helix;
+#[path = "loft.rs"]
+mod loft;
 #[path = "mesh.rs"]
 mod mesh;
 #[path = "mesh_floor.rs"]

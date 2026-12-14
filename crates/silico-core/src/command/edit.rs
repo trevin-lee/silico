@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::elements::{worded, worded_of};
+use super::of_kind::{Kind, feature_in};
 use super::{ExtendBy, Gated, NewMembers, Problems};
 use crate::document::chain::{self, Rewired};
 use crate::document::json::{self, Member, Node, Plain, Value};
@@ -38,7 +39,7 @@ use crate::extend;
 use crate::face_plane::{Defaulted, Placed};
 use crate::naming::{Maker, Name};
 use crate::recompute::{FeatureOutcome, Model};
-use crate::references::{CANDIDATES, cut_short};
+use crate::references::cut_short;
 use crate::sketch::SketchSolver;
 use crate::{Error, ErrorCode};
 
@@ -1609,48 +1610,24 @@ fn reaches(name: &Name, sketch: &FeatureId, ids: &BTreeSet<&ElementId>) -> bool 
     }
 }
 
-/// The sketch `id` of `document`, with its place in the timeline and its feature; or the
-/// refusal, naming `sketch`, of a feature the document hasn't or one that isn't a sketch,
-/// the document's first sketches the candidates (as the `sketch` read refuses them).
+/// The sketch `id` of `document`, with its place in the timeline and its feature, suppressed
+/// or not; or the refusal, naming `sketch`, of a feature the document hasn't or one that
+/// isn't a sketch, the document's first sketches the candidates, as the `sketch` read
+/// refuses them (`of_kind`).
 fn sketch_of<'a>(
     document: &'a Document,
     id: &FeatureId,
 ) -> Result<(usize, &'a Feature, &'a Sketch), Problems> {
-    let refused = |message: String| {
-        let sketches: Vec<String> = document
-            .features
-            .iter()
-            .filter(|f| matches!(f.operation, Operation::Sketch(_)))
-            .take(CANDIDATES)
-            .map(|f| f.id.as_str().to_owned())
-            .collect();
-        let suggestion = if sketches.is_empty() {
-            "the document has no sketch: add one, and edit it by its ID"
-        } else {
-            "name a sketch of the document, by its ID"
-        };
-        Problems::from(
-            Error::new(ErrorCode::InvalidInput, message)
-                .with_parameter("sketch")
-                .with_suggestion(suggestion)
-                .with_candidates(sketches),
-        )
+    let kind = Kind {
+        field: "sketch",
+        noun: "a sketch",
+        none: "the document has no sketch: add one, and edit it by its ID",
+        some: "name a sketch of the document, by its ID",
     };
-    let Some((index, feature)) = document
-        .features
-        .iter()
-        .enumerate()
-        .find(|(_, f)| f.id == *id)
-    else {
-        return Err(refused(format!("the document has no feature {id}")));
-    };
-    match &feature.operation {
-        Operation::Sketch(sketch) => Ok((index, feature, sketch)),
-        other => Err(refused(format!(
-            "{id} is a {}, not a sketch",
-            other.type_name()
-        ))),
-    }
+    feature_in(document, id, &kind, |f| match &f.operation {
+        Operation::Sketch(sketch) => Some(sketch),
+        _ => None,
+    })
 }
 
 /// `members`' lists, read by the document's reader as `feature`'s (a sketch at `index`)
