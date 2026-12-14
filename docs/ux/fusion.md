@@ -216,6 +216,39 @@ Read on 2026-12-12 from [loftref] and [lofthow], with [offplane] and [construct]
 - **The help doesn't say** how profiles with different numbers of corners are matched, how inner loops pair, or the defaults.
 - **What Silico takes:** the profile table with Reorder, *Closed*, and *Operation* as Join or Cut (`loft`, `loft_cut`); ruled as a row of its own, since Fusion has no ruled loft; corners matched by geometry, never by drawing order, as Fusion's "predictable, repeatable way" (docs/ports/loft.md, decision 3). End conditions, rails, and the centerline wait. The Offset Plane is open decision 9's.
 
+## Parameters
+
+Read on 2026-12-14 from [params], [paramref], [paramedit], [paramio], [paramunits], and [dims], for M7's parameters. The pictures described are the help's own.
+
+- **Where:** "Design > Modify > Change Parameters", which "lets you create parametric equations that drive key dimensions, quantities, and other aspects of your Fusion design" [params]; the dialog it opens is titled *Parameters* [paramedit].
+- **Two kinds, grouped in the table:** *User Parameters*, "that you create in the Parameters dialog and then reference in features and other parameter expressions", and *Model Parameters*, "automatically created when you create timeline features or define dimensions in your design", such as an extrude's distance [params]. Model parameters sit under their component and feature: "expand the component and feature that you want to edit" [paramedit].
+- **Favorites:** "Favorites display in a list at the top of the parameters table"; a parameter named while modelling "is automatically" added to them [params] [paramref].
+- **The top of the dialog,** in the reference's order [paramref]:
+  - *Sort In Timeline Order*, "to restore the list of parameters to timeline order";
+  - *Filter User Parameters* and *Filter Favorite Parameters*, two filter buttons;
+  - *Search*, "Type to search and filter parameters";
+  - *+ User Parameter*, "Click to open a dialog and create a new User Parameter".
+
+  *Export Parameters* and *Import Parameters* (a CSV of the user parameters) are buttons of the dialog too [paramio]; the help doesn't say where they sit.
+- **The table's columns,** in order [paramref]: *Parameter*, "information to identify the parameter and the operation it belongs to"; *Name*; *Unit*; *Expression*, "the value, equation, or function"; *Value*, "the calculated value based on the expression"; *Comments*. Clicking a header sorts by it [params]. Name, Expression, and Comments are edited in their cells [paramedit].
+- **The bottom:** *Automatic Compute*, "on by default", "automatically updates the design in the background as you edit parameters", unchecked "to pause updates and reduce compute time" [params]; and *Apply*, which the reference calls "Available when Automatic Compute is checked" [paramref]; since unchecking the box pauses updates, the reference may mean unchecked, and the help doesn't settle it. OK closes it, "and the design computes to reflect the changes" [paramedit].
+- **Add User Parameter** is a dialog of its own: *Name* ("a unique name"), *Expression*, an optional *Comments*, and a list of *Unit* types, then OK [paramedit].
+- **Names** "can contain these symbols: _ Underscore, " Double Quote, $ Dollar symbol, ° Degree symbol, µ Micro symbol" [paramref]; nothing else about letters, digits, or case.
+- **Renaming:** "When you edit a parameter, the edit automatically updates anywhere it is referenced in the design. For example, if you update a parameter name, it will update in any expressions that reference it" [params].
+- **A parameter made on the fly:** in a tool's value field, in the canvas's floating field or the dialog's, typing `Width=50` or `Length=Width*2` makes a named model parameter, added to Favorites [paramedit].
+- **Suggestions while typing:** "Fusion automatically suggests parameters when you click inside a compatible value field and start typing" [params]. The pictures show a drop-down under the field, in the dialog (an extrude's *Distance* holding `B`) and in the canvas (`Height=2*B`): each row an icon, the parameter's name in bold, and where it comes from in grey (`Sketch1.Linear Dimension-3`), cut off with an ellipsis [params].
+- **The fx toggle:** "In the parameter text field, click [the Change Parameters icon] to switch between the parameter's expression and its value" [paramedit]. Its animation shows the field holding `Width*2` with a grey italic *fx* at its right end, and a vertical ⋮ button after the field.
+- **Sketch dimensions:** a dimension's value may be a number, "an existing dimension to reference it as a parameter" by clicking it, or "a mathematical expression that contains values, parameters, or a mix of both", accepted with Enter; double-clicking edits it. *Toggle Driven* turns a dimension whose "expression only references Driving dimensions" into "a static value", not recovered by toggling it back; driven dimensions may be referenced, but not in Tangent or Offset dimensions [dims].
+- **Syntax** [paramref]:
+  - operators `+ - % * / ^ ( )`, and `;` between a function's arguments: "do not use comma";
+  - precedence, highest first: parentheses, `^`, negation, `*` and `/`, `+` and `-`;
+  - constants `PI`, `E`, `Gravity` (980.665 cm/s^2), `SpeedOfLight`;
+  - comparisons `> < >= <= == <>`, and `if(test; then; else)`, `and`, `or`, `not`;
+  - `cos`, `sin`, `tan` and their hyperbolic forms (an angle to a unitless value), `acos`, `asin`, `atan` and theirs (unitless to an angle), `sqrt`, `sign` ("Return 0 if negative, 1 if positive"), `exp`, `floor`, `ceil`, `round` ("Any value that ends with '.5' will round away from zero"), `abs`, `max`, `min`, `ln`, `log`, `pow` ("Decimal powers rounds at eighth decimal place"), and `random()`.
+- **Units:** written after a value, as in `sin(15 deg)`, `sin(PI/4 rad)`, `500 mm` [paramref]. *Unit types* lists each type with its abbreviations and symbols (Length: `mm`, `cm`, `m`, `hm`, `micron`, `in`, `ft`, `yd`, `mi`, `nauticalMile`, `mil`; Angle: `rad`, `deg`, `grad`), with *No unit* and *Text* [paramunits]. For an imported CSV, "The unit type that results from a parameter expression matches the parameter's assigned unit type" is to be checked [params].
+- **Text parameters** put a parameter or an expression in braces: `Part number {PartNumber}` [params].
+- **The help doesn't say** how a dimension driven by an expression is drawn in the canvas, what deleting a parameter in use does, how an invalid expression or a circular reference shows, what unit a bare number takes, or any size or colour of the dialog.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -320,6 +353,7 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 - Render environments, visual effects, multiple viewports, the grid's look.
 - Keyboard shortcuts beyond navigation.
 - Behavior of any tool (docs/ux/solidworks.md).
+- Parameters: how a sketch dimension driven by an expression is drawn in the canvas (forum posts say it shows an "fx:" prefix, but the Autodesk Community thread found refused to load, HTTP 403, and no help page says so); what deleting a parameter that others use does (the API's `UserParameter.deleteMe` page, cited by search results, now returns 404); how an invalid expression or a circular reference shows in the dialog or the canvas; what unit a number written without one takes; where *Import* and *Export Parameters* sit; and the dialog's sizes and colours.
 
 [iface]: https://help.autodesk.com/cloudhelp/ENU/Fusion-GetStarted/files/GS-THE-FUSION-INTERFACE.htm
 [basics]: https://help.autodesk.com/cloudhelp/ENU/Fusion-GetStarted/files/GS-BASIC-OPERATIONS.htm
@@ -404,3 +438,8 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [sweephow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-SWEEP-SOLID.htm
 [loftref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-EC6CECCD-55C1-4B08-95E4-5B1EEDE78D07.htm
 [lofthow]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-LOFT-SOLID.htm
+[params]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-MODIFY-PARAMETERS.htm
+[paramref]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/GUID-76272551-3275-46C4-AE4D-10D58B408C20.htm
+[paramedit]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-MODIFY-CHANGE-PARAMETERS.htm
+[paramio]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-IMPORT-EXPORT-PARAMETERS.htm
+[paramunits]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/DSN-REF-PARAMETERS-UNITS.htm
