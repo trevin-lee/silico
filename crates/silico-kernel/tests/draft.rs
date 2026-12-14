@@ -482,7 +482,7 @@ fn values_and_shapes_a_draft_cant_take_are_refused_before_occt() {
         );
     }
     // Just past OCCT's floor (0.005729578°, in whole nanodegrees) is taken.
-    assert!(draft(&c, &[1], radians(0.005_729_578), ORIGIN, UP, UP).is_ok());
+    drafted(&c, &[1], 0.005_729_578, ORIGIN, UP);
     // A face the cube hasn't.
     assert_eq!(
         draft(&c, &[1, 7], five, ORIGIN, UP, UP)

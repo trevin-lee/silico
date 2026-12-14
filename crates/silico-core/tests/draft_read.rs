@@ -96,6 +96,17 @@ fn written<T: ToWire>(value: &T) -> String {
     write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
+/// Face `face`'s fate where a draft makes it anew: modified into the face of its own number.
+fn modified_into_itself(face: u32) -> silico_protocol::ElementFate {
+    silico_protocol::ElementFate {
+        modified: vec![silico_protocol::Reported {
+            element: silico_protocol::ElementRef::face(face),
+            position: 1,
+        }],
+        ..silico_protocol::ElementFate::default()
+    }
+}
+
 /// Has every draft the kernel is sent answered as the fake answers it, but with `drafted` its
 /// drafted faces, each modified into itself: as OCCT answers a face's tangent chain, or a
 /// listed face it gave no new surface.
@@ -123,13 +134,7 @@ fn drafting(kernel: &FakeKernel, drafted: Vec<u32>) {
                         .ok()
                         .and_then(|index| input.faces.get_mut(index));
                     if let Some(fate) = fate {
-                        *fate = silico_protocol::ElementFate {
-                            modified: vec![silico_protocol::Reported {
-                                element: silico_protocol::ElementRef::face(face),
-                                position: 1,
-                            }],
-                            ..silico_protocol::ElementFate::default()
-                        };
+                        *fate = modified_into_itself(face);
                     }
                 }
             }
@@ -621,13 +626,7 @@ fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made
         .and_then(|history| history.inputs.first_mut())
         .and_then(|input| input.faces.get_mut(usize::try_from(l - 1).unwrap()))
         .unwrap();
-    *left_fate = silico_protocol::ElementFate {
-        modified: vec![silico_protocol::Reported {
-            element: silico_protocol::ElementRef::face(l),
-            position: 1,
-        }],
-        ..silico_protocol::ElementFate::default()
-    };
+    *left_fate = modified_into_itself(l);
     std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
     let second = cached(&dir.0);
     let model = published(&second, &features);
