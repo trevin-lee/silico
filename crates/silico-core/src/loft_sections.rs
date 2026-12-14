@@ -514,8 +514,10 @@ fn reach(section: &Section, plane: SketchPlane) -> (f64, f64) {
                         take(at(end));
                         // The circle's farthest and nearest points, where the arc holds them:
                         // at `top` plus an even multiple of π the farthest, plus an odd one the
-                        // nearest. An arc's angles lie within 4π of 0 and `top` within π, so
-                        // multiples up to 8π either way reach every angle an arc can hold.
+                        // nearest. A sent arc's angles are `arc_from_points`' (its start's in
+                        // [−π, π], its end less than a turn on), so they lie in [−π, 3π), and
+                        // `top` within π of 0: multiples up to 8π either way reach every angle
+                        // an arc can hold, past the protocol's own bound of 4π.
                         let top = libm::atan2(c, b);
                         let (from, to) = if start_angle <= end_angle {
                             (start_angle, end_angle)
@@ -541,7 +543,7 @@ fn reach(section: &Section, plane: SketchPlane) -> (f64, f64) {
 mod tests {
     use super::*;
     use silico_protocol::FaceFrame;
-    use std::f64::consts::{FRAC_PI_4, PI};
+    use std::f64::consts::{FRAC_PI_4, PI, SQRT_2};
 
     fn id(text: &str) -> ElementId {
         ElementId::new(text).unwrap()
@@ -602,6 +604,73 @@ mod tests {
             }],
         );
         near("circle", reach(&circle, SketchPlane::Xy), (14.0, 22.0));
+    }
+
+    #[test]
+    fn a_reach_is_found_with_an_arc_walked_end_first_and_planes_tilted_both_ways() {
+        // An arc walked end first, as a loop sends a clockwise one, its angles swapped: on
+        // the upright frame through (0, 0, 10) (z 10 + 5 sin θ), from 4.8 back to π. It
+        // holds 3π/2, its circle's lowest, z 5; its ends at z 10 + 5 sin 4.8 (5.019..) and
+        // 10 + 5 sin π, 10: (5, 10).
+        let walked_back = on_frame(
+            [0.0, 0.0, 10.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            vec![Curve::Arc {
+                center: [0.0, 0.0],
+                start: [5.0 * libm::cos(4.8), 5.0 * libm::sin(4.8)],
+                end: [5.0 * libm::cos(PI), 5.0 * libm::sin(PI)],
+                radius: 5.0,
+                start_angle: 4.8,
+                end_angle: PI,
+            }],
+        );
+        near(
+            "walked end first",
+            reach(&walked_back, SketchPlane::Xy),
+            (5.0, 10.0),
+        );
+        // A circle r 5 about the origin of a frame through (0, 0, 10) along x (0.36, 0.8,
+        // 0.48) and y (0.48, −0.6, 0.64): each unit (0.1296 + 0.64 + 0.2304 = 1, 0.2304 +
+        // 0.36 + 0.4096 = 1), square to the other (0.1728 − 0.48 + 0.3072 = 0). A point at
+        // angle θ at z 10 + 5 (0.48 cos θ + 0.64 sin θ), which ranges over 10 ± 5 · 0.8
+        // (√(0.48² + 0.64²) = 0.8): (6, 14).
+        let circle = on_frame(
+            [0.0, 0.0, 10.0],
+            [0.36, 0.8, 0.48],
+            [0.48, -0.6, 0.64],
+            vec![Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 5.0,
+            }],
+        );
+        near(
+            "tilted both ways",
+            reach(&circle, SketchPlane::Xy),
+            (6.0, 14.0),
+        );
+        // An arc r 5 about the origin of a frame through (0, 0, 10) along x +Z and y +Y: a
+        // point at angle θ at z 10 + 5 cos θ, its circle's highest at θ = 0, z 15, its lowest
+        // at π. From −π/4 to π/4 it holds the highest and not the lowest, its ends at z
+        // 10 + 5 cos(π/4) = 10 + 2.5√2: (10 + 2.5√2, 15).
+        let rising = on_frame(
+            [0.0, 0.0, 10.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            vec![Curve::Arc {
+                center: [0.0, 0.0],
+                start: [5.0 * libm::cos(-FRAC_PI_4), 5.0 * libm::sin(-FRAC_PI_4)],
+                end: [5.0 * libm::cos(FRAC_PI_4), 5.0 * libm::sin(FRAC_PI_4)],
+                radius: 5.0,
+                start_angle: -FRAC_PI_4,
+                end_angle: FRAC_PI_4,
+            }],
+        );
+        near(
+            "its x rising",
+            reach(&rising, SketchPlane::Xy),
+            (10.0 + 2.5 * SQRT_2, 15.0),
+        );
     }
 
     #[test]

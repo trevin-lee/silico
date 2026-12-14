@@ -14,8 +14,8 @@ use silico_core::kernel::{ElementKind, Op};
 use silico_core::recompute::{Model, Recompute};
 use silico_protocol::LoftSection;
 
-use super::pattern_docs::{failure, map, names, summary, with};
-use super::sweeps::{circles, polygon, rectangle};
+use super::pattern_docs::{FIVE, direction, failure, linear_as, map, names, summary, with};
+use super::sweeps::{circles, pad, polygon, rectangle};
 
 fn engine() -> Recompute<FakeKernel> {
     Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
@@ -914,5 +914,66 @@ fn a_neighbour_the_merge_distance_past_a_sections_plane_isnt_past_it_and_one_fur
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_pattern_of_a_loft_and_a_pad_on_it_names_the_pads_copies_from_the_pads_own_steps() {
+    // The frustum of squares 10 and 20 30 apart (k0000001), a square 10 (s0000003, corners
+    // pa000001.. and sides na000001..) on its top padded 5 (p0000001), and both copied once
+    // 50 along x. The pattern's steps take each original's in turn: the loft's two faces
+    // steps and its loft, then the pad's faces and sweep. So the pad's copy is named from
+    // the pad's own steps (N10): each element of it the base never meets, its top, its
+    // sides, their edges, and the top's corners, the pad's name (the top and what's above
+    // the sketch generated, G) wrapped once as copy 1, C1; and the loft's walls likewise.
+    let copies = r#"{"type": "features", "features": ["k0000001", "p0000001"]}"#;
+    let features = with(
+        two_squares(),
+        &[
+            loft(
+                "loft",
+                "k0000001",
+                None,
+                &["s0000001", "s0000002"],
+                true,
+                false,
+            ),
+            on(square("s0000003", 10.0), "w0000001", false),
+            pad("p0000001", Some("k0000001"), "s0000003", FIVE),
+            linear_as(
+                "t0000001",
+                "p0000001",
+                copies,
+                &[direction("x", "spacing", "50", 2)],
+                "[]",
+            ),
+        ],
+    );
+    let model = published(&engine(), &features);
+    let named: std::collections::BTreeSet<String> = names(&map(&model, "t0000001"))
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let copy = |kind: &str, of: &str| format!("t0000001.linear_pattern.{kind}(C1 {of})");
+    let mut expected = vec![copy("Face", "p0000001.pad.Face(G s0000003.sketch.Face1)")];
+    for k in 1..=4 {
+        let side = format!("s0000003.sketch.Edge.na00000{k}");
+        let corner = format!("s0000003.sketch.Vertex.pa00000{k}");
+        expected.push(copy("Face", &format!("p0000001.pad.Face(G {side})")));
+        expected.push(copy("Edge", &format!("p0000001.pad.Edge(G {side})")));
+        expected.push(copy("Edge", &format!("p0000001.pad.Edge(G {corner})")));
+        expected.push(copy("Vertex", &format!("p0000001.pad.Vertex(G {corner})")));
+        expected.push(copy(
+            "Face",
+            &format!(
+                "k0000001.loft.Face(G s0000001.sketch.Edge.na00000{k}, G s0000002.sketch.Edge.na00000{k})"
+            ),
+        ));
+    }
+    for name in &expected {
+        assert!(named.contains(name), "no {name}: {named:#?}");
+    }
+    for name in named.iter().filter(|n| n.contains("(C1 p0000001.pad.")) {
+        assert!(name.contains(" s0000003.sketch."), "{name}");
     }
 }
