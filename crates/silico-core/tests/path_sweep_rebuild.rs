@@ -557,6 +557,15 @@ fn a_path_whose_sketch_fails_blocks_the_sweep_on_it() {
         other => panic!("{other:?}"),
     }
     assert!(sweeps(rebuild.kernel()).is_empty());
+    // The timeline marks the sweep an error blocked by what it uses, its path, not a fault
+    // of unknown cause.
+    use silico_core::timeline::{Excepted, Health, timeline};
+    let entry = timeline(model.document(), Some(&model), &Excepted::default())
+        .features
+        .into_iter()
+        .find(|e| e.id.as_str() == "e0000001")
+        .unwrap();
+    assert_eq!((entry.health, entry.problems), (Health::Error, 0));
 }
 
 #[test]

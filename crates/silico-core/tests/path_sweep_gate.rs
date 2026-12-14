@@ -552,3 +552,83 @@ fn a_sweep_cuts_path_refusals_name_it_a_sweep_cut() {
     );
     assert_eq!(refused.parameter(), Some("path"));
 }
+
+#[test]
+fn a_sweep_is_a_child_of_its_path_in_removals_moves_and_suppression() {
+    use silico_core::document::{chain, validate};
+    // The profile s0000001, the tube's path s0000002, a third sketch s0000003, and the
+    // sweep e0000001 along s0000002: its path can't be removed from under it, nor the sweep
+    // moved before it, and a path suppressed while its sweep isn't is refused at `path`.
+    let (points, lines, arcs) = tube_path();
+    let features = vec![
+        empty_sketch("s0000001", "Profile", "xy"),
+        sketch_of("s0000002", "xz", &points, &lines, &[], &arcs),
+        empty_sketch("s0000003", "Other", "yz"),
+        sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ];
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let checked = checked_document(&texts);
+    let refused = chain::remove(&checked, &id("s0000002")).unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "e0000001 sweeps along s0000002 as its path, so s0000002 can't be removed"
+    );
+    assert_eq!(
+        refused.suggestion(),
+        Some("remove e0000001 first, or set its path to another sketch")
+    );
+    // Moved before s0000003 it still comes after its path: from place 3 to place 2.
+    let moved = chain::move_feature(&checked, &id("e0000001"), Some(&id("s0000003"))).unwrap();
+    assert_eq!((moved.from, moved.to, moved.changed), (3, 2, true));
+    assert!(moved.rewired.is_empty(), "{:?}", moved.rewired);
+    // Before its path, after its profile: refused naming the path.
+    let refused =
+        chain::move_feature(&checked, &id("e0000001"), Some(&id("s0000002"))).unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "e0000001 would come before s0000002, which it sweeps along as its path"
+    );
+    assert_eq!(refused.feature(), Some("e0000001"));
+    assert_eq!(refused.parameter(), Some("before"));
+    assert_eq!(
+        refused.suggestion(),
+        Some("move s0000002 first, or move e0000001 after it")
+    );
+    // The path suppressed alone: refused at the sweep's path; with the sweep, both pass.
+    let document = read(document(&texts).as_bytes()).unwrap();
+    let mut suppressed = document.clone();
+    suppressed.features[1].suppressed = true;
+    let invalid = validate(&suppressed).unwrap_err();
+    let error = &invalid.errors()[0];
+    assert_eq!(error.feature(), Some("e0000001"), "{error:?}");
+    assert_eq!(error.parameter(), Some("path"), "{error:?}");
+    assert!(
+        error.message().contains("its path s0000002 is suppressed"),
+        "{error:?}"
+    );
+    suppressed.features[3].suppressed = true;
+    validate(&suppressed).unwrap();
+    // The profile's sketch suppressed alone is refused at `sketch`, as a pad's is.
+    let mut profile = document;
+    profile.features[0].suppressed = true;
+    let invalid = validate(&profile).unwrap_err();
+    assert_eq!(invalid.errors()[0].parameter(), Some("sketch"));
+}
+
+#[test]
+fn a_path_suppressed_suppresses_its_sweep_and_the_sweep_unsuppressed_brings_it_back() {
+    use silico_core::document::{Checked, suppression};
+    let (points, lines, arcs) = tube_path();
+    let features = vec![
+        empty_sketch("s0000001", "Profile", "xy"),
+        sketch_of("s0000002", "xz", &points, &lines, &[], &arcs),
+        sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ];
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let suppressed = suppression::suppress(&checked_document(&texts), &id("s0000002")).unwrap();
+    assert_eq!(suppressed.suppressed, [id("s0000002"), id("e0000001")]);
+    let checked = Checked::new(suppressed.document).unwrap();
+    let back = suppression::unsuppress(&checked, &id("e0000001")).unwrap();
+    assert_eq!(back.unsuppressed, [id("s0000002"), id("e0000001")]);
+    Checked::new(back.document).unwrap();
+}

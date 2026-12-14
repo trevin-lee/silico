@@ -283,6 +283,10 @@ pub fn removal_refusals(checked: &Checked, id: &FeatureId, listed: usize) -> Ref
                     "remove {} first, or take {} out of its sections",
                     child.id, removed.id
                 ),
+                Child::Path => format!(
+                    "remove {} first, or set its path to another sketch",
+                    child.id
+                ),
                 Child::Plane(field) => format!(
                     "remove {} first, or set its {field} to another plane",
                     child.id
@@ -381,6 +385,15 @@ pub fn move_feature(
     {
         return Err(come_before(moving, section, "which it lofts as a section"));
     }
+    if let Some(path) = moving.operation.path()
+        && others(path).is_some_and(|p| p >= place_to)
+    {
+        return Err(come_before(
+            moving,
+            path,
+            "which it sweeps along as its path",
+        ));
+    }
     if let Some((_, tool)) = moving
         .operation
         .inputs()
@@ -416,7 +429,7 @@ pub fn move_feature(
         .filter(|(_, why)| {
             matches!(
                 why,
-                Child::Sketch | Child::Section | Child::Plane(_) | Child::Copies
+                Child::Sketch | Child::Section | Child::Path | Child::Plane(_) | Child::Copies
             )
         })
         .find(|(child, _)| others(&child.id).is_some_and(|p| p < place_to))
@@ -839,6 +852,7 @@ impl<'a> Lineage<'a> {
 enum Child {
     Sketch,
     Section,
+    Path,
     Plane(&'static str),
     Names,
     Copies,
@@ -850,6 +864,7 @@ impl Child {
         match self {
             Child::Sketch => format!("uses {parent} as its sketch"),
             Child::Section => format!("lofts {parent} as a section"),
+            Child::Path => format!("sweeps along {parent} as its path"),
             Child::Plane(field) => format!("uses {parent} as its {field}"),
             Child::Names => format!("names {parent}'s elements"),
             Child::Copies => format!("copies {parent}"),
@@ -874,6 +889,8 @@ fn children<'a>(
                 Some((f, Child::Sketch))
             } else if f.operation.sections().contains(id) {
                 Some((f, Child::Section))
+            } else if f.operation.path() == Some(id) {
+                Some((f, Child::Path))
             } else if let Some((field, _)) = f
                 .operation
                 .planes()
