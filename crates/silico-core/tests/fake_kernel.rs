@@ -2368,10 +2368,11 @@ fn draft_request(
 }
 
 #[test]
-fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_listed() {
+fn a_draft_is_built_symbolically_modifying_the_faces_listed_and_keeping_the_rest() {
     // A 20 cube's four sides (docs/ports/draft.md, §7.1), listed out of order: written in
-    // increasing order; every face, edge, and vertex kept as itself; the four drafted (the
-    // fake has no tangency, so no other); the cube's counts, topology, and measures.
+    // increasing order; the four modified into themselves and drafted (the fake has no
+    // tangency, so no other), every other face, edge, and vertex kept as itself; the cube's
+    // counts, topology, and measures.
     let kernel = FakeKernel::new(1).unwrap();
     let cube = run(
         &kernel,
@@ -2396,7 +2397,26 @@ fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_li
         (input.faces.len(), input.edges.len(), input.vertices.len()),
         (6, 12, 8)
     );
-    for fates in [&input.faces, &input.edges, &input.vertices] {
+    // The faces listed modified into themselves, as OCCT's draft makes each anew; the top
+    // and bottom, every edge, and every vertex kept.
+    for (n, fate) in (1u32..).zip(input.faces.iter()) {
+        if n <= 4 {
+            assert_eq!(fate.kept, None, "Face{n}");
+            assert_eq!(
+                fate.modified,
+                [silico_protocol::Reported {
+                    element: silico_protocol::ElementRef::face(n),
+                    position: 1
+                }],
+                "Face{n}"
+            );
+        } else {
+            assert_eq!(fate.kept, Some(n), "Face{n}");
+            assert!(fate.modified.is_empty(), "Face{n}");
+        }
+        assert!(fate.generated.is_empty(), "Face{n}");
+    }
+    for fates in [&input.edges, &input.vertices] {
         for (n, fate) in (1u32..).zip(fates.iter()) {
             assert_eq!(fate.kept, Some(n));
             assert!(fate.modified.is_empty() && fate.generated.is_empty());

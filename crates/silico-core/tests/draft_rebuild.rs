@@ -1286,21 +1286,10 @@ fn a_failed_draft_looks_for_a_seam_in_one_description_of_its_bases_faces() {
         error.message().starts_with("OCCT failed drafting"),
         "{error:?}"
     );
-    let described: Vec<(u32, u32)> = engine
-        .kernel()
-        .calls()
-        .into_iter()
-        .filter_map(|call| match call.op {
-            Op::Describe {
-                kind: ElementKind::Face,
-                first,
-                count,
-                ..
-            } => Some((first, count)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(described, [(1, silico_protocol::DESCRIBE_BATCH)]);
+    assert_eq!(
+        face_descriptions(engine.kernel()),
+        [(1, silico_protocol::DESCRIBE_BATCH)]
+    );
 }
 
 /// Each face description the kernel was asked for: its first face and how many.
@@ -1390,6 +1379,43 @@ fn a_seam_search_whose_batch_hangs_asks_no_face_alone() {
         face_descriptions(engine.kernel()),
         [(1, silico_protocol::DESCRIBE_BATCH)]
     );
+}
+
+#[test]
+fn a_seam_search_whose_face_alone_hangs_asks_no_other_face() {
+    // Found by review: a batch refused, then a face asked alone that hangs, was followed by
+    // every other face asked alone, each another wait for the kernel's timeout. The search
+    // ends at the hang: the batch, the first face alone, and the draft's own words.
+    let engine = engine();
+    engine.kernel().refuse_as_worker(|op| match op {
+        Op::Draft { .. } => Some(Failure::new(Refusal::Occt {
+            operation: silico_protocol::Operation::Draft,
+            edges: Vec::new(),
+        })),
+        Op::Describe { count, .. } if *count == silico_protocol::DESCRIBE_BATCH => {
+            Some(Failure::new(Refusal::Occt {
+                operation: silico_protocol::Operation::Other,
+                edges: Vec::new(),
+            }))
+        }
+        _ => None,
+    });
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::Describe { count: 1, .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let sides = four();
+    let model = published(&engine, &cube_draft(&refs(&sides), "5", "xy", false));
+    let error = failed(&model, "d0000001");
+    assert!(
+        error.message().starts_with("OCCT failed drafting"),
+        "{error:?}"
+    );
+    let described = face_descriptions(engine.kernel());
+    assert_eq!(described.len(), 2, "{described:?}");
+    assert_eq!(described[0], (1, silico_protocol::DESCRIBE_BATCH));
+    assert_eq!(described[1].1, 1, "{described:?}");
 }
 
 #[test]

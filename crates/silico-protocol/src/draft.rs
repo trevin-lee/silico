@@ -821,10 +821,20 @@ mod tests {
             None,
             "nothing drafted is a fact"
         );
-        assert_eq!(drafted(vec![6]).fault(), None);
+        // The input's last face, drafted where the history modifies it.
+        let mut last = drafted(vec![6]);
+        fates(&mut last.built.history, ElementKind::Face)[5] = modified(ElementKind::Face, 6);
+        assert_eq!(last.fault(), None);
         for bad in [vec![2, 1], vec![1, 1], vec![0], vec![7], vec![1, 7]] {
             assert!(drafted(bad.clone()).fault().is_some(), "{bad:?}");
         }
+        // The top, face 6, which the history keeps as it was: no drafted face.
+        assert_eq!(
+            drafted(vec![1, 6]).fault().as_deref(),
+            Some(
+                "the drafted faces name face 6, which the history doesn't modify: a face drafted is a new face"
+            )
+        );
         let mut broken = drafted(vec![1]);
         fates(&mut broken.built.history, ElementKind::Face)[0] = ElementFate::default();
         assert_eq!(

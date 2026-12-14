@@ -7800,19 +7800,19 @@ impl<K: Kernel + 'static> Engine<K> {
                 // base's topology and its faces' planes show one: the faces described a batch
                 // at a time, in one request for a base of at most DESCRIBE_BATCH faces, each
                 // batch asked once. A batch fails whole for any one face the kernel can't
-                // describe, so a face of a batch that failed is asked alone, once, unless the
-                // batch hung, which waiting again for each face would only repeat. A
-                // description superseded supersedes the step, asking nothing more.
+                // describe, so a face of a batch that failed is asked alone, once. A hang, of
+                // a batch or of a face alone, ends the search, asking nothing more: waiting
+                // again for each face would only repeat it. A description superseded
+                // supersedes the step, asking nothing more.
                 let mut superseded = false;
+                let mut hung = false;
                 let mut plane = |face: u32| {
-                    if superseded {
+                    if superseded || hung {
                         return None;
                     }
                     let batch = describe(face, crate::draft::batch_start(face)?, DESCRIBE_BATCH);
                     let described = match batch {
-                        Some(Err(error)) if error.code() != ErrorCode::WorkerTimeout => {
-                            describe(face, face, 1)
-                        }
+                        Some(Err(error)) if !kept_hang(&error) => describe(face, face, 1),
                         batch => batch,
                     };
                     match described {
@@ -7825,7 +7825,10 @@ impl<K: Kernel + 'static> Engine<K> {
                             }
                             _ => None,
                         },
-                        Some(Err(_)) => None,
+                        Some(Err(error)) => {
+                            hung = kept_hang(&error);
+                            None
+                        }
                         None => {
                             superseded = true;
                             None

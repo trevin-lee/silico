@@ -34,7 +34,9 @@ const PRECISE: f64 = 1e-9;
 const NEAR: f64 = 1e-9;
 
 /// `faces` of `shape` drafted by `degrees` about the plane through `point` square to
-/// `normal`, pulled along `normal`.
+/// `normal`, pulled along `normal`; its drafted faces holding to the protocol's promises
+/// (`drafted_fault`: increasing, the input's, each modified by the history), as the core
+/// holds a reply to them.
 fn drafted(
     shape: &Shape,
     faces: &[u32],
@@ -42,7 +44,12 @@ fn drafted(
     point: [f64; 3],
     normal: [f64; 3],
 ) -> Drafted {
-    draft(shape, faces, radians(degrees), point, normal, normal).unwrap()
+    let made = draft(shape, faces, radians(degrees), point, normal, normal).unwrap();
+    assert_eq!(
+        silico_protocol::drafted_fault(&made.drafted, &made.built.history),
+        None
+    );
+    made
 }
 
 fn refusal(

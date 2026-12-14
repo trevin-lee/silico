@@ -1436,8 +1436,8 @@ fn lasting(refused: &crate::Error) -> bool {
 /// refusal is worded now, by this core, and kept only if the cache would keep it (this core
 /// may judge it otherwise than the one that wrote it). A draft's drafted faces that break
 /// their promises (`silico_protocol::drafted_fault`: not in increasing order, a face the
-/// input hasn't, or kept with no history to hold them to) can't be had again without the
-/// kernel: none, so the entry is a miss, rebuilt.
+/// input hasn't, one the history doesn't modify, or kept with no history to hold them to)
+/// can't be had again without the kernel: none, so the entry is a miss, rebuilt.
 fn built_of(entry: Entry) -> Option<Built> {
     let drafted = match entry.drafted {
         Some(drafted) => {
