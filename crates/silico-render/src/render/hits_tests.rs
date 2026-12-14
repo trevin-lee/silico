@@ -1124,7 +1124,7 @@ fn a_far_cast_lands_within_its_points_rounding() {
     let (size, pointer) = ([64, 48], [61.89247543963419, 0.0]);
     let face = face_hit(&camera, size, 1.0, &[(1, &body)], pointer).unwrap();
     // Face2, the box's x high, met on its plane, x = 1e12 + 1 to the bit. Where an ideal
-    // pinhole's ray through the pointer meets it, worked in exact fractions apart from the
+    // pinhole's ray through the pointer meets it, worked about the eye apart from the
     // renderer's code: y = −999999999999.66272, 0.41 of f64's step from its f64 and 0.09
     // from the next rounding boundary; z = 0.84729676392; and the depth 0.00369705303. The
     // renderer's view is f32's: 179.5° in f32 radians is off by up to half its step, 1.2e-7,
