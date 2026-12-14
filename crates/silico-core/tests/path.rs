@@ -1164,3 +1164,139 @@ fn a_profiles_arc_round_more_than_half_a_turn_holds_a_crossing_by_its_far_side()
     ring.circle(-23.0, 0.0, 20.0);
     assert!(follow(&ring, &region(&d)).is_ok());
 }
+
+#[test]
+fn a_ring_placed_at_its_start_keeps_its_start_over_its_end_the_same_distance_away() {
+    // The ring r 20 on XZ about (0, 1e-6): its start, angle 0, (20, 0, 1e-6), is within the
+    // snap of XY's plane, and its end, the whole way round, the same place but for the sine
+    // of 2π's rounding, 4.9e-15 lower. A disc r 101 about (120, 0) holds its crossing just
+    // before its end, 100 away and a rounding, and puts its start and its end each 100 away
+    // and less, to the bit. OCCT's pick, the start first and then each only where strictly
+    // nearer, keeps the start.
+    let mut ring = on_xz(Draw::new());
+    ring.circle(0.0, 1e-6, 20.0);
+    assert_eq!(
+        follow(&ring, &disc(120.0, 0.0, 101.0)).unwrap().placement,
+        0.0
+    );
+}
+
+#[test]
+fn a_closed_path_placed_at_an_arcs_end_carries_the_profile_round_to_that_arc_last() {
+    // A D on XZ: an arc r 2 about the origin from (0, −2) up to (2, 0), its end on XY's plane
+    // to the bit; up to (2, 10); an arc r 6 over to (−10, 10); down to (−10, 1); an arc r 3
+    // round to (−7, −2); and back to (0, −2). Placed at the first arc's end, a disc r 2.5
+    // about it is carried round the rest, the arcs r 6 and r 3 clear by 3.5 and 0.5, and last
+    // along the first arc, whose axis it reaches 0.5 past.
+    let mut d = on_xz(Draw::new());
+    let start = d.point(0.0, -2.0);
+    let (joint, top_right, top_left) =
+        (d.point(2.0, 0.0), d.point(2.0, 10.0), d.point(-10.0, 10.0));
+    let (left_low, bottom) = (d.point(-10.0, 1.0), d.point(-7.0, -2.0));
+    let (a, b, c) = (d.point(0.0, 0.0), d.point(-4.0, 10.0), d.point(-7.0, 1.0));
+    let first = d.arc(&a, &start, &joint);
+    d.line(&joint, &top_right);
+    d.arc(&b, &top_right, &top_left);
+    d.line(&top_left, &left_low);
+    d.arc(&c, &left_low, &bottom);
+    d.line(&bottom, &start);
+    let refused = follow(&d, &disc(2.0, 0.0, 2.5)).unwrap_err();
+    assert_eq!(past_axis(&refused, &first, "2"), 2.5, "{refused}");
+}
+
+#[test]
+fn a_profile_reaching_past_an_arcs_axis_by_exactly_its_tolerance_is_kept() {
+    // The quarter arc r 953.67431640625, whose tolerance, 1e-9 · r, is 2⁻²⁰ to the bit, and
+    // a disc about the path's start reaching exactly 2⁻²⁰ past its axis: within it.
+    let r = 953.67431640625;
+    let tolerance = 1.0 / 1_048_576.0;
+    assert_eq!(1e-9 * r, tolerance);
+    let reach = r + tolerance;
+    assert_eq!(reach - r, tolerance);
+    assert!(follow(&quarter(r), &disc(0.0, 0.0, reach)).is_ok());
+    // A rounding farther is past it.
+    let farther = follow(&quarter(r), &disc(0.0, 0.0, reach.next_up())).unwrap_err();
+    assert!(farther.contains("past the arc's axis"), "{farther}");
+}
+
+#[test]
+fn a_fixed_arc_starting_down_by_exactly_the_rule_tolerance_doesnt_turn_back() {
+    // A plane through the origin whose normal is (1, 0, 1e-9) to the bit: its frame's x
+    // (0, 1, 0) and y (−1e-9, 0, 1). The path on XZ: a line from the origin to (−3e-9, 1),
+    // leaving the plane toward −x by 2e-9, then an arc r 10 about (−10 − 3e-9, 1) from its
+    // angle 0, heading (0, 0, 1) to the bit, a quarter turn on: its heading along −(1, 0,
+    // 1e-9), the way the line leaves, starts at exactly −1e-9 and climbs. Not below the
+    // tolerance, so it doesn't turn back.
+    let plane = SketchPlane::Face(FaceFrame {
+        origin: [0.0, 0.0, 0.0],
+        x: [0.0, 1.0, 0.0],
+        y: [-1e-9, 0.0, 1.0],
+    });
+    let mut d = on_xz(Draw::new());
+    let (o, s) = (d.point(0.0, 0.0), d.point(-3e-9, 1.0));
+    let (c, e) = (d.point(-10.0 - 3e-9, 1.0), d.point(-10.0 - 3e-9, 11.0));
+    d.line(&o, &s);
+    d.arc(&c, &s, &e);
+    let placed = place(
+        &feature(),
+        &chain(&d),
+        SketchPlane::Xz,
+        plane,
+        &disc(0.0, 0.0, 1.0),
+        SweepOrientation::Fixed,
+    );
+    assert!(placed.is_ok(), "{placed:?}");
+}
+
+#[test]
+fn a_chain_or_region_not_as_the_profile_makes_them_is_an_internal_error() {
+    let internal = |chain: &Chain, profile: &Region| {
+        let e = place(
+            &feature(),
+            chain,
+            SketchPlane::Xz,
+            SketchPlane::Xy,
+            profile,
+            SweepOrientation::Follow,
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Internal, "{e}");
+    };
+    let path = chain(&line(0.0, 0.0, 0.0, 10.0));
+    let profile = disc(0.0, 0.0, 2.0);
+    assert!(follow(&line(0.0, 0.0, 0.0, 10.0), &profile).is_ok());
+    // A line of no length.
+    let mut point = path.clone();
+    point.curves[0].sent = Curve::Line {
+        start: [0.0, 0.0],
+        end: [0.0, 0.0],
+    };
+    internal(&point, &profile);
+    // An arc whose angles are one, and one with a radius not a number.
+    let arc = |radius: f64, end_angle: f64| Curve::Arc {
+        center: [1.0, 0.0],
+        start: [0.0, 0.0],
+        end: [0.0, 0.0],
+        radius,
+        start_angle: PI,
+        end_angle,
+    };
+    for sent in [arc(1.0, PI), arc(f64::NAN, 0.5 * PI)] {
+        let mut bad = path.clone();
+        bad.curves[0].sent = sent;
+        internal(&bad, &profile);
+        let mut bad = profile.clone();
+        bad.outer.curves[0].sent = sent;
+        internal(&path, &bad);
+    }
+    // A profile whose outer loop is one line, or none.
+    let mut lone = profile.clone();
+    lone.outer.curves[0].sent = Curve::Line {
+        start: [-2.0, 0.0],
+        end: [2.0, 0.0],
+    };
+    internal(&path, &lone);
+    let mut empty = profile.clone();
+    empty.outer.curves.clear();
+    internal(&path, &empty);
+}
