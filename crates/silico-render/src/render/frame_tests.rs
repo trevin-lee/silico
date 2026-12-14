@@ -1218,9 +1218,13 @@ fn a_ray_is_none_for_a_camera_or_size_the_checks_refuse() {
 #[test]
 fn a_ray_is_none_for_a_side_of_0_or_a_pixel_not_finite_whatever_the_projection() {
     // As `ray` says: none for a size of 0 on a side, or a pixel that isn't finite, in
-    // perspective, narrow or wide, and orthographic, whose checks a side of 0 can pass (an
-    // aspect of 0 or infinity draws nothing, but no check asks). Each is refused before its
-    // matrix, whose inverse a side of 0 makes singular, is made.
+    // perspective, narrow or wide, and orthographic. One side of 0 passes `Camera::check`
+    // (orthographic never asks the size; in perspective a height of 0 makes both sides of
+    // `angle_draws` infinite, and a width of 0 an aspect of 0), so `ray`'s own guard refuses
+    // it. Past that guard, a perspective height of 0 makes the matrix singular (its x scale
+    // f / aspect is 0), and glam's debug assert stops its inverse: the perspective rows with
+    // a height of 0 are the ones that hold the guard. The rest would come out none through
+    // NaN anyway; both sides of 0 in perspective the check refuses (an aspect of NaN).
     let cameras = [
         Camera {
             projection: Projection::Perspective {
