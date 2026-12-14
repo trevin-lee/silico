@@ -898,8 +898,8 @@ fn an_arcs_heading_where_it_crosses_a_yz_profile_decides_the_side_the_profile_ke
 /// A stadium on XZ split at (5, 0) on its right side: lines from (5, −10) up to (5, 0) and
 /// on to (5, 10), an arc r 5 about (0, 10) over to (−5, 10), the line down to (−5, −10),
 /// and an arc r 5 about (0, −10) under, back to (5, −10). Walked from (5, 0) up, or, if not
-/// `from_the_joint`, from (5, −10) along the lower arc, the other way round: down the left
-/// side from its top, along the upper arc, down from (5, 10) to the joint, 30 + 10π along,
+/// `from_the_joint`, from (5, −10) along the lower arc, the other way round: up the left
+/// side from its foot, along the upper arc, down from (5, 10) to the joint, 30 + 10π along,
 /// and on down. 40 + 10π round.
 fn split_stadium(from_the_joint: bool) -> Draw {
     let mut d = on_xz(Draw::new());
@@ -954,11 +954,11 @@ fn a_closed_path_is_placed_at_its_joint_on_the_plane_or_its_crossing_a_rounding_
     // its crossing 5e-9 of its length past its end, within the tolerance, at the joint, and
     // the line on from it at 5e-8, one meeting, 5e-8 apart: placed at the joint.
     assert!(close(at(false, -5e-8), 30.0 + 10.0 * PI, 1e-12));
-    // 5e-8 below (5, 10), the upper arc's end: it finds the plane 1e-8 of a turn past its
+    // 5e-8 below (5, 10), the upper arc's end: it finds the plane 1e-8 rad, 5e-8 along, past its
     // end, within the tolerance, at its end, which OCCT's snap holds; not on the line on.
     assert!(close(at(false, 10.0 - 5e-8), 20.0 + 10.0 * PI, 1e-12));
-    // 5e-8 above (5, −10), the walk's start, the lower arc's: it finds the plane 1e-8 of a
-    // turn before its start, a whole turn less, within the tolerance, at its start.
+    // 5e-8 above (5, −10), the walk's start, the lower arc's: it finds the plane 1e-8 rad, 5e-8
+    // along, before its start, a whole turn less, within the tolerance, at its start.
     assert_eq!(at(false, -10.0 + 5e-8), 0.0);
 }
 
@@ -1018,7 +1018,8 @@ fn a_closed_path_placed_mid_arc_meets_its_next_arc_where_the_rest_of_the_turn_br
     // about (−20, 0), each tangent's normal (0.15, ±√(1 − 0.15²)), 3/20 off the vertical.
     // Placed at (5, 0), mid first arc, a square from x 1 to 11 reaches 4 toward the first
     // arc's centre, 1 short of its axis, and, carried round, 4 toward the second's, 4 short
-    // of it. Turned half a turn too far, it'd meet the second arc's axis 2 past it.
+    // of it. Turned on by the first arc's part before the placement again, it'd reach about
+    // 1.9 past the second's axis.
     let k = (1.0f64 - 0.15 * 0.15).sqrt();
     let mut d = on_xz(Draw::new());
     let low = d.point(0.75, -5.0 * k);
