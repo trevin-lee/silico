@@ -13,7 +13,7 @@ The port note for M7: named values a document defines, and feature and sketch fi
   - `src/Mod/Spreadsheet/App/Sheet.cpp`, `PropertySheet.cpp`, `Cell.cpp`;
   - `src/Gui/Dialogs/DlgExpressionInput.cpp` (DEI), `src/Gui/SpinBox.cpp`.
 - **FreeCAD's main** at `876271d660` (2026-10-07), for history. 1.1 branched at `af2d42a4aa` (2025-11-13); the tag isn't an ancestor of main. Section 4 has what main changed since.
-- **Probes,** 2026-12-14, on macOS arm64, in the 1.1.3 release bundle (`/Applications/FreeCAD.app`, `freecadcmd`, "1.1.3R20260725"), not the oracle's environment on the CI VM. Scripts `probe.py`, `sketch.py`, `p3.py`, `p4.py`, and `p5.py`, in this note's pull request description (#PR). A claim marked *(probed)* was observed. One result is platform-dependent (section 2, row N6) and wasn't run on x86-64.
+- **Probes,** 2026-12-14, on macOS arm64, in the 1.1.3 release bundle (`/Applications/FreeCAD.app`, `freecadcmd`, "1.1.3R20260725"), not the oracle's environment on the CI VM. Scripts `probe.py`, `sketch.py`, `p3.py`, `p4.py`, and `p5.py`, in this note's pull request description (#694). A claim marked *(probed)* was observed. One result is platform-dependent (section 2, row N6) and wasn't run on x86-64.
 
 ## 1. What FreeCAD 1.1.3 does
 
