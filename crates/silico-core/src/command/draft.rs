@@ -224,24 +224,25 @@ fn draft_of<'m>(model: &'m Model, id: &FeatureId) -> Result<Draft<'m>, Problems>
     let kind = Kind {
         field: "draft",
         noun: "a draft",
-        suppressed: "drafts no faces",
         none: "the document has no draft: add a draft, and read it by its ID",
         some: "name a draft of the document, by its ID",
     };
-    feature_of(model, id, &kind, |f| match &f.operation {
-        Operation::Draft {
-            faces,
-            angle,
-            neutral,
-            reversed,
-            ..
-        } => Some(Draft {
-            faces,
-            angle: *angle,
-            neutral,
-            reversed: *reversed,
-        }),
-        _ => None,
+    feature_of(model, id, &kind, "drafts no faces", |f| {
+        match &f.operation {
+            Operation::Draft {
+                faces,
+                angle,
+                neutral,
+                reversed,
+                ..
+            } => Some(Draft {
+                faces,
+                angle: *angle,
+                neutral,
+                reversed: *reversed,
+            }),
+            _ => None,
+        }
     })
 }
 

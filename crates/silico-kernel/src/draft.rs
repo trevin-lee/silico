@@ -25,14 +25,14 @@ pub struct Drafted {
 /// each kept or modified one for one into its image (decision 5).
 ///
 /// Refused before OCCT: values [`silico_protocol::check_draft`] refuses; a shape that isn't
-/// one solid and nothing else; and a face it hasn't ([`silico_protocol::draft_refusal`]).
+/// one solid and nothing else; and a face it hasn't ([`silico_protocol::draft_faces`]).
 /// Refused by OCCT: a face it can't add (`DraftAddRefused`, naming the face and the element
 /// OCCT blamed, which may be a face its tangent chain reached), with no face added after it;
 /// a draft it can't build (`DraftBuildRefused`). Refused before OCCT builds it: a face it
 /// would draft, listed or reached by tangency, that comes to a point (`DraftFaceComesToAPoint`,
 /// a cone's tip), whose build crashes OCCT. Refused after: a result that isn't one
 /// solid; one that's invalid, as every operation's is checked; and a history that doesn't map
-/// the solid's elements one for one onto the result's (`HistoryNotOneToOne`). A draft that
+/// the solid's elements one for one onto the result's (`DraftNotOneToOne`). A draft that
 /// drafts nothing is built: whether that's an error is the feature's to say, from `drafted`.
 pub fn draft(
     shape: &Shape,
@@ -47,16 +47,10 @@ pub fn draft(
     let inner = shape.get()?;
     let counts = crate::element_counts(&ffi::count_elements(inner)?);
     let topology = crate::topology(&ffi::topology(inner)?, counts)?;
-    let loose = silico_protocol::loose_elements(counts, &topology);
-    if let Some(refusal) = silico_protocol::draft_refusal(counts, loose, faces) {
-        return Err(KernelError::new(refusal));
-    }
+    let sorted =
+        silico_protocol::draft_faces(counts, &topology, faces).map_err(KernelError::new)?;
     let tips = tips(inner, &topology)?;
     let pointed: Vec<u32> = tips.keys().copied().collect();
-    // OCCT drafts the faces in the order it's given them, and a refusal names the first it
-    // can't: the same set always goes in the same order.
-    let mut sorted = faces.to_vec();
-    sorted.sort_unstable();
     let operation = Operation::Draft;
     let point3 = |[x, y, z]: [f64; 3]| ffi::Point3 { x, y, z };
     let how = ffi::DraftHow {
@@ -98,7 +92,7 @@ pub fn draft(
     let result = checked_result(&[shape], built, operation)?;
     let history = history_of(&[inner], result.get()?, &entries)?;
     if let Some(fault) = history.draft_fault() {
-        return Err(KernelError::new(Refusal::HistoryNotOneToOne { fault }));
+        return Err(KernelError::new(Refusal::DraftNotOneToOne { fault }));
     }
     Ok(Drafted {
         built: Built {

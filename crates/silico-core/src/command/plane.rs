@@ -106,11 +106,10 @@ fn plane_of(model: &Model, id: &FeatureId) -> Result<(), Problems> {
     let kind = Kind {
         field: "plane",
         noun: "a construction plane",
-        suppressed: "isn't placed",
         none: "the document has no construction plane: add a plane, and read it by its ID",
         some: "name a construction plane of the document, by its ID",
     };
-    feature_of(model, id, &kind, |f| {
+    feature_of(model, id, &kind, "isn't placed", |f| {
         matches!(f.operation, Operation::Plane { .. }).then_some(())
     })
 }

@@ -46,8 +46,8 @@ pub use distance::{
     Distance, MAX_POINT_COORDINATE, check_distance, check_point_distance, witness, witness_within,
 };
 pub use draft::{
-    DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_refusal,
-    drafted_fault,
+    DRAFT_ANGLE_FLOOR, DraftStatus, DraftedData, ImageFault, check_draft, draft_faces,
+    draft_refusal, drafted_fault,
 };
 pub use export::{
     DEFAULT_EXPORT_TOLERANCE, ExportMesh, MAX_EXPORT_TOLERANCE, MAX_EXPORT_TRIANGLES,
@@ -113,7 +113,7 @@ pub use sweep::{
 };
 pub use thick::{
     FaceOffset, LooseElements, OFFSET_DISTANCE_TOLERANCE, OffsetStatus, THICK_SOLID_TOLERANCE,
-    ThickJoin, check_thick_solid, loose_elements, thick_solid_refusal,
+    ThickJoin, check_thick_solid, loose_elements, thick_solid_faces, thick_solid_refusal,
 };
 
 /// The file descriptor a worker inherits its end of the socket pair as.

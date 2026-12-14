@@ -2599,7 +2599,8 @@ fn a_draft_as_a_booleans_tool_reads_back_as_built() {
 fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
     // The core reads a draft's reply by its rule (docs/ports/draft.md, §7.1): a history that
     // isn't one for one, or drafted faces out of order or not the input's, is a worker at
-    // fault, never a result; and so is a reply of another kind.
+    // fault, never a result; and so is a drafted face the history keeps as it was, and a
+    // reply of another kind.
     let kernel = FakeKernel::new(1).unwrap();
     let cube = run(
         &kernel,
@@ -2613,6 +2614,14 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
     unordered.drafted = vec![2, 1];
     let mut foreign = good.clone();
     foreign.drafted = vec![7];
+    // Face 2 drafted too, which the history keeps; and face 1, drafted, kept instead.
+    let mut also_kept = good.clone();
+    also_kept.drafted = vec![1, 2];
+    let mut unmodified = good.clone();
+    unmodified.built.history.inputs[0].faces[0] = silico_protocol::ElementFate {
+        kept: Some(1),
+        ..silico_protocol::ElementFate::default()
+    };
     // Face 1 modified into an edge: an image of another kind, which `validate` refuses
     // before the draft's own rule, which reads only the image's number.
     let mut wrong_kind = good.clone();
@@ -2641,6 +2650,14 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
         (
             silico_protocol::Reply::Drafted(foreign),
             "the drafted faces name face 7, which the input, of 6 faces, hasn't",
+        ),
+        (
+            silico_protocol::Reply::Drafted(also_kept),
+            "the drafted faces name face 2, which the history doesn't modify: a face drafted is a new face",
+        ),
+        (
+            silico_protocol::Reply::Drafted(unmodified),
+            "the drafted faces name face 1, which the history doesn't modify: a face drafted is a new face",
         ),
         (silico_protocol::Reply::Drafted(wrong_kind), ""),
         (silico_protocol::Reply::Drafted(two_inputs), ""),

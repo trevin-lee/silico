@@ -1003,14 +1003,14 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             face: 1,
             tip: 3,
         })),
-        Err(Failure::new(Refusal::HistoryNotOneToOne {
+        Err(Failure::new(Refusal::DraftNotOneToOne {
             fault: ImageFault::Shared {
                 element: ElementRef::edge(5),
                 other: 2,
                 image: u32::MAX,
             },
         })),
-        Err(Failure::new(Refusal::HistoryNotOneToOne {
+        Err(Failure::new(Refusal::DraftNotOneToOne {
             fault: ImageFault::Unimaged {
                 element: ElementRef {
                     kind: ElementKind::Vertex,
