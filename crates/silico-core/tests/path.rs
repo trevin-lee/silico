@@ -995,11 +995,11 @@ fn a_profile_a_rounding_past_a_large_arcs_axis_is_within_its_radius_scaled_toler
 }
 
 #[test]
-fn a_closed_path_placed_mid_arc_turns_the_profile_by_the_rest_of_that_arc_first() {
+fn a_closed_path_placed_mid_arc_is_placed_there_and_clears_both_arcs() {
     // A stadium on XZ: an arc r 5 about the origin from (0, −5) up through (5, 0) to (0, 5),
     // the line to (−20, 5), an arc r 5 about (−20, 0) round to (−20, −5), and the line back:
-    // placed at (5, 0), halfway round the first arc, a disc r 4.9 there clears both arcs'
-    // axes by 0.1, carried a quarter turn to the line, not three quarters.
+    // placed at (5, 0), halfway round the first arc, 2.5π along, a disc r 4.9 there clears
+    // both arcs' axes by 0.1.
     let mut d = on_xz(Draw::new());
     let (a, b) = (d.point(0.0, -5.0), d.point(0.0, 5.0));
     let (c, e) = (d.point(-20.0, 5.0), d.point(-20.0, -5.0));
@@ -1010,6 +1010,31 @@ fn a_closed_path_placed_mid_arc_turns_the_profile_by_the_rest_of_that_arc_first(
     d.line(&e, &a);
     let p = follow(&d, &disc(5.0, 0.0, 4.9)).unwrap();
     assert!(close(p.placement, 2.5 * PI, 1e-12), "{}", p.placement);
+}
+
+#[test]
+fn a_closed_path_placed_mid_arc_meets_its_next_arc_where_the_rest_of_the_turn_brings_it() {
+    // An egg on XZ: an arc r 5 about the origin, its lines tangent to it and to an arc r 8
+    // about (−20, 0), each tangent's normal (0.15, ±√(1 − 0.15²)), 3/20 off the vertical.
+    // Placed at (5, 0), mid first arc, a square from x 1 to 11 reaches 4 toward the first
+    // arc's centre, 1 short of its axis, and, carried round, 4 toward the second's, 4 short
+    // of it. Turned half a turn too far, it'd meet the second arc's axis 2 past it.
+    let k = (1.0f64 - 0.15 * 0.15).sqrt();
+    let mut d = on_xz(Draw::new());
+    let low = d.point(0.75, -5.0 * k);
+    let (high, left_high, left_low) = (
+        d.point(0.75, 5.0 * k),
+        d.point(-20.0 + 1.2, 8.0 * k),
+        d.point(-20.0 + 1.2, -8.0 * k),
+    );
+    let (right, left) = (d.point(0.0, 0.0), d.point(-20.0, 0.0));
+    d.arc(&right, &low, &high);
+    d.line(&high, &left_high);
+    d.arc(&left, &left_high, &left_low);
+    d.line(&left_low, &low);
+    let p = follow(&d, &square(1.0, -1.0, 11.0, 1.0)).unwrap();
+    let half = libm::atan2(5.0 * k, 0.75);
+    assert!(close(p.placement, 5.0 * half, 1e-12), "{}", p.placement);
 }
 
 #[test]
@@ -1116,4 +1141,25 @@ fn a_profiles_joint_turning_exactly_the_joint_tolerance_on_an_arcs_axis_is_no_co
         y: [0.0, 1.0, 0.0],
     });
     assert!(follow_on(&quarter(3.0), SketchPlane::Xz, frame, &region(&d)).is_ok());
+}
+
+#[test]
+fn a_profiles_arc_round_more_than_half_a_turn_holds_a_crossing_by_its_far_side() {
+    // A pac-man: an arc r 5 about (0, −3) from 30° round through 180° to 330°, and its mouth,
+    // lines to its centre and out again. The ring r 20 about (−23, 0) crosses XY's plane at
+    // (−3, 0), inside it: the ray from there along x meets the arc's far side at (4, 0),
+    // above the mouth.
+    let mut d = Draw::new();
+    let at = |angle: f64| {
+        let a = angle.to_radians();
+        (5.0 * libm::cos(a), -3.0 + 5.0 * libm::sin(a))
+    };
+    let (s, e) = (at(30.0), at(330.0));
+    let (centre, start, end) = (d.point(0.0, -3.0), d.point(s.0, s.1), d.point(e.0, e.1));
+    d.arc(&centre, &start, &end);
+    d.line(&end, &centre);
+    d.line(&centre, &start);
+    let mut ring = on_xz(Draw::new());
+    ring.circle(-23.0, 0.0, 20.0);
+    assert!(follow(&ring, &region(&d)).is_ok());
 }
