@@ -1170,9 +1170,9 @@ fn a_ring_placed_at_its_start_keeps_its_start_over_its_end_the_same_distance_awa
     // The ring r 20 on XZ about (0, 1e-6): its start, angle 0, (20, 0, 1e-6), is within the
     // snap of XY's plane, and its end, the whole way round, the same place but for the sine
     // of 2π's rounding, 4.9e-15 lower. A disc r 101 about (120, 0) holds its crossing just
-    // before its end, 100 away and a rounding, and puts its start and its end each 100 away
-    // and less, to the bit. OCCT's pick, the start first and then each only where strictly
-    // nearer, keeps the start.
+    // before its end, 100 and two roundings away, and puts its start and its end each 100
+    // and a rounding away, the same to the bit. OCCT's pick, the start first and then each
+    // only where strictly nearer, keeps the start.
     let mut ring = on_xz(Draw::new());
     ring.circle(0.0, 1e-6, 20.0);
     assert_eq!(
@@ -1287,6 +1287,19 @@ fn a_chain_or_region_not_as_the_profile_makes_them_is_an_internal_error() {
         internal(&bad, &profile);
         let mut bad = profile.clone();
         bad.outer.curves[0].sent = sent;
+        internal(&path, &bad);
+    }
+    // The same curves, and a line of no length, as one of a square's four, so the outer
+    // loop's own lengths are what refuses them, not its being one curve.
+    let four = square(1.0, -1.0, 11.0, 1.0);
+    assert!(follow(&line(0.0, 0.0, 0.0, 10.0), &four).is_ok());
+    let nothing = Curve::Line {
+        start: [11.0, -1.0],
+        end: [11.0, -1.0],
+    };
+    for sent in [nothing, arc(1.0, PI), arc(f64::NAN, 0.5 * PI)] {
+        let mut bad = four.clone();
+        bad.outer.curves[1].sent = sent;
         internal(&path, &bad);
     }
     // A profile whose outer loop is one line, or none.
