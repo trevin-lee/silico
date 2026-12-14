@@ -535,3 +535,101 @@ fn reach(section: &Section, plane: SketchPlane) -> (f64, f64) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use silico_protocol::FaceFrame;
+    use std::f64::consts::{FRAC_PI_4, PI};
+
+    fn id(text: &str) -> ElementId {
+        ElementId::new(text).unwrap()
+    }
+
+    /// A face section on the frame through `origin` along `x` and `y`, its outer loop
+    /// `outer`'s curves as sent.
+    fn on_frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3], outer: Vec<Curve>) -> Section {
+        Section::Face {
+            plane: SketchPlane::Face(FaceFrame { origin, x, y }),
+            outer: outer
+                .into_iter()
+                .map(|sent| LoopCurve {
+                    id: id("na000001"),
+                    ends: None,
+                    sent,
+                })
+                .collect(),
+            hole: None,
+        }
+    }
+
+    fn near(what: &str, (low, high): (f64, f64), (want_low, want_high): (f64, f64)) {
+        assert!(
+            (low - want_low).abs() <= 1e-12 && (high - want_high).abs() <= 1e-12,
+            "{what}: ({low}, {high}) against ({want_low}, {want_high})"
+        );
+    }
+
+    #[test]
+    fn a_sections_reach_from_xy_is_its_lowest_and_highest_z() {
+        // Each section on a frame through (0, 0, 10), so its reach from xy (normal +Z, at
+        // the origin) is the z of its lowest and highest points.
+        // A square of side 10 from its sketch's origin, the frame's x (0.6, 0, 0.8) rising
+        // 0.8 for each 1 along it: (u, v) placed at z 10 + 0.8 u, from 10 to 18.
+        let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: a, end: b };
+        let tilted = on_frame(
+            [0.0, 0.0, 10.0],
+            [0.6, 0.0, 0.8],
+            [0.0, 1.0, 0.0],
+            vec![
+                line([0.0, 0.0], [10.0, 0.0]),
+                line([10.0, 0.0], [10.0, 10.0]),
+                line([10.0, 10.0], [0.0, 10.0]),
+                line([0.0, 10.0], [0.0, 0.0]),
+            ],
+        );
+        near("square", reach(&tilted, SketchPlane::Xy), (10.0, 18.0));
+        // A circle r 5 about (10, 0) on that frame: its points (10 + 5 cos θ, 5 sin θ) at
+        // z 10 + 0.8 (10 + 5 cos θ), from 14 to 22.
+        let circle = on_frame(
+            [0.0, 0.0, 10.0],
+            [0.6, 0.0, 0.8],
+            [0.0, 1.0, 0.0],
+            vec![Curve::Circle {
+                center: [10.0, 0.0],
+                radius: 5.0,
+            }],
+        );
+        near("circle", reach(&circle, SketchPlane::Xy), (14.0, 22.0));
+    }
+
+    #[test]
+    fn an_arcs_reach_takes_its_circles_lowest_point_only_where_the_arc_holds_it() {
+        // Arcs r 5 about the origin of the upright frame through (0, 0, 10) (its y +Z): a
+        // point at angle θ at z 10 + 5 sin θ, its circle's lowest at θ = 3π/2 (or −π/2),
+        // z 5. From π to 4.8, which holds 3π/2 (4.712..) but not π²/2 (4.935..): lowest 5,
+        // highest its start (−5, 0), 10. From −π to −π/4, which holds −π/2, the lowest
+        // point a turn round from 3π/2: lowest 5, highest its start, 10.
+        let arc = |from: f64, to: f64| Curve::Arc {
+            center: [0.0, 0.0],
+            start: [5.0 * libm::cos(from), 5.0 * libm::sin(from)],
+            end: [5.0 * libm::cos(to), 5.0 * libm::sin(to)],
+            radius: 5.0,
+            start_angle: from,
+            end_angle: to,
+        };
+        for (from, to) in [(PI, 4.8), (-PI, -FRAC_PI_4)] {
+            let section = on_frame(
+                [0.0, 0.0, 10.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                vec![arc(from, to)],
+            );
+            near(
+                &format!("{from} to {to}"),
+                reach(&section, SketchPlane::Xy),
+                (5.0, 10.0),
+            );
+        }
+    }
+}

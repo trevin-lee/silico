@@ -835,3 +835,84 @@ fn sections_cut_past_ten_thousand_edges_in_all_are_refused_as_a_whole() {
 fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
 }
+
+#[test]
+fn an_open_lofts_first_and_last_sections_on_one_plane_are_lofted() {
+    // Squares 10 on xy centred (−20, 0) and (20, 0), and between them a square on yz, its
+    // sketch's (5, 5) to (15, 15), at (0, 5..15, 5..15): no two consecutive sections on one
+    // plane, and the middle one's neighbours on either side of x = 0. Open, the last isn't
+    // joined to the first, so their sharing xy refuses nothing.
+    let features = vec![
+        rectangle("s0000001", "xy", [-25.0, -5.0], 10.0, 10.0),
+        rectangle("s0000002", "yz", [5.0, 5.0], 10.0, 10.0),
+        rectangle("s0000003", "xy", [15.0, -5.0], 10.0, 10.0),
+        ruled(&["s0000001", "s0000002", "s0000003"], false),
+    ];
+    assert_eq!(lofts_sent_by(&features), [(vec![false; 3], true, false)]);
+}
+
+#[test]
+fn a_section_meeting_the_plane_before_it_along_one_side_is_lofted() {
+    // A square 10 on xy centred (0, −20), then a square on xz from z 0 to 10: the second's
+    // reach from xy is 0 at its lowest side and 10 at its highest, so it meets that plane
+    // but doesn't lie on it.
+    let features = vec![
+        rectangle("s0000001", "xy", [-5.0, -25.0], 10.0, 10.0),
+        rectangle("s0000002", "xz", [-5.0, 0.0], 10.0, 10.0),
+        ruled(&["s0000001", "s0000002"], false),
+    ];
+    assert_eq!(lofts_sent_by(&features), [(vec![false; 2], true, false)]);
+}
+
+#[test]
+fn a_neighbour_the_merge_distance_past_a_sections_plane_isnt_past_it_and_one_further_is() {
+    // L18 at its bound: a square 10 on xy centred (0, −20) (s0000002) between a square on
+    // xz from z d to 10 (s0000001; its reach from xy d, as xz places its sketch's y at z
+    // exactly) and a square 20 above xy (s0000003); and below, mirrored, from z −10 to −d,
+    // the other 20 below. A neighbour the merge distance, 1e-7, past the middle's plane at
+    // its nearest isn't wholly past it, so the loft runs through; one the next f64
+    // further is, and with the other neighbour on its side the loft is refused, naming the
+    // middle section. Either way round.
+    let bound: f64 = 1e-7;
+    let past = f64::from_bits(bound.to_bits() + 1);
+    for side in [1.0, -1.0] {
+        for (d, refused) in [(bound, false), (past, true)] {
+            let (low, high) = if side > 0.0 { (d, 10.0) } else { (-10.0, -d) };
+            let features = vec![
+                polygon(
+                    "s0000001",
+                    "xz",
+                    &[[-5.0, low], [5.0, low], [5.0, high], [-5.0, high]],
+                ),
+                rectangle("s0000002", "xy", [-5.0, -25.0], 10.0, 10.0),
+                offset("w0000003", 20.0 * side),
+                on(
+                    rectangle("s0000003", "xy", [-5.0, -25.0], 10.0, 10.0),
+                    "w0000003",
+                    false,
+                ),
+            ];
+            for order in [
+                ["s0000001", "s0000002", "s0000003"],
+                ["s0000003", "s0000002", "s0000001"],
+            ] {
+                let what = format!("{side} {d:e} {order:?}");
+                let mut features = features.clone();
+                features.push(ruled(&order, false));
+                if refused {
+                    let (code, parameter, elements, message) = refusal(features);
+                    assert_eq!(code, ErrorCode::InvalidInput, "{what}");
+                    assert_eq!(parameter.as_deref(), Some("sections.1"), "{what}");
+                    assert!(elements.is_empty(), "{what}");
+                    assert!(message.contains("double back"), "{what}: {message}");
+                } else {
+                    assert_eq!(
+                        lofts_sent_by(&features),
+                        [(vec![false; 3], true, false)],
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+}
