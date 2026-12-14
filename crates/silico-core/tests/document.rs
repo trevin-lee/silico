@@ -727,7 +727,9 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             base: id("00000000"),
             faces: vec![ElementName::new("00000000.box.Face1").unwrap()],
             angle: Angle::from_ndeg(5_000_000_000),
-            neutral: OriginOrName::Name(ElementName::new("00000000.box.Face5").unwrap()),
+            neutral: silico_core::document::PlaneReference::Face(
+                ElementName::new("00000000.box.Face5").unwrap(),
+            ),
             reversed: true,
         },
         Operation::Hole {

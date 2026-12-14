@@ -20,7 +20,7 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// Refused before OCCT: values [`silico_protocol::check_thick_solid`] refuses; a shape that
 /// isn't one solid and nothing else (a face, an edge, or a vertex in no solid beside it); a
 /// face it hasn't; and every face of it, which leaves nothing to offset
-/// ([`silico_protocol::thick_solid_refusal`]).
+/// ([`silico_protocol::thick_solid_faces`]).
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
@@ -37,15 +37,9 @@ pub fn thick_solid(
     let _span = tracing::debug_span!("thick_solid", faces = faces.len(), thickness).entered();
     let inner = shape.get()?;
     let counts = crate::element_counts(&ffi::count_elements(inner)?);
-    let loose =
-        silico_protocol::loose_elements(counts, &crate::topology(&ffi::topology(inner)?, counts)?);
-    if let Some(refusal) = silico_protocol::thick_solid_refusal(counts, loose, faces) {
-        return Err(KernelError::new(refusal));
-    }
-    // OCCT keeps the faces in the order it's given them, and its result can follow that
-    // order (docs/ports/shell.md, §0): the same set always goes in the same order.
-    let mut sorted = faces.to_vec();
-    sorted.sort_unstable();
+    let topology = crate::topology(&ffi::topology(inner)?, counts)?;
+    let sorted =
+        silico_protocol::thick_solid_faces(counts, &topology, faces).map_err(KernelError::new)?;
     let operation = Operation::ThickSolid;
     let how = ffi::ThickHow {
         thickness,

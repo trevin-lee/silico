@@ -13,8 +13,13 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/helices.rs"]
+mod helices;
+
 use std::f64::consts::PI;
 use std::path::Path;
+
+use helices::helix_of;
 
 use silico_oracle::Outcome;
 use silico_oracle::compare::Tolerance;
@@ -65,16 +70,9 @@ fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
         .clone()
 }
 
-fn helix(f: &mut PartDesignFeature) -> &mut Helix {
-    match f {
-        PartDesignFeature::AdditiveHelix(h) | PartDesignFeature::SubtractiveHelix(h) => h,
-        other => panic!("{other:?}"),
-    }
-}
-
 /// The last feature of `case`'s model, a helix, changed by `spoil`.
 fn spoiled(mut case: FeatureCase, spoil: impl FnOnce(&mut Helix)) -> FeatureCase {
-    spoil(helix(case.model.last_mut().unwrap()));
+    spoil(helix_of(case.model.last_mut().unwrap()));
     case
 }
 
@@ -260,7 +258,7 @@ fn a_helix_about_an_axis_off_its_profiles_height_is_refused_in_freecad() {
     // The construction line moved a millimetre along itself: FreeCAD's start offset would be
     // 10000 x 1, so the harness refuses the case rather than compare FreeCAD's lost digits.
     let mut moved = case(&features::described(&cases()).unwrap(), "spring");
-    let axis = helix(moved.model.last_mut().unwrap()).axis.clone();
+    let axis = helix_of(moved.model.last_mut().unwrap()).axis.clone();
     let mut found = 0;
     for f in &mut moved.model {
         if let PartDesignFeature::Sketch { geometry, .. } = f {

@@ -691,7 +691,7 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
             base: reference(fields, "base")?,
             faces: element_names(fields, "faces")?,
             angle: angle(fields, "angle")?,
-            neutral: origin_or_name(fields, "neutral", super::pattern::origin_plane)?,
+            neutral: plane_reference(fields, "neutral")?,
             reversed: boolean(fields, "reversed")?,
         },
         "hole" => Operation::Hole {
