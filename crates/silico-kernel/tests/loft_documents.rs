@@ -1498,6 +1498,57 @@ fn a_reference_to_a_ring_wall_renamed_by_running_it_the_other_way_breaks_offerin
 }
 
 #[test]
+fn a_closed_rings_column_cause_is_its_corner_on_the_first_section_before_any_less_by_id() {
+    // The ring of a_closed_rings_column_cause_is_the_least_by_id..., the circle's ID
+    // ca000001: a square 10 (s0000001, at 0°), a circle r 5 (s0000002, at 120°), and a
+    // diamond (s0000003, at 240°), each centred 20 from Z, its x radial. The column at angle
+    // 0 holds the circle's vertex and the diamond's corner pa000001, and the square cuts it
+    // at (25, 0, 0) on its side na000002, (25, −5) to (25, 5). Run from the diamond, either
+    // way round, the column's cause is the diamond's corner, its corner on the first
+    // section, though the circle's vertex is less by ID (ca000001 before pa000001), which
+    // the least-by-ID rule would pick with no corner there on the first section.
+    let (real, fake) = (engine(), fake_engine());
+    let mut features = radial(
+        square("s0000001", 10.0, [20.0, 0.0], 0.0, 0, false),
+        "w0000001",
+        0.0,
+    );
+    features.extend(radial(
+        circles("s0000002", "xy", &[([20.0, 0.0], 5.0)]),
+        "w0000002",
+        120.0,
+    ));
+    features.extend(radial(
+        polygon(
+            "s0000003",
+            "xy",
+            &[[26.0, 0.0], [20.0, 6.0], [14.0, 0.0], [20.0, -6.0]],
+        ),
+        "w0000003",
+        -120.0,
+    ));
+    features.sort_by_key(|f| !f.contains(r#""type": "plane""#));
+    let side = side_of("s0000001", 2);
+    let cut = loft_name("Vertex", &format!("{}, {side}", corner_of("s0000003", 1)));
+    let by_id = loft_name("Vertex", &format!("{}, {side}", seam_of("s0000002").0));
+    for order in [
+        ["s0000003", "s0000001", "s0000002"],
+        ["s0000003", "s0000002", "s0000001"],
+    ] {
+        let what = format!("{order:?}");
+        let mut features = features.clone();
+        features.push(loft("loft", &order, true, true));
+        let (model, names) = named_alike(&real, &fake, &features, &what);
+        let at = places(&model);
+        let found = at
+            .get(&cut)
+            .unwrap_or_else(|| panic!("{what}: no {cut}: {names:#?}"));
+        assert!(close(*found, [25.0, 0.0, 0.0], 1e-6), "{what}: {found:?}");
+        assert!(!names.contains(&by_id), "{what}: {by_id}");
+    }
+}
+
+#[test]
 fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones_seam() {
     // A square 10 and a circle r 5 on XY, each ruled to a point 15 above its centre: a
     // pyramid, 10² · 15 / 3 = 500, 5 faces, 8 edges, and 5 vertices; and a cone, 125π, its
@@ -3501,6 +3552,86 @@ fn a_square_hole_lofted_to_a_round_one_walks_its_cut_sides_halves_as_the_outer_l
             assert!(close(*found, hand, 1e-8), "{what}: {name}: {found:?}");
         }
     }
+}
+
+/// Sketch `id` on xy: a circle r 20 about the origin (ca000001), and inside it a square 10
+/// about the origin (corners pa000001.. from (−5, −5) counter-clockwise, sides na000001..).
+fn circle_with_square(id: &str) -> String {
+    polygon(
+        id,
+        "xy",
+        &[[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]],
+    )
+    .replace(
+        r#"}], "lines": ["#,
+        r#"}, {"id": "pc000001", "x": 0, "y": 0, "construction": false}], "lines": ["#,
+    )
+    .replace(
+        r#""circles": []"#,
+        r#""circles": [{"id": "ca000001", "center": "pc000001", "radius": 20, "construction": false}]"#,
+    )
+}
+
+#[test]
+fn a_round_loop_with_a_square_hole_names_each_corner_by_its_own_point() {
+    // A circle r 20 with a square hole 10 at z 10, ruled to the same at z 20: the outer loop
+    // a whole circle, sent with no point (its one vertex its edge's), then the hole's four
+    // corners, sent as points. Each vertex is named by its own point, at its place: each
+    // circle's vertex at (20, 0) (its x +X), each corner at (±5, ±5), at its sketch's
+    // height; and each side edge by its two ends, a straight line between them, its middle
+    // at z 15. On both kernels.
+    let (real, fake) = (engine(), fake_engine());
+    let mut features = framed(
+        circle_with_square("s0000001"),
+        "s0000001",
+        10.0,
+        "+x",
+        false,
+    );
+    features.extend(framed(
+        circle_with_square("s0000002"),
+        "s0000002",
+        20.0,
+        "+x",
+        false,
+    ));
+    features.push(loft("loft", &["s0000001", "s0000002"], true, false));
+    let what = "a round loop with a square hole";
+    let (model, _) = named_alike(&real, &fake, &features, what);
+    let corners = [[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]];
+    let mut hand: Vec<(String, [f64; 3])> = Vec::new();
+    for (s, z) in [("s0000001", 10.0), ("s0000002", 20.0)] {
+        hand.push((loft_name("Vertex", &seam_of(s).0), [20.0, 0.0, z]));
+        for (k, [x, y]) in corners.iter().enumerate() {
+            hand.push((loft_name("Vertex", &corner_of(s, k + 1)), [*x, *y, z]));
+        }
+    }
+    let named: std::collections::BTreeSet<String> =
+        vertices(&model, "k0000001").into_keys().collect();
+    let expected: std::collections::BTreeSet<String> =
+        hand.iter().map(|(name, _)| name.clone()).collect();
+    assert_eq!(named, expected, "{what}");
+    hand.push((
+        loft_name(
+            "Edge",
+            &format!("{}, {}", seam_of("s0000001").0, seam_of("s0000002").0),
+        ),
+        [20.0, 0.0, 15.0],
+    ));
+    for (k, [x, y]) in corners.iter().enumerate() {
+        hand.push((
+            loft_name(
+                "Edge",
+                &format!(
+                    "{}, {}",
+                    corner_of("s0000001", k + 1),
+                    corner_of("s0000002", k + 1)
+                ),
+            ),
+            [*x, *y, 15.0],
+        ));
+    }
+    at_hand(&model, &hand, 1e-9, what);
 }
 
 /// Circles r 5 at z 10, 20, and 30 (s0000001..3), lofted ruled or smooth in that order,

@@ -46,6 +46,8 @@ mod within;
 mod adversarial_described;
 #[path = "adversarial_draft.rs"]
 mod adversarial_draft;
+#[path = "adversarial_draft_plane.rs"]
+mod adversarial_draft_plane;
 #[path = "adversarial_entries.rs"]
 mod adversarial_entries;
 #[path = "adversarial_helix_features.rs"]

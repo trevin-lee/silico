@@ -29,7 +29,7 @@ use silico_protocol::{FaceOrientation, Reply};
 
 use super::cache::{Scratch, cache};
 use super::cache_format::{decode, encode, entry_path};
-use super::drafts::{BOTTOM, TOP, block, draft, side, sides};
+use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::pattern_docs::{document, map, with};
 
 fn id(text: &str) -> FeatureId {
@@ -96,9 +96,20 @@ fn written<T: ToWire>(value: &T) -> String {
     write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
+/// Face `face`'s fate where a draft makes it anew: modified into the face of its own number.
+fn modified_into_itself(face: u32) -> silico_protocol::ElementFate {
+    silico_protocol::ElementFate {
+        modified: vec![silico_protocol::Reported {
+            element: silico_protocol::ElementRef::face(face),
+            position: 1,
+        }],
+        ..silico_protocol::ElementFate::default()
+    }
+}
+
 /// Has every draft the kernel is sent answered as the fake answers it, but with `drafted` its
-/// drafted faces: as OCCT answers a face's tangent chain, or a listed face it gave no new
-/// surface.
+/// drafted faces, each modified into itself: as OCCT answers a face's tangent chain, or a
+/// listed face it gave no new surface.
 fn drafting(kernel: &FakeKernel, drafted: Vec<u32>) {
     kernel.answer_instead(move |op| match op {
         Op::Draft {
@@ -116,6 +127,17 @@ fn drafting(kernel: &FakeKernel, drafted: Vec<u32>) {
                 silico_core::pool::Outcome::Done(Ok(answer)) => answer,
                 _ => return None,
             };
+            // Each face drafted is a new face, modified into itself as OCCT's draft makes it.
+            if let Some(input) = answer.built.history.inputs.first_mut() {
+                for &face in &drafted {
+                    let fate = usize::try_from(face - 1)
+                        .ok()
+                        .and_then(|index| input.faces.get_mut(index));
+                    if let Some(fate) = fate {
+                        *fate = modified_into_itself(face);
+                    }
+                }
+            }
             answer.drafted = drafted.clone();
             Some(Reply::Drafted(answer))
         }
@@ -169,7 +191,11 @@ fn describe_face(engine: &Recompute<FakeKernel>, number: u32, description: FaceD
 }
 
 /// A plane face's description: its outward `normal` and a point on it, `location`.
-fn plane(normal: [f64; 3], location: [f64; 3], orientation: FaceOrientation) -> FaceDescription {
+fn plane_face(
+    normal: [f64; 3],
+    location: [f64; 3],
+    orientation: FaceOrientation,
+) -> FaceDescription {
     FaceDescription {
         surface: Surface::Plane { normal, location },
         area: 100.0,
@@ -300,6 +326,73 @@ fn an_origin_neutral_plane_is_read_as_the_step_sent_it_through_the_origin() {
 }
 
 #[test]
+fn a_plane_features_neutral_is_read_as_the_step_sent_it_or_why_it_couldnt_be() {
+    // D7: the plane as placed, through n·d, its normal n: offset 5 from xy and reversed, n
+    // −Z and d −5, the plane z = 5 pulled down.
+    let four = sides();
+    let refs: Vec<&str> = four.iter().map(String::as_str).collect();
+    let about = |planes: &[String], neutral: &str| -> Vec<String> {
+        let mut features = block(10.0, "10");
+        features.extend_from_slice(planes);
+        features.push(draft("d0000001", "p0000001", &refs, "5", neutral, false));
+        features
+    };
+    let engine = engine();
+    let model = published(
+        &engine,
+        &about(&[plane("w0000001", "xy", "5", true)], "w0000001"),
+    );
+    let read = read_of(&model, "d0000001");
+    let neutral = read.neutral.as_ref().unwrap();
+    assert_eq!(neutral.point.map(|c| c.nm()), [0, 0, 5_000_000]);
+    assert_eq!(neutral.normal, [0.0, 0.0, -1.0]);
+    assert_eq!(
+        sent_planes(engine.kernel()),
+        [([0.0, 0.0, 5.0], [0.0, 0.0, -1.0])]
+    );
+    assert_eq!((read.problems.len(), read.problems_total), (0, 0));
+    // Past a kilometre on z: no plane, the step's refusal once.
+    let far = [
+        plane("w0000001", "xy", "1000000", false),
+        plane("w0000002", "w0000001", "1", false),
+    ];
+    let model = published(&self::engine(), &about(&far, "w0000002"));
+    let error = failed(&model, "d0000001");
+    let read = read_of(&model, "d0000001");
+    assert_eq!(read.neutral, None);
+    assert_eq!(read.problems, std::slice::from_ref(&error));
+    assert_eq!(read.problems_total, 1);
+    assert_eq!(error.parameter(), Some("neutral"));
+    // A plane not placed (on the bottom, which the fake describes as no plane): the draft is
+    // blocked on it, and reads no plane and its block alone, its faces found but unstated.
+    let model = published(
+        &self::engine(),
+        &about(&[plane("w0000001", BOTTOM, "2", false)], "w0000001"),
+    );
+    assert_eq!(
+        model.outcome(&id("d0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("w0000001") })
+    );
+    let read = read_of(&model, "d0000001");
+    assert_eq!(read.neutral, None);
+    assert_eq!(read.problems_total, 1, "{:?}", read.problems);
+    assert!(
+        read.problems[0]
+            .message()
+            .starts_with("d0000001 didn't build, since it uses w0000001"),
+        "{}",
+        read.problems[0].message()
+    );
+    assert_eq!(
+        faces(&read),
+        in_face_order(&four)
+            .into_iter()
+            .map(|name| (name, None))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_neutral_face_is_read_as_its_described_plane_its_outward_normal_normalized() {
     // As the step sends it: describe's location, exactly, and the outward normal made a
     // unit vector (describe holds normals to unit length only to 1e-6).
@@ -308,7 +401,7 @@ fn a_neutral_face_is_read_as_its_described_plane_its_outward_normal_normalized()
     describe_face(
         &engine,
         bottom,
-        plane(
+        plane_face(
             [0.0, 0.0, -1.000_000_5],
             [2.5, -3.0, 0.0],
             FaceOrientation::Reversed,
@@ -481,9 +574,10 @@ fn a_draft_taken_from_the_cache_reads_the_faces_its_step_drafted() {
 
 #[test]
 fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made_again() {
-    // Out of order, a face twice, face 0, a face past the input's, and a set kept with no
-    // history: each an entry that doesn't hold together, so the draft is asked again, and
-    // the read gives what this session's kernel drafted (the listed face alone).
+    // Out of order, a face twice, face 0, a face past the input's, a face the history keeps,
+    // and a set kept with no history: each an entry that doesn't hold together, so the draft
+    // is asked again, and the read gives what this session's kernel drafted (the listed face
+    // alone).
     let [_, right, _, left] = sides();
     let features = cube_draft(&[&right], "5", "xy", false);
     let [r, l] = [numbers(&[&right])[0], numbers(&[&left])[0]];
@@ -493,6 +587,7 @@ fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made
         ("a face twice", vec![r, r], true),
         ("face 0", vec![0, r], true),
         ("past the input's faces", vec![r, 7], true),
+        ("a face the history keeps", vec![low, high], true),
         ("with no history", vec![r], false),
     ] {
         let dir = Scratch::new(&format!("draft-read-forged-{}", what.replace(' ', "-")));
@@ -518,13 +613,20 @@ fn a_cached_drafted_set_that_breaks_its_promises_is_a_miss_and_the_draft_is_made
         let entry = decode(&std::fs::read(&path).unwrap());
         assert_eq!(entry.drafted, Some(vec![r]), "{what}");
     }
-    // The same forging of a set that keeps its promises is taken: no draft asked, and the
-    // read says what the entry holds.
+    // The same forging of a set that keeps its promises, its history modifying the left
+    // side too, is taken: no draft asked, and the read says what the entry holds.
     let dir = Scratch::new("draft-read-forged-kept");
     let model = published(&cached(&dir.0), &features);
     let path = entry_path(&dir.0, &key_of(&model, "d0000001"));
     let mut entry = decode(&std::fs::read(&path).unwrap());
     entry.drafted = Some(vec![low, high]);
+    let left_fate = entry
+        .history
+        .as_mut()
+        .and_then(|history| history.inputs.first_mut())
+        .and_then(|input| input.faces.get_mut(usize::try_from(l - 1).unwrap()))
+        .unwrap();
+    *left_fate = modified_into_itself(l);
     std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
     let second = cached(&dir.0);
     let model = published(&second, &features);
@@ -862,7 +964,7 @@ fn a_neutral_face_of_a_base_whose_description_failed_reads_why_as_elements_says_
     describe_face(
         &engine,
         numbers(&[TOP])[0],
-        plane([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward),
+        plane_face([0.0, 0.0, 1.0], [0.0, 0.0, 10.0], FaceOrientation::Forward),
     );
     engine.kernel().refuse(|op| {
         matches!(op, Op::DescribeAll { .. }).then(|| {

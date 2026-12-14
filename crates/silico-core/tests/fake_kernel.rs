@@ -2368,10 +2368,11 @@ fn draft_request(
 }
 
 #[test]
-fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_listed() {
+fn a_draft_is_built_symbolically_modifying_the_faces_listed_and_keeping_the_rest() {
     // A 20 cube's four sides (docs/ports/draft.md, §7.1), listed out of order: written in
-    // increasing order; every face, edge, and vertex kept as itself; the four drafted (the
-    // fake has no tangency, so no other); the cube's counts, topology, and measures.
+    // increasing order; the four modified into themselves and drafted (the fake has no
+    // tangency, so no other), every other face, edge, and vertex kept as itself; the cube's
+    // counts, topology, and measures.
     let kernel = FakeKernel::new(1).unwrap();
     let cube = run(
         &kernel,
@@ -2396,7 +2397,26 @@ fn a_draft_is_built_symbolically_keeping_every_element_and_drafting_the_faces_li
         (input.faces.len(), input.edges.len(), input.vertices.len()),
         (6, 12, 8)
     );
-    for fates in [&input.faces, &input.edges, &input.vertices] {
+    // The faces listed modified into themselves, as OCCT's draft makes each anew; the top
+    // and bottom, every edge, and every vertex kept.
+    for (n, fate) in (1u32..).zip(input.faces.iter()) {
+        if n <= 4 {
+            assert_eq!(fate.kept, None, "Face{n}");
+            assert_eq!(
+                fate.modified,
+                [silico_protocol::Reported {
+                    element: silico_protocol::ElementRef::face(n),
+                    position: 1
+                }],
+                "Face{n}"
+            );
+        } else {
+            assert_eq!(fate.kept, Some(n), "Face{n}");
+            assert!(fate.modified.is_empty(), "Face{n}");
+        }
+        assert!(fate.generated.is_empty(), "Face{n}");
+    }
+    for fates in [&input.edges, &input.vertices] {
         for (n, fate) in (1u32..).zip(fates.iter()) {
             assert_eq!(fate.kept, Some(n));
             assert!(fate.modified.is_empty() && fate.generated.is_empty());
@@ -2599,7 +2619,8 @@ fn a_draft_as_a_booleans_tool_reads_back_as_built() {
 fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
     // The core reads a draft's reply by its rule (docs/ports/draft.md, §7.1): a history that
     // isn't one for one, or drafted faces out of order or not the input's, is a worker at
-    // fault, never a result; and so is a reply of another kind.
+    // fault, never a result; and so is a drafted face the history keeps as it was, and a
+    // reply of another kind.
     let kernel = FakeKernel::new(1).unwrap();
     let cube = run(
         &kernel,
@@ -2613,6 +2634,14 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
     unordered.drafted = vec![2, 1];
     let mut foreign = good.clone();
     foreign.drafted = vec![7];
+    // Face 2 drafted too, which the history keeps; and face 1, drafted, kept instead.
+    let mut also_kept = good.clone();
+    also_kept.drafted = vec![1, 2];
+    let mut unmodified = good.clone();
+    unmodified.built.history.inputs[0].faces[0] = silico_protocol::ElementFate {
+        kept: Some(1),
+        ..silico_protocol::ElementFate::default()
+    };
     // Face 1 modified into an edge: an image of another kind, which `validate` refuses
     // before the draft's own rule, which reads only the image's number.
     let mut wrong_kind = good.clone();
@@ -2641,6 +2670,14 @@ fn a_drafts_reply_that_breaks_a_drafts_rule_is_the_workers_fault() {
         (
             silico_protocol::Reply::Drafted(foreign),
             "the drafted faces name face 7, which the input, of 6 faces, hasn't",
+        ),
+        (
+            silico_protocol::Reply::Drafted(also_kept),
+            "the drafted faces name face 2, which the history doesn't modify: a face drafted is a new face",
+        ),
+        (
+            silico_protocol::Reply::Drafted(unmodified),
+            "the drafted faces name face 1, which the history doesn't modify: a face drafted is a new face",
         ),
         (silico_protocol::Reply::Drafted(wrong_kind), ""),
         (silico_protocol::Reply::Drafted(two_inputs), ""),

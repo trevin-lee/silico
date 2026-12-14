@@ -244,11 +244,10 @@ fn sketch_of<'m>(model: &'m Model, id: &FeatureId) -> Result<&'m Sketch, Problem
     let kind = Kind {
         field: "sketch",
         noun: "a sketch",
-        suppressed: "isn't solved",
         none: "the document has no sketch: add one, and read it by its ID",
         some: "name a sketch of the document, by its ID",
     };
-    feature_of(model, id, &kind, |f| match &f.operation {
+    feature_of(model, id, &kind, "isn't solved", |f| match &f.operation {
         Operation::Sketch(sketch) => Some(sketch),
         _ => None,
     })
