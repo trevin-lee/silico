@@ -1216,6 +1216,59 @@ fn a_ray_is_none_for_a_camera_or_size_the_checks_refuse() {
 }
 
 #[test]
+fn a_ray_is_none_for_a_side_of_0_or_a_pixel_not_finite_whatever_the_projection() {
+    // As `ray` says: none for a size of 0 on a side, or a pixel that isn't finite, in
+    // perspective, narrow or wide, and orthographic, whose checks a side of 0 can pass (an
+    // aspect of 0 or infinity draws nothing, but no check asks). Each is refused before its
+    // matrix, whose inverse a side of 0 makes singular, is made.
+    let cameras = [
+        Camera {
+            projection: Projection::Perspective {
+                field_of_view: 30.0,
+            },
+            ..front()
+        },
+        Camera {
+            projection: Projection::Perspective {
+                field_of_view: 170.0,
+            },
+            ..front()
+        },
+        Camera {
+            projection: Projection::Orthographic { view_height: 40.0 },
+            ..front()
+        },
+    ];
+    for camera in &cameras {
+        assert!(
+            ray(camera, [WIDTH, HEIGHT], [1.0, 1.0]).is_some(),
+            "{camera:?}"
+        );
+        for size in [[0, HEIGHT], [WIDTH, 0], [0, 0], [1, 0], [0, 1], [4096, 0]] {
+            for pixel in [[0.0, 0.0], [1.0, 1.0], [5.5, 3.25], [-3.0, 1e6]] {
+                assert_eq!(
+                    ray(camera, size, pixel),
+                    None,
+                    "{camera:?} {size:?} {pixel:?}"
+                );
+            }
+        }
+        for pixel in [
+            [f64::NAN, 1.0],
+            [1.0, f64::INFINITY],
+            [f64::NEG_INFINITY, 0.0],
+            [f64::NAN, f64::NAN],
+        ] {
+            assert_eq!(
+                ray(camera, [WIDTH, HEIGHT], pixel),
+                None,
+                "{camera:?} {pixel:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_ray_through_a_pixel_far_off_the_image_is_finite_or_none() {
     // Pixels out to f64's largest, on each side, of a small image of a tall orthographic
     // view (so a pixel's offset across it is the most), from the front and from the corner
