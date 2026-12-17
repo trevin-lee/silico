@@ -1554,11 +1554,7 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
             let unit = after.split_once(' ').unwrap().0;
             let before = text[..column - 1].trim_end_matches(' ');
             assert!(
-                before.ends_with(unit)
-                    && !before
-                        .as_bytes()
-                        .get(before.len().wrapping_sub(unit.len() + 1))
-                        .is_some_and(|b| is_word(*b)),
+                before.ends_with(unit) && starts_a_word(text, before.len() - unit.len() + 1),
                 "{message:?}"
             );
         } else if what.starts_with("a unit after") || what.ends_with("where no unit can be") {
@@ -1583,7 +1579,7 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
         assert!(after.contains("which is reserved ("), "{message:?}");
         assert!(at(column).starts_with(word), "{message:?}");
         let bytes = text.as_bytes();
-        assert!(column == 1 || !is_word(bytes[column - 2]), "{message:?}");
+        assert!(starts_a_word(text, column), "{message:?}");
         assert!(
             !bytes
                 .get(column - 1 + word.len())
@@ -1600,8 +1596,7 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
         );
         let here = at(column);
         assert!(here.starts_with(name), "{message:?}");
-        let bytes = text.as_bytes();
-        assert!(column == 1 || !is_word(bytes[column - 2]), "{message:?}");
+        assert!(starts_a_word(text, column), "{message:?}");
         assert!(
             here[name.len()..].trim_start_matches(' ').starts_with('('),
             "{message:?}"
@@ -1619,6 +1614,20 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
     } else {
         panic!("an unknown refusal: {message:?}");
     }
+}
+
+/// Whether a word starts at `column` of `text`: after no letter, digit, or `_`, or after a
+/// number's, which ends where a letter follows it (`1mod` is 1 and mod, `2e` 2 and e,
+/// `1.e1e` 1.e1 and e), never inside a name.
+fn starts_a_word(text: &str, column: usize) -> bool {
+    let before = &text.as_bytes()[..column - 1];
+    let run = before
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+        .count();
+    let start = before.len() - run;
+    run == 0 || before[start].is_ascii_digit() || (start > 0 && before[start - 1] == b'.')
 }
 
 /// An evaluation refusal's column, if it has one, is on an operator, a function's name, or a
