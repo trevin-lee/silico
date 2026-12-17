@@ -7,7 +7,7 @@ use std::fmt;
 
 use super::parse::{Form, Node, Op, Suffix};
 use super::print::print;
-use super::words::{Function, Unit};
+use super::words::{DEGREES_PER_RADIAN, Function, Unit};
 
 /// A value and its unit: millimetres and degrees, never rounded.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -313,7 +313,7 @@ fn call(
             })
         }
     };
-    let degrees = |radians: f64| radians * (180.0 / PI);
+    let degrees = |radians: f64| radians * DEGREES_PER_RADIAN;
     let paired: Vec<(&Node, Quantity)> = arguments.iter().zip(values.iter().copied()).collect();
     let value = match function {
         Function::Sin | Function::Cos | Function::Tan => {

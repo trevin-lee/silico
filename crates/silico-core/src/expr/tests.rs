@@ -149,11 +149,12 @@ pub(super) fn generated(rng: &mut Rng, budget: u32) -> String {
         0 => {
             let ops = ["+", "-", "*", "/", "^"];
             let op = ops[rng.below(5) as usize];
-            format!(
-                "{}{s1}{op}{s2}{}",
-                generated(rng, budget / 2),
-                generated(rng, budget / 2)
-            )
+            let mut left = generated(rng, budget / 2);
+            // A unit word is no `^`'s base (section 2.2): one in parentheses is.
+            if op == "^" && units.iter().any(|unit| left.ends_with(unit)) {
+                left = format!("({left})");
+            }
+            format!("{left}{s1}{op}{s2}{}", generated(rng, budget / 2))
         }
         1 => format!("-{}", generated(rng, budget - 1)),
         2 => format!("({s1}{}{s2})", generated(rng, budget - 1)),

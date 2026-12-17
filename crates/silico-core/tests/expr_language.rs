@@ -571,6 +571,14 @@ fn every_function_is_section_2_4s() {
             "=(1 mm)^3000000000",
             "\"=(1 mm)^3000000000\" overflows at column 7",
         ),
+        (
+            "=(1 mm)^-3000000000",
+            "\"=(1 mm)^-3000000000\" overflows at column 7",
+        ),
+        (
+            "=(1 mm)^2147483648",
+            "\"=(1 mm)^2147483648\" overflows at column 7",
+        ),
     ] {
         assert_eq!(refused(source).message(), message, "{source}");
     }
@@ -911,5 +919,150 @@ fn an_expression_keeps_its_text_and_its_names() {
     assert_eq!(read.source(), "= b*a +max( a ,c)");
     assert_eq!(read.canonical(), "=b * a + max(a, c)");
     assert_eq!(read.names(), ["b", "a", "c"]);
+    // A call's arguments in the order they're written, so the first unknown is the first
+    // read.
+    let read = Expression::parse("=hypot(x, y)").unwrap();
+    assert_eq!(read.names(), ["x", "y"]);
+    assert_eq!(
+        read.evaluate(NONE).unwrap_err().message(),
+        "\"=hypot(x, y)\" reads x, which no parameter is named"
+    );
     assert!(Expression::parse("=pi * 2 mm").unwrap().names().is_empty());
+}
+
+/// The largest unit exponent a power may give is i32's: (1 mm)^2147483647 is 1 mm to it.
+#[test]
+fn a_unit_power_reaches_i32s_largest_exponent() {
+    is(
+        "=(1 mm)^2147483647",
+        1.0,
+        Unit {
+            length: i32::MAX,
+            angle: 0,
+        },
+    );
+}
+
+/// A result of length cubed is a volume, and a name no parameter has suggests adding one.
+#[test]
+fn a_volume_and_an_unknown_names_suggestion_are_worded() {
+    assert_eq!(
+        unsettled("=d * d * d", Field::Length, "x").message(),
+        "\"=d * d * d\" is a volume, and x is a length"
+    );
+    assert_eq!(
+        refused("=v").suggestion(),
+        Some("write the name of one of the document's parameters, or add one named v")
+    );
+}
+
+/// `5 mm^2` reads two ways, (5 mm)^2 = 25 mm^2 and FreeCAD's 5 mm^2, so a unit word is no
+/// `^`'s base wherever it comes, refused at the `^` (Fable, 2026-12-17; FreeCAD 1.1.3's
+/// TestSpreadsheet: `=5mm^2` is 5 mm^2, `=sqrt(4mm^2)` 2 mm).
+#[test]
+fn a_unit_word_before_a_power_is_refused_as_reading_two_ways() {
+    let two_ways = |unit: &str| {
+        format!(
+            "^ after the unit {unit} reads two ways: put the value and its unit in parentheses \
+             to raise both, as in (5 {unit}) ^ 2, or raise the unit alone, as in 5 * (1 {unit}) \
+             ^ 2"
+        )
+    };
+    for (source, column, unit) in [
+        ("=5 mm^2", 5, "mm"),
+        ("=sqrt(4 mm^2)", 10, "mm"),
+        ("=-2 mm^2", 6, "mm"),
+        ("=(2) in ^ 2", 8, "in"),
+        ("=abs(2) deg^2", 11, "deg"),
+        ("=2 * 3 rad ^ -1", 11, "rad"),
+    ] {
+        assert_eq!(
+            unread(source),
+            format!(
+                "{} can't be read at column {column}: {}",
+                serde_json::to_string(source).unwrap(),
+                two_ways(unit)
+            ),
+            "{source}"
+        );
+    }
+    // Both readings, written so they read one way; each suggestion reads, for every unit.
+    let area = Unit {
+        length: 2,
+        angle: 0,
+    };
+    is("=(5 mm)^2", 25.0, area);
+    is("=5 * (1 mm)^2", 5.0, area);
+    is("=sqrt(4 * (1 mm)^2)", 2.0, MM);
+    is("=sqrt((4 mm)^2)", 4.0, MM);
+    for unit in ["mm", "cm", "m", "in", "ft", "deg", "rad"] {
+        for written in [format!("=(5 {unit}) ^ 2"), format!("=5 * (1 {unit}) ^ 2")] {
+            assert!(Expression::parse(&written).is_ok(), "{written}");
+        }
+    }
+}
+
+/// `log` is reserved, in any case, pointing to ln and log10 (Fable, 2026-12-17): FreeCAD and
+/// SolidWorks read it as the natural log, so no parameter may be named it.
+#[test]
+fn log_is_reserved_pointing_to_ln_and_log10() {
+    for (source, word) in [("=log(3)", "log"), ("=LOG(3)", "LOG"), ("=2 * Log", "Log")] {
+        let column = source.find(word).unwrap();
+        assert_eq!(
+            unread(source),
+            format!(
+                "{} reads {word} at column {column}, which is reserved (not a function: write \
+                 ln for the natural log, or log10 for base 10)",
+                serde_json::to_string(source).unwrap()
+            )
+        );
+    }
+    assert!(silico_core::expr::is_reserved("log"));
+    assert!(silico_core::expr::is_reserved("lOg"));
+}
+
+/// A name before `(` is a call of no function, or a product missing its `*` (Fable,
+/// 2026-12-17), refused at the name with every function's name; `pi`, a number, a unit, or
+/// a `)` before `(` is still a value with no operator.
+#[test]
+fn a_name_called_as_a_function_is_refused_with_the_functions() {
+    let functions = "sin, cos, tan, asin, acos, atan, atan2, sqrt, abs, min, max, floor, ceil, \
+                     round, exp, ln, log10, pow, and hypot";
+    for (source, name, column) in [
+        ("=foo(3)", "foo", 1),
+        ("=2 * width (3)", "width", 5),
+        ("=log2(8)", "log2", 1),
+        ("=Sine(30 deg)", "Sine", 1),
+    ] {
+        let error = Expression::parse(source).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{source}");
+        assert_eq!(
+            error.message(),
+            format!(
+                "{} calls {name} at column {column}, which no function is named",
+                serde_json::to_string(source).unwrap()
+            )
+        );
+        assert_eq!(
+            error.suggestion(),
+            Some(
+                format!(
+                    "the functions are {functions}; to multiply {name} by what follows, write \
+                     * between them"
+                )
+                .as_str()
+            )
+        );
+    }
+    for (source, column) in [("=pi(2)", 3), ("=2(3)", 2), ("=(2)(3)", 4), ("=2 mm(3)", 5)] {
+        assert_eq!(
+            unread(source),
+            format!(
+                "{} can't be read at column {column}: ( after a value, with no operator \
+                 between them",
+                serde_json::to_string(source).unwrap()
+            ),
+            "{source}"
+        );
+    }
 }

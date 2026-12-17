@@ -530,7 +530,7 @@ fn every_reserved_word_in_every_case_is_refused_where_it_stands() {
 fn words_near_the_reserved_ones_are_names() {
     for word in [
         "e1", "E_", "pi_", "_pi", "Pi2", "mm2", "inch", "sine", "tau0", "ee", "inf", "Infinity",
-        "nan", "NaN", "_", "__", "degrees", "Rad_", "mod_", "iff", "True1", "log", "log2", "atan3",
+        "nan", "NaN", "_", "__", "degrees", "Rad_", "mod_", "iff", "True1", "log2", "atan3",
         "sqrt2", "minimum", "M_", "deg2rad",
     ] {
         assert!(!is_reserved(word), "{word}");
@@ -1549,6 +1549,18 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
             starts(",");
         } else if what.starts_with("a point that starts no number") {
             starts(".");
+        } else if let Some(after) = what.strip_prefix("^ after the unit ") {
+            starts("^");
+            let unit = after.split_once(' ').unwrap().0;
+            let before = text[..column - 1].trim_end_matches(' ');
+            assert!(
+                before.ends_with(unit)
+                    && !before
+                        .as_bytes()
+                        .get(before.len().wrapping_sub(unit.len() + 1))
+                        .is_some_and(|b| is_word(*b)),
+                "{message:?}"
+            );
         } else if what.starts_with("a unit after") || what.ends_with("where no unit can be") {
             assert!(
                 UNITS.iter().any(|u| here.starts_with(u)
@@ -1579,6 +1591,22 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
             "{message:?}"
         );
         assert!(is_reserved(word), "{message:?}");
+    } else if let Some(calls) = rest.strip_prefix("calls ") {
+        let (name, after) = calls.split_once(" at column ").unwrap();
+        let column = column_after(calls, " at column ");
+        assert!(
+            after.ends_with(", which no function is named"),
+            "{message:?}"
+        );
+        let here = at(column);
+        assert!(here.starts_with(name), "{message:?}");
+        let bytes = text.as_bytes();
+        assert!(column == 1 || !is_word(bytes[column - 2]), "{message:?}");
+        assert!(
+            here[name.len()..].trim_start_matches(' ').starts_with('('),
+            "{message:?}"
+        );
+        assert!(!is_reserved(name), "{message:?}");
     } else if let Some(writes) = rest.strip_prefix("writes ") {
         let spelled = writes.split_once(", ").unwrap().0;
         assert!(text.contains(spelled), "{message:?}");
@@ -1626,8 +1654,8 @@ const OPENERS: [&str; 10] = [
     "1^",
     "- (",
     "max(1, ",
-    "1 mm ^ ",
-    "(1) deg ^ ",
+    "(1 mm) ^ ",
+    "abs(1) ^ ",
     "1 ^ -",
     "abs(-",
 ];

@@ -1,8 +1,10 @@
 //! The expressions' determinism reference (section 9): a generated set of expressions,
 //! every function across its domain, every unit, the precedence rows, and texts the
-//! grammar's generator writes, each evaluated and its value's bits (or, refused, its error's
-//! code: the words are the hand tests', so rewording one never touches this file) written to `tests/determinism/expression-reference.json`, which every checked platform
-//! must give byte for byte (ARCHITECTURE.md, invariant 5; `cross_platform_determinism`).
+//! grammar's generator writes, each read and evaluated, and its canonical text (section 3.3)
+//! and its value's bits, or, refused, its error's code (the words are the hand tests', so
+//! rewording one never touches this file), written to
+//! `tests/determinism/expression-reference.json`, which every checked platform must give
+//! byte for byte (ARCHITECTURE.md, invariant 5; `cross_platform_determinism`).
 //! The generator is integers alone, so its texts are the same everywhere.
 //!
 //! To write the reference again (after a deliberate change to the language, for review):
@@ -199,8 +201,8 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap()
 }
 
-/// Every expression of the set evaluates to the reference's bits, or is refused in its
-/// words, on this platform; and the set covers what it claims.
+/// Every expression of the set reads to the reference's canonical text and evaluates to its
+/// bits, or is refused with its code, on this platform; and the set covers what it claims.
 #[test]
 fn generated_expressions_evaluate_to_the_references_bits() {
     let scope = scope();
@@ -208,12 +210,18 @@ fn generated_expressions_evaluate_to_the_references_bits() {
     let (mut valued, mut refused) = (0, 0);
     for (name, text) in corpus() {
         let source = format!("={text}");
-        let outcome = Expression::parse(&source).and_then(|e| e.evaluate(&scope[..]));
-        let line = match outcome {
+        let read = Expression::parse(&source);
+        // The canonical text of every text that reads, so the spelling a save writes is held
+        // byte for byte too.
+        let canonical = match &read {
+            Ok(read) => format!(", \"canonical\": {}", quoted(read.canonical())),
+            Err(_) => String::new(),
+        };
+        let line = match read.and_then(|e| e.evaluate(&scope[..])) {
             Ok(value) => {
                 valued += 1;
                 format!(
-                    "  {}: {{\"text\": {}, \"value\": \"{:016x}\", \"unit\": {}}}",
+                    "  {}: {{\"text\": {}{canonical}, \"value\": \"{:016x}\", \"unit\": {}}}",
                     quoted(&name),
                     quoted(&source),
                     value.value.to_bits(),
@@ -223,7 +231,7 @@ fn generated_expressions_evaluate_to_the_references_bits() {
             Err(error) => {
                 refused += 1;
                 format!(
-                    "  {}: {{\"text\": {}, \"refused\": {}}}",
+                    "  {}: {{\"text\": {}{canonical}, \"refused\": {}}}",
                     quoted(&name),
                     quoted(&source),
                     quoted(error.code().as_str())

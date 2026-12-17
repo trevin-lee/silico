@@ -112,8 +112,8 @@ impl UnitWord {
         }
     }
 
-    /// The factor to the held unit, millimetres or degrees; a radian's computed once as
-    /// `180.0 / PI`.
+    /// The factor to the held unit, millimetres or degrees; a radian's
+    /// [`DEGREES_PER_RADIAN`].
     pub fn factor(self) -> f64 {
         match self {
             UnitWord::Mm | UnitWord::Deg => 1.0,
@@ -121,10 +121,14 @@ impl UnitWord {
             UnitWord::M => 1000.0,
             UnitWord::In => 25.4,
             UnitWord::Ft => 304.8,
-            UnitWord::Rad => 180.0 / std::f64::consts::PI,
+            UnitWord::Rad => DEGREES_PER_RADIAN,
         }
     }
 }
+
+/// Degrees in a radian, computed once as `180.0 / PI` (section 2.3): a radian's factor and
+/// what an inverse function's result is multiplied by.
+pub(crate) const DEGREES_PER_RADIAN: f64 = 180.0 / std::f64::consts::PI;
 
 /// How many arguments a function takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,8 +242,12 @@ impl Function {
 }
 
 /// The words reserved for nothing yet (section 2.5), each with what it is.
-const KEPT: [(&str, &str); 9] = [
+const KEPT: [(&str, &str); 10] = [
     ("e", "not a constant: write exp(1)"),
+    (
+        "log",
+        "not a function: write ln for the natural log, or log10 for base 10",
+    ),
     ("tau", "not a constant: write 2 * pi"),
     ("true", "kept for truth values, which the language hasn't"),
     ("false", "kept for truth values, which the language hasn't"),

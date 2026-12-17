@@ -9,6 +9,8 @@
 //!         | "pi" | name
 //! ```
 //!
+//! An atom ending in a unit word is no `^`'s base, and a name is never followed by `(`.
+//!
 //! Each refusal is at its column (section 4.1). The tree keeps every parenthesis as
 //! written, so the printer writes it back as it was read.
 
@@ -81,6 +83,14 @@ impl Op {
 }
 
 impl Node {
+    /// The unit word the node ends with, a number's, a group's, or a call's, if it has one.
+    pub fn suffix(&self) -> Option<Suffix> {
+        match &self.kind {
+            Form::Number { unit, .. } | Form::Group { unit, .. } | Form::Call { unit, .. } => *unit,
+            _ => None,
+        }
+    }
+
     /// Whether the node is a bare literal (section 2.3): a number with no unit word, or
     /// unary minus on one.
     pub fn is_bare(&self) -> bool {
@@ -258,6 +268,19 @@ impl<'a> Parser<'_, 'a> {
             return Ok(base);
         }
         let column = self.next().column;
+        // `5 mm^2` reads two ways, (5 mm)^2 here and 5 mm^2 in FreeCAD, so neither is taken
+        // (Fable, 2026-12-17).
+        if let Some(Suffix { word, .. }) = base.suffix() {
+            let unit = word.word();
+            return Err(Refusal::Token {
+                column,
+                what: format!(
+                    "^ after the unit {unit} reads two ways: put the value and its unit in \
+                     parentheses to raise both, as in (5 {unit}) ^ 2, or raise the unit alone, \
+                     as in 5 * (1 {unit}) ^ 2"
+                ),
+            });
+        }
         let exponent_depth = self.deeper(depth)?;
         let exponent = self.unary(exponent_depth)?;
         Ok(binary(Op::Power, base, exponent, column))
@@ -299,6 +322,15 @@ impl<'a> Parser<'_, 'a> {
                             word: word.to_owned(),
                             column,
                             what: misplaced(word, reserved),
+                        });
+                    }
+                    // With no product unwritten, a name before `(` is a call of a
+                    // function there's none of, or a product missing its `*` (Fable,
+                    // 2026-12-17).
+                    None if matches!(self.peek().kind, Kind::Open) => {
+                        return Err(Refusal::NoFunction {
+                            name: word.to_owned(),
+                            column,
                         });
                     }
                     None => {

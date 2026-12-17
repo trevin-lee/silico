@@ -6,6 +6,7 @@ use crate::document::json::unseen;
 use crate::{Error, ErrorCode};
 
 use super::lex::{PLAIN_CHARACTERS, SIGNIFICANT_DIGITS};
+use super::words::Function;
 use super::{MAX_BYTES, MAX_DEPTH};
 
 /// A refusal of the text, before any value: what [`super::Expression::parse`] returns,
@@ -24,6 +25,8 @@ pub(crate) enum Refusal {
         column: usize,
         what: String,
     },
+    /// A name read as a function's, before `(`, that no function has.
+    NoFunction { name: String, column: usize },
     /// A literal of more than [`SIGNIFICANT_DIGITS`] significant digits.
     Digits { spelled: String, column: usize },
     /// A literal whose plain decimal passes [`PLAIN_CHARACTERS`].
@@ -81,6 +84,25 @@ impl Refusal {
                 format!("{quoted} reads {word} at column {column}, which is reserved ({what})"),
                 None,
             ),
+            Refusal::NoFunction { name, column } => {
+                let mut functions = String::new();
+                for (at, function) in Function::ALL.iter().enumerate() {
+                    if at + 1 == Function::ALL.len() {
+                        functions.push_str("and ");
+                    }
+                    functions.push_str(function.name());
+                    if at + 1 < Function::ALL.len() {
+                        functions.push_str(", ");
+                    }
+                }
+                (
+                    format!("{quoted} calls {name} at column {column}, which no function is named"),
+                    Some(format!(
+                        "the functions are {functions}; to multiply {name} by what follows, \
+                         write * between them"
+                    )),
+                )
+            }
             Refusal::Digits { spelled, .. } => (
                 format!(
                     "{quoted} writes {spelled}, with more than the {SIGNIFICANT_DIGITS} \
@@ -90,7 +112,8 @@ impl Refusal {
             ),
             Refusal::Plain { spelled, .. } => (
                 format!(
-                    "{quoted} writes {spelled}, whose plain decimal is longer than the {PLAIN_CHARACTERS} characters a number may be"
+                    "{quoted} writes {spelled}, whose plain decimal is longer than the \
+                     {PLAIN_CHARACTERS} characters a number may be"
                 ),
                 None,
             ),

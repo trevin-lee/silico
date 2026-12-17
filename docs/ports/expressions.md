@@ -181,6 +181,7 @@ Each row is FreeCAD 1.1.3's answer *(probed)* and the rule that gives it. "Saved
 | P5 | `10 deg` (a length) | 10°, the length now an angle | PU:123 |
 | P6 | `10 + 5mm` | error, the old value kept | a dimensionless number isn't a length |
 | P7 | `max(1,2)` | 1.2, saved `max(1.2)` | comma decimal (EL:333) |
+| P8 | `5mm^2`; `sqrt(4mm^2)`; `-2mm^2` | 5 mm²; 2 mm; −2 mm², saved `=5 (mm ^ 2)` | the `^2` belongs to the unit (`unit_exp '^' integer`, EY:138); `TestSpreadsheet.py` `testUnits`, `test_sqrt` |
 | N1 | `sin(30)`; `sin (30)` | 0.49999999999999994; parse error | degrees; `[\20\t]` (EL:357) |
 | N2 | `round(2.5)`; `round(-2.5)` | 3; −3 | Boost, half away from zero |
 | N3 | `2.5`, `-2.5`, `3.4mm` (an integer) | 3, −3, 3 | PS:151–157 |
@@ -292,7 +293,7 @@ The bug of N6 (EX:351) is still on main.
 | `src/Mod/Spreadsheet/TestSpreadsheet.py`: `test_cos`, `test_sin`, `test_tan`, `test_abs`, `test_exp`, `test_log`, `test_log10`, `test_round`, `test_trunc`, `test_ceil`, `test_floor`, `test_asin`, `test_acos`, `test_atan`, `test_sqrt`, `test_mod`, `test_atan2`, `test_pow`, `test_hypot`, `test_cath`, `test_min`, `test_max` | Each function with and without units, and its unit errors | Yes, each function kept, its values by hand |
 | `TestSpreadsheet.py`: `testPrecedence` | 29 cases of precedence and associativity, and that each prints back as written | Yes, with Silico's own `^` and unary minus |
 | `TestSpreadsheet.py`: `testImplicitRelOpChains`, `testExplicitRelOpChaining`, `testRelationalOperators`, `testTernaryOperator`, `testParensAroundCondition`, `testIssue3363` | Comparisons and conditionals | If kept |
-| `TestSpreadsheet.py`: `testUnits`, `testNumbers`, `testQuantitiesAndFractionsAsNumbers` | `2mm*3mm`, `(4mm)^2`, `5mm^2`, `.5e-2`, `4/2mm` | Yes |
+| `TestSpreadsheet.py`: `testUnits`, `testNumbers`, `testQuantitiesAndFractionsAsNumbers` | `2mm*3mm`, `(4mm)^2`, `5mm^2`, `.5e-2`, `4/2mm` | Yes; `5mm^2` as a refusal, reading two ways (P8; M7.0's design, section 2.2) |
 | `TestSpreadsheet.py`: `testIssue19517`, `testIssue3432` | `mod` of mixed units refused; `max` with units | Yes |
 | `TestSpreadsheet.py`: `testAlias`, `testAmbiguousAlias`, `testSetInvalidAlias`, `testSetInvalidAlias2`, `testRenameAlias`, `testRenameAlias2`, `testRenameAlias3` | Name rules (no cell address, no unit, no duplicate); renames rewriting readers; a label rename rewriting `<<…>>` only | Adapt, to parameter names and renames |
 | `src/Mod/Sketcher/SketcherTests/TestSketchExpression.py`: `testConstraintWithExpression` | A constraint bound to another by name; a self-cycle and a two-cycle refused with "reference creates a cyclic dependency" | Yes |

@@ -20,9 +20,7 @@ mod reference;
 #[cfg(test)]
 mod tests;
 
-use crate::document::{
-    ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
-};
+use crate::document::{ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion};
 use crate::{Error, ErrorCode};
 
 pub use eval::Quantity;
@@ -51,7 +49,9 @@ pub struct Expression {
     canonical: String,
 }
 
-/// Where an expression's names find their values: each parameter by its name.
+/// Where an expression's names find their values: each parameter by its name. Its values
+/// are finite, as every value a document holds or an expression gives is: a name's value is
+/// taken as it is, where every operation's result is checked.
 pub trait Scope {
     /// Every parameter's name, in the document's order.
     fn names(&self) -> Vec<&str>;
@@ -235,14 +235,14 @@ impl Expression {
         }
         let beyond = || refused(format!("{quoted} is {value}, beyond what {field} can hold"));
         Ok(match kind {
-            Field::Length => Settled::Length(
-                rounded(value.value, LENGTH_DECIMALS, Length::parse).ok_or_else(beyond)?,
-            ),
-            Field::Angle => Settled::Angle(
-                rounded(value.value, ANGLE_DECIMALS, Angle::parse).ok_or_else(beyond)?,
-            ),
+            Field::Length => Settled::Length(Length::rounded(value.value).ok_or_else(beyond)?),
+            Field::Angle => Settled::Angle(Angle::rounded(value.value).ok_or_else(beyond)?),
+            // Billionths, rounded as an angle's nanodegrees are, to the same decimals, by
+            // `quantity::round_to` (section 2.7), which has no proportion's of its own.
             Field::Proportion => Settled::Proportion(
-                rounded(value.value, PROPORTION_DECIMALS, Proportion::parse).ok_or_else(beyond)?,
+                Angle::rounded(value.value)
+                    .map(|billionths| Proportion::from_billionths(billionths.ndeg()))
+                    .ok_or_else(beyond)?,
             ),
             Field::Count => {
                 if value.value.fract() != 0.0 {
@@ -259,7 +259,7 @@ impl Expression {
                     }));
                 }
                 // Whole, so exact: inside an i64 when below 2^63 either way.
-                if value.value.abs() >= 9_223_372_036_854_775_808.0 {
+                if value.value.abs() >= TWO_TO_THE_63 {
                     return Err(beyond());
                 }
                 Settled::Count(value.value as i64)
@@ -387,18 +387,11 @@ impl Expression {
     }
 }
 
-/// `value` rounded to `decimals` as `quantity::round_to` rounds it (Rust writes a float to
-/// a number of decimals exactly, ties to even), then read as the field's type reads a
-/// number, so a value it can't hold is none; a value that rounds to zero is zero, whatever
-/// its sign.
-fn rounded<T>(value: f64, decimals: u32, read: fn(&str) -> Result<T, NumberError>) -> Option<T> {
-    let text = format!("{value:.*}", decimals as usize);
-    match read(&text) {
-        Ok(read) => Some(read),
-        Err(NumberError::NegativeZero) => read(text.trim_start_matches('-')).ok(),
-        Err(_) => None,
-    }
-}
+// A proportion is rounded as an angle is (`Expression::settle`).
+const _: () = assert!(ANGLE_DECIMALS == PROPORTION_DECIMALS);
+
+/// 2^63, one past the largest count an `i64` holds.
+const TWO_TO_THE_63: f64 = 9_223_372_036_854_775_808.0;
 
 /// The parameters within [`EDITS`] edits of `name` (each an insertion, a deletion, or a
 /// substitution, after ASCII lower-casing), nearest first, ties in `names`' order, at most
