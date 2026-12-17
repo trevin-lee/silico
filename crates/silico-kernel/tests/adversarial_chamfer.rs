@@ -1742,8 +1742,9 @@ proptest! {
             // this square edge:
             // a_right_angle_chamfer_on_the_small_boxs_square_edge_is_refused_or_stopped),
             // so on a worker stopped at its limit, as Silico runs it: built, refused by the
-            // kernel, or stopped at the limit; never refused as invalid input, and never a
-            // crash, which in this process failed the test too.
+            // kernel, or, at a right angle, stopped at the limit; never refused as invalid
+            // input, and never a crash or another hang, which in this process failed the test
+            // too.
             None => {
                 let result = WORKER.with(|cell| {
                     let mut slot = cell.borrow_mut();
@@ -1767,11 +1768,12 @@ proptest! {
                     result
                 });
                 if let Err(err) = result {
+                    // Stopped at the limit only by the hang docs/ports/chamfer.md knows, a
+                    // right angle on a square edge: any other hang fails, as it did in process.
+                    let right_angle = kind == 2 && angle == 90.0;
                     prop_assert!(
-                        matches!(
-                            err.code(),
-                            ErrorCode::KernelFailed | ErrorCode::InvalidResult | ErrorCode::WorkerTimeout
-                        ),
+                        matches!(err.code(), ErrorCode::KernelFailed | ErrorCode::InvalidResult)
+                            || (right_angle && err.code() == ErrorCode::WorkerTimeout),
                         "{}", err
                     );
                 }
