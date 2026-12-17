@@ -426,14 +426,16 @@ fn a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does() {
     // the height of the line's first point (`Plane()`, at `Value(0, 0)`: the side's start,
     // as the profile walks it). This profile's side from (0.000799059971328932,
     // 0.00027368638808927955) to the axis at (0, 0.00027364531850900366) rises 4.1e-8, so
-    // its turn is a flat disc at its start's height, not the cone its ends span, and the
-    // solid is off by the cone between them: a cone of the side's reach r and rise h,
-    // pi r^2 h / 3. The disc is within h of the cone everywhere, so the solid is right to
-    // OCCT's 1e-7, and FreeCAD's OCCT builds the same; but at this profile's size, 1e-3 mm,
-    // the cone is 1.5e-5 of the volume. Walked the other way, the side starts on the axis,
-    // its disc is at the cone's apex, and a disc there bounds the same volume as the cone
-    // (on the cone, a point's offset from the apex is square to the normal), so the solid
-    // measures as Pappus says. Found by a_revolve_has_the_volume_pappus_gives in the
+    // its turn is a flat disc at its start's height, not the cone its ends span. The disc
+    // is within h of the cone everywhere, so the solid is right to OCCT's 1e-7, and
+    // FreeCAD's OCCT builds the same; but its volume isn't. The profile is walked
+    // counter-clockwise, so it lies below this side, and the disc at the rim's height is
+    // above the cone: a whole turn measures more than Pappus by the cone between them, of
+    // the side's reach r and rise h, pi r^2 h / 3, at this profile's size (1e-3 mm) 1.5e-5
+    // of the volume. Walked the other way, the side starts on the axis, its disc is at the
+    // cone's apex, and a disc there bounds the same volume as the cone (on the cone, a
+    // point's offset from the apex is square to the normal), so the solid measures as
+    // Pappus says. Found by a_revolve_has_the_volume_pappus_gives in the
     // proptest exploration on PROPTEST_RNG_SEED=17783966575098578308 (#542), which leaves
     // such sides to this test.
     let flat = [
@@ -452,7 +454,7 @@ fn a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does() {
     let pappus = TAU * moment.abs();
     let mut reversed = flat;
     reversed.reverse();
-    // (walk, the height its side starts at, how far off Pappus it measures)
+    // (walk, the height its side starts at, how much more than Pappus it measures)
     for (what, points, start, off) in [
         ("toward the axis", flat, high, cone),
         ("from the axis", reversed, low, 0.0),
@@ -477,12 +479,11 @@ fn a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does() {
             "{what}: {normal:?}"
         );
         assert!((location[1] - start).abs() < 1e-15, "{what}: {location:?}");
-        // To the measure's 1e-9 of the whole (1.8e-18 mm^3, about 7e-5 of the cone's
-        // 2.7e-14).
-        let measured = (s.volume - pappus).abs();
+        // To the measure's precision, 1e-9 of the whole (1.8e-18 mm^3, 7e-5 of the cone).
+        let more = s.volume - pappus;
         assert!(
-            (measured - off).abs() <= 1e-3 * cone,
-            "{what}: off by {measured:e}, want {off:e} (the cone {cone:e})"
+            (more - off).abs() <= 1e-9 * pappus,
+            "{what}: measures {more:e} more than Pappus, want {off:e} (the cone {cone:e})"
         );
     }
 }
