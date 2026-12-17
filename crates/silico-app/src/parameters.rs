@@ -764,7 +764,7 @@ mod tests {
         regions: usize,
     ) -> SketchRead {
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 10, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", {sketch}}}]}}"#
         );
         let document = silico_core::document::read(text.as_bytes()).unwrap();
         let Operation::Sketch(members) = document.features[0].operation.clone() else {
@@ -1287,7 +1287,7 @@ mod tests {
         let path = dir.path().join("part.silico");
         std::fs::write(
             &path,
-            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 10, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
+            r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 2, "height": 1}]}"#,
         )
         .unwrap();
         let kernel = std::sync::Arc::new(silico_core::fake::FakeKernel::new(1).unwrap());
@@ -1331,8 +1331,9 @@ mod tests {
         // dialog (M6.13), the draft (M6.16), whose rows come with its dialog (M6.17), the
         // construction plane, whose rows come with its dialog
         // (docs/ports/construction-planes.md, Planes 4), the loft and loft cut, whose rows
-        // come with their dialog (docs/ports/loft.md, M6.L4), and the helix and helix cut,
-        // whose rows come with their dialog (docs/ports/helix.md, Helix 5).
+        // come with their dialog (docs/ports/loft.md, M6.L4), the helix and helix cut,
+        // whose rows come with their dialog (docs/ports/helix.md, Helix 5), and the sweep
+        // and sweep cut, whose rows come with their dialog (docs/ports/sweep.md, M6.S5).
         let none = [
             "box",
             "cylinder",
@@ -1350,6 +1351,8 @@ mod tests {
             "loft_cut",
             "helix",
             "helix_cut",
+            "sweep",
+            "sweep_cut",
         ];
         for kind in silico_core::document::FEATURE_TYPES {
             assert_eq!(has_parameters(kind), !none.contains(&kind), "{kind}");

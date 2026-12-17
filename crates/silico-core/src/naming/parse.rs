@@ -43,6 +43,8 @@
 //!          | "shell"                                            scheme 7's (a shell's wall)
 //!          | "hole"                                             scheme 8's, its sources' roles
 //!          | "helix" | "helix_cut"                              the helix's, its sources' turns
+//!          | "sweep" | "sweep_cut"                              scheme 11's, a path sweep's (sweep.md,
+//!                                  section 3), its sources the profile's and the path's
 //!          | "sketch"                    `Face1` (its only region), its IDs, `U` and `L` only
 //! kind     = "Vertex" | "Edge" | "Face" | "Solid"
 //! id       = 8 characters of the ID alphabet

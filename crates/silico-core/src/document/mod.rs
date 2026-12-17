@@ -41,7 +41,7 @@ pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
     FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
     ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
-    Position, ShellDirection, ShellJoin, SweepFeature, TurnExtent, Units,
+    Position, ShellDirection, ShellJoin, SweepFeature, SweepOrientation, TurnExtent, Units,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
@@ -259,6 +259,8 @@ fn smaller(feature: &Feature) -> &'static str {
         | Operation::Groove { .. }
         | Operation::Helix { .. }
         | Operation::HelixCut { .. }
+        | Operation::PathSweep { .. }
+        | Operation::PathSweepCut { .. }
         | Operation::Mirror { .. }
         | Operation::Hole { .. } => "make this feature's name or note shorter",
     }

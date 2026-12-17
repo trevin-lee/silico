@@ -2155,16 +2155,32 @@ pub fn chain(
         pieces.push(members);
     }
     if pieces.len() > 1 {
-        let named: Vec<String> = pieces
-            .iter()
-            .map(|piece| {
-                piece
-                    .iter()
-                    .map(|&c| curves[c].named())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .collect();
+        // Each piece by its curves, the first [`PROBLEMS_LISTED`] curves in all named and
+        // the rest counted, so a sketch of many curves apart gives a message of bounded size.
+        let mut budget = PROBLEMS_LISTED;
+        let mut named: Vec<String> = Vec::new();
+        for piece in &pieces {
+            if budget == 0 {
+                break;
+            }
+            let shown = piece.len().min(budget);
+            budget -= shown;
+            let mut text = piece
+                .iter()
+                .take(shown)
+                .map(|&c| curves[c].named())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if piece.len() > shown {
+                text.push_str(&format!(", and {} more", piece.len() - shown));
+            }
+            named.push(text);
+        }
+        match pieces.len() - named.len() {
+            0 => {}
+            1 => named.push("and 1 more piece".to_owned()),
+            more => named.push(format!("and {more} more pieces")),
+        }
         let elements = pieces
             .iter()
             .flatten()

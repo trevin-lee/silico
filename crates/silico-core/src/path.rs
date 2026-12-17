@@ -5,13 +5,19 @@
 //! as `tests/determinism/check-sweep-hand.py` has it, so the core refuses what OCCT would
 //! build wrong before the kernel is asked.
 
+use std::collections::BTreeMap;
+
 use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{
     Curve, LENGTH_TOLERANCE, SketchPlane, SweepOrientation, SweepPath, format_number,
 };
 
-use crate::document::{ElementId, FeatureId};
-use crate::profile::{Chain, Edge, PATH_JOINT_TOLERANCE, Region, encloses, heading, turn_between};
+use crate::document::{ElementId, ElementKind as SketchKind, FeatureId, PROBLEMS_LISTED, Sketch};
+use crate::kernel::ElementKind;
+use crate::naming::Name;
+use crate::profile::{
+    Chain, Edge, PATH_JOINT_TOLERANCE, Refused, Region, encloses, heading, turn_between,
+};
 use crate::{Error, ErrorCode};
 
 /// How far a path's curve end may lie from the profile's plane and still be where OCCT
@@ -23,11 +29,56 @@ pub const PLANE_SNAP: f64 = 1e-5;
 pub const RULE_TOLERANCE: f64 = 1e-9;
 
 /// A path ready for the kernel: its curves from where the sweep starts, and where along it,
-/// from its first point, the profile's loops must be placed.
+/// from its first point, the profile's loops must be placed; and the chain's curves as the
+/// sweep walks them (`edges[k]` sent as `path.curves[k]`), whose IDs name what the sweep
+/// makes (§3).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub path: SweepPath,
     pub placement: f64,
+    pub edges: Vec<Edge>,
+}
+
+/// The sweep feature placing a path, and the sketches its profile and path are drawn in:
+/// every element a refusal lists is named in its own sketch (`s.sketch.Edge.<id>`), so a
+/// profile's line and a path's arc in one refusal, or two sketches of the same IDs, are never
+/// confused.
+#[derive(Debug, Clone, Copy)]
+pub struct Sweeping<'a> {
+    pub feature: &'a FeatureId,
+    pub profile: &'a FeatureId,
+    pub path: &'a FeatureId,
+}
+
+impl Sweeping<'_> {
+    fn named(sketch: &FeatureId, kind: ElementKind, id: &ElementId) -> String {
+        Name::Sketch {
+            feature: sketch.clone(),
+            kind,
+            id: id.clone(),
+        }
+        .to_string()
+    }
+
+    /// A curve of the path, by its name.
+    fn path_curve(&self, id: &ElementId) -> String {
+        Self::named(self.path, ElementKind::Edge, id)
+    }
+
+    /// A point of the path, by its name.
+    fn path_point(&self, id: &ElementId) -> String {
+        Self::named(self.path, ElementKind::Vertex, id)
+    }
+
+    /// A curve of the profile, by its name.
+    fn profile_curve(&self, id: &ElementId) -> String {
+        Self::named(self.profile, ElementKind::Edge, id)
+    }
+
+    /// A point of the profile, by its name.
+    fn profile_point(&self, id: &ElementId) -> String {
+        Self::named(self.profile, ElementKind::Vertex, id)
+    }
 }
 
 type Xyz = [f64; 3];
@@ -311,7 +362,7 @@ fn meetings_of(curve: &Curve, placing: Placing, plane: ProfilePlane, centre: Xyz
 /// The path's curves and points placed in model space, its meetings with the profile's
 /// plane, and the profile's outline in its own plane.
 struct Scene<'a> {
-    feature: &'a FeatureId,
+    sweeping: Sweeping<'a>,
     /// The path's curves as the walk from the sweep's start takes them.
     edges: Vec<Edge>,
     placing: Placing,
@@ -325,10 +376,32 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
+    /// A refusal of the path: `invalid_input`, its parameter `path`.
     fn refuse(&self, message: String, elements: Vec<String>, suggestion: &str) -> Error {
+        self.refused("path", message, elements, suggestion)
+    }
+
+    /// A refusal of the path swept `fixed`: its parameter `orientation`, which sweeping it
+    /// following the path would take.
+    fn refuse_fixed(&self, message: String, elements: Vec<String>, suggestion: &str) -> Error {
+        self.refused("orientation", message, elements, suggestion)
+    }
+
+    fn refused(
+        &self,
+        parameter: &str,
+        message: String,
+        elements: Vec<String>,
+        suggestion: &str,
+    ) -> Error {
+        // A closed path's refusals name its every curve: the first [`PROBLEMS_LISTED`], and
+        // how many.
+        let total = elements.len() as u64;
         Error::new(ErrorCode::InvalidInput, message)
-            .with_feature(self.feature.as_str())
-            .with_elements(elements)
+            .with_feature(self.sweeping.feature.as_str())
+            .with_parameter(parameter)
+            .with_elements(elements.into_iter().take(PROBLEMS_LISTED))
+            .with_elements_total(total)
             .with_suggestion(suggestion)
     }
 
@@ -612,19 +685,84 @@ impl Run {
     }
 }
 
+/// What the gate refuses of `sketch`, sketch `path`, as the path of sweep `label` (a `word`,
+/// its type word), from its text alone (docs/ports/sweep.md, §7, the gate's table): no curve
+/// but construction, an `invalid_input` error naming the feature and its `path`, as a hole's
+/// sketch with no point is refused. How its curves join (a branch, pieces) is the rebuild's
+/// (`profile::chain`, [`unchained`]), so a path sketch can be edited through a state that
+/// isn't one chain, the sweep failing meanwhile, as a pad's profile can.
+pub fn gate_refusal(word: &str, label: &str, path: &FeatureId, sketch: &Sketch) -> Option<Error> {
+    let drawn = sketch.lines.iter().any(|l| !l.construction)
+        || sketch.arcs.iter().any(|a| !a.construction)
+        || sketch.circles.iter().any(|c| !c.construction);
+    (!drawn).then(|| {
+        Error::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{word} {label}'s path, sketch {path}, has no curve but construction: a path is its sketch's curves that aren't construction"
+            ),
+        )
+        .with_feature(label)
+        .with_parameter("path")
+        .with_suggestion(format!(
+            "draw the path in sketch {path}, or switch its curves from construction"
+        ))
+    })
+}
+
+/// Why sketch `sketch`, `sweeping`'s path, makes no path: `refused`, `profile::chain`'s
+/// refusals, as one error, `invalid_input` (or the first other code among them), naming
+/// the feature (a `word`, `sweep` or `sweep cut`) and its `path`, every refusal's message in
+/// its cause, and the elements at fault each in the path's sketch, as a sketch feature's
+/// profile refusals are worded (`sweep::unprofiled`).
+pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &Refused) -> Error {
+    // Each element in the path's sketch: a point a vertex, a curve an edge.
+    let kinds: BTreeMap<&str, (&ElementId, SketchKind)> = sketch
+        .elements()
+        .map(|(id, kind)| (id.as_str(), (id, kind)))
+        .collect();
+    let elements: Vec<String> = refused
+        .elements()
+        .into_iter()
+        .map(|text| match kinds.get(text.as_str()) {
+            Some(&(id, SketchKind::Point)) => sweeping.path_point(id),
+            Some(&(id, SketchKind::Line | SketchKind::Circle | SketchKind::Arc)) => {
+                sweeping.path_curve(id)
+            }
+            Some((_, SketchKind::Constraint)) | None => text,
+        })
+        .collect();
+    crate::sweep::refused_as(
+        &format!(
+            "{word} {} follows sketch {}",
+            sweeping.feature, sweeping.path
+        ),
+        "path",
+        sweeping.feature,
+        "path",
+        &format!(
+            "fix sketch {} where the cause says, or follow another sketch",
+            sweeping.path
+        ),
+        refused,
+        elements,
+    )
+}
+
 /// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against
 /// `region`, the profile's one region on `profile_plane`, to be swept as `orientation`
 /// says: its curves from where the sweep starts, and where the profile's loops must be
-/// placed; or why it can't be swept, an `invalid_input` error naming `feature` and the
-/// path's elements at fault.
+/// placed; or why it can't be swept, an `invalid_input` error naming `sweeping`'s feature
+/// and the elements at fault, each in its own sketch ([`Sweeping`]).
 pub fn place(
-    feature: &FeatureId,
+    sweeping: Sweeping<'_>,
     chain: &Chain,
     path_plane: SketchPlane,
     profile_plane: SketchPlane,
     region: &Region,
     orientation: SweepOrientation,
 ) -> Result<Placed, Error> {
+    let feature = sweeping.feature;
     let _span = tracing::debug_span!("path_place", feature = feature.as_str()).entered();
     if chain.curves.is_empty() {
         return Err(Error::new(
@@ -657,7 +795,7 @@ pub fn place(
     let outer = region.outer.sent();
     let centre = profile_plane.place(occt_centre(&outer, profile_plane));
     let mut scene = Scene {
-        feature,
+        sweeping,
         edges: chain.curves.clone(),
         placing: Placing { plane: path_plane },
         plane,
@@ -667,9 +805,13 @@ pub fn place(
     };
     let placement = if chain.closed {
         if orientation == SweepOrientation::Fixed {
-            return Err(scene.refuse(
+            return Err(scene.refuse_fixed(
                 "a closed path can't be swept fixed: the profile, never turning, would come back over the space it swept".to_owned(),
-                chain.curves.iter().map(|e| e.curve.to_string()).collect(),
+                chain
+                    .curves
+                    .iter()
+                    .map(|e| sweeping.path_curve(&e.curve))
+                    .collect(),
                 "sweep it following the path, or open the path",
             ));
         }
@@ -689,6 +831,7 @@ pub fn place(
             curves: scene.edges.iter().map(|e| e.sent).collect(),
         },
         placement,
+        edges: scene.edges,
     })
 }
 
@@ -709,6 +852,11 @@ fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
         .map(|h| h.abs() <= LENGTH_TOLERANCE)
         .collect();
     let name = |i: usize| ends[i].2.map(|id| id.to_string()).unwrap_or_default();
+    let named = || -> Vec<String> {
+        ends.iter()
+            .filter_map(|end| end.2.map(|id| scene.sweeping.path_point(id)))
+            .collect()
+    };
     let start = match (on[0], on[1]) {
         (false, false) => {
             return Err(scene.refuse(
@@ -719,7 +867,7 @@ fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
                     format_number(heights[0].abs()),
                     format_number(heights[1].abs())
                 ),
-                vec![name(0), name(1)],
+                named(),
                 "move one end of the path onto the profile's plane",
             ));
         }
@@ -741,7 +889,7 @@ fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
                             name(1),
                             if both { "both" } else { "neither" }
                         ),
-                        vec![name(0), name(1)],
+                        named(),
                         "move the end the sweep shouldn't start from off the profile's plane",
                     ));
                 }
@@ -752,15 +900,18 @@ fn open_start(scene: &mut Scene<'_>) -> Result<(), Error> {
         scene.edges = scene.edges.iter().rev().map(walked_back).collect();
     }
     if !scene.leaves(0, 0.0) {
-        let point = scene
-            .start_of(0)
-            .map(|id| id.to_string())
-            .unwrap_or_default();
+        let start = scene.start_of(0);
+        let point = start.map(|id| id.to_string()).unwrap_or_default();
+        let mut elements: Vec<String> = start
+            .map(|id| scene.sweeping.path_point(id))
+            .into_iter()
+            .collect();
+        elements.push(scene.sweeping.path_curve(&scene.edges[0].curve));
         return Err(scene.refuse(
             format!(
                 "the path starts along the profile's plane at point {point}, so it would sweep the profile edge on"
             ),
-            vec![point, scene.edges[0].curve.to_string()],
+            elements,
             "start the path leaving the profile's plane",
         ));
     }
@@ -795,7 +946,11 @@ fn closed_placement(scene: &Scene<'_>) -> Result<(usize, f64, f64), Error> {
         .into_iter()
         .filter(|&(m, _)| scene.inside(scene.point(m.curve, m.along)))
         .collect();
-    let elements: Vec<String> = scene.edges.iter().map(|e| e.curve.to_string()).collect();
+    let elements: Vec<String> = scene
+        .edges
+        .iter()
+        .map(|e| scene.sweeping.path_curve(&e.curve))
+        .collect();
     let [(meeting, _)] = inside.as_slice() else {
         return Err(scene.refuse(
             if inside.is_empty() {
@@ -858,8 +1013,11 @@ fn closed_placement(scene: &Scene<'_>) -> Result<(usize, f64, f64), Error> {
             None
         };
         let at = point.map_or(String::new(), |id| format!(" at point {id}"));
-        let mut elements: Vec<String> = point.iter().map(|id| id.to_string()).collect();
-        elements.push(scene.edges[c].curve.to_string());
+        let mut elements: Vec<String> = point
+            .iter()
+            .map(|id| scene.sweeping.path_point(id))
+            .collect();
+        elements.push(scene.sweeping.path_curve(&scene.edges[c].curve));
         return Err(scene.refuse(
             format!(
                 "the closed path would be placed on {}{at}, {} mm from the profile's plane, as OCCT places it, and the path runs along the plane there, so it would sweep the profile edge on",
@@ -935,7 +1093,7 @@ fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Erro
                             format_number(radius),
                             format_number(radius + reach)
                         ),
-                        vec![scene.edges[c].curve.to_string()],
+                        vec![scene.sweeping.path_curve(&scene.edges[c].curve)],
                         "give the arc a larger radius, or keep the profile nearer the path on the arc's inside",
                     ));
                 }
@@ -948,7 +1106,10 @@ fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Erro
                                 scene.named(c),
                                 format_number(radius)
                             ),
-                            vec![scene.edges[c].curve.to_string(), line],
+                            vec![
+                                scene.sweeping.path_curve(&scene.edges[c].curve),
+                                scene.sweeping.profile_curve(&line),
+                            ],
                             "give the arc a larger radius, or move the profile off its axis",
                         ));
                     }
@@ -959,7 +1120,10 @@ fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Erro
                                 scene.named(c),
                                 format_number(radius)
                             ),
-                            vec![scene.edges[c].curve.to_string(), point],
+                            vec![
+                                scene.sweeping.path_curve(&scene.edges[c].curve),
+                                scene.sweeping.profile_point(&point),
+                            ],
                             "give the arc a larger radius, or round the profile's corner",
                         ));
                     }
@@ -976,9 +1140,9 @@ fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Erro
 /// The profile's outer loop in model space, as the reach rule reads it.
 struct Outline {
     /// Each curve, and its ID.
-    curves: Vec<(OutlineCurve, String)>,
+    curves: Vec<(OutlineCurve, ElementId)>,
     /// Its points where two curves meet at an angle, and their IDs.
-    corners: Vec<(Xyz, String)>,
+    corners: Vec<(Xyz, ElementId)>,
 }
 
 enum OutlineCurve {
@@ -1000,8 +1164,8 @@ enum OutlineCurve {
 /// each named by its ID.
 enum Touch {
     Clear,
-    AlongEdge(String),
-    AtCorner(String),
+    AlongEdge(ElementId),
+    AtCorner(ElementId),
 }
 
 impl Outline {
@@ -1029,7 +1193,7 @@ impl Outline {
                         }
                     }
                 };
-                (placed, edge.curve.to_string())
+                (placed, edge.curve.clone())
             })
             .collect();
         let n = edges.len();
@@ -1042,7 +1206,7 @@ impl Outline {
                 (turn_between(into, out_of) > PATH_JOINT_TOLERANCE).then(|| {
                     (
                         placing.point(point_at(&before.sent, length(&before.sent))),
-                        point.to_string(),
+                        point.clone(),
                     )
                 })
             })
@@ -1115,12 +1279,12 @@ fn never_turns_back(scene: &Scene<'_>) -> Result<(), Error> {
             Curve::Line { .. } => {
                 let v = dot(n, scene.heading(c, 0.0));
                 if v.abs() <= RULE_TOLERANCE {
-                    return Err(scene.refuse(
+                    return Err(scene.refuse_fixed(
                         format!(
                             "{} runs along the profile's plane: swept fixed, the profile would slide within its own plane",
                             scene.named(c)
                         ),
-                        vec![scene.edges[c].curve.to_string()],
+                        vec![scene.sweeping.path_curve(&scene.edges[c].curve)],
                         "keep the path leaving the profile's plane, or sweep it following the path",
                     ));
                 }
@@ -1143,12 +1307,12 @@ fn never_turns_back(scene: &Scene<'_>) -> Result<(), Error> {
             }
         };
         if lowest < -RULE_TOLERANCE {
-            return Err(scene.refuse(
+            return Err(scene.refuse_fixed(
                 format!(
                     "{} turns back toward the profile's plane: swept fixed, the profile would sweep the same space again",
                     scene.named(c)
                 ),
-                vec![scene.edges[c].curve.to_string()],
+                vec![scene.sweeping.path_curve(&scene.edges[c].curve)],
                 "keep the path rising from the profile's plane, or sweep it following the path",
             ));
         }

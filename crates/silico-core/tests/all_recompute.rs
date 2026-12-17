@@ -27,6 +27,8 @@ mod lateness;
 mod listing;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/path_sweeps.rs"]
+mod path_sweeps;
 #[path = "common/patterns.rs"]
 mod pattern_docs;
 #[path = "common/recompute.rs"]
@@ -60,6 +62,8 @@ mod adversarial_hole;
 mod adversarial_loft_feature;
 #[path = "adversarial_measure_refusal.rs"]
 mod adversarial_measure_refusal;
+#[path = "adversarial_path_sweep_rebuild.rs"]
+mod adversarial_path_sweep_rebuild;
 #[path = "adversarial_pattern_read.rs"]
 mod adversarial_pattern_read;
 #[path = "adversarial_pattern_rebuild.rs"]
@@ -102,6 +106,8 @@ mod naming;
 mod naming_header;
 #[path = "naming_scheme.rs"]
 mod naming_scheme;
+#[path = "path_sweep_rebuild.rs"]
+mod path_sweep_rebuild;
 #[path = "pattern_rebuild.rs"]
 mod pattern_rebuild;
 #[path = "recompute_naming_cost.rs"]

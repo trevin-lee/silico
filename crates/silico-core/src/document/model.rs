@@ -121,7 +121,7 @@ impl JsonSchema for NamingScheme {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let read = crate::naming::NAMING_SCHEMES_READ;
         let listed: Vec<String> = read.iter().map(u32::to_string).collect();
-        // `5, 6, 7, 8, 9, or 10`: the schemes read, as a sentence offers them.
+        // `5, 6, 7, 8, 9, 10, or 11`: the schemes read, as a sentence offers them.
         let listed = crate::error::either(&listed);
         let description = format!(
             "The naming scheme the document's element names were written under: {}, and every save writes {}. A document without it was saved before Silico recorded it, and is read as scheme {}.",
@@ -767,6 +767,27 @@ pub enum Operation {
         extent: HelixExtent,
         hand: HelixHand,
     },
+    /// `sketch`'s profile swept along `path`'s curves, one chain of them, turning with it
+    /// or kept parallel as `orientation` says, and fused with `base`'s solid, if it has one
+    /// (left out when it has none) (docs/ports/sweep.md, §7).
+    #[serde(rename = "sweep")]
+    PathSweep {
+        #[serde(default)]
+        #[schemars(with = "FeatureId")]
+        base: Option<FeatureId>,
+        sketch: FeatureId,
+        path: FeatureId,
+        orientation: SweepOrientation,
+    },
+    /// `sketch`'s profile swept along `path`'s curves as `sweep` sweeps it, and cut from
+    /// `base`'s solid.
+    #[serde(rename = "sweep_cut")]
+    PathSweepCut {
+        base: FeatureId,
+        sketch: FeatureId,
+        path: FeatureId,
+        orientation: SweepOrientation,
+    },
 }
 
 /// How far a helix goes along its axis: by its pitch, the distance a turn advances, and its
@@ -969,6 +990,37 @@ impl HelixHand {
         match self {
             HelixHand::Right => "right",
             HelixHand::Left => "left",
+        }
+    }
+}
+
+/// How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision
+/// 4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's
+/// *Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal
+/// Constant*, Fusion's *Parallel*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SweepOrientation {
+    Follow,
+    Fixed,
+}
+
+impl SweepOrientation {
+    pub const ALL: [SweepOrientation; 2] = [SweepOrientation::Follow, SweepOrientation::Fixed];
+
+    /// As the file writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SweepOrientation::Follow => "follow",
+            SweepOrientation::Fixed => "fixed",
+        }
+    }
+
+    /// As the kernel's request takes it.
+    pub fn kernel(self) -> silico_protocol::SweepOrientation {
+        match self {
+            SweepOrientation::Follow => silico_protocol::SweepOrientation::Follow,
+            SweepOrientation::Fixed => silico_protocol::SweepOrientation::Fixed,
         }
     }
 }
@@ -1216,20 +1268,27 @@ pub enum SweepFeature {
     Groove,
     Helix,
     HelixCut,
+    /// A sweep along a path (`sweep`), and its cut (`sweep_cut`): docs/ports/sweep.md. Named
+    /// `PathSweep` until the sketch features' family is renamed (its decision 1).
+    PathSweep,
+    PathSweepCut,
 }
 
 impl SweepFeature {
     /// Every sketch feature.
-    pub const ALL: [SweepFeature; 6] = [
+    pub const ALL: [SweepFeature; 8] = [
         SweepFeature::Pad,
         SweepFeature::Pocket,
         SweepFeature::Revolve,
         SweepFeature::Groove,
         SweepFeature::Helix,
         SweepFeature::HelixCut,
+        SweepFeature::PathSweep,
+        SweepFeature::PathSweepCut,
     ];
 
-    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`, `helix`, `helix_cut`.
+    /// The `type` the file writes: `pad`, `pocket`, `revolve`, `groove`, `helix`, `helix_cut`,
+    /// `sweep`, `sweep_cut`.
     pub fn word(self) -> &'static str {
         match self {
             SweepFeature::Pad => "pad",
@@ -1238,15 +1297,20 @@ impl SweepFeature {
             SweepFeature::Groove => "groove",
             SweepFeature::Helix => "helix",
             SweepFeature::HelixCut => "helix_cut",
+            SweepFeature::PathSweep => "sweep",
+            SweepFeature::PathSweepCut => "sweep_cut",
         }
     }
 
-    /// Whether it fuses its sweep with its base (a pad, a revolve, a helix), rather than
-    /// cutting it away (a pocket, a groove, a helix cut).
+    /// Whether it fuses its sweep with its base (a pad, a revolve, a helix, a sweep), rather
+    /// than cutting it away (a pocket, a groove, a helix cut, a sweep cut).
     pub fn adds(self) -> bool {
         matches!(
             self,
-            SweepFeature::Pad | SweepFeature::Revolve | SweepFeature::Helix
+            SweepFeature::Pad
+                | SweepFeature::Revolve
+                | SweepFeature::Helix
+                | SweepFeature::PathSweep
         )
     }
 }
@@ -1372,6 +1436,8 @@ impl Operation {
             Operation::Groove { .. } => Made::Sweep(SweepFeature::Groove),
             Operation::Helix { .. } => Made::Sweep(SweepFeature::Helix),
             Operation::HelixCut { .. } => Made::Sweep(SweepFeature::HelixCut),
+            Operation::PathSweep { .. } => Made::Sweep(SweepFeature::PathSweep),
+            Operation::PathSweepCut { .. } => Made::Sweep(SweepFeature::PathSweepCut),
             Operation::LinearPattern { .. } => Made::Pattern(PatternFeature::Linear),
             Operation::PolarPattern { .. } => Made::Pattern(PatternFeature::Polar),
             Operation::Mirror { .. } => Made::Pattern(PatternFeature::Mirror),
@@ -1441,6 +1507,8 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::Helix { .. }
             | Operation::HelixCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1484,6 +1552,8 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::Helix { .. }
             | Operation::HelixCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1497,10 +1567,11 @@ impl Operation {
     }
 
     /// The features this one consumes, by field: a boolean's `base` then `tool`, a fillet's,
-    /// chamfer's, pocket's, groove's, pattern's, mirror's, shell's, hole's, or loft cut's
-    /// `base`, and a pad's, revolve's, or loft's if it has one; none for a primitive or a
-    /// sketch. (A sketch a feature sweeps or lofts is used, not consumed:
-    /// [`sketches`](Self::sketches); nor is an original a pattern
+    /// chamfer's, pocket's, groove's, helix cut's, sweep cut's, pattern's, mirror's, shell's,
+    /// hole's, or loft cut's `base`, and a pad's, revolve's, loft's, helix's, or sweep's if it
+    /// has one; none for a primitive or a sketch. (A sketch a feature sweeps or lofts is used,
+    /// not consumed: [`sketches`](Self::sketches), and a sweep's path,
+    /// [`path`](Self::path); nor is an original a pattern
     /// copies: [`copies`](Self::copies).)
     pub fn inputs(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
@@ -1512,6 +1583,7 @@ impl Operation {
             | Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
             | Operation::HelixCut { base, .. }
+            | Operation::PathSweepCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
@@ -1524,7 +1596,8 @@ impl Operation {
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
             | Operation::Loft { base, .. }
-            | Operation::Helix { base, .. } => base.iter().map(|base| ("base", base)).collect(),
+            | Operation::Helix { base, .. }
+            | Operation::PathSweep { base, .. } => base.iter().map(|base| ("base", base)).collect(),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1537,7 +1610,8 @@ impl Operation {
 
     /// Every feature this one uses: those it consumes ([`inputs`](Self::inputs)), then the
     /// sketch it sweeps ([`sketch`](Self::sketch)) or the sections it lofts, in order
-    /// ([`sections`](Self::sections)), then, for a sketch on a face, the face's
+    /// ([`sections`](Self::sections)), then a sweep's path ([`path`](Self::path)), then, for a
+    /// sketch on a face, the face's
     /// own feature ([`FacePlane::feature`](super::FacePlane::feature)), whose edit moves the
     /// face and so the sketch, then the planes it names by ID ([`planes`](Self::planes)), then,
     /// for a plane, the features its names begin with, whose edits move it, then the
@@ -1549,8 +1623,8 @@ impl Operation {
     }
 
     /// What [`uses`](Self::uses) gives but a pattern's originals: what it consumes, the sketch
-    /// it sweeps, a sketch's face's feature, the planes it names, and a plane's names'
-    /// features.
+    /// it sweeps or the sections it lofts, a sweep's path, a sketch's face's feature, the
+    /// planes it names, and a plane's names' features.
     pub fn uses_but_originals(&self) -> impl Iterator<Item = FeatureId> + '_ {
         let face = match self {
             Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.feature()),
@@ -1575,6 +1649,7 @@ impl Operation {
             .map(|(_, id)| id.clone())
             .chain(self.sketch().cloned())
             .chain(self.sections().iter().cloned())
+            .chain(self.path().cloned())
             .chain(face)
             .chain(self.planes().into_iter().map(|(_, id)| id.clone()))
             .chain(named)
@@ -1744,6 +1819,8 @@ impl Operation {
             | Operation::Groove { .. }
             | Operation::Helix { .. }
             | Operation::HelixCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. }
             | Operation::LinearPattern { .. }
             | Operation::PolarPattern { .. }
             | Operation::Mirror { .. }
@@ -1756,11 +1833,47 @@ impl Operation {
         }
     }
 
-    /// The sketch a pad, pocket, revolve, or groove sweeps, or whose points a hole drills;
-    /// none for another feature.
+    /// The sketch whose curves a sweep or sweep cut follows (its `path`), used as its profile's
+    /// sketch is, never consumed; none for another feature.
+    pub fn path(&self) -> Option<&FeatureId> {
+        match self {
+            Operation::PathSweep { path, .. } | Operation::PathSweepCut { path, .. } => Some(path),
+            Operation::Box { .. }
+            | Operation::Cylinder { .. }
+            | Operation::Sphere { .. }
+            | Operation::Cone { .. }
+            | Operation::Torus { .. }
+            | Operation::Loft { .. }
+            | Operation::LoftCut { .. }
+            | Operation::Fuse { .. }
+            | Operation::Cut { .. }
+            | Operation::Common { .. }
+            | Operation::Sketch(_)
+            | Operation::Fillet { .. }
+            | Operation::Chamfer { .. }
+            | Operation::Pad { .. }
+            | Operation::Pocket { .. }
+            | Operation::Revolve { .. }
+            | Operation::Groove { .. }
+            | Operation::Helix { .. }
+            | Operation::HelixCut { .. }
+            | Operation::LinearPattern { .. }
+            | Operation::PolarPattern { .. }
+            | Operation::Mirror { .. }
+            | Operation::Shell { .. }
+            | Operation::Draft { .. }
+            | Operation::Hole { .. }
+            | Operation::Plane { .. } => None,
+        }
+    }
+
+    /// The sketch a pad, pocket, revolve, groove, helix, or sweep sweeps (a sweep's profile),
+    /// or whose points a hole drills; none for another feature.
     pub fn sketch(&self) -> Option<&FeatureId> {
         match self {
             Operation::Pad { sketch, .. }
+            | Operation::PathSweep { sketch, .. }
+            | Operation::PathSweepCut { sketch, .. }
             | Operation::Pocket { sketch, .. }
             | Operation::Revolve { sketch, .. }
             | Operation::Groove { sketch, .. }
@@ -1817,7 +1930,9 @@ impl Operation {
             | Operation::Hole { .. }
             | Operation::Plane { .. }
             | Operation::Helix { .. }
-            | Operation::HelixCut { .. } => &[],
+            | Operation::HelixCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. } => &[],
         }
     }
 
@@ -1829,7 +1944,8 @@ impl Operation {
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
             | Operation::Loft { base, .. }
-            | Operation::Helix { base, .. } => Some(base),
+            | Operation::Helix { base, .. }
+            | Operation::PathSweep { base, .. } => Some(base),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1851,7 +1967,8 @@ impl Operation {
             | Operation::Hole { .. }
             | Operation::LoftCut { .. }
             | Operation::Plane { .. }
-            | Operation::HelixCut { .. } => None,
+            | Operation::HelixCut { .. }
+            | Operation::PathSweepCut { .. } => None,
         }
     }
 
@@ -1861,7 +1978,8 @@ impl Operation {
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
             | Operation::Loft { base, .. }
-            | Operation::Helix { base, .. } => Some(base),
+            | Operation::Helix { base, .. }
+            | Operation::PathSweep { base, .. } => Some(base),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1883,12 +2001,13 @@ impl Operation {
             | Operation::Hole { .. }
             | Operation::LoftCut { .. }
             | Operation::Plane { .. }
-            | Operation::HelixCut { .. } => None,
+            | Operation::HelixCut { .. }
+            | Operation::PathSweepCut { .. } => None,
         }
     }
 
-    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, or a
-    /// loft's `sections.N`, in its order.
+    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, a
+    /// loft's `sections.N`, in its order, and a sweep's `path`.
     pub fn sketches(&self) -> Vec<(String, &FeatureId)> {
         self.sketch()
             .map(|sketch| ("sketch".to_owned(), sketch))
@@ -1899,6 +2018,7 @@ impl Operation {
                     .enumerate()
                     .map(|(i, section)| (format!("sections.{i}"), section)),
             )
+            .chain(self.path().map(|path| ("path".to_owned(), path)))
             .collect()
     }
 
@@ -1930,6 +2050,8 @@ impl Operation {
             | Operation::Hole { .. }
             | Operation::Loft { .. }
             | Operation::LoftCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -1965,6 +2087,8 @@ impl Operation {
             | Operation::Hole { .. }
             | Operation::Loft { .. }
             | Operation::LoftCut { .. }
+            | Operation::PathSweep { .. }
+            | Operation::PathSweepCut { .. }
             | Operation::Plane { .. } => None,
         }
     }
@@ -2004,12 +2128,14 @@ impl Operation {
             Operation::Plane { .. } => "plane",
             Operation::Helix { .. } => "helix",
             Operation::HelixCut { .. } => "helix_cut",
+            Operation::PathSweep { .. } => "sweep",
+            Operation::PathSweepCut { .. } => "sweep_cut",
         }
     }
 }
 
 /// Every feature type, as the file writes it.
-pub const FEATURE_TYPES: [&str; 26] = [
+pub const FEATURE_TYPES: [&str; 28] = [
     "box",
     "cylinder",
     "sphere",
@@ -2036,6 +2162,8 @@ pub const FEATURE_TYPES: [&str; 26] = [
     "plane",
     "helix",
     "helix_cut",
+    "sweep",
+    "sweep_cut",
 ];
 
 /// The feature a name begins with, its outermost maker (`k7f2qx3m` of `k7f2qx3m.box.Face6`),

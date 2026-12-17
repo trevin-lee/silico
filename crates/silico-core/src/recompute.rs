@@ -305,11 +305,11 @@ pub enum FeatureOutcome {
     Broken { errors: Vec<Error>, total: u64 },
     /// Not built, since it uses a feature that failed: the feature whose failure is at the
     /// root of the first that failed or was blocked along its base, then its tool (or a
-    /// pattern's originals), then the sketch it sweeps, then the construction planes it
-    /// names (the plane a sketch is on, a plane is from, or a mirror is about); for a sketch
-    /// on a face, or a construction plane, of the first solid its face or references were
-    /// looked for in that failed or was blocked (each such solid's feature
-    /// [`Model::blocked_through`]). One root only: what it uses may come to others.
+    /// pattern's originals), then the sketch it sweeps, then a sweep's path, then the
+    /// construction planes it names (the plane a sketch is on, a plane is from, or a mirror
+    /// is about); for a sketch on a face, or a construction plane, of the first solid its
+    /// face or references were looked for in that failed or was blocked (each such solid's
+    /// feature [`Model::blocked_through`]). One root only: what it uses may come to others.
     Blocked { on: FeatureId },
     /// A sketch, solved: it makes no solid. One that didn't solve is `Failed`, with why.
     Sketch(Arc<SketchSolution>),
@@ -2950,6 +2950,15 @@ enum Step {
         hand: silico_protocol::Hand,
         reversed: bool,
     },
+    /// A sweep's sweep of `faces` along `path` (docs/ports/sweep.md, §7): its curves from
+    /// where the sweep starts, turning as `orientation` says, each of the face's loops placed
+    /// `placement` along it, as the kernel's `Sweep` takes them.
+    PathSweep {
+        faces: Key,
+        path: Arc<silico_protocol::SweepPath>,
+        orientation: silico_protocol::SweepOrientation,
+        placement: f64,
+    },
     /// A fillet or chamfer of `base`'s solid: of the edges its feature names, which the
     /// plan holds (`Plan::dresses`), found by name in the base feature's element map when
     /// the step runs. `names` is the digest of what decides which edges those are: the base
@@ -3267,6 +3276,26 @@ impl Step {
                     silico_protocol::Hand::Left => "left",
                 }
             ),
+            Step::PathSweep {
+                faces,
+                path,
+                orientation,
+                placement,
+            } => {
+                let mut line = format!(
+                    "path-sweep {faces} {}{} path",
+                    match orientation {
+                        silico_protocol::SweepOrientation::Follow => "follow",
+                        silico_protocol::SweepOrientation::Fixed => "fixed",
+                    },
+                    bits(&[*placement])
+                );
+                plane_words(&mut line, path.plane);
+                for curve in &path.curves {
+                    curve_words(&mut line, curve);
+                }
+                line
+            }
             Step::Dress {
                 dressing,
                 base,
@@ -3397,7 +3426,8 @@ impl Step {
             Step::HoleCut { base, tool, .. } => vec![base, tool],
             Step::Prism { faces, .. }
             | Step::Revolution { faces, .. }
-            | Step::Helix { faces, .. } => vec![faces],
+            | Step::Helix { faces, .. }
+            | Step::PathSweep { faces, .. } => vec![faces],
             // The base only sizes the prism.
             Step::PrismThroughAll { faces, base, .. } => vec![faces, base],
         }
@@ -3419,6 +3449,8 @@ impl Step {
             Step::HoleThrough { .. } => 1,
             // One a section, a point's too.
             Step::Loft { sections, .. } => sections.len(),
+            // The profile's face and the path.
+            Step::PathSweep { .. } => 2,
             Step::Translate { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
@@ -3449,7 +3481,8 @@ impl Step {
             | Step::HoleThrough { .. }
             | Step::HoleCut { .. }
             | Step::Loft { .. }
-            | Step::Helix { .. } => None,
+            | Step::Helix { .. }
+            | Step::PathSweep { .. } => None,
         }
     }
 }
@@ -3466,56 +3499,70 @@ impl Step {
 /// of ±π). A frame's numbers are taken + 0, a zero of either sign as +0: a frame of −0s
 /// places every point where the one of +0s does, so the two are one step.
 fn faces_line(regions: &FaceRegions) -> String {
-    use std::fmt::Write as _;
-    let mut line = format!("faces {}", regions.plane.word());
-    if let silico_protocol::SketchPlane::Face(frame) = regions.plane {
-        for v in [frame.origin, frame.x, frame.y].into_iter().flatten() {
-            let _ = write!(line, " {:016x}", (v + 0.0).to_bits());
-        }
-    }
+    let mut line = "faces".to_owned();
+    plane_words(&mut line, regions.plane);
     for region in &regions.regions {
         line.push_str(" region");
         for curves in region.loops() {
             line.push_str(" loop");
             for curve in curves {
-                let (word, values): (&str, Vec<f64>) = match *curve {
-                    silico_protocol::Curve::Line { start, end } => {
-                        ("line", vec![start[0], start[1], end[0], end[1]])
-                    }
-                    silico_protocol::Curve::Arc {
-                        center,
-                        start,
-                        end,
-                        radius,
-                        start_angle,
-                        end_angle,
-                    } => (
-                        "arc",
-                        vec![
-                            center[0],
-                            center[1],
-                            start[0],
-                            start[1],
-                            end[0],
-                            end[1],
-                            radius,
-                            start_angle,
-                            end_angle,
-                        ],
-                    ),
-                    silico_protocol::Curve::Circle { center, radius } => {
-                        ("circle", vec![center[0], center[1], radius])
-                    }
-                };
-                line.push(' ');
-                line.push_str(word);
-                for v in values {
-                    let _ = write!(line, " {:016x}", v.to_bits());
-                }
+                curve_words(&mut line, curve);
             }
         }
     }
     line
+}
+
+/// A sketch's plane as a step's line writes it (`faces_line`): its word, and a face frame's
+/// nine numbers by their bits, each a zero of either sign as +0.
+fn plane_words(line: &mut String, plane: silico_protocol::SketchPlane) {
+    use std::fmt::Write as _;
+    let _ = write!(line, " {}", plane.word());
+    if let silico_protocol::SketchPlane::Face(frame) = plane {
+        for v in [frame.origin, frame.x, frame.y].into_iter().flatten() {
+            let _ = write!(line, " {:016x}", (v + 0.0).to_bits());
+        }
+    }
+}
+
+/// A curve as a step's line writes it (`faces_line`): its word and its numbers as sent, by
+/// their bits.
+fn curve_words(line: &mut String, curve: &silico_protocol::Curve) {
+    use std::fmt::Write as _;
+    let (word, values): (&str, Vec<f64>) = match *curve {
+        silico_protocol::Curve::Line { start, end } => {
+            ("line", vec![start[0], start[1], end[0], end[1]])
+        }
+        silico_protocol::Curve::Arc {
+            center,
+            start,
+            end,
+            radius,
+            start_angle,
+            end_angle,
+        } => (
+            "arc",
+            vec![
+                center[0],
+                center[1],
+                start[0],
+                start[1],
+                end[0],
+                end[1],
+                radius,
+                start_angle,
+                end_angle,
+            ],
+        ),
+        silico_protocol::Curve::Circle { center, radius } => {
+            ("circle", vec![center[0], center[1], radius])
+        }
+    };
+    line.push(' ');
+    line.push_str(word);
+    for v in values {
+        let _ = write!(line, " {:016x}", v.to_bits());
+    }
 }
 
 /// A document's steps, all keyed before anything runs.
@@ -3662,7 +3709,8 @@ struct Planned {
     /// A sketch's solve's key.
     sketch: Option<Key>,
     /// The sketch a pad, pocket, revolve, groove, or hole sweeps, or every section a loft
-    /// lofts, by index: a sketch that doesn't solve blocks it.
+    /// lofts, then the sketch a sweep's path is drawn in, by index: a sketch that doesn't
+    /// solve blocks it.
     sweeps: Vec<usize>,
     /// The planes it names by ID, by index (a sketch on one, a plane from one, a mirror about
     /// one; docs/ports/construction-planes.md, section 7.2): a plane that isn't placed blocks
@@ -4102,6 +4150,9 @@ struct SweepNaming {
     points: Vec<ElementId>,
     regions: Vec<ElementId>,
     faces: NamingKey,
+    /// A sweep's path, which its walls and rails are named from too; none for another
+    /// sketch feature.
+    path: Option<PathNaming>,
 }
 
 impl SweepNaming {
@@ -4146,7 +4197,70 @@ impl SweepNaming {
             points,
             regions,
             faces: NamingKey(hash.finalize().into()),
+            path: None,
         }
+    }
+}
+
+/// A sweep's path as its plan reads it ([`Plan::path`]).
+enum PathPlan {
+    /// Placed against its profile, to be swept as the orientation says, with what its names
+    /// come from.
+    Placed(
+        Box<(
+            PathNaming,
+            crate::path::Placed,
+            silico_protocol::SweepOrientation,
+        )>,
+    ),
+    Refused(Error),
+    /// Its sketch isn't solved, or isn't placed on its face yet.
+    Waits,
+}
+
+/// What a sweep's names come from beside its profile's (docs/ports/sweep.md, §3): its path's
+/// sketch, the IDs of its curves and points in the order the sweep walks them, as the
+/// kernel's history numbers them (each curve's start, and an open path's last end; none for
+/// a circle, whose one vertex is named from it), and whether it's closed.
+#[derive(Debug)]
+struct PathNaming {
+    sketch: FeatureId,
+    curves: Vec<ElementId>,
+    points: Vec<ElementId>,
+    closed: bool,
+}
+
+impl PathNaming {
+    fn of(sketch: &FeatureId, placed: &crate::path::Placed) -> Self {
+        let closed = placed.path.is_closed();
+        let mut points: Vec<ElementId> = placed
+            .edges
+            .iter()
+            .filter_map(|e| e.ends.as_ref().map(|[start, _]| start.clone()))
+            .collect();
+        if !closed && let Some([_, end]) = placed.edges.last().and_then(|e| e.ends.as_ref()) {
+            points.push(end.clone());
+        }
+        PathNaming {
+            sketch: sketch.clone(),
+            curves: placed.edges.iter().map(|e| e.curve.clone()).collect(),
+            points,
+            closed,
+        }
+    }
+
+    /// Into a naming key's hash: the sketch, the curves, the points, and whether closed.
+    fn hash(&self, hash: &mut Sha256) {
+        hash.update(b"path\n");
+        hash.update((self.sketch.as_str().len() as u64).to_be_bytes());
+        hash.update(self.sketch.as_str().as_bytes());
+        for list in [&self.curves, &self.points] {
+            hash.update((list.len() as u64).to_be_bytes());
+            for id in list {
+                hash.update(id.as_str().as_bytes());
+            }
+        }
+        hash.update([u8::from(self.closed)]);
     }
 }
 
@@ -4155,8 +4269,8 @@ impl Planned {
         self.steps.last().copied()
     }
 
-    /// The features it waits on, by index: what it uses, the sketch it sweeps, and the planes
-    /// it names by ID. One of them that doesn't build blocks it.
+    /// The features it waits on, by index: what it uses, the sketch it sweeps, a sweep's path,
+    /// and the planes it names by ID. One of them that doesn't build blocks it.
     fn waits_on(&self) -> impl Iterator<Item = &usize> {
         self.uses.iter().chain(&self.sweeps).chain(&self.planes)
     }
@@ -4407,6 +4521,12 @@ impl Plan {
                         .sketch()
                         .and_then(|sketch| document.place(sketch))
                         .into_iter()
+                        .chain(
+                            feature
+                                .operation
+                                .path()
+                                .and_then(|path| document.place(path)),
+                        )
                         .collect();
                     let planned = plan.sweep(document, feature, kind, &uses, swept);
                     match planned {
@@ -4628,6 +4748,18 @@ impl Plan {
                 Err(error) => return SweepPlan::Refused(error),
             }
         }
+        // A sweep's path, read from its sketch and placed against the profile (§7).
+        let mut along = None;
+        if matches!(kind, SweepFeature::PathSweep | SweepFeature::PathSweepCut) {
+            match self.path(document, feature, profile, plane, swept) {
+                PathPlan::Placed(placed) => {
+                    let (naming, placed, orientation) = *placed;
+                    along = Some((naming, (placed, orientation)));
+                }
+                PathPlan::Refused(error) => return SweepPlan::Refused(error),
+                PathPlan::Waits => return SweepPlan::Waits,
+            }
+        }
         // The base's solid, if it has one: a base that can't be planned has failed, and
         // blocks it.
         let base = match uses.first() {
@@ -4638,9 +4770,19 @@ impl Plan {
             None => None,
         };
         let faces = self.add(Step::Faces(Arc::new(profile.faces(plane))), &feature.id);
-        let step = match helix {
-            Some(helix) => helix_step(plane, &helix, faces),
-            None => match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
+        let mut path_naming = None;
+        let step = match (helix, along) {
+            (Some(helix), _) => helix_step(plane, &helix, faces),
+            (None, Some((naming, (placed, orientation)))) => {
+                path_naming = Some(naming);
+                Step::PathSweep {
+                    faces,
+                    path: Arc::new(placed.path),
+                    orientation,
+                    placement: placed.placement,
+                }
+            }
+            (None, None) => match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
                 Ok(step) => step,
                 Err(error) => return SweepPlan::Refused(error),
             },
@@ -4673,10 +4815,88 @@ impl Plan {
             }
             steps.push(key);
         }
-        SweepPlan::Steps(
-            steps,
-            Arc::new(SweepNaming::of(kind, sketch, profile, faces)),
-        )
+        let mut naming = SweepNaming::of(kind, sketch, profile, faces);
+        naming.path = path_naming;
+        SweepPlan::Steps(steps, Arc::new(naming))
+    }
+
+    /// The path of `feature`, a sweep or sweep cut whose profile, `profile`, is its sketch's
+    /// on `plane` (as resolved), its path's sketch solved in `swept`
+    /// (docs/ports/sweep.md, §7): that sketch's curves read as one chain
+    /// (`profile::chain`), its plane as resolved, and the chain placed against the
+    /// profile's region (`path::place`) as its orientation says, with what its names come
+    /// from; or why it can't be, or that it waits on its sketch's solve or plane.
+    fn path(
+        &self,
+        document: &Checked,
+        feature: &crate::document::Feature,
+        profile: &Profile,
+        plane: silico_protocol::SketchPlane,
+        swept: &BTreeMap<FeatureId, Swept>,
+    ) -> PathPlan {
+        let (Operation::PathSweep {
+            sketch,
+            path,
+            orientation,
+            ..
+        }
+        | Operation::PathSweepCut {
+            sketch,
+            path,
+            orientation,
+            ..
+        }) = &feature.operation
+        else {
+            return PathPlan::Refused(
+                silico_bug("a sweep's path was planned for another feature")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        // A path sketch that didn't solve blocks it.
+        let Some(solved) = swept.get(path) else {
+            return PathPlan::Waits;
+        };
+        let Some(Operation::Sketch(drawn)) = document.feature(path).ok().map(|f| &f.operation)
+        else {
+            return PathPlan::Refused(
+                silico_bug("a sweep's path isn't a sketch, which the gate refuses")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        let sweeping = crate::path::Sweeping {
+            feature: &feature.id,
+            profile: sketch,
+            path,
+        };
+        let word = feature.operation.type_name().replace('_', " ");
+        let chain = match crate::profile::chain(&feature.id, drawn, &solved.solution) {
+            Ok(chain) => chain,
+            Err(refused) => {
+                return PathPlan::Refused(crate::path::unchained(sweeping, &word, drawn, &refused));
+            }
+        };
+        // The path's plane as resolved: a sketch on a face not placed yet makes it wait.
+        let Some(path_plane) = document
+            .place(path)
+            .and_then(|at| self.features.get(at))
+            .and_then(|planned| planned.plane(&chain.plane))
+        else {
+            return PathPlan::Waits;
+        };
+        let Some(region) = profile.regions.first() else {
+            return PathPlan::Refused(
+                silico_bug("a sweep's profile has no region, which its profile refuses")
+                    .with_feature(feature.id.as_str()),
+            );
+        };
+        let orientation = orientation.kernel();
+        match crate::path::place(sweeping, &chain, path_plane, plane, region, orientation) {
+            Ok(placed) => {
+                let naming = PathNaming::of(path, &placed);
+                PathPlan::Placed(Box::new((naming, placed, orientation)))
+            }
+            Err(error) => PathPlan::Refused(error),
+        }
     }
 
     /// The steps of `feature`, a loft or loft cut (the next feature planned, `adds` for a
@@ -5878,6 +6098,9 @@ fn fits(step: &Step, built: &Built) -> bool {
                     Step::Helix { whole, part, .. } => history
                         .helix_fault(silico_protocol::helix_turns(*whole, *part))
                         .is_none(),
+                    Step::PathSweep { path, .. } => {
+                        history.checked_path_sweep(path.is_closed()).is_ok()
+                    }
                     _ => true,
                 }
         }
@@ -8668,6 +8891,20 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
                 None => missing(),
             },
+            Step::PathSweep {
+                path,
+                orientation,
+                placement,
+                ..
+            } => match shape(0) {
+                Some(faces) => {
+                    match KernelRequest::sweep_along(faces, &path, orientation, placement) {
+                        Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
+                        Err(e) => Outcome::Done(Err(e)),
+                    }
+                }
+                None => missing(),
+            },
         }
     }
 }
@@ -9951,11 +10188,23 @@ fn swept_map(
             ),
         ),
     };
-    match sweep.operation {
-        OpCode::Helix | OpCode::HelixCut => {
+    match (&sweep.path, sweep.operation) {
+        // A sweep's walls and rails are named from its path too (docs/ports/sweep.md, §3).
+        (Some(path), _) => {
+            let along = ElementMap::path(path.sketch.clone(), &path.curves, &path.points);
+            ElementMap::path_swept(
+                id.clone(),
+                sweep.operation,
+                &faces,
+                &along,
+                swept,
+                path.closed,
+            )
+        }
+        (None, OpCode::Helix | OpCode::HelixCut) => {
             ElementMap::helix(id.clone(), sweep.operation, &faces, swept)
         }
-        _ => ElementMap::swept(id.clone(), sweep.operation, &faces, swept),
+        (None, _) => ElementMap::swept(id.clone(), sweep.operation, &faces, swept),
     }
 }
 
@@ -9980,6 +10229,16 @@ fn hole_naming_hash(hash: &mut Sha256, hole: &HoleNaming) {
     hash.update((hole.points.len() as u64).to_be_bytes());
     for point in &hole.points {
         hash.update(point.as_str().as_bytes());
+    }
+}
+
+/// What a sketch feature's names come from beside its steps' histories, into a naming key's
+/// hash: its faces' map's key, and a sweep's path's IDs, which its steps' keys leave out
+/// (two paths alike but for an ID make one step and two maps).
+fn sweep_naming_hash(hash: &mut Sha256, sweep: &SweepNaming) {
+    hash.update(sweep.faces.0);
+    if let Some(path) = &sweep.path {
+        path.hash(hash);
     }
 }
 
@@ -10011,7 +10270,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
     // A sweep feature's names come from its sketch's IDs too, which its steps' keys leave
     // out (design S3): two profiles alike but for an ID make one faces step and two maps.
     if let Naming::Sweep(sweep) = how {
-        hash.update(sweep.faces.0);
+        sweep_naming_hash(&mut hash, sweep);
     }
     // A pattern's names come from which input each step copies, as a tool's (with its
     // sweep's names) or the solid's, and the instances it places (section 2.4).
@@ -10023,7 +10282,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
                 hash.update((original.as_str().len() as u64).to_be_bytes());
                 hash.update(original.as_str().as_bytes());
                 match naming {
-                    OriginalNaming::Sweep(sweep) => hash.update(sweep.faces.0),
+                    OriginalNaming::Sweep(sweep) => sweep_naming_hash(&mut hash, sweep),
                     OriginalNaming::Hole(hole) => hole_naming_hash(&mut hash, hole),
                     OriginalNaming::Loft(loft) => hash.update(loft.digest),
                 }
@@ -12860,7 +13119,7 @@ mod tests {
 
     /// A naming key holds the naming scheme, so a change to how elements are named makes a
     /// fillet's step another step: pinned, computed by hand with Python's hashlib from the
-    /// scheme's line (`silico naming 10`, the loft's), the step's key, the ID, how it names (0 a
+    /// scheme's line (`silico naming 11`, the sweep's), the step's key, the ID, how it names (0 a
     /// primitive, 1 + the op code: a shell's, 13, so 14), and the inputs' naming keys.
     #[test]
     fn naming_keys_are_the_sha256_of_the_scheme_the_step_the_id_and_the_inputs() {
@@ -12883,7 +13142,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&block.0),
-            "206675125b203c082b65e87ab349b0ef2b289f1407cc8e60d4059bf42fb5de51"
+            "236906ba85bc07fc26b5c8cce4d51509c1a49bbf736d23c05fb0d576d09ec9da"
         );
         let cut = naming_key(
             made,
@@ -12893,7 +13152,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&cut.0),
-            "3d8d6909e900f89646f1eb46e604664daeb291f99e2eaf7397eb37f8f4b663a2"
+            "6aba0d285abcd065fae8f54c4a3d37ff41e5bf94220480ea608e3199273893fd"
         );
         let shell = naming_key(
             made,
@@ -12903,7 +13162,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&shell.0),
-            "a06e47bfc8cad236871747b8d6c43746b7408a98f6dfea1ca4789805a0b52784"
+            "b5a4aa6894f4a0937e67b275fd85b0d595296616596e14b0bf72f52fd5693f47"
         );
     }
 
@@ -12998,21 +13257,22 @@ mod tests {
             points: Vec::new(),
             regions: Vec::new(),
             faces: NamingKey([2; 32]),
+            path: None,
         }));
         let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
         assert_eq!(
             crate::hex(&key.0),
-            "3b558a78d0d3c61d35345a922d20f68f725d540dcafd815193faf6189e23449c"
+            "a76bd08389bf0ad5782f90974d7547c9ce01b730d2478eb33e3bec374154b523"
         );
         // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
         for (operation, want) in [
             (
                 OpCode::Helix,
-                "03e3a5d5f91c1b8827696b21b473a464735e79fb86b06f362d3a30137ff05463",
+                "591c99d8457a29803b6ba95b7239ab1c1f56529342204c7db6d13b8665139b85",
             ),
             (
                 OpCode::HelixCut,
-                "29dbec7a38da4ddd05c9becf3b0f6096d9d6b8db1462e5570927da1aebc52e79",
+                "ad50c106fe09768f379752448591be2b19b5aee63af2274fad6ea50d9473b286",
             ),
         ] {
             let helix = Naming::Sweep(Arc::new(SweepNaming {
@@ -13022,6 +13282,7 @@ mod tests {
                 points: Vec::new(),
                 regions: Vec::new(),
                 faces: NamingKey([2; 32]),
+                path: None,
             }));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
@@ -13033,16 +13294,110 @@ mod tests {
         for (operation, want) in [
             (
                 OpCode::Loft,
-                "ff26c9c06ac1c802e5462edff838fdd4038faebaaf487e72d188e360a2153c70",
+                "fe1279ca3c848bf7806ebf9687ce7c5caff17ad27fa9eddbf333097cde284faf",
             ),
             (
                 OpCode::LoftCut,
-                "4fe89900c2a6165d8b5a88b37ae0e1e4182575bedb0894a74d51b119879dce07",
+                "5d7414acb5e2db4c130a02ece9afec57a721612ab1fa4dd4c2a4a8d31fce6516",
             ),
         ] {
             let loft = Naming::Loft(Arc::new(LoftNaming::of(operation, Vec::new(), true, false)));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &loft, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
+        // A path sweep's and a path sweep cut's, 20 and 21 (after the loft cut's 19), so 21
+        // and 22, its faces' key, then its path (docs/ports/sweep.md, section 3): `path` and
+        // a newline, its sketch's ID (its length first), its curves' and its points' IDs
+        // (each list's count first), and whether it's closed, a byte.
+        let element = |text: &str| ElementId::new(text).unwrap();
+        for (operation, want) in [
+            (
+                OpCode::PathSweep,
+                "f8b078d850ce45602e1766e468f141b60234cb26e2d485aea6ddd2a7f33d1bc7",
+            ),
+            (
+                OpCode::PathSweepCut,
+                "8203bd2b20290018a71871aa4e70633b503bbe97630a020414d5d9603a5b2ddc",
+            ),
+        ] {
+            let sweep = Naming::Sweep(Arc::new(SweepNaming {
+                operation,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+                path: Some(PathNaming {
+                    sketch: id("pppppppp"),
+                    curves: vec![element("na000001"), element("aa000001")],
+                    points: vec![
+                        element("pa000001"),
+                        element("pa000002"),
+                        element("pa000003"),
+                    ],
+                    closed: false,
+                }),
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &sweep, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "{operation:?}");
+        }
+    }
+
+    /// A path's points for its names, as the kernel's history numbers them, the protocol's
+    /// own rule (`SweepPath::points`): each curve's start, and an open path's last end, but
+    /// not a closed path's, which is its first start again (M6.S4's mutants: no test held
+    /// the open path's end, which names nothing but its naming key).
+    #[test]
+    fn a_paths_naming_points_are_each_curves_start_and_an_open_paths_last_end() {
+        use crate::profile::{CurveKind, Edge};
+        use silico_protocol::{Curve, SketchPlane, SweepPath};
+        let element = |text: &str| ElementId::new(text).unwrap();
+        let line = |curve: &str, from: &str, to: &str, start: [f64; 2], end: [f64; 2]| Edge {
+            curve: element(curve),
+            kind: CurveKind::Line,
+            center: None,
+            ends: Some([element(from), element(to)]),
+            reversed: false,
+            sent: Curve::Line { start, end },
+        };
+        let placed = |edges: Vec<Edge>| crate::path::Placed {
+            path: SweepPath {
+                plane: SketchPlane::Xz,
+                curves: edges.iter().map(|e| e.sent).collect(),
+            },
+            placement: 0.0,
+            edges,
+        };
+        let sketch = FeatureId::new("pppppppp").unwrap();
+        // Open: (0, 0) to (0, 10) to (10, 10), three points, the last its end.
+        let open = placed(vec![
+            line("na000001", "pa000001", "pa000002", [0.0, 0.0], [0.0, 10.0]),
+            line(
+                "na000002",
+                "pa000002",
+                "pa000003",
+                [0.0, 10.0],
+                [10.0, 10.0],
+            ),
+        ]);
+        // Closed: the triangle (0, 0), (10, 0), (0, 10), three points, none twice.
+        let closed = placed(vec![
+            line("na000001", "pa000001", "pa000002", [0.0, 0.0], [10.0, 0.0]),
+            line("na000002", "pa000002", "pa000003", [10.0, 0.0], [0.0, 10.0]),
+            line("na000003", "pa000003", "pa000001", [0.0, 10.0], [0.0, 0.0]),
+        ]);
+        for (placed, is_closed) in [(open, false), (closed, true)] {
+            let naming = PathNaming::of(&sketch, &placed);
+            assert_eq!(naming.sketch, sketch);
+            assert_eq!(naming.closed, is_closed);
+            let want: Vec<ElementId> = ["pa000001", "pa000002", "pa000003"]
+                .into_iter()
+                .map(element)
+                .collect();
+            assert_eq!(naming.points, want, "closed {is_closed}");
+            assert_eq!(naming.points.len(), placed.path.points().len());
+            let curves: Vec<ElementId> = placed.edges.iter().map(|e| e.curve.clone()).collect();
+            assert_eq!(naming.curves, curves);
         }
     }
 
@@ -13072,7 +13427,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "f0d2bad90145e4800acb9d2a377741836b0c0398a02265e74c8c9d93e27c52d2"
+            "c3c22357ebc7b2ba223af7fc1e58573b7edb1a1160c34c1b2a14fe5f70f60213"
         );
         let linear = Naming::Pattern(Arc::new(PatternNaming {
             operation: OpCode::LinearPattern,
@@ -13087,6 +13442,7 @@ mod tests {
                         points: Vec::new(),
                         regions: Vec::new(),
                         faces: NamingKey([2; 32]),
+                        path: None,
                     })),
                 )),
                 instances: vec![instance(&[1]), instance(&[0, 1])].into(),
@@ -13100,7 +13456,7 @@ mod tests {
         );
         assert_eq!(
             crate::hex(&key.0),
-            "4005fae8fdb214aaba662b1ce062579c4a872af4ca929f871b7cb6239eb1f1ca"
+            "15ec2183329a816b3efa3a8d37d4e19e028a9d487ab199adf7528f22a6e68811"
         );
     }
 
@@ -13127,7 +13483,7 @@ mod tests {
         let two = hole(vec![point("pa000001"), point("pa000002")]);
         assert_eq!(
             crate::hex(&key(&two).0),
-            "10ea665c0e841211d49badf7df6e6495f55d74733a97104decce96ff36a557ff"
+            "76885a138892a45f3590361b00652ec799452d46fb4b6502fe90b840989f822f"
         );
         // Another point's ID is another key: its names say its points.
         let other = hole(vec![point("pa000001"), point("pa000003")]);
@@ -13210,6 +13566,72 @@ mod tests {
         assert_eq!(through.inputs(), [faces, made]);
         assert_eq!(through.history_inputs(), 1);
         assert_eq!(prism.history_inputs(), 1);
+    }
+
+    /// A path sweep's key holds its path's plane (a face frame's nine numbers, each zero as
+    /// +0), its orientation, its placement, and every curve, each by its bits: the digests
+    /// worked independently (SHA-256 of the domain line and the line, written out by hand),
+    /// so the same curves on another plane, or swept the other way, are another step.
+    #[test]
+    fn a_path_sweeps_key_is_the_sha256_of_its_plane_orientation_placement_and_curves() {
+        use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation, SweepPath};
+        let key = |plane: SketchPlane, orientation: SweepOrientation| {
+            Step::PathSweep {
+                faces: Key([7; 32]),
+                path: Arc::new(SweepPath {
+                    plane,
+                    curves: vec![
+                        Curve::Line {
+                            start: [0.0, 0.0],
+                            end: [0.0, 20.0],
+                        },
+                        Curve::Arc {
+                            center: [-10.0, 20.0],
+                            start: [0.0, 20.0],
+                            end: [-10.0, 30.0],
+                            radius: 10.0,
+                            start_angle: 0.0,
+                            end_angle: std::f64::consts::FRAC_PI_2,
+                        },
+                        Curve::Line {
+                            start: [-10.0, 30.0],
+                            end: [-40.0, 30.0],
+                        },
+                    ],
+                }),
+                orientation,
+                placement: 2.5,
+            }
+            .key()
+            .to_string()
+        };
+        // "path-sweep 0707…07 follow 4004000000000000 path xz line 0…0 0…0 0…0
+        // 4034000000000000 arc c024000000000000 … line …".
+        assert_eq!(
+            key(SketchPlane::Xz, SweepOrientation::Follow),
+            "913ba54601ed0ada9ec3379a3e8285a6d51e4ce9a3016b4f99bc9b537a9c0273"
+        );
+        assert_eq!(
+            key(SketchPlane::Yz, SweepOrientation::Follow),
+            "1ccdf464fcd600da75653e39f432fcbb17e749638d3f34dcc32e9aff8ec13f32"
+        );
+        assert_eq!(
+            key(SketchPlane::Xz, SweepOrientation::Fixed),
+            "863aa5386759b28eaa91f935aa9f4466b1759ed6c098aa79bd13bcd1cf7a9bf1"
+        );
+        // "… path frame 0000000000000000 0000000000000000 4014000000000000 3ff0… …": the
+        // frame at (0, 0, 5), its x along +x and y along +z, its −0s written as +0.
+        for zero in [0.0, -0.0] {
+            let frame = FaceFrame {
+                origin: [zero, zero, 5.0],
+                x: [1.0, zero, zero],
+                y: [zero, zero, 1.0],
+            };
+            assert_eq!(
+                key(SketchPlane::Face(frame), SweepOrientation::Follow),
+                "3c32dd0b31d2939473652bab94d9253d47be71aa7148720d49c520cd55a37f0c"
+            );
+        }
     }
 
     /// A −0 in a faces step is another request than +0 (an arc's angle from atan2(±0, −1)
@@ -13657,7 +14079,7 @@ mod tests {
             r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001", "p0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": []}"#.to_owned(),
         ];
         let text = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 10, "features": [{}]}}"#,
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
             features.join(", ")
         );
         Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap()

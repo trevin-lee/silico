@@ -4524,7 +4524,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too. A sweep or sweep cut in the base's chain may be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -5888,6 +5888,71 @@
                   "hand"
                 ],
                 "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves, one chain of them, turning with it\nor kept parallel as `orientation` says, and fused with `base`'s solid, if it has one\n(left out when it has none) (docs/ports/sweep.md, §7).",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/FeatureId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Null is the same as left out."
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "path",
+                  "orientation"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves as `sweep` sweeps it, and cut from\n`base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "path",
+                  "orientation"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -6936,6 +7001,14 @@
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
             "type": "string"
           },
+          "SweepOrientation": {
+            "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
+            "enum": [
+              "follow",
+              "fixed"
+            ],
+            "type": "string"
+          },
           "TangentSide": {
             "description": "Where a tangent curve lies: for a line and a circle or arc, the side of the line the\ncurve is on (facing from its start to its end); for two circles or arcs, each outside\nthe other, or one inside the other.",
             "enum": [
@@ -7137,7 +7210,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too. A sweep or sweep cut in the base's chain may be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -8189,6 +8262,63 @@
                   "axis",
                   "extent",
                   "hand"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves, one chain of them, turning with it\nor kept parallel as `orientation` says, and fused with `base`'s solid, if it has one\n(left out when it has none) (docs/ports/sweep.md, §7).",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "path",
+                  "orientation"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves as `sweep` sweeps it, and cut from\n`base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "path",
+                  "orientation"
                 ],
                 "type": "object"
               }
@@ -9898,6 +10028,14 @@
           "SketchReference": {
             "description": "An element of this sketch, by its ID, or one of the fixed references every sketch has: origin, x_axis (from the origin along +x), y_axis (from the origin along +y).",
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
+            "type": "string"
+          },
+          "SweepOrientation": {
+            "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
+            "enum": [
+              "follow",
+              "fixed"
+            ],
             "type": "string"
           },
           "TangentSide": {
@@ -10719,7 +10857,7 @@
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too.",
+                "description": "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too. A sweep or sweep cut in the base's chain may be one too.",
                 "properties": {
                   "features": {
                     "items": {
@@ -11771,6 +11909,63 @@
                   "axis",
                   "extent",
                   "hand"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves, one chain of them, turning with it\nor kept parallel as `orientation` says, and fused with `base`'s solid, if it has one\n(left out when it has none) (docs/ports/sweep.md, §7).",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sketch",
+                  "path",
+                  "orientation"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`sketch`'s profile swept along `path`'s curves as `sweep` sweeps it, and cut from\n`base`'s solid.",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "orientation": {
+                    "$ref": "#/$defs/SweepOrientation"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "sketch": {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  "type": {
+                    "const": "sweep_cut",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base",
+                  "sketch",
+                  "path",
+                  "orientation"
                 ],
                 "type": "object"
               }
@@ -13480,6 +13675,14 @@
           "SketchReference": {
             "description": "An element of this sketch, by its ID, or one of the fixed references every sketch has: origin, x_axis (from the origin along +x), y_axis (from the origin along +y).",
             "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
+            "type": "string"
+          },
+          "SweepOrientation": {
+            "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
+            "enum": [
+              "follow",
+              "fixed"
+            ],
             "type": "string"
           },
           "TangentSide": {

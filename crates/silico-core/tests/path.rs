@@ -12,7 +12,7 @@ use silico_core::profile::{Chain, Region};
 use silico_protocol::vec3::{cross, dot, normalize, sub};
 use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
 
-use super::draw::{Draw, close, feature, messages};
+use super::draw::{Draw, close, messages, sweeping};
 
 fn on_xz(mut d: Draw) -> Draw {
     d.sketch.plane = OriginPlane::Xz.into();
@@ -60,7 +60,7 @@ fn refused_chain(d: &Draw) -> Vec<String> {
 
 fn placed(path: &Draw, profile: &Region, orientation: SweepOrientation) -> Result<Placed, String> {
     place(
-        &feature(),
+        sweeping(),
         &chain(path),
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -77,7 +77,7 @@ fn placed(path: &Draw, profile: &Region, orientation: SweepOrientation) -> Resul
 /// The refusal of `path` followed with `profile`, whole.
 fn refused(path: &Draw, profile: &Region) -> silico_core::Error {
     match place(
-        &feature(),
+        sweeping(),
         &chain(path),
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -502,7 +502,7 @@ fn a_chain_of_no_curves_is_an_internal_error_not_a_panic() {
         closed: false,
     };
     let e = place(
-        &feature(),
+        sweeping(),
         &empty,
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -568,14 +568,27 @@ fn a_profile_touching_the_axis_smoothly_is_kept_at_a_corner_or_along_an_edge_ref
         corner.message(),
         "the profile's corner at point p0000001 touches the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
-    assert_eq!(corner.elements(), ["a0000004", "p0000001"]);
+    // Each in its own sketch: the path's arc, and the profile's point.
+    assert_eq!(
+        corner.elements(),
+        [
+            "s0000002.sketch.Edge.a0000004",
+            "s0000001.sketch.Vertex.p0000001"
+        ]
+    );
     // A square with an edge on it: its right side, x 3, the rectangle's second line.
     let edge = refused(&quarter(3.0), &square(-1.0, -2.0, 3.0, 2.0));
     assert_eq!(
         edge.message(),
         "line n0000006 of the profile lies along the axis of arc a0000004 (radius 3 mm), which the sweep can't build"
     );
-    assert_eq!(edge.elements(), ["a0000004", "n0000006"]);
+    assert_eq!(
+        edge.elements(),
+        [
+            "s0000002.sketch.Edge.a0000004",
+            "s0000001.sketch.Edge.n0000006"
+        ]
+    );
     // A square reaching away from the centre.
     assert!(follow(&quarter(3.0), &square(-10.0, -2.0, 0.0, 2.0)).is_ok());
 }
@@ -724,7 +737,7 @@ fn the_stress_tests_sweep064_a_slot_past_a_34_degree_arcs_axis_is_refused() {
         profile.line(&square[k], &square[(k + 1) % 4]);
     }
     let refused = place(
-        &feature(),
+        sweeping(),
         &chain(&path),
         SketchPlane::Face(path_frame),
         SketchPlane::Face(profile_frame),
@@ -812,7 +825,7 @@ fn follow_on(
     profile: &Region,
 ) -> Result<Placed, String> {
     place(
-        &feature(),
+        sweeping(),
         &chain(path),
         path_plane,
         profile_plane,
@@ -1263,7 +1276,7 @@ fn a_fixed_arc_starting_down_by_exactly_the_rule_tolerance_doesnt_turn_back() {
     d.line(&o, &s);
     d.arc(&c, &s, &e);
     let placed = place(
-        &feature(),
+        sweeping(),
         &chain(&d),
         SketchPlane::Xz,
         plane,
@@ -1277,7 +1290,7 @@ fn a_fixed_arc_starting_down_by_exactly_the_rule_tolerance_doesnt_turn_back() {
 fn a_chain_or_region_not_as_the_profile_makes_them_is_an_internal_error() {
     let internal = |chain: &Chain, profile: &Region| {
         let e = place(
-            &feature(),
+            sweeping(),
             chain,
             SketchPlane::Xz,
             SketchPlane::Xy,

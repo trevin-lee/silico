@@ -659,6 +659,8 @@ fn tolerance(
                 helix = true;
                 true
             }
+            // A sweep's walls are swept surfaces: along an arc, tori and other revolutions.
+            Operation::PathSweep { .. } | Operation::PathSweepCut { .. } => true,
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }

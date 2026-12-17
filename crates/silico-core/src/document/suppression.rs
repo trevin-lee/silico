@@ -37,6 +37,9 @@ pub(crate) enum Cause {
     Sketch,
     /// A section it lofts is suppressed: which, by its place in `sections`.
     Section(usize),
+    /// The sketch its path is drawn in is suppressed (docs/ports/sweep.md, section 7: a
+    /// sweep is a child of both its sketches).
+    Path,
     /// A plane it names by ID is suppressed: which, by its field's path (`plane.feature`,
     /// `method.from`, `plane`; docs/ports/construction-planes.md, section 7.4).
     Plane(&'static str),
@@ -392,6 +395,11 @@ pub(crate) fn suppressed_parent(
             return Some((p, Cause::Section(k)));
         }
     }
+    if let Some(path) = feature.operation.path().and_then(before)
+        && suppressed(path)
+    {
+        return Some((path, Cause::Path));
+    }
     for (field, plane) in feature.operation.planes() {
         if let Some(p) = before(plane)
             && suppressed(p)
@@ -591,6 +599,7 @@ pub(crate) fn unsuppressed_dependent(
     let (parameter, why) = match cause {
         Cause::Sketch => ("sketch".to_owned(), format!("its sketch {p} {is}")),
         Cause::Section(k) => (format!("sections.{k}"), format!("its section {p} {is}")),
+        Cause::Path => ("path".to_owned(), format!("its path {p} {is}")),
         Cause::Plane(field) => (field.to_owned(), format!("its {field} {p} {is}")),
         Cause::Names(field) => (
             field.to_string(),
@@ -760,6 +769,7 @@ fn unsuppressing(
             let before = |id: &FeatureId| place(id).filter(|&p| p < w);
             direct.extend(feature.operation.sketch().and_then(before));
             direct.extend(feature.operation.sections().iter().filter_map(before));
+            direct.extend(feature.operation.path().and_then(before));
             direct.extend(
                 feature
                     .operation
@@ -1098,6 +1108,11 @@ mod tests {
                 return Some((p, Cause::Section(k)));
             }
         }
+        if let Some(path) = feature.operation.path().and_then(before)
+            && suppressed(path)
+        {
+            return Some((path, Cause::Path));
+        }
         let made = makers(features, feature, &before);
         for &(i, maker) in &made {
             if suppressed(maker) {
@@ -1192,6 +1207,7 @@ mod tests {
                 let before = |id: &FeatureId| place(id).filter(|&p| p < w);
                 direct.extend(feature.operation.sketch().and_then(before));
                 direct.extend(feature.operation.sections().iter().filter_map(before));
+                direct.extend(feature.operation.path().and_then(before));
                 direct.extend(
                     makers(features, feature, &before)
                         .into_iter()

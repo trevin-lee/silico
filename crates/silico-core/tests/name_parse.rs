@@ -223,17 +223,18 @@ fn a_name_reads_its_features_type_as_written_whatever_the_feature_is_now() {
         ),
         "{name:?}"
     );
-    // Every one of the twenty-four words, on an element by its number: a sketch's only
+    // Every one of the twenty-six words, on an element by its number: a sketch's only
     // number is its only region's, Face1 (M3.6, S4); a pattern's or mirror's (scheme 6,
     // N10), a shell's (scheme 7, N11), a hole's (scheme 8, N12), a helix's or helix cut's
-    // (docs/ports/helix.md, 7.5), or a loft's or loft cut's (docs/ports/loft.md, section
+    // (docs/ports/helix.md, 7.5), a loft's or loft cut's (docs/ports/loft.md, section 3), or
+    // a sweep's or sweep cut's (docs/ports/sweep.md, section
     // 3), like any operation's, the last resort.
     for made in TypeWord::all() {
         let face = if made.word() == "sketch" { 1 } else { 2 };
         let text = format!("cccccccc.{made}.Face{face}");
         assert_eq!(parse(&text).unwrap().to_string(), text);
     }
-    assert_eq!(TypeWord::all().count(), 24);
+    assert_eq!(TypeWord::all().count(), 26);
 }
 
 #[test]

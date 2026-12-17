@@ -1333,8 +1333,9 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
     }
     // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
     // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), scheme 9 the helix
-    // and helix cut (docs/ports/helix.md, section 7.5), and scheme 10 the loft and loft cut
-    // (docs/ports/loft.md, section 3, N14): every type word the document writes.
+    // and helix cut (docs/ports/helix.md, section 7.5), scheme 10 the loft and loft cut
+    // (docs/ports/loft.md, section 3, N14), and scheme 11 the sweep and sweep cut
+    // (docs/ports/sweep.md, section 3, N15): every type word the document writes.
     let words: Vec<&str> = OpCode::ALL.iter().map(|op| op.word()).collect();
     assert_eq!(
         words,
@@ -1357,7 +1358,9 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
             "helix",
             "helix_cut",
             "loft",
-            "loft_cut"
+            "loft_cut",
+            "sweep",
+            "sweep_cut"
         ]
     );
     // A hole's cut bites every input, its base and every hole (N12).
@@ -1373,7 +1376,8 @@ fn what_each_step_keeps_of_each_input_is_the_designs_three_valued_table() {
     // and its own sweep; a pocket's and a groove's cut bites both too, unlike a `cut`
     // feature's tool. And M2's operations as N9 has them, whatever the step is called.
     use silico_core::naming::{Side, Stage};
-    // A helix's sweep and its fuse or cut are a revolve's and a groove's (helix.md, 7.5).
+    // A helix's sweep and its fuse or cut are a revolve's and a groove's (helix.md, 7.5),
+    // and a sweep's along a path a pad's and a pocket's (sweep.md, section 3).
     for op in [
         OpCode::Pad,
         OpCode::Pocket,
@@ -1381,6 +1385,8 @@ fn what_each_step_keeps_of_each_input_is_the_designs_three_valued_table() {
         OpCode::Groove,
         OpCode::Helix,
         OpCode::HelixCut,
+        OpCode::PathSweep,
+        OpCode::PathSweepCut,
     ] {
         assert_eq!(op.side(Stage::Sweep, 0), Side::Neither, "{op:?}");
         assert_eq!(op.side(Stage::Last, 0), Side::Outside, "{op:?}");

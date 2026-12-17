@@ -319,11 +319,20 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
 #[test]
 fn each_feature_knows_whether_it_adds() {
     let adds: Vec<bool> = SweepFeature::ALL.iter().map(|k| k.adds()).collect();
-    assert_eq!(adds, [true, false, true, false, true, false]);
+    assert_eq!(adds, [true, false, true, false, true, false, true, false]);
     let words: Vec<&str> = SweepFeature::ALL.iter().map(|k| k.word()).collect();
     assert_eq!(
         words,
-        ["pad", "pocket", "revolve", "groove", "helix", "helix_cut"]
+        [
+            "pad",
+            "pocket",
+            "revolve",
+            "groove",
+            "helix",
+            "helix_cut",
+            "sweep",
+            "sweep_cut"
+        ]
     );
 }
 
@@ -448,6 +457,51 @@ fn a_pad_or_revolve_of_two_regions_is_refused_naming_every_outer_curve_and_their
     // A pocket and a groove take both.
     assert_eq!(check_profile(SweepFeature::Pocket, &two), Ok(()));
     assert_eq!(check_profile(SweepFeature::Groove, &two), Ok(()));
+}
+
+#[test]
+fn a_sweep_or_sweep_cut_of_two_regions_is_refused_naming_every_outer_curve_and_their_total() {
+    // A sweep along a path, and a sweep cut as a sweep, makes one solid of one region
+    // (docs/ports/sweep.md, section 7): two are refused before any kernel step, the
+    // message naming the type as the file writes it, the advice as a person says it.
+    let two = regions(vec![square(1, 0.0, 10.0), square(5, 20.0, 10.0)]);
+    for (kind, word, said) in [
+        (SweepFeature::PathSweep, "sweep", "sweep"),
+        (SweepFeature::PathSweepCut, "sweep_cut", "sweep cut"),
+    ] {
+        let refused = check_profile(kind, &two).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::InvalidInput, "{kind:?}");
+        assert_eq!(refused.feature(), Some("p0000001"));
+        assert_eq!(refused.parameter(), Some("sketch"));
+        assert_eq!(
+            refused.elements(),
+            [
+                "c0000001", "c0000002", "c0000003", "c0000004", "c0000005", "c0000006", "c0000007",
+                "c0000008"
+            ]
+        );
+        assert_eq!(refused.elements_total(), 8);
+        assert_eq!(
+            refused.message(),
+            format!(
+                "sketch s0000001 makes 2 separate regions (inside loops c0000001, c0000002, c0000003, c0000004 and c0000005, c0000006, c0000007, c0000008), and {word} p0000001 makes one solid of one region"
+            )
+        );
+        assert_eq!(
+            refused.suggestion(),
+            Some(
+                format!(
+                    "sweep each region in a {said} of its own sketch along the same path, or join them into one region"
+                )
+                .as_str()
+            )
+        );
+        // One region passes.
+        assert_eq!(
+            check_profile(kind, &regions(vec![square(1, 0.0, 10.0)])),
+            Ok(())
+        );
+    }
 }
 
 #[test]

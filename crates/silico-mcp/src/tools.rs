@@ -245,6 +245,10 @@ pub const LOFT_COPIES: &str =
 /// How to loft a solid through sketches, for the server's instructions.
 pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each on a plane of its own (a `plane`, as above) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`). A pattern or mirror copies a loft as it copies a pad or pocket.";
 
+/// How to sweep a profile along a path (docs/ports/sweep.md), extending [`SKETCH_FIRST`]:
+/// said after [`LOFTS`] in `initialize`'s instructions.
+pub const SWEEPS: &str = "To sweep a profile along a path, sketch the profile (one region) in one sketch and the path in another: the path is its sketch's curves that aren't construction, one chain of lines and arcs meeting tangent (round a corner with a sketch fillet), or one circle, with an end on the profile's plane, or, closed, crossing that plane once inside the profile. Then add a `sweep` (joined to its `base`, if it has one) or a `sweep_cut` (cut from its `base`) with its `sketch`, its `path`, and an `orientation`: `follow` turns the profile as the path turns, `fixed` keeps it parallel to itself. Its walls and rails are named by both their sources, the profile's curve or point and the path's curve (`Face(G <profile>.sketch.Edge.<id>, G <path>.sketch.Edge.<id>)`), so a reference to one follows edits to the path's other curves; its start and end are a pad's bottom and top. A pattern or mirror copies a sweep as it copies a pad or a pocket.";
+
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
     let (title, what) = match command {

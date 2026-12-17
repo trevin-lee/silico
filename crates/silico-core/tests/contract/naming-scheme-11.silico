@@ -1,0 +1,171 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "Tube section",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -1, "y": -1, "construction": false},
+        {"id": "pa000002", "x": 1, "y": -1, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000004", "x": -1, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "Tube path",
+      "plane": "xz",
+      "points": [
+        {"id": "pb000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pb000002", "x": 0, "y": 20, "construction": false},
+        {"id": "pb000003", "x": -10, "y": 20, "construction": false},
+        {"id": "pb000004", "x": -10, "y": 30, "construction": false},
+        {"id": "pb000005", "x": -40, "y": 30, "construction": false}
+      ],
+      "lines": [
+        {"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false},
+        {"id": "nb000002", "from": "pb000004", "to": "pb000005", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "ab000001", "center": "pb000003", "start": "pb000002", "end": "pb000004", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000001",
+      "type": "sweep",
+      "v": 1,
+      "name": "Tube",
+      "sketch": "s0000001",
+      "path": "s0000002",
+      "orientation": "follow",
+      "fingerprint": {"volume": 262.831853, "area": 533.663706, "center": [-12.277755, 0, 23.048844], "bbox": [-40, -1, 0, 1, 1, 31], "faces": 14, "edges": 28, "vertices": 16}
+    },
+    {
+      "id": "f0000001",
+      "type": "fillet",
+      "v": 1,
+      "name": "Rail round",
+      "base": "e0000001",
+      "edges": [
+        "e0000001.sweep.Edge(G s0000001.sketch.Vertex.pa000003, G s0000002.sketch.Edge.ab000001)"
+      ],
+      "radius": 0.25,
+      "fingerprint": {"volume": 261.930645, "area": 526.410858, "center": [-12.279891, -0.003248, 23.04663], "bbox": [-40, -1, 0, 1, 1, 31], "faces": 17, "edges": 35, "vertices": 20}
+    },
+    {
+      "id": "k0000001",
+      "type": "box",
+      "v": 1,
+      "name": "Block",
+      "position": [95, -5, 0],
+      "length": 20,
+      "width": 10,
+      "height": 10,
+      "fingerprint": {"volume": 2000, "area": 1000, "center": [105, 0, 5], "bbox": [95, -5, 0, 115, 5, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "Bore section",
+      "plane": "xy",
+      "points": [
+        {"id": "pc000001", "x": 100, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "cc000001", "center": "pc000001", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "Bore path",
+      "plane": "xz",
+      "points": [
+        {"id": "pd000001", "x": 100, "y": 0, "construction": false},
+        {"id": "pd000002", "x": 105, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "nd000001", "from": "pd000001", "to": "pd000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000002",
+      "type": "sweep_cut",
+      "v": 1,
+      "name": "Slanted bore",
+      "base": "k0000001",
+      "sketch": "s0000003",
+      "path": "s0000004",
+      "orientation": "fixed",
+      "fingerprint": {"volume": 1968.584073, "area": 1057.5192, "center": [105.059845, 0, 5], "bbox": [95, -5, 0, 115, 5, 10], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "Ring section",
+      "plane": "xy",
+      "points": [
+        {"id": "pe000001", "x": -60, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ce000001", "center": "pe000001", "radius": 2, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "Ring path",
+      "plane": "xz",
+      "points": [
+        {"id": "pf000001", "x": -80, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "cf000001", "center": "pf000001", "radius": 20, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000003",
+      "type": "sweep",
+      "v": 1,
+      "name": "Ring",
+      "sketch": "s0000005",
+      "path": "s0000006",
+      "orientation": "follow",
+      "fingerprint": {"volume": 1579.136704, "area": 1579.136704, "center": [-80, 0, 0], "bbox": [-102, -2, -22, -58, 2, 22], "faces": 1, "edges": 2, "vertices": 1}
+    }
+  ]
+}
