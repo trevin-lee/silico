@@ -4268,9 +4268,10 @@ struct TrimTie {
 /// `y` the end's where FreeCAD keeps it edge to edge (rank 2), or Silico's end is `on` another
 /// cutter `y`, each side's end held `on` one cutter alone and neither cutter held to the trimmed
 /// curve by the case (no end of it `on` or `tangent_on` the curve, and no edge `tangent` with it:
-/// each a crossing or a contact, ranks 3 and 4, `edit_241_132`). Which of such a tie Silico takes
-/// isn't re-derived here: its rank and order are the core's, at float noise (`sketch_trim`'s tests
-/// pin them). None for anything else.
+/// each a crossing or a contact, ranks 3 and 4, `edit_241_132`), but not Silico's on a contact
+/// where FreeCAD's is on a crossing, which the rule decides ([`touches`]). Which of a tie of one
+/// rank Silico takes isn't re-derived here: its order is the core's, at float noise
+/// (`sketch_trim`'s tests pin it). None for anything else.
 fn trim_tie(
     p: &Prepared,
     before: &Shape,
@@ -4347,22 +4348,67 @@ fn trim_tie(
                 let [v, y] = &on.refs[..] else {
                     return None;
                 };
+                // A tie of one rank only: Silico's rule takes a crossing before a contact, so
+                // its end on a contact where FreeCAD's is on a crossing is no tie.
+                let rule_breaks = touches(before, y, trimmed) && !touches(before, x, trimmed);
                 (on.kind == "PointOnObject"
                     && v == w
                     && y != x
                     && !theirs.contains_key(on)
                     && near(y)
-                    && !held(y))
-                .then(|| TrimTie {
-                    theirs: vec![join.clone()],
-                    ours: vec![on.clone()],
-                    taken: y.clone(),
-                    other: x.clone(),
-                    tangency: false,
-                })
+                    && !held(y)
+                    && !rule_breaks)
+                    .then(|| TrimTie {
+                        theirs: vec![join.clone()],
+                        ours: vec![on.clone()],
+                        taken: y.clone(),
+                        other: x.clone(),
+                        tangency: false,
+                    })
             })
         })
     })
+}
+
+/// Whether the carriers of `cutter` and `curve` in `shape` touch, tangent, or are one, each
+/// within 1e-7 mm, as the core's trim tells a contact (or an overlap) from a crossing
+/// (#se-of-cuts-within-1e-7-mm): two lines along one another; a line and a round whose
+/// centre is its radius from the line; two rounds touching outside or inside, or on one
+/// circle. False for anything it can't measure.
+fn touches(shape: &Shape, cutter: &str, curve: &str) -> bool {
+    let round = |id: &str| {
+        let member = shape.members.get(id)?;
+        matches!(member.kind, "arc" | "circle").then_some(())?;
+        let centre = member.at.get(&3).and_then(|p| shape.points.get(p))?;
+        Some((*centre, *shape.radii.get(id)?))
+    };
+    let line_ends = |id: &str| {
+        let member = shape.members.get(id)?;
+        (member.kind == "line").then_some(())?;
+        let end = |pos: i32| {
+            member
+                .at
+                .get(&pos)
+                .and_then(|p| shape.points.get(p))
+                .copied()
+        };
+        Some([end(1)?, end(2)?])
+    };
+    let within = |gap: f64| gap.abs() <= LENGTH_TOLERANCE;
+    match (round(cutter), round(curve)) {
+        (Some((c1, r1)), Some((c2, r2))) => {
+            let apart = libm::hypot(c2[0] - c1[0], c2[1] - c1[1]);
+            within(apart) && within(r1 - r2)
+                || within(apart - (r1 + r2))
+                || within(apart - (r1 - r2).abs())
+        }
+        (Some((c, r)), None) => off_curve(shape, curve, c).is_some_and(|away| within(away - r)),
+        (None, Some((c, r))) => off_curve(shape, cutter, c).is_some_and(|away| within(away - r)),
+        (None, None) => line_ends(cutter).is_some_and(|ends| {
+            ends.iter()
+                .all(|e| off_curve(shape, curve, *e).is_some_and(within))
+        }),
+    }
 }
 
 /// Which of FreeCAD's places are one point: joined by a `Coincident`, or by an end-to-end

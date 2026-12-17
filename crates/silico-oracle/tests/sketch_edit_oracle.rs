@@ -8126,6 +8126,31 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
         v.excused.iter().all(|e| !e.starts_with("a trimmed end")),
         "{v:?}"
     );
+    // Silico's end `on` the circle where FreeCAD's is on the upright, as the old rule had it:
+    // the rule takes the crossing, so no tie, reported.
+    let mut regressed = p.clone();
+    let SilicoSide::Edited(s) = &mut regressed.silico else {
+        panic!("{:?}", regressed.silico);
+    };
+    let at = |member: &str| {
+        i32::try_from(s.model.elements.iter().position(|e| e == member).unwrap()).unwrap()
+    };
+    let (upright, circle) = (at("n0000006"), at("c0000022"));
+    let join = s
+        .model
+        .constraints
+        .iter_mut()
+        .find(|c| c.kind == "PointOnObject" && c.ints.get(2) == Some(&upright))
+        .unwrap();
+    join.ints[2] = circle;
+    let v = verdict(&regressed, theirs.as_ref());
+    assert!(
+        v.excused.iter().all(|e| !e.starts_with("a trimmed end"))
+            && v.how
+                .iter()
+                .any(|h| h.contains("FreeCAD has PointOnObject(w0000000, n0000006), Silico hasn't")),
+        "{v}"
+    );
     // FreeCAD's tie-break the other way, its end `on` the circle (as a lower GeoId would have
     // it): a stated departure, excused.
     let theirs = Some(Theirs::Edited(Box::new({

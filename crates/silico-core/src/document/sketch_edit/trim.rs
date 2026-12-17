@@ -43,8 +43,9 @@ pub struct Trim {
 /// with the cutter becomes an end tangency there, with no `on`, its `direction` as the
 /// stored drawing shows it (decision 8: the solve after the edit must agree, which is the
 /// command's). A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
-/// a held end's, then a held tangency's, then the nearest, then the first along the curve
-/// and by cutter ID (the note's §4). A line's direction constraints and edge tangencies go
+/// a held end's, then a held tangency's, then a crossing's, then a contact's or an
+/// overlap's end's; within a rank the nearest, then the first along the curve and by
+/// cutter ID (the note's §4). A line's direction constraints and edge tangencies go
 /// to every piece (§4, item 9); the rest follow §3's table, a point on the removed part
 /// dropped with its `on` (`333ca836c0`). A curve's end trimmed away goes, with its
 /// constraints, unless another curve uses it, which keeps it.
@@ -743,8 +744,8 @@ struct Cut {
     /// The cutter's edge tangency with the curve, the sketch's first, if it has one: a new
     /// end at the cut makes it an end tangency there, with no `on`.
     tangent: Option<ElementId>,
-    /// Whether the cutter's carrier touches the curve's there, tangent, rather than crossing
-    /// it ([`meetings`]).
+    /// Whether the cutter's carrier touches the curve's there, tangent ([`meetings`]), or lies
+    /// along it ([`overlaps`]), rather than crossing it.
     contact: bool,
 }
 
@@ -757,11 +758,13 @@ enum Rank {
     /// The cutter, held edge-tangent to the curve: a new point, the tangency made an end
     /// tangency there, no `on`.
     HeldTangency,
-    /// Neither, crossing the curve (or ending on it): a new point, `on` the cutter.
+    /// Neither, crossing the curve, or ending on it where their carriers cross: a new point,
+    /// `on` the cutter.
     Crossing,
-    /// Neither, touching the curve, tangent: a new point, `on` the cutter. Last, as an `on`
-    /// a contact makes doesn't place the end along the curve: the cutter's normal there is
-    /// the curve's, so the `on` repeats what holds the curve's carrier and leaves the end free.
+    /// Neither, touching the curve, tangent, or ending on it where the cutter lies along its
+    /// carrier: a new point, `on` the cutter. Last, as such an `on` doesn't place the end
+    /// along the curve: the cutter's normal there is the curve's, so the `on` repeats what
+    /// holds the curve's carrier and leaves the end free.
     Contact,
 }
 
@@ -844,6 +847,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         };
         let tangent = tangent(cutter);
         let meet = meetings(geo, &other);
+        let along_it = overlaps(geo, &other);
         // Whether the carriers touch at `at`, tangent.
         let touches = |at: [f64; 2]| {
             meet.iter()
@@ -863,7 +867,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                     cutter: (*cutter).clone(),
                     held: held(cutter, &end),
                     tangent: tangent.clone(),
-                    contact: touches(at),
+                    contact: along_it || touches(at),
                     end: Some(end),
                 });
             }
@@ -927,6 +931,21 @@ pub(crate) fn lies_along(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> 
 /// overlap ([`lies_along`]): an overlap's cuts are the ends of each on the other.
 pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
     meetings(a, b).into_iter().map(|(xy, _)| xy).collect()
+}
+
+/// Whether the carriers of `a` and `b` are one: two lines along each other ([`lies_along`]),
+/// or two rounds about one centre with one radius, each within 1e-7 mm, where [`meetings`]
+/// has none.
+fn overlaps(a: &Geo, b: &Geo) -> bool {
+    match (a, b) {
+        (Geo::Line { from: p, to: q }, Geo::Line { from: r, to: s }) => lies_along(*p, *q, *r, *s),
+        _ => match (a.round(), b.round()) {
+            (Some((c1, r1)), Some((c2, r2))) => {
+                distance(c1, c2) <= LENGTH_TOLERANCE && (r1 - r2).abs() <= LENGTH_TOLERANCE
+            }
+            _ => false,
+        },
+    }
 }
 
 /// [`crossings`], each with whether it's a tangent contact: a line and a round whose centre

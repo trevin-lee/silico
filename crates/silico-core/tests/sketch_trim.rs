@@ -2874,8 +2874,9 @@ fn a_point_on_a_line_trimmed_at_one_end_keeps_its_on_on_the_part_kept_alone() {
     }
 }
 
-// ---- one cutter per new end (Fable, 2026-10-30; the note's §4): of cuts at one place, a
-// held end's, then a held tangency's, then any other, the cuts' order the bound on a tie
+// ---- one cutter per new end (Fable, 2026-10-30 and 2026-12-17; the note's §4): of cuts at
+// one place, a held end's, then a held tangency's, then a crossing's, then a contact's or an
+// overlap's end's, the cuts' order the bound on a tie
 
 /// Line a0000000 from p0 (0, 10) to p4 (20, 10), edge tangent (k0, the circle on its right)
 /// to `circle`, of radius 10 about z0 (`x`, 0), which it touches at (`x`, 10); and
@@ -3215,6 +3216,134 @@ fn a_crossing_goes_before_a_circle_touching_a_trimmed_arc() {
             id: id("k0000009"),
             form: on("n0000000", "d0000000"),
         }]
+    );
+}
+
+/// The single `on` a trim at one place of `trimmed` (picked at `pick`) makes of its new end
+/// n0000000 (k0000009), which goes at `place`.
+#[track_caller]
+fn joined_at(before: &Document, trimmed: &str, pick: [f64; 2], place: [f64; 2]) -> Form {
+    let done = trim(
+        sketch_of(before),
+        &id(trimmed),
+        pick,
+        &ids(&["n0000000", "k0000009"]),
+    )
+    .unwrap();
+    let sketch = gated(before, &done);
+    near(&sketch, "n0000000", place);
+    let [only] = &sketch.constraints[..] else {
+        panic!("{:?}", sketch.constraints);
+    };
+    assert_eq!(only.id, id("k0000009"));
+    only.form.clone()
+}
+
+#[test]
+fn a_crossing_goes_before_an_overlaps_end_at_one_place() {
+    // b0000000 lies along the line from (8, 0) to (16, 0), held to nothing; the upright
+    // d0000000 crosses the line at (8, 0) (t = 80/320, exactly). Picked at (4, 0): b's end
+    // and d's crossing are one place, b first in the cuts' order, but an `on` of b holds the
+    // end on the line's own carrier, so d is taken.
+    let (upright_points, upright_line) = upright('d', 8.0);
+    let mut points = vec![point("b0000001", 8.0, 0.0), point("b0000002", 16.0, 0.0)];
+    points.extend(upright_points);
+    let before = a_line(
+        &points,
+        &[line("b0000000", "b0000001", "b0000002"), upright_line],
+        "",
+        "",
+    );
+    assert_eq!(
+        joined_at(&before, "a0000000", [4.0, 0.0], [8.0, 0.0]),
+        on("n0000000", "d0000000")
+    );
+}
+
+#[test]
+fn a_crossing_goes_before_an_arcs_end_on_the_trimmed_arcs_own_circle() {
+    // The arc a0000000 about the origin, radius 5, from (0, −5) to (0, 5) through (5, 0);
+    // the arc b0000000 on its circle from −45° to (5, 0), held to nothing; the line
+    // d0000000 from (3, 0) to (7, 0) crosses a there, square (its other crossing, (−5, 0),
+    // past its span). Picked at 45°: b's end and d's crossing are one place, b first in the
+    // cuts' order, but b lies along a's circle, so d is taken.
+    let half = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let before = doc(
+        &[
+            point("z0000000", 0.0, 0.0),
+            point("p0000000", 0.0, -5.0),
+            point("p0000004", 0.0, 5.0),
+            point("b0000001", half, -half),
+            point("b0000002", 5.0, 0.0),
+            point("d0000001", 3.0, 0.0),
+            point("d0000002", 7.0, 0.0),
+        ]
+        .join(", "),
+        &line("d0000000", "d0000001", "d0000002"),
+        "",
+        &[
+            arc("a0000000", "z0000000", "p0000000", "p0000004"),
+            arc("b0000000", "z0000000", "b0000001", "b0000002"),
+        ]
+        .join(", "),
+        "",
+    );
+    assert_eq!(
+        joined_at(&before, "a0000000", [half, half], [5.0, 0.0]),
+        on("n0000000", "d0000000")
+    );
+}
+
+#[test]
+fn a_circles_crossing_goes_before_a_circles_contact_on_a_trimmed_arc() {
+    // The arc a0000000 about the origin, radius 5, from (0, −5) to (0, 5). The circle
+    // c0000000 about (8, 0), radius 3, touches it at (5, 0); the circle e0000000 about
+    // (2, 4), radius 5 (3² + 4² = 5²), crosses it there and at (−3, 4), past its span.
+    // Picked at 45°: e is taken, though c comes first in the cuts' order.
+    let before = doc(
+        &[
+            point("z0000000", 0.0, 0.0),
+            point("p0000000", 0.0, -5.0),
+            point("p0000004", 0.0, 5.0),
+            point("y0000000", 8.0, 0.0),
+            point("x0000000", 2.0, 4.0),
+        ]
+        .join(", "),
+        "",
+        &[
+            circle("c0000000", "y0000000", 3.0),
+            circle("e0000000", "x0000000", 5.0),
+        ]
+        .join(", "),
+        &arc("a0000000", "z0000000", "p0000000", "p0000004"),
+        "",
+    );
+    let half = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert_eq!(
+        joined_at(&before, "a0000000", [half, half], [5.0, 0.0]),
+        on("n0000000", "e0000000")
+    );
+}
+
+#[test]
+fn a_circles_crossing_goes_before_a_circles_contact_on_a_trimmed_line() {
+    // The line from (0, 0) to (32, 0). The circle c0000000 about (10, 3), radius 3, touches
+    // it at (10, 0); the circle e0000000 about (13, 4), radius 5, crosses it at (10, 0) and
+    // (16, 0) (4 from the line, half-chord 3, exactly). Picked at (4, 0): the new end at
+    // (10, 0), on e, though c comes first in the cuts' order.
+    let before = a_line(
+        &[point("y0000000", 10.0, 3.0), point("x0000000", 13.0, 4.0)],
+        &[],
+        &[
+            circle("c0000000", "y0000000", 3.0),
+            circle("e0000000", "x0000000", 5.0),
+        ]
+        .join(", "),
+        "",
+    );
+    assert_eq!(
+        joined_at(&before, "a0000000", [4.0, 0.0], [10.0, 0.0]),
+        on("n0000000", "e0000000")
     );
 }
 
