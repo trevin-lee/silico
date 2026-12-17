@@ -39,10 +39,10 @@
 //! one arrow stands at half its length, its value moving by twice its end's move; a two-sided
 //! extent has one for each length, the second's against the sweep. Through all has none.
 //! Where each length ends, and the way the sweep goes, are the core's
-//! ([`silico_core::sketch_feature::prism`], of the extent the dialog's fields read as, by the reader a
-//! feature's extent is read by, [`silico_core::document::read_extent`]): the rule the rebuild's
-//! prism step reads, so an arrow stands where the preview builds. While a field the extent shows
-//! doesn't read, there's no distance arrow, as there's no sweep to build.
+//! ([`silico_core::sketch_feature::prism`], of the extent the dialog's fields read as, by the
+//! reader a feature's extent is read by, [`silico_core::document::read_extent`]): the rule the
+//! rebuild's prism step reads, so an arrow stands where the preview builds. While a field the
+//! extent shows doesn't read, there's no distance arrow, as there's no sweep to build.
 //! Revolve's and groove's angle would take Fusion's angle widget, not an arrow: none is drawn.
 //!
 //! **The flip arrow** is Fusion's direction input's (docs/ux/fusion.md, *Feature dialogs*: "a
@@ -130,8 +130,8 @@ pub struct Handles {
     /// pocket, the other way when reversed (docs/design/m3.6-sketch-features.md, *Directions*).
     pub direction: [f64; 3],
     /// A distance arrow for each of the extent's lengths above 0, at its end of the core's
-    /// prism ([`silico_core::sketch_feature::prism`]); none while a field the extent shows doesn't read,
-    /// as the extent the core would read is then none. A length that reads but isn't above 0
+    /// prism ([`silico_core::sketch_feature::prism`]); none while a field the extent shows doesn't
+    /// read, as the extent the core would read is then none. A length that reads but isn't above 0
     /// still reads as an extent (the gate refuses it later, as it does a typed one), so the
     /// other length keeps its arrow; it has none of its own, a sweep of no length having no
     /// end to drag away from the profile.

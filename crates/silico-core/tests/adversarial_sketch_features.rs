@@ -1,5 +1,5 @@
 //! break-it on M3.6 step (i): pad, pocket, revolve, and groove in the document (reader,
-//! canonical writer, schema), the gate's rules for them, and `sweep::check_axis_length`
+//! canonical writer, schema), the gate's rules for them, and `sketch_feature::check_axis_length`
 //! (docs/design/m3.6-sketch-features.md, S1 and S6). Hostile inputs: extreme and
 //! negative numbers, duplicate keys, huge strings, near-miss axis spellings, the reader
 //! and the schema disagreeing, every in-memory value through write then read, odd

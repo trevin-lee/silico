@@ -118,7 +118,7 @@ pub enum OpCode {
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
 /// pocket's, revolve's, or groove's profile, or a feature's last step, its only one for any
-/// other feature, and a sweep feature's fuse or cut.
+/// other feature, and a sketch feature's fuse or cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
     Sweep,
@@ -245,7 +245,7 @@ impl OpCode {
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, helix
+    /// Whether it's a sketch feature's (a pad's, pocket's, revolve's, groove's, helix's, helix
     /// cut's, sweep's, or sweep cut's), a hole's, whose revolution of its profile is a sweep
     /// too, or a loft's or loft cut's: the only tools a pattern copies (N10: a copy marked `C`
     /// is of one), each named in one level, a sweep's and a hole's from its profile (a sweep
@@ -287,7 +287,7 @@ impl OpCode {
     /// fuse, and a pocket's or groove's cut, bite both their base and their own sweep: its
     /// elements already say the feature and its type, and nothing else operates on it. A
     /// sweep keeps neither side of its profile, which is in no solid. A pattern's or mirror's
-    /// steps bite every input, base and copies, as a sweep feature's boolean bites its own
+    /// steps bite every input, base and copies, as a sketch feature's boolean bites its own
     /// sweep (N10): a copy's side is fixed by its letter and its tool's type word, never by
     /// an `I`. A sketch's faces are named by their IDs, never through this; outside, were
     /// they asked.
@@ -322,7 +322,7 @@ impl OpCode {
         }
     }
 
-    /// FreeCAD's op code (`TopoShapeOpCode.h`). A sweep feature writes its sweep's
+    /// FreeCAD's op code (`TopoShapeOpCode.h`). A sketch feature writes its sweep's
     /// (`XTR`, `RVL`) for every element it names, its fuse's or cut's too, where FreeCAD
     /// writes `FUS` or `CUT` for those: one word names every step of the feature (S4), so
     /// FreeCAD's form, held for comparison and FreeCAD's orders, says the feature's.

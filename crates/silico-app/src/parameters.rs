@@ -15,8 +15,8 @@
 //! document holds it at the tab's revision ([`FeatureRead`]: `text` of the feature, at that
 //! revision by number, so the read never reads the file and never reloads it), read off
 //! the UI thread as its dialog's is; its extent read by the core's reader
-//! ([`read_extent`]), and a sweep's way by the core's rule ([`sketch_feature::prism_direction`]), as
-//! the dialog's arrows read them (`crate::arrow`).
+//! ([`read_extent`]), and a sweep's way by the core's rule ([`sketch_feature::prism_direction`]),
+//! as the dialog's arrows read them (`crate::arrow`).
 
 use eframe::egui::Color32;
 use silico_core::command::sketch::SketchRead;
@@ -618,8 +618,8 @@ fn direction_words(
 }
 
 /// A sweep's way flipped or not (`reversed`), as its Direction says it: its word
-/// ([`direction_word`]), then the way the core's rule gives ([`sketch_feature::prism_direction`]) as
-/// a signed axis or its components ([`way_words`]) once its sketch's `normal` is known
+/// ([`direction_word`]), then the way the core's rule gives ([`sketch_feature::prism_direction`])
+/// as a signed axis or its components ([`way_words`]) once its sketch's `normal` is known
 /// (`Normal (−Y)`); its word alone before. What the parameters pane's Direction row and the
 /// pad dialog's Direction's tooltips (`crate::dialog::direction_choices`) both say.
 pub(crate) fn way_said(kind: SketchFeature, reversed: bool, normal: Option<[f64; 3]>) -> String {

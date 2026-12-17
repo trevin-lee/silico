@@ -878,20 +878,20 @@ pub fn result_holds(kind: impl Into<Sketched>, before: &Measured, after: &Measur
 /// takes from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sketched {
-    Sweep(SketchFeature),
+    SketchFeature(SketchFeature),
     Loft { adds: bool },
 }
 
 impl From<SketchFeature> for Sketched {
     fn from(kind: SketchFeature) -> Self {
-        Sketched::Sweep(kind)
+        Sketched::SketchFeature(kind)
     }
 }
 
 impl Changes for Sketched {
     fn word(self) -> &'static str {
         match self {
-            Sketched::Sweep(kind) => Changes::word(kind),
+            Sketched::SketchFeature(kind) => Changes::word(kind),
             Sketched::Loft { adds: true } => "loft",
             Sketched::Loft { adds: false } => "loft_cut",
         }
@@ -899,14 +899,14 @@ impl Changes for Sketched {
 
     fn adds(self) -> bool {
         match self {
-            Sketched::Sweep(kind) => Changes::adds(kind),
+            Sketched::SketchFeature(kind) => Changes::adds(kind),
             Sketched::Loft { adds } => adds,
         }
     }
 
     fn when_lost(self) -> &'static str {
         match self {
-            Sketched::Sweep(kind) => kind.when_lost(),
+            Sketched::SketchFeature(kind) => kind.when_lost(),
             Sketched::Loft { adds: true } => "OCCT lost both shapes: move a section slightly",
             Sketched::Loft { adds: false } => {
                 "move the sections, so the loft cut leaves some of its base"
@@ -916,7 +916,7 @@ impl Changes for Sketched {
 
     fn when_parted(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_parted(),
+            Sketched::SketchFeature(kind) => kind.when_parted(),
             Sketched::Loft { adds: true } => {
                 "move the sections so the loft reaches its base, or loft with no base".to_owned()
             }
@@ -928,7 +928,7 @@ impl Changes for Sketched {
 
     fn when_too_small(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_too_small(),
+            Sketched::SketchFeature(kind) => kind.when_too_small(),
             Sketched::Loft { adds: true } => {
                 "make the loft larger, or make it on a smaller part".to_owned()
             }
@@ -940,7 +940,7 @@ impl Changes for Sketched {
 
     fn when_unchanged(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_unchanged(),
+            Sketched::SketchFeature(kind) => kind.when_unchanged(),
             Sketched::Loft { adds: true } => {
                 "if the loft lies inside its base, move its sections so it reaches out of it"
                     .to_owned()

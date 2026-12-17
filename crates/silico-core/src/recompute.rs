@@ -295,8 +295,8 @@ pub enum FeatureOutcome {
     /// The kernel refused one of its steps, or the rebuild refused it before any: why,
     /// naming the feature. A pad, pocket, revolve, or groove whose sketch solved but makes
     /// no profile fails with one error, its elements the sketch's at fault, the profile's
-    /// refusals its cause ([`crate::sketch_feature::unprofiled`]; docs/design/m3.6-sketch-features.md,
-    /// S3).
+    /// refusals its cause ([`crate::sketch_feature::unprofiled`];
+    /// docs/design/m3.6-sketch-features.md, S3).
     Failed(Error),
     /// References it holds (a fillet's or chamfer's edges, by name) name nothing it can
     /// use: each broken one's `reference_broken` error, in the order the feature holds them
@@ -436,7 +436,7 @@ struct FeatureNaming {
     how: Naming,
     /// The features whose solids it's made from, by index.
     uses: Vec<usize>,
-    /// Its own steps' results, in order: the last its solid, and a sweep feature's faces
+    /// Its own steps' results, in order: the last its solid, and a sketch feature's faces
     /// and sweep before it, which it's named from too.
     steps: Vec<Arc<Built>>,
 }
@@ -3282,6 +3282,8 @@ impl Step {
                 orientation,
                 placement,
             } => {
+                // "path-sweep", its interim name's word, stays: a key's text keys the rebuild
+                // cache, and another word would miss every step already kept.
                 let mut line = format!(
                     "path-sweep {faces} {}{} path",
                     match orientation {
@@ -3587,8 +3589,8 @@ struct Plan {
     document: Arc<Checked>,
     /// Each sketch to solve, in timeline order: its feature, and its solve's key.
     sketches: Vec<(FeatureId, Key)>,
-    /// Each sweep feature's own check of its result, by ID, until its `Planned` takes it.
-    checks_of: BTreeMap<FeatureId, SweepCheck>,
+    /// Each sketch feature's own check of its result, by ID, until its `Planned` takes it.
+    checks_of: BTreeMap<FeatureId, SketchFeatureCheck>,
     /// Each step's features (those whose own steps hold it), by index: a step is run while
     /// one of them may still be built.
     owners: BTreeMap<Key, Vec<usize>>,
@@ -3604,15 +3606,15 @@ struct Plan {
 }
 
 /// A pad's, pocket's, revolve's, or groove's fuse or cut: its feature, what it is, and its
-/// base, for `sweep::check_result`.
+/// base, for `sketch_feature::check_result`.
 #[derive(Debug, Clone)]
-struct SweepCheck {
+struct SketchFeatureCheck {
     feature: FeatureId,
     kind: crate::sketch_feature::Sketched,
     base: FeatureId,
 }
 
-/// What a feature's result is checked for once it's built: a sweep feature's one solid and
+/// What a feature's result is checked for once it's built: a sketch feature's one solid and
 /// change of volume (design S5, S7), or an M2 boolean's one solid (D2) and change of volume
 /// (S7's rule). Each feature's own,
 /// decided when its outcome is (`model`), from its solid's stored measures and history and
@@ -3621,7 +3623,7 @@ struct SweepCheck {
 /// first feature's, or none where the step was had another way (the review proved both).
 #[derive(Debug, Clone)]
 enum Check {
-    Sweep(SweepCheck),
+    SketchFeature(SketchFeatureCheck),
     Boolean {
         op: BooleanOp,
         base: FeatureId,
@@ -3859,8 +3861,8 @@ struct PatternPlan {
     check: Option<Arc<PatternCheck>>,
 }
 
-/// What a sweep feature's plan came to.
-enum SweepPlan {
+/// What a sketch feature's plan came to.
+enum SketchFeaturePlan {
     /// Its steps, and how its elements are named.
     Steps(Vec<Key>, Arc<SketchFeatureNaming>),
     /// Refused before any step: its sketch's profile, or regions, or its axis.
@@ -3875,12 +3877,12 @@ enum SweepPlan {
 /// direction, and axis worked out from the sketch's plane and the extent, from the
 /// document's integers, so each is exact or rounded once (design S3).
 ///
-/// A pad's or pocket's is [`crate::sketch_feature::prism`]'s, the rule the app's arrows read too; an
-/// origin plane's normal is a unit axis, so a length along it is exact, and a face frame's
+/// A pad's or pocket's is [`crate::sketch_feature::prism`]'s, the rule the app's arrows read too;
+/// an origin plane's normal is a unit axis, so a length along it is exact, and a face frame's
 /// is rounded once. `through_all` sweeps from the plane through all of the base. A revolve
 /// turns right-handed about its axis (left-handed `reversed`), its angle by FreeCAD's
 /// conversion, `symmetric` from minus half of it.
-fn sweep_step(
+fn prism_or_revolution_step(
     feature: &crate::document::Feature,
     plane: silico_protocol::SketchPlane,
     axis: Option<([f64; 2], [f64; 2])>,
@@ -3942,7 +3944,7 @@ fn sweep_step(
 }
 
 /// A helix's sweep of `faces`, as `helix` says, its axis placed on its sketch's `plane` as a
-/// revolve's is ([`sweep_step`]): its direction the sketch's along the plane's axes,
+/// revolve's is ([`prism_or_revolution_step`]): its direction the sketch's along the plane's axes,
 /// normalized on a face frame, and never negated, the kernel taking `reversed` itself.
 fn helix_step(
     plane: silico_protocol::SketchPlane,
@@ -3991,7 +3993,7 @@ fn sketch_key(id: &FeatureId, sketch: &crate::document::Sketch) -> Key {
 }
 
 /// How a feature's solid's elements are named: a primitive's by their numbers (a move
-/// keeps them), an operation's from its history, and a sweep feature's from its sketch's
+/// keeps them), an operation's from its history, and a sketch feature's from its sketch's
 /// IDs and its steps' histories (design S4).
 #[derive(Debug, Clone)]
 enum Naming {
@@ -4127,7 +4129,7 @@ struct CopyNaming {
     instances: Arc<[Instance]>,
 }
 
-/// How a pattern's original's tool is named: a sweep feature's sweep step, a hole's
+/// How a pattern's original's tool is named: a sketch feature's sweep step, a hole's
 /// revolution, named for each of its points, each copied in every instance (its points in
 /// ID order, the first's tool unmoved, docs/ports/hole.md, section 7.7), or a loft's loft.
 #[derive(Debug)]
@@ -4528,17 +4530,17 @@ impl Plan {
                                 .and_then(|path| document.place(path)),
                         )
                         .collect();
-                    let planned = plan.sweep(document, feature, kind, &uses, swept);
+                    let planned = plan.sketch_feature(document, feature, kind, &uses, swept);
                     match planned {
-                        SweepPlan::Steps(steps, naming) => {
+                        SketchFeaturePlan::Steps(steps, naming) => {
                             own = steps;
                             Some(Naming::SketchFeature(naming))
                         }
-                        SweepPlan::Refused(error) => {
+                        SketchFeaturePlan::Refused(error) => {
                             refused = Some(error);
                             None
                         }
-                        SweepPlan::Waits => None,
+                        SketchFeaturePlan::Waits => None,
                     }
                 }
             };
@@ -4644,7 +4646,7 @@ impl Plan {
                     },
                     Made::Pattern(_) => pattern_check.map(Check::Pattern),
                     Made::Hole => hole_check.map(Check::Hole),
-                    _ => plan.checks_of.remove(&feature.id).map(Check::Sweep),
+                    _ => plan.checks_of.remove(&feature.id).map(Check::SketchFeature),
                 },
                 suppressed: false,
             });
@@ -4692,26 +4694,26 @@ impl Plan {
     /// feature planned), whose base is `uses` (if it has one), its sketch solved in
     /// `swept` (design S3): the checks its solved sketch must pass before any kernel step
     /// (S5, S6), then its faces, its sweep, and, with a base, its fuse or cut.
-    fn sweep(
+    fn sketch_feature(
         &mut self,
         document: &Checked,
         feature: &crate::document::Feature,
         kind: SketchFeature,
         uses: &[usize],
         swept: &BTreeMap<FeatureId, Swept>,
-    ) -> SweepPlan {
+    ) -> SketchFeaturePlan {
         let operation = &feature.operation;
         // A sketch that didn't solve blocks it; one that made no profile fails it.
         let Some((sketch, solved)) = operation
             .sketch()
             .and_then(|sketch| swept.get(sketch).map(|solved| (sketch, solved)))
         else {
-            return SweepPlan::Waits;
+            return SketchFeaturePlan::Waits;
         };
         let profile = match &solved.profile {
             Ok(profile) => profile,
             Err(refused) => {
-                return SweepPlan::Refused(crate::sketch_feature::unprofiled(
+                return SketchFeaturePlan::Refused(crate::sketch_feature::unprofiled(
                     &feature.id,
                     kind,
                     sketch,
@@ -4721,7 +4723,7 @@ impl Plan {
         };
         if let Err(error) = crate::sketch_feature::check_regions(&feature.id, kind, sketch, profile)
         {
-            return SweepPlan::Refused(error);
+            return SketchFeaturePlan::Refused(error);
         }
         let mut axis = None;
         if matches!(kind, SketchFeature::Revolve | SketchFeature::Groove) {
@@ -4729,7 +4731,7 @@ impl Plan {
                 crate::sketch_feature::check_axis(document, &feature.id, &solved.solution, profile);
             match checked {
                 Ok(line) => axis = Some((line.origin, line.direction)),
-                Err(error) => return SweepPlan::Refused(error),
+                Err(error) => return SketchFeaturePlan::Refused(error),
             }
         }
         // The sketch's plane as resolved: an origin plane's, or its face's frame. A sketch on
@@ -4739,14 +4741,14 @@ impl Plan {
             .and_then(|at| self.features.get(at))
             .and_then(|planned| planned.plane(&profile.plane))
         else {
-            return SweepPlan::Waits;
+            return SketchFeaturePlan::Waits;
         };
         // A helix is checked on its plane, which its steepness's box is taken in.
         let mut helix = None;
         if matches!(kind, SketchFeature::Helix | SketchFeature::HelixCut) {
             match crate::helix::check(document, &feature.id, &solved.solution, profile, plane) {
                 Ok(checked) => helix = Some(checked),
-                Err(error) => return SweepPlan::Refused(error),
+                Err(error) => return SketchFeaturePlan::Refused(error),
             }
         }
         // A sweep's path, read from its sketch and placed against the profile (§7).
@@ -4757,8 +4759,8 @@ impl Plan {
                     let (naming, placed, orientation) = *placed;
                     along = Some((naming, (placed, orientation)));
                 }
-                PathPlan::Refused(error) => return SweepPlan::Refused(error),
-                PathPlan::Waits => return SweepPlan::Waits,
+                PathPlan::Refused(error) => return SketchFeaturePlan::Refused(error),
+                PathPlan::Waits => return SketchFeaturePlan::Waits,
             }
         }
         // The base's solid, if it has one: a base that can't be planned has failed, and
@@ -4766,7 +4768,7 @@ impl Plan {
         let base = match uses.first() {
             Some(&b) => match self.features.get(b).and_then(Planned::key) {
                 Some(key) => Some((b, key)),
-                None => return SweepPlan::Waits,
+                None => return SketchFeaturePlan::Waits,
             },
             None => None,
         };
@@ -4783,10 +4785,12 @@ impl Plan {
                     placement: placed.placement,
                 }
             }
-            (None, None) => match sweep_step(feature, plane, axis, faces, base.map(|b| b.1)) {
-                Ok(step) => step,
-                Err(error) => return SweepPlan::Refused(error),
-            },
+            (None, None) => {
+                match prism_or_revolution_step(feature, plane, axis, faces, base.map(|b| b.1)) {
+                    Ok(step) => step,
+                    Err(error) => return SketchFeaturePlan::Refused(error),
+                }
+            }
         };
         let sweep = self.add(step, &feature.id);
         let mut steps = vec![faces, sweep];
@@ -4807,7 +4811,7 @@ impl Plan {
             if let Some(base_id) = self.feature_id(b).cloned() {
                 self.checks_of.insert(
                     feature.id.clone(),
-                    SweepCheck {
+                    SketchFeatureCheck {
                         feature: feature.id.clone(),
                         kind: kind.into(),
                         base: base_id,
@@ -4818,7 +4822,7 @@ impl Plan {
         }
         let mut naming = SketchFeatureNaming::of(kind, sketch, profile, faces);
         naming.path = path_naming;
-        SweepPlan::Steps(steps, Arc::new(naming))
+        SketchFeaturePlan::Steps(steps, Arc::new(naming))
     }
 
     /// The path of `feature`, a sweep or sweep cut whose profile, `profile`, is its sketch's
@@ -5066,7 +5070,7 @@ impl Plan {
             if let Some(base_id) = self.feature_id(b).cloned() {
                 self.checks_of.insert(
                     feature.id.clone(),
-                    SweepCheck {
+                    SketchFeatureCheck {
                         feature: feature.id.clone(),
                         kind: crate::sketch_feature::Sketched::Loft { adds },
                         base: base_id,
@@ -5586,7 +5590,7 @@ impl Plan {
                     &measured_of(built)?,
                 ))
             }
-            Check::Sweep(sweep) => Some(crate::sketch_feature::result_holds(
+            Check::SketchFeature(sweep) => Some(crate::sketch_feature::result_holds(
                 sweep.kind,
                 &before()?,
                 &measured_of(built)?,
@@ -5786,7 +5790,7 @@ impl Plan {
                     _ => None,
                 });
         }
-        let Some(Check::Sweep(_) | Check::Hole(_)) = &planned.check else {
+        let Some(Check::SketchFeature(_) | Check::Hole(_)) = &planned.check else {
             return None;
         };
         let key = planned.key()?;
@@ -6003,7 +6007,7 @@ impl Plan {
                 sources.insert(i, MapSource::Named(map));
                 continue;
             }
-            // Every one of its own steps, since a sweep feature's map is named from each
+            // Every one of its own steps, since a sketch feature's map is named from each
             // (design S3, MA1): the first not built yet is waited for (a cache can hold the
             // last without the others, which the schedule then runs: they're planned).
             let mut steps = Vec::with_capacity(planned.steps.len() + planned.tools.len());
@@ -9991,7 +9995,7 @@ fn naming(
 }
 
 /// Feature `id`'s element map, as `how` names it: a primitive's by its numbers, an
-/// operation's from its inputs' maps and its last step's history, and a sweep feature's in
+/// operation's from its inputs' maps and its last step's history, and a sketch feature's in
 /// three passes, one a step (design S3): its sketch's faces (that map kept in `known` by its
 /// own key, so features sharing a sketch name it once), their sweep, and, with a base, its
 /// fuse or cut of the base's map and the sweep's. `steps` are the feature's own steps'
@@ -10169,7 +10173,7 @@ fn hole_tools(
 /// The map of feature `id`'s sweep of its sketch's profile's faces (S3's second pass): the
 /// faces' map, kept in `known` by its own key, so features sharing a sketch name it once,
 /// from `faces`, the faces step's history, then the sweep's from it by `swept`, the sweep's.
-/// A sweep feature's names pass through it, and a pattern's copies of the feature's tool
+/// A sketch feature's names pass through it, and a pattern's copies of the feature's tool
 /// are named from it (N10).
 fn swept_map(
     id: &FeatureId,
@@ -10272,7 +10276,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
     if let Naming::Hole(hole) = how {
         hole_naming_hash(&mut hash, hole);
     }
-    // A sweep feature's names come from its sketch's IDs too, which its steps' keys leave
+    // A sketch feature's names come from its sketch's IDs too, which its steps' keys leave
     // out (design S3): two profiles alike but for an ID make one faces step and two maps.
     if let Naming::SketchFeature(sweep) = how {
         sketch_feature_naming_hash(&mut hash, sweep);
@@ -10312,7 +10316,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
 /// `outcome`, `planned`'s, as its result's check decides it (`Check`): a built feature
 /// whose solid fails it is failed, in its own words, so what uses it is blocked on it. Read
 /// from the solid's stored summary and history and its base's (`features`, decided before
-/// it), the same whether the solid was made, kept, or read from the cache. A sweep feature's
+/// it), the same whether the solid was made, kept, or read from the cache. A sketch feature's
 /// solid that couldn't be measured can't be checked, and fails with why (`unmeasured`); an
 /// M2 boolean's is built unchecked for its change, and says why, as before S7's rule reached
 /// M2 booleans. A solid with no measure and no word why is Silico's fault, and fails as one
@@ -10381,17 +10385,19 @@ fn checked(
                     Err(Unmeasured::Bug(error)) => Err(error),
                 })
         }
-        Check::Sweep(sweep) => measures()
-            .map_err(Unmeasured::error)
-            .and_then(|(before, after)| {
-                crate::sketch_feature::check_result(
-                    &sweep.feature,
-                    sweep.kind,
-                    &sweep.base,
-                    &before,
-                    &after,
-                )
-            }),
+        Check::SketchFeature(sweep) => {
+            measures()
+                .map_err(Unmeasured::error)
+                .and_then(|(before, after)| {
+                    crate::sketch_feature::check_result(
+                        &sweep.feature,
+                        sweep.kind,
+                        &sweep.base,
+                        &before,
+                        &after,
+                    )
+                })
+        }
         Check::Hole(hole) => measures()
             .map_err(Unmeasured::error)
             .and_then(|(before, after)| {
@@ -13265,7 +13271,7 @@ mod tests {
         );
     }
 
-    /// A sweep feature's naming key, pinned as the others are (the milestone's mutants:
+    /// A sketch feature's naming key, pinned as the others are (the milestone's mutants:
     /// no test held its arm, so its op code's byte could be anything): the scheme's line,
     /// the step's key, the ID, 1 + the sweep's op code (a pad's, 5, so 6), its faces' naming
     /// key, then the inputs'. Computed by hand with Python's hashlib from bytes chosen here
@@ -13734,7 +13740,7 @@ mod tests {
         );
         let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "features": [{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []}, {"id": "r0000001", "type": "revolve", "v": 1, "name": "R", "sketch": "s0000001", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}}]}"#;
         let document = crate::document::read(text.as_bytes()).unwrap();
-        let step = sweep_step(
+        let step = prism_or_revolution_step(
             &document.features[1],
             plane,
             Some(([0.0, 0.0], [half, half])),
@@ -13757,7 +13763,7 @@ mod tests {
         silico_protocol::check_revolution(origin, direction, start, angle).unwrap();
         assert!(silico_protocol::check_revolution(origin, raw, start, angle).is_err());
         // On an origin plane, the direction is the line's own, exactly.
-        let Step::Revolution { direction, .. } = sweep_step(
+        let Step::Revolution { direction, .. } = prism_or_revolution_step(
             &document.features[1],
             silico_protocol::SketchPlane::Xy,
             Some(([0.0, 0.0], [half, half])),

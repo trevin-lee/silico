@@ -763,7 +763,7 @@ fn a_revolves_axis_line_whose_ends_solve_to_one_point_is_refused_with_no_kernel_
     // see. Stored apart, (0, 5) and (0, 6); the fake solves the second where the first is
     // (the only point at y = 6). M3.4's solve refuses geometry of no size first, naming the
     // line, so the revolve is blocked on its sketch, and nothing reaches the kernel;
-    // `sweep::check_axis_length`, which recompute asks next, is held to the same rule by
+    // `sketch_feature::check_axis_length`, which recompute asks next, is held to the same rule by
     // its own tests (tests/sweep_axis.rs).
     let sketch = r#"{"id": "ssssssss", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{"id": "pa000001", "x": 1, "y": 0, "construction": false}, {"id": "pa000002", "x": 3, "y": 0, "construction": false}, {"id": "pa000003", "x": 3, "y": 2, "construction": false}, {"id": "pb000001", "x": 0, "y": 5, "construction": false}, {"id": "pb000002", "x": 0, "y": 6, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000001", "construction": false}, {"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": true}], "circles": [], "arcs": [], "constraints": []}"#;
     let sketches = FakeSketches::new();
@@ -1211,7 +1211,7 @@ fn a_sweep_features_fingerprint_is_written_and_its_drift_found() {
 
 #[test]
 fn a_fillet_of_a_pads_edge_by_name_is_resolved_from_the_pads_steps() {
-    // MA1 with a sweep feature (design S3): the fillet's step names its base's map from the
+    // MA1 with a sketch feature (design S3): the fillet's step names its base's map from the
     // pad's three steps' results (faces, prism, fuse) and rounds the edge the name finds.
     let engine = engine();
     let fillet = r#"{"id": "ffffffff", "type": "fillet", "v": 1, "name": "F", "base": "pppppppp", "edges": ["pppppppp.pad.Edge(G ssssssss.sketch.Edge.na000003)"], "radius": 0.5}"#;

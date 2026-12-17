@@ -75,7 +75,7 @@ impl ElementMap {
     /// (docs/design/m3.6-sketch-features.md, S4: `p.pad.Face(G s.sketch.Edge.c)`, a side;
     /// `p.pad.Face(M s.sketch.Face1)`, the bottom; `p.pad.Face(G s.sketch.Face1)`, the top).
     /// The feature's fuse or cut then names its solid from its base's map and this one
-    /// ([`ElementMap::operation`], whose every input a sweep feature bites).
+    /// ([`ElementMap::operation`], whose every input a sketch feature bites).
     pub fn swept(
         feature: FeatureId,
         operation: OpCode,
@@ -353,7 +353,7 @@ impl ElementMap {
     ///
     /// A tool's copy takes the original's sweep step's map ([`ElementMap::swept`]), whose
     /// every element is the sweep's own: its last step's map also holds its base's names,
-    /// which aren't the tool's (on another sweep feature, of a sweep's type word, so no
+    /// which aren't the tool's (on another sketch feature, of a sweep's type word, so no
     /// rule of a name's can tell them from the tool's). Each name is held to the parser's
     /// rule too ([`Copied::wraps`]), so the map never holds a name a reference to it can't
     /// store: a tool's copy leaves out a name that isn't a sweep's, and a solid's copy a
@@ -495,7 +495,7 @@ impl Builder {
 
     /// Whether input `input`, of map `map`, is a copy this step places ([`ElementMap::copy`]):
     /// a pattern's or mirror's step's every input after its base (input 0, its base's map or
-    /// the step before's), each of this feature's own. A sweep feature's sweep, of its own
+    /// the step before's), each of this feature's own. A sketch feature's sweep, of its own
     /// feature and type too, is no copy: its step copies nothing.
     fn is_copy(&self, map: &ElementMap, input: usize) -> bool {
         input > 0 && self.operation.directions().is_some() && map.feature() == &self.map.feature

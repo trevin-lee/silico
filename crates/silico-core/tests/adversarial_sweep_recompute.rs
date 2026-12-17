@@ -752,7 +752,12 @@ mod axis_reach {
             let across = (d[0] * chord[1] - d[1] * chord[0]).abs();
             prop_assume!((gap - TOL).abs() > 1e-12 && (across - TOL).abs() > 1e-12);
             let slender = gap <= TOL && across > TOL;
-            let got = silico_core::sketch_feature::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile);
+            let got = silico_core::sketch_feature::check_axis_turn(
+                &document,
+                &id("rrrrrrrr"),
+                &solution,
+                &profile,
+            );
             match got {
                 Err(error) if error.message().contains("crosses its profile") => {
                     prop_assert!(crossing, "refused, but sampled {low} .. {high}: {}", error.message());

@@ -537,7 +537,7 @@ fn chain<'a>(
             | Operation::Revolve { base, .. }
             | Operation::Helix { base, .. }
             | Operation::Loft { base, .. }
-            | Operation::PathSweep { base, .. } => base.as_ref().map(place).transpose()?,
+            | Operation::Sweep { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -549,7 +549,7 @@ fn chain<'a>(
             | Operation::Draft { base, .. }
             | Operation::Hole { base, .. }
             | Operation::LoftCut { base, .. }
-            | Operation::PathSweepCut { base, .. } => Some(place(base)?),
+            | Operation::SweepCut { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -1494,13 +1494,13 @@ fn part_design(
                 subtractive: matches!(feature.operation, Operation::LoftCut { .. }),
             }))
         }
-        Operation::PathSweep {
+        Operation::Sweep {
             sketch,
             path,
             orientation,
             ..
         }
-        | Operation::PathSweepCut {
+        | Operation::SweepCut {
             sketch,
             path,
             orientation,
@@ -1516,7 +1516,7 @@ fn part_design(
                     SweepOrientation::Follow => "Standard",
                     SweepOrientation::Fixed => "Fixed",
                 },
-                subtractive: matches!(feature.operation, Operation::PathSweepCut { .. }),
+                subtractive: matches!(feature.operation, Operation::SweepCut { .. }),
             }))
         }
         other => Err(format!(
