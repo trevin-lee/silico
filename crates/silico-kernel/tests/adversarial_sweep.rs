@@ -425,7 +425,7 @@ fn a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does() {
     // (GeomAdaptor_SurfaceOfRevolution::GetType, 7.9.3, `projlen <= TolConf`), the plane at
     // the height of the line's first point (`Plane()`, at `Value(0, 0)`: the side's start,
     // as the profile walks it). This profile's side from (0.000799059971328932,
-    // 0.00027368638808927955) to the axis at (0, 0.00027364531850900366) rises 4.1e-8, so
+    // 0.00027368638808927955) to the axis at (0, 0.00027364531850900366) rises h = 4.1e-8, so
     // its turn is a flat disc at its start's height, not the cone its ends span. The disc
     // is within h of the cone everywhere, so the solid is right to OCCT's 1e-7, and
     // FreeCAD's OCCT builds the same; but its volume isn't. The profile is walked
