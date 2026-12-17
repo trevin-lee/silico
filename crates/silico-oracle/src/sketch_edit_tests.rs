@@ -2234,6 +2234,8 @@ fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7(
         // Two rounds: touching outside or inside, one circle, or crossing.
         ("c4", "c1", true),
         ("c5", "c1", true),
+        ("c1", "c5", true),
+        ("c1", "c4", true),
         ("a1", "c1", true),
         ("c6", "c1", false),
         // Something it can't measure.
