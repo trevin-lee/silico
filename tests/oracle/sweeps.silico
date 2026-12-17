@@ -1,0 +1,927 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "unit_disc",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "unit_spine",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000001",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_simple_additive",
+      "sketch": "s0000001",
+      "path": "s0000002",
+      "orientation": "follow",
+      "note": "TestPipe.testSimpleAdditivePipeCase (S1): the circle r 1 on XY swept along the line 1 up z, a cylinder r 1 and 1 long: volume pi, area 2 pi (its wall) + 2 pi (its ends). Expected: volume 3.141592653589793; area 12.566370614359172; faces 3; edges 3; vertices 2; box -1.0 -1.0 0.0 1.0 1.0 1.0; center 0.0 0.0 0.5.",
+      "fingerprint": {"volume": 3.141593, "area": 12.566371, "center": [0, 0, 0.5], "bbox": [-1, -1, 0, 1, 1, 1], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "pipe_pad_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -5, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 5, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 5, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -5, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "sweep_subtractive_pad",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": 1, "reversed": false},
+      "note": "TestPipe.testSimpleSubtractivePipeCase's pad: the square 10 at the origin padded 1. Expected: volume 100.0; area 240.0; faces 6; edges 12; vertices 8; box -5.0 -5.0 0.0 5.0 5.0 1.0; center 0.0 0.0 0.5.",
+      "fingerprint": {"volume": 100, "area": 240, "center": [0, 0, 0.5], "bbox": [-5, -5, 0, 5, 5, 1], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "e0000002",
+      "type": "sweep_cut",
+      "v": 1,
+      "name": "sweep_simple_subtractive",
+      "base": "p0000001",
+      "sketch": "s0000001",
+      "path": "s0000002",
+      "orientation": "follow",
+      "note": "TestPipe.testSimpleSubtractivePipeCase (S2): S1's cylinder cut through the pad's middle: volume 100 - pi, area 240 - 2 pi (the two discs) + 2 pi (the bore), the box and centre the pad's; its two caps and four sides, the bore (7 faces), the pad's 12 edges, the bore's two circles and seam (15), and 8 + 2 vertices. Expected: volume 96.8584073464102; area 240.0; faces 7; edges 15; vertices 10; box -5.0 -5.0 0.0 5.0 5.0 1.0; center 0.0 0.0 0.5.",
+      "fingerprint": {"volume": 96.858407, "area": 240, "center": [0, 0, 0.5], "bbox": [-5, -5, 0, 5, 5, 1], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "unit_square",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 1, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 1, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000003",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_tnp",
+      "sketch": "s0000004",
+      "path": "s0000002",
+      "orientation": "follow",
+      "note": "TestTopologicalNamingProblem.testPartDesignElementMapPipe: the unit square at the origin along the unit spine, the unit cube. Expected: volume 1.0; area 6.0; faces 6; edges 12; vertices 8; box 0.0 0.0 0.0 1.0 1.0 1.0; center 0.5 0.5 0.5.",
+      "fingerprint": {"volume": 1, "area": 6, "center": [0.5, 0.5, 0.5], "bbox": [0, 0, 0, 1, 1, 1], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000005",
+      "type": "sketch",
+      "v": 1,
+      "name": "tnp_box_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000004", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "sweep_tnp_box",
+      "sketch": "s0000005",
+      "extent": {"type": "one_side", "length": 10, "reversed": false},
+      "note": "TestTopologicalNamingProblem.testPartDesignElementMapSubPipe's box, here a sketched pad: the square 10 padded 10. Expected: volume 1000.0; area 600.0; faces 6; edges 12; vertices 8; box 0.0 0.0 0.0 10.0 10.0 10.0; center 5.0 5.0 5.0.",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [5, 5, 5], "bbox": [0, 0, 0, 10, 10, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "e0000004",
+      "type": "sweep_cut",
+      "v": 1,
+      "name": "sweep_tnp_sub",
+      "base": "p0000002",
+      "sketch": "s0000004",
+      "path": "s0000002",
+      "orientation": "follow",
+      "note": "TestTopologicalNamingProblem.testPartDesignElementMapSubPipe: the unit cube cut from the box's corner: volume 999, area 600 (three unit squares taken, three put back inside), centre (5000 - 0.5)/999 on each axis; 9/21/14 as FreeCAD's test counts. Expected: volume 999.0; area 600.0; faces 9; edges 21; vertices 14; box 0.0 0.0 0.0 10.0 10.0 10.0; center 5.004504504504505 5.004504504504505 5.004504504504505.",
+      "fingerprint": {"volume": 999, "area": 600, "center": [5.004505, 5.004505, 5.004505], "bbox": [0, 0, 0, 10, 10, 10], "faces": 9, "edges": 21, "vertices": 14}
+    },
+    {
+      "id": "s0000006",
+      "type": "sketch",
+      "v": 1,
+      "name": "disc_r2",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 2, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000007",
+      "type": "sketch",
+      "v": 1,
+      "name": "line_50",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 50, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000005",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_line",
+      "sketch": "s0000006",
+      "path": "s0000007",
+      "orientation": "follow",
+      "note": "S3 (docs/ports/sweep.md, section 2): the circle r 2 along a line 50 up z: volume 200 pi; area 4 pi 50 + 8 pi. Expected: volume 628.3185307179587; area 653.451271946677; faces 3; edges 3; vertices 2; box -2.0 -2.0 0.0 2.0 2.0 50.0; center 0.0 0.0 25.0.",
+      "fingerprint": {"volume": 628.318531, "area": 653.451272, "center": [0, 0, 25], "bbox": [-2, -2, 0, 2, 2, 50], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000008",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_arc",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": -20, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000003", "x": -20, "y": 20, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000006",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_quarter_arc",
+      "sketch": "s0000006",
+      "path": "s0000008",
+      "orientation": "follow",
+      "note": "S4: the circle r 2 along a quarter arc r 20 about (-20, 0, 0), up z then toward -x: by Pappus volume 4 pi 10 pi = 40 pi^2 and wall 4 pi 10 pi, the ends 8 pi; its centre (-20 + c, 0, c), c = 2(R^2 + r^2/4)/(pi R) = 40.1/pi, the disc's second moment carried round the quarter turn; its box from the outer rim at the start (x 2) and the end (z 22). Expected: volume 394.7841760435743; area 419.9169172722926; faces 3; edges 3; vertices 2; box -20.0 -2.0 0.0 2.0 2.0 22.0; center -7.235773564029993 0.0 12.764226435970004.",
+      "fingerprint": {"volume": 394.784176, "area": 419.916917, "center": [-7.235774, 0, 12.764226], "bbox": [-20, -2, 0, 2, 2, 22], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000009",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_arc_to_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 20, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 20, "y": 20, "construction": false},
+        {"id": "pa000003", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000007",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_quarter_arc_to_profile",
+      "sketch": "s0000006",
+      "path": "s0000009",
+      "orientation": "follow",
+      "note": "S4b: the quarter arc r 20 about (20, 0, 0), drawn counter-clockwise from (20, 0, 20) so that it ends at the profile: the sweep walks it from that end, up z then toward +x, S4 mirrored in x: volume 40 pi^2, centre (20 - 40.1/pi, 0, 40.1/pi). Expected: volume 394.7841760435743; area 419.9169172722926; faces 3; edges 3; vertices 2; box -2.0 -2.0 0.0 20.0 2.0 22.0; center 7.235773564029995 0.0 12.764226435970006.",
+      "fingerprint": {"volume": 394.784176, "area": 419.916917, "center": [7.235774, 0, 12.764226], "bbox": [-2, -2, 0, 20, 2, 22], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000010",
+      "type": "sketch",
+      "v": 1,
+      "name": "line_arc_line",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 30, "construction": false},
+        {"id": "pa000003", "x": -10, "y": 30, "construction": false},
+        {"id": "pa000004", "x": -10, "y": 40, "construction": false},
+        {"id": "pa000005", "x": -30, "y": 40, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000004", "to": "pa000005", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000003", "start": "pa000002", "end": "pa000004", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000008",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_line_arc_line",
+      "sketch": "s0000006",
+      "path": "s0000010",
+      "orientation": "follow",
+      "note": "S5: the circle r 2 along a line 30 up z, a tangent quarter arc r 10 about (-10, 0, 30), and a line 20 along -x: volume 4 pi (50 + 5 pi), the wall 4 pi times the same length and the ends 8 pi; the centre the three pieces' moments over their volumes (the arc's as S4's, about its own axis). Expected: volume 825.7106187397458; area 850.8433599684641; faces 5; edges 7; vertices 4; box -30.0 -2.0 0.0 2.0 2.0 42.0; center -6.941010038914967 0.0 27.73239052635985.",
+      "fingerprint": {"volume": 825.710619, "area": 850.84336, "center": [-6.94101, 0, 27.732391], "bbox": [-30, -2, 0, 2, 2, 42], "faces": 5, "edges": 7, "vertices": 4}
+    },
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "oblique_line",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000009",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_oblique",
+      "sketch": "s0000006",
+      "path": "s0000011",
+      "orientation": "follow",
+      "note": "S9: the circle r 2 along the line from the origin to (10, 0, 10), 45 degrees to its plane, kept at its angle: an oblique cylinder, volume 4 pi 10 = 40 pi by Cavalieri; its area, the perimeter of its right section (an ellipse of semi-axes 2 and sqrt 2) times 10 sqrt 2 and its ends 8 pi, 177.940653, is held in sweep_oracle.rs against Silico's own measure: its wall is a swept surface that FreeCAD's way of measuring, on either side, takes as 177.940691. Expected: volume 125.66370614359172; faces 3; edges 3; vertices 2; box -2.0 -2.0 0.0 12.0 2.0 10.0; center 5.0 0.0 5.0.",
+      "fingerprint": {"volume": 125.663706, "area": 177.940653, "center": [5, 0, 5], "bbox": [-2, -2, 0, 12, 2, 10], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "rectangle_4_2",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -2, "y": -1, "construction": false},
+        {"id": "pa000002", "x": 2, "y": -1, "construction": false},
+        {"id": "pa000003", "x": 2, "y": 1, "construction": false},
+        {"id": "pa000004", "x": -2, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000010",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_rectangle_arc",
+      "sketch": "s0000012",
+      "path": "s0000008",
+      "orientation": "follow",
+      "note": "S10: the rectangle 4 x 2 along S4's quarter arc r 20: volume 8 x 10 pi = 80 pi by Pappus; its walls at 18 and 22 from the axis, 2 high (18 pi + 22 pi), its top and bottom quarter annuli (pi/4)(22^2 - 18^2) = 40 pi each, its ends 8 each; its centre (-20 + m, 0, m), m = (2(22^3 - 18^3)/3)/(80 pi). Expected: volume 251.32741228718345; area 392.99111843077515; faces 6; edges 12; vertices 8; box -20.0 -1.0 0.0 2.0 1.0 22.0; center -7.225163234490534 0.0 12.774836765509466.",
+      "fingerprint": {"volume": 251.327412, "area": 392.991118, "center": [-7.225163, 0, 12.774837], "bbox": [-20, -1, 0, 2, 1, 22], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "annulus",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 2, "construction": false},
+        {"id": "ca000002", "center": "pa000001", "radius": 1, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000014",
+      "type": "sketch",
+      "v": 1,
+      "name": "line_10",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000011",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_annulus_tube",
+      "sketch": "s0000013",
+      "path": "s0000014",
+      "orientation": "follow",
+      "note": "S11: the annulus r 2 and r 1 along a line 10: a tube, volume 3 pi 10 = 30 pi; area 40 pi + 20 pi (its walls) + 6 pi (its ends). Expected: volume 94.24777960769379; area 207.34511513692635; faces 4; edges 6; vertices 4; box -2.0 -2.0 0.0 2.0 2.0 10.0; center 0.0 0.0 5.0.",
+      "fingerprint": {"volume": 94.24778, "area": 207.345115, "center": [0, 0, 5], "bbox": [-2, -2, 0, 2, 2, 10], "faces": 4, "edges": 6, "vertices": 4}
+    },
+    {
+      "id": "s0000015",
+      "type": "sketch",
+      "v": 1,
+      "name": "disc_r2_at_20",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 20, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 2, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000016",
+      "type": "sketch",
+      "v": 1,
+      "name": "circle_r20",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 20, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000012",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_torus",
+      "sketch": "s0000015",
+      "path": "s0000016",
+      "orientation": "follow",
+      "note": "S8: the circle r 2 at (20, 0, 0) round the closed path, the circle R 20 about the origin on XZ: a torus, volume and area 160 pi^2 by Pappus; one face, its two seams, and their vertex. Expected: volume 1579.1367041742972; area 1579.1367041742972; faces 1; edges 2; vertices 1; box -22.0 -2.0 -22.0 22.0 2.0 22.0; center 0.0 0.0 0.0.",
+      "fingerprint": {"volume": 1579.136704, "area": 1579.136704, "center": [0, 0, 0], "bbox": [-22, -2, -22, 22, 2, 22], "faces": 1, "edges": 2, "vertices": 1}
+    },
+    {
+      "id": "s0000017",
+      "type": "sketch",
+      "v": 1,
+      "name": "disc_r2_at_minus_20",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -20, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 2, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000013",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_torus_from_far_side",
+      "sketch": "s0000017",
+      "path": "s0000016",
+      "orientation": "follow",
+      "note": "S8c: S8 with the profile at (-20, 0, 0), half a turn from the path circle's own start: the same torus. Expected: volume 1579.1367041742972; area 1579.1367041742972; faces 1; edges 2; vertices 1; box -22.0 -2.0 -22.0 22.0 2.0 22.0; center 0.0 0.0 0.0.",
+      "fingerprint": {"volume": 1579.136704, "area": 1579.136704, "center": [0, 0, 0], "bbox": [-22, -2, -22, 22, 2, 22], "faces": 1, "edges": 2, "vertices": 1}
+    },
+    {
+      "id": "s0000018",
+      "type": "sketch",
+      "v": 1,
+      "name": "rounded_square_40",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 20, "y": -10, "construction": false},
+        {"id": "pa000002", "x": 20, "y": 10, "construction": false},
+        {"id": "pa000003", "x": 10, "y": 20, "construction": false},
+        {"id": "pa000004", "x": -10, "y": 20, "construction": false},
+        {"id": "pa000005", "x": -20, "y": 10, "construction": false},
+        {"id": "pa000006", "x": -20, "y": -10, "construction": false},
+        {"id": "pa000007", "x": -10, "y": -20, "construction": false},
+        {"id": "pa000008", "x": 10, "y": -20, "construction": false},
+        {"id": "pa000009", "x": 10, "y": 10, "construction": false},
+        {"id": "pa000010", "x": -10, "y": 10, "construction": false},
+        {"id": "pa000011", "x": -10, "y": -10, "construction": false},
+        {"id": "pa000012", "x": 10, "y": -10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000003", "from": "pa000005", "to": "pa000006", "construction": false},
+        {"id": "na000004", "from": "pa000007", "to": "pa000008", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000009", "start": "pa000002", "end": "pa000003", "construction": false},
+        {"id": "aa000002", "center": "pa000010", "start": "pa000004", "end": "pa000005", "construction": false},
+        {"id": "aa000003", "center": "pa000011", "start": "pa000006", "end": "pa000007", "construction": false},
+        {"id": "aa000004", "center": "pa000012", "start": "pa000008", "end": "pa000001", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000014",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_rounded_square",
+      "sketch": "s0000015",
+      "path": "s0000018",
+      "orientation": "follow",
+      "note": "S8b: the circle r 2 at (20, 0, 0) round the closed 40 x 40 square on XZ with corners r 10, crossing the profile's plane at the middle of its side x = 20: volume and area 4 pi (80 + 20 pi), its length 80 + 20 pi; eight walls, the eight circles where they meet and their seams, eight vertices. Expected: volume 1794.8780012358825; area 1794.8780012358825; faces 8; edges 16; vertices 8; box -22.0 -2.0 -22.0 22.0 2.0 22.0; center 0.0 0.0 0.0.",
+      "fingerprint": {"volume": 1794.878001, "area": 1794.878001, "center": [0, 0, 0], "bbox": [-22, -2, -22, 22, 2, 22], "faces": 8, "edges": 16, "vertices": 8}
+    },
+    {
+      "id": "s0000019",
+      "type": "sketch",
+      "v": 1,
+      "name": "square_4_offset_5",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 3, "y": -2, "construction": false},
+        {"id": "pa000002", "x": 7, "y": -2, "construction": false},
+        {"id": "pa000003", "x": 7, "y": 2, "construction": false},
+        {"id": "pa000004", "x": 3, "y": 2, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000020",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_arc_toward_profile",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 20, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 20, "y": 20, "construction": false},
+        {"id": "pa000003", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000015",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_square_offset",
+      "sketch": "s0000019",
+      "path": "s0000020",
+      "orientation": "follow",
+      "note": "S13: the square 4 from x 3 to 7, beside the path, along the quarter arc r 20 about (20, 0, 0) from the origin, bending toward it: by Pappus 16 x 15 x pi/2 = 120 pi; walls at 13 and 17 from the axis, 4 high (26 pi + 34 pi), top and bottom (pi/4)(17^2 - 13^2) = 30 pi each, ends 16 each; its centre (20 - m, 0, m), m = (4(17^3 - 13^3)/3)/(120 pi). Expected: volume 376.99111843077515; area 408.99111843077515; faces 6; edges 12; vertices 8; box 3.0 -2.0 0.0 20.0 2.0 17.0; center 10.394114990275826 0.0 9.605885009724174.",
+      "fingerprint": {"volume": 376.991118, "area": 408.991118, "center": [10.394115, 0, 9.605885], "bbox": [3, -2, 0, 20, 2, 17], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "e0000016",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_square_offset_fixed",
+      "sketch": "s0000019",
+      "path": "s0000020",
+      "orientation": "fixed",
+      "note": "S13, fixed: the same square carried along the same arc, never turned: each slice at height z the square moved by the arc's x there, 20 - sqrt(400 - z^2), so volume 16 x 20 = 320 by Cavalieri and centre x 5 + 20 - (1/20)(100 pi) = 25 - 5 pi; its sides at y = -2 and 2 each 4 x 20, its other two the arc 10 pi long times 4, its ends 16 each. Expected: volume 320.0; area 443.32741228718345; faces 6; edges 12; vertices 8; box 3.0 -2.0 0.0 27.0 2.0 20.0; center 9.292036732051034 0.0 10.0.",
+      "fingerprint": {"volume": 320, "area": 443.327412, "center": [9.292037, 0, 10], "bbox": [3, -2, 0, 27, 2, 20], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000021",
+      "type": "sketch",
+      "v": 1,
+      "name": "square_2_offset_2",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 1, "y": -1, "construction": false},
+        {"id": "pa000002", "x": 3, "y": -1, "construction": false},
+        {"id": "pa000003", "x": 3, "y": 1, "construction": false},
+        {"id": "pa000004", "x": 1, "y": 1, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000022",
+      "type": "sketch",
+      "v": 1,
+      "name": "s_curve",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 20, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 4, "y": 12, "construction": false},
+        {"id": "pa000003", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000004", "x": -12, "y": 24, "construction": false},
+        {"id": "pa000005", "x": 8, "y": 24, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false},
+        {"id": "aa000002", "center": "pa000004", "start": "pa000002", "end": "pa000005", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000017",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_s_curve",
+      "sketch": "s0000021",
+      "path": "s0000022",
+      "orientation": "follow",
+      "note": "S14 (its arcs turned by theta = atan(3/4) for whole coordinates, not 30 degrees): the square 2 from x 1 to 3 along an arc r 20 about (20, 0, 0) from the origin to (4, 0, 12), then one r 20 about (-12, 0, 24), tangent there and curving the other way, to (8, 0, 24): the square inside the first turn (17 to 19 from its axis) and outside the second (21 to 23), never flipped, volume 4 x 18 theta + 4 x 22 theta = 160 theta (flipped, 144 theta or 176 theta); walls 2 x 36 theta and 2 x 44 theta, tops and bottoms theta (19^2 - 17^2) and theta (23^2 - 21^2), ends 4 each; its centre each arc's moments, (20 V1 + (3892/3)(-3/5) - 12 V2 + (5812/3)(3/5), 0, (3892/3)(1/5) + 24 V2 - (5812/3)(1/5)) / (160 theta); its box from x 1 at the start to 11 at the end's outer side, z to 24. Expected: volume 102.9601774069255; area 213.920354813851; faces 10; edges 20; vertices 12; box 1.0 -1.0 0.0 11.0 1.0 24.0; center 6.129597303259605 0.0 11.956800898913464.",
+      "fingerprint": {"volume": 102.960177, "area": 213.920355, "center": [6.129597, 0, 11.956801], "bbox": [1, -1, 0, 11, 1, 24], "faces": 10, "edges": 20, "vertices": 12}
+    },
+    {
+      "id": "s0000023",
+      "type": "sketch",
+      "v": 1,
+      "name": "line_beside",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 10, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 10, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000018",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_beside",
+      "sketch": "s0000006",
+      "path": "s0000023",
+      "orientation": "follow",
+      "note": "S7c: the circle r 2 at the origin along a line 20 up z at x = 10, beside it, starting on its plane: the profile keeps its offset, a cylinder at x = 0, volume 80 pi, area 80 pi + 8 pi. Expected: volume 251.32741228718345; area 276.46015351590177; faces 3; edges 3; vertices 2; box -2.0 -2.0 0.0 2.0 2.0 20.0; center 0.0 0.0 10.0.",
+      "fingerprint": {"volume": 251.327412, "area": 276.460154, "center": [0, 0, 10], "bbox": [-2, -2, 0, 2, 2, 20], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000024",
+      "type": "sketch",
+      "v": 1,
+      "name": "disc_r3",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pa000001", "radius": 3, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000025",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_arc_r3",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": -3, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000003", "x": -3, "y": 3, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000019",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_touching_axis",
+      "sketch": "s0000024",
+      "path": "s0000025",
+      "orientation": "follow",
+      "note": "S12b: the circle r 3 along a quarter arc r 3 about (-3, 0, 0), its edge touching the arc's axis at one point: by Pappus 9 pi x 3 pi/2 = 13.5 pi^2, its wall 6 pi x 3 pi/2 = 9 pi^2 and its ends 18 pi; its centre (-3 + c, 0, c), c = 2(9 + 9/4)/(3 pi) = 7.5/pi. Expected: volume 133.23965941470635; area 145.3751073744205; faces 3; edges 3; vertices 2; box -3.0 -3.0 0.0 3.0 3.0 6.0; center -0.6126758536215705 0.0 2.387324146378429.",
+      "fingerprint": {"volume": 133.239659, "area": 145.375107, "center": [-0.612676, 0, 2.387324], "bbox": [-3, -3, 0, 3, 3, 6], "faces": 3, "edges": 3, "vertices": 2}
+    },
+    {
+      "id": "s0000026",
+      "type": "sketch",
+      "v": 1,
+      "name": "back_past_start",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 20, "construction": false},
+        {"id": "pa000003", "x": -10, "y": 20, "construction": false},
+        {"id": "pa000004", "x": -10, "y": 10, "construction": false},
+        {"id": "pa000005", "x": -1, "y": 10, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000004", "to": "pa000005", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000003", "start": "pa000002", "end": "pa000004", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000020",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_back_past_start",
+      "sketch": "s0000006",
+      "path": "s0000026",
+      "orientation": "follow",
+      "note": "S23: the circle r 2 along a line 20 up z, an arc r 10 about (-10, 0, 20) through 270 degrees, and a line 9 along +x ending 1 from the first line: the third piece runs into the first, and the solid, valid as OCCT and FreeCAD build it, counts the overlap twice (decision 6, as amended): volume 4 pi (29 + 15 pi) and area 4 pi (29 + 15 pi) + 8 pi, the pieces' sums; its centre the pieces' moments over that volume. Expected: volume 956.6010118817775; area 981.7337531104959; faces 5; edges 7; vertices 4; box -22.0 -2.0 0.0 2.0 2.0 32.0; center -8.167460959240808 0.0 17.517205170584322.",
+      "fingerprint": {"volume": 956.601012, "area": 981.733753, "center": [-8.167461, 0, 17.517205], "bbox": [-22, -2, 0, 2, 2, 32], "faces": 5, "edges": 7, "vertices": 4}
+    },
+    {
+      "id": "e0000021",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_annulus_line_arc_line",
+      "sketch": "s0000013",
+      "path": "s0000010",
+      "orientation": "follow",
+      "note": "The annulus r 2 and r 1 (S11's) along S5's line, arc, and line (the port review): a tube, volume 3 pi (50 + 5 pi); its outer wall 4 pi and its inner 2 pi times that length, its ends 3 pi each; its centre the pieces' moments, the arc's by the annulus's second moment; its walls and rims twice S5's tube's, 8/14/8. Expected: volume 619.2829640548093; area 1257.4154840311573; faces 8; edges 14; vertices 8; box -30.0 -2.0 0.0 2.0 2.0 42.0; center -6.937205325033021 0.0 27.736195240241795.",
+      "fingerprint": {"volume": 619.282964, "area": 1257.415484, "center": [-6.937205, 0, 27.736195], "bbox": [-30, -2, 0, 2, 2, 42], "faces": 8, "edges": 14, "vertices": 8}
+    },
+    {
+      "id": "s0000027",
+      "type": "sketch",
+      "v": 1,
+      "name": "square_4_holed_off_centre",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -2, "y": -2, "construction": false},
+        {"id": "pa000002", "x": 2, "y": -2, "construction": false},
+        {"id": "pa000003", "x": 2, "y": 2, "construction": false},
+        {"id": "pa000004", "x": -2, "y": 2, "construction": false},
+        {"id": "pa000005", "x": 1, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [
+        {"id": "ca000001", "center": "pa000005", "radius": 0.5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "e0000022",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_holed_square_arc",
+      "sketch": "s0000027",
+      "path": "s0000008",
+      "orientation": "follow",
+      "note": "The square 4 with a hole r 0.5 at (1, 0), off its centre, along S4's quarter arc r 20 (the port review): by Pappus 16 x 20 pi/2 - (pi/4) x 21 pi/2 = (pi/2)(320 - 5.25 pi); the square's walls 36 pi and 44 pi, its top and bottom 40 pi each, the hole's wall pi x 21 pi/2, the ends 16 - pi/4 each; its centre (-20 + m, 0, m), m the square's second moment (4(22^3 - 18^3)/3) less the hole's ((pi/4)(21^2) + pi 0.5^4/4), over the volume. Expected: volume 476.74711302150735; area 636.7148744590103; faces 7; edges 15; vertices 10; box -20.0 -2.0 0.0 2.0 2.0 22.0; center -7.257555441943934 0.0 12.742444558056066.",
+      "fingerprint": {"volume": 476.747113, "area": 636.714874, "center": [-7.257555, 0, 12.742445], "bbox": [-20, -2, 0, 2, 2, 22], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "s0000028",
+      "type": "sketch",
+      "v": 1,
+      "name": "square_10_away_from_arc",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -11, "y": -5, "construction": false},
+        {"id": "pa000002", "x": -1, "y": -5, "construction": false},
+        {"id": "pa000003", "x": -1, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -11, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000029",
+      "type": "sketch",
+      "v": 1,
+      "name": "quarter_arc_r5_toward_x",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 5, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 5, "y": 5, "construction": false},
+        {"id": "pa000003", "x": 0, "y": 0, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000023",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_square_away_from_arc",
+      "sketch": "s0000028",
+      "path": "s0000029",
+      "orientation": "follow",
+      "note": "The square 10 from x -11 to -1 along the quarter arc r 5 about (5, 0, 0) from the origin (section 2's Silico's OCCT table: the square reaching away from the arc's centre, which the reach rule accepts): 6 to 16 from the axis, by Pappus 100 x 11 x pi/2 = 550 pi; walls 30 pi and 80 pi, top and bottom (pi/4)(16^2 - 6^2) = 55 pi each, ends 100 each; its centre (5 - m, 0, m), m = (10(16^3 - 6^3)/3)/(550 pi). Expected: volume 1727.8759594743863; area 891.1503837897545; faces 6; edges 12; vertices 8; box -11.0 -5.0 0.0 5.0 5.0 16.0; center -2.4851052023824716 0.0 7.485105202382472.",
+      "fingerprint": {"volume": 1727.875959, "area": 891.150384, "center": [-2.485105, 0, 7.485105], "bbox": [-11, -5, 0, 5, 5, 16], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000030",
+      "type": "sketch",
+      "v": 1,
+      "name": "block_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -20, "y": -5, "construction": false},
+        {"id": "pa000002", "x": 5, "y": -5, "construction": false},
+        {"id": "pa000003", "x": 5, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -20, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "p0000003",
+      "type": "pad",
+      "v": 1,
+      "name": "sweep_block",
+      "sketch": "s0000030",
+      "extent": {"type": "one_side", "length": 25, "reversed": false},
+      "note": "The block a sweep cut along an arc is cut from: x -20 to 5, y -5 to 5, padded 25. Expected: volume 6250.0; area 2250.0; faces 6; edges 12; vertices 8; box -20.0 -5.0 0.0 5.0 5.0 25.0; center -7.5 0.0 12.5.",
+      "fingerprint": {"volume": 6250, "area": 2250, "center": [-7.5, 0, 12.5], "bbox": [-20, -5, 0, 5, 5, 25], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "e0000024",
+      "type": "sweep_cut",
+      "v": 1,
+      "name": "sweep_cut_quarter_arc",
+      "base": "p0000003",
+      "sketch": "s0000006",
+      "path": "s0000008",
+      "orientation": "follow",
+      "note": "S4's tube cut from the block (the tests review: a sweep cut along a curved path): its ends on the block's faces z = 0 and x = -20, so a channel through it: 6250 - 40 pi^2; area 2250 - 8 pi (the two discs) + 40 pi^2 (the tube's wall); its centre the block's moment less S4's tube's, ((-20 + 40.1/pi), 0, 40.1/pi) times 40 pi^2; the block's 6 faces and the channel's wall, its 12 edges, the two circles and the seam, its 8 vertices and the circles' 2. Expected: volume 5855.215823956426; area 2619.651434814856; faces 7; edges 15; vertices 10; box -20.0 -5.0 0.0 5.0 5.0 25.0; center -7.517815298180223 0.0 12.482184701819776.",
+      "fingerprint": {"volume": 5855.215824, "area": 2619.651435, "center": [-7.517815, 0, 12.482185], "bbox": [-20, -5, 0, 5, 5, 25], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "s0000031",
+      "type": "sketch",
+      "v": 1,
+      "name": "line_then_arc",
+      "plane": "xz",
+      "points": [
+        {"id": "pa000001", "x": 0, "y": 0, "construction": false},
+        {"id": "pa000002", "x": 0, "y": 10, "construction": false},
+        {"id": "pa000003", "x": -20, "y": 10, "construction": false},
+        {"id": "pa000004", "x": -4, "y": 22, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [
+        {"id": "aa000001", "center": "pa000003", "start": "pa000002", "end": "pa000004", "construction": false}
+      ],
+      "constraints": []
+    },
+    {
+      "id": "e0000025",
+      "type": "sweep",
+      "v": 1,
+      "name": "sweep_square_offset_fixed_line_arc",
+      "sketch": "s0000019",
+      "path": "s0000031",
+      "orientation": "fixed",
+      "note": "S13's square (x 3 to 7) carried, fixed, along a line 10 up z and then an arc r 20 about (-20, 0, 10) turning theta = atan(3/4) toward -x, to (-4, 0, 22) (the tests review: fixed along more than one piece): every slice the square, so 16 x 22 = 352 by Cavalieri; its centre x 5 plus the mean of the path's x over its height, (1/22)(200 theta - 144), z 11; its sides at y = -2 and 2 each 4 x 22, its other two 4 times the path's length, 10 + 20 theta, its ends 16 each; 2 ends and 4 sides on each piece, 4 edges at each of 3 sections and 4 rails on each piece. Expected: volume 352.0; area 390.9601774069255; faces 10; edges 20; vertices 12; box -1.0 -2.0 0.0 7.0 2.0 22.0; center 4.304555534484404 0.0 11.0.",
+      "fingerprint": {"volume": 352, "area": 390.960177, "center": [4.304556, 0, 11], "bbox": [-1, -2, 0, 7, 2, 22], "faces": 10, "edges": 20, "vertices": 12}
+    }
+  ]
+}

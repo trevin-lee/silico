@@ -389,6 +389,8 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A case whose point is where something lands (a frame, a datum) but whose expected values are optional past the volume: a mirrored or turned frame keeps volume, area, and counts; require the centre for those cases at load
 - A harness's translation rule built for one feature reused by another: the hole's "lone points are those no curve holds" drops a point that isn't construction at a construction line's end, which a loft takes as its point section, so FreeCAD is handed an empty section
 - Order-sensitive lists whose every case is symmetric under reordering (a loft's sections, two of them or a ring): a harness that reverses or sorts them passes every case; spoil the order and check some case notices
+- A sketch handed whole to the reference as a path (FreeCAD's Pipe `Spine` with no sub-elements): its lone non-construction points are vertices of the sketch's shape, which `buildPipePath` refuses, where Silico's path is the curves alone; add a point on the path line
+- Placement rules that agree only where the path meets the profile's plane once: an open path starting on the plane (Silico, SolidWorks) that comes back across it nearer the profile's centre, which OCCT's `GeomFill_SectionPlacement` (no vertex given, as FreeCAD adds it) takes instead; the volumes differ by the arcs' offsets (Pappus)
 
 ## Import
 
