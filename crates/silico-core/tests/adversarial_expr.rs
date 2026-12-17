@@ -1617,17 +1617,51 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
 }
 
 /// Whether a word starts at `column` of `text`: after no letter, digit, or `_`, or after a
-/// number's, which ends where a letter follows it (`1mod` is 1 and mod, `2e` 2 and e,
-/// `1.e1e` 1.e1 and e), never inside a name.
+/// number's last digit, where a letter ends the number (`1mod` is 1 and mod, `2e` 2 and e,
+/// `1.e1e` 1.e1 and e); never after a letter or `_`, nor after a digit that ends a name
+/// (`x1mod` is one word).
 fn starts_a_word(text: &str, column: usize) -> bool {
     let before = &text.as_bytes()[..column - 1];
-    let run = before
-        .iter()
-        .rev()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-        .count();
-    let start = before.len() - run;
-    run == 0 || before[start].is_ascii_digit() || (start > 0 && before[start - 1] == b'.')
+    match before.last() {
+        None => true,
+        Some(b) if b.is_ascii_alphabetic() || *b == b'_' => false,
+        Some(b) if b.is_ascii_digit() => {
+            let run = before
+                .iter()
+                .rev()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            let start = before.len() - run;
+            before[start].is_ascii_digit() || (start > 0 && before[start - 1] == b'.')
+        }
+        Some(_) => true,
+    }
+}
+
+/// The word starts the property checks against, by hand: a word glued to a number starts
+/// where the number ends, and never inside a word.
+#[test]
+fn a_word_starts_after_a_number_or_no_word_never_inside_one() {
+    for (text, column) in [
+        ("1PI", 2),
+        ("1mod", 2),
+        ("1e31mm", 5),
+        ("1.e1e", 5),
+        ("mod", 1),
+        ("2 * mod", 5),
+        ("(mod", 2),
+    ] {
+        assert!(starts_a_word(text, column), "{text} at {column}");
+    }
+    for (text, column) in [
+        ("12abc", 4),
+        ("x1mod", 3),
+        ("_mod", 2),
+        ("ab", 2),
+        ("1e31mm", 6),
+    ] {
+        assert!(!starts_a_word(text, column), "{text} at {column}");
+    }
 }
 
 /// An evaluation refusal's column, if it has one, is on an operator, a function's name, or a
