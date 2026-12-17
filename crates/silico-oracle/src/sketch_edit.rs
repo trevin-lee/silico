@@ -3583,34 +3583,13 @@ fn contact_band(p: &Prepared) -> Option<Band> {
         return None;
     };
     let shape = Shape::of(&p.sketch);
-    let at = |m: &Member, pos: i32| m.at.get(&pos).and_then(|id| shape.points.get(id)).copied();
-    let geometry = |id: &str| -> Option<Geometry2> {
-        let m = shape.members.get(id)?;
-        match m.kind {
-            "line" => Some(Geometry2::Line(at(m, 1)?, at(m, 2)?)),
-            "arc" | "circle" => Some(Geometry2::Round(at(m, 3)?, *shape.radii.get(id)?)),
-            _ => None,
-        }
-    };
-    let trimmed = geometry(curve)?;
+    let trimmed = Geometry2::of(&shape, curve)?;
     let near: BTreeMap<String, f64> = shape
         .members
         .keys()
         .filter(|id| *id != curve)
         .filter_map(|other| {
-            let gap = match (trimmed, geometry(other)?) {
-                (Geometry2::Line(a, b), Geometry2::Round(c, r))
-                | (Geometry2::Round(c, r), Geometry2::Line(a, b)) => {
-                    let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
-                    let off = (ux * (c[1] - a[1]) - uy * (c[0] - a[0])).abs() / libm::hypot(ux, uy);
-                    (off - r).abs()
-                }
-                (Geometry2::Round(c, r), Geometry2::Round(d, q)) => {
-                    let apart = libm::hypot(d[0] - c[0], d[1] - c[1]);
-                    ((apart - (r + q)).abs()).min((apart - (r - q).abs()).abs())
-                }
-                (Geometry2::Line(..), Geometry2::Line(..)) => return None,
-            };
+            let gap = tangency_gap(trimmed, Geometry2::of(&shape, other)?)?;
             (gap > 1e-12 && gap <= LENGTH_TOLERANCE).then(|| (other.clone(), gap))
         })
         .collect();
@@ -3624,6 +3603,39 @@ fn contact_band(p: &Prepared) -> Option<Band> {
 enum Geometry2 {
     Line([f64; 2], [f64; 2]),
     Round([f64; 2], f64),
+}
+
+impl Geometry2 {
+    /// `id`'s carrier in `shape`: a line through its ends, or a round's circle.
+    fn of(shape: &Shape, id: &str) -> Option<Geometry2> {
+        let m = shape.members.get(id)?;
+        let at = |pos: i32| m.at.get(&pos).and_then(|p| shape.points.get(p)).copied();
+        match m.kind {
+            "line" => Some(Geometry2::Line(at(1)?, at(2)?)),
+            "arc" | "circle" => Some(Geometry2::Round(at(3)?, *shape.radii.get(id)?)),
+            _ => None,
+        }
+    }
+}
+
+/// How far `a` and `b` are from tangent, as decision 6 measures a contact
+/// (#se-where-trim-finds-intersections): a line's distance from a round's centre less its
+/// radius; two rounds' distance apart less the sum of their radii, or their difference,
+/// whichever is nearer (0 for two on one circle). None for two lines, which only cross.
+fn tangency_gap(a: Geometry2, b: Geometry2) -> Option<f64> {
+    match (a, b) {
+        (Geometry2::Line(p, q), Geometry2::Round(c, r))
+        | (Geometry2::Round(c, r), Geometry2::Line(p, q)) => {
+            let (ux, uy) = (q[0] - p[0], q[1] - p[1]);
+            let off = (ux * (c[1] - p[1]) - uy * (c[0] - p[0])).abs() / libm::hypot(ux, uy);
+            Some((off - r).abs())
+        }
+        (Geometry2::Round(c, r), Geometry2::Round(d, q)) => {
+            let apart = libm::hypot(d[0] - c[0], d[1] - c[1]);
+            Some(((apart - (r + q)).abs()).min((apart - (r - q).abs()).abs()))
+        }
+        (Geometry2::Line(..), Geometry2::Line(..)) => None,
+    }
 }
 
 /// Whether FreeCAD's sketch after its edit (before the last solve) has every point of every
@@ -4348,8 +4360,9 @@ fn trim_tie(
                 let [v, y] = &on.refs[..] else {
                     return None;
                 };
-                // A tie of one rank only: Silico's rule takes a crossing before a contact, so
-                // its end on a contact where FreeCAD's is on a crossing is no tie.
+                // Silico's rule takes a crossing before a contact: its end on a contact where
+                // FreeCAD's is on a crossing breaks the rule, no tie (the other way round is
+                // the rule's departure from FreeCAD's tie-break, and excused).
                 let rule_breaks = touches(before, y, trimmed) && !touches(before, x, trimmed);
                 (on.kind == "PointOnObject"
                     && v == w
@@ -4376,38 +4389,14 @@ fn trim_tie(
 /// centre is its radius from the line; two rounds touching outside or inside, or on one
 /// circle. False for anything it can't measure.
 fn touches(shape: &Shape, cutter: &str, curve: &str) -> bool {
-    let round = |id: &str| {
-        let member = shape.members.get(id)?;
-        matches!(member.kind, "arc" | "circle").then_some(())?;
-        let centre = member.at.get(&3).and_then(|p| shape.points.get(p))?;
-        Some((*centre, *shape.radii.get(id)?))
+    let (Some(a), Some(b)) = (Geometry2::of(shape, cutter), Geometry2::of(shape, curve)) else {
+        return false;
     };
-    let line_ends = |id: &str| {
-        let member = shape.members.get(id)?;
-        (member.kind == "line").then_some(())?;
-        let end = |pos: i32| {
-            member
-                .at
-                .get(&pos)
-                .and_then(|p| shape.points.get(p))
-                .copied()
-        };
-        Some([end(1)?, end(2)?])
-    };
-    let within = |gap: f64| gap.abs() <= LENGTH_TOLERANCE;
-    match (round(cutter), round(curve)) {
-        (Some((c1, r1)), Some((c2, r2))) => {
-            let apart = libm::hypot(c2[0] - c1[0], c2[1] - c1[1]);
-            within(apart) && within(r1 - r2)
-                || within(apart - (r1 + r2))
-                || within(apart - (r1 - r2).abs())
-        }
-        (Some((c, r)), None) => off_curve(shape, curve, c).is_some_and(|away| within(away - r)),
-        (None, Some((c, r))) => off_curve(shape, cutter, c).is_some_and(|away| within(away - r)),
-        (None, None) => line_ends(cutter).is_some_and(|ends| {
-            ends.iter()
-                .all(|e| off_curve(shape, curve, *e).is_some_and(within))
-        }),
+    match (a, b) {
+        (Geometry2::Line(p, q), Geometry2::Line(..)) => [p, q]
+            .iter()
+            .all(|end| off_curve(shape, curve, *end).is_some_and(|off| off <= LENGTH_TOLERANCE)),
+        _ => tangency_gap(a, b).is_some_and(|gap| gap <= LENGTH_TOLERANCE),
     }
 }
 

@@ -928,14 +928,14 @@ pub(crate) fn lies_along(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> 
 
 /// Where the carriers of `a` and `b` (a line through its ends, a round's whole circle)
 /// meet: crossings, and a tangent contact where the gap is at most 1e-7 mm. None where they
-/// overlap ([`lies_along`]): an overlap's cuts are the ends of each on the other.
+/// overlap ([`overlaps`]): an overlap's cuts are the ends of each on the other.
 pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
     meetings(a, b).into_iter().map(|(xy, _)| xy).collect()
 }
 
 /// Whether the carriers of `a` and `b` are one: two lines along each other ([`lies_along`]),
-/// or two rounds about one centre with one radius, each within 1e-7 mm, where [`meetings`]
-/// has none.
+/// or two rounds about one centre with one radius, each within 1e-7 mm. [`meetings`] has
+/// none for them.
 fn overlaps(a: &Geo, b: &Geo) -> bool {
     match (a, b) {
         (Geo::Line { from: p, to: q }, Geo::Line { from: r, to: s }) => lies_along(*p, *q, *r, *s),
@@ -952,12 +952,14 @@ fn overlaps(a: &Geo, b: &Geo) -> bool {
 /// is its radius from the line, or two rounds touching outside or inside, each within
 /// 1e-7 mm. Two lines only cross.
 fn meetings(a: &Geo, b: &Geo) -> Vec<([f64; 2], bool)> {
+    if overlaps(a, b) {
+        return Vec::new();
+    }
     match (a, b) {
         (Geo::Line { from: p, to: q }, Geo::Line { from: r, to: s }) => {
-            let collinear = lies_along(*p, *q, *r, *s);
             let (d1, d2) = ([q[0] - p[0], q[1] - p[1]], [s[0] - r[0], s[1] - r[1]]);
             let det = d1[0] * d2[1] - d1[1] * d2[0];
-            if collinear || det == 0.0 {
+            if det == 0.0 {
                 return Vec::new();
             }
             let t = ((r[0] - p[0]) * d2[1] - (r[1] - p[1]) * d2[0]) / det;
@@ -988,7 +990,7 @@ fn meetings(a: &Geo, b: &Geo) -> Vec<([f64; 2], bool)> {
                 return Vec::new();
             };
             let apart = distance(c1, c2);
-            if apart <= LENGTH_TOLERANCE && (r1 - r2).abs() <= LENGTH_TOLERANCE || apart == 0.0 {
+            if apart == 0.0 {
                 return Vec::new();
             }
             let unit = [(c2[0] - c1[0]) / apart, (c2[1] - c1[1]) / apart];

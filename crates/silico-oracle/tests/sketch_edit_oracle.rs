@@ -8180,6 +8180,77 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
         )) && v.modulo.iter().any(|c| c == "se-of-cuts-within-1e-7-mm"),
         "{v:?}"
     );
+    // Ties of one rank, FreeCAD's end on the circle and Silico's on the upright, each excused:
+    // the case redrawn with the circle through the end crossing the line (both crossings),
+    // or with the upright laid along the line, ending at the end (both contacts, an
+    // overlap's end and the circle's touch).
+    let tie = "a trimmed end that two cutters neither held to the curve cut at one place";
+    let mm = |id_: &str, sketch: &silico_core::document::Sketch| {
+        let q = sketch.points.iter().find(|q| q.id == id(id_)).unwrap();
+        [q.x.mm(), q.y.mm()]
+    };
+    let trimmed = p
+        .sketch
+        .lines
+        .iter()
+        .find(|l| l.id == id("n0000016"))
+        .unwrap();
+    let (a, b) = (
+        mm(trimmed.from.as_str(), &p.sketch),
+        mm(trimmed.to.as_str(), &p.sketch),
+    );
+    let length = libm::hypot(b[0] - a[0], b[1] - a[1]);
+    let along = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    let circle = p
+        .sketch
+        .circles
+        .iter()
+        .find(|c| c.id == id("c0000022"))
+        .unwrap();
+    let (centre_id, radius) = (circle.center.clone(), circle.radius.mm());
+    let centre = mm(centre_id.as_str(), &p.sketch);
+    let t = (centre[0] - a[0]) * along[0] + (centre[1] - a[1]) * along[1];
+    let touch = [a[0] + t * along[0], a[1] + t * along[1]];
+    let normal = [
+        (centre[0] - touch[0]) / radius,
+        (centre[1] - touch[1]) / radius,
+    ];
+    let place = |sketch: &mut silico_core::document::Sketch, id_: &str, at: [f64; 2]| {
+        let q = sketch.points.iter_mut().find(|q| q.id == id(id_)).unwrap();
+        q.x = silico_core::document::Coordinate::new(at[0]).unwrap();
+        q.y = silico_core::document::Coordinate::new(at[1]).unwrap();
+    };
+    let mut crossing = p.clone();
+    place(
+        &mut crossing.sketch,
+        centre_id.as_str(),
+        [
+            touch[0] + radius * (0.6 * along[0] + 0.8 * normal[0]),
+            touch[1] + radius * (0.6 * along[1] + 0.8 * normal[1]),
+        ],
+    );
+    let mut overlap = p.clone();
+    let upright = p
+        .sketch
+        .lines
+        .iter()
+        .find(|l| l.id == id("n0000006"))
+        .unwrap();
+    place(&mut overlap.sketch, upright.from.as_str(), touch);
+    place(
+        &mut overlap.sketch,
+        upright.to.as_str(),
+        [touch[0] + 5.0 * along[0], touch[1] + 5.0 * along[1]],
+    );
+    for (what, redrawn) in [("both crossings", &crossing), ("both contacts", &overlap)] {
+        let v = verdict(redrawn, theirs.as_ref());
+        assert!(
+            v.excused
+                .iter()
+                .any(|e| e.starts_with(&format!("{tie}: Silico holds it on n0000006"))),
+            "{what}: {v}"
+        );
+    }
     let joined = "FreeCAD has PointOnObject(w0000000, c0000022), Silico hasn't";
     // The upright drawn 1e-6 mm off the cut: no longer at one place, reported.
     let mut off = p.clone();

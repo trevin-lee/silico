@@ -3348,6 +3348,34 @@ fn a_circles_crossing_goes_before_a_circles_contact_on_a_trimmed_line() {
 }
 
 #[test]
+fn an_overlaps_end_and_a_contact_are_one_rank_the_cuts_order_the_bound() {
+    // The circle about (10, 3), radius 3, touches the line at (10, 0); a line along it from
+    // (10, 0) to (16, 0) ends there. One rank, so the cuts' order takes whichever comes
+    // first by ID, the circle or the overlap, picked at (4, 0).
+    for (circle_id, along_id) in [("b0000000", "e0000000"), ("e0000000", "b0000000")] {
+        let (from, to) = (
+            format!("{}1", &along_id[..7]),
+            format!("{}2", &along_id[..7]),
+        );
+        let before = a_line(
+            &[
+                point("z0000000", 10.0, 3.0),
+                point(&from, 10.0, 0.0),
+                point(&to, 16.0, 0.0),
+            ],
+            &[line(along_id, &from, &to)],
+            &circle(circle_id, "z0000000", 3.0),
+            "",
+        );
+        assert_eq!(
+            joined_at(&before, "a0000000", [4.0, 0.0], [10.0, 0.0]),
+            on("n0000000", "b0000000"),
+            "{circle_id}"
+        );
+    }
+}
+
+#[test]
 fn a_held_tangency_9e_8_mm_off_beats_a_crossing_at_the_place_itself() {
     // Rank before nearness, as a held end's: the circle touches the line 9e-8 mm short of the
     // upright's crossing at (10, 10), on the pick's far side, so the crossing is the cut the

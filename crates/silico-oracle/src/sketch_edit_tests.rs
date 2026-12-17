@@ -2192,12 +2192,14 @@ fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7(
             ("q", [9.0, 3.0]),
             ("a_s", [8.0, 3.0]),
             ("a_e", [5.0, 6.0]),
+            ("j", [5.0, 5.0]),
         ],
         &[
             ("n1", "line", &[(1, "o"), (2, "t")]),
             ("n2", "line", &[(1, "u"), (2, "v")]),
             ("n4", "line", &[(1, "u2"), (2, "v2")]),
             ("n3", "line", &[(1, "w1"), (2, "w2")]),
+            ("n5", "line", &[(1, "u"), (2, "j")]),
             ("c1", "circle", &[(3, "k")]),
             ("c2", "circle", &[(3, "k")]),
             ("c3", "circle", &[(3, "k")]),
@@ -2221,6 +2223,8 @@ fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7(
         ("n2", "n1", true),
         ("n4", "n1", false),
         ("n3", "n1", false),
+        // One end on it, the other off: a crossing.
+        ("n5", "n1", false),
         // A line and a round, either way round.
         ("c1", "n1", true),
         ("n1", "c1", true),
