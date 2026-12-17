@@ -1616,26 +1616,48 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
     }
 }
 
-/// Whether a word starts at `column` of `text`: after no letter, digit, or `_`, or after a
-/// number's last digit, where a letter ends the number (`1mod` is 1 and mod, `2e` 2 and e,
-/// `1.e1e` 1.e1 and e); never after a letter or `_`, nor after a digit that ends a name
-/// (`x1mod` is one word).
+/// Whether a word starts at `column` of `text`, scanning it from the start by the grammar
+/// (section 2.1): a number is `digits [. [digits]] [e [sign] digits]` or `. digits [e [sign]
+/// digits]`, its exponent taken only where digits follow, and a word a letter or `_`, then
+/// letters, digits, and `_`; anything else is one byte. So a word starts where a number
+/// ends (`1mod` is 1 and mod, `2e` 2 and e, `1.e1e` 1.e1 and e), never inside a number's
+/// exponent (`1e-30`) or inside a word (`x1mod`, `1w1PI`).
 fn starts_a_word(text: &str, column: usize) -> bool {
-    let before = &text.as_bytes()[..column - 1];
-    match before.last() {
-        None => true,
-        Some(b) if b.is_ascii_alphabetic() || *b == b'_' => false,
-        Some(b) if b.is_ascii_digit() => {
-            let run = before
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        bytes[from.min(bytes.len())..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        let b = bytes[at];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            if at + 1 == column {
+                return true;
+            }
+            at += bytes[at..]
                 .iter()
-                .rev()
                 .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
                 .count();
-            let start = before.len() - run;
-            before[start].is_ascii_digit() || (start > 0 && before[start - 1] == b'.')
+        } else if b.is_ascii_digit() || (b == b'.' && digits(at + 1) > 0) {
+            at += digits(at);
+            if bytes.get(at) == Some(&b'.') {
+                at += 1 + digits(at + 1);
+            }
+            if matches!(bytes.get(at), Some(b'e' | b'E')) {
+                let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+                let exponent = digits(at + 1 + sign);
+                if exponent > 0 {
+                    at += 1 + sign + exponent;
+                }
+            }
+        } else {
+            at += 1;
         }
-        Some(_) => true,
     }
+    false
 }
 
 /// The word starts the property checks against, by hand: a word glued to a number starts
@@ -1650,6 +1672,10 @@ fn a_word_starts_after_a_number_or_no_word_never_inside_one() {
         ("mod", 1),
         ("2 * mod", 5),
         ("(mod", 2),
+        ("1E5x", 4),
+        (".5e", 3),
+        ("1w1PI", 2),
+        ("1e+x", 2),
     ] {
         assert!(starts_a_word(text, column), "{text} at {column}");
     }
@@ -1659,6 +1685,14 @@ fn a_word_starts_after_a_number_or_no_word_never_inside_one() {
         ("_mod", 2),
         ("ab", 2),
         ("1e31mm", 6),
+        ("1e+1", 2),
+        ("1e-30", 2),
+        ("1.e-5", 3),
+        ("1w1PI", 4),
+        ("1atan2PI", 7),
+        ("1.ew1PI", 6),
+        ("12a3b", 5),
+        ("1+", 2),
     ] {
         assert!(!starts_a_word(text, column), "{text} at {column}");
     }
