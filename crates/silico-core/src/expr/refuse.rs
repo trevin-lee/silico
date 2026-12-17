@@ -85,16 +85,7 @@ impl Refusal {
                 None,
             ),
             Refusal::NoFunction { name, column } => {
-                let mut functions = String::new();
-                for (at, function) in Function::ALL.iter().enumerate() {
-                    if at + 1 == Function::ALL.len() {
-                        functions.push_str("and ");
-                    }
-                    functions.push_str(function.name());
-                    if at + 1 < Function::ALL.len() {
-                        functions.push_str(", ");
-                    }
-                }
+                let functions = crate::listed(&Function::ALL.map(|f| f.name().to_owned()));
                 (
                     format!("{quoted} calls {name} at column {column}, which no function is named"),
                     Some(format!(

@@ -237,11 +237,11 @@ impl Expression {
         Ok(match kind {
             Field::Length => Settled::Length(Length::rounded(value.value).ok_or_else(beyond)?),
             Field::Angle => Settled::Angle(Angle::rounded(value.value).ok_or_else(beyond)?),
-            // Billionths, rounded as an angle's nanodegrees are, to the same decimals, by
-            // `quantity::round_to` (section 2.7), which has no proportion's of its own.
+            // There's no `Proportion::rounded` yet: billionths are rounded as an angle's
+            // nanodegrees are, to the same 9 decimals, by `quantity::round_to` (section 2.7).
             Field::Proportion => Settled::Proportion(
                 Angle::rounded(value.value)
-                    .map(|billionths| Proportion::from_billionths(billionths.ndeg()))
+                    .map(|angle| Proportion::from_billionths(angle.ndeg()))
                     .ok_or_else(beyond)?,
             ),
             Field::Count => {
