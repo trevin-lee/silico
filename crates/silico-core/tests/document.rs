@@ -783,13 +783,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             hand: silico_core::document::HelixHand::Left,
         },
-        Operation::PathSweep {
+        Operation::Sweep {
             base: None,
             sketch: id("00000000"),
             path: id("00000001"),
             orientation: silico_core::document::SweepOrientation::Follow,
         },
-        Operation::PathSweepCut {
+        Operation::SweepCut {
             base: id("00000000"),
             sketch: id("00000000"),
             path: id("00000001"),

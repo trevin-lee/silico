@@ -59,7 +59,7 @@ use crate::cache::Cache;
 use crate::document::PatternFeature;
 use crate::document::{
     Checked, Document, ElementId, ElementName, Feature, FeatureId, FeatureIndex, Fingerprint,
-    HoleExtent, HoleHead, Length, Made, Operation, PlaneReference, ShellJoin, SweepFeature,
+    HoleExtent, HoleHead, Length, Made, Operation, PlaneReference, ShellJoin, SketchFeature,
 };
 use crate::elements::Entry;
 use crate::face_plane::{Defaulted, Live, Placed};
@@ -75,7 +75,7 @@ use crate::references::EdgeNames;
 use crate::sketch::{
     Answer, Diagnosed, SketchSolution, SketchSolver, SketchWorker, SolveStopper, Translation,
 };
-use crate::sweep::plus_zero;
+use crate::sketch_feature::plus_zero;
 use crate::worker::lock;
 use crate::{Error, ErrorCode};
 use silico_protocol::{CopiesOp, Description, Placement};
@@ -295,7 +295,7 @@ pub enum FeatureOutcome {
     /// The kernel refused one of its steps, or the rebuild refused it before any: why,
     /// naming the feature. A pad, pocket, revolve, or groove whose sketch solved but makes
     /// no profile fails with one error, its elements the sketch's at fault, the profile's
-    /// refusals its cause ([`crate::sweep::unprofiled`]; docs/design/m3.6-sketch-features.md,
+    /// refusals its cause ([`crate::sketch_feature::unprofiled`]; docs/design/m3.6-sketch-features.md,
     /// S3).
     Failed(Error),
     /// References it holds (a fillet's or chamfer's edges, by name) name nothing it can
@@ -2953,7 +2953,7 @@ enum Step {
     /// A sweep's sweep of `faces` along `path` (docs/ports/sweep.md, §7): its curves from
     /// where the sweep starts, turning as `orientation` says, each of the face's loops placed
     /// `placement` along it, as the kernel's `Sweep` takes them.
-    PathSweep {
+    Sweep {
         faces: Key,
         path: Arc<silico_protocol::SweepPath>,
         orientation: silico_protocol::SweepOrientation,
@@ -3276,7 +3276,7 @@ impl Step {
                     silico_protocol::Hand::Left => "left",
                 }
             ),
-            Step::PathSweep {
+            Step::Sweep {
                 faces,
                 path,
                 orientation,
@@ -3427,7 +3427,7 @@ impl Step {
             Step::Prism { faces, .. }
             | Step::Revolution { faces, .. }
             | Step::Helix { faces, .. }
-            | Step::PathSweep { faces, .. } => vec![faces],
+            | Step::Sweep { faces, .. } => vec![faces],
             // The base only sizes the prism.
             Step::PrismThroughAll { faces, base, .. } => vec![faces, base],
         }
@@ -3450,7 +3450,7 @@ impl Step {
             // One a section, a point's too.
             Step::Loft { sections, .. } => sections.len(),
             // The profile's face and the path.
-            Step::PathSweep { .. } => 2,
+            Step::Sweep { .. } => 2,
             Step::Translate { .. }
             | Step::Dress { .. }
             | Step::Shell { .. }
@@ -3482,7 +3482,7 @@ impl Step {
             | Step::HoleCut { .. }
             | Step::Loft { .. }
             | Step::Helix { .. }
-            | Step::PathSweep { .. } => None,
+            | Step::Sweep { .. } => None,
         }
     }
 }
@@ -3608,7 +3608,7 @@ struct Plan {
 #[derive(Debug, Clone)]
 struct SweepCheck {
     feature: FeatureId,
-    kind: crate::sweep::Sketched,
+    kind: crate::sketch_feature::Sketched,
     base: FeatureId,
 }
 
@@ -3667,9 +3667,9 @@ struct CheckedStep {
 
 /// A solid as the checks read it: its stored summary, and its solids as its last step's
 /// history counts them (a primitive is one).
-fn measured_of(built: &Built) -> Option<crate::sweep::Measured> {
+fn measured_of(built: &Built) -> Option<crate::sketch_feature::Measured> {
     let summary = built.summary()?;
-    Some(crate::sweep::Measured {
+    Some(crate::sketch_feature::Measured {
         volume: summary.volume,
         solids: built.history.as_ref().map_or(1, |h| h.result.solids),
         faces: summary.faces,
@@ -3862,7 +3862,7 @@ struct PatternPlan {
 /// What a sweep feature's plan came to.
 enum SweepPlan {
     /// Its steps, and how its elements are named.
-    Steps(Vec<Key>, Arc<SweepNaming>),
+    Steps(Vec<Key>, Arc<SketchFeatureNaming>),
     /// Refused before any step: its sketch's profile, or regions, or its axis.
     Refused(Error),
     /// Its sketch didn't solve, or its base can't be built: blocked on that.
@@ -3875,7 +3875,7 @@ enum SweepPlan {
 /// direction, and axis worked out from the sketch's plane and the extent, from the
 /// document's integers, so each is exact or rounded once (design S3).
 ///
-/// A pad's or pocket's is [`crate::sweep::prism`]'s, the rule the app's arrows read too; an
+/// A pad's or pocket's is [`crate::sketch_feature::prism`]'s, the rule the app's arrows read too; an
 /// origin plane's normal is a unit axis, so a length along it is exact, and a face frame's
 /// is rounded once. `through_all` sweeps from the plane through all of the base. A revolve
 /// turns right-handed about its axis (left-handed `reversed`), its angle by FreeCAD's
@@ -3894,9 +3894,9 @@ fn sweep_step(
     };
     let extent = feature.operation.extent().ok_or_else(unchecked)?;
     let Extent::Turn(extent) = extent else {
-        let swept = crate::sweep::prism(extent, plane.normal()).ok_or_else(unchecked)?;
+        let swept = crate::sketch_feature::prism(extent, plane.normal()).ok_or_else(unchecked)?;
         return Ok(match swept.span {
-            Some(crate::sweep::Span { start, vector }) => Step::Prism {
+            Some(crate::sketch_feature::Span { start, vector }) => Step::Prism {
                 faces,
                 start,
                 vector,
@@ -3997,7 +3997,7 @@ fn sketch_key(id: &FeatureId, sketch: &crate::document::Sketch) -> Key {
 enum Naming {
     Primitive(Primitive),
     Operation(OpCode),
-    Sweep(Arc<SweepNaming>),
+    SketchFeature(Arc<SketchFeatureNaming>),
     Pattern(Arc<PatternNaming>),
     Hole(Arc<HoleNaming>),
     Loft(Arc<LoftNaming>),
@@ -4132,7 +4132,7 @@ struct CopyNaming {
 /// ID order, the first's tool unmoved, docs/ports/hole.md, section 7.7), or a loft's loft.
 #[derive(Debug)]
 enum OriginalNaming {
-    Sweep(Arc<SweepNaming>),
+    SketchFeature(Arc<SketchFeatureNaming>),
     Hole(Arc<HoleNaming>),
     /// A loft's or loft cut's loft, named from its sections' faces and the loft's history.
     Loft(Arc<LoftNaming>),
@@ -4143,7 +4143,7 @@ enum OriginalNaming {
 /// faces step sends them, and of each region's outer loop's smallest curve; and the naming
 /// key of its faces' map, which every feature of the same faces and IDs shares.
 #[derive(Debug)]
-struct SweepNaming {
+struct SketchFeatureNaming {
     operation: OpCode,
     sketch: FeatureId,
     curves: Vec<ElementId>,
@@ -4155,10 +4155,10 @@ struct SweepNaming {
     path: Option<PathNaming>,
 }
 
-impl SweepNaming {
+impl SketchFeatureNaming {
     /// `profile`'s IDs, for `feature` of type `kind`, sweeping `sketch`, whose faces are made
     /// by step `faces`.
-    fn of(kind: SweepFeature, sketch: &FeatureId, profile: &Profile, faces: Key) -> Self {
+    fn of(kind: SketchFeature, sketch: &FeatureId, profile: &Profile, faces: Key) -> Self {
         let mut curves = Vec::new();
         let mut points = Vec::new();
         for region in &profile.regions {
@@ -4190,7 +4190,7 @@ impl SweepNaming {
                 hash.update(id.as_str().as_bytes());
             }
         }
-        SweepNaming {
+        SketchFeatureNaming {
             operation: kind.into(),
             sketch: sketch.clone(),
             curves,
@@ -4512,7 +4512,7 @@ impl Plan {
                         HolePlan::Waits => None,
                     }
                 }
-                Made::Sweep(kind) => {
+                Made::SketchFeature(kind) => {
                     // A pad's or revolve's base whose whole chain is suppressed stands for
                     // nothing: it builds alone, as one with no base does.
                     uses = stands.iter().filter_map(|(_, stand)| *stand).collect();
@@ -4532,7 +4532,7 @@ impl Plan {
                     match planned {
                         SweepPlan::Steps(steps, naming) => {
                             own = steps;
-                            Some(Naming::Sweep(naming))
+                            Some(Naming::SketchFeature(naming))
                         }
                         SweepPlan::Refused(error) => {
                             refused = Some(error);
@@ -4696,7 +4696,7 @@ impl Plan {
         &mut self,
         document: &Checked,
         feature: &crate::document::Feature,
-        kind: SweepFeature,
+        kind: SketchFeature,
         uses: &[usize],
         swept: &BTreeMap<FeatureId, Swept>,
     ) -> SweepPlan {
@@ -4711,7 +4711,7 @@ impl Plan {
         let profile = match &solved.profile {
             Ok(profile) => profile,
             Err(refused) => {
-                return SweepPlan::Refused(crate::sweep::unprofiled(
+                return SweepPlan::Refused(crate::sketch_feature::unprofiled(
                     &feature.id,
                     kind,
                     sketch,
@@ -4719,13 +4719,14 @@ impl Plan {
                 ));
             }
         };
-        if let Err(error) = crate::sweep::check_regions(&feature.id, kind, sketch, profile) {
+        if let Err(error) = crate::sketch_feature::check_regions(&feature.id, kind, sketch, profile)
+        {
             return SweepPlan::Refused(error);
         }
         let mut axis = None;
-        if matches!(kind, SweepFeature::Revolve | SweepFeature::Groove) {
+        if matches!(kind, SketchFeature::Revolve | SketchFeature::Groove) {
             let checked =
-                crate::sweep::check_axis(document, &feature.id, &solved.solution, profile);
+                crate::sketch_feature::check_axis(document, &feature.id, &solved.solution, profile);
             match checked {
                 Ok(line) => axis = Some((line.origin, line.direction)),
                 Err(error) => return SweepPlan::Refused(error),
@@ -4742,7 +4743,7 @@ impl Plan {
         };
         // A helix is checked on its plane, which its steepness's box is taken in.
         let mut helix = None;
-        if matches!(kind, SweepFeature::Helix | SweepFeature::HelixCut) {
+        if matches!(kind, SketchFeature::Helix | SketchFeature::HelixCut) {
             match crate::helix::check(document, &feature.id, &solved.solution, profile, plane) {
                 Ok(checked) => helix = Some(checked),
                 Err(error) => return SweepPlan::Refused(error),
@@ -4750,7 +4751,7 @@ impl Plan {
         }
         // A sweep's path, read from its sketch and placed against the profile (§7).
         let mut along = None;
-        if matches!(kind, SweepFeature::PathSweep | SweepFeature::PathSweepCut) {
+        if matches!(kind, SketchFeature::Sweep | SketchFeature::SweepCut) {
             match self.path(document, feature, profile, plane, swept) {
                 PathPlan::Placed(placed) => {
                     let (naming, placed, orientation) = *placed;
@@ -4775,7 +4776,7 @@ impl Plan {
             (Some(helix), _) => helix_step(plane, &helix, faces),
             (None, Some((naming, (placed, orientation)))) => {
                 path_naming = Some(naming);
-                Step::PathSweep {
+                Step::Sweep {
                     faces,
                     path: Arc::new(placed.path),
                     orientation,
@@ -4815,7 +4816,7 @@ impl Plan {
             }
             steps.push(key);
         }
-        let mut naming = SweepNaming::of(kind, sketch, profile, faces);
+        let mut naming = SketchFeatureNaming::of(kind, sketch, profile, faces);
         naming.path = path_naming;
         SweepPlan::Steps(steps, Arc::new(naming))
     }
@@ -4834,13 +4835,13 @@ impl Plan {
         plane: silico_protocol::SketchPlane,
         swept: &BTreeMap<FeatureId, Swept>,
     ) -> PathPlan {
-        let (Operation::PathSweep {
+        let (Operation::Sweep {
             sketch,
             path,
             orientation,
             ..
         }
-        | Operation::PathSweepCut {
+        | Operation::SweepCut {
             sketch,
             path,
             orientation,
@@ -5067,7 +5068,7 @@ impl Plan {
                     feature.id.clone(),
                     SweepCheck {
                         feature: feature.id.clone(),
-                        kind: crate::sweep::Sketched::Loft { adds },
+                        kind: crate::sketch_feature::Sketched::Loft { adds },
                         base: base_id,
                     },
                 );
@@ -5331,9 +5332,13 @@ impl Plan {
                 original.steps.as_slice(),
                 made.operation.made(),
             ) {
-                (Some(Naming::Sweep(naming)), [faces, sweep, ..], Made::Sweep(sweeps)) => (
+                (
+                    Some(Naming::SketchFeature(naming)),
+                    [faces, sweep, ..],
+                    Made::SketchFeature(sweeps),
+                ) => (
                     original.id.clone(),
-                    OriginalNaming::Sweep(Arc::clone(naming)),
+                    OriginalNaming::SketchFeature(Arc::clone(naming)),
                     vec![*faces],
                     *sweep,
                     if sweeps.adds() {
@@ -5498,7 +5503,7 @@ impl Plan {
                 planned.tools.extend(faces.into_iter().chain([sweep]));
                 let points: Arc<[ElementId]> = match &naming {
                     OriginalNaming::Hole(hole) => Arc::from(hole.points.as_slice()),
-                    OriginalNaming::Sweep(_) | OriginalNaming::Loft(_) => Arc::from([]),
+                    OriginalNaming::SketchFeature(_) | OriginalNaming::Loft(_) => Arc::from([]),
                 };
                 copies.push(CopyNaming {
                     copied: Copied::Tool,
@@ -5575,18 +5580,18 @@ impl Plan {
                 if built.history.as_ref().map_or(1, |h| h.result.solids) > 1 {
                     return Some(false);
                 }
-                Some(crate::sweep::boolean_change_holds(
+                Some(crate::sketch_feature::boolean_change_holds(
                     *op,
                     &before()?,
                     &measured_of(built)?,
                 ))
             }
-            Check::Sweep(sweep) => Some(crate::sweep::result_holds(
+            Check::Sweep(sweep) => Some(crate::sketch_feature::result_holds(
                 sweep.kind,
                 &before()?,
                 &measured_of(built)?,
             )),
-            Check::Hole(_) => Some(crate::sweep::hole_result_holds(
+            Check::Hole(_) => Some(crate::sketch_feature::hole_result_holds(
                 &before()?,
                 &measured_of(built)?,
             )),
@@ -6098,7 +6103,7 @@ fn fits(step: &Step, built: &Built) -> bool {
                     Step::Helix { whole, part, .. } => history
                         .helix_fault(silico_protocol::helix_turns(*whole, *part))
                         .is_none(),
-                    Step::PathSweep { path, .. } => {
+                    Step::Sweep { path, .. } => {
                         history.checked_path_sweep(path.is_closed()).is_ok()
                     }
                     _ => true,
@@ -6873,14 +6878,14 @@ impl<K: Kernel + 'static> Engine<K> {
             .flatten()
             .flat_map(|n| {
                 let faces: Vec<NamingKey> = match &n.how {
-                    Naming::Sweep(sweep) => vec![sweep.faces],
+                    Naming::SketchFeature(sweep) => vec![sweep.faces],
                     // A pattern's copies of its originals' tools are named from their
                     // sketches' faces too.
                     Naming::Pattern(pattern) => pattern
                         .steps
                         .iter()
                         .filter_map(|step| match &step.original {
-                            Some((_, OriginalNaming::Sweep(sweep))) => Some(sweep.faces),
+                            Some((_, OriginalNaming::SketchFeature(sweep))) => Some(sweep.faces),
                             Some((_, OriginalNaming::Hole(_) | OriginalNaming::Loft(_))) | None => {
                                 None
                             }
@@ -8891,7 +8896,7 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
                 None => missing(),
             },
-            Step::PathSweep {
+            Step::Sweep {
                 path,
                 orientation,
                 placement,
@@ -9628,19 +9633,19 @@ fn placeable(
         let made = feature.operation.made();
         let turns = matches!(
             made,
-            Made::Sweep(SweepFeature::Revolve | SweepFeature::Groove)
+            Made::SketchFeature(SketchFeature::Revolve | SketchFeature::Groove)
         );
         let helix = matches!(
             made,
-            Made::Sweep(SweepFeature::Helix | SweepFeature::HelixCut)
+            Made::SketchFeature(SketchFeature::Helix | SketchFeature::HelixCut)
         );
         if feature.suppressed || !(turns || helix) || feature.operation.sketch() != Some(sketch) {
             return None;
         }
         let line = if helix {
-            crate::sweep::axis_line(document, &feature.id, &swept.solution).ok()?
+            crate::sketch_feature::axis_line(document, &feature.id, &swept.solution).ok()?
         } else {
-            crate::sweep::check_axis(document, &feature.id, &swept.solution, profile).ok()?
+            crate::sketch_feature::check_axis(document, &feature.id, &swept.solution, profile).ok()?
         };
         let at = plane.place(line.origin);
         let within = at
@@ -10008,7 +10013,7 @@ fn named_as(
             inputs,
             history(steps.len().checked_sub(1)?)?,
         ),
-        Naming::Sweep(sweep) => {
+        Naming::SketchFeature(sweep) => {
             let swept = swept_map(id, sweep, history(0)?, history(1)?, known);
             match (inputs, steps.len()) {
                 ([], 2) => swept,
@@ -10032,7 +10037,7 @@ fn named_as(
                 // What each instance copies: a sweep's tool, a hole's every hole (its points
                 // in ID order, as its copies are placed), or the base's solid.
                 let copied: Vec<ElementMap> = match (&copies.original, copies.copied) {
-                    (Some((original, OriginalNaming::Sweep(sweep))), Copied::Tool) => {
+                    (Some((original, OriginalNaming::SketchFeature(sweep))), Copied::Tool) => {
                         let faces = tools.get(tool)?.history.as_ref()?;
                         let swept = tools.get(tool + 1)?.history.as_ref()?;
                         tool += 2;
@@ -10168,7 +10173,7 @@ fn hole_tools(
 /// are named from it (N10).
 fn swept_map(
     id: &FeatureId,
-    sweep: &SweepNaming,
+    sweep: &SketchFeatureNaming,
     faces: &History,
     swept: &History,
     known: &NamedMaps,
@@ -10235,7 +10240,7 @@ fn hole_naming_hash(hash: &mut Sha256, hole: &HoleNaming) {
 /// What a sketch feature's names come from beside its steps' histories, into a naming key's
 /// hash: its faces' map's key, and a sweep's path's IDs, which its steps' keys leave out
 /// (two paths alike but for an ID make one step and two maps).
-fn sweep_naming_hash(hash: &mut Sha256, sweep: &SweepNaming) {
+fn sketch_feature_naming_hash(hash: &mut Sha256, sweep: &SketchFeatureNaming) {
     hash.update(sweep.faces.0);
     if let Some(path) = &sweep.path {
         path.hash(hash);
@@ -10252,7 +10257,7 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
     hash.update([match how {
         Naming::Primitive(_) => 0,
         Naming::Operation(op) => *op as u8 + 1,
-        Naming::Sweep(sweep) => sweep.operation as u8 + 1,
+        Naming::SketchFeature(sweep) => sweep.operation as u8 + 1,
         Naming::Pattern(pattern) => pattern.operation as u8 + 1,
         Naming::Hole(_) => OpCode::Hole as u8 + 1,
         Naming::Loft(loft) => loft.operation as u8 + 1,
@@ -10269,8 +10274,8 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
     }
     // A sweep feature's names come from its sketch's IDs too, which its steps' keys leave
     // out (design S3): two profiles alike but for an ID make one faces step and two maps.
-    if let Naming::Sweep(sweep) = how {
-        sweep_naming_hash(&mut hash, sweep);
+    if let Naming::SketchFeature(sweep) = how {
+        sketch_feature_naming_hash(&mut hash, sweep);
     }
     // A pattern's names come from which input each step copies, as a tool's (with its
     // sweep's names) or the solid's, and the instances it places (section 2.4).
@@ -10282,7 +10287,9 @@ fn naming_key(key: Key, id: &FeatureId, how: &Naming, inputs: &[NamingKey]) -> N
                 hash.update((original.as_str().len() as u64).to_be_bytes());
                 hash.update(original.as_str().as_bytes());
                 match naming {
-                    OriginalNaming::Sweep(sweep) => sweep_naming_hash(&mut hash, sweep),
+                    OriginalNaming::SketchFeature(sweep) => {
+                        sketch_feature_naming_hash(&mut hash, sweep)
+                    }
                     OriginalNaming::Hole(hole) => hole_naming_hash(&mut hash, hole),
                     OriginalNaming::Loft(loft) => hash.update(loft.digest),
                 }
@@ -10361,25 +10368,34 @@ fn checked(
             // Its change judged where both solids were measured: an M2 boolean whose solid or
             // base couldn't be, and that says why (`unmeasured`), is built, as before S7's
             // rule reached it; a measure missing for no reason is Silico's fault.
-            crate::sweep::check_boolean_solids(&planned.id, *op, base, tool, solids).and_then(
-                |()| match measures() {
-                    Ok((before, after)) => {
-                        crate::sweep::check_boolean_change(&planned.id, *op, base, &before, &after)
-                    }
+            crate::sketch_feature::check_boolean_solids(&planned.id, *op, base, tool, solids)
+                .and_then(|()| match measures() {
+                    Ok((before, after)) => crate::sketch_feature::check_boolean_change(
+                        &planned.id,
+                        *op,
+                        base,
+                        &before,
+                        &after,
+                    ),
                     Err(Unmeasured::Said(_)) => Ok(()),
                     Err(Unmeasured::Bug(error)) => Err(error),
-                },
-            )
+                })
         }
         Check::Sweep(sweep) => measures()
             .map_err(Unmeasured::error)
             .and_then(|(before, after)| {
-                crate::sweep::check_result(&sweep.feature, sweep.kind, &sweep.base, &before, &after)
+                crate::sketch_feature::check_result(
+                    &sweep.feature,
+                    sweep.kind,
+                    &sweep.base,
+                    &before,
+                    &after,
+                )
             }),
         Check::Hole(hole) => measures()
             .map_err(Unmeasured::error)
             .and_then(|(before, after)| {
-                crate::sweep::check_hole_result(&hole.feature, &hole.base, &before, &after)
+                crate::sketch_feature::check_hole_result(&hole.feature, &hole.base, &before, &after)
             }),
         Check::Pattern(_) => Ok(()),
     };
@@ -10399,7 +10415,7 @@ fn pattern_holds(check: &PatternCheck, built: &[&Built]) -> Option<bool> {
             return Some(false);
         }
         let after = measured_of(step)?;
-        if !crate::sweep::pattern_change_holds(check.kind, *op, &before, &after) {
+        if !crate::sketch_feature::pattern_change_holds(check.kind, *op, &before, &after) {
             return Some(false);
         }
         before = after;
@@ -10428,7 +10444,7 @@ fn pattern_checked(
             _ => None,
         })
         .ok_or_else(unbuilt)?;
-    let measured = |key: &Key| -> Result<crate::sweep::Measured, Error> {
+    let measured = |key: &Key| -> Result<crate::sketch_feature::Measured, Error> {
         let Some(Ok(built)) = done.get(key) else {
             return Err(unbuilt());
         };
@@ -10468,7 +10484,14 @@ fn pattern_checked(
             }
         }
         let after = measured(key)?;
-        crate::sweep::check_pattern_change(id, check.kind, *op, &check.base, &before, &after)?;
+        crate::sketch_feature::check_pattern_change(
+            id,
+            check.kind,
+            *op,
+            &check.base,
+            &before,
+            &after,
+        )?;
         before = after;
     }
     Ok(())
@@ -13250,7 +13273,7 @@ mod tests {
     #[test]
     fn a_sweeps_naming_key_holds_its_op_code_and_its_faces_key() {
         let id = |text: &str| FeatureId::new(text).unwrap();
-        let pad = Naming::Sweep(Arc::new(SweepNaming {
+        let pad = Naming::SketchFeature(Arc::new(SketchFeatureNaming {
             operation: OpCode::Pad,
             sketch: id("ssssssss"),
             curves: Vec::new(),
@@ -13275,7 +13298,7 @@ mod tests {
                 "ad50c106fe09768f379752448591be2b19b5aee63af2274fad6ea50d9473b286",
             ),
         ] {
-            let helix = Naming::Sweep(Arc::new(SweepNaming {
+            let helix = Naming::SketchFeature(Arc::new(SketchFeatureNaming {
                 operation,
                 sketch: id("ssssssss"),
                 curves: Vec::new(),
@@ -13312,15 +13335,15 @@ mod tests {
         let element = |text: &str| ElementId::new(text).unwrap();
         for (operation, want) in [
             (
-                OpCode::PathSweep,
+                OpCode::Sweep,
                 "f8b078d850ce45602e1766e468f141b60234cb26e2d485aea6ddd2a7f33d1bc7",
             ),
             (
-                OpCode::PathSweepCut,
+                OpCode::SweepCut,
                 "8203bd2b20290018a71871aa4e70633b503bbe97630a020414d5d9603a5b2ddc",
             ),
         ] {
-            let sweep = Naming::Sweep(Arc::new(SweepNaming {
+            let sweep = Naming::SketchFeature(Arc::new(SketchFeatureNaming {
                 operation,
                 sketch: id("ssssssss"),
                 curves: Vec::new(),
@@ -13435,7 +13458,7 @@ mod tests {
                 copied: Copied::Tool,
                 original: Some((
                     id("p0000002"),
-                    OriginalNaming::Sweep(Arc::new(SweepNaming {
+                    OriginalNaming::SketchFeature(Arc::new(SketchFeatureNaming {
                         operation: OpCode::Pad,
                         sketch: id("ssssssss"),
                         curves: Vec::new(),
@@ -13576,7 +13599,7 @@ mod tests {
     fn a_path_sweeps_key_is_the_sha256_of_its_plane_orientation_placement_and_curves() {
         use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation, SweepPath};
         let key = |plane: SketchPlane, orientation: SweepOrientation| {
-            Step::PathSweep {
+            Step::Sweep {
                 faces: Key([7; 32]),
                 path: Arc::new(SweepPath {
                     plane,

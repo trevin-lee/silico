@@ -1385,8 +1385,8 @@ fn what_each_step_keeps_of_each_input_is_the_designs_three_valued_table() {
         OpCode::Groove,
         OpCode::Helix,
         OpCode::HelixCut,
-        OpCode::PathSweep,
-        OpCode::PathSweepCut,
+        OpCode::Sweep,
+        OpCode::SweepCut,
     ] {
         assert_eq!(op.side(Stage::Sweep, 0), Side::Neither, "{op:?}");
         assert_eq!(op.side(Stage::Last, 0), Side::Outside, "{op:?}");

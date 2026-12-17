@@ -1,5 +1,5 @@
 //! Break-it on the slender-line refusal on the real kernel (docs/ports/sketch-features.md,
-//! *A line nearly along the axis*; `silico_core::sweep::slender_line`): a profile line whose
+//! *A line nearly along the axis*; `silico_core::sketch_feature::slender_line`): a profile line whose
 //! length is within 1e-7 of its length along the axis, which OCCT's
 //! `GeomAdaptor_SurfaceOfRevolution::GetType` builds as a cylinder through one end. At the
 //! rule's exact boundary, on every origin plane and a box's face, about a slanted axis line,

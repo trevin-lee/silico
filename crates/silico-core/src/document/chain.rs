@@ -942,8 +942,8 @@ fn names_instead(operation: &Operation) -> &'static str {
         | Operation::LoftCut { .. }
         | Operation::Helix { .. }
         | Operation::HelixCut { .. }
-        | Operation::PathSweep { .. }
-        | Operation::PathSweepCut { .. } => "edges to names of other features' elements",
+        | Operation::Sweep { .. }
+        | Operation::SweepCut { .. } => "edges to names of other features' elements",
     }
 }
 
@@ -1071,7 +1071,7 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Pocket { base, .. }
         | Operation::Groove { base, .. }
         | Operation::HelixCut { base, .. }
-        | Operation::PathSweepCut { base, .. }
+        | Operation::SweepCut { base, .. }
         | Operation::LinearPattern { base, .. }
         | Operation::PolarPattern { base, .. }
         | Operation::Mirror { base, .. }
@@ -1083,7 +1083,7 @@ fn input_fields(operation: &Operation) -> Vec<(&'static str, Option<&FeatureId>)
         | Operation::Revolve { base, .. }
         | Operation::Loft { base, .. }
         | Operation::Helix { base, .. }
-        | Operation::PathSweep { base, .. } => vec![("base", base.as_ref())],
+        | Operation::Sweep { base, .. } => vec![("base", base.as_ref())],
         Operation::Box { .. }
         | Operation::Cylinder { .. }
         | Operation::Sphere { .. }
@@ -1107,7 +1107,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
             | Operation::HelixCut { base, .. }
-            | Operation::PathSweepCut { base, .. }
+            | Operation::SweepCut { base, .. }
             | Operation::LinearPattern { base, .. }
             | Operation::PolarPattern { base, .. }
             | Operation::Mirror { base, .. }
@@ -1136,7 +1136,7 @@ fn set_input(operation: &mut Operation, field: &str, to: Option<FeatureId>) {
             | Operation::Revolve { base, .. }
             | Operation::Loft { base, .. }
             | Operation::Helix { base, .. }
-            | Operation::PathSweep { base, .. },
+            | Operation::Sweep { base, .. },
             "base",
         ) => *base = to,
         _ => {}

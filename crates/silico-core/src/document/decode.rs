@@ -11,7 +11,7 @@ use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
     FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_LENGTH, Name, NamingScheme,
-    Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SweepFeature,
+    Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature,
     SweepOrientation, TurnExtent, Units,
 };
 use super::pattern::{
@@ -647,14 +647,14 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
         "revolve" => Operation::Revolve {
             base: optional_reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
-            axis: axis(fields, SweepFeature::Revolve)?,
-            extent: turn_extent(fields, SweepFeature::Revolve)?,
+            axis: axis(fields, SketchFeature::Revolve)?,
+            extent: turn_extent(fields, SketchFeature::Revolve)?,
         },
         "groove" => Operation::Groove {
             base: reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
-            axis: axis(fields, SweepFeature::Groove)?,
-            extent: turn_extent(fields, SweepFeature::Groove)?,
+            axis: axis(fields, SketchFeature::Groove)?,
+            extent: turn_extent(fields, SketchFeature::Groove)?,
         },
         "linear_pattern" => Operation::LinearPattern {
             base: reference(fields, "base")?,
@@ -720,18 +720,18 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
         "helix" => Operation::Helix {
             base: optional_reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
-            axis: axis(fields, SweepFeature::Helix)?,
-            extent: helix_extent(fields, SweepFeature::Helix)?,
+            axis: axis(fields, SketchFeature::Helix)?,
+            extent: helix_extent(fields, SketchFeature::Helix)?,
             hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
         },
         "helix_cut" => Operation::HelixCut {
             base: reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
-            axis: axis(fields, SweepFeature::HelixCut)?,
-            extent: helix_extent(fields, SweepFeature::HelixCut)?,
+            axis: axis(fields, SketchFeature::HelixCut)?,
+            extent: helix_extent(fields, SketchFeature::HelixCut)?,
             hand: word(fields, "hand", &HelixHand::ALL.map(|h| (h.as_str(), h)))?,
         },
-        "sweep" => Operation::PathSweep {
+        "sweep" => Operation::Sweep {
             base: optional_reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
             path: reference(fields, "path")?,
@@ -741,7 +741,7 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
                 &SweepOrientation::ALL.map(|o| (o.as_str(), o)),
             )?,
         },
-        "sweep_cut" => Operation::PathSweepCut {
+        "sweep_cut" => Operation::SweepCut {
             base: reference(fields, "base")?,
             sketch: reference(fields, "sketch")?,
             path: reference(fields, "path")?,
@@ -1204,7 +1204,7 @@ fn optional_reference(fields: &mut Fields, key: &str) -> Result<Option<FeatureId
 /// What a revolve, groove, or helix turns about: `x_axis`, `y_axis`, or an element's ID (whether
 /// it's a line of the sketch is the gate's to say). The origin is a point, so it's refused
 /// here.
-fn axis(fields: &mut Fields, kind: SweepFeature) -> Result<Axis, Error> {
+fn axis(fields: &mut Fields, kind: SketchFeature) -> Result<Axis, Error> {
     let node = fields.take("axis")?;
     let at = node.at;
     let text = string(node, fields.feature(), "axis")?;
@@ -1237,7 +1237,7 @@ fn axis(fields: &mut Fields, kind: SweepFeature) -> Result<Axis, Error> {
 /// `forms`. A pad's `through_all` is refused saying it's a pocket's.
 fn extent_form(
     fields: &mut Fields,
-    kind: SweepFeature,
+    kind: SketchFeature,
     forms: &[&str],
 ) -> Result<(Fields, String), Error> {
     let node = fields.take("extent")?;
@@ -1249,7 +1249,7 @@ fn extent_form(
         return Ok((extent, form));
     }
     let what = kind.word();
-    let (message, suggestion) = if kind == SweepFeature::Pad && form == "through_all" {
+    let (message, suggestion) = if kind == SketchFeature::Pad && form == "through_all" {
         (
             "extent.type through_all is a pocket's: a pad goes a length from its sketch".to_owned(),
             "write extent.type as one_side, symmetric, or two_sides".to_owned(),
@@ -1276,7 +1276,7 @@ fn extent_form(
 /// A `kind` feature's `extent`, `node`, read by the same readers a feature's `extent` is read
 /// by (and so `set_field`'s), which take it as their feature's member: so it's put in an
 /// object of its own, as that member, for them to take.
-pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
+pub fn extent(kind: SketchFeature, node: Node) -> Result<Extent, Error> {
     let at = node.at;
     let feature = Node {
         at,
@@ -1288,17 +1288,17 @@ pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
     };
     let mut fields = Fields::of(feature, None, None, "the feature")?;
     Ok(match kind {
-        SweepFeature::Pad => Extent::Pad(pad_extent(&mut fields)?),
-        SweepFeature::Pocket => Extent::Pocket(pocket_extent(&mut fields)?),
-        SweepFeature::Revolve | SweepFeature::Groove => {
+        SketchFeature::Pad => Extent::Pad(pad_extent(&mut fields)?),
+        SketchFeature::Pocket => Extent::Pocket(pocket_extent(&mut fields)?),
+        SketchFeature::Revolve | SketchFeature::Groove => {
             Extent::Turn(turn_extent(&mut fields, kind)?)
         }
-        SweepFeature::Helix | SweepFeature::HelixCut => {
+        SketchFeature::Helix | SketchFeature::HelixCut => {
             Extent::Helix(helix_extent(&mut fields, kind)?)
         }
         // A sweep goes the length of its path: it has no extent to read, and no field names
         // one for it (`set_field` reads an extent only for a feature that has one).
-        SweepFeature::PathSweep | SweepFeature::PathSweepCut => {
+        SketchFeature::Sweep | SketchFeature::SweepCut => {
             return Err(Error::new(
                 ErrorCode::Internal,
                 format!("a {} has no extent to read", kind.word()),
@@ -1312,7 +1312,7 @@ pub fn extent(kind: SweepFeature, node: Node) -> Result<Extent, Error> {
 fn pad_extent(fields: &mut Fields) -> Result<PadExtent, Error> {
     let (mut extent, form) = extent_form(
         fields,
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &["one_side", "symmetric", "two_sides"],
     )?;
     let read = match form.as_str() {
@@ -1336,7 +1336,7 @@ fn pad_extent(fields: &mut Fields) -> Result<PadExtent, Error> {
 fn pocket_extent(fields: &mut Fields) -> Result<PocketExtent, Error> {
     let (mut extent, form) = extent_form(
         fields,
-        SweepFeature::Pocket,
+        SketchFeature::Pocket,
         &["one_side", "symmetric", "two_sides", "through_all"],
     )?;
     let read = match form.as_str() {
@@ -1360,7 +1360,7 @@ fn pocket_extent(fields: &mut Fields) -> Result<PocketExtent, Error> {
 }
 
 /// A revolve's or groove's `extent`: one side, or symmetric.
-fn turn_extent(fields: &mut Fields, kind: SweepFeature) -> Result<TurnExtent, Error> {
+fn turn_extent(fields: &mut Fields, kind: SketchFeature) -> Result<TurnExtent, Error> {
     let (mut extent, form) = extent_form(fields, kind, &["one_side", "symmetric"])?;
     let read = match form.as_str() {
         "one_side" => TurnExtent::OneSide {
@@ -1377,7 +1377,7 @@ fn turn_extent(fields: &mut Fields, kind: SweepFeature) -> Result<TurnExtent, Er
 
 /// A helix's `extent`: two of its pitch, height, and turns (docs/ports/helix.md, section
 /// 7.1).
-fn helix_extent(fields: &mut Fields, kind: SweepFeature) -> Result<HelixExtent, Error> {
+fn helix_extent(fields: &mut Fields, kind: SketchFeature) -> Result<HelixExtent, Error> {
     let (mut extent, form) = extent_form(
         fields,
         kind,
@@ -2142,7 +2142,7 @@ mod tests {
         // Each kind's forms, alone and in a feature, the same.
         let cases = [
             (
-                SweepFeature::Pad,
+                SketchFeature::Pad,
                 "pad",
                 r#"{"type": "two_sides", "length": 10, "length2": 4.5}"#,
                 Extent::Pad(PadExtent::TwoSides {
@@ -2151,13 +2151,13 @@ mod tests {
                 }),
             ),
             (
-                SweepFeature::Pocket,
+                SketchFeature::Pocket,
                 "pocket",
                 r#"{"type": "through_all", "reversed": true}"#,
                 Extent::Pocket(PocketExtent::ThroughAll { reversed: true }),
             ),
             (
-                SweepFeature::Pocket,
+                SketchFeature::Pocket,
                 "pocket",
                 r#"{"type": "symmetric", "length": 1.25e1}"#,
                 Extent::Pocket(PocketExtent::Symmetric {
@@ -2165,7 +2165,7 @@ mod tests {
                 }),
             ),
             (
-                SweepFeature::Groove,
+                SketchFeature::Groove,
                 "groove",
                 r#"{"type": "symmetric", "angle": 90}"#,
                 Extent::Turn(TurnExtent::Symmetric {
@@ -2190,22 +2190,22 @@ mod tests {
         // member missing, a length that isn't a number, and text that isn't JSON.
         let refused = [
             (
-                SweepFeature::Pad,
+                SketchFeature::Pad,
                 r#"{"type": "through_all", "reversed": false}"#,
                 "extent.type",
             ),
             (
-                SweepFeature::Pad,
+                SketchFeature::Pad,
                 r#"{"type": "symmetric", "length": 1, "reversed": false}"#,
                 "extent.reversed",
             ),
             (
-                SweepFeature::Pad,
+                SketchFeature::Pad,
                 r#"{"type": "two_sides", "length": 1}"#,
                 "extent.length2",
             ),
             (
-                SweepFeature::Revolve,
+                SketchFeature::Revolve,
                 r#"{"type": "one_side", "angle": "90", "reversed": false}"#,
                 "extent.angle",
             ),
@@ -2222,7 +2222,7 @@ mod tests {
             r#"{"type": "one_side", "length": 1, "reversed": false} 1"#,
         ] {
             assert_eq!(
-                read_extent(SweepFeature::Pad, text).unwrap_err().code(),
+                read_extent(SketchFeature::Pad, text).unwrap_err().code(),
                 ErrorCode::InvalidInput,
                 "{text:?}"
             );

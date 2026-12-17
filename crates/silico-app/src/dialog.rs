@@ -1788,7 +1788,7 @@ impl Dialog {
 /// `crate::parameters::way_said` says them, the parameters pane's Direction row's words),
 /// else its word alone. Its place is the pad's `reversed` ([`DIRECTION_PLACES`]).
 pub(crate) fn direction_choices(tips: Option<&[String; 2]>) -> [properties::IconChoice; 2] {
-    let pad = silico_core::document::SweepFeature::Pad;
+    let pad = silico_core::document::SketchFeature::Pad;
     let choice = |at: usize, reversed: bool| {
         let said = crate::parameters::direction_word(pad, reversed).to_owned();
         properties::IconChoice {

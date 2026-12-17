@@ -559,8 +559,8 @@ fn the_three_words_copy_and_bite_every_input_and_no_other_word_copies() {
                     | OpCode::LoftCut
                     | OpCode::Helix
                     | OpCode::HelixCut
-                    | OpCode::PathSweep
-                    | OpCode::PathSweepCut
+                    | OpCode::Sweep
+                    | OpCode::SweepCut
             ),
             "{op:?}"
         );

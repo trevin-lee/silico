@@ -22,7 +22,7 @@ use silico_core::document::{
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::sketch::SketchSolution;
-use silico_core::sweep::check_axis_length;
+use silico_core::sketch_feature::check_axis_length;
 use silico_core::{ErrorCode, command};
 use sweeps::*;
 

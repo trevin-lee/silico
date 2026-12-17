@@ -111,9 +111,9 @@ pub enum OpCode {
     /// A sweep's or sweep cut's steps (docs/ports/sweep.md, §3): the sweep of its profile
     /// along its path, every element of it named from both sketches' IDs, a wall from its
     /// profile edge and its path curve, and its fuse or cut. After the loft's, so the others'
-    /// order is as it was. `PathSweep` until the sketch features' family is renamed.
-    PathSweep,
-    PathSweepCut,
+    /// order is as it was.
+    Sweep,
+    SweepCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -136,17 +136,17 @@ pub enum Side {
     Neither,
 }
 
-impl From<crate::document::SweepFeature> for OpCode {
-    fn from(kind: crate::document::SweepFeature) -> Self {
+impl From<crate::document::SketchFeature> for OpCode {
+    fn from(kind: crate::document::SketchFeature) -> Self {
         match kind {
-            crate::document::SweepFeature::Pad => OpCode::Pad,
-            crate::document::SweepFeature::Pocket => OpCode::Pocket,
-            crate::document::SweepFeature::Revolve => OpCode::Revolve,
-            crate::document::SweepFeature::Groove => OpCode::Groove,
-            crate::document::SweepFeature::Helix => OpCode::Helix,
-            crate::document::SweepFeature::HelixCut => OpCode::HelixCut,
-            crate::document::SweepFeature::PathSweep => OpCode::PathSweep,
-            crate::document::SweepFeature::PathSweepCut => OpCode::PathSweepCut,
+            crate::document::SketchFeature::Pad => OpCode::Pad,
+            crate::document::SketchFeature::Pocket => OpCode::Pocket,
+            crate::document::SketchFeature::Revolve => OpCode::Revolve,
+            crate::document::SketchFeature::Groove => OpCode::Groove,
+            crate::document::SketchFeature::Helix => OpCode::Helix,
+            crate::document::SketchFeature::HelixCut => OpCode::HelixCut,
+            crate::document::SketchFeature::Sweep => OpCode::Sweep,
+            crate::document::SketchFeature::SweepCut => OpCode::SweepCut,
         }
     }
 }
@@ -184,8 +184,8 @@ impl OpCode {
         OpCode::HelixCut,
         OpCode::Loft,
         OpCode::LoftCut,
-        OpCode::PathSweep,
-        OpCode::PathSweepCut,
+        OpCode::Sweep,
+        OpCode::SweepCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -211,8 +211,8 @@ impl OpCode {
             OpCode::Draft => "draft",
             OpCode::Loft => "loft",
             OpCode::LoftCut => "loft_cut",
-            OpCode::PathSweep => "sweep",
-            OpCode::PathSweepCut => "sweep_cut",
+            OpCode::Sweep => "sweep",
+            OpCode::SweepCut => "sweep_cut",
         }
     }
 
@@ -240,8 +240,8 @@ impl OpCode {
             | OpCode::Draft
             | OpCode::Loft
             | OpCode::LoftCut
-            | OpCode::PathSweep
-            | OpCode::PathSweepCut => None,
+            | OpCode::Sweep
+            | OpCode::SweepCut => None,
         }
     }
 
@@ -262,8 +262,8 @@ impl OpCode {
                 | OpCode::HelixCut
                 | OpCode::Loft
                 | OpCode::LoftCut
-                | OpCode::PathSweep
-                | OpCode::PathSweepCut
+                | OpCode::Sweep
+                | OpCode::SweepCut
         )
     }
 
@@ -315,8 +315,8 @@ impl OpCode {
                 | OpCode::Draft
                 | OpCode::Loft
                 | OpCode::LoftCut
-                | OpCode::PathSweep
-                | OpCode::PathSweepCut,
+                | OpCode::Sweep
+                | OpCode::SweepCut,
                 _,
             ) => Side::Outside,
         }
@@ -362,7 +362,7 @@ impl OpCode {
             OpCode::Loft | OpCode::LoftCut => "LFT",
             // `makeElementShape(mkPS, wires, PSH)`'s (FeaturePipe.cpp:386–388; docs/ports/
             // sweep.md, §3).
-            OpCode::PathSweep | OpCode::PathSweepCut => "PSH",
+            OpCode::Sweep | OpCode::SweepCut => "PSH",
         }
     }
 }

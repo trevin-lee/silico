@@ -1,16 +1,16 @@
-//! break-it: silico_core::sweep's refusals (design S5, S7) given volumes no solid has, and
+//! break-it: silico_core::sketch_feature's refusals (design S5, S7) given volumes no solid has, and
 //! the fake kernel's sweeps at the edges of the protocol's rules.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use silico_core::ErrorCode;
 use silico_core::document::FeatureId;
-use silico_core::document::SweepFeature;
+use silico_core::document::SketchFeature;
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::{
     Axis, Curve, FaceRegions, Kernel, KernelRequest, Primitive, Region, SketchPlane,
 };
 use silico_core::pool::Outcome;
-use silico_core::sweep::{Measured, check_result};
+use silico_core::sketch_feature::{Measured, check_result};
 use silico_protocol::{MAX_LENGTH, through_all_length};
 
 fn fid(text: &str) -> FeatureId {
@@ -27,7 +27,7 @@ fn solid(volume: f64) -> Measured {
     }
 }
 
-fn check(kind: SweepFeature, before: f64, after: f64) -> Result<(), silico_core::Error> {
+fn check(kind: SketchFeature, before: f64, after: f64) -> Result<(), silico_core::Error> {
     check_result(
         &fid("p0000001"),
         kind,
@@ -44,7 +44,7 @@ fn a_volume_that_isnt_a_number_is_no_proof_of_a_change() {
     // the precise measure's answer for a broken shape. It now refuses a volume no solid has
     // first, kernel_failed, as the kernel's amount_of (which refuses a sweep with no volume to
     // speak of, or turned inside out) treats NaN as no volume.
-    for kind in SweepFeature::ALL {
+    for kind in SketchFeature::ALL {
         for (before, after) in [(1000.0, f64::NAN), (f64::NAN, 1000.0), (f64::NAN, f64::NAN)] {
             let e = check(kind, before, after).unwrap_err();
             assert_eq!(
@@ -63,7 +63,7 @@ fn an_infinite_or_negative_volume_is_no_proof_of_a_change() {
     // inverted base (volume −1000, as a mirrored B-rep measures) made the threshold
     // negative, so a pad that added nothing to it passed too. Both are now refused as
     // volumes no solid has.
-    for kind in [SweepFeature::Pad, SweepFeature::Revolve] {
+    for kind in [SketchFeature::Pad, SketchFeature::Revolve] {
         for (before, after) in [(1000.0, f64::INFINITY), (-1000.0, -1000.0)] {
             assert!(
                 check(kind, before, after).is_err(),
@@ -71,7 +71,7 @@ fn an_infinite_or_negative_volume_is_no_proof_of_a_change() {
             );
         }
     }
-    for kind in [SweepFeature::Pocket, SweepFeature::Groove] {
+    for kind in [SketchFeature::Pocket, SketchFeature::Groove] {
         for (before, after) in [(f64::INFINITY, 1000.0), (-1000.0, -1000.0)] {
             assert!(
                 check(kind, before, after).is_err(),
@@ -87,7 +87,7 @@ fn the_largest_counts_and_volumes_are_worded_without_overflow() {
         solids: u32::MAX,
         ..solid(1e18)
     };
-    for kind in SweepFeature::ALL {
+    for kind in SketchFeature::ALL {
         let e = check_result(
             &fid("p0000001"),
             kind,
@@ -101,7 +101,7 @@ fn the_largest_counts_and_volumes_are_worded_without_overflow() {
     }
     // A kilometre cube (1e18 mm³) that a 1 mm³ pad changes by 1e-18 of it: refused as
     // nothing, by the design's rule (S7, S11), and the message says the volume.
-    let e = check(SweepFeature::Pad, 1e18, 1e18 + 1e9).unwrap_err();
+    let e = check(SketchFeature::Pad, 1e18, 1e18 + 1e9).unwrap_err();
     assert!(e.message().contains("adds nothing"), "{}", e.message());
 }
 

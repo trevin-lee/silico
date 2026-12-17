@@ -732,7 +732,7 @@ pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &
             Some((_, SketchKind::Constraint)) | None => text,
         })
         .collect();
-    crate::sweep::refused_as(
+    crate::sketch_feature::refused_as(
         &format!(
             "{word} {} follows sketch {}",
             sweeping.feature, sweeping.path

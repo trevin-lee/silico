@@ -1157,7 +1157,7 @@ fn made_of_sketch(
         Some(base)
             if is_edge
                 && base.operation.sketch() == Some(&sketch)
-                && matches!(base.operation.made(), super::Made::Sweep(_)) =>
+                && matches!(base.operation.made(), super::Made::SketchFeature(_)) =>
         {
             let word = Maker::of(&base.operation).map_or("", |maker| maker.type_word().word());
             let at_its_plane = matches!(

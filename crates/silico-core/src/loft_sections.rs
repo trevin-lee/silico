@@ -134,7 +134,7 @@ pub fn read(
         let profile = match input.profile {
             Ok(profile) => profile,
             Err(refusal) => {
-                return Err(crate::sweep::unprofiled_as(
+                return Err(crate::sketch_feature::unprofiled_as(
                     &format!("{what} lofts sketch {sketch} as section {k}"),
                     feature,
                     &format!("sections.{k}"),

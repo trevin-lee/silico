@@ -1,4 +1,4 @@
-//! Break-it for the sweep's rebuild on the fake kernel (`recompute`'s `Step::PathSweep`,
+//! Break-it for the sweep's rebuild on the fake kernel (`recompute`'s `Step::Sweep`,
 //! `Plan::path`, `PathNaming`, and `naming::build`'s `ElementMap::path_swept` and
 //! `ElementMap::path`): paths the gate passes by their text that make no sweep by their
 //! numbers, a path drawn on a face placed only in a later round, two sweeps sharing one

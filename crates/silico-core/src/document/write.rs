@@ -431,13 +431,13 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             fields.push(("hand", Out::Str(hand.as_str())));
             fields
         }
-        Operation::PathSweep {
+        Operation::Sweep {
             base,
             sketch,
             path,
             orientation,
         } => path_sweep(base.as_ref(), sketch, path, *orientation),
-        Operation::PathSweepCut {
+        Operation::SweepCut {
             base,
             sketch,
             path,
