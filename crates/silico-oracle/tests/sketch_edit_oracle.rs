@@ -1273,13 +1273,17 @@ fn a_merge_the_gate_refuses_is_the_notes_where_its_placement_collapses_a_line() 
     };
     assert!(rule(&kept).is_none(), "{:?}", kept.silico);
     // FreeCAD's coincidences solving, its line kept 5 mm long: Silico's refusal excused. Its
-    // line also 0 mm long, its merge made and its solve clean: excused too, FreeCAD making
+    // line 1e-15 mm long, its merge made and its solve clean: excused too, FreeCAD making
     // the line no profile can use (#se-a-merge-freecad-makes-by-collapsing; Fable, 2026-12-17);
     // but not with its last constraint, the merge's coincidence, gone: a difference.
     for (end, dropped, excuse) in [
         ([5.0, 0.0], false, Some("solve to a curve with length")),
-        ([0.0, 0.0], false, Some("only by taking n0000003 to 0e0 mm")),
-        ([0.0, 0.0], true, None),
+        (
+            [1e-15, 0.0],
+            false,
+            Some("only by taking n0000003 to 1e-15 mm"),
+        ),
+        ([1e-15, 0.0], true, None),
     ] {
         let excused = excuse.is_some();
         let made = doctored(&theirs[0], |fc| {
@@ -7950,9 +7954,11 @@ fn a_merge_freecad_rolls_back_for_its_implied_on_is_the_notes_with_a_reference_r
     // `on` n0000005 at (6.66, -13.948), merged with n0000005's start p0000001 (-11.951,
     // -13.948). Silico removes the `on` as implied (#se-an-on-the-merge-makes-hold); FreeCAD
     // keeps its PointOnObject, its solve finds just that redundant (-2), and its Coincident
-    // command rolls the merge back (#se-any-result-whose-solve-is-worse). That solve moved
-    // n0000005's start to the kept point, and FreeCAD wrote its reference length k0000012 from
-    // the moved line: 21.642 - 6.66 = 14.982 mm by hand, where the case gave 33.593.
+    // command rolls the merge back (#se-any-result-whose-solve-is-worse). The solve inside
+    // its `addConstraint` moved n0000005's start to the kept point first, and the harness,
+    // FreeCAD's references inactive (#se-references-left-out), measured the reference length
+    // k0000012 from the moved line: 21.642 - 6.66 = 14.982 mm by hand, where the case gave
+    // 33.593.
     let (p, theirs) = swept(247, 350);
     let v = verdict(&p, theirs.as_ref());
     agrees(&v);
@@ -8015,14 +8021,20 @@ fn a_merge_freecads_dogleg_fails_from_apart_is_the_notes_where_its_own_start_at_
         "{v:?}"
     );
     // FreeCAD's solve from the kept point's place failing too, its failure newly finding a
-    // constraint redundant, or its geometry moved 1e-6 mm: each a difference.
+    // constraint redundant, conflicting, or malformed, or its geometry moved 1e-6 mm: each a
+    // difference.
     type Change = Box<dyn Fn(&mut FreecadEdited)>;
-    let changes: [(&str, Change); 3] = [
+    let changes: [(&str, Change); 5] = [
         (
             "placed fails",
             Box::new(|fc| fc.placed.as_mut().unwrap().solve.code = -1),
         ),
         ("newly redundant", Box::new(|fc| fc.after.redundant.push(1))),
+        (
+            "newly conflicting",
+            Box::new(|fc| fc.after.conflicting.push(1)),
+        ),
+        ("newly malformed", Box::new(|fc| fc.after.malformed.push(1))),
         (
             "moved",
             Box::new(|fc| fc.geometry[0].points.get_mut("1").unwrap()[0] += 1e-6),
@@ -8142,4 +8154,30 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
         "{v:?}"
     );
     assert!(!v.how.is_empty(), "{v:?}");
+    // Either cutter held to the trimmed line in the case, the upright's end `on` it or the
+    // circle `tangent` to it: rank 1 or 2, not this tie, so reported.
+    let holds = [
+        Form::On {
+            point: Reference::Element(id("p0000002")),
+            curve: Reference::Element(id("n0000016")),
+        },
+        Form::Tangent {
+            a: Reference::Element(id("c0000022")),
+            b: Reference::Element(id("n0000016")),
+            side: silico_core::document::TangentSide::Left,
+        },
+    ];
+    for form in holds {
+        let mut held = p.clone();
+        held.sketch.constraints.push(SketchConstraint {
+            id: id("k0000099"),
+            form: form.clone(),
+        });
+        let v = verdict(&held, theirs.as_ref());
+        assert!(
+            v.excused.iter().all(|e| !e.starts_with("a trimmed end"))
+                && v.how.iter().any(|h| h.contains(joined)),
+            "{form:?}: {v}"
+        );
+    }
 }

@@ -976,6 +976,11 @@ fn a_merge_gated_for_a_collapsed_line_is_excused_where_freecads_line_has_length_
         "{:?}",
         excused(&p, &rule, &fc)
     );
+    // Only a line's collapse: FreeCAD's curve, its ends as close, an arc, is no line taken to
+    // nothing.
+    let mut arc = fc.clone();
+    arc.geometry[0].kind = "arc".to_owned();
+    assert_eq!(excused(&p, &rule, &arc), None);
     // Not where its solve isn't clean, or a constraint of the case's or its coincidence is gone.
     let mut worse = fc.clone();
     worse.after = diagnosis(-2, &[1], &[], &[]);

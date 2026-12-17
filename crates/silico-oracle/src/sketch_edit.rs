@@ -2605,8 +2605,11 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
         // Silico's gate refuses by design: FreeCAD 1.1.3's merge made, its coincidences at one
         // place, its solve succeeding (0; and, as its Coincident command doesn't refuse it,
         // nothing newly redundant, conflicting, or malformed), every curve, point, and
-        // constraint of the case's kept and none made (#se-a-symmetric-about-its-own-line). Only
-        // the symmetric: FreeCAD's merge is measured making no other of the rule's constraints.
+        // constraint of the case's kept and none made (#se-a-symmetric-about-its-own-line). A
+        // midpoint the merge would put at an end of its own line, where FreeCAD's merge is made
+        // only by taking that line to 1e-7 mm or less ([`collapsed_by_freecad`],
+        // #se-a-merge-freecad-makes-by-collapsing). No other of the rule's constraints: FreeCAD's
+        // merge is measured making none of them.
         Rule::MergeHoldsOwn(id) => {
             let constraint = p.sketch.constraints.iter().find(|k| k.id.as_str() == id)?;
             match &constraint.form {
@@ -2632,9 +2635,7 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
         Rule::MergeGated(curve) => {
             // FreeCAD's coincidences solve to a curve longer than 1e-7 mm, where Silico's
             // placement collapses it.
-            let i = p.model.elements.iter().position(|e| e == curve)?;
-            let id = fc.ids_before.get(i)?;
-            let solved = fc.geometry.iter().find(|g| g.id == *id)?;
+            let solved = solved_geometry(p, fc, curve)?;
             if curve_length(solved).is_some_and(|l| l > LENGTH_TOLERANCE) {
                 return Some(format!(
                     "points merged from apart, whose placement leaves {curve} 1e-7 mm or less, a sketch the gate refuses: Silico refuses the merge ({NOTE}#se-the-merged-sketch-is-gated), where FreeCAD's coincidences solve to a curve with length"
@@ -2959,7 +2960,8 @@ fn redundant_as_named(p: &Prepared, theirs: Option<&Theirs>) -> bool {
 /// before didn't find), with Silico's degrees of freedom. A merged point at a double root, such
 /// as a tangent contact, which each solver reaches within its convergence
 /// (#se-so-does-any-refusal-of-the; `edit_90_328`, measured by Worker 1, 2026-10-30); or a start
-/// so far from the solution that FreeCAD's DogLeg doesn't reach it (`edit_246_225`, 2026-12-17).
+/// from which none of FreeCAD's solvers, DogLeg then LM, BFGS, and SQP, reaches the solution
+/// (`edit_246_225`, 2026-12-17).
 /// Places aren't compared: from the same start, the two solvers settle an
 /// under-constrained sketch's free places each its own way (docs/ports/sketcher.md:51; in
 /// `edit_90_328` the rectangle lands at x = -2.98 in Silico's and -5.19 in FreeCAD's), as for any
@@ -3074,12 +3076,14 @@ fn restored(p: &Prepared, theirs: Option<&Theirs>, places: bool) -> bool {
 /// `places`, each place, radius, and construction as drawn; and has the case's constraints, as
 /// FreeCAD was given them, with their values, and the merge's coincidences: a merge made, its
 /// solve aside, or rolled back, its coincidences not yet taken off ([`restored`]). A reference
-/// dimension's value is compared only with `places`: FreeCAD's solve writes each reference's
-/// value from the geometry it solved (`Sketch::updateNonDrivingConstraints`), even a solve its
-/// Coincident command then rolls back as worse (-2, -3), so where the merge's solve moved the
-/// geometry, the reference measures the moved geometry, not the case's (`edit_247_350`: a
-/// reference length of 33.593 read 14.982 once the merge moved the line's end). With `places`,
-/// the geometry is the case's to 1e-8 mm, and so is what a reference measures.
+/// dimension's value is compared only with `places`: references are left out of FreeCAD's
+/// solves, and the harness reports each one's value measured from FreeCAD's geometry after the
+/// edit (`reference_value` in oracle.py, #se-references-left-out), geometry that the solve
+/// `addConstraint` runs moves before the harness's own solve finds the merge worse. So where
+/// the merge moved the geometry, a reference measures the moved geometry, not the case's
+/// (`edit_247_350`: a reference length of 33.593 read 14.982 once the merge moved the line's
+/// end). With `places`, the geometry is the case's to 1e-8 mm, and so is what a reference
+/// measures.
 fn kept_but_merged(p: &Prepared, fc: &FreecadEdited, places: bool) -> bool {
     let Plan::Run { job, .. } = &p.plan else {
         return false;
@@ -3219,15 +3223,25 @@ fn vertex_unjoined(p: &Prepared, fc: &FreecadEdited) -> bool {
         && others.iter().all(|other| !joins.joined((g, pos), *other))
 }
 
+/// FreeCAD's geometry, after its last solve, of the case's member `member`: the model's
+/// geometry of it, by the ID FreeCAD gave it before the edit.
+fn solved_geometry<'a>(
+    p: &Prepared,
+    fc: &'a FreecadEdited,
+    member: &str,
+) -> Option<&'a FcGeometry> {
+    let i = p.model.elements.iter().position(|e| e == member)?;
+    let id = fc.ids_before.get(i)?;
+    fc.geometry.iter().find(|g| g.id == *id)
+}
+
 /// How long FreeCAD's merge of `p`, `fc`, leaves the line `line`, where it makes the merge by
 /// taking that line to 1e-7 mm or less (#se-a-merge-freecad-makes-by-collapsing): its solve
 /// clean (0), its coincidences made at one place ([`merged_by_freecad`]), every curve and point
 /// kept and none made, the case's constraints and the merge's coincidences ([`kept_but_merged`]),
 /// and `line` a line its solve leaves 1e-7 mm or less. None otherwise.
 fn collapsed_by_freecad(p: &Prepared, fc: &FreecadEdited, line: &str) -> Option<f64> {
-    let i = p.model.elements.iter().position(|e| e == line)?;
-    let id = fc.ids_before.get(i)?;
-    let solved = fc.geometry.iter().find(|g| g.id == *id)?;
+    let solved = solved_geometry(p, fc, line)?;
     if solved.kind != "line"
         || fc.after.code != 0
         || !merged_by_freecad(p, fc)
@@ -3743,11 +3757,11 @@ const SOLVE_VARIES: &[&str] = &[
 
 /// The sweep's line extends whose constraints hold the moving end off the target, so both
 /// drags stop short (FreeCAD's 7.585, 0.657, 1.000, 2.919, 0.387, 3.641, 0.890, and 4.263 mm)
-/// and both solves
-/// start from an end written far from where the constraints allow (#se-extend-built). A held
-/// drag pins only its moving end, and the solve from far off has far to go, so what the
-/// constraints leave free lands where each solver's path takes it, which follows the order of
-/// its unknowns, FreeCAD's set by its allocator (docs/ports/sketcher.md:51), never Silico's.
+/// and both solves start from an end written far from where the constraints allow
+/// (#se-extend-built). A held drag pins only its moving end, and the solve from far off has far
+/// to go, so what the constraints leave free lands where each solver's path takes it, which
+/// follows the order of its unknowns, FreeCAD's set by its allocator
+/// (docs/ports/sketcher.md:51), never Silico's.
 /// Measured alone, 3 runs each, with references left out of FreeCAD's solves
 /// (#se-references-left-out): `extend_44_183` apart in 3 of 3, `extend_44_305` in 1 of 3,
 /// `extend_84_412` in 1 of 3, and the nightly sweep's `extend_185_300` in 2 of 3, each
@@ -3767,9 +3781,8 @@ const SOLVE_VARIES: &[&str] = &[
 /// -18.489914101), both on the 29.435 mm circle its driving length leaves it); `extend_242_354`
 /// apart in its night's sweep and 3 reruns on a hosted runner, agreeing in 5 of 5 runs alone
 /// as it is and apart in 3 of 20 tuned; `extend_239_445` apart in its night's 3 runs and 5 of 5
-/// alone as it is, and 11 of 20 tuned; and `extend_225_186` now agrees, in 25 of 25. A harness
-/// limit, taken only
-/// where FreeCAD's own drag left the end farther than [`DRAG_SHORT`] from the target
+/// alone as it is, and 11 of 20 tuned. A harness limit, taken only where FreeCAD's own drag
+/// left the end farther than [`DRAG_SHORT`] from the target
 /// ([`settles_otherwise`]): before the solve the places and radii the drag moved aren't
 /// compared, but for the moving end, written at the target on both sides; after it only the
 /// points neither solve moved are, by place; the constraints, the degrees of freedom, the
