@@ -3073,6 +3073,152 @@ fn two_unheld_cutters_at_one_place_go_by_the_cuts_order_which_is_the_bound() {
 }
 
 #[test]
+fn a_crossing_goes_before_a_contact_nothing_holds_at_one_place() {
+    // Rank 3 split (#se-of-cuts-within-1e-7-mm; Fable, 2026-12-17): the upright d0000000
+    // (x = 10) crosses the line at (10, 0), where the circle c0000000 about (10, 3), radius 3,
+    // touches it (3 − 3 = 0 by hand), neither held. The circle comes first in the cuts'
+    // order (c before d), but an `on` of the contact doesn't place the end along the line,
+    // so the crossing is taken: the new end at (10, 0), on d0000000, picked either side.
+    let (upright_points, upright_line) = upright('d', 10.0);
+    let mut points = upright_points;
+    points.push(point("z0000000", 10.0, 3.0));
+    let before = a_line(
+        &points,
+        &[upright_line],
+        &circle("c0000000", "z0000000", 3.0),
+        "",
+    );
+    for (pick, line_ends) in [
+        ([24.0, 0.0], ("p0000000", "n0000000")),
+        ([4.0, 0.0], ("n0000000", "p0000004")),
+    ] {
+        let done = trim(
+            sketch_of(&before),
+            &id("a0000000"),
+            pick,
+            &ids(&["n0000000", "k0000009"]),
+        )
+        .unwrap();
+        let sketch = gated(&before, &done);
+        assert_eq!(
+            ends(&sketch, "a0000000"),
+            (line_ends.0.to_owned(), line_ends.1.to_owned()),
+            "{pick:?}"
+        );
+        assert_eq!(at(&sketch, "n0000000"), (10.0, 0.0, false), "{pick:?}");
+        assert_eq!(
+            sketch.constraints,
+            vec![silico_core::document::SketchConstraint {
+                id: id("k0000009"),
+                form: on("n0000000", "d0000000"),
+            }],
+            "{pick:?}"
+        );
+    }
+}
+
+#[test]
+fn a_crossing_goes_before_an_arcs_end_at_a_contact() {
+    // The arc b0000000 about (10, 3), radius 3, from (10, 0) (−90°) counter-clockwise to
+    // (13, 3) (0°): its start lies on the line where its circle touches it, unheld, a
+    // contact as the whole circle's is. The upright d0000000 crosses there: taken, though b
+    // comes before d in the cuts' order.
+    let (upright_points, upright_line) = upright('d', 10.0);
+    let points = upright_points
+        .into_iter()
+        .chain([
+            point("z0000000", 10.0, 3.0),
+            point("b0000001", 10.0, 0.0),
+            point("b0000002", 13.0, 3.0),
+        ])
+        .collect::<Vec<_>>()
+        .join(", ");
+    let lines = [line("a0000000", "p0000000", "p0000004"), upright_line].join(", ");
+    let before = doc(
+        &format!(
+            "{}, {}, {points}",
+            point("p0000000", 0.0, 0.0),
+            point("p0000004", 32.0, 0.0)
+        ),
+        &lines,
+        "",
+        &arc("b0000000", "z0000000", "b0000001", "b0000002"),
+        "",
+    );
+    let done = trim(
+        sketch_of(&before),
+        &id("a0000000"),
+        [24.0, 0.0],
+        &ids(&["n0000000", "k0000009"]),
+    )
+    .unwrap();
+    let sketch = gated(&before, &done);
+    assert_eq!(
+        ends(&sketch, "a0000000"),
+        ("p0000000".to_owned(), "n0000000".to_owned())
+    );
+    assert_eq!(at(&sketch, "n0000000"), (10.0, 0.0, false));
+    assert_eq!(
+        sketch.constraints,
+        vec![silico_core::document::SketchConstraint {
+            id: id("k0000009"),
+            form: on("n0000000", "d0000000"),
+        }]
+    );
+}
+
+#[test]
+fn a_crossing_goes_before_a_circle_touching_a_trimmed_arc() {
+    // The arc a0000000 about the origin, radius 5, from (0, −5) (−90°) counter-clockwise to
+    // (0, 5) (90°), through (5, 0). The circle c0000000 about (8, 0), radius 3, touches it
+    // outside at (5, 0) (8 − 3 = 5 by hand); the line d0000000 from (3, 0) to (7, 0) crosses
+    // it there, square (and its circle again at (−5, 0), past the line's span). Both places
+    // are exact, so nothing but rank parts them. Picked at 45°: the arc keeps −90° to 0°, its
+    // end a new point at (5, 0), on the crossing d0000000, though c comes before d in the
+    // cuts' order.
+    let before = doc(
+        &[
+            point("z0000000", 0.0, 0.0),
+            point("p0000000", 0.0, -5.0),
+            point("p0000004", 0.0, 5.0),
+            point("y0000000", 8.0, 0.0),
+            point("d0000001", 3.0, 0.0),
+            point("d0000002", 7.0, 0.0),
+        ]
+        .join(", "),
+        &line("d0000000", "d0000001", "d0000002"),
+        &circle("c0000000", "y0000000", 3.0),
+        &arc("a0000000", "z0000000", "p0000000", "p0000004"),
+        "",
+    );
+    let half = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let done = trim(
+        sketch_of(&before),
+        &id("a0000000"),
+        [half, half],
+        &ids(&["n0000000", "k0000009"]),
+    )
+    .unwrap();
+    let sketch = gated(&before, &done);
+    assert_eq!(
+        arc_points(&sketch, "a0000000"),
+        [
+            "z0000000".to_owned(),
+            "p0000000".to_owned(),
+            "n0000000".to_owned()
+        ]
+    );
+    near(&sketch, "n0000000", [5.0, 0.0]);
+    assert_eq!(
+        sketch.constraints,
+        vec![silico_core::document::SketchConstraint {
+            id: id("k0000009"),
+            form: on("n0000000", "d0000000"),
+        }]
+    );
+}
+
+#[test]
 fn a_held_tangency_9e_8_mm_off_beats_a_crossing_at_the_place_itself() {
     // Rank before nearness, as a held end's: the circle touches the line 9e-8 mm short of the
     // upright's crossing at (10, 10), on the pick's far side, so the crossing is the cut the

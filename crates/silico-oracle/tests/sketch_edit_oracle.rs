@@ -8116,18 +8116,46 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
     // The nightly sweep's edit_241_132 (seed 241, 2026-12-12): n0000016 (y = 8.063) trimmed
     // back to (14.996, 8.063), where the upright n0000006 (x = 14.996) crosses it and the
     // circle c0000022 (centre (14.996, 11.097), radius 3.034: 11.097 - 3.034 = 8.063) touches
-    // it, neither held to it: both rank 3 (#se-of-cuts-within-1e-7-mm). Silico's end is `on`
-    // the circle, FreeCAD's on the upright, by its tie-break.
+    // it, neither held to it. A crossing goes before a contact (#se-of-cuts-within-1e-7-mm),
+    // so Silico's end is `on` the upright, as FreeCAD's is by its tie-break (the upright's
+    // lower GeoId): they agree, nothing excused.
     let (p, theirs) = swept(241, 132);
     let v = verdict(&p, theirs.as_ref());
     agrees(&v);
     assert!(
+        v.excused.iter().all(|e| !e.starts_with("a trimmed end")),
+        "{v:?}"
+    );
+    // FreeCAD's tie-break the other way, its end `on` the circle (as a lower GeoId would have
+    // it): a stated departure, excused.
+    let theirs = Some(Theirs::Edited(Box::new({
+        let Some(Theirs::Edited(fc)) = &theirs else {
+            panic!("{theirs:?}");
+        };
+        let mut fc = (**fc).clone();
+        let geo = |member: &str| {
+            let i = p.model.elements.iter().position(|e| e == member).unwrap();
+            let id = fc.ids_before[i];
+            i32::try_from(fc.geometry.iter().position(|g| g.id == id).unwrap()).unwrap()
+        };
+        let (upright, circle) = (geo("n0000006"), geo("c0000022"));
+        let join = fc
+            .constraints
+            .iter_mut()
+            .find(|c| c.kind == "PointOnObject" && c.name.is_empty() && c.refs[1] == [upright, 0])
+            .unwrap();
+        join.refs[1] = [circle, 0];
+        fc
+    })));
+    let v = verdict(&p, theirs.as_ref());
+    agrees(&v);
+    assert!(
         v.excused.iter().any(|e| e.starts_with(
-            "a trimmed end that two cutters neither held to the curve cut at one place: Silico holds it on c0000022"
+            "a trimmed end that two cutters neither held to the curve cut at one place: Silico holds it on n0000006"
         )) && v.modulo.iter().any(|c| c == "se-of-cuts-within-1e-7-mm"),
         "{v:?}"
     );
-    let joined = "FreeCAD has PointOnObject(w0000000, n0000006), Silico hasn't";
+    let joined = "FreeCAD has PointOnObject(w0000000, c0000022), Silico hasn't";
     // The upright drawn 1e-6 mm off the cut: no longer at one place, reported.
     let mut off = p.clone();
     for q in &mut off.sketch.points {

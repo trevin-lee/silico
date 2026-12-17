@@ -4253,7 +4253,7 @@ fn curve_length(g: &FcGeometry) -> Option<f64> {
 /// held `on` a cutter, `other`, that Silico's isn't, where Silico's end is held by the cutter its
 /// rank takes, `taken`: FreeCAD's constraints of it left uncompared (`theirs`), and Silico's
 /// (`ours`). With `tangency`, Silico's tangency with `taken` is the end's and FreeCAD's that
-/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3).
+/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4).
 struct TrimTie {
     theirs: Vec<Key>,
     ours: Vec<Key>,
@@ -4268,8 +4268,9 @@ struct TrimTie {
 /// `y` the end's where FreeCAD keeps it edge to edge (rank 2), or Silico's end is `on` another
 /// cutter `y`, each side's end held `on` one cutter alone and neither cutter held to the trimmed
 /// curve by the case (no end of it `on` or `tangent_on` the curve, and no edge `tangent` with it:
-/// both of rank 3, `edit_241_132`). Which of a rank-3 tie Silico takes isn't re-derived here: its
-/// order is the core's, at float noise (`sketch_trim`'s tests pin it). None for anything else.
+/// each a crossing or a contact, ranks 3 and 4, `edit_241_132`). Which of such a tie Silico takes
+/// isn't re-derived here: its rank and order are the core's, at float noise (`sketch_trim`'s tests
+/// pin them). None for anything else.
 fn trim_tie(
     p: &Prepared,
     before: &Shape,
@@ -5091,7 +5092,7 @@ fn compare_edited(
     }
     // A trim whose new end two cutters cut within 1e-7 mm of (Fable, 2026-10-30 and 2026-12-17,
     // #se-of-cuts-within-1e-7-mm): Silico holds it on the cutter its rank takes, the tangency made
-    // the end's (rank 2) or `on` it (rank 3); FreeCAD 1.1.3 on another, by a tie-break that's ID
+    // the end's (rank 2) or `on` it (rank 3 or 4); FreeCAD 1.1.3 on another, by a tie-break that's ID
     // or float noise, a tangency kept edge to edge. That join, and the tangency's form, aren't
     // compared; everything else is.
     if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys) {
