@@ -235,9 +235,19 @@ fn a_right_angle_chamfer_occt_hangs_on_is_refused_or_stopped() {
     }
 }
 
-/// What a chamfer of the 10 × 20 × 30 box's Edge1 by `size` comes to on a worker stopped
-/// after 10 s: a box made on that worker, so the edge is the in-process box's Edge1.
-fn chamfer_box_edge1_on_a_worker(
+/// The 10 × 20 × 30 box the size rule's tests chamfer, made on `k`: the same box as
+/// `make_box(10.0, 20.0, 30.0)` in this process, edge for edge.
+fn small_box_on(k: &mut KernelWorker) -> ShapeData {
+    k.make(Primitive::Box {
+        dx: 10.0,
+        dy: 20.0,
+        dz: 30.0,
+    })
+    .unwrap()
+}
+
+/// What a chamfer of `shape`'s Edge1 by `size` comes to on `k`, stopped after 10 s.
+fn chamfer_edge1_on_a_worker(
     k: &mut KernelWorker,
     shape: &ShapeData,
     size: ChamferSize,
@@ -258,25 +268,40 @@ fn a_right_angle_chamfer_on_the_small_boxs_square_edge_is_refused_or_stopped() {
     // allows, so a refusal is the kernel's, never invalid input; or the worker stopped at
     // its limit.
     let mut k = kernel();
-    let shape = k
-        .make(Primitive::Box {
-            dx: 10.0,
-            dy: 20.0,
-            dz: 30.0,
-        })
-        .unwrap();
+    let shape = small_box_on(&mut k);
     let size = angled(9.655_003_332_838_616, 90.0);
     assert_eq!(size.check(), Ok(()));
-    match chamfer_box_edge1_on_a_worker(&mut k, &shape, size) {
+    let lateness = crate::lateness::Lateness::start();
+    let started = Instant::now();
+    match chamfer_edge1_on_a_worker(&mut k, &shape, size) {
         Ok(()) => panic!("a right-angle chamfer on a square edge was built"),
-        Err(err) if err.code() == ErrorCode::WorkerTimeout => assert!(
-            err.suggestion()
-                .is_some_and(|s| s.starts_with("simplify the operation")),
-            "{err}"
-        ),
+        Err(err) if err.code() == ErrorCode::WorkerTimeout => {
+            // Stopped at the request's own 10 s, as the box above is.
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed >= Duration::from_secs(10)
+                    && elapsed
+                        < crate::lateness::allowance(Duration::from_secs(30), lateness.most())
+                            .min(silico_core::kernel::DEFAULT_TIMEOUT),
+                "{elapsed:?}: {err}"
+            );
+            assert!(
+                err.suggestion()
+                    .is_some_and(|s| s.starts_with("simplify the operation")),
+                "{err}"
+            );
+        }
         Err(err) => {
-            assert_ne!(err.code(), ErrorCode::InvalidInput, "{err}");
+            // The kernel's own refusal, never invalid input (the size is allowed) or a crash.
+            assert!(
+                matches!(
+                    err.code(),
+                    ErrorCode::KernelFailed | ErrorCode::InvalidResult
+                ),
+                "{err}"
+            );
             assert_eq!(err.elements(), ["Edge1"], "{err}");
+            assert!(err.suggestion().is_some(), "{err}");
         }
     }
 }
@@ -1714,26 +1739,41 @@ proptest! {
                 Ok(_) => prop_assert!(false, "{} not refused", parameter),
             },
             // A size the rule allows reaches OCCT, which can hang on it (a right angle on
-            // this square edge, a_right_angle_chamfer_on_the_small_boxs_square_edge_is_
-            // refused_or_stopped), so on a worker stopped at its limit, as Silico runs it:
-            // built, or refused or stopped, but never as invalid input.
+            // this square edge:
+            // a_right_angle_chamfer_on_the_small_boxs_square_edge_is_refused_or_stopped),
+            // so on a worker stopped at its limit, as Silico runs it: built, refused by the
+            // kernel, or stopped at the limit; never refused as invalid input, and never a
+            // crash, which in this process failed the test too.
             None => {
                 let result = WORKER.with(|cell| {
                     let mut slot = cell.borrow_mut();
                     let (k, shape) = slot.get_or_insert_with(|| {
                         let mut k = kernel();
-                        let shape = k.make(Primitive::Box { dx: 10.0, dy: 20.0, dz: 30.0 }).unwrap();
+                        let shape = small_box_on(&mut k);
                         (k, shape)
                     });
-                    let result = chamfer_box_edge1_on_a_worker(k, shape, size);
-                    // A stopped worker is gone: the next case starts another.
-                    if result.as_ref().is_err_and(|e| e.code() == ErrorCode::WorkerTimeout) {
+                    let result = chamfer_edge1_on_a_worker(k, shape, size);
+                    // A worker stopped by a hang, a crash, or a bad reply answers every later
+                    // call as crashed, so the next case (or proptest's shrinking) starts
+                    // another.
+                    if result.as_ref().is_err_and(|e| {
+                        matches!(
+                            e.code(),
+                            ErrorCode::WorkerTimeout | ErrorCode::WorkerCrashed | ErrorCode::ProtocolError
+                        )
+                    }) {
                         *slot = None;
                     }
                     result
                 });
                 if let Err(err) = result {
-                    prop_assert_ne!(err.code(), ErrorCode::InvalidInput, "{}", err);
+                    prop_assert!(
+                        matches!(
+                            err.code(),
+                            ErrorCode::KernelFailed | ErrorCode::InvalidResult | ErrorCode::WorkerTimeout
+                        ),
+                        "{}", err
+                    );
                 }
             }
         }
