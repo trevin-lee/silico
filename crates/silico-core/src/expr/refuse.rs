@@ -1,0 +1,128 @@
+//! Why an expression's text doesn't read (section 4.1), as the core's errors, each naming
+//! the expression as given.
+
+use crate::{Error, ErrorCode};
+
+use super::lex::{PLAIN_CHARACTERS, SIGNIFICANT_DIGITS};
+use super::{MAX_BYTES, MAX_DEPTH};
+
+/// A refusal of the text, before any value: what [`super::Expression::parse`] returns,
+/// worded once the expression's text is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// A character the language hasn't, at its column in characters.
+    Character { character: char, column: usize },
+    /// A token where none can be, and what it is there.
+    Token { column: usize, what: String },
+    /// A parenthesis opened at `column` and never closed.
+    Unclosed { column: usize },
+    /// A reserved word where it can't be, as written, and what it is.
+    Reserved {
+        word: String,
+        column: usize,
+        what: String,
+    },
+    /// A literal of more than [`SIGNIFICANT_DIGITS`] significant digits.
+    Digits { spelled: String, column: usize },
+    /// A literal whose plain decimal passes [`PLAIN_CHARACTERS`].
+    Plain { spelled: String, column: usize },
+    /// The text as given, past [`MAX_BYTES`].
+    Bytes { bytes: usize },
+    /// The text as the printer writes it, past [`MAX_BYTES`].
+    Printed { bytes: usize },
+    /// Nested past [`MAX_DEPTH`].
+    Depth { depth: usize },
+    /// A string that isn't an expression at all.
+    NoEquals,
+}
+
+/// The most of an expression a refusal for its length quotes, in characters.
+const QUOTED: usize = 40;
+
+impl Refusal {
+    /// The refusal as an error about `source`, the expression as given (with its `=`).
+    pub fn error(self, source: &str) -> Error {
+        let quoted = format!("\"{source}\"");
+        let (message, suggestion) = match self {
+            Refusal::Character { character, column } => {
+                let message = format!(
+                    "{quoted} has {character} (U+{:04X}) at column {column}, which no \
+                     expression may hold",
+                    u32::from(character)
+                );
+                let suggestion = match character {
+                    '\u{2212}' => Some("write - (U+002D)".to_owned()),
+                    '\u{00D7}' => Some("write * (U+002A)".to_owned()),
+                    '\u{00F7}' => Some("write / (U+002F)".to_owned()),
+                    c if c.is_whitespace() => {
+                        Some("write a space (U+0020) where a space goes".to_owned())
+                    }
+                    _ => None,
+                };
+                (message, suggestion)
+            }
+            Refusal::Token { column, what } => (
+                format!("{quoted} can't be read at column {column}: {what}"),
+                None,
+            ),
+            Refusal::Unclosed { column } => (
+                format!("{quoted} can't be read at column {column}: an unclosed parenthesis"),
+                Some(format!("close the parenthesis at column {column}")),
+            ),
+            Refusal::Reserved { word, column, what } => (
+                format!("{quoted} reads {word} at column {column}, which is reserved ({what})"),
+                None,
+            ),
+            Refusal::Digits { spelled, .. } => (
+                format!(
+                    "{quoted} writes {spelled}, with more than the {SIGNIFICANT_DIGITS} \
+                      significant digits a number may have"
+                ),
+                None,
+            ),
+            Refusal::Plain { spelled, .. } => (
+                format!(
+                    "{quoted} writes {spelled}, whose plain decimal is longer than the {PLAIN_CHARACTERS} characters a number may be"
+                ),
+                None,
+            ),
+            Refusal::Bytes { bytes } => (
+                format!(
+                    "{} is {bytes} bytes, more than the {MAX_BYTES} an expression may be",
+                    cut(source)
+                ),
+                None,
+            ),
+            Refusal::Printed { bytes } => (
+                format!(
+                    "{} would be written in {bytes} bytes, more than the {MAX_BYTES} an \
+                     expression may be",
+                    cut(source)
+                ),
+                None,
+            ),
+            Refusal::Depth { depth } => (
+                format!("{quoted} nests {depth} deep, more than the {MAX_DEPTH} an expression may"),
+                None,
+            ),
+            Refusal::NoEquals => (
+                format!("{quoted} isn't an expression, which starts with ="),
+                None,
+            ),
+        };
+        let error = Error::new(ErrorCode::InvalidInput, message);
+        match suggestion {
+            Some(suggestion) => error.with_suggestion(suggestion),
+            None => error,
+        }
+    }
+}
+
+/// `source` quoted, cut to its first [`QUOTED`] characters and an ellipsis if it's longer:
+/// a refusal for an expression's length doesn't give the whole of it back.
+fn cut(source: &str) -> String {
+    match source.char_indices().nth(QUOTED) {
+        Some((at, _)) => format!("\"{}…\"", source.get(..at).unwrap_or(source)),
+        None => format!("\"{source}\""),
+    }
+}

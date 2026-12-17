@@ -140,6 +140,8 @@ mod command;
 mod disk;
 #[path = "document.rs"]
 mod document;
+#[path = "expr_language.rs"]
+mod expr_language;
 #[path = "face_sketch.rs"]
 mod face_sketch;
 #[path = "face_sketch_add.rs"]
