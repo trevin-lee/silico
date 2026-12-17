@@ -1,7 +1,7 @@
 //! The expressions' determinism reference (section 9): a generated set of expressions,
 //! every function across its domain, every unit, the precedence rows, and texts the
-//! grammar's generator writes, each evaluated and its value's bits (or its refusal's words)
-//! written to `tests/determinism/expression-reference.json`, which every checked platform
+//! grammar's generator writes, each evaluated and its value's bits (or, refused, its error's
+//! code: the words are the hand tests', so rewording one never touches this file) written to `tests/determinism/expression-reference.json`, which every checked platform
 //! must give byte for byte (ARCHITECTURE.md, invariant 5; `cross_platform_determinism`).
 //! The generator is integers alone, so its texts are the same everywhere.
 //!
@@ -226,7 +226,7 @@ fn generated_expressions_evaluate_to_the_references_bits() {
                     "  {}: {{\"text\": {}, \"refused\": {}}}",
                     quoted(&name),
                     quoted(&source),
-                    quoted(error.message())
+                    quoted(error.code().as_str())
                 )
             }
         };

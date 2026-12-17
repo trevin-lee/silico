@@ -386,6 +386,28 @@ fn units_are_section_2_3s() {
         },
     );
     is("=width / d", 1.0, NO);
+    // A unit word after a group or a call multiplies by one of its unit (Fable, 2026-12-17),
+    // so a doubled unit is a square, refused wherever a plain length or angle is wanted.
+    is(
+        "=(2 mm) mm",
+        2.0,
+        Unit {
+            length: 2,
+            angle: 0,
+        },
+    );
+    is(
+        "=abs(2 mm) in",
+        50.8,
+        Unit {
+            length: 2,
+            angle: 0,
+        },
+    );
+    assert_eq!(
+        refused("=sin((30 deg) deg)").message(),
+        "\"=sin((30 deg) deg)\" takes the sin of a quantity in deg^2"
+    );
 }
 
 /// A bare literal takes the other operands' plain length or angle; anything else stays
@@ -522,7 +544,14 @@ fn every_function_is_section_2_4s() {
         ),
         ("=1/0", "\"=1/0\" divides by 0 at column 2"),
         ("=1 mm / -0", "\"=1 mm / -0\" divides by 0 at column 6"),
-        ("=0^-1", "\"=0^-1\" divides by 0 at column 2"),
+        (
+            "=0^-1",
+            "\"=0^-1\" raises 0 to -1 at column 2, outside its domain",
+        ),
+        (
+            "=pow(-0, -2)",
+            "\"=pow(-0, -2)\" raises -0 to -2 at column 1, outside its domain",
+        ),
         ("=exp(1000)", "\"=exp(1000)\" overflows at column 1"),
         ("=10^400", "\"=10^400\" overflows at column 3"),
         (
@@ -855,9 +884,8 @@ fn an_expression_is_at_most_1000_bytes_as_given_and_as_printed() {
     assert_eq!(
         error.message(),
         format!(
-            "\"=a{}…\" would be written in 1997 bytes, more than the 1000 an expression may \
-             be",
-            "+a".repeat(19)
+            "\"{text}\" would be written in 1997 bytes, more than the 1000 an expression \
+             may be"
         )
     );
     // 502 bytes that print as exactly 1,000: read; one byte more as printed isn't.

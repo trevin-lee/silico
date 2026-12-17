@@ -99,13 +99,13 @@ pub(crate) enum Failure {
         function: Function,
         argument: String,
     },
-    /// A negative base to an exponent that isn't whole.
+    /// A negative base to an exponent that isn't whole, or zero to a negative one.
     PowerDomain {
         base: f64,
         exponent: f64,
         column: usize,
     },
-    /// A division by zero, or zero to a negative power.
+    /// A division by zero.
     Zero { column: usize },
     /// A result that isn't finite, or a unit's exponent past an `i32`.
     Overflow { column: usize },
@@ -280,8 +280,14 @@ fn power(a: Quantity, b: Quantity, column: usize) -> Result<Quantity, Failure> {
             column,
         });
     }
+    // Zero to a negative power has no value: refused as `^`'s, never as a division,
+    // which the column doesn't hold (Fable, 2026-12-17).
     if a.value == 0.0 && b.value < 0.0 {
-        return Err(Failure::Zero { column });
+        return Err(Failure::PowerDomain {
+            base: a.value,
+            exponent: b.value,
+            column,
+        });
     }
     finite(Quantity::new(libm::pow(a.value, b.value), unit), column)
 }

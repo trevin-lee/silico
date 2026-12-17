@@ -95,9 +95,8 @@ impl Refusal {
             ),
             Refusal::Printed { bytes } => (
                 format!(
-                    "{} would be written in {bytes} bytes, more than the {MAX_BYTES} an \
-                     expression may be",
-                    cut(source)
+                    "{quoted} would be written in {bytes} bytes, more than the {MAX_BYTES} an \
+                     expression may be"
                 ),
                 None,
             ),
@@ -119,7 +118,9 @@ impl Refusal {
 }
 
 /// `source` quoted, cut to its first [`QUOTED`] characters and an ellipsis if it's longer:
-/// a refusal for an expression's length doesn't give the whole of it back.
+/// a refusal for an expression's length as given, which may be as long as a request, doesn't
+/// give the whole of it back (Fable, 2026-12-17). Every other refusal quotes the text whole,
+/// at most [`MAX_BYTES`] as given.
 fn cut(source: &str) -> String {
     match source.char_indices().nth(QUOTED) {
         Some((at, _)) => format!("\"{}…\"", source.get(..at).unwrap_or(source)),
