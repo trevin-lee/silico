@@ -16,7 +16,7 @@ use silico_protocol::{
 };
 
 use super::close::assert_close;
-use super::draw::{Draw, feature, messages};
+use super::draw::{Draw, messages, sweeping};
 use super::kernel::kernel;
 use super::sweep_along::clockwise;
 
@@ -36,7 +36,7 @@ fn swept(path: &Draw, profile: &Draw, orientation: SweepOrientation) -> FreecadM
         .unwrap_or_else(|r| panic!("the path refused: {:#?}", messages(&r)));
     let made = profile.made();
     let placed = place(
-        &feature(),
+        sweeping(),
         &chain,
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -353,7 +353,7 @@ fn a_closed_path_started_anywhere_on_its_loop_sweeps_the_same_solid() {
         let path = rounded(k);
         let profile = disc(20.0, 0.0, 2.0);
         let placed = place(
-            &feature(),
+            sweeping(),
             &path.chain().unwrap(),
             SketchPlane::Xz,
             SketchPlane::Xy,
@@ -491,7 +491,7 @@ fn the_core_places_a_loop_at_the_joint_or_the_crossing_as_occt_does() {
         };
         let region = disc(center, 0.0, 2.0).made().regions[0].clone();
         let placed = place(
-            &feature(),
+            sweeping(),
             &path,
             SketchPlane::Xz,
             SketchPlane::Face(frame),
@@ -691,7 +691,7 @@ fn an_asymmetric_profile_is_placed_at_the_joint_or_the_crossing_by_occts_own_cen
     ] {
         let made = profile.made();
         let placed = place(
-            &feature(),
+            sweeping(),
             &path,
             SketchPlane::Xz,
             SketchPlane::Face(frame),
@@ -752,7 +752,7 @@ fn a_profile_corner_on_an_arcs_axis_is_refused_by_the_core_as_occt_cant_build_it
     for (what, profile) in [("shallow", &shallow), ("half disc", &half)] {
         let made = profile.made();
         let refused = place(
-            &feature(),
+            sweeping(),
             &chain,
             SketchPlane::Xz,
             SketchPlane::Xy,

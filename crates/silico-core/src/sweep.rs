@@ -623,6 +623,29 @@ pub(crate) fn unprofiled_as(
     suggestion: &str,
     refused: &crate::profile::Refused,
 ) -> Error {
+    refused_as(
+        what,
+        "profile",
+        feature,
+        parameter,
+        suggestion,
+        refused,
+        refused.elements(),
+    )
+}
+
+/// `refused` as one error, as [`unprofiled_as`] words it, of a sketch that makes no `noun`
+/// (`profile`, a sweep's `path`), its `elements` as the caller names them (the first
+/// [`crate::document::PROBLEMS_LISTED`] of `refused`'s, `refused`'s total kept).
+pub(crate) fn refused_as(
+    what: &str,
+    noun: &str,
+    feature: &FeatureId,
+    parameter: &str,
+    suggestion: &str,
+    refused: &crate::profile::Refused,
+    elements: Vec<String>,
+) -> Error {
     let listed = refused.errors();
     let code = listed
         .iter()
@@ -655,10 +678,10 @@ pub(crate) fn unprofiled_as(
     } else {
         suggestion
     };
-    Error::new(code, format!("{what}, which makes no profile ({count})"))
+    Error::new(code, format!("{what}, which makes no {noun} ({count})"))
         .with_feature(feature.as_str())
         .with_parameter(parameter)
-        .with_elements(refused.elements())
+        .with_elements(elements)
         .with_elements_total(refused.elements_total())
         .with_cause(cause)
         .with_suggestion(suggestion)
@@ -680,14 +703,17 @@ pub struct Measured {
 /// join them. `invalid_input`, naming the feature and its `sketch`, the elements the
 /// sketch's, where they're fixed: every region's outer-loop curves in region order (the
 /// first hundred, and their total). A pocket or a groove takes every region; a helix cut,
-/// as a helix, one (docs/ports/helix.md, 7.2).
+/// as a helix, one (docs/ports/helix.md, 7.2), and a sweep cut, as a sweep, one
+/// (docs/ports/sweep.md, §7).
 pub fn check_regions(
     feature: &FeatureId,
     kind: SweepFeature,
     sketch: &FeatureId,
     profile: &Profile,
 ) -> Result<(), Error> {
-    if !(kind.adds() || kind == SweepFeature::HelixCut) || profile.regions.len() <= 1 {
+    let one_region =
+        kind.adds() || matches!(kind, SweepFeature::HelixCut | SweepFeature::PathSweepCut);
+    if !one_region || profile.regions.len() <= 1 {
         return Ok(());
     }
     let loops: Vec<Vec<String>> = profile
@@ -741,6 +767,10 @@ pub fn check_regions(
             SweepFeature::Helix | SweepFeature::HelixCut => format!(
                 "sweep each region in a {} of its own sketch, or join them into one region",
                 kind.word()
+            ),
+            SweepFeature::PathSweep | SweepFeature::PathSweepCut => format!(
+                "sweep each region in a {} of its own sketch along the same path, or join them into one region",
+                kind.word().replace('_', " ")
             ),
             _ => format!(
                 "{} each region from its own sketch, or join them into one region; a {} takes several",

@@ -1,7 +1,7 @@
 {
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 10,
+  "naming": 11,
   "features": [
     {
       "id": "k7f2qx3m",

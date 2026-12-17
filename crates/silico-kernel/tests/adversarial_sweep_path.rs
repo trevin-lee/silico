@@ -6,7 +6,7 @@ use silico_core::document::OriginPlane;
 use silico_core::path::place;
 use silico_protocol::{SketchPlane, SweepOrientation};
 
-use super::draw::{Draw, feature, messages};
+use super::draw::{Draw, messages, sweeping};
 use super::kernel::kernel;
 
 /// The stadium on XZ, its lower side the line z = `z` from (−10, z) to (10, z), its ends
@@ -49,7 +49,7 @@ fn a_closed_path_placed_edge_on_at_a_snapped_joint_is_refused_by_the_kernel_at_l
             .unwrap_or_else(|r| panic!("the path refused: {:#?}", messages(&r)));
         let made = t.made();
         let Ok(placed) = place(
-            &feature(),
+            sweeping(),
             &chain,
             SketchPlane::Xz,
             SketchPlane::Xy,

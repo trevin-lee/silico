@@ -225,6 +225,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A feature kind that makes no elements (a construction plane) named as a name's *source*, not its head (`p0000001.pad.Edge(G w0000001.plane.Edge1)`): the head's check words it, but the parser's maker lookup gives none and says "no feature w0000001 before this one" of a feature that is there
 - Reads of a feature whose outcome is `Blocked` by design (a sketch on a plane not yet placed): a blocked outcome carries no errors of its own, so a read's "nor why" fallback answers `internal` with Silico's bug's advice
 - A new list field naming parents (a loft's `sections`) beside the old single one (`sketch`): every walk over parents (removal, suppression, move's children check) must learn it; move each listed parent past its child and see whose words refuse it
+- Gate refusals that name each group (a path's pieces, a profile's loops) by scanning every element for each group: a sketch of n disjoint lines costs n × 2n; time 4,000 against 16,000 pieces (a 16 MB document holds about 80,000)
 
 ## Files
 

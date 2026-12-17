@@ -38,6 +38,8 @@ mod listing;
 mod logged;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/path_sweeps.rs"]
+mod path_sweeps;
 #[path = "common/references.rs"]
 mod references;
 #[path = "common/session.rs"]
@@ -86,6 +88,8 @@ mod adversarial_measures;
 mod adversarial_meshes_read;
 #[path = "adversarial_meshes_wire.rs"]
 mod adversarial_meshes_wire;
+#[path = "adversarial_path_sweep_gate.rs"]
+mod adversarial_path_sweep_gate;
 #[path = "adversarial_plane_read.rs"]
 mod adversarial_plane_read;
 #[path = "adversarial_planes.rs"]
@@ -170,6 +174,10 @@ mod measures;
 mod meshes_read;
 #[path = "meshes_read_worker_faults.rs"]
 mod meshes_read_worker_faults;
+#[path = "path_sweep_edits.rs"]
+mod path_sweep_edits;
+#[path = "path_sweep_gate.rs"]
+mod path_sweep_gate;
 #[path = "pattern_read.rs"]
 mod pattern_read;
 #[path = "patterns.rs"]

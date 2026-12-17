@@ -32,21 +32,22 @@ use crate::kernel::{BooleanOp, ElementCounts, ElementKind, ElementRef};
 /// this, and its result is kept on disk, so a result another scheme made, from the edges
 /// its names found then, is never taken for this one's (the review found a warm cache
 /// re-pointing a fillet after the cone's numbers changed).
-pub const NAMING_SCHEME: &[u8] = b"silico naming 10\n";
+pub const NAMING_SCHEME: &[u8] = b"silico naming 11\n";
 
 /// The naming scheme's number, the one [`NAMING_SCHEME`] holds: what a document's header
 /// records (`naming`, M4.0) as the scheme its names were written under, and what every
 /// save writes. Bumped with it.
-pub const NAMING_SCHEME_NUMBER: u32 = 10;
+pub const NAMING_SCHEME_NUMBER: u32 = 11;
 
-/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, and 9, of
-/// which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy form and
-/// three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type word `hole`
-/// and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut` and a
-/// source's turn, N13, and scheme 10 the type words `loft` and `loft_cut`, N14; every older
-/// name is a newer scheme's, written alike, naming the same element). A document of any of
-/// them is read with no migration; any other is refused, naming its `naming`.
-pub const NAMING_SCHEMES_READ: [u32; 6] = [5, 6, 7, 8, 9, NAMING_SCHEME_NUMBER];
+/// The schemes whose names this Silico reads, as they are: its own, and 5, 6, 7, 8, 9, and
+/// 10, of which it's a strict superset (docs/design/m2.7-naming.md: scheme 6 adds the copy
+/// form and three type words, N10, scheme 7 the type word `shell`, N11, scheme 8 the type
+/// word `hole` and its sources' roles, N12, scheme 9 the type words `helix` and `helix_cut`
+/// and a source's turn, N13, scheme 10 the type words `loft` and `loft_cut`, N14, and scheme
+/// 11 the type words `sweep` and `sweep_cut`, N15; every older name is a newer scheme's,
+/// written alike, naming the same element). A document of any of them is read with no
+/// migration; any other is refused, naming its `naming`.
+pub const NAMING_SCHEMES_READ: [u32; 7] = [5, 6, 7, 8, 9, 10, NAMING_SCHEME_NUMBER];
 
 /// The scheme a document that records none is read as: 5, the scheme Silico named by when
 /// the header gained `naming` (M4.0). Only documents saved before then lack the field, and
@@ -107,6 +108,12 @@ pub enum OpCode {
     /// pocket's.
     Loft,
     LoftCut,
+    /// A sweep's or sweep cut's steps (docs/ports/sweep.md, §3): the sweep of its profile
+    /// along its path, every element of it named from both sketches' IDs, a wall from its
+    /// profile edge and its path curve, and its fuse or cut. After the loft's, so the others'
+    /// order is as it was. `PathSweep` until the sketch features' family is renamed.
+    PathSweep,
+    PathSweepCut,
 }
 
 /// Which of a feature's steps names its elements (design S4): the sweep of a pad's,
@@ -138,6 +145,8 @@ impl From<crate::document::SweepFeature> for OpCode {
             crate::document::SweepFeature::Groove => OpCode::Groove,
             crate::document::SweepFeature::Helix => OpCode::Helix,
             crate::document::SweepFeature::HelixCut => OpCode::HelixCut,
+            crate::document::SweepFeature::PathSweep => OpCode::PathSweep,
+            crate::document::SweepFeature::PathSweepCut => OpCode::PathSweepCut,
         }
     }
 }
@@ -155,7 +164,7 @@ impl From<BooleanOp> for OpCode {
 impl OpCode {
     /// Every operation whose word a name writes, and reads: all but a draft's, whose names
     /// are its base's (docs/ports/draft.md, section 7.5).
-    pub const ALL: [OpCode; 19] = [
+    pub const ALL: [OpCode; 21] = [
         OpCode::Fuse,
         OpCode::Cut,
         OpCode::Common,
@@ -175,6 +184,8 @@ impl OpCode {
         OpCode::HelixCut,
         OpCode::Loft,
         OpCode::LoftCut,
+        OpCode::PathSweep,
+        OpCode::PathSweepCut,
     ];
 
     /// The word a name writes, which is the type the document writes.
@@ -200,6 +211,8 @@ impl OpCode {
             OpCode::Draft => "draft",
             OpCode::Loft => "loft",
             OpCode::LoftCut => "loft_cut",
+            OpCode::PathSweep => "sweep",
+            OpCode::PathSweepCut => "sweep_cut",
         }
     }
 
@@ -226,15 +239,17 @@ impl OpCode {
             | OpCode::HelixCut
             | OpCode::Draft
             | OpCode::Loft
-            | OpCode::LoftCut => None,
+            | OpCode::LoftCut
+            | OpCode::PathSweep
+            | OpCode::PathSweepCut => None,
         }
     }
 
-    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, or
-    /// helix cut's), a hole's, whose revolution of its profile is a sweep too, or a loft's or
-    /// loft cut's: the only tools a pattern copies (N10: a copy marked `C` is of one), each
-    /// named in one level, a sweep's and a hole's from its profile, a loft's from its
-    /// sections' (N14).
+    /// Whether it's a sweep feature's (a pad's, pocket's, revolve's, groove's, helix's, helix
+    /// cut's, sweep's, or sweep cut's), a hole's, whose revolution of its profile is a sweep
+    /// too, or a loft's or loft cut's: the only tools a pattern copies (N10: a copy marked `C`
+    /// is of one), each named in one level, a sweep's and a hole's from its profile (a sweep
+    /// along a path's from its path too), a loft's from its sections' (N14).
     pub fn sweeps(self) -> bool {
         matches!(
             self,
@@ -247,6 +262,8 @@ impl OpCode {
                 | OpCode::HelixCut
                 | OpCode::Loft
                 | OpCode::LoftCut
+                | OpCode::PathSweep
+                | OpCode::PathSweepCut
         )
     }
 
@@ -297,7 +314,9 @@ impl OpCode {
                 | OpCode::HelixCut
                 | OpCode::Draft
                 | OpCode::Loft
-                | OpCode::LoftCut,
+                | OpCode::LoftCut
+                | OpCode::PathSweep
+                | OpCode::PathSweepCut,
                 _,
             ) => Side::Outside,
         }
@@ -341,6 +360,9 @@ impl OpCode {
             // `makeElementLoft`'s (docs/ports/loft.md, section 3), its fuse's or cut's too,
             // as a pad's `XTR` names its fuse or cut (S4).
             OpCode::Loft | OpCode::LoftCut => "LFT",
+            // `makeElementShape(mkPS, wires, PSH)`'s (FeaturePipe.cpp:386–388; docs/ports/
+            // sweep.md, §3).
+            OpCode::PathSweep | OpCode::PathSweepCut => "PSH",
         }
     }
 }

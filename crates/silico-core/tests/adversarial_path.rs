@@ -15,7 +15,7 @@ use silico_core::profile::{Chain, Region};
 use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
 
-use super::draw::{Draw, feature, messages};
+use super::draw::{Draw, feature, messages, sweeping};
 
 // --- Helpers ----------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ fn placed_on(
     orientation: SweepOrientation,
 ) -> Result<Placed, String> {
     place(
-        &feature(),
+        sweeping(),
         &chain(path),
         path_plane,
         profile_plane,
@@ -371,7 +371,7 @@ fn an_open_path_along_the_plane_drawn_from_its_far_end_names_the_point_it_starts
     let (far, near) = (d.point(10.0, 0.0), d.point(0.0, 0.0));
     let l = d.line(&far, &near);
     let e = place(
-        &feature(),
+        sweeping(),
         &chain(&d),
         SketchPlane::Xz,
         SketchPlane::Xy,
@@ -385,7 +385,14 @@ fn an_open_path_along_the_plane_drawn_from_its_far_end_names_the_point_it_starts
             "the path starts along the profile's plane at point {near}, so it would sweep the profile edge on"
         )
     );
-    assert_eq!(e.elements(), [near, l]);
+    // Each in the path's sketch.
+    assert_eq!(
+        e.elements(),
+        [
+            format!("s0000002.sketch.Vertex.{near}"),
+            format!("s0000002.sketch.Edge.{l}")
+        ]
+    );
 }
 
 // --- A closed path whose joint lies on the profile's plane -------------------------------
@@ -851,4 +858,99 @@ proptest! {
         let made = line_then_tangent_arc(x, r, turn).chain();
         prop_assert!(made.is_ok(), "{:?}", made.err().map(|r| messages(&r)));
     }
+}
+
+// Review, M6.S4 round 2: a refusal of `place` that names a closed path's curves names the
+// first hundred and counts them all, as every refusal's elements are listed.
+#[test]
+fn a_closed_ring_of_120_arcs_swept_fixed_lists_100_curves_and_counts_120() {
+    let ring = ring_of_arcs(20.0, 120, 0.0);
+    // The chain walks from its least-ID point, the first on the ring, along the smaller-ID
+    // of its two arcs, the first drawn: the arcs in the order drawn.
+    let arcs: Vec<String> = ring.sketch.arcs.iter().map(|a| a.id.to_string()).collect();
+    assert_eq!(arcs.len(), 120);
+    let e = place(
+        sweeping(),
+        &chain(&ring),
+        SketchPlane::Xz,
+        SketchPlane::Xy,
+        &disc(20.0, 0.0, 2.0),
+        SweepOrientation::Fixed,
+    )
+    .unwrap_err();
+    assert!(
+        e.message()
+            .starts_with("a closed path can't be swept fixed"),
+        "{e}"
+    );
+    assert_eq!(e.elements().len(), 100, "{e}");
+    assert_eq!(e.elements_total(), 120, "{e}");
+    // The first hundred: the first arc first, the hundredth last.
+    for (k, element) in [(0, &e.elements()[0]), (99, &e.elements()[99])] {
+        assert!(
+            element.ends_with(&format!(".sketch.Edge.{}", arcs[k])),
+            "{k}: {element}"
+        );
+    }
+}
+
+// Review, M6.S4 round 2: the pieces' refusal names at most a hundred curves, a piece of
+// more cut short and counted: one piece of 150 lines up x = 0, and one line apart at
+// x = 50, names the first piece's first 100 lines and counts its other 50 and the piece
+// apart.
+#[test]
+fn a_piece_of_150_lines_beside_a_line_apart_names_at_most_100_curves() {
+    let mut d = on_xz(Draw::new());
+    let points: Vec<String> = (0..=150).map(|k| d.point(0.0, k as f64)).collect();
+    for k in 0..150 {
+        d.line(&points[k], &points[k + 1]);
+    }
+    let (a, b) = (d.point(50.0, 0.0), d.point(50.0, 10.0));
+    d.line(&a, &b);
+    let refused = refused_chain(&d);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    let (message, elements) = &refused[0];
+    assert_eq!(message.matches("line n").count(), 100, "{message}");
+    // The piece's first 100 lines, in ID order: the first drawn first, the 100th last.
+    let lines: Vec<String> = d.sketch.lines.iter().map(|l| l.id.to_string()).collect();
+    assert!(
+        message.starts_with(&format!("the path is in 2 pieces (line {}, ", lines[0])),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "line {}, and 50 more; and 1 more piece)",
+            lines[99]
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(", and 50 more; and 1 more piece)"),
+        "{message}"
+    );
+    // Every curve is still an element: the 150 and the line apart.
+    assert_eq!(elements.len(), 151);
+}
+
+// Review, M6.S4 round 4: a piece's curves are named in ID order, not in the order a walk
+// meets them: a chain drawn from its middle, l1 then l2 above it and l3 below, is named
+// l1, l2, l3, whichever way a walk from l1 goes first.
+#[test]
+fn a_piece_drawn_from_its_middle_is_named_in_id_order() {
+    let mut d = on_xz(Draw::new());
+    let p: Vec<String> = (0..4).map(|k| d.point(0.0, k as f64 * 10.0)).collect();
+    let l1 = d.line(&p[1], &p[2]);
+    let l2 = d.line(&p[2], &p[3]);
+    let l3 = d.line(&p[0], &p[1]);
+    let (a, b) = (d.point(50.0, 0.0), d.point(50.0, 10.0));
+    let l4 = d.line(&a, &b);
+    let refused = refused_chain(&d);
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert!(
+        refused[0].0.starts_with(&format!(
+            "the path is in 2 pieces (line {l1}, line {l2}, line {l3}; line {l4})"
+        )),
+        "{}",
+        refused[0].0
+    );
 }
