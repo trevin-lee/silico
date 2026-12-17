@@ -1,7 +1,7 @@
 //! The sweep oracle (docs/ports/sweep.md, section 8's M6.S4): the cases of
 //! tests/oracle/sweeps.silico (protected), each sweep and sweep cut built by FreeCAD 1.1.3 as
 //! PartDesign's `AdditivePipe` or `SubtractivePipe` (`Refine = False`), its `Profile` the
-//! sweep's sketch and its `Spine` the path's, `Mode` `Standard` for `follow` and `Fixed` for
+//! sweep's sketch and its `Spine` the path sketch's edges, `Mode` `Standard` for `follow` and `Fixed` for
 //! `fixed`. TestPipe's two cases, TestTopologicalNamingProblem's pipe and sub pipe (its box
 //! a sketched pad), and section 2's built rows but S8 with an annulus, each checked against
 //! its expected values, worked by hand in its note; that a sweep built wrong disagrees; S8
@@ -222,7 +222,7 @@ fn the_sweep_file_holds_every_case_of_the_step() {
             ),
         ]
     );
-    // A pipe's model holds both its sketches, before it: the profile and the whole path.
+    // A pipe's model holds both its sketches, before it: the profile and the path.
     for name in SWEEPS {
         let mut case = case(&cases.cases, name);
         let Some(PartDesignFeature::Pipe(_)) = case.model.last() else {

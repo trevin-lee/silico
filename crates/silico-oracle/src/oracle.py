@@ -464,13 +464,17 @@ def helix(body, sketches, f):
 
 def pipe(body, sketches, f):
     """An AdditivePipe or SubtractivePipe (docs/ports/sweep.md, section 1): its Profile the
-    sweep's sketch and its Spine the path's whole sketch, Mode Standard (Silico's follow) or
+    sweep's sketch and its Spine every edge of the path's sketch, Mode Standard (Silico's follow) or
     Fixed (fixed), Transition and Transformation FreeCAD's defaults, Transformed and Constant
     (a smooth path reaches no corner), unrefined; each property it sets read back after the
     recompute, so FreeCAD can't have changed one unseen."""
     o = body.newObject("PartDesign::SubtractivePipe" if f["subtractive"] else "PartDesign::AdditivePipe", "pipe")
     o.Profile = sketches[f["profile"]][0]
-    o.Spine = sketches[f["spine"]][0]
+    # The spine is the path sketch's edges, its curves that aren't construction, as Silico's
+    # path is: the whole sketch's shape holds each lone point as a vertex too, which
+    # FeaturePipe's buildPipePath refuses ("Element in spine is neither an edge nor a wire").
+    spine = sketches[f["spine"]][0]
+    o.Spine = (spine, ["Edge%d" % (i + 1) for i in range(len(spine.Shape.Edges))])
     want = {
         # Not refined (design S8): its default comes from the user's preferences.
         "Refine": False,

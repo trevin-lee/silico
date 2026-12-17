@@ -58,11 +58,15 @@
 //! Sweep cases (M6.S4, docs/ports/sweep.md, section 5) are an eighth document, [`SWEEPS`]:
 //! each sweep and sweep cut is a case, built by FreeCAD as PartDesign's `AdditivePipe` or
 //! `SubtractivePipe` (`Refine = False`), its `Profile` the sweep's sketch and its `Spine` the
-//! path's whole sketch, `Mode` `Standard` for `follow` and `Fixed` for `fixed`, and
-//! `Transition` and `Transformation` FreeCAD's defaults, `Transformed` and `Constant`, which
-//! a smooth path never reaches. FreeCAD sweeps a profile where it lies along the whole spine,
-//! both ways from where it meets it, so each case's path starts on its profile's plane, as
-//! Silico's rule has it (decision 3), and both build the same solid.
+//! path sketch's edges (its curves that aren't construction, as Silico's path is, never its
+//! lone points, which FreeCAD's pipe refuses in a spine), `Mode` `Standard` for `follow` and
+//! `Fixed` for `fixed`, and `Transition` and `Transformation` FreeCAD's defaults,
+//! `Transformed` and `Constant`, which a smooth path never reaches. FreeCAD sweeps a profile
+//! where it lies along the whole spine, both ways from the point of it nearest the profile
+//! (OCCT's placement), and Silico from the path's end on the profile's plane (decision 3),
+//! so each case's path meets that plane only at its start, where both build the same solid;
+//! a path that comes back across the plane nearer the profile is a recorded divergence
+//! (section 2).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -802,7 +806,7 @@ pub struct Loft {
 }
 
 /// A sweep in FreeCAD's terms: an `AdditivePipe`, or a `SubtractivePipe` where
-/// `subtractive`, its `Profile` the sketch `profile` and its `Spine` the whole sketch
+/// `subtractive`, its `Profile` the sketch `profile` and its `Spine` the edges of the sketch
 /// `spine`, each by its ID; `Mode` `Standard` (Silico's `follow`: OCCT's corrected Frenet
 /// trihedron) or `Fixed` (`fixed`: every section parallel to the profile).
 #[derive(Debug, Clone, PartialEq, Serialize)]
