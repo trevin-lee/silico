@@ -8198,4 +8198,47 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
             "{form:?}: {v}"
         );
     }
+    // Near misses, each holding a cutter's end or edge to another curve, or another point to
+    // the trimmed line: neither cutter held to it, so still the tie, still excused.
+    let near_misses = [
+        Form::On {
+            point: upright_end(),
+            curve: circle(),
+        },
+        Form::On {
+            point: Reference::Element(id("p0000099")),
+            curve: trimmed(),
+        },
+        Form::TangentOn {
+            a: Reference::Element(id("n0000006")),
+            at: upright_end(),
+            b: circle(),
+            direction: silico_core::document::Direction::Same,
+        },
+        Form::Tangent {
+            a: circle(),
+            b: Reference::Element(id("n0000006")),
+            side,
+        },
+        Form::Tangent {
+            a: trimmed(),
+            b: Reference::Element(id("n0000099")),
+            side,
+        },
+    ];
+    for form in near_misses {
+        let mut near = p.clone();
+        near.sketch.constraints.push(SketchConstraint {
+            id: id("k0000099"),
+            form: form.clone(),
+        });
+        let v = verdict(&near, theirs.as_ref());
+        assert!(
+            v.how.is_empty()
+                && v.excused.iter().any(|e| e.starts_with(
+                    "a trimmed end that two cutters neither held to the curve cut at one place"
+                )),
+            "{form:?}: {v}"
+        );
+    }
 }
