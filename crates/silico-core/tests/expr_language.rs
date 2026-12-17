@@ -475,6 +475,16 @@ fn every_function_is_section_2_4s() {
     is("=atan2(-1 mm, 0 mm)", -90.0, DEG);
     is("=sqrt(16)", 4.0, NO);
     is("=sqrt(4 mm * 4 mm)", 4.0, MM);
+    // Each exponent halved: an angle's too, and both at once (sqrt(16 * 81) is 36).
+    is("=sqrt(30 deg * 30 deg)", 30.0, DEG);
+    is(
+        "=sqrt(4 mm * 4 mm * 9 deg * 9 deg)",
+        36.0,
+        Unit {
+            length: 1,
+            angle: 1,
+        },
+    );
     is("=abs(-3 deg)", 3.0, DEG);
     is("=min(3, 1, 2)", 1.0, NO);
     is("=max(3, 1, 2)", 3.0, NO);
