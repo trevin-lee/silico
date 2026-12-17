@@ -17,15 +17,16 @@ use std::path::Path;
 use serde_json::{Value, json};
 use silico_core::recompute::FeatureOutcome;
 use silico_oracle::Outcome;
+use silico_oracle::compare::Tolerance;
 use silico_oracle::features::{
     self, Cases, FeatureCase, Ours, PartDesignFeature, Pipe, against_expected,
 };
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
-/// The sweep cases, by name, in the file's order: the two pads a cut is made from are cases
-/// too.
-const SWEEPS: [&str; 22] = [
+/// The sweep cases, by name, in the file's order: the three pads a cut is made from are
+/// cases too.
+const SWEEPS: [&str; 28] = [
     "sweep_simple_additive",
     "sweep_subtractive_pad",
     "sweep_simple_subtractive",
@@ -48,6 +49,12 @@ const SWEEPS: [&str; 22] = [
     "sweep_beside",
     "sweep_touching_axis",
     "sweep_back_past_start",
+    "sweep_annulus_line_arc_line",
+    "sweep_holed_square_arc",
+    "sweep_square_away_from_arc",
+    "sweep_block",
+    "sweep_cut_quarter_arc",
+    "sweep_square_offset_fixed_line_arc",
 ];
 
 fn cases() -> Cases {
@@ -220,6 +227,41 @@ fn the_sweep_file_holds_every_case_of_the_step() {
                 "Standard",
                 false
             ),
+            row(
+                "sweep_annulus_line_arc_line",
+                "s0000013",
+                "s0000010",
+                "Standard",
+                false
+            ),
+            row(
+                "sweep_holed_square_arc",
+                "s0000027",
+                "s0000008",
+                "Standard",
+                false
+            ),
+            row(
+                "sweep_square_away_from_arc",
+                "s0000028",
+                "s0000029",
+                "Standard",
+                false
+            ),
+            row(
+                "sweep_cut_quarter_arc",
+                "s0000006",
+                "s0000008",
+                "Standard",
+                true
+            ),
+            row(
+                "sweep_square_offset_fixed_line_arc",
+                "s0000019",
+                "s0000031",
+                "Fixed",
+                false
+            ),
         ]
     );
     // A pipe's model holds both its sketches, before it: the profile and the path.
@@ -238,6 +280,24 @@ fn the_sweep_file_holds_every_case_of_the_step() {
                 case.model
             );
         }
+    }
+}
+
+#[test]
+fn every_sweep_case_is_held_to_its_shapes_tolerance() {
+    // A sweep's walls are swept surfaces, curved: each sweep is held to the curved tolerance,
+    // and each cut, a boolean of curved shapes, to the curved boolean one; the pads it cuts
+    // are planar (compare.rs). A looser one (the helix's, 1e-5) would pass every case here.
+    let cases = cases();
+    for c in &cases.cases {
+        let want = match c.name.as_str() {
+            "sweep_subtractive_pad" | "sweep_tnp_box" | "sweep_block" => Tolerance::PLANAR,
+            "sweep_simple_subtractive" | "sweep_tnp_sub" | "sweep_cut_quarter_arc" => {
+                Tolerance::CURVED_BOOLEAN
+            }
+            _ => Tolerance::CURVED,
+        };
+        assert_eq!(c.tolerance, want, "{}", c.name);
     }
 }
 

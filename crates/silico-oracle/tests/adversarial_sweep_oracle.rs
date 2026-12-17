@@ -1,8 +1,9 @@
 //! break-it on the sweep oracle (M6.S4): hostile documents handed to the harness, each built
 //! by Silico and by FreeCAD 1.1.3's PartDesign `AdditivePipe` or `SubtractivePipe` as the
 //! harness translates it, and checked against values worked by hand here (Pappus, Cavalieri,
-//! or a rigid turn about an arc's axis integrated in closed form). A test that fails is a
-//! break, its `// BREAKS:` comment saying what goes wrong.
+//! or a rigid turn about an arc's axis integrated in closed form), each held as each side
+//! builds it; the one break found, a lone point in the path's sketch, is fixed and marked
+//! "Broke".
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -451,6 +452,7 @@ fn one_arc_from_the_profiles_plane_back_down_through_the_profile() {
     let found = ours(&cases);
     match found.iter().find(|(n, _)| n == "back_through_profile") {
         Some((_, Ours::Failed(e))) => {
+            assert_eq!(e.code(), silico_core::ErrorCode::InvalidInput, "{e:?}");
             let text = format!("{e:?}");
             assert!(
                 text.contains("aa000001") && text.contains("past the arc's axis"),
@@ -492,7 +494,7 @@ fn open_path_meeting_the_profiles_plane_again_nearer_the_profile() {
     // its plane, (-3, 0, 0) on the last line, 3 away, and carries the disc 3 to the left:
     // pi (45 + 23 (3 pi / 2) + 7 (pi / 2)) = pi (45 + 38 pi). The tubes clear themselves
     // either way (the first and last legs' tubes 3 apart). They differ by 6 pi^2, so the
-    // oracle's cases meet the profile's plane only at their start (features.rs).
+    // oracle's open paths meet the profile's plane only at their start (features.rs).
     let silico = PI * (45.0 + 44.0 * PI);
     let freecad = PI * (45.0 + 38.0 * PI);
     let cases = loaded(json!([

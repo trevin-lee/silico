@@ -64,9 +64,10 @@
 //! `Transformed` and `Constant`, which a smooth path never reaches. FreeCAD sweeps a profile
 //! where it lies along the whole spine, both ways from the point of it nearest the profile
 //! (OCCT's placement), and Silico from the path's end on the profile's plane (decision 3),
-//! so each case's path meets that plane only at its start, where both build the same solid;
-//! a path that comes back across the plane nearer the profile is a recorded divergence
-//! (section 2).
+//! so each case's open path meets that plane only at its start, and each closed one crosses
+//! it inside the profile at the point nearest it, where both build the same solid; an open
+//! path that comes back across the plane nearer the profile is a recorded divergence
+//! (section 2's S7d).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
