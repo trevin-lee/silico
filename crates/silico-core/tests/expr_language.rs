@@ -277,19 +277,23 @@ fn characters_outside_the_language_are_refused_by_code_point() {
     );
     assert!(unread("=w\u{ed}dth").contains("\u{ed} (U+00ED) at column 2"));
     let error = Expression::parse("=1\t+ 2").unwrap_err();
-    assert!(
-        error.message().contains("(U+0009) at column 2"),
-        "{}",
-        error.message()
+    assert_eq!(
+        error.message(),
+        "\"=1\\u{9}+ 2\" has the character U+0009 at column 2, which no expression may hold"
     );
     assert_eq!(
         error.suggestion(),
         Some("write a space (U+0020) where a space goes")
     );
-    assert!(unread("=1\n").contains("(U+000A) at column 2"));
+    assert!(unread("=1\n").contains("the character U+000A at column 2"));
     assert!(unread("=1 % 2").contains("% (U+0025) at column 3"));
     assert!(unread("=a; b").contains("; (U+003B) at column 2"));
-    assert!(unread("=1\u{a0}+ 2").contains("(U+00A0) at column 2"));
+    assert!(unread("=1\u{a0}+ 2").contains("the character U+00A0 at column 2"));
+    // An invisible one is escaped in the quote, so the message draws as it reads.
+    assert_eq!(
+        unread("=a\u{202e}b"),
+        "\"=a\\u{202e}b\" has the character U+202E at column 2, which no expression may hold"
+    );
 }
 
 /// Every number form, read from its digits; at most 17 significant digits and a plain

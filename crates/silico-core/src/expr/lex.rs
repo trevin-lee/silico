@@ -98,7 +98,8 @@ pub(crate) fn tokens(text: &str) -> Result<Vec<Token<'_>>, Refusal> {
             at += 1;
         } else if b.is_ascii_digit() || b == b'.' {
             let end = number_end(bytes, at);
-            if end == at + 1 && b == b'.' {
+            // A point starts a number only with a digit after it: `.5`, never `.e5`.
+            if b == b'.' && !bytes.get(at + 1).is_some_and(u8::is_ascii_digit) {
                 return Err(Refusal::Token {
                     column,
                     what: "a point that starts no number: write 0.5 for a half".to_owned(),

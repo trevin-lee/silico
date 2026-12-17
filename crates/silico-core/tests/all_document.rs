@@ -70,6 +70,8 @@ mod adversarial_diff;
 mod adversarial_disk;
 #[path = "adversarial_document.rs"]
 mod adversarial_document;
+#[path = "adversarial_expr.rs"]
+mod adversarial_expr;
 #[path = "adversarial_face_plane.rs"]
 mod adversarial_face_plane;
 #[path = "adversarial_fingerprint.rs"]

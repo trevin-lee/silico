@@ -204,10 +204,18 @@ impl Expression {
                     } else {
                         ("an angle", "deg", "degrees")
                     };
+                    // The expression the suggestion writes, if it reads: one parenthesis more
+                    // can pass the depth or the length a text may have.
+                    let suggested = format!("=({canonical}) {word}");
+                    let how = if Expression::read(&suggested).is_ok() {
+                        format!("as in \"{suggested}\"")
+                    } else {
+                        format!("multiplying it by 1 {word}")
+                    };
                     refused(format!("{quoted} has no unit, and {field} is {what}")).with_suggestion(
                         format!(
-                            "give it a unit, as in \"=({canonical}) {word}\"; a fixed value can \
-                             be the number alone, which is {held}"
+                            "give it a unit, {how}; a fixed value can be the number alone, which \
+                             is {held}"
                         ),
                     )
                 }
@@ -241,7 +249,14 @@ impl Expression {
                     return Err(refused(format!(
                         "{quoted} is {value}, and {field} is a count: a whole number"
                     ))
-                    .with_suggestion(format!("round it, as in \"=round({canonical})\"")));
+                    .with_suggestion({
+                        let suggested = format!("=round({canonical})");
+                        if Expression::read(&suggested).is_ok() {
+                            format!("round it, as in \"{suggested}\"")
+                        } else {
+                            "round it to a whole number with round".to_owned()
+                        }
+                    }));
                 }
                 // Whole, so exact: inside an i64 when below 2^63 either way.
                 if value.value.abs() >= 9_223_372_036_854_775_808.0 {
@@ -253,9 +268,10 @@ impl Expression {
         })
     }
 
-    /// The expression as the refusals quote it: as given.
+    /// The expression as the refusals quote it: as given, in double quotes, a control or
+    /// invisible character escaped (`command::quoted`).
     fn quoted(&self) -> String {
-        format!("\"{}\"", self.source)
+        crate::command::quoted(&self.source)
     }
 
     /// Each parameter the expression reads that `scope` has, `name = value`, in the

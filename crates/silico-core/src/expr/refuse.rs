@@ -1,6 +1,8 @@
 //! Why an expression's text doesn't read (section 4.1), as the core's errors, each naming
 //! the expression as given.
 
+use crate::command;
+use crate::document::json::unseen;
 use crate::{Error, ErrorCode};
 
 use super::lex::{PLAIN_CHARACTERS, SIGNIFICANT_DIGITS};
@@ -42,13 +44,19 @@ const QUOTED: usize = 40;
 impl Refusal {
     /// The refusal as an error about `source`, the expression as given (with its `=`).
     pub fn error(self, source: &str) -> Error {
-        let quoted = format!("\"{source}\"");
+        let quoted = command::quoted(source);
         let (message, suggestion) = match self {
             Refusal::Character { character, column } => {
+                // A character drawn as nothing, or one a terminal acts on, by its code point
+                // alone, as the JSON reader names one (Fable, 2026-12-17).
+                let hex = u32::from(character);
+                let named = if unseen(character) {
+                    format!("the character U+{hex:04X}")
+                } else {
+                    format!("{character} (U+{hex:04X})")
+                };
                 let message = format!(
-                    "{quoted} has {character} (U+{:04X}) at column {column}, which no \
-                     expression may hold",
-                    u32::from(character)
+                    "{quoted} has {named} at column {column}, which no expression may hold"
                 );
                 let suggestion = match character {
                     '\u{2212}' => Some("write - (U+002D)".to_owned()),
@@ -105,7 +113,7 @@ impl Refusal {
                 None,
             ),
             Refusal::NoEquals => (
-                format!("{quoted} isn't an expression, which starts with ="),
+                format!("{} isn't an expression, which starts with =", cut(source)),
                 None,
             ),
         };
@@ -118,12 +126,12 @@ impl Refusal {
 }
 
 /// `source` quoted, cut to its first [`QUOTED`] characters and an ellipsis if it's longer:
-/// a refusal for an expression's length as given, which may be as long as a request, doesn't
-/// give the whole of it back (Fable, 2026-12-17). Every other refusal quotes the text whole,
-/// at most [`MAX_BYTES`] as given.
+/// a refusal of a text before its length is known, which may be as long as a request,
+/// doesn't give the whole of it back (Fable, 2026-12-17). Every other refusal quotes the text
+/// whole, at most [`MAX_BYTES`] as given.
 fn cut(source: &str) -> String {
     match source.char_indices().nth(QUOTED) {
-        Some((at, _)) => format!("\"{}…\"", source.get(..at).unwrap_or(source)),
-        None => format!("\"{source}\""),
+        Some((at, _)) => command::quoted(&format!("{}…", source.get(..at).unwrap_or(source))),
+        None => command::quoted(source),
     }
 }
