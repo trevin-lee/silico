@@ -978,8 +978,15 @@ fn a_merge_gated_for_a_collapsed_line_is_excused_where_freecads_line_has_length_
     );
     // Only a line's collapse: FreeCAD's curve, its ends as close, an arc, is no line taken to
     // nothing.
+    // Its centre (5e-10, 1) puts both ends 1 mm off it, the arc between them about 1e-9 mm.
     let mut arc = fc.clone();
     arc.geometry[0].kind = "arc".to_owned();
+    arc.geometry[0].points.insert("3".to_owned(), [5e-10, 1.0]);
+    assert!(
+        curve_length(&arc.geometry[0]).is_some_and(|l| l <= 1e-7),
+        "{:?}",
+        curve_length(&arc.geometry[0])
+    );
     assert_eq!(excused(&p, &rule, &arc), None);
     // Not where its solve isn't clean, or a constraint of the case's or its coincidence is gone.
     let mut worse = fc.clone();

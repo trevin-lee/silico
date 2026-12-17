@@ -3079,7 +3079,8 @@ fn restored(p: &Prepared, theirs: Option<&Theirs>, places: bool) -> bool {
 /// dimension's value is compared only with `places`: references are left out of FreeCAD's
 /// solves, and the harness reports each one's value measured from FreeCAD's geometry after the
 /// edit (`reference_value` in oracle.py, #se-references-left-out), geometry that the solve
-/// `addConstraint` runs moves before the harness's own solve finds the merge worse. So where
+/// `SketchObjectPy::addConstraint` runs moves before the harness's own solve finds the merge
+/// worse, a merge the Coincident command would roll back. So where
 /// the merge moved the geometry, a reference measures the moved geometry, not the case's
 /// (`edit_247_350`: a reference length of 33.593 read 14.982 once the merge moved the line's
 /// end). With `places`, the geometry is the case's to 1e-8 mm, and so is what a reference
@@ -3223,16 +3224,20 @@ fn vertex_unjoined(p: &Prepared, fc: &FreecadEdited) -> bool {
         && others.iter().all(|other| !joins.joined((g, pos), *other))
 }
 
-/// FreeCAD's geometry, after its last solve, of the case's member `member`: the model's
-/// geometry of it, by the ID FreeCAD gave it before the edit.
+/// The ID FreeCAD gave the case's member `member` before the edit, by its index in the model.
+fn id_before(p: &Prepared, fc: &FreecadEdited, member: &str) -> Option<i64> {
+    let i = p.model.elements.iter().position(|e| e == member)?;
+    fc.ids_before.get(i).copied()
+}
+
+/// `member`'s FreeCAD geometry after its last solve, by the ID it had before the edit.
 fn solved_geometry<'a>(
     p: &Prepared,
     fc: &'a FreecadEdited,
     member: &str,
 ) -> Option<&'a FcGeometry> {
-    let i = p.model.elements.iter().position(|e| e == member)?;
-    let id = fc.ids_before.get(i)?;
-    fc.geometry.iter().find(|g| g.id == *id)
+    let id = id_before(p, fc, member)?;
+    fc.geometry.iter().find(|g| g.id == id)
 }
 
 /// How long FreeCAD's merge of `p`, `fc`, leaves the line `line`, where it makes the merge by
@@ -3410,9 +3415,8 @@ fn edited_geometry<'a>(
     fc: &'a FreecadEdited,
     member: &str,
 ) -> Option<&'a FcGeometry> {
-    let i = p.model.elements.iter().position(|e| e == member)?;
-    let id = fc.ids_before.get(i)?;
-    fc.edited.iter().find(|g| g.id == *id)
+    let id = id_before(p, fc, member)?;
+    fc.edited.iter().find(|g| g.id == id)
 }
 
 /// The geometry FreeCAD's edit made: what has an ID it hadn't before.
@@ -3782,11 +3786,10 @@ const SOLVE_VARIES: &[&str] = &[
 /// apart in its night's sweep and 3 reruns on a hosted runner, agreeing in 5 of 5 runs alone
 /// as it is and apart in 3 of 20 tuned; `extend_239_445` apart in its night's 3 runs and 5 of 5
 /// alone as it is, and 11 of 20 tuned. A harness limit, taken only where FreeCAD's own drag
-/// left the end farther than [`DRAG_SHORT`] from the target
-/// ([`settles_otherwise`]): before the solve the places and radii the drag moved aren't
-/// compared, but for the moving end, written at the target on both sides; after it only the
-/// points neither solve moved are, by place; the constraints, the degrees of freedom, the
-/// diagnostics, and the outcome in full.
+/// left the end farther than [`DRAG_SHORT`] from the target ([`settles_otherwise`]): before the
+/// solve the places and radii the drag moved aren't compared, but for the moving end, written
+/// at the target on both sides; after it only the points neither solve moved are, by place;
+/// the constraints, the degrees of freedom, the diagnostics, and the outcome in full.
 const SETTLES_OTHERWISE: &[&str] = &[
     "extend_44_183",
     "extend_44_305",
@@ -4009,9 +4012,7 @@ fn extend_geometry<'a>(p: &Prepared, fc: &'a FreecadEdited) -> Option<&'a FcGeom
     let Edit::Extend { curve, .. } = &p.edit else {
         return None;
     };
-    let g = p.model.elements.iter().position(|e| e == curve)?;
-    let id = fc.ids_before.get(g)?;
-    fc.edited.iter().find(|x| x.id == *id)
+    edited_geometry(p, fc, curve)
 }
 
 /// For a merge of `points` from apart (any farther than 1e-8 mm from the first): FreeCAD's

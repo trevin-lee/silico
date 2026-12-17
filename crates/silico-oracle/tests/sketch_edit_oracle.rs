@@ -8154,17 +8154,35 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
         "{v:?}"
     );
     assert!(!v.how.is_empty(), "{v:?}");
-    // Either cutter held to the trimmed line in the case, the upright's end `on` it or the
-    // circle `tangent` to it: rank 1 or 2, not this tie, so reported.
+    // Either cutter held to the trimmed line in the case, the upright's end `on` it or
+    // `tangent_on` it, or the circle `tangent` to it, named either way round: rank 1 or 2, not
+    // this tie, so reported.
+    let (upright_end, trimmed, circle) = (
+        || Reference::Element(id("p0000002")),
+        || Reference::Element(id("n0000016")),
+        || Reference::Element(id("c0000022")),
+    );
+    let side = silico_core::document::TangentSide::Left;
     let holds = [
         Form::On {
-            point: Reference::Element(id("p0000002")),
-            curve: Reference::Element(id("n0000016")),
+            point: upright_end(),
+            curve: trimmed(),
+        },
+        Form::TangentOn {
+            a: Reference::Element(id("n0000006")),
+            at: upright_end(),
+            b: trimmed(),
+            direction: silico_core::document::Direction::Same,
         },
         Form::Tangent {
-            a: Reference::Element(id("c0000022")),
-            b: Reference::Element(id("n0000016")),
-            side: silico_core::document::TangentSide::Left,
+            a: circle(),
+            b: trimmed(),
+            side,
+        },
+        Form::Tangent {
+            a: trimmed(),
+            b: circle(),
+            side,
         },
     ];
     for form in holds {
