@@ -13343,6 +13343,64 @@ mod tests {
         }
     }
 
+    /// A path's points for its names, as the kernel's history numbers them, the protocol's
+    /// own rule (`SweepPath::points`): each curve's start, and an open path's last end, but
+    /// not a closed path's, which is its first start again (M6.S4's mutants: no test held
+    /// the open path's end, which names nothing but its naming key).
+    #[test]
+    fn a_paths_naming_points_are_each_curves_start_and_an_open_paths_last_end() {
+        use crate::profile::{CurveKind, Edge};
+        use silico_protocol::{Curve, SketchPlane, SweepPath};
+        let element = |text: &str| ElementId::new(text).unwrap();
+        let line = |curve: &str, from: &str, to: &str, start: [f64; 2], end: [f64; 2]| Edge {
+            curve: element(curve),
+            kind: CurveKind::Line,
+            center: None,
+            ends: Some([element(from), element(to)]),
+            reversed: false,
+            sent: Curve::Line { start, end },
+        };
+        let placed = |edges: Vec<Edge>| crate::path::Placed {
+            path: SweepPath {
+                plane: SketchPlane::Xz,
+                curves: edges.iter().map(|e| e.sent).collect(),
+            },
+            placement: 0.0,
+            edges,
+        };
+        let sketch = FeatureId::new("pppppppp").unwrap();
+        // Open: (0, 0) to (0, 10) to (10, 10), three points, the last its end.
+        let open = placed(vec![
+            line("na000001", "pa000001", "pa000002", [0.0, 0.0], [0.0, 10.0]),
+            line(
+                "na000002",
+                "pa000002",
+                "pa000003",
+                [0.0, 10.0],
+                [10.0, 10.0],
+            ),
+        ]);
+        // Closed: the triangle (0, 0), (10, 0), (0, 10), three points, none twice.
+        let closed = placed(vec![
+            line("na000001", "pa000001", "pa000002", [0.0, 0.0], [10.0, 0.0]),
+            line("na000002", "pa000002", "pa000003", [10.0, 0.0], [0.0, 10.0]),
+            line("na000003", "pa000003", "pa000001", [0.0, 10.0], [0.0, 0.0]),
+        ]);
+        for (placed, is_closed) in [(open, false), (closed, true)] {
+            let naming = PathNaming::of(&sketch, &placed);
+            assert_eq!(naming.sketch, sketch);
+            assert_eq!(naming.closed, is_closed);
+            let want: Vec<ElementId> = ["pa000001", "pa000002", "pa000003"]
+                .into_iter()
+                .map(element)
+                .collect();
+            assert_eq!(naming.points, want, "closed {is_closed}");
+            assert_eq!(naming.points.len(), placed.path.points().len());
+            let curves: Vec<ElementId> = placed.edges.iter().map(|e| e.curve.clone()).collect();
+            assert_eq!(naming.curves, curves);
+        }
+    }
+
     /// A pattern's naming key, pinned as a sweep's is (M6.3's mutants: no test held its
     /// arm's op code byte): the scheme's line, the step's key, the ID, 1 + its op code (a
     /// linear pattern's, 10, so 11; a mirror's, 12, so 13), its steps' count, and each step's
