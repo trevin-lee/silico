@@ -420,6 +420,68 @@ fn a_side_nearly_parallel_to_the_axis_is_swept_into_a_cylinder_as_occt_does() {
 }
 
 #[test]
+fn a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does() {
+    // OCCT revolves a line into a plane when its length along the axis is 1e-7 or less
+    // (GeomAdaptor_SurfaceOfRevolution::GetType, 7.9.3, `projlen <= TolConf`), the plane at
+    // the height of one of its ends. This profile's side from (0.000799059971328932,
+    // 0.00027368638808927955) to the axis at (0, 0.00027364531850900366) rises 4.1e-8, so
+    // its turn is a flat disc, not the cone its ends span, and the solid is off by the cone
+    // between them: a cone of the side's reach r and rise h, pi r^2 h / 3, whichever end the
+    // disc is at. The disc is within h of the cone everywhere, so the solid is right to
+    // OCCT's 1e-7, and FreeCAD's OCCT builds the same; but at this profile's size, 1e-3 mm,
+    // the cone is 1.5e-5 of the volume. Found by a_revolve_has_the_volume_pappus_gives in
+    // the proptest exploration on PROPTEST_RNG_SEED=17783966575098578308 (#542), which
+    // leaves such sides to this test.
+    let flat = [
+        z(0.000_859_013_782_632_816_2, -0.000_293_329_518_682_765_4),
+        z(0.001_052_585_764_022_546_8, -0.000_270_051_304_392_713_2),
+        z(0.001_221_378_413_686_516_6, -1.809_753_294_951_725_8e-5),
+        z(0.001_164_351_155_601_701, 0.000_176_718_567_073_969_4),
+        z(0.000_936_918_535_234_920_9, 0.000_299_625_077_847_734_3),
+        z(0.000_799_059_971_328_932, 0.000_273_686_388_089_279_55),
+        z(0.0, 0.000_273_645_318_509_003_66),
+        z(0.000_628_950_781_680_725_9, -6.454_639_315_639_655e-5),
+    ];
+    let (r, high, low) = (flat[5][0], flat[5][1], flat[6][1]);
+    let (_, moment) = area_and_moment(&flat);
+    let pappus = TAU * moment.abs();
+    let (built, s) = sound(
+        "near square",
+        revolve(&profile(&flat), &axis([0.0; 3], Y), 360.0),
+    );
+    // A whole turn has no caps, and the profile's other sides rise far more than 1e-7, so
+    // its one plane is the side's: square to the axis, at one end's height.
+    let planes: Vec<_> = silico_kernel::describe_whole(&built.shape)
+        .unwrap()
+        .faces
+        .into_iter()
+        .filter_map(|f| match f.surface {
+            silico_protocol::Surface::Plane { normal, location } => Some((normal, location)),
+            _ => None,
+        })
+        .collect();
+    let [(normal, location)] = planes[..] else {
+        panic!("{planes:?}");
+    };
+    assert!(
+        normal[0] == 0.0 && normal[2] == 0.0 && normal[1].abs() == 1.0,
+        "{normal:?}"
+    );
+    assert!(
+        (location[1] - high).abs() < 1e-15 || (location[1] - low).abs() < 1e-15,
+        "{location:?}"
+    );
+    // Off Pappus by the cone, to the measure's 1e-9 of the whole (1.8e-18 mm^3, about 7e-5 of
+    // the cone's 2.7e-14).
+    let cone = PI * r * r * (high - low) / 3.0;
+    let off = (s.volume - pappus).abs();
+    assert!(
+        relative_error(off, cone) <= 1e-3,
+        "off by {off:e}, the cone {cone:e}"
+    );
+}
+
+#[test]
 fn a_long_slanted_slender_prism_has_the_shape_its_rise_gives() {
     // A 1e-3 mm square rising 1000 along (0, 4.6, 1): its mesh encloses the square's area
     // times its rise, so the shape is right. (The summary measures it 6.1e-5 off, where
@@ -905,6 +967,14 @@ proptest! {
             let along = (b[1] - a[1]).abs();
             let length = ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt();
             b[0] == a[0] || length - along > 1e-6
+        }));
+        // So would one OCCT would sweep into a plane (rising 1e-7 or less along the axis,
+        // though not square to it): its own test is above
+        // (a_side_nearly_square_to_the_axis_is_swept_into_a_plane_as_occt_does); the solid is
+        // right to OCCT's tolerance, but a 1e-3 mm profile's volume isn't, by up to 1e-4.
+        prop_assume!((0..n).all(|i| {
+            let along = (flat[(i + 1) % n][1] - flat[i][1]).abs();
+            along == 0.0 || along > 1e-6
         }));
         // Turns that move the profile less than (ten times) the tolerance are refused, rightly.
         let reach = flat.iter().map(|p| p[0].abs()).fold(0.0, f64::max);
