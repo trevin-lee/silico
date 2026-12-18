@@ -25,7 +25,10 @@ pub(crate) const HINGE_CROSSING: f64 = 1e-7;
 
 /// A plane placed: its unit normal and its offset along it from the model's origin, every
 /// point x with normal · x = offset. A plane's `reversed` is in it: its normal is the one a
-/// sketch on it and a plane built on it take.
+/// sketch on it and a plane built on it take. The normal is an origin plane's, exactly, or
+/// one `vec3::normalize` from exact (each method's arithmetic ends in one, and an offset
+/// takes its plane's), so a unit to a few ulps, within the 4ε a mirror and a draft take,
+/// however many planes it's built on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaneAt {
     pub normal: [f64; 3],
@@ -204,7 +207,12 @@ fn hinge_of(
 /// The plane through the hinge's line (direction `h`, through `q`) at `degrees` to `from`:
 /// h made square to `from`'s normal once it's found to lie in `from` or run parallel to it,
 /// and `from`'s normal turned right-handed about h by the angle (Rodrigues' formula, h · n
-/// being 0): n = cos A · n_from + sin A · (h × n_from), d = n · q.
+/// being 0): n = cos A · n_from + sin A · (h × n_from), made a unit again, d = n · q. The
+/// turn is a unit only to its rounding, and a plane at an angle to one at an angle drifts
+/// further, an ulp or so a plane (eleven 40° apart end 4.5 ulps short, past the 4ε a mirror's
+/// and a draft's normal are held to): made a unit, as the other methods' normals are, so
+/// every plane's normal is one `vec3::normalize` from exact, however long its chain, as
+/// FreeCAD's `gp_Dir` makes a datum's (R8-H).
 fn angled(
     id: &FeatureId,
     hinge: &AxisReference,
@@ -243,7 +251,7 @@ fn angled(
     let a = silico_protocol::radians(degrees);
     let (cos, sin) = (libm::cos(a), libm::sin(a));
     let turned = vec3::cross(h, n_from);
-    let normal = [0, 1, 2].map(|k| cos * n_from[k] + sin * turned[k]);
+    let normal = vec3::normalize([0, 1, 2].map(|k| cos * n_from[k] + sin * turned[k]));
     Ok(PlaneAt {
         normal,
         offset: vec3::dot(normal, q),

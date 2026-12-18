@@ -293,6 +293,41 @@ fn a_helix_cuts_base_follows_the_sweeps_rules() {
     );
 }
 
+#[test]
+fn a_fuse_on_a_helix_as_an_original_is_told_every_type_a_pattern_copies() {
+    // Q10-M1: a mirror copying a fuse of a helix and a block is refused, and its suggestion
+    // lists what to copy instead: every type the gate takes, the helix among them (it listed
+    // pads, pockets, revolves, grooves, holes, and lofts, never the helix the agent needs).
+    // The helix itself, copied, is taken.
+    let mirror = |copied: &str| {
+        format!(
+            r#"{{"id": "m0000001", "type": "mirror", "v": 1, "name": "Mirror", "base": "f0000001", "copies": {{"type": "features", "features": ["{copied}"]}}, "plane": "yz"}}"#
+        )
+    };
+    let sketch = empty_sketch("s0000001", "S", "xz");
+    let (block_a, block_b) = (block("k7f2qx3m"), block("b0000001"));
+    let spring = helix("x0000001", "helix", Some("k7f2qx3m"), "5", "20");
+    let fuse = r#"{"id": "f0000001", "type": "fuse", "v": 1, "name": "Both", "base": "x0000001", "tool": "b0000001"}"#;
+    let (of_fuse, of_helix) = (mirror("f0000001"), mirror("x0000001"));
+    let error = problem(&[&sketch, &block_a, &spring, &block_b, fuse, &of_fuse]);
+    assert_eq!(error.feature(), Some("m0000001"));
+    assert_eq!(error.parameter(), Some("copies.features.0"));
+    assert_eq!(
+        error.message(),
+        "copies.features.0 f0000001 is Both, a fuse, not a pad, pocket, revolve, groove, helix, helix_cut, sweep, sweep_cut, hole, loft, or loft_cut"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "copy the features it's built from, each a pad, pocket, revolve, groove, helix, helix_cut, sweep, sweep_cut, hole, loft, or loft_cut; or copy the whole base with a copies of type solid"
+        )
+    );
+    assert_eq!(
+        checked(&[&sketch, &block_a, &spring, &block_b, fuse, &of_helix]),
+        Ok(())
+    );
+}
+
 /// A helix of the turn forms' `form` (`pitch_turns` or `height_turns`), its `length` the
 /// form's pitch or height, and its `turns`, from an empty sketch.
 fn turns_helix(form: &str, length: &str, turns: &str) -> String {

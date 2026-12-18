@@ -113,10 +113,10 @@ pub(crate) fn origin_neutral(plane: OriginPlane) -> Plane {
 
 /// A plane feature, `plane`, as placed (`at`), as a draft's neutral plane, as its step sends it the
 /// kernel and its read gives it (docs/ports/draft.md, section 7.4): through its point nearest the
-/// origin, n·d, its normal its own n made exactly a unit, its `reversed` taken. A plane may lie up
-/// to a sketch plane's reach out, past where `check_draft` takes a point (within a kilometre of the
-/// origin on each axis): one whose point is past that is refused, `invalid_input` naming `neutral`,
-/// as a far neutral face is.
+/// origin, n·d, its normal its own n made a unit again, its `reversed` taken. A plane may lie
+/// up to a sketch plane's reach out, past where `check_draft` takes a point (within a
+/// kilometre of the origin on each axis): one whose point is past that is refused,
+/// `invalid_input` naming `neutral`, as a far neutral face is.
 pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Error> {
     let point = at.origin();
     // A placed plane's point is finite (`crate::plane` refuses one past the reach); the
@@ -133,11 +133,14 @@ pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Er
             "move {plane} nearer the origin, or draft about xy, xz, yz, or a planar face"
         )));
     }
-    // The placed normal is a unit vector only to the rounding its method's arithmetic left
-    // (an angled plane's, cos·n + sin·(h × n), drifts an ulp a plane down a chain of them),
-    // past what `check_draft` takes: made exactly a unit here, as a neutral face's is, and
-    // as FreeCAD's `gp_Dir` makes a datum's (`/break-it`). A placed plane's zeros are +0
-    // already (`crate::plane::place`), and +0 over a length stays +0.
+    // The placed normal is a unit already, to the 4ε `check_draft` takes, however long the
+    // chain of planes it's built on: `crate::plane::place` makes each method's normal one (an
+    // angled plane's, cos·n + sin·(h × n), drifted an ulp a plane down a chain of them until
+    // it did, `/break-it`, R8-H). It's made a unit again here all the same, as it was before
+    // the plane made it one: the step's key holds the plane's normal as placed, not the one
+    // sent, so a normal sent otherwise for the same placed one would be another request under
+    // the same key, and a cache entry made by an earlier Silico would answer it. Its zeros
+    // are +0 already (`crate::plane::place`), and +0 over a length stays +0.
     Ok(Plane {
         point,
         normal: vec3::normalize(at.normal),
@@ -599,6 +602,39 @@ fn neutral_far(name: &ElementName, point: [f64; 3]) -> Error {
 mod tests {
     use super::*;
     use silico_protocol::{Axis, FaceOrientation};
+
+    #[test]
+    fn a_plane_neutral_sends_its_placed_normal_made_a_unit_again_bit_for_bit() {
+        // A three-points plane's normal is one normalization of the cross product's: for
+        // (6, 3, 2), 7 long, 6/7, 3/7, and 2/7 each rounded, a unit only to its rounding. The
+        // draft makes it a unit again, so for a plane placed as before it sends the normal it
+        // sent before under the same key (which holds the placed normal): here each component
+        // moves up an ulp. Bits worked independently, in IEEE doubles by hand's arithmetic
+        // (Python's), not by `vec3`.
+        let placed = vec3::normalize([6.0, 3.0, 2.0]);
+        assert_eq!(
+            placed.map(f64::to_bits),
+            [
+                0x3feb_6db6_db6d_b6db,
+                0x3fdb_6db6_db6d_b6db,
+                0x3fd2_4924_9249_2492
+            ]
+        );
+        let at = PlaneAt {
+            normal: placed,
+            offset: 1.0,
+        };
+        let neutral = plane_neutral(&FeatureId::new("w0000001").unwrap(), &at).unwrap();
+        assert_eq!(
+            neutral.normal.map(f64::to_bits),
+            [
+                0x3feb_6db6_db6d_b6dc,
+                0x3fdb_6db6_db6d_b6dc,
+                0x3fd2_4924_9249_2493
+            ]
+        );
+        assert_eq!(neutral.point, placed);
+    }
 
     fn face(surface: Surface) -> FaceDescription {
         FaceDescription {
