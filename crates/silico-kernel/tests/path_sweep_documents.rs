@@ -483,6 +483,10 @@ const S8B_CORNERS: [(f64, f64); 8] = [
     (-20.0, -10.0),
 ];
 
+fn sq(v: f64) -> f64 {
+    v * v
+}
+
 #[test]
 fn s8bs_section_edges_lie_at_their_own_joints_whichever_point_is_least() {
     // Each joint's section edge is the disc's circle r 2 about that joint, so its middle
@@ -502,7 +506,7 @@ fn s8bs_section_edges_lie_at_their_own_joints_whichever_point_is_least() {
                 &format!("e0000001.sweep.Edge(G s0000002.sketch.Vertex.{joint}, G {disc})"),
             )
             .middle;
-            let d = ((m[0] - x).powi(2) + m[1].powi(2) + (m[2] - z).powi(2)).sqrt();
+            let d = (sq(m[0] - x) + sq(m[1]) + sq(m[2] - z)).sqrt();
             assert!((d - 2.0).abs() < 1e-6, "{joint}: {m:?}");
         }
     }
@@ -521,7 +525,7 @@ fn s8bs_rails_lie_along_their_own_curves() {
         let (a, b) = (S8B_CORNERS[2 * k], S8B_CORNERS[2 * k + 1]);
         let (dx, dz) = (b.0 - a.0, b.1 - a.1);
         let t = (((m[0] - a.0) * dx + (m[2] - a.1) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
-        ((m[0] - a.0 - t * dx).powi(2) + (m[2] - a.1 - t * dz).powi(2)).sqrt()
+        (sq(m[0] - a.0 - t * dx) + sq(m[2] - a.1 - t * dz)).sqrt()
     };
     // A quarter arc: a point's direction from the centre lies between its ends' directions
     // where it has no negative part along either; past them, the nearest end.
@@ -533,13 +537,14 @@ fn s8bs_rails_lie_along_their_own_curves() {
         if along(s) >= 0.0 && along(e) >= 0.0 {
             ((px * px + pz * pz).sqrt() - 10.0).abs()
         } else {
-            let to = |q: (f64, f64)| ((m[0] - q.0).powi(2) + (m[2] - q.1).powi(2)).sqrt();
+            let to = |q: (f64, f64)| (sq(m[0] - q.0) + sq(m[2] - q.1)).sqrt();
             to(s).min(to(e))
         }
     };
+    type Distance<'a> = &'a dyn Fn([f64; 3], usize) -> f64;
     let model = s8b_model(JOINTS);
     for k in 0..4 {
-        let own: [(String, &dyn Fn([f64; 3], usize) -> f64); 2] = [
+        let own: [(String, Distance); 2] = [
             (format!("na00000{}", k + 1), &to_line),
             (format!("aa00000{}", k + 1), &to_arc),
         ];
