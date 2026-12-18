@@ -470,6 +470,104 @@ fn s8bs_names_are_its_curves_and_joints_whichever_point_is_least() {
     assert_eq!(name_set(&model, "e0000001"), renamed);
 }
 
+/// S8b's joints where they lie on XZ (sketch (x, y) at world (x, 0, y)), the k-th from
+/// (−10, −20) counter-clockwise, as [`s8b`] draws them.
+const S8B_CORNERS: [(f64, f64); 8] = [
+    (-10.0, -20.0),
+    (10.0, -20.0),
+    (20.0, -10.0),
+    (20.0, 10.0),
+    (10.0, 20.0),
+    (-10.0, 20.0),
+    (-20.0, 10.0),
+    (-20.0, -10.0),
+];
+
+#[test]
+fn s8bs_section_edges_lie_at_their_own_joints_whichever_point_is_least() {
+    // Each joint's section edge is the disc's circle r 2 about that joint, so its middle
+    // lies 2 from the joint (and from no other: the nearest two joints are 20 apart along
+    // a line, or 10√2 across an arc). As drawn and with the joints' IDs turned by two, so
+    // the least ID sits elsewhere: a name given to the joint before or after its own
+    // would lie at least 10√2 − 2 from it.
+    let disc = "s0000001.sketch.Edge.ca000001";
+    let mut turned = JOINTS;
+    turned.rotate_right(2);
+    for joints in [JOINTS, turned] {
+        let model = s8b_model(joints);
+        for (joint, (x, z)) in joints.iter().zip(S8B_CORNERS) {
+            let m = edge_named(
+                &model,
+                "e0000001",
+                &format!("e0000001.sweep.Edge(G s0000002.sketch.Vertex.{joint}, G {disc})"),
+            )
+            .middle;
+            let d = ((m[0] - x).powi(2) + m[1].powi(2) + (m[2] - z).powi(2)).sqrt();
+            assert!((d - 2.0).abs() < 1e-6, "{joint}: {m:?}");
+        }
+    }
+}
+
+#[test]
+fn s8bs_rails_lie_along_their_own_curves() {
+    // The disc's point, its circle's vertex at (22, 0, 0), sweeps 2 outside the path in the
+    // path's plane: each rail's middle is 2 from its own curve's stretch, at y 0 (the
+    // bottom line from (−10, −20) to (10, −20), the arc r 10 about (10, −10) from (10, −20)
+    // to (20, −10), and so on round), and further from its neighbours' (a line's rail's
+    // middle 2 out from the line's middle; an arc's on the arc r 12).
+    let point = "s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
+    let centres = [(10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)];
+    let to_line = |m: [f64; 3], k: usize| {
+        let (a, b) = (S8B_CORNERS[2 * k], S8B_CORNERS[2 * k + 1]);
+        let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+        let t = (((m[0] - a.0) * dx + (m[2] - a.1) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
+        ((m[0] - a.0 - t * dx).powi(2) + (m[2] - a.1 - t * dz).powi(2)).sqrt()
+    };
+    // A quarter arc: a point's direction from the centre lies between its ends' directions
+    // where it has no negative part along either; past them, the nearest end.
+    let to_arc = |m: [f64; 3], k: usize| {
+        let c = centres[k];
+        let (s, e) = (S8B_CORNERS[2 * k + 1], S8B_CORNERS[(2 * k + 2) % 8]);
+        let (px, pz) = (m[0] - c.0, m[2] - c.1);
+        let along = |q: (f64, f64)| px * (q.0 - c.0) + pz * (q.1 - c.1);
+        if along(s) >= 0.0 && along(e) >= 0.0 {
+            ((px * px + pz * pz).sqrt() - 10.0).abs()
+        } else {
+            let to = |q: (f64, f64)| ((m[0] - q.0).powi(2) + (m[2] - q.1).powi(2)).sqrt();
+            to(s).min(to(e))
+        }
+    };
+    let model = s8b_model(JOINTS);
+    for k in 0..4 {
+        let own: [(String, &dyn Fn([f64; 3], usize) -> f64); 2] = [
+            (format!("na00000{}", k + 1), &to_line),
+            (format!("aa00000{}", k + 1), &to_arc),
+        ];
+        for (curve, own) in own {
+            let m = edge_named(
+                &model,
+                "e0000001",
+                &format!("e0000001.sweep.Edge(G {point}, G s0000002.sketch.Edge.{curve})"),
+            )
+            .middle;
+            assert!(m[1].abs() < 1e-6, "{curve}: {m:?}");
+            assert!((own(m, k) - 2.0).abs() < 1e-6, "{curve}: {m:?}");
+            // Further than 2 from every other curve.
+            for j in 0..4 {
+                let others = [
+                    (format!("na00000{}", j + 1), to_line(m, j)),
+                    (format!("aa00000{}", j + 1), to_arc(m, j)),
+                ];
+                for (other, d) in others {
+                    if other != curve {
+                        assert!(d > 2.0 + 1e-3, "{curve} lies {d} from {other}: {m:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn each_sweep_rebuilt_twice_gives_the_same_bytes_and_names() {
     let features = [annulus(), tube_path(20.0, 10.0, 30.0), sweep("sweep", None)];
