@@ -833,7 +833,8 @@ mod tests {
             .wait_timeout(std::time::Duration::from_secs(60))
         {
             Ok(Ok(RunOutcome::Published(model))) => model,
-            _ => panic!("not published"),
+            Ok(other) => panic!("not published: {other:?}"),
+            Err(_) => panic!("the rebuild didn't finish in a minute"),
         }
     }
 
