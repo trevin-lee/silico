@@ -2325,25 +2325,115 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 }
 
 namespace {
-// Of the points of `offset` sampled, the distance to `surface` (projected by `onto`, made for
-// it once) furthest from `thickness`, or NaN if any has none. The points are the offset face's
-// own surface at the middle of its UV bounds and at the ends and middle of each edge's curve
-// on it: on its surface exactly, as a vertex's or an edge's 3D point, within their tolerances,
-// needn't be. Every point of a true offset lies `thickness` from its face's surface; a face
-// offset through its centre of curvature doesn't, in part or whole (a frustum's past its apex
-// only near the end it closes at, which its edges reach).
-double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
-                      double thickness) {
-  double worst = thickness;
+// The surface a face's offset is measured against, the bounds its projector searches, and
+// which of those bounds are ends. The face's surface as OCCT carries it on past the face
+// where the intersection join, or a removed face's cap, extends an offset face
+// (BRepOffset_Tool's EnlargeGeometry):
+// - a plane, cylinder, cone, sphere, or torus, trimmed or not, is measured against the whole
+//   surface, which OCCT projects onto exactly (a rectangular trim's basis is what OCCT
+//   extends): a sweep's walls along an arc are cylinders and cones trimmed to it, whose
+//   offsets carried past the trim had no nearest point on it at all (the analytic projection
+//   keeps only the feet inside its bounds). A cone is measured against its face's own nappe,
+//   bounded at its apex, past which OCCT never extends it: its other nappe isn't the face's,
+//   and near the apex lies nearer than the face to an offset outward from it. None of their
+//   bounds is an end (a sphere's poles aren't; the others' are infinite, periodic, or the
+//   apex).
+// - any other surface (a B-spline patch: a loft's wall, a fillet's blend; an extrusion or a
+//   revolution, which may be unbounded and can't be searched whole) as the face holds it: its
+//   bounds are ends where it isn't closed (a periodic or closed direction's bounds are a seam,
+//   and OCCT extends neither). An infinite bound (2e100) is never within the confusion of a
+//   foot.
+struct MeasuredSurface {
+  Handle(Geom_Surface) surface;
+  double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
+  // Whether the bounds in u, and in v, are ends.
+  bool u_ends = false, v_ends = false;
+
+  // Whether (u, v) lies on an end, within OCCT's parametric confusion.
+  bool at_end(double u, double v) const {
+    auto at = [](double t, double bound) {
+      return std::fabs(t - bound) <= Precision::PConfusion();
+    };
+    return (u_ends && (at(u, u_first) || at(u, u_last))) ||
+           (v_ends && (at(v, v_first) || at(v, v_last)));
+  }
+};
+
+MeasuredSurface measured_surface(const TopoDS_Face &face) {
+  MeasuredSurface measured;
+  const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+  Handle(Geom_Surface) basis = surface;
+  for (Handle(Geom_RectangularTrimmedSurface) trimmed =
+           Handle(Geom_RectangularTrimmedSurface)::DownCast(basis);
+       !trimmed.IsNull(); trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) {
+    basis = trimmed->BasisSurface();
+  }
+  if (basis->IsKind(STANDARD_TYPE(Geom_ElementarySurface))) {
+    measured.surface = basis;
+    basis->Bounds(measured.u_first, measured.u_last, measured.v_first, measured.v_last);
+    if (const Handle(Geom_ConicalSurface) cone = Handle(Geom_ConicalSurface)::DownCast(basis);
+        !cone.IsNull()) {
+      // The apex's v, as OCCT's own projection onto a cone takes it (Extrema_ExtPElS); a
+      // trim's parameters are its basis's.
+      const double apex = -cone->RefRadius() / std::sin(cone->SemiAngle());
+      double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
+      BRepTools::UVBounds(face, u_min, u_max, v_min, v_max);
+      if ((v_min + v_max) / 2 >= apex) {
+        measured.v_first = apex;
+      } else {
+        measured.v_last = apex;
+      }
+    }
+    return measured;
+  }
+  measured.surface = surface;
+  surface->Bounds(measured.u_first, measured.u_last, measured.v_first, measured.v_last);
+  measured.u_ends = !surface->IsUClosed();
+  measured.v_ends = !surface->IsVClosed();
+  return measured;
+}
+
+// What was measured of an offset face's points sampled against the surface of its face
+// (projected by `onto`, made for `measured` once): its own surface at the middle of its UV
+// bounds and at the ends and middle of each edge's curve on it (on its surface exactly, as a
+// vertex's or an edge's 3D point, within their tolerances, needn't be). Of the points whose
+// nearest point on the surface isn't on one of its ends, the distance furthest from
+// `thickness` (NaN if any has no nearest point; `thickness` if there are none); and of those
+// whose nearest point is on an end, the least distance (infinite if none), and how many.
+// Every point of a true offset lies `thickness` from its face's surface; a face offset
+// through its centre of curvature doesn't, in part or whole (a frustum's past its apex only
+// near the end it closes at, which its edges reach), and lies nearer. Rust decides from these
+// (thick.rs, `offsets_off`).
+struct Reading {
+  double distance = 0;
+  double nearest_past_end = std::numeric_limits<double>::infinity();
+  uint32_t samples = 0;
+  uint32_t past_end = 0;
+};
+
+Reading read_offset(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
+                    const MeasuredSurface &measured, double thickness) {
+  Reading reading;
+  reading.distance = thickness;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
   auto take = [&](double u, double v) {
+    ++reading.samples;
     onto.Perform(own->Value(u, v));
-    const double d =
-        onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
-    if (std::isnan(d) || std::isnan(worst)) {
-      worst = std::numeric_limits<double>::quiet_NaN();
-    } else if (std::fabs(d - thickness) > std::fabs(worst - thickness)) {
-      worst = d;
+    double d = std::numeric_limits<double>::quiet_NaN();
+    if (onto.NbPoints() > 0) {
+      d = onto.LowerDistance();
+      double foot_u = 0, foot_v = 0;
+      onto.LowerDistanceParameters(foot_u, foot_v);
+      if (measured.at_end(foot_u, foot_v)) {
+        ++reading.past_end;
+        reading.nearest_past_end = std::min(reading.nearest_past_end, d);
+        return;
+      }
+    }
+    if (std::isnan(d) || std::isnan(reading.distance)) {
+      reading.distance = std::numeric_limits<double>::quiet_NaN();
+    } else if (std::fabs(d - thickness) > std::fabs(reading.distance - thickness)) {
+      reading.distance = d;
     }
   };
   double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
@@ -2361,7 +2451,7 @@ double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &ont
       take(uv.X(), uv.Y());
     }
   }
-  return worst;
+  return reading;
 }
 
 // OCCT's BRepOffset_Error by name, as OffsetStatus numbers them, so a reordering of OCCT's
@@ -2503,16 +2593,12 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   const ShapeMap &result_faces = maps.kinds[static_cast<uint8_t>(Kind::Face)];
   const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
-    const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
-    // One projector for the face's surface, over all of it, its grid built once.
-    double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
-    surface->Bounds(u_first, u_last, v_first, v_last);
+    const MeasuredSurface measured = measured_surface(TopoDS::Face(all(i)));
+    // One projector for the surface, its grid built once, at OCCT's confusion tolerance, as
+    // the projector made for one point takes it (the bounded Init's default is PConfusion).
     GeomAPI_ProjectPointOnSurf onto;
-    // At OCCT's confusion tolerance, as the projector made for one point takes it (the bounded
-    // Init's default is PConfusion). It only bounds how far outside a bounded surface's
-    // parameters a foot may fall: on the planes, cylinders, cones, spheres, and tori Silico's
-    // sketches make, unbounded or periodic, it changes nothing.
-    onto.Init(surface, u_first, u_last, v_first, v_last, Precision::Confusion());
+    onto.Init(measured.surface, measured.u_first, measured.u_last, measured.v_first,
+              measured.v_last, Precision::Confusion());
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
@@ -2520,14 +2606,15 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
         continue;
       }
       const TopoDS_Face &offset = TopoDS::Face(made);
-      const double distance = worst_distance(offset, onto, thickness);
-      GProp_GProps measured;
-      BRepGProp::SurfaceProperties(offset, measured);
+      const Reading reading = read_offset(offset, onto, measured, thickness);
+      GProp_GProps properties;
+      BRepGProp::SurfaceProperties(offset, properties);
       Bnd_Box box;
       BRepBndLib::Add(offset, box);
       const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
-      offsets.push_back(
-          FaceDistance{static_cast<uint32_t>(i), distance, measured.Mass(), diagonal});
+      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), reading.distance,
+                                     reading.nearest_past_end, reading.samples,
+                                     reading.past_end, properties.Mass(), diagonal});
     }
   }
   return std::make_unique<Shape>(Shape{result});
