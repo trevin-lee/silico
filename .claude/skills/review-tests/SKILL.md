@@ -31,7 +31,7 @@ First read `.claude/skills/adversarial-review/reviewer-rules.md` and follow it.
    - Expected values computed by the code under test rather than independently, for example from an analytic formula, by hand, or by FreeCAD as an oracle.
    - Geometry checked with a single number. A wrong shape can have the right volume. Kernel results need volume, area, bounding box, face/edge/vertex counts, and validity checked together.
    - Tolerances wider than the effect being tested, absolute tolerances on large values, or relative tolerances near zero.
-   - Naming tests that check a name exists but not that it still points at the geometrically equivalent element after an upstream edit.
+   - Naming tests that check a name exists but not that it still points at the equivalent element (the one that came about the same way, ARCHITECTURE.md *Topological naming*) after an upstream edit.
    - Serialization tests that round-trip without checking that the output is canonical and byte-stable.
    - Error tests that check `is_err()` but not which error code came back.
 

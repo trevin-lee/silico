@@ -533,12 +533,17 @@ fn more_than_100_copies_that_change_nothing_are_each_kept() {
 /// The plate of section 2.2 to its corner hole (r 2.75 at (−40, −20)), and a linear pattern
 /// of it, `t0000001`, of `directions`, and a chamfer of 0.5 on each of `edges`.
 fn plate(directions: &[String], edges: &[String]) -> Vec<String> {
+    plate_skipping(directions, "[]", edges)
+}
+
+/// [`plate`], its pattern leaving out the instances `skip` lists.
+fn plate_skipping(directions: &[String], skip: &str, edges: &[String]) -> Vec<String> {
     let mut features = vec![
         rectangle("s0000001", "xy", [-50.0, -30.0], 100.0, 60.0),
         pad("p0000001", None, "s0000001", &up("5")),
         circles("s0000003", "xy", &[([-40.0, -20.0], 2.75)]),
         pocket("q0000002", "p0000001", "s0000003", THROUGH),
-        linear_as("t0000001", "q0000002", &of("q0000002"), directions, "[]"),
+        linear_as("t0000001", "q0000002", &of("q0000002"), directions, skip),
     ];
     for (i, edge) in edges.iter().enumerate() {
         let base = if i == 0 {
@@ -685,7 +690,17 @@ fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped()
     // `directions`. In the 3 × 3 grid of the test above, 40 along x by 20 along y from the
     // corner hole at (−40, −20), `C1` is one step along x, at (0, −20); with direction 1
     // dropped, the one left y, `C1` is one step along y, at (−40, 0), and a chamfer on its
-    // rim follows it there and builds, removing the same.
+    // rim follows it there and builds, removing the same. Where the chamfer cut is read from
+    // its own solid: the ring it removes is round its hole's axis, so its centre in x and y
+    // is the hole's, (V_t c_t − V_c c_c) / (V_t − V_c) of the pattern's and the chamfer's
+    // volumes and centres of mass. And `skip` goes by place too: `[[1]]` leaves out the
+    // instance one step along the one direction left, so `C1` breaks and `C2` stays at
+    // (−40, 20).
+    let ring = |model: &Model| {
+        let (t, c) = (summary(model, "t0000001"), summary(model, "c0000001"));
+        let removed = t.volume - c.volume;
+        [0, 1].map(|k| (t.volume * t.center[k] - c.volume * c.center[k]) / removed)
+    };
     let grid = [
         direction("x", "spacing", "40", 3),
         direction("y", "spacing", "20", 3),
@@ -696,6 +711,9 @@ fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped()
     let centre = rim_centre(&model, "t0000001", &rim("1"));
     assert!(centre[0].abs() < 1e-12, "{centre:?}");
     assert_close("y in the grid", centre[1], -20.0, 1e-12);
+    let cut = ring(&model);
+    assert!(cut[0].abs() < 1e-4, "{cut:?}");
+    assert_close("the cut's y in the grid", cut[1], -20.0, 1e-4);
     let dropped = [grid[1].clone()];
     let model = built(&plate(&dropped, &[rim("1")]));
     let Some(FeatureOutcome::Built { .. }) = model.outcome(&id("c0000001")) else {
@@ -706,6 +724,17 @@ fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped()
     let centre = rim_centre(&model, "t0000001", &rim("1"));
     assert_close("x along y", centre[0], -40.0, 1e-12);
     assert!(centre[1].abs() < 1e-12, "{centre:?}");
+    let cut = ring(&model);
+    assert_close("the cut's x along y", cut[0], -40.0, 1e-4);
+    assert!(cut[1].abs() < 1e-4, "{cut:?}");
+    let skipped = built(&plate_skipping(&dropped, "[[1]]", &[rim("1")]));
+    let Some(FeatureOutcome::Broken { errors, .. }) = skipped.outcome(&id("c0000001")) else {
+        panic!("{:?}", skipped.outcome(&id("c0000001")));
+    };
+    assert_eq!(errors[0].code(), ErrorCode::ReferenceBroken);
+    let centre = rim_centre(&skipped, "t0000001", &rim("2"));
+    assert_close("C2's x along y, C1 skipped", centre[0], -40.0, 1e-12);
+    assert_close("C2's y along y, C1 skipped", centre[1], 20.0, 1e-12);
 }
 
 #[test]
