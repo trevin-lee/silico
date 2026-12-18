@@ -255,8 +255,10 @@ fn faces_have_the_real_kernels_history_area_and_box() {
 #[test]
 fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
     // The fake numbers a sweep its own way, but its counts are the kernel's for a prism and
-    // for a turn with nothing on the axis, and both keep the design's rule; for a rectangle
-    // swept square, its measures are the kernel's too.
+    // for a turn with nothing on the axis (and, for a whole turn, no edge square to it), its
+    // raw history the worker's form, element for element (each start and end, and each
+    // side, by kind and position), and both keep the design's rule once paired; for a
+    // rectangle swept square, its measures are the kernel's too.
     use silico_core::kernel::{Axis, SweepKind};
     let real = pool();
     let fake = FakeKernel::new(2).unwrap();
@@ -267,10 +269,12 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
     // The prisms on every plane whose axes are model space's (the reversed top's among
     // them), as the faces above.
     for plane in planes::square() {
-        let sweep = |faces: &ShapeData, turn: bool| {
-            if turn {
-                KernelRequest::revolution(faces, axis, -0.25, 1.0).unwrap()
-            } else {
+        let sweep = |faces: &ShapeData, kind: SweepKind| match kind {
+            SweepKind::Turn => KernelRequest::revolution(faces, axis, -0.25, 1.0).unwrap(),
+            SweepKind::WholeTurn => {
+                KernelRequest::revolution(faces, axis, 0.0, std::f64::consts::TAU).unwrap()
+            }
+            SweepKind::Prism => {
                 KernelRequest::prism(faces, [0.0, 0.0, 0.0], plane.normal().map(|c| 7.0 * c))
                     .unwrap()
             }
@@ -300,29 +304,46 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
                 holes: vec![],
             }],
         });
+        // A diamond, none of its sides square to the axis: each sweeps a cone with a seam in
+        // a whole turn, as the fake numbers every side of one.
+        sent.push(FaceRegions {
+            plane,
+            regions: vec![Region {
+                outer: [[5.0, 0.0], [10.0, 5.0], [5.0, 10.0], [0.0, 5.0], [5.0, 0.0]]
+                    .windows(2)
+                    .map(|p| Curve::Line {
+                        start: p[0],
+                        end: p[1],
+                    })
+                    .collect(),
+                holes: vec![],
+            }],
+        });
         for (n, sent) in sent.iter().enumerate() {
-            for turn in [false, true] {
+            for kind in [SweepKind::Prism, SweepKind::Turn, SweepKind::WholeTurn] {
+                let turn = kind != SweepKind::Prism;
                 // The axis, the line x = −20 along +y, lies in the XY plane only, clear of
-                // every region, as the fake assumes of a turn's axis.
-                if turn && plane != SketchPlane::Xy {
+                // every region, as the fake assumes of a turn's axis; a whole turn takes the
+                // diamond alone.
+                if turn && plane != SketchPlane::Xy || kind == SweepKind::WholeTurn && n != 2 {
                     continue;
                 }
-                let kind = if turn {
-                    SweepKind::Turn
-                } else {
-                    SweepKind::Prism
-                };
                 let real_faces =
                     done(real.submit(real.generation(), KernelRequest::make_faces(sent).unwrap()));
                 let fake_faces =
                     done(fake.submit(fake.generation(), KernelRequest::make_faces(sent).unwrap()));
                 let real_swept =
-                    done(real.submit(real.generation(), sweep(&real_faces.shape, turn)));
+                    done(real.submit(real.generation(), sweep(&real_faces.shape, kind)));
                 let fake_swept =
-                    done(fake.submit(fake.generation(), sweep(&fake_faces.shape, turn)));
+                    done(fake.submit(fake.generation(), sweep(&fake_faces.shape, kind)));
                 let what = format!("{plane:?} regions {n}, {kind:?}");
                 assert_eq!(
                     fake_swept.history.result, real_swept.history.result,
+                    "{what}"
+                );
+                assert_eq!(
+                    raw_form(&fake_swept.history),
+                    raw_form(&real_swept.history),
                     "{what}"
                 );
                 assert_eq!(
@@ -364,6 +385,36 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
             }
         }
     }
+}
+
+/// An element's fate as its start's kind, and each element it generates by kind and
+/// position, in order.
+type Form = (Vec<ElementKind>, Vec<(ElementKind, u32)>);
+
+/// Each input element's fate as its [`Form`], so two numberings of one form compare equal.
+fn raw_form(history: &History) -> Vec<Vec<Form>> {
+    history
+        .inputs
+        .iter()
+        .flat_map(|input| [&input.faces, &input.edges, &input.vertices])
+        .map(|fates| {
+            fates
+                .iter()
+                .map(|fate| {
+                    let mut generated: Vec<_> = fate
+                        .generated
+                        .iter()
+                        .map(|r| (r.element.kind, r.position))
+                        .collect();
+                    generated.sort();
+                    (
+                        fate.modified.iter().map(|r| r.element.kind).collect(),
+                        generated,
+                    )
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// The square of half side `h` about the origin, counter-clockwise from (−h, −h).

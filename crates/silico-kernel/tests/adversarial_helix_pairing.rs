@@ -286,9 +286,12 @@ fn a_square_with_a_corner_cut_a_micrometre_pairs_by_hand() {
 }
 
 #[test]
-fn a_short_chord_far_from_the_axis_pairs_by_hand_or_is_refused_as_data() {
+fn a_short_chord_far_from_the_axis_builds_and_pairs_by_hand() {
     // 300 from the axis, a chord of 0.01: where OCCT raises tolerances far out, one first-face
-    // vertex's tolerance can hold its neighbour (the bridge's old `the_nearest`).
+    // vertex's tolerance can hold its neighbour (the bridge's old `the_nearest`). The real
+    // kernel builds it (the review's run, 2026-12-18), so a pairing that goes wrong here, a
+    // start shared or a tie the worker refuses, fails this test rather than passing as a
+    // refusal.
     let regions = xz(closed(&[
         [300.0, -0.5],
         [301.0, -0.5],
@@ -297,18 +300,8 @@ fn a_short_chord_far_from_the_axis_pairs_by_hand_or_is_refused_as_data() {
         [300.0, 0.5],
     ]));
     let faces = make_faces(&regions).unwrap();
-    let turns = helix_turns(2, 0.5);
-    match helix(&faces.shape, &Z, 10.0, 2, 0.5, Hand::Right, false) {
-        Ok(built) => {
-            assert!(
-                built.history.checked_helix(turns).is_ok(),
-                "built, but its history doesn't pair"
-            );
-            pairs_by_hand("far chord", &regions, 10.0, 2, true, Hand::Right, false);
-        }
-        Err(refused) => {
-            // Refused: as data, saying what failed.
-            assert!(!refused.message().is_empty());
-        }
+    if let Err(refused) = helix(&faces.shape, &Z, 10.0, 2, 0.5, Hand::Right, false) {
+        panic!("the far chord is refused: {}", refused.message());
     }
+    pairs_by_hand("far chord", &regions, 10.0, 2, true, Hand::Right, false);
 }

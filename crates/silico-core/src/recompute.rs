@@ -3465,13 +3465,13 @@ impl Step {
         }
     }
 
-    /// The sweep it is, for the rule its history keeps (`History::sweep_fault`).
+    /// The sweep it is, for the rule its paired history keeps (`History::checked_sweep`).
     fn sweep_kind(&self) -> Option<SweepKind> {
         match *self {
             Step::Prism { .. } | Step::PrismThroughAll { .. } => Some(SweepKind::Prism),
             Step::Revolution { angle, .. } => Some(SweepKind::of_turn(angle)),
-            // A helix's history holds its own rule, read with its reply
-            // (`History::helix_fault`).
+            // A helix's history is paired and held to its own rule, read with its reply
+            // (`History::checked_helix`).
             Step::Make(_)
             | Step::Translate { .. }
             | Step::Boolean { .. }

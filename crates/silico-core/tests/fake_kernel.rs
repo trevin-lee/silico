@@ -1120,8 +1120,9 @@ fn a_sweep_reports_each_element_as_the_kernel_does_with_the_fakes_own_numbers() 
             "{error:?}"
         );
     }
-    // A turn reports as a prism does; a whole turn: each edge its seam and face, each vertex
-    // itself and its circle, the face nothing.
+    // A turn reports as a prism does; a whole turn, raw as the worker reports it: each edge
+    // its seam as its start and its end, and its face, each vertex itself as its start and
+    // its end, and its circle, the face nothing; paired, each end that is its start dropped.
     let turned = run(
         &kernel,
         KernelRequest::revolution(&faces.shape, beside(), 0.0, FRAC_PI_2).unwrap(),
@@ -1134,11 +1135,25 @@ fn a_sweep_reports_each_element_as_the_kernel_does_with_the_fakes_own_numbers() 
     );
     assert_eq!(whole.history.result, counts(5, 10, 5, 1));
     assert_eq!(whole.history.validate(1), Ok(()));
-    assert_eq!(whole.history.sweep_fault(SweepKind::WholeTurn), None);
+    assert_eq!(
+        whole.history.sweep_fault(SweepKind::WholeTurn).as_deref(),
+        Some("Edge1 has 1 end counterparts in a WholeTurn sweep")
+    );
     let input = &whole.history.inputs[0];
     assert_eq!(input.faces[0], Default::default());
     assert_eq!(reported(&input.edges[4].modified), ["Edge5"]);
+    assert_eq!(reported(&input.edges[4].generated), ["Edge5", "Face5"]);
+    assert_eq!(reported(&input.vertices[4].modified), ["Vertex5"]);
+    assert_eq!(
+        reported(&input.vertices[4].generated),
+        ["Vertex5", "Edge10"]
+    );
+    let paired = whole.history.checked_sweep(SweepKind::WholeTurn).unwrap();
+    let input = &paired.inputs[0];
+    assert_eq!(input.faces[0], Default::default());
+    assert_eq!(reported(&input.edges[4].modified), ["Edge5"]);
     assert_eq!(reported(&input.edges[4].generated), ["Face5"]);
+    assert_eq!(reported(&input.vertices[4].modified), ["Vertex5"]);
     assert_eq!(reported(&input.vertices[4].generated), ["Edge10"]);
     // The circle's face: its seam, and its vertex's circle.
     assert_eq!(whole.history.topology.face_edges[4], [5, 10]);

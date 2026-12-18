@@ -620,7 +620,11 @@ impl History {
         let mut holders: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (edge, vertices) in (1u32..).zip(&topology.edge_vertices) {
             for &vertex in vertices {
-                holders.entry(vertex).or_default().push(edge);
+                // Once for each edge, an edge listing its vertex twice (a loop) included.
+                let held = holders.entry(vertex).or_default();
+                if held.last() != Some(&edge) {
+                    held.push(edge);
+                }
             }
         }
         // Each vertex where a turn ends walked through once, so the walks are bounded by the
@@ -1128,6 +1132,12 @@ mod tests {
         );
         assert_eq!(
             pair(&|t| t.edge_vertices[16] = vec![1]),
+            "the profile's Vertex1's side in turn 1, Edge17, isn't an edge from Vertex1 to another vertex"
+        );
+        // A side from the vertex back to itself, which the walk would otherwise take as its
+        // own end.
+        assert_eq!(
+            pair(&|t| t.edge_vertices[16] = vec![1, 1]),
             "the profile's Vertex1's side in turn 1, Edge17, isn't an edge from Vertex1 to another vertex"
         );
         // The walk reaching a vertex twice: Vertex1's side in turn 1 ending where Vertex2's

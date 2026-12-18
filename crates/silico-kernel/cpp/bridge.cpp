@@ -1664,7 +1664,8 @@ TopoDS_Shape placed(const TopoDS_Shape &shape, const gp_Trsf &move) {
 // starts, did to each of `source`'s faces, edges, and vertices: its start counterpart
 // (OCCT's FirstShape of its moved copy) as Modified, never Kept, even where it's the element
 // itself; its end counterpart (LastShape) as Generated, even where it's the start (an
-// element on a revolution's axis), which the core reports once (History::paired_sweep);
+// element on a revolution's axis, and a whole turn's seams and vertices), which the core
+// reports once (History::paired_sweep);
 // and what OCCT says it Generated (its sides). Each numbered in the result, 0 where the
 // result doesn't have it, with its position in OCCT's Generated list (1 for the start and
 // the end, which aren't in one). Facts only: Rust pairs and checks them.
