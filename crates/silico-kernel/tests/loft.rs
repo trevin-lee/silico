@@ -103,8 +103,14 @@ fn circle(c: [f64; 2], r: f64) -> Vec<Curve> {
     }]
 }
 
+/// The loft of `sections`, its history, the worker's raw form, paired and checked by the
+/// loft's rule as the core's reader checks every reply (`History::checked_loft`).
 fn lofted(sections: &[LoftPart], ruled: bool, closed: bool) -> Built {
-    loft(sections, ruled, closed).unwrap()
+    let built = loft(sections, ruled, closed).unwrap();
+    if let Err(fault) = built.history.checked_loft(ruled, closed) {
+        panic!("the loft's history breaks the loft's rule: {fault}");
+    }
+    built
 }
 
 fn faces(shapes: &[Shape]) -> Vec<LoftPart<'_>> {
@@ -897,11 +903,11 @@ fn generated(fate: &silico_kernel::ElementFate, kind: ElementKind) -> Vec<u32> {
 
 #[test]
 fn a_ruled_lofts_sections_name_the_walls_they_bound() {
-    // Squares 10, 20, 10 at 0, 15, 30 (L19), ruled: each section's edge generates the walls it
-    // bounds, one for an end section's, two for the middle's (not the whole column, which
-    // OCCT's Generated gives); each vertex the side edges from it; each section's edge kept,
-    // shared with its walls; the first face modified into the first end face, and the last
-    // generating the last.
+    // Squares 10, 20, 10 at 0, 15, 30 (L19), ruled, as the core pairs the worker's history:
+    // each section's edge generates the walls it bounds, one for an end section's, two for
+    // the middle's (not the whole column, which OCCT's Generated gives); each vertex the side
+    // edges from it; each section's edge kept, shared with its walls; the first face modified
+    // into the first end face, and the last generating the last.
     let halves = [5.0, 10.0, 5.0];
     let heights = [0.0, 15.0, 30.0];
     let shapes: Vec<Shape> = (0..3)
@@ -909,6 +915,7 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
         .collect();
     let built = lofted(&faces(&shapes), true, false);
     assert_loft("L19", &built, 7000.0, 1e-12, (10, 20, 12));
+    let history = built.history.checked_loft(true, false).unwrap();
     let corner = |k: usize, i: usize| {
         let p = square_points([0.0; 2], halves[k])[i];
         [p[0], p[1], heights[k]]
@@ -923,7 +930,7 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
             corner(k + 1, i),
         )
     };
-    for (k, input) in built.history.inputs.iter().enumerate() {
+    for (k, input) in history.inputs.iter().enumerate() {
         let section_edges = edges_of(&shapes[k]);
         assert_eq!(input.edges.len(), 4);
         for (e, fate) in input.edges.iter().enumerate() {
@@ -996,6 +1003,53 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
                 (modified, generated(face_fate, ElementKind::Face)),
                 (vec![], vec![top])
             ),
+        }
+    }
+}
+
+#[test]
+fn a_ruled_lofts_worker_reports_what_its_sections_keep_and_no_more() {
+    // The worker reports facts only (ARCHITECTURE.md, Process model): built ruled, asked so or
+    // of two sections however asked, every section edge and vertex is kept, and generates
+    // nothing, the walls and side edges each bounds being the core's to read from the
+    // result's topology; the faces report their end faces. L19's squares ruled, two of them
+    // asked smoothed, a point above two squares, and a closed ring.
+    let halves = [5.0, 10.0, 5.0];
+    let shapes: Vec<Shape> = (0..3)
+        .map(|k| {
+            face(
+                level([0.0, 15.0, 30.0][k]),
+                square([0.0; 2], halves[k]),
+                vec![],
+            )
+        })
+        .collect();
+    let ring = ring(Some(5.0));
+    let cases: Vec<(&str, Vec<LoftPart>, bool, bool)> = vec![
+        ("L19", faces(&shapes), true, false),
+        ("two asked smoothed", faces(&shapes[..2]), false, false),
+        (
+            "to a point",
+            vec![
+                LoftPart::Face(&shapes[0]),
+                LoftPart::Face(&shapes[1]),
+                LoftPart::Point([0.0, 0.0, 30.0]),
+            ],
+            true,
+            false,
+        ),
+        ("R4h", faces(&ring), true, true),
+    ];
+    for (what, parts, ruled, closed) in cases {
+        let built = lofted(&parts, ruled, closed);
+        for (k, input) in built.history.inputs.iter().enumerate() {
+            for fate in input.edges.iter().chain(&input.vertices) {
+                assert!(fate.kept.is_some(), "{what}: section {k} keeps its element");
+                assert!(
+                    fate.modified.is_empty() && fate.generated.is_empty(),
+                    "{what}: section {k} reports {fate:?}"
+                );
+            }
         }
     }
 }

@@ -358,3 +358,42 @@ fn every_oracle_case_builds_the_same_every_time_and_everywhere() {
         differ.join("\n")
     );
 }
+
+// M6 review (LO-7): a ruled loft's worker reports facts only, and the core pairs each section
+// element with what it bounds (`History::paired_loft`). The pairs must be the history the
+// bridge read off the result's boundaries before: each baseless loft case's history, as the
+// core pairs and checks it, digests to the value the committed reference held for its raw
+// history then, on every platform (the reference was recorded on the Mac).
+#[test]
+fn each_baseless_lofts_paired_history_is_the_one_the_bridge_reported_before() {
+    let cases = features::load_lofts(Path::new(CASES)).unwrap().unwrap();
+    let engine = Recompute::new(KernelPool::start());
+    let model = rebuild(&engine, cases.document.clone()).unwrap().unwrap();
+    // Each case: its name, ruled and closed as its document has them, and the history digest
+    // the reference held before the core paired a loft's history.
+    let before = [
+        ("loft_simple_additive", false, false, "1ed9cfce85d5d956"),
+        ("loft_closed_ruled", true, true, "9b73566ccda4c787"),
+        ("loft_cones", false, false, "f523ad66f42c33a7"),
+        ("loft_tnp", false, false, "1ed9cfce85d5d956"),
+        ("loft_three_squares", true, false, "f7e1f0af8bb2098c"),
+    ];
+    for (name, ruled, closed, want) in before {
+        let case = cases.cases.iter().find(|c| c.name == name).unwrap();
+        let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&case.feature) else {
+            panic!("{name} wasn't built");
+        };
+        let raw = built.history.as_ref().unwrap();
+        let paired = raw.checked_loft(ruled, closed).unwrap();
+        assert_ne!(
+            &paired, raw,
+            "{name}: built ruled, its raw history isn't its pairs"
+        );
+        let digest = digest_json(&Fates {
+            inputs: &paired.inputs,
+            result: &paired.result,
+            ends: &paired.ends,
+        });
+        assert_eq!(digest, want, "{name}");
+    }
+}

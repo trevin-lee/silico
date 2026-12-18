@@ -326,7 +326,8 @@ private:
 // one outer loop and at most one hole (its loops as `make_faces` made them, walked as the
 // core matched them) or a point, then built by the kernel's recipe (loft.h). Adding a face
 // measures it, so Rust can refuse it by the request's rules before anything is built; the
-// recipe takes those on trust. Built, it appends the history (section k input k) and says how
+// recipe takes those on trust. Built, it appends the history (section k input k: facts only,
+// what's kept and the end faces, and, unless `built_ruled`, OCCT's Generated) and says how
 // the build ended in `end`; it throws only where OCCT does.
 class Loft {
 public:
@@ -335,7 +336,7 @@ public:
   LoftFace add_face(const Shape &face);
   void add_point(const Point3 &point);
   const Shape &section(uint32_t k) const;
-  std::unique_ptr<Shape> build(rust::Vec<HistoryEntry> &history, LoftEnd &end);
+  std::unique_ptr<Shape> build(bool built_ruled, rust::Vec<HistoryEntry> &history, LoftEnd &end);
 
 private:
   struct Impl;

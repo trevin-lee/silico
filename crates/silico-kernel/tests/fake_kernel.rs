@@ -517,6 +517,28 @@ fn a_loft_has_the_real_kernels_counts_and_relations() {
             false,
         ),
         ("R4h", ring, true, true),
+        // A point after two squares, and one before them, smoothed: the point generates its
+        // side edges and not its apex edges, as the real kernel reports it.
+        (
+            "P2 smooth",
+            {
+                let mut sections = squares(&[(0.0, 5.0), (15.0, 10.0)]);
+                sections.push((None, [0.0, 0.0, 30.0]));
+                sections
+            },
+            false,
+            false,
+        ),
+        (
+            "P3 smooth",
+            {
+                let mut sections = vec![(None, [0.0, 0.0, -15.0])];
+                sections.extend(squares(&[(0.0, 5.0), (15.0, 10.0)]));
+                sections
+            },
+            false,
+            false,
+        ),
     ];
     for (what, sections, ruled, closed) in cases {
         let mut made = Vec::new();
@@ -554,6 +576,13 @@ fn a_loft_has_the_real_kernels_counts_and_relations() {
             relations(&fake_made.history),
             relations(&real_made.history),
             "{what}"
+        );
+        // And as the core pairs them, by the loft's rule.
+        let paired = |made: &BuiltData| made.history.checked_loft(ruled, closed).unwrap();
+        assert_eq!(
+            relations(&paired(fake_made)),
+            relations(&paired(real_made)),
+            "{what}: paired"
         );
         let sizes = |t: &silico_core::kernel::Topology| {
             let mut faces: Vec<usize> = t.face_edges.iter().map(Vec::len).collect();
