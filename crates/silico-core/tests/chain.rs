@@ -1759,17 +1759,22 @@ mod hostile {
         #[test]
         fn every_insert_rewires_only_its_bases_consumer_and_its_removal_undoes_it(choices in choices()) {
             let original = generated(&choices);
+            // The original through the gate once, for every insert into it, as `insert`
+            // would put it through for each.
+            let checked = gated(&original);
             let all: Vec<String> = original.features.iter().map(|f| f.id.to_string()).collect();
             for base in original.features.iter().filter(|f| f.operation.makes_solid()) {
+                // The pocket and its base's consumer are the base's, whatever the place: read
+                // and found once for every place.
+                let pocket = feature(&format!(
+                    r#"{{"id": "hzzzzzzz", "type": "pocket", "v": 1, "name": "New", "base": "{}", "sketch": "s0000001", "extent": {{"type": "through_all", "reversed": true}}}}"#,
+                    base.id
+                ));
+                let consumer = original.features.iter().position(|f| {
+                    f.operation.inputs().iter().any(|(_, i)| *i == &base.id)
+                });
                 for (place, before) in all.iter().map(Some).chain([None]).enumerate() {
-                    let pocket = feature(&format!(
-                        r#"{{"id": "hzzzzzzz", "type": "pocket", "v": 1, "name": "New", "base": "{}", "sketch": "s0000001", "extent": {{"type": "through_all", "reversed": true}}}}"#,
-                        base.id
-                    ));
-                    let got = insert(&original, pocket.clone(), before.map(|b| id(b)).as_ref());
-                    let consumer = original.features.iter().position(|f| {
-                        f.operation.inputs().iter().any(|(_, i)| *i == &base.id)
-                    });
+                    let got = chain::insert(&checked, pocket.clone(), before.map(|b| id(b)).as_ref());
                     let at = format!("on {} before {before:?} in {all:?}", base.id);
                     match (got, consumer) {
                         (Err(error), Some(c)) if c < place => {
@@ -1788,8 +1793,10 @@ mod hostile {
                                 .into_iter()
                                 .collect();
                             prop_assert_eq!(&inserted.rewired, &expected_rewired, "{}", at);
-                            if validate(&inserted.document).is_ok() {
-                                let undone = remove(&inserted.document, &id("hzzzzzzz"));
+                            // The result through the gate once: where it takes it, the removal
+                            // starts from what it took.
+                            if let Ok(gated_inserted) = Checked::new(inserted.document) {
+                                let undone = chain::remove(&gated_inserted, &id("hzzzzzzz"));
                                 prop_assert!(
                                     undone.as_ref().is_ok_and(|u| u.document.canonically_eq(&original)),
                                     "{}: removed again, {:?}",
