@@ -112,7 +112,7 @@ fn a_pad_and_a_pocket_onto_a_base_keep_the_bases_names_and_their_own() {
 fn a_revolves_elements_are_named_alike_and_a_whole_turns_have_no_ends() {
     // A turn short of a whole one, as a prism; a whole turn has no ends: each side's face
     // G from its curve, each curve's start, the seam, M, each corner's circle G and its
-    // vertex M (docs/ports/history.md's whole turn, as the fake reports it).
+    // vertex M (docs/ports/history.md's whole turn, as the core pairs the fake's raw report).
     let sketch = rectangle("ssssssss", "xz", [1.0, 0.0], 4.0, 2.0);
     let model = published(&[
         &sketch,

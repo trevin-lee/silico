@@ -39,8 +39,8 @@
 //! with its own numbering, as if no element were on a revolution's axis, and, for a whole
 //! turn, as if no edge were square to it (each edge's start and end its face's seam, each
 //! vertex's itself, as the worker reports a whole turn raw, which the core pairs,
-//! `History::paired_sweep`; the face reported nothing); its measures are its own model's too (below). A
-//! helix reports the worker's raw form (OCCT's answers and each vertex's start), which the
+//! `History::paired_sweep`; the face reported nothing); its measures are its own model's
+//! too (below). A helix reports the worker's raw form (OCCT's answers and each vertex's start), which the
 //! core pairs by turn from the topology the fake gives (`History::paired_helix`). It
 //! answers making primitives and faces, moving shapes, booleans, sweeps of faces,
 //! summaries, descriptions (symbolic: each element stands for its number, `described`), and

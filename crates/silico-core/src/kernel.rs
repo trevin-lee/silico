@@ -453,9 +453,9 @@ impl KernelRequest<BuiltData> {
     /// `faces` turned `start` radians about `axis` (its direction a unit vector), then swept
     /// `angle` radians about it, right-handed: a solid for each face (design S3). The history
     /// is raw, as [`prism`](Self::prism)'s: an element on the axis, and in a whole turn
-    /// ([`silico_protocol::is_whole_turn`]) every element, reports its end, which is its
-    /// start; the core's pairing reports it once, as its start, so a whole turn's pairs have
-    /// no ends ([`History::paired_sweep`], [`History::checked_sweep`]). Values a revolution
+    /// ([`silico_protocol::is_whole_turn`]) its seams and vertices (its face reports nothing),
+    /// report their end, which is their start; the core's pairing reports it once, as the
+    /// start, so a whole turn's pairs have no ends ([`History::paired_sweep`], [`History::checked_sweep`]). Values a revolution
     /// can't take are refused, naming the parameter.
     pub fn revolution(
         faces: &ShapeData,

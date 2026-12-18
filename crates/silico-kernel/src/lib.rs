@@ -1858,7 +1858,8 @@ pub fn prism_through_all(
 /// unit vector, in their plane: [`silico_protocol::check_axis_in_plane`]), then swept `angle`
 /// radians about it, right-handed: a solid for each face (design S3). The faces are left as
 /// they were. The history is as [`prism`]'s, its raw form: an element on the axis reports
-/// its end too, which is its start, as does a whole turn's seam, and the core reports it once
+/// its end too, which is its start, as do a whole turn's seams and vertices (its face reports
+/// nothing), and the core reports it once
 /// (`History::paired_sweep`), so a whole turn has no ends (`History::sweep_fault`).
 pub fn revolution(
     faces: &Shape,

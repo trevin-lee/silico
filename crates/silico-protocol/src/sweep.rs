@@ -452,7 +452,8 @@ impl History {
     /// counterpart (`FirstShape`) `modified`, its end counterpart (`LastShape`) `generated`
     /// wherever OCCT gives one, and its sides `generated`. Where an element's end is its
     /// start, the same element of the result (an edge or a vertex on a revolution's axis,
-    /// which the turn leaves where it is, or a whole turn's seam), it's reported once, as its
+    /// which the turn leaves where it is, or a whole turn's seams and vertices, its face
+    /// reporting nothing), it's reported once, as its
     /// start: the end is dropped, where it's the element's one start, its one `generated`
     /// element of its own kind, and at position 1, as OCCT's one `LastShape` is. Anything else
     /// is left as sent, for [`History::sweep_fault`] to refuse (a second end that is the start
