@@ -102,7 +102,7 @@ fn at(sketch: String, id: &str, z: f64) -> Vec<String> {
 
 /// A square of side `side` centred at `centre`, turned `turn` degrees, its corners
 /// pa000001.. counter-clockwise (or clockwise, `clockwise`), the first at `first`.
-fn square(
+pub(super) fn square(
     id: &str,
     side: f64,
     centre: [f64; 2],
@@ -161,7 +161,7 @@ fn loft(kind: &str, sections: &[&str], ruled: bool, closed: bool) -> String {
 }
 
 /// Sketches, each at its height, then the loft of them in order.
-fn lofted(sketches: Vec<(String, &str, f64)>, ruled: bool) -> Vec<String> {
+pub(super) fn lofted(sketches: Vec<(String, &str, f64)>, ruled: bool) -> Vec<String> {
     let ids: Vec<&str> = sketches.iter().map(|(_, id, _)| *id).collect();
     let mut features: Vec<String> = Vec::new();
     for (sketch, id, z) in &sketches {

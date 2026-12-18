@@ -1496,3 +1496,33 @@ fn square_holes_drawn_from_another_corner_loft_to_a_prism() {
         );
     }
 }
+
+#[test]
+fn a_shell_logs_each_offset_face_measured_past_its_surfaces_end_and_no_other() {
+    // P15-H: the barrel (L5 smoothed, circles r 5, 10, 5), its top removed and shelled 4
+    // inside, has its wall's offset carried past the patch's end to the top's plane, so its
+    // wall is logged, at debug, as measured past its surface's end; a box's planes have no
+    // ends, so its shell logs no face.
+    const PAST: &str = "an offset face's points measured past its face's surface's end";
+    let shapes: Vec<Shape> = [(0.0, 5.0), (10.0, 10.0), (20.0, 5.0)]
+        .into_iter()
+        .map(|(z, r)| face(level(z), circle([0.0; 2], r), vec![]))
+        .collect();
+    let barrel = lofted(&faces(&shapes), false, false).shape;
+    let top = face_where(&barrel, |p| (p[2] - 20.0).abs() < 1e-9);
+    let bottom = face_where(&barrel, |p| p[2].abs() < 1e-9);
+    let wall = 1 + 2 + 3 - bottom - top;
+    let (built, logged) = super::logs::logged_of(tracing::Level::DEBUG, || {
+        silico_kernel::thick_solid(&barrel, &[top], -4.0, silico_protocol::ThickJoin::Arc)
+    });
+    assert!(built.is_ok(), "{:?}", built.err());
+    let lines: Vec<&str> = logged.lines().filter(|l| l.contains(PAST)).collect();
+    assert_eq!(lines.len(), 1, "{logged}");
+    assert!(lines[0].contains(&format!("face={wall} ")), "{logged}");
+    let cube = make_box(20.0, 20.0, 20.0).unwrap();
+    let (built, logged) = super::logs::logged_of(tracing::Level::DEBUG, || {
+        silico_kernel::thick_solid(&cube, &[6], -1.0, silico_protocol::ThickJoin::Arc)
+    });
+    assert!(built.is_ok(), "{:?}", built.err());
+    assert!(!logged.contains(PAST), "{logged}");
+}
