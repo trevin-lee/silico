@@ -6172,18 +6172,19 @@ fn kept(error: &Error) -> bool {
 }
 
 /// A step whose request hangs, kept for the session ([`kept_if_hung`]): a pattern's copies
-/// step (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*), and a shell's
-/// (docs/ports/shell.md, §2: OCCT's intersection join at exactly a fillet's radius never
-/// returns).
+/// step (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*), a hole's cut, the same
+/// copies request (docs/ports/hole.md, 7.4), and a shell's (docs/ports/shell.md, §2: OCCT's
+/// intersection join at exactly a fillet's radius never returns).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hang {
     Copies,
+    Hole,
     Shell,
     Draft,
 }
 
 impl Hang {
-    const ALL: [Hang; 3] = [Hang::Copies, Hang::Shell, Hang::Draft];
+    const ALL: [Hang; 4] = [Hang::Copies, Hang::Hole, Hang::Shell, Hang::Draft];
 
     /// Why it's kept: the advice its error says, as a description's that hung says
     /// [`HUNG_KEPT`].
@@ -6193,6 +6194,10 @@ impl Hang {
                 "making this pattern's copies, or describing what it references, hung, which a \
                  busy machine can cause as well as the shapes; the session keeps that rather \
                  than wait on it at every rebuild"
+            }
+            Hang::Hole => {
+                "cutting this hole's holes hung, which a busy machine can cause as well as the \
+                 shapes; the session keeps that rather than wait on it at every rebuild"
             }
             Hang::Shell => {
                 "shelling this solid hung, which a busy machine can cause as well as the \
@@ -6211,6 +6216,9 @@ impl Hang {
         match self {
             Hang::Copies => {
                 "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count"
+            }
+            Hang::Hole => {
+                "check with fresh (silico check --fresh) to ask the kernel again; if the holes hang again, drill fewer points at once"
             }
             Hang::Shell => crate::shell::HUNG,
             Hang::Draft => crate::draft::HUNG,
@@ -8780,7 +8788,14 @@ impl<K: Kernel + 'static> Engine<K> {
                         Ok(request) => {
                             let _span = tracing::debug_span!("hole_cut", holes = offsets.len() + 1)
                                 .entered();
-                            map(self.kernel.submit(generation, request).wait(), built)
+                            // A hang kept for the session, as a pattern's copies step keeps
+                            // one: the same request ([`Hang::Hole`]).
+                            match self.kernel.submit(generation, request).wait() {
+                                Outcome::Done(Err(error)) => {
+                                    Outcome::Done(Err(kept_if_hung(error, Hang::Hole)))
+                                }
+                                outcome => map(outcome, built),
+                            }
                         }
                         Err(e) => Outcome::Done(Err(e)),
                     }
@@ -14289,6 +14304,10 @@ mod tests {
                 "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count",
             ),
             (
+                Hang::Hole,
+                "check with fresh (silico check --fresh) to ask the kernel again; if the holes hang again, drill fewer points at once",
+            ),
+            (
                 Hang::Shell,
                 "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius",
             ),
@@ -14316,6 +14335,8 @@ mod tests {
         // Each is its own: the two hangs' words differ, and a timeout said for any other
         // reason isn't kept.
         assert_ne!(Hang::Copies.why(), Hang::Shell.why());
+        let words: std::collections::BTreeSet<&str> = Hang::ALL.iter().map(|h| h.why()).collect();
+        assert_eq!(words.len(), Hang::ALL.len());
         let said = timeout().with_advice(Advice::TryAgain {
             once_more: false,
             why: "something else hung".to_owned(),

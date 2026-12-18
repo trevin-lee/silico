@@ -1146,3 +1146,37 @@ fn a_pattern_of_two_holes_names_each_ones_copies_from_its_own_tool() {
         copies_of_the_second(r#"{"type": "features", "features": ["h0000001", "h0000002"]}"#);
     assert_eq!(both, alone);
 }
+
+#[test]
+fn a_holes_cut_that_hangs_is_kept_for_the_session_until_check_with_fresh() {
+    // The hole's cut is a copies request, as a pattern's copies step is (docs/ports/hole.md,
+    // 7.4), so its hang is kept for the session as that step's is (docs/design/m6.0-patterns.md,
+    // section 4.2, *A hang kept*): an edit downstream of it doesn't hold a worker for the
+    // kernel's timeout at every rebuild, and `check` with `fresh` asks again.
+    let kernel_engine = engine();
+    kernel_engine.kernel().refuse(|op| {
+        matches!(op, Op::Copies { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let features = plate_holes(&[[0.0, 0.0], [10.0, 0.0]], &through(false));
+    for _ in 0..2 {
+        let model = published(&kernel_engine, &features);
+        let error = failure(&model, "h0000001");
+        assert_eq!(error.code(), ErrorCode::WorkerTimeout);
+        let suggestion = error.suggestion().unwrap_or_default();
+        assert!(suggestion.contains("check with fresh"), "{error:?}");
+    }
+    // Asked once: the second rebuild took the hang kept.
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 1);
+    // `check` with `fresh` asks again.
+    let fresh = match kernel_engine
+        .start_fresh(super::pattern_docs::checked(&features))
+        .wait_timeout(Duration::from_secs(60))
+    {
+        Ok(Ok(silico_core::recompute::RunOutcome::Published(model))) => model,
+        _ => panic!("not published"),
+    };
+    assert_eq!(failure(&fresh, "h0000001").code(), ErrorCode::WorkerTimeout);
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 2);
+}

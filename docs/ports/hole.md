@@ -411,6 +411,8 @@ No new request: three steps of requests the kernel has, one of them widened.
 
 **Refusals the core words, as for every boolean:** more than one solid (S5, "hole h0000001 cuts its base p0000001 in two"); a change of nothing (S7, by volume, "hole h0000001 removes nothing from its base"); OCCT's failure, an empty result, an invalid one (M2's booleans). A hole whose sketch lies inside the base, making a void, is one solid with an inner shell, and is built, as FreeCAD builds it.
 
+**A hang kept.** The cut is a pattern's copies request, so a cut whose worker hangs (`worker_timeout` once it had started) is kept for the session as a pattern's copies step's is (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*): an edit downstream of the hole doesn't hold a worker for the kernel's 60 seconds at every rebuild. Its advice says so, and its suggestion to check with fresh to ask again, and to drill fewer points at once if it hangs again; it isn't kept on disk, since a hang isn't a fact about the shape (`cache::lasting`).
+
 ### 7.5 Refusals and the warning
 
 No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, blocked), and one warning code is (decision 8). Each example is one member of an envelope's `errors`, in the error contract's shape (M4.1 section 2).
