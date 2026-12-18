@@ -411,8 +411,8 @@
     const [f, L, An] = UNITS[m[2]]; const q = { v: Number(m[1]) * f, L, A: An };
     const want = KIND_UNIT[kind];
     if (q.L !== want.L || q.A !== want.A) {
-      const t = `${m[1]} ${m[2]}`;
-      const message = kind === 'number' ? `"=${t}" is ${unitName(q)}, and ${path} is a number with no unit` : `"=${t}" is ${unitName(q)}, and ${path} is ${kind === 'length' ? 'a length' : 'an angle'}`;
+      // Quoted as typed, outer spaces trimmed, with no "=": the "=" belongs only to an expression (M7.0 section 7).
+      const message = kind === 'number' ? `"${s}" is ${unitName(q)}, and ${path} is a number with no unit` : `"${s}" is ${unitName(q)}, and ${path} is ${kind === 'length' ? 'a length' : 'an angle'}`;
       return { err: { code: 'invalid_input', feature: feature || null, parameter: path, message, cause: null, suggestion: null, candidates: [] } };
     }
     const r = kind === 'angle' ? 1e9 : 1e6;
@@ -1045,6 +1045,7 @@
       case '19a': withSketch(() => { SK.openDim('W'); }); return true;
       case '19b': withSketch(() => { SK.openDim('W'); T(() => typeModify('70', true), 60); }); return true;
       case '19c': withSketch(() => { SK.openDim('tb'); T(() => typeModify('6'), 60); }); return true;
+      case '19e': withSketch(() => { SK.openDim('H'); T(() => typeModify('Width=50', true), 60); }); return true;
       case '19d': withSketch(() => { SK.openDim('H'); T(() => typeModify('height', true), 60); }); return true;
     }
     return false;
