@@ -341,7 +341,11 @@ fn a_pad_on_the_last_of_eleven_planes_40_degrees_apart_mirrored_about_it_is_whol
     // on: the copy padded 5 along −n, touching it, one solid, the rectangle 10 thick through
     // the plane, 6 · 3 · 10 = 180 mm³, centred at 5x + 2.5y = (5, 2.5c, 2.5s); its box the
     // least and most of the corners ux + vy + tn, u 2 to 8, v 1 to 4, t −5 to 5: y = vc − ts
-    // from c − 5s to 4c + 5s, and z = vs + tc from s − 5c to 4s + 5c.
+    // from c − 5s to 4c + 5s, and z = vs + tc from s − 5c to 4s + 5c. Its area the two ends,
+    // 2 · 18, and the sides, 18 · 10: 216. Unrefined, each side is the pad's and the copy's,
+    // split at the plane: 8 sides and 2 ends, 10 faces; 4 edges round each end and round the
+    // plane, and each corner's edge in two, 20 edges; 4 vertices at each end and at the
+    // plane, 12.
     const S: f64 = 0.984_807_753_012_208_1;
     const C: f64 = 0.173_648_177_666_930_35;
     let mut features: Vec<String> = (1..=11)
@@ -378,6 +382,9 @@ fn a_pad_on_the_last_of_eleven_planes_40_degrees_apart_mirrored_about_it_is_whol
         [2.0, C - 5.0 * S, S - 5.0 * C],
         [8.0, 4.0 * C + 5.0 * S, 4.0 * S + 5.0 * C],
     );
+    let whole = summary(&model, "m0000001");
+    assert_near(whole.area, 216.0, 1e-9 * 216.0, "area");
+    assert_eq!((whole.faces, whole.edges, whole.vertices), (10, 20, 12));
     let (n, d) = placed(&model, "w0000011");
     assert_near3(n, [0.0, -S, C], 1e-14, "n");
     assert_near(

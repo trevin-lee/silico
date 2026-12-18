@@ -1,9 +1,10 @@
 //! Break-it for D7, a construction plane's ID as a draft's `neutral` (docs/ports/draft.md,
 //! section 7.4; docs/ports/construction-planes.md, section 7.2), on the fake kernel: planes
-//! whose normals are made by chains of angled planes, so a unit only to their rounding, and a
-//! mirror about the last of such a chain; a plane at the origin reversed, its zeros' signs; a plane suppressed in the file, and
-//! suppressed and unsuppressed by the command; a plane not placed, and one placed past the
-//! draft's reach, with a fuse after the draft; a plane on another body's face, that body
+//! whose normals are made by chains of angled planes, which drifted from a unit an ulp or so
+//! a plane until each was made one as it's placed, and a mirror about the last of such a
+//! chain; a plane at the origin reversed, its zeros' signs; a plane suppressed in the file,
+//! and suppressed and unsuppressed by the command; a plane not placed, and one placed past
+//! the draft's reach, with a fuse after the draft; a plane on another body's face, that body
 //! built and refused; the timeline's inputs and health; hostile `neutral`, `faces`, and
 //! `base` values naming a plane; and a session's draft edited onto a plane, the plane moved,
 //! removed, and reordered.
@@ -79,7 +80,8 @@ fn chain_id(k: usize) -> String {
 }
 
 /// Planes each at its angle in `angles` to the one before, the first to `from`, all hinged
-/// on x: each normal turned about x from the last, never made a unit again.
+/// on x: each normal turned about x from the last, which drifts from a unit length an ulp or
+/// so a plane unless the rebuild makes each one a unit as it places it (R8-H).
 fn chain(from: &str, angles: &[String]) -> Vec<String> {
     angles
         .iter()
@@ -89,6 +91,27 @@ fn chain(from: &str, angles: &[String]) -> Vec<String> {
             angled(&chain_id(k + 1), &on, angle)
         })
         .collect()
+}
+
+/// Chains of angled planes for the property tests: from xy or xz, one to 24 planes, half of
+/// them one angle repeated (which drifts furthest), each angle one a file can write within
+/// (−180°, 180°): whole and half degrees, and any nanodegree.
+fn chains() -> impl Strategy<Value = (&'static str, Vec<String>)> {
+    let angle = prop_oneof![
+        (-179i64..=179).prop_map(|d| d.to_string()),
+        (-359i64..=359).prop_map(|h| format!("{}", h as f64 / 2.0)),
+        (-179_999_999_999i64..=179_999_999_999).prop_map(|n| {
+            let sign = if n < 0 { "-" } else { "" };
+            let n = n.unsigned_abs();
+            format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
+        }),
+    ];
+    let mixed = proptest::collection::vec(angle.clone(), 1..=24);
+    let repeated = (angle, 1usize..=24).prop_map(|(angle, n)| vec![angle; n]);
+    (
+        prop_oneof![Just("xy"), Just("xz")],
+        prop_oneof![mixed, repeated],
+    )
 }
 
 /// The 10 mm cube, `planes` after it, and its four sides drafted 5° by `d0000001` about
@@ -156,22 +179,7 @@ fn a_draft_about_any_chain_of_angled_planes_is_drafted_or_refused_on_neutral() {
         failure_persistence: None,
         ..Config::default()
     });
-    let angle = prop_oneof![
-        // Whole and half degrees, and any nanodegree, within (−180°, 180°).
-        (-179i64..=179).prop_map(|d| d.to_string()),
-        (-359i64..=359).prop_map(|h| format!("{}", h as f64 / 2.0)),
-        (-179_999_999_999i64..=179_999_999_999).prop_map(|n| {
-            let sign = if n < 0 { "-" } else { "" };
-            let n = n.unsigned_abs();
-            format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
-        }),
-    ];
-    let mixed = proptest::collection::vec(angle.clone(), 1..=24);
-    let repeated = (angle, 1usize..=24).prop_map(|(angle, n)| vec![angle; n]);
-    let strategy = (
-        prop_oneof![Just("xy"), Just("xz")],
-        prop_oneof![mixed, repeated],
-    );
+    let strategy = chains();
     let result = runner.run(&strategy, |(from, angles)| {
         let planes = chain(from, &angles);
         let last = chain_id(angles.len());
@@ -228,7 +236,8 @@ fn mirrors(kernel: &FakeKernel) -> Vec<([f64; 3], [f64; 3])> {
 /// by a chain of Rodrigues' turns: xy's +Z to (0, −sin A, cos A), xz's −Y to (0, −cos A,
 /// −sin A).
 fn turned_about_x(from: &str, degrees: f64) -> [f64; 3] {
-    let (sin, cos) = degrees.to_radians().sin_cos();
+    let a = degrees.to_radians();
+    let (sin, cos) = (libm::sin(a), libm::cos(a));
     match from {
         "xy" => [0.0, -sin, cos],
         "xz" => [0.0, -cos, -sin],
@@ -291,23 +300,8 @@ fn a_mirror_about_any_chain_of_angled_planes_is_built_about_the_planes_turned_no
         failure_persistence: None,
         ..Config::default()
     });
-    let angle = prop_oneof![
-        (-179i64..=179).prop_map(|d| d.to_string()),
-        (-359i64..=359).prop_map(|h| format!("{}", h as f64 / 2.0)),
-        (-179_999_999_999i64..=179_999_999_999).prop_map(|n| {
-            let sign = if n < 0 { "-" } else { "" };
-            let n = n.unsigned_abs();
-            format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
-        }),
-    ];
-    let mixed = proptest::collection::vec(angle.clone(), 1..=24);
-    let repeated = (angle, 1usize..=24).prop_map(|(angle, n)| vec![angle; n]);
-    let strategy = (
-        prop_oneof![Just("xy"), Just("xz")],
-        prop_oneof![mixed, repeated],
-        proptest::collection::vec(any::<bool>(), 24),
-    );
-    let result = runner.run(&strategy, |(from, angles, flips)| {
+    let strategy = (chains(), proptest::collection::vec(any::<bool>(), 24));
+    let result = runner.run(&strategy, |((from, angles), flips)| {
         let planes: Vec<String> = chain(from, &angles)
             .into_iter()
             .zip(&flips)

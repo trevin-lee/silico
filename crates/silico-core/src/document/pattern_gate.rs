@@ -452,7 +452,7 @@ impl<'a> Gate<'a, '_> {
                 format!("{what} {id} copies no features"),
                 format!(
                     "name the features to copy, each {}; or copy the whole base with a copies of type solid",
-                    copyable()
+                    copyable_list()
                 ),
             );
             return;
@@ -511,7 +511,7 @@ impl<'a> Gate<'a, '_> {
                         }
                         _ => format!(
                             "copy the features it's built from, each {}; or copy the whole base with a copies of type solid",
-                            copyable()
+                            copyable_list()
                         ),
                     };
                     Some((
@@ -519,7 +519,7 @@ impl<'a> Gate<'a, '_> {
                             "is {}, a {}, not {}",
                             copied.name.as_str(),
                             copied.operation.type_name(),
-                            copyable()
+                            copyable_list()
                         ),
                         suggestion,
                     ))
@@ -632,7 +632,7 @@ fn degrees(ndeg: i128) -> String {
 /// Every type a pattern or mirror copies ([`Made::copyable`]), as its refusals offer them,
 /// in [`copyable_types`]' order: "a pad, pocket, revolve, groove, helix, helix_cut, sweep,
 /// sweep_cut, hole, loft, or loft_cut".
-fn copyable() -> String {
+fn copyable_list() -> String {
     let types: Vec<String> = copyable_types().map(str::to_owned).collect();
     format!("a {}", crate::error::either(&types))
 }

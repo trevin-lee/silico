@@ -1352,12 +1352,20 @@ impl Made {
     /// `copies.features`: one that builds a tool of its own and fuses it with its base or cuts
     /// it from it, so the tool can be placed again (docs/design/m6.0-patterns.md): a sketch
     /// feature, a hole, or a loft or loft cut. The gate's one rule for it, its words from
-    /// [`copyable_types`].
+    /// [`copyable_types`]. Every kind is listed, so a new one is decided here.
     pub fn copyable(self) -> bool {
-        matches!(
-            self,
-            Made::SketchFeature(_) | Made::Hole | Made::Loft { .. }
-        )
+        match self {
+            Made::SketchFeature(_) | Made::Hole | Made::Loft { .. } => true,
+            Made::Primitive(_)
+            | Made::Boolean(_)
+            | Made::Sketch
+            | Made::Fillet { .. }
+            | Made::Chamfer { .. }
+            | Made::Pattern(_)
+            | Made::Shell { .. }
+            | Made::Draft { .. }
+            | Made::Plane => false,
+        }
     }
 }
 
