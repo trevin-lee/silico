@@ -5,7 +5,7 @@
 
 use silico_protocol::{
     FaceFacts, LoftStatus, LoopFacts, LoopProblem, Operation, Refusal, check_loft_points,
-    loft_sections_refusal,
+    loft_built_ruled, loft_sections_refusal,
 };
 
 use crate::{Amount, Built, KernelError, Shape, amount_of, ffi, history_of, point3, refused};
@@ -20,10 +20,13 @@ pub enum LoftPart<'a> {
 
 /// The solid through `sections` in order, ruled or smoothed (at most degree 5), closed through
 /// the first section again, with OCCT's matching off: one loft of the outer loops and one of
-/// the holes. The history has section k as input k (a point a vertex): each loop's edge
-/// generating the walls it bounds (ruled; OCCT rules two sections however asked) or the wall
-/// through its column (smoothed), each vertex its side edges, the first section's face
-/// modified into the first end face, and the last generating the last.
+/// the holes. The history has section k as input k (a point a vertex), its raw form, facts
+/// only: the first section's face modified into the first end face, and the last generating
+/// the last; built ruled ([`silico_protocol::loft_built_ruled`]: OCCT rules two sections
+/// however asked), every section edge and vertex kept and nothing more, which the core pairs
+/// with the walls and side edges each bounds in the result
+/// ([`silico_protocol::History::paired_loft`]); smoothed, OCCT's `Generated` too, each loop's
+/// edge the wall through its column and each vertex its side edge.
 ///
 /// Refused before OCCT: values [`silico_protocol::check_loft`] refuses, and sections
 /// [`silico_protocol::loft_sections_refusal`] refuses by what the bridge measured of them.
@@ -68,7 +71,11 @@ pub fn loft(sections: &[LoftPart], ruled: bool, closed: bool) -> Result<Built, K
     };
     let built = maker
         .pin_mut()
-        .build(&mut entries, &mut end)
+        .build(
+            loft_built_ruled(ruled, sections.len()),
+            &mut entries,
+            &mut end,
+        )
         .map_err(|e| KernelError::from(e).during(operation.clone()))?;
     let Some(result) = built.as_ref() else {
         return Err(KernelError::new(match end.kind {

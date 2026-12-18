@@ -2727,34 +2727,25 @@ const Shape &Loft::section(uint32_t k) const {
 }
 
 namespace {
-// A loft's history (docs/ports/loft.md, section 3), section k as input k, numbered in its own
-// shape's TopExp::MapShapes order. Ruled (OCCT rules two sections however it's asked), each
-// section's edges and vertices are the walls' own: an edge generates the walls it bounds,
-// and a vertex the side edges that end at it, read from the result's boundaries, since
-// OCCT's Generated gives every wall of an edge's column, the spans it doesn't bound too.
-// Smoothed, a middle section has no element in the result and the end sections' edges are
-// rebuilt: each edge and vertex generates what OCCT's Generated gives, the one wall and side
-// edge of its column. The first section's face is modified into the first end face and the
-// last generates the last (a closed loft has none). For each element, `Kept` comes first.
-void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> &sections,
-                  const silico_loft::LoftBuild &built, rust::Vec<HistoryEntry> &history) {
+// A loft's history (docs/ports/loft.md, sections 3 and 7), section k as input k, numbered in
+// its own shape's TopExp::MapShapes order: facts only (ARCHITECTURE.md, Process model). For
+// each element, `Kept` comes first, where the result has it. The first section's face is
+// modified into the first end face and the last generates the last (a closed loft has
+// none). Built ruled (as Rust says: OCCT rules two sections however it's asked), that's all:
+// every section edge and vertex is the result's own, and the walls and side edges each
+// bounds are the core's to read from the result's topology (History::paired_loft), since
+// OCCT's Generated gives a ruled edge every wall of its column, the spans it doesn't bound
+// too. Smoothed, a middle section has no element in the result and the end sections' edges
+// are rebuilt: each edge and vertex generates what OCCT's Generated gives, the one wall and
+// side edge of its column.
+void loft_history(const silico_loft::LoftInput &input, bool built_ruled,
+                  const std::vector<Shape> &sections, const silico_loft::LoftBuild &built,
+                  rust::Vec<HistoryEntry> &history) {
   const ResultMaps maps(built.solid);
   const ShapeMap &result_vertices = maps.kinds[0];
   const ShapeMap &result_edges = maps.kinds[1];
   const ShapeMap &result_faces = maps.kinds[2];
   const size_t n = sections.size();
-  const bool ruled = input.ruled || n == 2;
-  ShapeMap section_edges;
-  for (const Shape &section : sections) {
-    TopExp::MapShapes(section.shape, TopAbs_EDGE, section_edges);
-  }
-  TopTools_IndexedDataMapOfShapeListOfShape edge_faces, vertex_edges;
-  TopExp::MapShapesAndAncestors(built.solid, TopAbs_EDGE, TopAbs_FACE, edge_faces);
-  TopExp::MapShapesAndAncestors(built.solid, TopAbs_VERTEX, TopAbs_EDGE, vertex_edges);
-  auto is_end = [&](const TopoDS_Shape &face) {
-    return (!built.first_face.IsNull() && face.IsSame(built.first_face)) ||
-           (!built.last_face.IsNull() && face.IsSame(built.last_face));
-  };
   // Each of `outputs` that the result has, once, in the result's order.
   auto in_result = [](const ShapeMap &result, const TopTools_ListOfShape &outputs) {
     std::vector<int> found;
@@ -2766,6 +2757,16 @@ void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> 
     }
     std::sort(found.begin(), found.end());
     return found;
+  };
+  // What OCCT's makers say `source` generated, of the result's `kind`, each at its place.
+  auto generated = [&](const TopoDS_Shape &source, const ShapeMap &result) {
+    TopTools_ListOfShape outputs;
+    for (const auto &maker : built.makers) {
+      for (const TopoDS_Shape &output : maker->Generated(source)) {
+        outputs.Append(output);
+      }
+    }
+    return in_result(result, outputs);
   };
   for (size_t k = 0; k < n; ++k) {
     const uint32_t in = static_cast<uint32_t>(k);
@@ -2793,62 +2794,33 @@ void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> 
       }
     }
     for (int i = 1; i <= edges.Extent(); ++i) {
-      const TopoDS_Shape &edge = edges(i);
-      if (const int kept = result_edges.FindIndex(edge)) {
+      if (const int kept = result_edges.FindIndex(edges(i))) {
         push(Kind::Edge, i, Relation::Kept, Kind::Edge, kept, 0);
       }
-      TopTools_ListOfShape walls;
-      if (ruled) {
-        if (const int at = edge_faces.FindIndex(edge)) {
-          for (const TopoDS_Shape &face : edge_faces(at)) {
-            if (!is_end(face)) {
-              walls.Append(face);
-            }
-          }
+      if (!built_ruled) {
+        uint32_t position = 0;
+        for (int wall : generated(edges(i), result_faces)) {
+          push(Kind::Edge, i, Relation::Generated, Kind::Face, wall, ++position);
         }
-      } else {
-        for (const auto &maker : built.makers) {
-          for (const TopoDS_Shape &face : maker->Generated(edge)) {
-            walls.Append(face);
-          }
-        }
-      }
-      uint32_t position = 0;
-      for (int wall : in_result(result_faces, walls)) {
-        push(Kind::Edge, i, Relation::Generated, Kind::Face, wall, ++position);
       }
     }
     for (int i = 1; i <= vertices.Extent(); ++i) {
-      const TopoDS_Shape &vertex = vertices(i);
-      if (const int kept = result_vertices.FindIndex(vertex)) {
+      if (const int kept = result_vertices.FindIndex(vertices(i))) {
         push(Kind::Vertex, i, Relation::Kept, Kind::Vertex, kept, 0);
       }
-      TopTools_ListOfShape sides;
-      if (ruled) {
-        if (const int at = vertex_edges.FindIndex(vertex)) {
-          for (const TopoDS_Shape &edge : vertex_edges(at)) {
-            if (!section_edges.Contains(edge)) {
-              sides.Append(edge);
-            }
-          }
+      if (!built_ruled) {
+        uint32_t position = 0;
+        for (int side : generated(vertices(i), result_edges)) {
+          push(Kind::Vertex, i, Relation::Generated, Kind::Edge, side, ++position);
         }
-      } else {
-        for (const auto &maker : built.makers) {
-          for (const TopoDS_Shape &edge : maker->Generated(vertex)) {
-            sides.Append(edge);
-          }
-        }
-      }
-      uint32_t position = 0;
-      for (int side : in_result(result_edges, sides)) {
-        push(Kind::Vertex, i, Relation::Generated, Kind::Edge, side, ++position);
       }
     }
   }
 }
 } // namespace
 
-std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &end) {
+std::unique_ptr<Shape> Loft::build(bool built_ruled, rust::Vec<HistoryEntry> &history,
+                                   LoftEnd &end) {
   const silico_loft::LoftBuild built = silico_loft::build_loft(impl_->input);
   end.chain = static_cast<uint32_t>(built.chain);
   end.status = loft_status(built.status);
@@ -2864,7 +2836,7 @@ std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &en
     break;
   }
   end.kind = LoftEndKind::Built;
-  loft_history(impl_->input, impl_->sections, built, history);
+  loft_history(impl_->input, built_ruled, impl_->sections, built, history);
   return std::make_unique<Shape>(Shape{built.solid});
 }
 

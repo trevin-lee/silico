@@ -92,7 +92,7 @@ struct Numbers {
 impl Numbers {
     fn of(sections: &[Section], ruled: bool, closed: bool) -> Self {
         let n = sections.len();
-        let ruled = ruled || n == 2;
+        let ruled = silico_protocol::loft_built_ruled(ruled, n);
         let face = |k: usize| matches!(sections.get(k), Some(Section::Face(_)));
         let (mut outer, mut hole) = (0, 0);
         if let Some(Section::Face(regions)) =
@@ -345,72 +345,87 @@ pub(super) fn lofted(sections: &[Section], ruled: bool, closed: bool) -> Lofted 
     }
 }
 
-/// Section `k`'s history: its face modified into the first end face, or generating the last;
-/// each edge kept where its loop is the result's and the loft ruled, and generating the walls
-/// it bounds (a smoothed loft's every section its column's one wall); each
-/// vertex kept as its loop's and generating its side edges; a point's vertex kept and
-/// generating the side edges from it and its apex edges.
+/// Section `k`'s history as the worker reports it, its raw form (`History::paired_loft`): its
+/// face modified into the first end face, or generating the last; built ruled, each edge and
+/// vertex kept as its loop's (a point's vertex as its point), and nothing more, the core
+/// pairing each with what it bounds; smoothed, OCCT's answers, each edge rebuilt and
+/// generating its column's one wall, each vertex generating its column's side edge, kept
+/// where its section is an end, and a point's vertex kept and generating its side edges (never
+/// its apex edges, which OCCT's `Generated` doesn't give).
 fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
+    // Smoothed, the one row the walls and sides lie in.
     let rows = at.rows_of(k);
     match section {
         Section::Face(regions) => {
             let counts = FacesLayout::of(regions).counts;
-            let mut face = ElementFate::default();
-            if k == 0
-                && let Some(first) = at.first_end
-            {
-                face.modified = reported(ElementRef::face, &[first]);
-            }
-            if k + 1 == at.n
-                && let Some(last) = at.last_end
-            {
-                face.generated = reported(ElementRef::face, &[last]);
-            }
             let edges = (0..counts.edges)
                 .map(|c| ElementFate {
-                    // A smoothed loft's edges are OCCT's own, rebuilt, never the section's.
                     kept: at.loop_edge(k, c).filter(|_| at.ruled),
                     modified: Vec::new(),
-                    generated: reported(
-                        ElementRef::face,
-                        &set(rows.iter().map(|&row| at.wall(row, c)).collect()),
-                    ),
+                    generated: if at.ruled {
+                        Vec::new()
+                    } else {
+                        reported(
+                            ElementRef::face,
+                            &rows.iter().map(|&row| at.wall(row, c)).collect::<Vec<_>>(),
+                        )
+                    },
                 })
                 .collect();
             let vertices = (0..counts.vertices)
                 .map(|c| ElementFate {
                     kept: at.looped_place(k).and(at.vertex(k, c)),
                     modified: Vec::new(),
-                    generated: reported(
-                        ElementRef::edge,
-                        &set(rows.iter().map(|&row| at.side(row, c)).collect()),
-                    ),
+                    generated: if at.ruled {
+                        Vec::new()
+                    } else {
+                        reported(
+                            ElementRef::edge,
+                            &rows.iter().map(|&row| at.side(row, c)).collect::<Vec<_>>(),
+                        )
+                    },
                 })
                 .collect();
             InputHistory {
-                faces: vec![face],
+                faces: vec![end_face(at, k)],
                 edges,
                 vertices,
             }
         }
-        Section::Point(_) => {
-            let mut generated: Vec<u32> = rows
-                .iter()
-                .flat_map(|&row| (0..at.columns()).map(move |c| (row, c)))
-                .map(|(row, c)| at.side(row, c))
-                .collect();
-            generated.extend((0..at.columns()).filter_map(|c| at.apex(k, c)));
-            InputHistory {
-                faces: Vec::new(),
-                edges: Vec::new(),
-                vertices: vec![ElementFate {
-                    kept: at.vertex(k, 0),
-                    modified: Vec::new(),
-                    generated: reported(ElementRef::edge, &set(generated)),
-                }],
-            }
-        }
+        Section::Point(_) => InputHistory {
+            faces: Vec::new(),
+            edges: Vec::new(),
+            vertices: vec![ElementFate {
+                kept: at.vertex(k, 0),
+                modified: Vec::new(),
+                generated: if at.ruled {
+                    Vec::new()
+                } else {
+                    let sides: Vec<u32> = rows
+                        .iter()
+                        .flat_map(|&row| (0..at.columns()).map(move |c| at.side(row, c)))
+                        .collect();
+                    reported(ElementRef::edge, &set(sides))
+                },
+            }],
+        },
     }
+}
+
+/// Face section `k`'s face: modified into the first end face, or generating the last.
+fn end_face(at: &Numbers, k: usize) -> ElementFate {
+    let mut face = ElementFate::default();
+    if k == 0
+        && let Some(first) = at.first_end
+    {
+        face.modified = reported(ElementRef::face, &[first]);
+    }
+    if k + 1 == at.n
+        && let Some(last) = at.last_end
+    {
+        face.generated = reported(ElementRef::face, &[last]);
+    }
+    face
 }
 
 /// The fake's measures of a loft, its own model: each span a frustum between its two
@@ -476,7 +491,7 @@ pub(super) fn measured(sections: &[Section], closed: bool) -> Measured {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use silico_protocol::{Curve, FaceFrame, Region, SketchPlane};
+    use silico_protocol::{Curve, Ends, FaceFrame, History, Region, SketchPlane};
 
     fn square(h: f64, clockwise: bool) -> Vec<Curve> {
         let mut p = [[-h, -h], [h, -h], [h, h], [-h, h]];
@@ -522,6 +537,201 @@ mod tests {
 
     fn indices(reported: &[Reported]) -> Vec<u32> {
         reported.iter().map(|r| r.element.index).collect()
+    }
+
+    /// The fake's loft of `sections` as the core reads it: the raw history the fake reports,
+    /// paired and checked by the loft's rule (`History::checked_loft`).
+    fn paired(sections: &[Section], ruled: bool, closed: bool) -> (Lofted, History) {
+        let made = lofted(sections, ruled, closed);
+        let raw = History {
+            inputs: made.inputs.clone(),
+            result: made.counts,
+            ends: Ends::default(),
+            topology: made.topology.clone(),
+            cells: Vec::new(),
+        };
+        let checked = raw.checked_loft(ruled, closed).unwrap();
+        (made, checked)
+    }
+
+    /// Section `k`'s paired history by the fake's own numbering, the oracle for the core's
+    /// pairing (written before the worker left it to the core, as the fake reported it then):
+    /// its face modified into the first end face, or generating the last; each edge kept where
+    /// its loop is the result's and the loft ruled, and generating the walls it bounds (a
+    /// smoothed loft's every section its column's one wall); each vertex kept as its loop's
+    /// and generating its side edges; a point's vertex kept and generating the side edges from
+    /// it, and, ruled, its apex edges.
+    fn by_numbers(at: &Numbers, k: usize, section: &Section) -> InputHistory {
+        let rows = at.rows_of(k);
+        match section {
+            Section::Face(regions) => {
+                let counts = FacesLayout::of(regions).counts;
+                let edges = (0..counts.edges)
+                    .map(|c| ElementFate {
+                        kept: at.loop_edge(k, c).filter(|_| at.ruled),
+                        modified: Vec::new(),
+                        generated: reported(
+                            ElementRef::face,
+                            &set(rows.iter().map(|&row| at.wall(row, c)).collect()),
+                        ),
+                    })
+                    .collect();
+                let vertices = (0..counts.vertices)
+                    .map(|c| ElementFate {
+                        kept: at.looped_place(k).and(at.vertex(k, c)),
+                        modified: Vec::new(),
+                        generated: reported(
+                            ElementRef::edge,
+                            &set(rows.iter().map(|&row| at.side(row, c)).collect()),
+                        ),
+                    })
+                    .collect();
+                InputHistory {
+                    faces: vec![end_face(at, k)],
+                    edges,
+                    vertices,
+                }
+            }
+            Section::Point(_) => {
+                let mut generated: Vec<u32> = rows
+                    .iter()
+                    .flat_map(|&row| (0..at.columns()).map(move |c| (row, c)))
+                    .map(|(row, c)| at.side(row, c))
+                    .collect();
+                if at.ruled {
+                    generated.extend((0..at.columns()).filter_map(|c| at.apex(k, c)));
+                }
+                InputHistory {
+                    faces: Vec::new(),
+                    edges: Vec::new(),
+                    vertices: vec![ElementFate {
+                        kept: at.vertex(k, 0),
+                        modified: Vec::new(),
+                        generated: reported(ElementRef::edge, &set(generated)),
+                    }],
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cores_pairing_of_the_raw_history_is_the_fakes_own_numbering() {
+        // Every loft of the fake's cases: built ruled, the raw history keeps each section
+        // element and generates nothing from an edge or a vertex, and the core's pairing of
+        // it is the fake's own numbering of what each bounds; smoothed, the raw history is
+        // that numbering already. Each passes the loft's rule.
+        let sq = |z| at(z, square(5.0, false), vec![]);
+        let holed = |z| at(z, square(5.0, false), vec![square(1.0, true)]);
+        let (s0, s1, s2) = (sq(0.0), sq(10.0), sq(20.0));
+        let (h0, h1, h2) = (holed(0.0), holed(10.0), holed(20.0));
+        let (c0, c1) = (circle(0.0), circle(10.0));
+        let below = Section::Point([0.0, 0.0, -10.0]);
+        let above = Section::Point([0.0, 0.0, 30.0]);
+        let face = Section::Face;
+        let cases: Vec<(&str, Vec<Section>, bool, bool)> = vec![
+            ("two squares", vec![face(&s0), face(&s1)], true, false),
+            (
+                "two squares asked smoothed",
+                vec![face(&s0), face(&s1)],
+                false,
+                false,
+            ),
+            (
+                "three squares",
+                vec![face(&s0), face(&s1), face(&s2)],
+                true,
+                false,
+            ),
+            (
+                "three squares smoothed",
+                vec![face(&s0), face(&s1), face(&s2)],
+                false,
+                false,
+            ),
+            (
+                "three squares closed",
+                vec![face(&s0), face(&s1), face(&s2)],
+                true,
+                true,
+            ),
+            ("holed", vec![face(&h0), face(&h1), face(&h2)], true, false),
+            (
+                "holed smoothed",
+                vec![face(&h0), face(&h1), face(&h2)],
+                false,
+                false,
+            ),
+            (
+                "holed closed",
+                vec![face(&h0), face(&h1), face(&h2)],
+                true,
+                true,
+            ),
+            (
+                "point first",
+                vec![below, face(&s0), face(&s1)],
+                true,
+                false,
+            ),
+            ("point last", vec![face(&s0), face(&s1), above], true, false),
+            (
+                "point last smoothed",
+                vec![face(&s0), face(&s1), above],
+                false,
+                false,
+            ),
+            (
+                "points both ends",
+                vec![below, face(&s0), above],
+                true,
+                false,
+            ),
+            (
+                "points both ends smoothed",
+                vec![below, face(&s0), above],
+                false,
+                false,
+            ),
+            (
+                "square to a point asked smoothed",
+                vec![face(&s0), above],
+                false,
+                false,
+            ),
+            ("circle to a point", vec![face(&c0), above], true, false),
+            (
+                "point to two circles",
+                vec![below, face(&c0), face(&c1)],
+                true,
+                false,
+            ),
+            (
+                "point to two circles smoothed",
+                vec![below, face(&c0), face(&c1)],
+                false,
+                false,
+            ),
+        ];
+        for (what, sections, ruled, closed) in &cases {
+            let (made, checked) = paired(sections, *ruled, *closed);
+            let at = Numbers::of(sections, *ruled, *closed);
+            let want: Vec<InputHistory> = sections
+                .iter()
+                .enumerate()
+                .map(|(k, section)| by_numbers(&at, k, section))
+                .collect();
+            assert_eq!(checked.inputs, want, "{what}");
+            if at.ruled {
+                for (k, input) in made.inputs.iter().enumerate() {
+                    for fate in input.edges.iter().chain(&input.vertices) {
+                        assert!(fate.kept.is_some(), "{what}: section {k}");
+                        assert!(fate.generated.is_empty(), "{what}: section {k}");
+                    }
+                }
+            } else {
+                assert_eq!(made.inputs, want, "{what}: smoothed is sent as paired");
+            }
+        }
     }
 
     #[test]
@@ -585,9 +795,18 @@ mod tests {
                 sections.insert(0, Section::Point([0.0, 0.0, -10.0]));
                 sections.push(Section::Point([0.0, 0.0, 30.0]));
             }
-            let made = lofted(&sections, ruled, closed);
+            let (made, checked) = paired(&sections, ruled, closed);
+            // The fake's own numbering, held to the result's boundaries here and the core's
+            // pairing held to it above, so neither checks the pairing by its own algorithm.
+            let at = Numbers::of(&sections, ruled, closed);
+            let numbered: Vec<InputHistory> = sections
+                .iter()
+                .enumerate()
+                .map(|(k, section)| by_numbers(&at, k, section))
+                .collect();
+            assert_eq!(checked.inputs, numbered, "{what}");
             let topology = &made.topology;
-            for (k, input) in made.inputs.iter().enumerate() {
+            for (k, input) in numbered.iter().enumerate() {
                 let ends: Vec<u32> = input
                     .faces
                     .iter()
@@ -622,14 +841,15 @@ mod tests {
                     sides.sort_unstable();
                     let mut generated = indices(&fate.generated);
                     generated.sort_unstable();
-                    if ruled || input.faces.is_empty() {
+                    if ruled {
                         assert_eq!(
                             sides, generated,
                             "{what}: section {k} vertex {c} ({vertex})"
                         );
                     } else {
-                        // Smoothed, an end section's edges aren't kept: the vertex's side
-                        // edges are among the edges at it.
+                        // Smoothed, an end section's edges aren't kept, and a point's apex
+                        // edges are reported by nothing: the vertex's side edges are among
+                        // the edges at it.
                         for side in &generated {
                             assert!(sides.contains(side), "{what}: section {k} vertex {c}");
                         }
@@ -939,11 +1159,13 @@ mod tests {
 
     #[test]
     fn each_sections_history_is_written_out_by_hand() {
-        // Every number by hand from the numbering the tests above pin (the module's note):
-        // section 0's face modified into the first end face, the last's generating the
-        // last; each edge kept as its loop's edge where the loft is ruled and generating
-        // the walls it bounds; each vertex kept as its loop's and generating its side edges;
-        // a point's vertex kept and generating its side edges and apex edges.
+        // Every number by hand from the numbering the tests above pin (the module's note), of
+        // the fake's history as the core pairs it: section 0's face modified into the first
+        // end face, the last's generating the last; each edge kept as its loop's edge where
+        // the loft is ruled and generating the walls it bounds; each vertex kept as its
+        // loop's and generating its side edges; a point's vertex kept and generating its side
+        // edges, and, ruled, its apex edges (smoothed, nothing reports those, as the real
+        // kernel has it).
         let sq = |z| at(z, square(5.0, false), vec![]);
         let (s0, s1, s2) = (sq(0.0), sq(10.0), sq(20.0));
         let (c0, c1) = (circle(0.0), circle(10.0));
@@ -951,7 +1173,7 @@ mod tests {
 
         // Two squares, ruled: faces the bottom 1, walls 2–5, the top 6; edges the bottom's
         // 1–4, the top's 5–8, the sides 9–12; vertices the bottom's 1–4, the top's 5–8.
-        let made = lofted(&[Section::Face(&s0), Section::Face(&s1)], true, false);
+        let (_, made) = paired(&[Section::Face(&s0), Section::Face(&s1)], true, false);
         assert_eq!(
             made.inputs,
             vec![
@@ -993,7 +1215,7 @@ mod tests {
         // edges the end loops' 1–4 and 5–8, the sides 9–12; vertices the ends' 1–4 and 5–8.
         // No section's edge is kept, each generating its column's one wall; the middle's
         // vertices aren't kept, but generate their column's side edge as the ends' do.
-        let made = lofted(
+        let (_, made) = paired(
             &[Section::Face(&s0), Section::Face(&s1), Section::Face(&s2)],
             false,
             false,
@@ -1038,7 +1260,7 @@ mod tests {
         // point); vertices the loops' 1–8 and the point 9. The middle square bounds a wall
         // on each side and has a side edge on each side of each vertex.
         let above = Section::Point([0.0, 0.0, 30.0]);
-        let made = lofted(
+        let (_, made) = paired(
             &[Section::Face(&s0), Section::Face(&s1), above],
             true,
             false,
@@ -1081,11 +1303,48 @@ mod tests {
             "two squares to a point, ruled"
         );
 
+        // Two squares and a point 10 above, smoothed: one row, so faces the bottom 1 and the
+        // walls 2–5 (no top face); edges the first loop's 1–4 (the middle's isn't the
+        // result's), the sides 5–8, and the apex edges 9–12; vertices the first loop's 1–4
+        // and the point 5. No edge is kept; the middle's vertices aren't either; the point
+        // generates its four side edges and not its apex edges.
+        let made = paired(
+            &[Section::Face(&s0), Section::Face(&s1), above],
+            false,
+            false,
+        )
+        .1;
+        assert_eq!(made.result, counts(5, 12, 5));
+        let walls: [(Option<u32>, &[u32]); 4] =
+            [(None, &[2]), (None, &[3]), (None, &[4]), (None, &[5])];
+        assert_eq!(
+            made.inputs,
+            vec![
+                face_section(
+                    fate(None, &faces(&[1]), &[]),
+                    &walls,
+                    &[
+                        (Some(1), &[5]),
+                        (Some(2), &[6]),
+                        (Some(3), &[7]),
+                        (Some(4), &[8])
+                    ],
+                ),
+                face_section(
+                    none.clone(),
+                    &walls,
+                    &[(None, &[5]), (None, &[6]), (None, &[7]), (None, &[8])],
+                ),
+                point_section(5, &[5, 6, 7, 8]),
+            ],
+            "two squares to a point, smoothed"
+        );
+
         // A point 10 below two circles, ruled: one column, the cone's wall 1, the cylinder's
         // 2, the top 3 (no bottom face); edges the circles 1 and 2, the seams 3 and 4, the
         // apex edge 5; vertices the circles' 1 and 2, the point 3.
         let below = Section::Point([0.0, 0.0, -10.0]);
-        let made = lofted(
+        let (_, made) = paired(
             &[below, Section::Face(&c0), Section::Face(&c1)],
             true,
             false,
