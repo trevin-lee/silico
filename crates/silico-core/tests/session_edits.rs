@@ -1972,3 +1972,65 @@ fn changed_compares_text_that_doesnt_read_byte_for_byte() {
     assert_eq!(f.text(), EMPTY);
     assert!(f.changed());
 }
+
+#[test]
+fn an_edit_of_a_path_or_a_later_section_reaches_the_sweep_or_loft_that_uses_it() {
+    // What an edit reaches (decision 28) follows every input a feature uses: a sweep's path
+    // as well as its profile, and each of a loft's sections, not only its first. So moving
+    // the path's end refingerprints the sweep, and moving the second section's corner the
+    // loft.
+    use crate::path_sweeps::{line, path_sweep, point};
+    use crate::sweeps::{rectangle, sketch_of};
+    let doc = |features: &[String]| {
+        format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
+            features.join(", ")
+        )
+    };
+    let sweep = doc(&[
+        rectangle("s0000001", "xy", [-1.0, -1.0], 2.0, 2.0),
+        sketch_of(
+            "s0000002",
+            "xz",
+            &[point("pb000001", 0.0, 0.0), point("pb000002", 0.0, 30.0)],
+            &[line("nb000001", "pb000001", "pb000002")],
+            &[],
+            &[],
+        ),
+        path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ]);
+    let f = opened(&sweep);
+    let commit = f
+        .set("s0000002", "points.pb000002.y", "40")
+        .result
+        .unwrap()
+        .commit
+        .unwrap();
+    assert!(
+        commit.refingerprinted.contains(&id("e0000001")),
+        "{:?}",
+        commit.refingerprinted
+    );
+    let plane = r#"{"id": "w0000002", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "offset", "from": "xy", "distance": 30}, "reversed": false}"#;
+    let loft = doc(&[
+        rectangle("s0000001", "xy", [-1.0, -1.0], 2.0, 2.0),
+        plane.to_owned(),
+        rectangle("s0000002", "xy", [-2.0, -2.0], 4.0, 4.0).replace(
+            r#""plane": "xy""#,
+            r#""plane": {"feature": "w0000002", "x": "+x", "reversed": false}"#,
+        ),
+        r#"{"id": "k0000001", "type": "loft", "v": 1, "name": "Loft", "sections": ["s0000001", "s0000002"], "ruled": true, "closed": false}"#.to_owned(),
+    ]);
+    let f = opened(&loft);
+    let commit = f
+        .set("s0000002", "points.pa000003.x", "3")
+        .result
+        .unwrap()
+        .commit
+        .unwrap();
+    assert!(
+        commit.refingerprinted.contains(&id("k0000001")),
+        "{:?}",
+        commit.refingerprinted
+    );
+}

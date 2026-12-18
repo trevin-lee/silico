@@ -819,6 +819,34 @@ fn a_loft_blocked_by_a_failed_section_is_an_error_in_the_timeline() {
 }
 
 #[test]
+fn a_loft_blocked_by_a_failed_later_section_is_an_error_in_the_timeline() {
+    // As the first section's failure is: a loft blocked on its last section, which failed
+    // (on a box's face by an unstable name), is the document's error, never a fault.
+    use silico_core::timeline::{Excepted, Health, timeline};
+    let s2 = square("s0000002", 4.0).replace(
+        r#""plane": "xy""#,
+        r#""plane": {"face": "b0000001.box.Face6", "x": "+x", "reversed": false}"#,
+    );
+    let features = vec![
+        box_at("b0000001", [-5.0, -5.0, 0.0], 10.0, 10.0, 10.0),
+        square("s0000001", 20.0),
+        s2,
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine(), &features);
+    assert_eq!(
+        model.outcome(&id("k0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("s0000002") })
+    );
+    let entry = timeline(model.document(), Some(&model), &Excepted::default())
+        .features
+        .into_iter()
+        .find(|e| e.id.as_str() == "k0000001")
+        .unwrap();
+    assert_eq!((entry.health, entry.problems), (Health::Error, 0));
+}
+
+#[test]
 fn a_point_section_within_a_kilometre_on_every_axis_is_lofted_however_far_it_lies() {
     // Review, M6.L3: the reach is each axis's, as the kernel's request takes it, never the
     // distance: (999,000, −999,000, 999,000) lies 1,730,320 mm off the origin, and is lofted.
