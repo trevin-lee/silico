@@ -12,6 +12,8 @@ mod adversarial_describe;
 mod adversarial_export;
 #[path = "adversarial_face_frame.rs"]
 mod adversarial_face_frame;
+#[path = "adversarial_loft_history.rs"]
+mod adversarial_loft_history;
 #[path = "adversarial_parts.rs"]
 mod adversarial_parts;
 #[path = "adversarial_profile.rs"]
