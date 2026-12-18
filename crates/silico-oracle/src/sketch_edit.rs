@@ -3583,34 +3583,13 @@ fn contact_band(p: &Prepared) -> Option<Band> {
         return None;
     };
     let shape = Shape::of(&p.sketch);
-    let at = |m: &Member, pos: i32| m.at.get(&pos).and_then(|id| shape.points.get(id)).copied();
-    let geometry = |id: &str| -> Option<Geometry2> {
-        let m = shape.members.get(id)?;
-        match m.kind {
-            "line" => Some(Geometry2::Line(at(m, 1)?, at(m, 2)?)),
-            "arc" | "circle" => Some(Geometry2::Round(at(m, 3)?, *shape.radii.get(id)?)),
-            _ => None,
-        }
-    };
-    let trimmed = geometry(curve)?;
+    let trimmed = Geometry2::of(&shape, curve)?;
     let near: BTreeMap<String, f64> = shape
         .members
         .keys()
         .filter(|id| *id != curve)
         .filter_map(|other| {
-            let gap = match (trimmed, geometry(other)?) {
-                (Geometry2::Line(a, b), Geometry2::Round(c, r))
-                | (Geometry2::Round(c, r), Geometry2::Line(a, b)) => {
-                    let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
-                    let off = (ux * (c[1] - a[1]) - uy * (c[0] - a[0])).abs() / libm::hypot(ux, uy);
-                    (off - r).abs()
-                }
-                (Geometry2::Round(c, r), Geometry2::Round(d, q)) => {
-                    let apart = libm::hypot(d[0] - c[0], d[1] - c[1]);
-                    ((apart - (r + q)).abs()).min((apart - (r - q).abs()).abs())
-                }
-                (Geometry2::Line(..), Geometry2::Line(..)) => return None,
-            };
+            let gap = tangency_gap(trimmed, Geometry2::of(&shape, other)?)?;
             (gap > 1e-12 && gap <= LENGTH_TOLERANCE).then(|| (other.clone(), gap))
         })
         .collect();
@@ -3624,6 +3603,39 @@ fn contact_band(p: &Prepared) -> Option<Band> {
 enum Geometry2 {
     Line([f64; 2], [f64; 2]),
     Round([f64; 2], f64),
+}
+
+impl Geometry2 {
+    /// `id`'s carrier in `shape`: a line through its ends, or a round's circle.
+    fn of(shape: &Shape, id: &str) -> Option<Geometry2> {
+        let m = shape.members.get(id)?;
+        let at = |pos: i32| m.at.get(&pos).and_then(|p| shape.points.get(p)).copied();
+        match m.kind {
+            "line" => Some(Geometry2::Line(at(1)?, at(2)?)),
+            "arc" | "circle" => Some(Geometry2::Round(at(3)?, *shape.radii.get(id)?)),
+            _ => None,
+        }
+    }
+}
+
+/// How far `a` and `b` are from tangent, as decision 6 measures a contact
+/// (#se-where-trim-finds-intersections): a line's distance from a round's centre less its
+/// radius; two rounds' distance apart less the sum of their radii, or their difference,
+/// whichever is nearer (0 for two on one circle). None for two lines, which only cross.
+fn tangency_gap(a: Geometry2, b: Geometry2) -> Option<f64> {
+    match (a, b) {
+        (Geometry2::Line(p, q), Geometry2::Round(c, r))
+        | (Geometry2::Round(c, r), Geometry2::Line(p, q)) => {
+            let (ux, uy) = (q[0] - p[0], q[1] - p[1]);
+            let off = (ux * (c[1] - p[1]) - uy * (c[0] - p[0])).abs() / libm::hypot(ux, uy);
+            Some((off - r).abs())
+        }
+        (Geometry2::Round(c, r), Geometry2::Round(d, q)) => {
+            let apart = libm::hypot(d[0] - c[0], d[1] - c[1]);
+            Some(((apart - (r + q)).abs()).min((apart - (r - q).abs()).abs()))
+        }
+        (Geometry2::Line(..), Geometry2::Line(..)) => None,
+    }
 }
 
 /// Whether FreeCAD's sketch after its edit (before the last solve) has every point of every
@@ -4253,7 +4265,7 @@ fn curve_length(g: &FcGeometry) -> Option<f64> {
 /// held `on` a cutter, `other`, that Silico's isn't, where Silico's end is held by the cutter its
 /// rank takes, `taken`: FreeCAD's constraints of it left uncompared (`theirs`), and Silico's
 /// (`ours`). With `tangency`, Silico's tangency with `taken` is the end's and FreeCAD's that
-/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3).
+/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4).
 struct TrimTie {
     theirs: Vec<Key>,
     ours: Vec<Key>,
@@ -4268,8 +4280,10 @@ struct TrimTie {
 /// `y` the end's where FreeCAD keeps it edge to edge (rank 2), or Silico's end is `on` another
 /// cutter `y`, each side's end held `on` one cutter alone and neither cutter held to the trimmed
 /// curve by the case (no end of it `on` or `tangent_on` the curve, and no edge `tangent` with it:
-/// both of rank 3, `edit_241_132`). Which of a rank-3 tie Silico takes isn't re-derived here: its
-/// order is the core's, at float noise (`sketch_trim`'s tests pin it). None for anything else.
+/// each a crossing or a contact, ranks 3 and 4, `edit_241_132`), but not Silico's on a contact
+/// where FreeCAD's is on a crossing, which the rule decides ([`touches`]). Which of a tie of one
+/// rank Silico takes isn't re-derived here: its order is the core's, at float noise
+/// (`sketch_trim`'s tests pin it). None for anything else.
 fn trim_tie(
     p: &Prepared,
     before: &Shape,
@@ -4346,22 +4360,44 @@ fn trim_tie(
                 let [v, y] = &on.refs[..] else {
                     return None;
                 };
+                // Silico's rule takes a crossing before a contact: its end on a contact where
+                // FreeCAD's is on a crossing breaks the rule, no tie (the other way round is
+                // the rule's departure from FreeCAD's tie-break, and excused).
+                let rule_breaks = touches(before, y, trimmed) && !touches(before, x, trimmed);
                 (on.kind == "PointOnObject"
                     && v == w
                     && y != x
                     && !theirs.contains_key(on)
                     && near(y)
-                    && !held(y))
-                .then(|| TrimTie {
-                    theirs: vec![join.clone()],
-                    ours: vec![on.clone()],
-                    taken: y.clone(),
-                    other: x.clone(),
-                    tangency: false,
-                })
+                    && !held(y)
+                    && !rule_breaks)
+                    .then(|| TrimTie {
+                        theirs: vec![join.clone()],
+                        ours: vec![on.clone()],
+                        taken: y.clone(),
+                        other: x.clone(),
+                        tangency: false,
+                    })
             })
         })
     })
+}
+
+/// Whether the carriers of `cutter` and `curve` in `shape` touch, tangent, or are one, each
+/// within 1e-7 mm, as the core's trim tells a contact (or an overlap) from a crossing
+/// (#se-of-cuts-within-1e-7-mm): two lines along one another; a line and a round whose
+/// centre is its radius from the line; two rounds touching outside or inside, or on one
+/// circle. False for anything it can't measure.
+fn touches(shape: &Shape, cutter: &str, curve: &str) -> bool {
+    let (Some(a), Some(b)) = (Geometry2::of(shape, cutter), Geometry2::of(shape, curve)) else {
+        return false;
+    };
+    match (a, b) {
+        (Geometry2::Line(p, q), Geometry2::Line(..)) => [p, q]
+            .iter()
+            .all(|end| off_curve(shape, curve, *end).is_some_and(|off| off <= LENGTH_TOLERANCE)),
+        _ => tangency_gap(a, b).is_some_and(|gap| gap <= LENGTH_TOLERANCE),
+    }
 }
 
 /// Which of FreeCAD's places are one point: joined by a `Coincident`, or by an end-to-end
@@ -5091,7 +5127,7 @@ fn compare_edited(
     }
     // A trim whose new end two cutters cut within 1e-7 mm of (Fable, 2026-10-30 and 2026-12-17,
     // #se-of-cuts-within-1e-7-mm): Silico holds it on the cutter its rank takes, the tangency made
-    // the end's (rank 2) or `on` it (rank 3); FreeCAD 1.1.3 on another, by a tie-break that's ID
+    // the end's (rank 2) or `on` it (rank 3 or 4); FreeCAD 1.1.3 on another, by a tie-break that's ID
     // or float noise, a tangency kept edge to edge. That join, and the tangency's form, aren't
     // compared; everything else is.
     if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys) {
