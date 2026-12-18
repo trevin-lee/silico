@@ -310,8 +310,10 @@ impl History {
     ///
     /// The paired history has no `ends`. What's wrong with the raw form, if the core can't
     /// pair it: an element of a kind OCCT doesn't generate from it, an element modified,
-    /// ends on a closed path, a path whose points don't fit its curves, or an element the
-    /// topology doesn't have. That the pairs keep the sweep's rule is
+    /// ends on a closed path, a path whose points don't fit its curves, an element reported
+    /// for two of the profile's elements or two of the path's, or an element the topology
+    /// doesn't have. So each element is paired once, and the pairing's work and its pairs are
+    /// bounded by the reply's lists and the topology's. That the pairs keep the sweep's rule is
     /// [`History::path_sweep_fault`]'s to say.
     pub fn paired_path_sweep(&self, closed: bool) -> Result<History, String> {
         let (Some(profile), Some(path), 2) =
@@ -409,6 +411,25 @@ impl History {
             };
             return Err(format!("the path's {what} is kept"));
         }
+        // Each element OCCT's makers report once on each side, as the rule has it
+        // ([`History::path_sweep_fault`]): so each is paired once, and the pairs and the work
+        // stay bounded by the reply's lists and the topology's, however a reply repeats one.
+        let once = |side: &str, lists: [(&str, &[Vec<Reported>]); 2]| -> Result<(), String> {
+            let mut seen = BTreeSet::new();
+            for (word, lists) in lists {
+                for (n, list) in (1u32..).zip(lists) {
+                    if let Some(r) = list.iter().find(|r| !seen.insert(r.element)) {
+                        return Err(format!(
+                            "{} is reported for the {side}'s {word}{n} and for another of its elements",
+                            r.element
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        };
+        once("profile", [("Edge", &walls), ("Vertex", &rails)])?;
+        once("path", [("Edge", &curve_walls), ("Vertex", &sections)])?;
         let topology = &self.topology;
         let face_edges = |face: u32| {
             (face as usize)
@@ -441,6 +462,22 @@ impl History {
             .iter()
             .map(|s| vertices_of(s))
             .collect::<Result<_, _>>()?;
+        // The point each section edge lies at, and the first each section vertex lies at; the
+        // profile's vertex each rail is from, and the first whose rails end at each vertex.
+        let mut section_at: BTreeMap<u32, usize> = BTreeMap::new();
+        for (k, at) in sections.iter().enumerate() {
+            section_at.extend(at.iter().map(|r| (r.element.index, k)));
+        }
+        let mut first_point: BTreeMap<u32, usize> = BTreeMap::new();
+        for (k, here) in section_vertices.iter().enumerate() {
+            for &v in here {
+                first_point.entry(v).or_insert(k);
+            }
+        }
+        let mut rail_of: BTreeMap<u32, usize> = BTreeMap::new();
+        for (j, rails) in rails.iter().enumerate() {
+            rail_of.extend(rails.iter().map(|r| (r.element.index, j)));
+        }
         let is_end = |k: usize| !closed && (k == 0 || k + 1 == points);
         // How what lies at point k relates to the profile's element: an open path's start
         // modified, everything else generated, at an end's 1 or a joint's number.
@@ -488,15 +525,16 @@ impl History {
         for (i, walls) in walls.iter().enumerate() {
             let bounding = edges_of(walls)?;
             let (mut modified, mut generated) = (Vec::new(), walls.clone());
-            for (k, at) in sections.iter().enumerate() {
+            for &edge in &bounding {
+                let Some(&k) = section_at.get(&edge) else {
+                    continue;
+                };
                 let (start, position) = at_point(k);
-                for section in at.iter().filter(|s| bounding.contains(&s.element.index)) {
-                    let r = reported(section.element, position);
-                    if start {
-                        modified.push(r)
-                    } else {
-                        generated.push(r)
-                    }
+                let r = reported(element(ElementKind::Edge, edge), position);
+                if start {
+                    modified.push(r)
+                } else {
+                    generated.push(r)
                 }
             }
             edges.push(fate(profile.edges[i].kept, modified, generated));
@@ -509,18 +547,16 @@ impl History {
         for (j, rails) in rails.iter().enumerate() {
             let ends = vertices_of(rails)?;
             let (mut modified, mut generated) = (Vec::new(), rails.clone());
-            let mut seen = BTreeSet::new();
-            for (k, here) in section_vertices.iter().enumerate() {
+            for &v in &ends {
+                let Some(&k) = first_point.get(&v) else {
+                    continue;
+                };
                 let (start, position) = at_point(k);
-                for &v in ends.intersection(here) {
-                    if seen.insert(v) {
-                        let r = reported(element(ElementKind::Vertex, v), position);
-                        if start {
-                            modified.push(r)
-                        } else {
-                            generated.push(r)
-                        }
-                    }
+                let r = reported(element(ElementKind::Vertex, v), position);
+                if start {
+                    modified.push(r)
+                } else {
+                    generated.push(r)
                 }
             }
             vertices.push(fate(profile.vertices[j].kept, modified, generated));
@@ -532,40 +568,35 @@ impl History {
         for walls in &curve_walls {
             let bounding = edges_of(walls)?;
             let mut generated = walls.clone();
-            for (j, rails) in rails.iter().enumerate() {
-                generated.extend(
-                    rails
-                        .iter()
-                        .filter(|r| bounding.contains(&r.element.index))
-                        .map(|r| reported(r.element, number(j + 1))),
-                );
-            }
+            generated.extend(bounding.iter().filter_map(|&edge| {
+                rail_of
+                    .get(&edge)
+                    .map(|&j| reported(element(ElementKind::Edge, edge), number(j + 1)))
+            }));
             path_edges.push(fate(None, Vec::new(), generated));
         }
 
         // The path's points: a joint's section edges, and the vertices where the rails cross
         // them but those an earlier point has; an end's nothing.
-        let mut earlier = BTreeSet::new();
+        // Each vertex where the rails cross a joint's section edges goes with the first
+        // profile vertex whose rails end at it.
+        let mut first_rail: BTreeMap<u32, usize> = BTreeMap::new();
+        for (j, ends) in rail_vertices.iter().enumerate() {
+            for &v in ends {
+                first_rail.entry(v).or_insert(j);
+            }
+        }
         let mut path_vertices = Vec::with_capacity(points);
         for (k, here) in section_vertices.iter().enumerate() {
-            let mut generated = if is_end(k) {
-                Vec::new()
-            } else {
-                sections[k].clone()
-            };
-            let mut found = Vec::new();
-            for (j, ends) in rail_vertices.iter().enumerate() {
-                for &v in ends.intersection(here) {
-                    if !earlier.contains(&v) && !found.contains(&v) {
-                        found.push(v);
-                        if !is_end(k) {
-                            generated
-                                .push(reported(element(ElementKind::Vertex, v), number(j + 1)));
-                        }
-                    }
-                }
+            let mut generated = Vec::new();
+            if !is_end(k) {
+                generated.extend(sections[k].iter().copied());
+                generated.extend(here.iter().filter_map(|&v| {
+                    let j = first_rail.get(&v)?;
+                    (first_point.get(&v) == Some(&k))
+                        .then(|| reported(element(ElementKind::Vertex, v), number(j + 1)))
+                }));
             }
-            earlier.extend(found);
             path_vertices.push(fate(None, Vec::new(), generated));
         }
 
@@ -896,12 +927,16 @@ impl History {
             kind,
             index: u32::try_from(n).unwrap_or(u32::MAX),
         };
-        let claimed_by = |kind, source: Option<ElementRef>| {
-            fate.generated
-                .iter()
-                .find(|r| r.element.kind == kind && by_path.get(&r.element).copied() == source)
-                .map(|r| r.element.index)
-        };
+        // What it generates of each kind for each path element (or none), the first of each,
+        // read once: a lookup at each point, so a chain costs its fate's length, not its
+        // length times the path's.
+        let mut claimed: BTreeMap<(ElementKind, Option<ElementRef>), u32> = BTreeMap::new();
+        for r in &fate.generated {
+            claimed
+                .entry((r.element.kind, by_path.get(&r.element).copied()))
+                .or_insert(r.element.index);
+        }
+        let claimed_by = |kind, source: Option<ElementRef>| claimed.get(&(kind, source)).copied();
         // The vertex it has at point k (from 0), if any.
         let at = |k: usize| -> Option<u32> {
             match (closed, k) {
@@ -917,20 +952,21 @@ impl History {
                 ),
             }
         };
-        let ends_of = |edge: u32| -> Result<Vec<u32>, String> {
-            let mut ends = (edge as usize)
+        // A rail's ends, as the topology lists them (validated: no repeats), read in place.
+        let ends_of = |edge: u32| -> Result<&[u32], String> {
+            (edge as usize)
                 .checked_sub(1)
                 .and_then(|i| self.topology.edge_vertices.get(i))
-                .ok_or_else(|| format!("has a rail, Edge{edge}, the topology doesn't have"))?
-                .clone();
-            ends.sort_unstable();
-            ends.dedup();
-            Ok(ends)
+                .map(Vec::as_slice)
+                .ok_or_else(|| format!("has a rail, Edge{edge}, the topology doesn't have"))
         };
-        let set = |a: u32, b: u32| {
-            let mut ends = vec![a.min(b), a.max(b)];
-            ends.dedup();
-            ends
+        // Whether a rail's ends are a and b (one vertex, where they're one).
+        let joins = |ends: &[u32], a: u32, b: u32| {
+            if a == b {
+                ends == [a]
+            } else {
+                ends.len() == 2 && ends.contains(&a) && ends.contains(&b)
+            }
         };
         let first = at(0).ok_or("has no vertex where the path starts")?;
         let mut before = first;
@@ -940,7 +976,7 @@ impl History {
                 .ok_or_else(|| format!("has no rail along the path's Edge{n}"))?;
             let ends = ends_of(rail)?;
             if closed && n == c {
-                if ends != set(before, first) {
+                if !joins(ends, before, first) {
                     return Err(format!(
                         "has its last rail, Edge{rail}, not from Vertex{before} back to Vertex{first}"
                     ));
@@ -967,7 +1003,7 @@ impl History {
                     n + 1
                 )
             })?;
-            if next == before || ends != set(before, next) {
+            if next == before || !joins(ends, before, next) {
                 return Err(format!(
                     "has its rail Edge{rail} not from Vertex{before} to Vertex{next}"
                 ));

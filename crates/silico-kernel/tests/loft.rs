@@ -1573,6 +1573,25 @@ fn a_shell_logs_each_offset_face_measured_past_its_surfaces_end_and_no_other() {
     let lines: Vec<&str> = logged.lines().filter(|l| l.contains(PAST)).collect();
     assert_eq!(lines.len(), 1, "{logged}");
     assert!(lines[0].contains(&format!("face={wall} ")), "{logged}");
+    // Not every point: the wall's middle, at the middle of its UV bounds, has its nearest
+    // point on the barrel's patch inside it, so only the samples carried past the patch's
+    // end are counted past it (a test that every point lies on an end would count them all).
+    // By hand: the offset wall is sampled at its middle and at each of its four edges' ends
+    // and middle (its bottom circle, its top circle, and its seam twice), 1 + 4 · 3 = 13;
+    // past the patch's end, at z = 20, are the top circle's three and each seam's top end,
+    // 3 + 2 = 5 (its bottom, at the bottom's offset z = 4, lies inside the patch).
+    let field = |name: &str| -> u32 {
+        let at = lines[0].find(&format!("{name}=")).unwrap() + name.len() + 1;
+        lines[0][at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (past_end, samples) = (field("past_end"), field("samples"));
+    assert!(past_end < samples, "{logged}");
+    assert_eq!((past_end, samples), (5, 13), "{logged}");
     let cube = make_box(20.0, 20.0, 20.0).unwrap();
     let (built, logged) = super::logs::logged_of(tracing::Level::DEBUG, || {
         silico_kernel::thick_solid(&cube, &[6], -1.0, silico_protocol::ThickJoin::Arc)

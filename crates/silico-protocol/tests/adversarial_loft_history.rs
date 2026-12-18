@@ -538,6 +538,83 @@ fn a_point_section_where_a_loft_takes_none_is_refused() {
     );
 }
 
+/// A reply whose 4,000 section edges all keep Edge1, which bounds 4,000 faces (or whose
+/// 4,000 section vertices all keep Vertex1, which bounds 4,000 edges): a few tens of
+/// kilobytes the pairing would turn into 16,000,000 pairs before any rule refused it (the M6
+/// review's round 2). Refused before it's paired, as two section elements keeping one
+/// result element, so the pairs stay bounded by the topology's lists.
+#[test]
+fn a_reply_whose_section_elements_all_keep_one_element_is_refused_before_its_paired() {
+    let (n, m) = (4000usize, 4000usize);
+    let kept = ElementFate {
+        kept: Some(1),
+        ..ElementFate::default()
+    };
+    let edges = History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![],
+                edges: vec![kept.clone(); n],
+                vertices: vec![],
+            },
+            InputHistory::default(),
+        ],
+        result: ElementCounts {
+            faces: u32::try_from(m).unwrap(),
+            edges: 1,
+            vertices: 0,
+            solids: 0,
+        },
+        ends: Ends::default(),
+        topology: Topology {
+            face_edges: vec![vec![1]; m],
+            outer_edges: vec![vec![]; m],
+            edge_vertices: vec![vec![]],
+            solid_faces: vec![],
+        },
+        cells: vec![],
+    };
+    let vertices = History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![],
+                edges: vec![],
+                vertices: vec![kept; n],
+            },
+            InputHistory::default(),
+        ],
+        result: ElementCounts {
+            faces: 0,
+            edges: u32::try_from(m).unwrap(),
+            vertices: 1,
+            solids: 0,
+        },
+        ends: Ends::default(),
+        topology: Topology {
+            face_edges: vec![],
+            outer_edges: vec![],
+            edge_vertices: vec![vec![1]; m],
+            solid_faces: vec![],
+        },
+        cells: vec![],
+    };
+    for (history, word) in [(edges, "Edge"), (vertices, "Vertex")] {
+        assert_eq!(history.validate(2), Ok(()));
+        let bytes = silico_protocol::encoded_len(&history).unwrap();
+        assert!(bytes < 100_000, "the reply is {bytes} bytes");
+        let got = within("pairing", Duration::from_secs(5), move || {
+            history.paired_loft(true)
+        });
+        assert_eq!(
+            got,
+            Err(format!(
+                "{word}1 is kept by both section 0's {word}1 and section 0's {word}2"
+            )),
+            "a {bytes}-byte reply"
+        );
+    }
+}
+
 /// One change to a ruled raw history: a fate's kept number, a reported element added, a
 /// topology list's entry, or a face's end moved.
 fn spoil(history: &mut History, (what, at, value): (u8, usize, u32)) {
