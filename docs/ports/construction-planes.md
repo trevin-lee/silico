@@ -344,7 +344,7 @@ Three points on one line:
 A hinge that crosses its plane:
 
 ```json
-{"code": "invalid_input", "message": "plane w0000002's hinge crosses its plane at 90°: a hinge must lie in the plane it's measured from or run parallel to it", "feature": "w0000002", "elements": ["p0000001.pad.Edge(…)"], "elements_total": 1, "parameter": "method.hinge", "cause": null, "suggestion": "name an edge of the face, or one parallel to it; for a plane square to the edge, use normal_to_edge", "candidates": [], "ranking": [], "advice": null}
+{"code": "invalid_input", "message": "plane w0000002's hinge crosses its plane at 90°: a hinge must lie in the plane it's measured from or run parallel to it", "feature": "w0000002", "elements": ["p0000001.pad.Edge(…)"], "elements_total": 1, "parameter": "method.hinge", "cause": "the sine of the angle between them is 1, past the 1e-7 a hinge may cross by", "suggestion": "name an edge of the face, or one parallel to it; for a plane square to the edge, use normal_to_edge", "candidates": [], "ranking": [], "advice": null}
 ```
 
 A plane after the one it's built on:

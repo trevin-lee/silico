@@ -640,7 +640,9 @@ fn a_grids_chamfered_copies_follow_its_directions_swapped_and_break_with_one_dro
     // (−40, −20); a chamfer on (2, 1)'s rim at (40, 0) and another on (0, 1)'s at (−40, 0).
     // The directions swapped, (2, 1) is two steps along y and one along x: at (0, 20), its
     // chamfer removing the same. Direction 1 dropped, the one left y: `C1` is the hole at
-    // (−40, 0), and both chamfers break, `C1`'s rim among `C0,1`'s candidates.
+    // (−40, 0), and both chamfers break, `C1`'s rim among `C0,1`'s candidates. And a chamfer
+    // on `C1`'s rim, one step along x at (0, −20) in the grid, follows to the one direction
+    // left, y, by place (Fable, FQ3): it builds, at (−40, 0), removing the same.
     let grid = [
         direction("x", "spacing", "40", 3),
         direction("y", "spacing", "20", 3),
@@ -676,6 +678,21 @@ fn a_grids_chamfered_copies_follow_its_directions_swapped_and_break_with_one_dro
     );
     let centre = rim_centre(&model, "t0000001", &rim("1"));
     assert_close("x", centre[0], -40.0, 1e-12);
+    assert!(centre[1].abs() < 1e-12, "{centre:?}");
+    let model = built(&plate(&grid, &[rim("1")]));
+    let away = summary(&model, "t0000001").volume - summary(&model, "c0000001").volume;
+    assert_close("C1 in the grid", away, chamfered_away(), 1e-6);
+    let centre = rim_centre(&model, "t0000001", &rim("1"));
+    assert!(centre[0].abs() < 1e-12, "{centre:?}");
+    assert_close("C1's y in the grid", centre[1], -20.0, 1e-12);
+    let model = built(&plate(&dropped, &[rim("1")]));
+    let Some(FeatureOutcome::Built { .. }) = model.outcome(&id("c0000001")) else {
+        panic!("{:?}", model.outcome(&id("c0000001")));
+    };
+    let away = summary(&model, "t0000001").volume - summary(&model, "c0000001").volume;
+    assert_close("C1 along y", away, chamfered_away(), 1e-6);
+    let centre = rim_centre(&model, "t0000001", &rim("1"));
+    assert_close("C1's x along y", centre[0], -40.0, 1e-12);
     assert!(centre[1].abs() < 1e-12, "{centre:?}");
 }
 

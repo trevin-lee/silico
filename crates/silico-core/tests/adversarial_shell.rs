@@ -296,9 +296,10 @@ fn a_shell_is_written_canonically_whatever_order_its_members_came_in_its_faces_a
 }
 
 #[test]
-fn a_shell_name_under_scheme_5_or_6_reads_and_is_written_as_7() {
-    // Scheme 8 reads 5's, 6's, and 7's documents as they are; a shell in one (which no
-    // Silico of 5 or 6 could have written) still reads, and its save says 9.
+fn a_shell_under_scheme_5_6_or_7_reads_and_is_written_as_the_scheme_silico_names_by() {
+    // Silico reads 5's, 6's, and 7's documents as they are, as it reads every scheme from 5
+    // to its own, 11; a shell in one (which no Silico of 5 or 6 could have written) still
+    // reads, and its save says 11.
     for scheme in ["5", "6", "7"] {
         let text = doc(&cube_and(shell(
             "h0000001",

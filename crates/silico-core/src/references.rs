@@ -48,16 +48,18 @@ pub(crate) fn cut_short(text: &str) -> String {
     }
 }
 
-/// A document's names for the edges a fillet or chamfer lists, by the number each finds in
-/// its base: so an error names the edges at fault as the document does, the names as its
-/// elements and their places in `edges` in its words, rather than by numbers no document
-/// holds.
+/// A document's names for the elements a dress-up lists, a fillet's or chamfer's `edges` or a
+/// shell's or draft's `faces`, by the number each finds in its base: so an error names the
+/// elements at fault as the document does, the names as its elements and their places in the
+/// list in its words, rather than by numbers no document holds. (Named for the fillet's and
+/// chamfer's edges, which filled it first.)
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EdgeNames(std::collections::BTreeMap<u32, (usize, String)>);
 
 impl EdgeNames {
-    /// Edge `edge` named `name`, the `position`th of the feature's `edges`. An edge named
-    /// more than once keeps its first name, as the fillet takes it once.
+    /// Element `edge` (an edge, or a shell's or draft's face) named `name`, the `position`th
+    /// of the feature's list. An element named more than once keeps its first name, as the
+    /// feature takes it once.
     pub(crate) fn insert(&mut self, edge: u32, position: usize, name: &str) {
         self.0
             .entry(edge)
@@ -69,7 +71,7 @@ impl EdgeNames {
         self.0.keys().copied()
     }
 
-    /// Edge `edge`'s place in `edges` and its name, if the document names it.
+    /// Element `edge`'s place in the feature's list and its name, if the document names it.
     pub(crate) fn get(&self, edge: u32) -> Option<(usize, &str)> {
         self.0
             .get(&edge)
