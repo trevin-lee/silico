@@ -603,6 +603,39 @@ mod tests {
     use super::*;
     use silico_protocol::{Axis, FaceOrientation};
 
+    #[test]
+    fn a_plane_neutral_sends_its_placed_normal_made_a_unit_again_bit_for_bit() {
+        // A three-points plane's normal is one normalization of the cross product's: for
+        // (6, 3, 2), 7 long, 6/7, 3/7, and 2/7 each rounded, a unit only to its rounding. The
+        // draft makes it a unit again, so for a plane placed as before it sends the normal it
+        // sent before under the same key (which holds the placed normal): here each component
+        // moves up an ulp. Bits worked independently, in IEEE doubles by hand's arithmetic
+        // (Python's), not by `vec3`.
+        let placed = vec3::normalize([6.0, 3.0, 2.0]);
+        assert_eq!(
+            placed.map(f64::to_bits),
+            [
+                0x3feb_6db6_db6d_b6db,
+                0x3fdb_6db6_db6d_b6db,
+                0x3fd2_4924_9249_2492
+            ]
+        );
+        let at = PlaneAt {
+            normal: placed,
+            offset: 1.0,
+        };
+        let neutral = plane_neutral(&FeatureId::new("w0000001").unwrap(), &at).unwrap();
+        assert_eq!(
+            neutral.normal.map(f64::to_bits),
+            [
+                0x3feb_6db6_db6d_b6dc,
+                0x3fdb_6db6_db6d_b6dc,
+                0x3fd2_4924_9249_2493
+            ]
+        );
+        assert_eq!(neutral.point, placed);
+    }
+
     fn face(surface: Surface) -> FaceDescription {
         FaceDescription {
             surface,
