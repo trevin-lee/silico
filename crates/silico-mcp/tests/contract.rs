@@ -494,3 +494,47 @@ fn no_tools_schema_gives_a_format() {
         assert!(render.contains(&bounded), "{side}: {render}");
     }
 }
+
+/// The most bytes the tool list may put in every agent's context: each tool's `name`,
+/// `description`, and `inputSchema` as one compact JSON object, summed over the tools (an
+/// `outputSchema` isn't counted: clients check results against it, and few put it before
+/// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day).
+///
+/// This is a ratchet. Raising it is an ordinary reviewed edit that names the tool that
+/// grew and by how many bytes; M7 may raise it to at most 180,000 by M7.6, and a
+/// prose-only trim of the descriptions after M7.6 will lower it.
+const TOOL_LIST_CEILING: usize = 168_000;
+
+#[test]
+fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
+    let list = tools::list().unwrap();
+    let mut sizes: Vec<(usize, &str)> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let seen = json!({
+                "name": tool["name"],
+                "description": tool["description"],
+                "inputSchema": tool["inputSchema"],
+            });
+            let name = tool["name"].as_str().unwrap();
+            (serde_json::to_string(&seen).unwrap().len(), name)
+        })
+        .collect();
+    assert_eq!(sizes.len(), TOOLS.len());
+    let total: usize = sizes.iter().map(|(bytes, _)| bytes).sum();
+    if total > TOOL_LIST_CEILING {
+        sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        let each: Vec<String> = sizes
+            .iter()
+            .map(|(bytes, name)| format!("{bytes:>8}  {name}"))
+            .collect();
+        panic!(
+            "the tool list's names, descriptions, and input schemas are {total} bytes, over \
+             the ceiling of {TOOL_LIST_CEILING}; each tool's, largest first:\n{}\n{total:>8}  \
+             in all",
+            each.join("\n")
+        );
+    }
+}
