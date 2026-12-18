@@ -1795,7 +1795,7 @@ mod hostile {
                             prop_assert_eq!(&inserted.rewired, &expected_rewired, "{}", at);
                             // The result through the gate once: where it takes it, the removal
                             // starts from what it took.
-                            if let Ok(gated_inserted) = Checked::new(inserted.document.clone()) {
+                            if let Ok(gated_inserted) = Checked::new(inserted.document) {
                                 let undone = chain::remove(&gated_inserted, &id("hzzzzzzz"));
                                 prop_assert!(
                                     undone.as_ref().is_ok_and(|u| u.document.canonically_eq(&original)),
