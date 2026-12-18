@@ -567,7 +567,7 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
         }
     };
     let all = sketch(r#"{"id": "pa000001", "x": 0, "y": 0, "construction": true}"#);
-    let refused = points_refused("s0000004", &all).unwrap();
+    let refused = no_point("s0000004", &all).unwrap();
     assert_eq!(refused.parameter, "sketch");
     assert_eq!(
         refused.message,
@@ -578,7 +578,7 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
         "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't"
     );
     assert!(
-        points_refused("s0000004", &sketch(""))
+        no_point("s0000004", &sketch(""))
             .unwrap()
             .message
             .ends_with("and it has none")
@@ -588,7 +588,11 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
     let two = sketch(
         r#"{"id": "pb000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000001", "x": 1, "y": 0, "construction": false}, {"id": "pc000001", "x": 2, "y": 0, "construction": true}"#,
     );
-    assert_eq!(points_refused("s0000004", &two), None);
+    assert_eq!(no_point("s0000004", &two), None);
+    assert_eq!(too_many_points("s0000004", &two), None);
+    // The cap isn't the rebuild's, nor the lack of a point the gate's.
+    assert_eq!(too_many_points("s0000004", &all), None);
+    assert_eq!(too_many_points("s0000004", &sketch("")), None);
     let ids: Vec<&str> = hole_points(&two)
         .into_iter()
         .map(ElementId::as_str)
@@ -616,8 +620,9 @@ fn more_than_a_thousand_hole_points_are_refused() {
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(points_refused("s0000004", &points(1000)), None);
-    let refused = points_refused("s0000004", &points(1001)).unwrap();
+    assert_eq!(too_many_points("s0000004", &points(1000)), None);
+    assert_eq!(no_point("s0000004", &points(1001)), None);
+    let refused = too_many_points("s0000004", &points(1001)).unwrap();
     assert_eq!(
         refused.message,
         "sketch s0000004 has 1001 points a hole goes at, past the 1000 holes one hole feature cuts"
@@ -745,6 +750,60 @@ fn a_drill_point_to_the_tip_whose_shoulder_is_within_1e7_of_the_plane_is_the_dri
         refused.message
     );
     assert_eq!(tip("3.000001"), None);
+}
+
+#[test]
+fn a_drill_point_to_the_tip_whose_shoulder_is_in_a_countersinks_cone_is_refused() {
+    // ⌀6 under a ⌀12 90° countersink: the cone meets the wall (12/2 − 6/2) / tan 45° = 3 mm
+    // down (FH:1861–1868). The 118° drill point is 3 / tan 59° = 3 / 1.66427948235 =
+    // 1.80258185708 mm tall. To the tip 4 down, its shoulder is 2.197418 down, inside the
+    // countersink's cone: refused (FH:1922). 5 down, 3.197418: taken. Depths are whole
+    // nanometres: 4.802581 down leaves the shoulder 8.6e-7 above the cone's bottom, refused;
+    // 4.802582, 1.43e-7 below it, past the 1e-7 the shoulder must clear, taken.
+    let tip = |depth: &str, angle: &str| {
+        blind_refused(
+            "h0000001",
+            mm("6"),
+            HoleHead::Countersink {
+                diameter: mm("12"),
+                angle: deg(angle),
+            },
+            mm(depth),
+            DrillPoint::Angle {
+                angle: deg("118"),
+                depth_to: DepthTo::Tip,
+            },
+        )
+    };
+    let refused = tip("4", "90").expect("a shoulder inside the countersink's cone is refused");
+    assert_eq!(refused.parameter, "extent.depth");
+    assert_eq!(
+        refused.message,
+        "hole h0000001's drill point is 1.802582 mm tall (118° on a 6 mm hole), so with its tip 4 mm down its shoulder is 2.197418 mm down: it must be below the countersink, 3 mm down, by more than 1e-7 mm"
+    );
+    assert_eq!(tip("5", "90"), None);
+    let refused = tip("4.802581", "90").expect("a shoulder just above the cone's bottom");
+    assert_eq!(refused.parameter, "extent.depth");
+    assert!(
+        refused
+            .message
+            .ends_with("it must be below the countersink, 3 mm down, by more than 1e-7 mm"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(tip("4.802582", "90"), None);
+    // Within 1e-7 below it: a countersink of 89.999998225°, 1.775e-6° under 90, half of it
+    // 1.549e-8 rad under 45°, so its tan is 1 − 3.098e-8 (tan(45° − ε) = 1 − 2ε) and its
+    // cone 3 / (1 − 3.098e-8) = 3.0000000929 deep. With the tip 4.802582 down, the shoulder,
+    // 3.0000001429 down, is 5.0e-8 below the cone: refused; 4.802583 down, 1.05e-6: taken.
+    let refused = tip("4.802582", "89.999998225").expect("a shoulder within 1e-7 of the cone");
+    assert_eq!(refused.parameter, "extent.depth");
+    assert!(
+        refused.message.contains("it must be below the countersink"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(tip("4.802583", "89.999998225"), None);
 }
 
 #[test]

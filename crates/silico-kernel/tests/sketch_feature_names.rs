@@ -732,7 +732,7 @@ fn toggling_construction_lines_keeps_a_chamfer_on_the_pads_top_edge() {
 
 #[test]
 fn a_pocket_made_a_pad_under_its_id_breaks_references_by_its_type_word() {
-    // N8's rule for sweep features (design S4): every type word is the document's type, so
+    // N8's rule for sketch features (design S4): every type word is the document's type, so
     // a pocket made a pad under its ID breaks every reference to its elements, loudly, with
     // the pad's names as candidates.
     let engine = engine();

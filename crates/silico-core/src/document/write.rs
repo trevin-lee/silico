@@ -391,24 +391,24 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             base,
             sketch,
             extent,
-        } => sweep(base.as_ref(), sketch, None, Extent::Pad(*extent)),
+        } => sketch_feature(base.as_ref(), sketch, None, Extent::Pad(*extent)),
         Operation::Pocket {
             base,
             sketch,
             extent,
-        } => sweep(Some(base), sketch, None, Extent::Pocket(*extent)),
+        } => sketch_feature(Some(base), sketch, None, Extent::Pocket(*extent)),
         Operation::Revolve {
             base,
             sketch,
             axis,
             extent,
-        } => sweep(base.as_ref(), sketch, Some(axis), Extent::Turn(*extent)),
+        } => sketch_feature(base.as_ref(), sketch, Some(axis), Extent::Turn(*extent)),
         Operation::Groove {
             base,
             sketch,
             axis,
             extent,
-        } => sweep(Some(base), sketch, Some(axis), Extent::Turn(*extent)),
+        } => sketch_feature(Some(base), sketch, Some(axis), Extent::Turn(*extent)),
         Operation::Helix {
             base,
             sketch,
@@ -416,7 +416,8 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             extent,
             hand,
         } => {
-            let mut fields = sweep(base.as_ref(), sketch, Some(axis), Extent::Helix(*extent));
+            let mut fields =
+                sketch_feature(base.as_ref(), sketch, Some(axis), Extent::Helix(*extent));
             fields.push(("hand", Out::Str(hand.as_str())));
             fields
         }
@@ -427,22 +428,22 @@ fn fields(operation: &Operation) -> Vec<(&'static str, Out<'_>)> {
             extent,
             hand,
         } => {
-            let mut fields = sweep(Some(base), sketch, Some(axis), Extent::Helix(*extent));
+            let mut fields = sketch_feature(Some(base), sketch, Some(axis), Extent::Helix(*extent));
             fields.push(("hand", Out::Str(hand.as_str())));
             fields
         }
-        Operation::PathSweep {
+        Operation::Sweep {
             base,
             sketch,
             path,
             orientation,
-        } => path_sweep(base.as_ref(), sketch, path, *orientation),
-        Operation::PathSweepCut {
+        } => sweep(base.as_ref(), sketch, path, *orientation),
+        Operation::SweepCut {
             base,
             sketch,
             path,
             orientation,
-        } => path_sweep(Some(base), sketch, path, *orientation),
+        } => sweep(Some(base), sketch, path, *orientation),
         Operation::LinearPattern {
             base,
             copies,
@@ -660,7 +661,7 @@ fn skipped(skip: &[Skipped]) -> (&'static str, Out<'_>) {
 
 /// A sweep's or sweep cut's fields: its base, if it has one, its profile's sketch, its path,
 /// and its orientation.
-fn path_sweep<'a>(
+fn sweep<'a>(
     base: Option<&'a FeatureId>,
     sketch: &'a FeatureId,
     path: &'a FeatureId,
@@ -679,7 +680,7 @@ fn path_sweep<'a>(
 /// A pad's, pocket's, revolve's, groove's, or helix's fields, in schema order: its base, if
 /// it has one, its sketch, its axis, if it turns, and its extent, an object of scalars on one
 /// line (a helix's hand follows).
-fn sweep<'a>(
+fn sketch_feature<'a>(
     base: Option<&'a FeatureId>,
     sketch: &'a FeatureId,
     axis: Option<&'a Axis>,

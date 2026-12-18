@@ -13,6 +13,7 @@ use super::face_where;
 use super::kernel;
 use super::numbers;
 
+use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use kernel::kernel;
 use numbers::relative_error;
 use proptest::prelude::*;
 use silico_core::ErrorCode;
-use silico_core::kernel::KernelRequest;
+use silico_core::kernel::{KernelRequest, KernelWorker, ShapeData};
 use silico_kernel::{
     Axis, BooleanOp, Built, ChamferSize, KernelError, KernelErrorKind, Primitive, Profile, Shape,
     ShapeSummary, boolean, chamfer, extrude, fillet, make, make_box, revolve, summarize,
@@ -231,6 +232,77 @@ fn a_right_angle_chamfer_occt_hangs_on_is_refused_or_stopped() {
     } else {
         assert_eq!(err.elements(), ["Edge9"], "{err}");
         assert!(err.suggestion().is_some(), "{err}");
+    }
+}
+
+/// The 10 × 20 × 30 box the size rule's tests chamfer, made on `k`: the same box as
+/// `make_box(10.0, 20.0, 30.0)` in this process, edge for edge.
+fn small_box_on(k: &mut KernelWorker) -> ShapeData {
+    k.make(Primitive::Box {
+        dx: 10.0,
+        dy: 20.0,
+        dz: 30.0,
+    })
+    .unwrap()
+}
+
+/// What a chamfer of `shape`'s Edge1 by `size` comes to on `k`, stopped after 10 s.
+fn chamfer_edge1_on_a_worker(
+    k: &mut KernelWorker,
+    shape: &ShapeData,
+    size: ChamferSize,
+) -> Result<(), silico_core::Error> {
+    let request =
+        KernelRequest::chamfer(shape, &[1], size, false)?.with_timeout(Duration::from_secs(10));
+    k.run(request).map(|_| ())
+}
+
+#[test]
+fn a_right_angle_chamfer_on_the_small_boxs_square_edge_is_refused_or_stopped() {
+    // The 10 × 20 × 30 box's Edge1 by 9.655003332838616 at 90°: as the box above, a right
+    // angle on a square edge never meets the other face, and OCCT 7.9.3 never returns
+    // (docs/ports/chamfer.md). Found by sizes_are_refused_exactly_where_the_rule_says on
+    // PROPTEST_RNG_SEED=4653922390911024158 in the proptest exploration, where it called
+    // OCCT in the test's own process and hung it past nextest's limit; and on seeds
+    // 2114926544684961611, 6068590599654606908, and 16461230442755341428. A size the rule
+    // allows, so a refusal is the kernel's, never invalid input; or the worker stopped at
+    // its limit.
+    let mut k = kernel();
+    let shape = small_box_on(&mut k);
+    let size = angled(9.655_003_332_838_616, 90.0);
+    assert_eq!(size.check(), Ok(()));
+    let lateness = crate::lateness::Lateness::start();
+    let started = Instant::now();
+    match chamfer_edge1_on_a_worker(&mut k, &shape, size) {
+        Ok(()) => panic!("a right-angle chamfer on a square edge was built"),
+        Err(err) if err.code() == ErrorCode::WorkerTimeout => {
+            // Stopped at the request's own 10 s, as the box above is.
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed >= Duration::from_secs(10)
+                    && elapsed
+                        < crate::lateness::allowance(Duration::from_secs(30), lateness.most())
+                            .min(silico_core::kernel::DEFAULT_TIMEOUT),
+                "{elapsed:?}: {err}"
+            );
+            assert!(
+                err.suggestion()
+                    .is_some_and(|s| s.starts_with("simplify the operation")),
+                "{err}"
+            );
+        }
+        Err(err) => {
+            // The kernel's own refusal, never invalid input (the size is allowed) or a crash.
+            assert!(
+                matches!(
+                    err.code(),
+                    ErrorCode::KernelFailed | ErrorCode::InvalidResult
+                ),
+                "{err}"
+            );
+            assert_eq!(err.elements(), ["Edge1"], "{err}");
+            assert!(err.suggestion().is_some(), "{err}");
+        }
     }
 }
 
@@ -1316,6 +1388,11 @@ fn the_same_chamfer_twice_is_the_same_bytes() {
 
 // ---- Property tests ----
 
+thread_local! {
+    /// A kernel worker and its 10 × 20 × 30 box, for the sizes property's allowed sizes.
+    static WORKER: RefCell<Option<(KernelWorker, ShapeData)>> = const { RefCell::new(None) };
+}
+
 fn config() -> ProptestConfig {
     ProptestConfig {
         cases: 1000,
@@ -1655,12 +1732,52 @@ proptest! {
                 .then_some("angle")),
         };
         prop_assert_eq!(size.check().err().map(|e| e.parameter), bad);
-        let result = chamfer(&make_box(10.0, 20.0, 30.0).unwrap(), &[1], size, false);
-        match (bad, result) {
-            (Some(_), Err(err)) => prop_assert_eq!(err.kind(), KernelErrorKind::InvalidInput),
-            (Some(parameter), Ok(_)) => prop_assert!(false, "{} not refused", parameter),
-            (None, Err(err)) => prop_assert_ne!(err.kind(), KernelErrorKind::InvalidInput, "{}", err),
-            (None, Ok(_)) => {}
+        match bad {
+            // Refused before OCCT, so in this process.
+            Some(parameter) => match chamfer(&make_box(10.0, 20.0, 30.0).unwrap(), &[1], size, false) {
+                Err(err) => prop_assert_eq!(err.kind(), KernelErrorKind::InvalidInput),
+                Ok(_) => prop_assert!(false, "{} not refused", parameter),
+            },
+            // A size the rule allows reaches OCCT, which can hang on it (a right angle on
+            // this square edge:
+            // a_right_angle_chamfer_on_the_small_boxs_square_edge_is_refused_or_stopped),
+            // so on a worker stopped at its limit, as Silico runs it: built, refused by the
+            // kernel, or, at a right angle, stopped at the limit; never refused as invalid
+            // input, and never a crash or another hang, which in this process failed the test
+            // too.
+            None => {
+                let result = WORKER.with(|cell| {
+                    let mut slot = cell.borrow_mut();
+                    let (k, shape) = slot.get_or_insert_with(|| {
+                        let mut k = kernel();
+                        let shape = small_box_on(&mut k);
+                        (k, shape)
+                    });
+                    let result = chamfer_edge1_on_a_worker(k, shape, size);
+                    // A worker stopped by a hang, a crash, or a bad reply answers every later
+                    // call as crashed, so the next case (or proptest's shrinking) starts
+                    // another.
+                    if result.as_ref().is_err_and(|e| {
+                        matches!(
+                            e.code(),
+                            ErrorCode::WorkerTimeout | ErrorCode::WorkerCrashed | ErrorCode::ProtocolError
+                        )
+                    }) {
+                        *slot = None;
+                    }
+                    result
+                });
+                if let Err(err) = result {
+                    // Stopped at the limit only by the hang docs/ports/chamfer.md knows, a
+                    // right angle on a square edge: any other hang fails, as it did in process.
+                    let right_angle = kind == 2 && angle == 90.0;
+                    prop_assert!(
+                        matches!(err.code(), ErrorCode::KernelFailed | ErrorCode::InvalidResult)
+                            || (right_angle && err.code() == ErrorCode::WorkerTimeout),
+                        "{}", err
+                    );
+                }
+            }
         }
     }
 }

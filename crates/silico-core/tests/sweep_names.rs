@@ -87,7 +87,7 @@ fn a_pads_elements_are_its_own_named_from_its_sketchs_in_one_level() {
 #[test]
 fn a_pad_and_a_pocket_onto_a_base_keep_the_bases_names_and_their_own() {
     // The fake's boolean keeps both inputs' elements: the base's names bare, the sweep's as
-    // the sweep named them, which a sweep feature's fuse or cut bites (design S4): no `I`,
+    // the sweep named them, which a sketch feature's fuse or cut bites (design S4): no `I`,
     // no level added.
     let base = box_at("bbbbbbbb", [-1.0, -1.0, -10.0], 10.0, 10.0, 10.0);
     let sketch = rectangle("ssssssss", "xy", [0.0, 0.0], 4.0, 2.0);

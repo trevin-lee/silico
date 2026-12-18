@@ -19,6 +19,7 @@ pub mod frame;
 mod helix;
 mod history;
 mod loft;
+mod loft_history;
 mod path;
 mod primitive;
 mod profile;
@@ -78,7 +79,11 @@ pub use loft::{
     FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_EDGES, MAX_LOFT_SECTIONS,
     check_loft, check_loft_points, loft_sections_refusal,
 };
-pub use path::{PipeStatus, SweepOrientation, SweepPath, check_sweep, loop_name};
+pub use loft_history::loft_built_ruled;
+pub use path::{
+    MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES, PipeStatus, SweepOrientation,
+    SweepPath, check_sweep, check_sweep_sides, loop_name,
+};
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
     Primitive, SIZE_FIELD, check_offset, format_number, mesh_floor,
@@ -436,10 +441,12 @@ pub enum Op {
     /// off, on one thread, one loft of the outer loops and one of the holes, a closed loft
     /// through the first section again. The values are checked by [`check_loft`] and the
     /// sections' faces by [`loft_sections_refusal`]. Replies with [`Reply::Built`], whose
-    /// history has section k as input k (a point a vertex): each loop's edge generating the
-    /// walls it bounds (ruled) or the wall through its column (smoothed), each vertex its side
-    /// edges, the first section's face modified into the first end face, and the last
-    /// generating the last.
+    /// history has section k as input k (a point a vertex), its raw form: the first section's
+    /// face modified into the first end face and the last generating the last; built ruled
+    /// ([`loft_built_ruled`]), every section edge and vertex kept and nothing more, and
+    /// smoothed, OCCT's `Generated`, each loop's edge the wall through its column and each
+    /// vertex its side edge. The core pairs it ([`History::paired_loft`]) and checks the
+    /// pairs ([`History::checked_loft`]); the worker never does.
     Loft {
         sections: Vec<LoftSection>,
         ruled: bool,

@@ -74,6 +74,73 @@ fn a_sketch_reaches_what_sweeps_it() {
     );
 }
 
+/// A loft of three sections, s0000001 to s0000003, cut from a box apart by c0000001; and a
+/// sweep of s0000004 along the path s0000005: s0000001, s0000002, s0000003 → k0000001 →
+/// c0000001, b0000001 → c0000001, and s0000004, s0000005 → e0000001.
+const LOFT_AND_SWEEP: &str = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
+  {"id": "s0000001", "type": "sketch", "v": 1, "name": "Base", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []},
+  {"id": "s0000002", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []},
+  {"id": "s0000003", "type": "sketch", "v": 1, "name": "Top", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []},
+  {"id": "k0000001", "type": "loft", "v": 1, "name": "Loft", "sections": ["s0000001", "s0000002", "s0000003"], "ruled": true, "closed": false},
+  {"id": "b0000001", "type": "box", "v": 1, "name": "Lug", "position": [100, 0, 0], "length": 10, "width": 10, "height": 10},
+  {"id": "c0000001", "type": "cut", "v": 1, "name": "Notch", "base": "k0000001", "tool": "b0000001"},
+  {"id": "s0000004", "type": "sketch", "v": 1, "name": "Profile", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []},
+  {"id": "s0000005", "type": "sketch", "v": 1, "name": "Path", "plane": "xz", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []},
+  {"id": "e0000001", "type": "sweep", "v": 1, "name": "Tube", "sketch": "s0000004", "path": "s0000005", "orientation": "follow"}
+]}"#;
+
+#[test]
+fn a_lofts_every_section_and_a_sweeps_path_reach_it() {
+    // Each section a loft uses reaches it (not only its first), and a sweep's path as well
+    // as its profile: edited, each reaches itself, its feature, and what consumes that.
+    let edit = |from: &str, to: &str| {
+        assert_eq!(LOFT_AND_SWEEP.matches(from).count(), 1, "{from}");
+        let before = read(LOFT_AND_SWEEP.as_bytes()).unwrap();
+        let after = read(LOFT_AND_SWEEP.replacen(from, to, 1).as_bytes()).unwrap();
+        reached(&before, &after)
+    };
+    let replane = |name: &str, plane: &str| {
+        (
+            format!(r#""name": "{name}", "plane": "{plane}""#),
+            format!(r#""name": "{name}", "plane": "yz""#),
+        )
+    };
+    for (name, plane, want) in [
+        ("Base", "xy", &["s0000001", "k0000001", "c0000001"][..]),
+        ("Middle", "xy", &["s0000002", "k0000001", "c0000001"]),
+        ("Top", "xy", &["s0000003", "k0000001", "c0000001"]),
+        ("Profile", "xy", &["s0000004", "e0000001"]),
+        ("Path", "xz", &["s0000005", "e0000001"]),
+    ] {
+        let (from, to) = replane(name, plane);
+        assert_eq!(edit(&from, &to), ids(want), "{name}");
+    }
+}
+
+#[test]
+fn the_timeline_lists_a_lofts_every_section_and_a_sweeps_profile_and_path_as_its_inputs() {
+    // The timeline's inputs read the same uses as reach: each section of the loft in the
+    // order it lofts them, the sweep's profile then its path, and the cut's base then its
+    // tool.
+    let document = read(LOFT_AND_SWEEP.as_bytes()).unwrap();
+    let got = silico_core::timeline::timeline(
+        &document,
+        None,
+        &silico_core::timeline::Excepted::default(),
+    );
+    let inputs = |feature: &str| -> Vec<String> {
+        let entry = got
+            .features
+            .iter()
+            .find(|e| e.id.as_str() == feature)
+            .unwrap();
+        entry.inputs.iter().map(|i| i.as_str().to_owned()).collect()
+    };
+    assert_eq!(inputs("k0000001"), ["s0000001", "s0000002", "s0000003"]);
+    assert_eq!(inputs("e0000001"), ["s0000004", "s0000005"]);
+    assert_eq!(inputs("c0000001"), ["k0000001", "b0000001"]);
+}
+
 #[test]
 fn a_tool_reaches_what_consumes_it_and_nothing_before() {
     let after = edited(

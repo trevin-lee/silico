@@ -948,7 +948,8 @@ fn freecads_merge_refuses_points_already_joined_and_a_worse_solve_and_nothing_el
 }
 
 #[test]
-fn a_merge_gated_for_a_collapsed_line_is_excused_only_where_freecads_line_is_longer_than_1e_7() {
+fn a_merge_gated_for_a_collapsed_line_is_excused_where_freecads_line_has_length_or_its_clean_merge_collapses_it()
+ {
     // n0000003 from (0, 0) to (1, 0) merged end to end: FreeCAD's solve leaves it 1e-7 long
     // (exactly: from the origin along x), or 2e-7.
     let p = merge_of(&["p0000001", "p0000002"], &[]);
@@ -957,10 +958,117 @@ fn a_merge_gated_for_a_collapsed_line_is_excused_only_where_freecads_line_is_lon
     let at = |fc: &mut FreecadEdited, x: f64| {
         *fc.geometry[0].points.get_mut("2").unwrap() = [x, 0.0];
     };
+    // 1e-7 apart: too short for a line, and its ends not one place (1e-8), so not merged.
     at(&mut fc, 1e-7);
     assert_eq!(excused(&p, &rule, &fc), None);
     at(&mut fc, 2e-7);
-    assert!(excused(&p, &rule, &fc).is_some());
+    assert!(
+        excused(&p, &rule, &fc).is_some_and(|e| e.contains("solve to a curve with length")),
+        "{:?}",
+        excused(&p, &rule, &fc)
+    );
+    // FreeCAD's merge made by taking the line to 1e-9 mm: its ends one place (within 1e-8),
+    // its coincidence made, its solve clean, every curve and constraint kept
+    // (#se-a-merge-freecad-makes-by-collapsing).
+    at(&mut fc, 1e-9);
+    assert!(
+        excused(&p, &rule, &fc).is_some_and(|e| e.contains("only by taking n0000003 to 1e-9 mm")),
+        "{:?}",
+        excused(&p, &rule, &fc)
+    );
+    // Only a line's collapse: FreeCAD's curve, its ends as close, an arc, is no line taken to
+    // nothing.
+    // Its centre (5e-10, 1) puts both ends 1 mm off it, the arc between them about 1e-9 mm.
+    let mut arc = fc.clone();
+    arc.geometry[0].kind = "arc".to_owned();
+    arc.geometry[0].points.insert("3".to_owned(), [5e-10, 1.0]);
+    assert!(
+        curve_length(&arc.geometry[0]).is_some_and(|l| l <= 1e-7),
+        "{:?}",
+        curve_length(&arc.geometry[0])
+    );
+    assert_eq!(excused(&p, &rule, &arc), None);
+    // Not where its solve isn't clean, or a constraint of the case's or its coincidence is gone.
+    let mut worse = fc.clone();
+    worse.after = diagnosis(-2, &[1], &[], &[]);
+    assert_eq!(excused(&p, &rule, &worse), None);
+    let mut dropped = fc.clone();
+    dropped.constraints.pop();
+    assert_eq!(excused(&p, &rule, &dropped), None);
+}
+
+#[test]
+fn a_midpoint_a_merge_puts_at_its_own_lines_end_is_excused_only_where_freecads_clean_merge_collapses_the_line()
+ {
+    // two_lines' lone p0000006 held at n0000003's midpoint, merged onto n0000003's end
+    // p0000002: the midpoint would hold an end of its own line (#se-an-on-the-merge-makes-hold).
+    // FreeCAD's Symmetric of the line's ends about the point holds both ends there, so its
+    // merge solves only by taking the line to nothing.
+    let p = merge_of(
+        &["p0000006", "p0000002"],
+        &[r#"{"id": "k0000007", "type": "midpoint", "point": "p0000006", "line": "n0000003"}"#],
+    );
+    let rule = Rule::MergeHoldsOwn("k0000007".to_owned());
+    let mut fc = rolled_back_by_hand(&p);
+    // FreeCAD's solve, by hand: n0000003's end, n0000005's start, and the point all at
+    // (x, 0), n0000003 from (0, 0).
+    let solved = |fc: &mut FreecadEdited, x: f64| {
+        *fc.geometry[0].points.get_mut("2").unwrap() = [x, 0.0];
+        *fc.geometry[1].points.get_mut("1").unwrap() = [x, 0.0];
+        *fc.geometry[2].points.get_mut("1").unwrap() = [x, 0.0];
+    };
+    solved(&mut fc, 1e-9);
+    assert!(
+        excused(&p, &rule, &fc).is_some_and(|e| e.contains("only by taking n0000003 to 1e-9 mm")),
+        "{:?}",
+        excused(&p, &rule, &fc)
+    );
+    // The line 2e-7 mm long is a line: not excused.
+    solved(&mut fc, 2e-7);
+    assert_eq!(excused(&p, &rule, &fc), None);
+    // Its solve not clean, or the midpoint gone: not excused.
+    solved(&mut fc, 1e-9);
+    let mut worse = fc.clone();
+    worse.after = diagnosis(-3, &[], &[1], &[]);
+    assert_eq!(excused(&p, &rule, &worse), None);
+    let mut dropped = fc.clone();
+    dropped.constraints.retain(|c| c.kind != "Symmetric");
+    assert_eq!(excused(&p, &rule, &dropped), None);
+}
+
+#[test]
+fn a_merges_reference_value_is_compared_only_where_its_places_are() {
+    // two_lines' p0000006 (5, 5) merged onto p0000001 (0, 0), with a reference length of 1 on
+    // n0000003 and a driving one of 1 on n0000005, each its line's length as drawn.
+    let p = merge_of(
+        &["p0000006", "p0000001"],
+        &[
+            r#"{"id": "k0000007", "type": "length", "line": "n0000003", "value": 1, "driving": false}"#,
+            r#"{"id": "k0000008", "type": "length", "line": "n0000005", "value": 1, "driving": true}"#,
+        ],
+    );
+    let fc = rolled_back_by_hand(&p);
+    assert!(kept_but_merged(&p, &fc, false));
+    assert!(kept_but_merged(&p, &fc, true));
+    let valued = |fc: &FreecadEdited, driving: bool, value: f64| {
+        let mut fc = fc.clone();
+        fc.constraints
+            .iter_mut()
+            .find(|c| c.kind == "Distance" && c.driving == driving)
+            .unwrap()
+            .value = value;
+        fc
+    };
+    // The reference re-measured where a solve took n0000003's start to (5, 5): from there to
+    // (1, 0) is sqrt(16 + 25) mm, by hand. Without places, its constraints are kept; with
+    // them, a value off the drawing's isn't.
+    let remeasured = valued(&fc, false, libm::sqrt(41.0));
+    assert!(kept_but_merged(&p, &remeasured, false));
+    assert!(!kept_but_merged(&p, &remeasured, true));
+    // A driving value changed is never kept.
+    let driven = valued(&fc, true, 1.5);
+    assert!(!kept_but_merged(&p, &driven, false));
+    assert!(!kept_but_merged(&p, &driven, true));
 }
 
 #[test]
@@ -2058,5 +2166,81 @@ fn every_frame_varies_entry_is_still_a_generated_line_extend_moving_what_it_reco
         let recorded: Vec<&str> = f.moved.iter().map(|(id, _)| *id).collect();
         assert_eq!(modified, recorded, "{}", f.case);
         assert!(frame_pinned(&p, s, f), "{}", f.case);
+    }
+}
+
+#[test]
+fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7() {
+    // The line n1 along y = 0 from (0, 0) to (10, 0); the line n2 along it from (2, 0) to
+    // (8, 0), or 2e-7 above it; the upright n3 at x = 5; circles about (5, 3) of radius 3
+    // (touching n1), 3 − 9e-8 (touching, within 1e-7), and 3.5 (crossing it); a circle about
+    // (5, 8), radius 5 − 3 = 2 outside c1 (touching, 3 + 2 = 5 apart), and radius 8 inside it
+    // (8 − 3 = 5); the arc a1 on c1's circle; a circle about (9, 3), radius 3 (crossing c1,
+    // 4 apart).
+    let s = shape(
+        &[
+            ("o", [0.0, 0.0]),
+            ("t", [10.0, 0.0]),
+            ("u", [2.0, 0.0]),
+            ("v", [8.0, 0.0]),
+            ("u2", [2.0, 2e-7]),
+            ("v2", [8.0, 2e-7]),
+            ("w1", [5.0, -5.0]),
+            ("w2", [5.0, 5.0]),
+            ("k", [5.0, 3.0]),
+            ("m", [5.0, 8.0]),
+            ("q", [9.0, 3.0]),
+            ("a_s", [8.0, 3.0]),
+            ("a_e", [5.0, 6.0]),
+            ("j", [5.0, 5.0]),
+        ],
+        &[
+            ("n1", "line", &[(1, "o"), (2, "t")]),
+            ("n2", "line", &[(1, "u"), (2, "v")]),
+            ("n4", "line", &[(1, "u2"), (2, "v2")]),
+            ("n3", "line", &[(1, "w1"), (2, "w2")]),
+            ("n5", "line", &[(1, "u"), (2, "j")]),
+            ("c1", "circle", &[(3, "k")]),
+            ("c2", "circle", &[(3, "k")]),
+            ("c3", "circle", &[(3, "k")]),
+            ("c4", "circle", &[(3, "m")]),
+            ("c5", "circle", &[(3, "m")]),
+            ("c6", "circle", &[(3, "q")]),
+            ("a1", "arc", &[(1, "a_s"), (2, "a_e"), (3, "k")]),
+        ],
+        &[
+            ("c1", 3.0),
+            ("c2", 3.0 - 9e-8),
+            ("c3", 3.5),
+            ("c4", 2.0),
+            ("c5", 8.0),
+            ("c6", 3.0),
+            ("a1", 3.0),
+        ],
+    );
+    for (cutter, curve, touching) in [
+        // Two lines: along one another, or not.
+        ("n2", "n1", true),
+        ("n4", "n1", false),
+        ("n3", "n1", false),
+        // One end on it, the other off: a crossing.
+        ("n5", "n1", false),
+        // A line and a round, either way round.
+        ("c1", "n1", true),
+        ("n1", "c1", true),
+        ("c2", "n1", true),
+        ("c3", "n1", false),
+        ("n1", "c3", false),
+        // Two rounds: touching outside or inside, one circle, or crossing.
+        ("c4", "c1", true),
+        ("c5", "c1", true),
+        ("c1", "c5", true),
+        ("c1", "c4", true),
+        ("a1", "c1", true),
+        ("c6", "c1", false),
+        // Something it can't measure.
+        ("nothing", "n1", false),
+    ] {
+        assert_eq!(touches(&s, cutter, curve), touching, "{cutter} on {curve}");
     }
 }

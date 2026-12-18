@@ -8,10 +8,10 @@
 use super::draw;
 
 use silico_core::ErrorCode;
-use silico_core::document::SweepFeature;
+use silico_core::document::SketchFeature;
 use silico_core::document::{ElementId, FeatureId, OriginPlane};
 use silico_core::profile::{CurveKind, Edge, Loop, Profile, Region};
-use silico_core::sweep::{Measured, check_regions, check_result, unprofiled};
+use silico_core::sketch_feature::{Measured, check_regions, check_result, unprofiled};
 use silico_protocol::{Curve, MEASURE_PRECISION};
 
 fn fid(text: &str) -> FeatureId {
@@ -43,7 +43,7 @@ fn result(volume: f64) -> Measured {
     }
 }
 
-fn check(kind: SweepFeature, before: Measured, after: Measured) -> Result<(), silico_core::Error> {
+fn check(kind: SketchFeature, before: Measured, after: Measured) -> Result<(), silico_core::Error> {
     check_result(&fid(FEATURE), kind, &fid(BASE), &before, &after)
 }
 
@@ -54,7 +54,7 @@ fn the_precision_is_the_precise_measures_one_in_a_billion() {
 
 #[test]
 fn a_pad_or_revolve_adding_more_than_a_billionth_of_its_base_passes_and_no_more_is_refused() {
-    for kind in [SweepFeature::Pad, SweepFeature::Revolve] {
+    for kind in [SketchFeature::Pad, SketchFeature::Revolve] {
         // On 1000 mm³, a billionth is 1e-6 mm³: a hair over passes, a hair under doesn't.
         assert_eq!(check(kind, cube(), result(1000.0 + 1.01e-6)), Ok(()));
         let refused = check(kind, cube(), result(1000.0 + 0.99e-6)).unwrap_err();
@@ -78,7 +78,7 @@ fn a_pad_or_revolve_adding_more_than_a_billionth_of_its_base_passes_and_no_more_
 
 #[test]
 fn a_pocket_or_groove_removing_more_than_a_billionth_of_its_base_passes_and_no_more_is_refused() {
-    for kind in [SweepFeature::Pocket, SweepFeature::Groove] {
+    for kind in [SketchFeature::Pocket, SketchFeature::Groove] {
         assert_eq!(check(kind, cube(), result(1000.0 - 1.01e-6)), Ok(()));
         let refused = check(kind, cube(), result(1000.0 - 0.99e-6)).unwrap_err();
         assert_eq!(refused.code(), ErrorCode::KernelFailed);
@@ -106,7 +106,7 @@ fn the_answer_is_the_volumes_whatever_the_counts() {
         vertices: 10,
         ..cube()
     };
-    let refused = check(SweepFeature::Pad, cube(), scarred).unwrap_err();
+    let refused = check(SketchFeature::Pad, cube(), scarred).unwrap_err();
     assert_eq!(
         refused.message(),
         "pad p0000001 adds nothing to its base b0000001: the result's volume is the base's, 1000 mm³ (7 faces, 15 edges, and 10 vertices, against the base's 6, 12, and 8)"
@@ -125,10 +125,10 @@ fn the_answer_is_the_volumes_whatever_the_counts() {
         volume: 992.0,
         ..cube()
     };
-    assert_eq!(check(SweepFeature::Pocket, cube(), pocketed), Ok(()));
+    assert_eq!(check(SketchFeature::Pocket, cube(), pocketed), Ok(()));
     assert_eq!(
         check(
-            SweepFeature::Pad,
+            SketchFeature::Pad,
             pocketed,
             Measured {
                 volume: 1008.0,
@@ -137,7 +137,7 @@ fn the_answer_is_the_volumes_whatever_the_counts() {
         ),
         Ok(())
     );
-    let removes = check(SweepFeature::Groove, cube(), cube()).unwrap_err();
+    let removes = check(SketchFeature::Groove, cube(), cube()).unwrap_err();
     assert_eq!(
         removes.message(),
         "groove p0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³ (6 faces, 12 edges, and 8 vertices, against the base's 6, 12, and 8)"
@@ -157,15 +157,15 @@ fn the_precision_scales_with_the_base() {
         volume: 1e6,
         ..cube()
     };
-    assert!(check(SweepFeature::Pad, base, result(1e6 + 0.5e-3)).is_err());
-    assert_eq!(check(SweepFeature::Pad, base, result(1e6 + 2e-3)), Ok(()));
+    assert!(check(SketchFeature::Pad, base, result(1e6 + 0.5e-3)).is_err());
+    assert_eq!(check(SketchFeature::Pad, base, result(1e6 + 2e-3)), Ok(()));
     // Ten times the precision would refuse 5e-6 on the cube; a billionth passes it.
     assert_eq!(
-        check(SweepFeature::Pad, cube(), result(1000.0 + 5e-6)),
+        check(SketchFeature::Pad, cube(), result(1000.0 + 5e-6)),
         Ok(())
     );
     assert_eq!(
-        check(SweepFeature::Pocket, cube(), result(1000.0 - 5e-6)),
+        check(SketchFeature::Pocket, cube(), result(1000.0 - 5e-6)),
         Ok(())
     );
 }
@@ -176,8 +176,8 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         solids: n,
         ..result(1100.0)
     };
-    assert_eq!(check(SweepFeature::Pad, cube(), solids(1)), Ok(()));
-    let missed = check(SweepFeature::Pad, cube(), solids(2)).unwrap_err();
+    assert_eq!(check(SketchFeature::Pad, cube(), solids(1)), Ok(()));
+    let missed = check(SketchFeature::Pad, cube(), solids(2)).unwrap_err();
     assert_eq!(missed.code(), ErrorCode::KernelFailed);
     assert_eq!(missed.feature(), Some(FEATURE));
     assert_eq!(
@@ -188,7 +188,7 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         missed.suggestion(),
         Some("move the sketch or lengthen the pad, or pad it with no base")
     );
-    let revolve = check(SweepFeature::Revolve, cube(), solids(3)).unwrap_err();
+    let revolve = check(SketchFeature::Revolve, cube(), solids(3)).unwrap_err();
     assert_eq!(
         revolve.message(),
         "revolve p0000001 doesn't reach its base b0000001: the result is 3 solids"
@@ -197,7 +197,7 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         solids: 2,
         ..result(900.0)
     };
-    let pocket = check(SweepFeature::Pocket, cube(), cut).unwrap_err();
+    let pocket = check(SketchFeature::Pocket, cube(), cut).unwrap_err();
     assert_eq!(
         pocket.message(),
         "pocket p0000001 cuts its base b0000001 in two: the result is 2 solids"
@@ -207,7 +207,7 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         Some("move the sketch or shorten the pocket")
     );
     assert_eq!(
-        check(SweepFeature::Groove, cube(), Measured { solids: 4, ..cut })
+        check(SketchFeature::Groove, cube(), Measured { solids: 4, ..cut })
             .unwrap_err()
             .message(),
         "groove p0000001 cuts its base b0000001 in 4: the result is 4 solids"
@@ -218,13 +218,13 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         ..cube()
     };
     assert!(
-        check(SweepFeature::Pad, cube(), both)
+        check(SketchFeature::Pad, cube(), both)
             .unwrap_err()
             .message()
             .ends_with("the result is 2 solids")
     );
     // None: the kernel refuses an empty boolean first; refused here too.
-    for kind in SweepFeature::ALL {
+    for kind in SketchFeature::ALL {
         let none = check(
             kind,
             cube(),
@@ -248,7 +248,7 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
     // What to try, in each feature's words, when the result is no solid or several: a sweep
     // that adds was lost by OCCT with its base, one that cuts took all of its base; an M2
     // boolean's tool is to move or shrink for either, and to move when it parts its base.
-    use silico_core::sweep::check_boolean_change;
+    use silico_core::sketch_feature::check_boolean_change;
     use silico_protocol::BooleanOp;
     let lost = Measured {
         solids: 0,
@@ -257,19 +257,19 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
     };
     for (kind, advice) in [
         (
-            SweepFeature::Pad,
+            SketchFeature::Pad,
             "OCCT lost both shapes: move the sketch slightly",
         ),
         (
-            SweepFeature::Revolve,
+            SketchFeature::Revolve,
             "OCCT lost both shapes: move the sketch slightly",
         ),
         (
-            SweepFeature::Pocket,
+            SketchFeature::Pocket,
             "move the sketch or shorten the cut, so it leaves some of its base",
         ),
         (
-            SweepFeature::Groove,
+            SketchFeature::Groove,
             "move the sketch or shorten the cut, so it leaves some of its base",
         ),
     ] {
@@ -318,9 +318,9 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
 
 #[test]
 fn each_feature_knows_whether_it_adds() {
-    let adds: Vec<bool> = SweepFeature::ALL.iter().map(|k| k.adds()).collect();
+    let adds: Vec<bool> = SketchFeature::ALL.iter().map(|k| k.adds()).collect();
     assert_eq!(adds, [true, false, true, false, true, false, true, false]);
-    let words: Vec<&str> = SweepFeature::ALL.iter().map(|k| k.word()).collect();
+    let words: Vec<&str> = SketchFeature::ALL.iter().map(|k| k.word()).collect();
     assert_eq!(
         words,
         [
@@ -400,7 +400,7 @@ fn regions(regions: Vec<Region>) -> Profile {
     }
 }
 
-fn check_profile(kind: SweepFeature, profile: &Profile) -> Result<(), silico_core::Error> {
+fn check_profile(kind: SketchFeature, profile: &Profile) -> Result<(), silico_core::Error> {
     check_regions(&fid(FEATURE), kind, &fid("s0000001"), profile)
 }
 
@@ -409,7 +409,7 @@ fn a_pad_or_revolve_of_one_region_passes_with_holes_or_not() {
     let mut holed = square(1, 0.0, 10.0);
     holed.holes.push(round(5, 5.0).outer);
     for profile in [regions(vec![square(1, 0.0, 10.0)]), regions(vec![holed])] {
-        for kind in SweepFeature::ALL {
+        for kind in SketchFeature::ALL {
             assert_eq!(check_profile(kind, &profile), Ok(()), "{kind:?}");
         }
     }
@@ -418,7 +418,7 @@ fn a_pad_or_revolve_of_one_region_passes_with_holes_or_not() {
 #[test]
 fn a_pad_or_revolve_of_two_regions_is_refused_naming_every_outer_curve_and_their_total() {
     let two = regions(vec![square(1, 0.0, 10.0), square(5, 20.0, 10.0)]);
-    let refused = check_profile(SweepFeature::Pad, &two).unwrap_err();
+    let refused = check_profile(SketchFeature::Pad, &two).unwrap_err();
     assert_eq!(refused.code(), ErrorCode::InvalidInput);
     // The pad's own error; its elements the sketch's, since that's where the regions are.
     assert_eq!(refused.feature(), Some("p0000001"));
@@ -441,7 +441,7 @@ fn a_pad_or_revolve_of_two_regions_is_refused_naming_every_outer_curve_and_their
             "pad each region from its own sketch, or join them into one region; a pocket takes several"
         )
     );
-    let revolve = check_profile(SweepFeature::Revolve, &two).unwrap_err();
+    let revolve = check_profile(SketchFeature::Revolve, &two).unwrap_err();
     assert_eq!(revolve.elements_total(), 8);
     assert!(
         revolve
@@ -455,8 +455,8 @@ fn a_pad_or_revolve_of_two_regions_is_refused_naming_every_outer_curve_and_their
         )
     );
     // A pocket and a groove take both.
-    assert_eq!(check_profile(SweepFeature::Pocket, &two), Ok(()));
-    assert_eq!(check_profile(SweepFeature::Groove, &two), Ok(()));
+    assert_eq!(check_profile(SketchFeature::Pocket, &two), Ok(()));
+    assert_eq!(check_profile(SketchFeature::Groove, &two), Ok(()));
 }
 
 #[test]
@@ -466,8 +466,8 @@ fn a_sweep_or_sweep_cut_of_two_regions_is_refused_naming_every_outer_curve_and_t
     // message naming the type as the file writes it, the advice as a person says it.
     let two = regions(vec![square(1, 0.0, 10.0), square(5, 20.0, 10.0)]);
     for (kind, word, said) in [
-        (SweepFeature::PathSweep, "sweep", "sweep"),
-        (SweepFeature::PathSweepCut, "sweep_cut", "sweep cut"),
+        (SketchFeature::Sweep, "sweep", "sweep"),
+        (SketchFeature::SweepCut, "sweep_cut", "sweep cut"),
     ] {
         let refused = check_profile(kind, &two).unwrap_err();
         assert_eq!(refused.code(), ErrorCode::InvalidInput, "{kind:?}");
@@ -508,7 +508,7 @@ fn a_sweep_or_sweep_cut_of_two_regions_is_refused_naming_every_outer_curve_and_t
 fn freecads_four_circles_are_four_regions_named() {
     // testPD_TNPSketchPadMultipleSolids (commented out there): four separate circles r 15.
     let four = regions((0..4).map(|i| round(i + 1, 40.0 * i as f64)).collect());
-    let refused = check_profile(SweepFeature::Pad, &four).unwrap_err();
+    let refused = check_profile(SketchFeature::Pad, &four).unwrap_err();
     assert_eq!(
         refused.elements(),
         ["c0000001", "c0000002", "c0000003", "c0000004"]
@@ -531,7 +531,7 @@ fn a_profile_of_many_regions_names_the_first_hundred_curves_and_counts_them_all(
             .map(|i| square(4 * i + 1, 20.0 * i as f64, 10.0))
             .collect(),
     );
-    let refused = check_profile(SweepFeature::Pad, &many).unwrap_err();
+    let refused = check_profile(SketchFeature::Pad, &many).unwrap_err();
     assert_eq!(refused.elements().len(), 100);
     assert_eq!(refused.elements()[99], "c0000100");
     assert_eq!(refused.elements_total(), 120);
@@ -555,7 +555,7 @@ fn a_change_under_the_precision_is_said_as_the_change_and_the_limit() {
         volume: 8e15,
         ..cube()
     };
-    let refused = check(SweepFeature::Pocket, base, result(8e15 - 1.6e6)).unwrap_err();
+    let refused = check(SketchFeature::Pocket, base, result(8e15 - 1.6e6)).unwrap_err();
     assert_eq!(
         refused.message(),
         "pocket p0000001 removes nothing from its base b0000001 that its volume can tell: the 1600000 mm³ it removes is no more than the 8000000 mm³ (1e-9 of the base's volume) the volume is measured to (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
@@ -569,7 +569,7 @@ fn a_change_under_the_precision_is_said_as_the_change_and_the_limit() {
         refused.suggestion()
     );
     // No change at all keeps the words it had: the volume is the base's.
-    let same = check(SweepFeature::Pocket, base, result(8e15)).unwrap_err();
+    let same = check(SketchFeature::Pocket, base, result(8e15)).unwrap_err();
     assert!(same.message().contains("the result's volume is the base's"));
 }
 
@@ -579,7 +579,7 @@ fn an_m2_booleans_change_more_than_a_billionth_of_its_base_passes_and_no_more_is
     // is 1e-6 mm³. A cut and a common take from their base, a fuse adds to it: a hair over
     // the limit the right way passes, a hair under is refused, and the wrong way is refused
     // however far. `boolean_change_holds` agrees with `check_boolean_change` every time.
-    use silico_core::sweep::{boolean_change_holds, check_boolean_change};
+    use silico_core::sketch_feature::{boolean_change_holds, check_boolean_change};
     use silico_protocol::BooleanOp;
     for (op, sign) in [
         (BooleanOp::Cut, -1.0),
@@ -614,7 +614,7 @@ fn a_change_the_wrong_way_says_both_volumes() {
     // A fuse whose result measures less than its base, and a cut whose result measures
     // more, as a broken result or a forged reply would: refused by S7's rule, saying both
     // volumes and which way, not that they're the same. A sketch feature the same.
-    use silico_core::sweep::check_boolean_change;
+    use silico_core::sketch_feature::check_boolean_change;
     use silico_protocol::BooleanOp;
     let fused = check_boolean_change(
         &fid(FEATURE),
@@ -640,7 +640,7 @@ fn a_change_the_wrong_way_says_both_volumes() {
         cut.message(),
         "cut p0000001 removes nothing from its base b0000001: the result's volume, 1001 mm³, is more than the base's, 1000 mm³ (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
     );
-    let pad = check(SweepFeature::Pad, cube(), result(999.5)).unwrap_err();
+    let pad = check(SketchFeature::Pad, cube(), result(999.5)).unwrap_err();
     assert!(
         pad.message()
             .contains("the result's volume, 999.5 mm³, is less than the base's, 1000 mm³"),
@@ -670,7 +670,7 @@ fn an_m2_boolean_of_more_than_one_solid_is_refused_naming_itself_and_the_cause()
     // hand: a result of one solid passes, of two or more is refused, `kernel_failed`, in
     // the words Fable gave each operation.
     use silico_core::kernel::{ElementCounts, History};
-    use silico_core::sweep::check_boolean_solids;
+    use silico_core::sketch_feature::check_boolean_solids;
     use silico_protocol::BooleanOp;
     let history = |solids: u32| History {
         inputs: Vec::new(),
@@ -743,7 +743,7 @@ fn a_sweep_of_a_sketch_that_makes_no_profile_is_one_error_naming_it_however_many
     assert_eq!(refused.total(), 2);
     let error = unprofiled(
         &fid("g0000001"),
-        SweepFeature::Groove,
+        SketchFeature::Groove,
         &draw::feature(),
         &refused,
     );
@@ -775,7 +775,7 @@ fn a_sweep_of_a_sketch_that_makes_no_profile_is_one_error_naming_it_however_many
     let empty = draw::Draw::new().profile().unwrap_err();
     let error = unprofiled(
         &fid("p0000001"),
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &draw::feature(),
         &empty,
     );
@@ -800,7 +800,7 @@ fn a_sweep_of_a_sketch_that_makes_no_profile_is_one_error_naming_it_however_many
     assert_eq!((refused.errors().len(), refused.total()), (100, 102));
     let error = unprofiled(
         &fid("p0000001"),
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &draw::feature(),
         &refused,
     );
@@ -847,7 +847,7 @@ fn a_sweep_of_a_sketch_whose_profile_refusal_is_a_bug_carries_the_bugs_code_and_
     assert_eq!(refused.errors()[0].code(), ErrorCode::Internal);
     let error = unprofiled(
         &fid("p0000001"),
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &draw::feature(),
         &refused,
     );
@@ -876,7 +876,7 @@ fn a_cause_gives_each_of_its_different_advices_once() {
     assert_eq!(refused.total(), 6);
     let error = unprofiled(
         &fid("p0000001"),
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &draw::feature(),
         &refused,
     );
@@ -922,7 +922,7 @@ fn a_holes_cut_is_judged_by_s5_and_s7_in_a_holes_words() {
     // docs/ports/hole.md, 7.4: a hole's result must be one solid (S5) that removes more than
     // a billionth of its base (S7), each refusal `kernel_failed`, naming the hole, in a
     // hole's words and with a hole's advice. On the 1000 mm³ cube a billionth is 1e-6 mm³.
-    use silico_core::sweep::{check_hole_result, hole_result_holds};
+    use silico_core::sketch_feature::{check_hole_result, hole_result_holds};
     let hole = |after: Measured| {
         check_hole_result(&fid("h0000001"), &fid(BASE), &cube(), &after).unwrap_err()
     };
@@ -1008,7 +1008,7 @@ fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
     // or pocket is (S5, S7), each refusal `kernel_failed` naming the loft, its words the
     // loft's and its advice the loft's own, each case apart (review, M6.L3: only
     // `contains("loft")` held them). On the 1000 mm³ cube a billionth is 1e-6 mm³.
-    use silico_core::sweep::Sketched;
+    use silico_core::sketch_feature::Sketched;
     let refused = |adds: bool, after: Measured| {
         check_result(
             &fid("k0000001"),

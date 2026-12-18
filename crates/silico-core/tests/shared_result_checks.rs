@@ -2,7 +2,7 @@
 //! key, so a step shared by features alike (its key holds no ID), or had from memory or the
 //! cache, was checked for the wrong feature or not at all. Each check is now the feature's,
 //! decided when its outcome is, from its solid's stored measures and its base's. Its two
-//! proofs, then each path (fresh, warm in memory, the disk cache) for a sweep feature's
+//! proofs, then each path (fresh, warm in memory, the disk cache) for a sketch feature's
 //! no-op refusal: the same refusal, in the feature's own words, once.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::model::WAIT;

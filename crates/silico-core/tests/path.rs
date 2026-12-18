@@ -9,7 +9,7 @@ use silico_core::ErrorCode;
 use silico_core::document::OriginPlane;
 use silico_core::path::{Placed, place};
 use silico_core::profile::{Chain, Region};
-use silico_protocol::vec3::{cross, dot, normalize, sub};
+use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
 
 use super::draw::{Draw, close, messages, sweeping};
@@ -544,15 +544,65 @@ fn quarter(r: f64) -> Draw {
 
 #[test]
 fn a_profile_past_an_arcs_axis_is_refused_naming_the_arc_radius_and_reach_s12_s12c() {
+    // S12: the disc r 5 about the path's start reaches 5 toward the centre of the arc r 3,
+    // 2 past its axis.
     let s12 = follow(&quarter(3.0), &disc(0.0, 0.0, 5.0)).unwrap_err();
     assert!(
-        s12.contains("(radius 3 mm), reaches 5 mm toward its centre, past the arc's axis"),
+        s12.contains(
+            "(radius 3 mm), reaches 2 mm past the arc's axis, where it would move backward through its own plane"
+        ),
         "{s12}"
     );
+    // S12c: the square to x 11 reaches 11 toward the centre of the arc r 5, 6 past its axis.
     let s12c = follow(&quarter(5.0), &square(1.0, -5.0, 11.0, 5.0)).unwrap_err();
     assert!(
-        s12c.contains("(radius 5 mm), reaches 11 mm toward its centre"),
+        s12c.contains("(radius 5 mm), reaches 6 mm past the arc's axis"),
         "{s12c}"
+    );
+}
+
+#[test]
+fn a_profile_wholly_past_an_arcs_axis_is_refused_s12d() {
+    // S12d (the M6 milestone review's port case, Fable's ruling FQ1a): the square x 25 to 29
+    // beside the quarter arc r 20 about (20, 0), wholly past its axis, x 20, so the turn
+    // carries every point of it down, backward through its own plane. It reaches 29 − 20 = 9
+    // past the axis. (FreeCAD 1.1.3 builds it valid, 56π: a recorded parity gap,
+    // docs/ports/sweep.md, section 2.)
+    let wholly = refused(&quarter(20.0), &square(25.0, -2.0, 29.0, 2.0));
+    assert_eq!(wholly.code(), ErrorCode::InvalidInput);
+    assert_eq!(wholly.parameter(), Some("path"));
+    assert_eq!(
+        wholly.message(),
+        "the profile, carried along arc a0000004 (radius 20 mm), reaches 9 mm past the arc's axis, where it would move backward through its own plane"
+    );
+    assert_eq!(wholly.elements(), ["s0000002.sketch.Edge.a0000004"]);
+    assert_eq!(
+        wholly.suggestion(),
+        Some(
+            "give the arc a larger radius, or keep the profile nearer the path on the arc's inside"
+        )
+    );
+    // After a line up 10, the arc r 20 about (20, 10): carried up first, the square is past
+    // the arc's axis, x 20, by the same 9 when it turns.
+    let mut d = on_xz(Draw::new());
+    let (start, joint, centre, end) = (
+        d.point(0.0, 0.0),
+        d.point(0.0, 10.0),
+        d.point(20.0, 10.0),
+        d.point(20.0, 30.0),
+    );
+    d.line(&start, &joint);
+    let arc_id = d.arc(&centre, &end, &joint);
+    let after_line = refused(&d, &square(25.0, -2.0, 29.0, 2.0));
+    assert_eq!(
+        after_line.message(),
+        format!(
+            "the profile, carried along arc {arc_id} (radius 20 mm), reaches 9 mm past the arc's axis, where it would move backward through its own plane"
+        )
+    );
+    assert_eq!(
+        after_line.elements(),
+        [format!("s0000002.sketch.Edge.{arc_id}")]
     );
 }
 
@@ -609,8 +659,9 @@ fn past_axis(message: &str, arc: &str, radius: &str) -> f64 {
     let prefix = format!("the profile, carried along arc {arc} (radius {radius}");
     assert!(message.starts_with(&prefix), "{message}");
     assert!(
-        message
-            .ends_with(" mm toward its centre, past the arc's axis: the sweep would cross itself"),
+        message.ends_with(
+            " mm past the arc's axis, where it would move backward through its own plane"
+        ),
         "{message}"
     );
     let reach: f64 = message
@@ -645,14 +696,14 @@ fn each_arc_of_an_s_curve_is_checked_on_its_own_side_s14() {
     assert!(follow(&s14, &square(1.0, -1.0, 3.0, 1.0)).is_ok());
     assert!(follow(&s14, &square(-3.0, -1.0, -1.0, 1.0)).is_ok());
     // At r 2.5 the square reaches 3 toward the first arc's centre, and the mirrored square
-    // 3 toward the second's, which turns the other way.
+    // 3 toward the second's, which turns the other way: each 3 − 2.5 = 0.5 past its axis.
     let (tight, first, second) = s_curve(2.5);
     for (profile, arc_id) in [
         (square(1.0, -1.0, 3.0, 1.0), first),
         (square(-3.0, -1.0, -1.0, 1.0), second),
     ] {
         let refused = follow(&tight, &profile).unwrap_err();
-        assert_eq!(past_axis(&refused, &arc_id, "2.5"), 3.0, "{refused}");
+        assert_eq!(past_axis(&refused, &arc_id, "2.5"), 0.5, "{refused}");
     }
 }
 
@@ -663,7 +714,8 @@ fn the_stress_tests_sweep064_a_slot_past_a_34_degree_arcs_axis_is_refused() {
     // arcs r 1.186 and two lines) with a square hole, on a plane through the path's start,
     // and an arc r 2.683 through 34°. Each sketch is drawn in its plane's frame; the profile
     // reaches 0.46337 past the arc's axis, 3.1465546 toward its centre (the hand checker's
-    // reaches_past_axis on the same numbers: 3.146554590625047).
+    // reaches_past_axis on the same numbers: 3.146554590625047), less the arc's radius, its
+    // start's distance from its centre.
     let o = [14.258208276325334, 17.124436505849225, 14.484871033162648];
     let n = [0.4196413069782161, 0.8803557867023731, -0.2210765982578445];
     let x = [
@@ -747,7 +799,8 @@ fn the_stress_tests_sweep064_a_slot_past_a_34_degree_arcs_axis_is_refused() {
     .unwrap_err();
     assert_eq!(refused.code(), ErrorCode::InvalidInput);
     let reach = past_axis(refused.message(), &arc_id, "2.6831805579619");
-    assert!(close(reach, 3.146554590625047, 1e-9), "{reach}");
+    let radius = norm(sub(o, centre));
+    assert!(close(reach, 3.146554590625047 - radius, 1e-9), "{reach}");
 }
 
 // --- Fixed ------------------------------------------------------------------------------
@@ -1214,7 +1267,7 @@ fn a_closed_path_placed_at_an_arcs_end_carries_the_profile_round_to_that_arc_las
     d.arc(&c, &left_low, &bottom);
     d.line(&bottom, &start);
     let refused = follow(&d, &disc(2.0, 0.0, 2.5)).unwrap_err();
-    assert_eq!(past_axis(&refused, &first, "2"), 2.5, "{refused}");
+    assert_eq!(past_axis(&refused, &first, "2"), 0.5, "{refused}");
 }
 
 #[test]
@@ -1237,7 +1290,7 @@ fn a_closed_path_placed_at_its_largest_arcs_end_is_carried_from_there_to_its_sma
     d.line(&top_left, &left_low);
     let last = d.arc(&c, &left_low, &start);
     let refused = follow(&d, &disc(3.0, 0.0, 1.5)).unwrap_err();
-    assert_eq!(past_axis(&refused, &last, "1"), 1.5, "{refused}");
+    assert_eq!(past_axis(&refused, &last, "1"), 0.5, "{refused}");
     // A disc r 0.9 stays clear of all three axes, and is kept.
     assert!(follow(&d, &disc(3.0, 0.0, 0.9)).is_ok());
 }
@@ -1350,4 +1403,117 @@ fn a_chain_or_region_not_as_the_profile_makes_them_is_an_internal_error() {
     let mut empty = profile.clone();
     empty.outer.curves.clear();
     internal(&path, &empty);
+}
+
+// --- The kernel's caps (section 7, *The kernel's caps*) ----------------------------------
+
+/// The regular `n`-gon of circumradius `r` about (cx, 0), its first corner on +x, drawn
+/// into `d`.
+fn draw_polygon(d: &mut Draw, n: usize, cx: f64, r: f64) {
+    let points: Vec<String> = (0..n)
+        .map(|k| {
+            let a = 2.0 * PI * k as f64 / n as f64;
+            d.point(cx + r * libm::cos(a), r * libm::sin(a))
+        })
+        .collect();
+    for k in 0..n {
+        d.line(&points[k], &points[(k + 1) % n]);
+    }
+}
+
+/// The `n`-gon of circumradius 5 on XY as the profile's one region.
+fn polygon(n: usize) -> Region {
+    let mut d = Draw::new();
+    draw_polygon(&mut d, n, 0.0, 5.0);
+    region(&d)
+}
+
+/// `m` collinear lines of 1 mm on XZ up from (0, z0).
+fn lines_up(m: usize, z0: f64) -> Draw {
+    let mut d = on_xz(Draw::new());
+    let points: Vec<String> = (0..=m).map(|i| d.point(0.0, z0 + i as f64)).collect();
+    for i in 0..m {
+        d.line(&points[i], &points[i + 1]);
+    }
+    d
+}
+
+fn assert_capped(error: &silico_core::Error, parameter: &str, message: &str, suggestion: &str) {
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error}");
+    assert_eq!(error.feature(), Some(super::draw::FEATURE));
+    assert_eq!(error.parameter(), Some(parameter), "{error}");
+    assert_eq!(error.message(), message);
+    assert!(error.elements().is_empty(), "{:?}", error.elements());
+    assert_eq!(error.suggestion(), Some(suggestion));
+}
+
+#[test]
+fn a_sweep_past_the_kernels_caps_is_refused_before_the_kernel_naming_the_sketch() {
+    // The M6 milestone review's sweep (R9-M): a profile of 250 lines along 250 collinear
+    // lines, 62,500 side faces, crashed the kernel worker after 33 s on every rebuild. The
+    // path's cap, 100 curves, refuses it first.
+    assert_capped(
+        &refused(&lines_up(250, 0.0), &polygon(250)),
+        "path",
+        "the path, sketch s0000002, has 250 curves, more than the 100 a sweep follows",
+        "draw the path with at most 100 curves",
+    );
+    // 101 × 10 = 1010 side faces, past the 1000.
+    assert_capped(
+        &refused(&lines_up(10, 0.0), &polygon(101)),
+        "path",
+        "the profile's 101 curves along the path's 10, sketch s0000002, would make 1010 side faces, more than the 1000 a sweep makes",
+        "draw the path or the profile with fewer curves",
+    );
+    assert_capped(
+        &refused(&lines_up(3, 0.0), &polygon(500)),
+        "path",
+        "the profile's 500 curves along the path's 3, sketch s0000002, would make 1500 side faces, more than the 1000 a sweep makes",
+        "draw the path or the profile with fewer curves",
+    );
+    let too_many_edges = |error: &silico_core::Error| {
+        assert_capped(
+            error,
+            "sketch",
+            "the profile, sketch s0000001, has 501 curves, more than the 500 a sweep along a path sweeps",
+            "draw the profile with at most 500 curves",
+        );
+    };
+    too_many_edges(&refused(&lines_up(1, 0.0), &polygon(501)));
+    // The profile's caps come first: 501 curves along 250 is the profile's refusal.
+    too_many_edges(&refused(&lines_up(250, 0.0), &polygon(501)));
+    // Every loop's curves count: a square with a 497-gon hole has 501.
+    let mut holed = Draw::new();
+    holed.rectangle(-10.0, -10.0, 10.0, 10.0);
+    draw_polygon(&mut holed, 497, 0.0, 5.0);
+    let holed = region(&holed);
+    assert_eq!(holed.holes.len(), 1);
+    too_many_edges(&refused(&lines_up(1, 0.0), &holed));
+    // The caps come before the path's placement: a path of 250 lines off the profile's
+    // plane, which the placement refuses at 100, is refused for its curves.
+    assert!(
+        follow(&lines_up(100, 5.0), &polygon(4))
+            .unwrap_err()
+            .starts_with("the path doesn't start on the profile's plane"),
+    );
+    assert_eq!(
+        refused(&lines_up(250, 5.0), &polygon(4)).message(),
+        "the path, sketch s0000002, has 250 curves, more than the 100 a sweep follows"
+    );
+}
+
+#[test]
+fn a_sweep_at_the_kernels_caps_is_placed() {
+    for (edges, curves) in [(500, 2), (100, 10), (10, 100), (500, 1), (4, 100)] {
+        let placed = follow(&lines_up(curves, 0.0), &polygon(edges))
+            .unwrap_or_else(|e| panic!("{edges} × {curves}: {e}"));
+        assert_eq!(placed.path.curves.len(), curves, "{edges} × {curves}");
+        assert_eq!(placed.placement, 0.0);
+    }
+    // A square with a 496-gon hole beside the path's start is 500 curves; along 2 lines,
+    // 1000 side faces.
+    let mut holed = Draw::new();
+    holed.rectangle(-10.0, -10.0, 20.0, 10.0);
+    draw_polygon(&mut holed, 496, 10.0, 5.0);
+    assert!(follow(&lines_up(2, 0.0), &region(&holed)).is_ok());
 }

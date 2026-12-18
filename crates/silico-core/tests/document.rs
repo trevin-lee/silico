@@ -783,13 +783,13 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             },
             hand: silico_core::document::HelixHand::Left,
         },
-        Operation::PathSweep {
+        Operation::Sweep {
             base: None,
             sketch: id("00000000"),
             path: id("00000001"),
             orientation: silico_core::document::SweepOrientation::Follow,
         },
-        Operation::PathSweepCut {
+        Operation::SweepCut {
             base: id("00000000"),
             sketch: id("00000000"),
             path: id("00000001"),
@@ -811,7 +811,7 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
     }
     assert_eq!(primitives, silico_core::naming::PrimitiveKind::ALL.len());
     // And every feature's word in its elements' names, an operation's too (N8), and a
-    // sketch's and a sweep feature's (M3.6, S4): the type the file writes, from what the
+    // sketch's and a sketch feature's (M3.6, S4): the type the file writes, from what the
     // feature is. A plane has no elements, so no word: it's named by its ID alone. A draft's
     // word is its type too, but no name writes it, nor reads it: its elements keep its
     // base's names (docs/ports/draft.md, section 7.5).

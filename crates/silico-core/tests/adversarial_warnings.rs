@@ -13,8 +13,8 @@
 //! - By hand: a kilometre out a double's spacing is 2^-33 mm (1.16e-10), so 1e6 − 6e-8 is
 //!   515 spacings below 1e6 (5.995389074087143e-8 apart) and 1e6 − 1e-7 is 859
 //!   (1.00000761449337e-7 apart).
-//! - The error contract's convention (`profile.rs`, `sweep.rs`, `constraints_redundant`): a
-//!   list of elements is its first `PROBLEMS_LISTED`, and `elements_total` counts them all.
+//! - The error contract's convention (`profile.rs`, `sketch_feature.rs`, `constraints_redundant`):
+//!   a list of elements is its first `PROBLEMS_LISTED`, and `elements_total` counts them all.
 //! - The property test's reference is every pair of ends compared directly, √(dx² + dy²)
 //!   < 1e-7 (the design's rule), closed transitively into clusters, sorted by their least
 //!   point ID: no sweep, no union-find, no selection.

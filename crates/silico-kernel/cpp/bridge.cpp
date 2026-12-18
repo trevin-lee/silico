@@ -2,6 +2,7 @@
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
+#include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
 #include "silico-kernel/src/lib.rs.h"
@@ -2324,25 +2325,115 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 }
 
 namespace {
-// Of the points of `offset` sampled, the distance to `surface` (projected by `onto`, made for
-// it once) furthest from `thickness`, or NaN if any has none. The points are the offset face's
-// own surface at the middle of its UV bounds and at the ends and middle of each edge's curve
-// on it: on its surface exactly, as a vertex's or an edge's 3D point, within their tolerances,
-// needn't be. Every point of a true offset lies `thickness` from its face's surface; a face
-// offset through its centre of curvature doesn't, in part or whole (a frustum's past its apex
-// only near the end it closes at, which its edges reach).
-double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
-                      double thickness) {
-  double worst = thickness;
+// The surface a face's offset is measured against, the bounds its projector searches, and
+// which of those bounds are ends. The face's surface as OCCT carries it on past the face
+// where the intersection join, or a removed face's cap, extends an offset face
+// (BRepOffset_Tool's EnlargeGeometry):
+// - a plane, cylinder, cone, sphere, or torus, trimmed or not, is measured against the whole
+//   surface, which OCCT projects onto exactly (a rectangular trim's basis is what OCCT
+//   extends): a sweep's walls along an arc are cylinders and cones trimmed to it, whose
+//   offsets carried past the trim had no nearest point on it at all (the analytic projection
+//   keeps only the feet inside its bounds). A cone is measured against its face's own nappe,
+//   bounded at its apex, past which OCCT never extends it: its other nappe isn't the face's,
+//   and near the apex lies nearer than the face to an offset outward from it. None of their
+//   bounds is an end (a sphere's poles aren't; the others' are infinite, periodic, or the
+//   apex).
+// - any other surface (a B-spline patch: a loft's wall, a fillet's blend; an extrusion or a
+//   revolution, which may be unbounded and can't be searched whole) as the face holds it: its
+//   bounds are ends where it isn't closed (a periodic or closed direction's bounds are a seam,
+//   and OCCT extends neither). An infinite bound (2e100) is never within the confusion of a
+//   foot.
+struct MeasuredSurface {
+  Handle(Geom_Surface) surface;
+  double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
+  // Whether the bounds in u, and in v, are ends.
+  bool u_ends = false, v_ends = false;
+
+  // Whether (u, v) lies on an end, within OCCT's parametric confusion.
+  bool at_end(double u, double v) const {
+    auto at = [](double t, double bound) {
+      return std::fabs(t - bound) <= Precision::PConfusion();
+    };
+    return (u_ends && (at(u, u_first) || at(u, u_last))) ||
+           (v_ends && (at(v, v_first) || at(v, v_last)));
+  }
+};
+
+MeasuredSurface measured_surface(const TopoDS_Face &face) {
+  MeasuredSurface measured;
+  const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+  Handle(Geom_Surface) basis = surface;
+  for (Handle(Geom_RectangularTrimmedSurface) trimmed =
+           Handle(Geom_RectangularTrimmedSurface)::DownCast(basis);
+       !trimmed.IsNull(); trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) {
+    basis = trimmed->BasisSurface();
+  }
+  if (basis->IsKind(STANDARD_TYPE(Geom_ElementarySurface))) {
+    measured.surface = basis;
+    basis->Bounds(measured.u_first, measured.u_last, measured.v_first, measured.v_last);
+    if (const Handle(Geom_ConicalSurface) cone = Handle(Geom_ConicalSurface)::DownCast(basis);
+        !cone.IsNull()) {
+      // The apex's v, as OCCT's own projection onto a cone takes it (Extrema_ExtPElS); a
+      // trim's parameters are its basis's.
+      const double apex = -cone->RefRadius() / std::sin(cone->SemiAngle());
+      double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
+      BRepTools::UVBounds(face, u_min, u_max, v_min, v_max);
+      if ((v_min + v_max) / 2 >= apex) {
+        measured.v_first = apex;
+      } else {
+        measured.v_last = apex;
+      }
+    }
+    return measured;
+  }
+  measured.surface = surface;
+  surface->Bounds(measured.u_first, measured.u_last, measured.v_first, measured.v_last);
+  measured.u_ends = !surface->IsUClosed();
+  measured.v_ends = !surface->IsVClosed();
+  return measured;
+}
+
+// What was measured of an offset face's points sampled against the surface of its face
+// (projected by `onto`, made for `measured` once): its own surface at the middle of its UV
+// bounds and at the ends and middle of each edge's curve on it (on its surface exactly, as a
+// vertex's or an edge's 3D point, within their tolerances, needn't be). Of the points whose
+// nearest point on the surface isn't on one of its ends, the distance furthest from
+// `thickness` (NaN if any has no nearest point; `thickness` if there are none); and of those
+// whose nearest point is on an end, the least distance (infinite if none), and how many.
+// Every point of a true offset lies `thickness` from its face's surface; a face offset
+// through its centre of curvature doesn't, in part or whole (a frustum's past its apex only
+// near the end it closes at, which its edges reach), and lies nearer. Rust decides from these
+// (thick.rs, `offsets_off`).
+struct Reading {
+  double distance = 0;
+  double nearest_past_end = std::numeric_limits<double>::infinity();
+  uint32_t samples = 0;
+  uint32_t past_end = 0;
+};
+
+Reading read_offset(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
+                    const MeasuredSurface &measured, double thickness) {
+  Reading reading;
+  reading.distance = thickness;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
   auto take = [&](double u, double v) {
+    ++reading.samples;
     onto.Perform(own->Value(u, v));
-    const double d =
-        onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
-    if (std::isnan(d) || std::isnan(worst)) {
-      worst = std::numeric_limits<double>::quiet_NaN();
-    } else if (std::fabs(d - thickness) > std::fabs(worst - thickness)) {
-      worst = d;
+    double d = std::numeric_limits<double>::quiet_NaN();
+    if (onto.NbPoints() > 0) {
+      d = onto.LowerDistance();
+      double foot_u = 0, foot_v = 0;
+      onto.LowerDistanceParameters(foot_u, foot_v);
+      if (measured.at_end(foot_u, foot_v)) {
+        ++reading.past_end;
+        reading.nearest_past_end = std::min(reading.nearest_past_end, d);
+        return;
+      }
+    }
+    if (std::isnan(d) || std::isnan(reading.distance)) {
+      reading.distance = std::numeric_limits<double>::quiet_NaN();
+    } else if (std::fabs(d - thickness) > std::fabs(reading.distance - thickness)) {
+      reading.distance = d;
     }
   };
   double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
@@ -2360,7 +2451,7 @@ double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &ont
       take(uv.X(), uv.Y());
     }
   }
-  return worst;
+  return reading;
 }
 
 // OCCT's BRepOffset_Error by name, as OffsetStatus numbers them, so a reordering of OCCT's
@@ -2502,16 +2593,12 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   const ShapeMap &result_faces = maps.kinds[static_cast<uint8_t>(Kind::Face)];
   const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
-    const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
-    // One projector for the face's surface, over all of it, its grid built once.
-    double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
-    surface->Bounds(u_first, u_last, v_first, v_last);
+    const MeasuredSurface measured = measured_surface(TopoDS::Face(all(i)));
+    // One projector for the surface, its grid built once, at OCCT's confusion tolerance, as
+    // the projector made for one point takes it (the bounded Init's default is PConfusion).
     GeomAPI_ProjectPointOnSurf onto;
-    // At OCCT's confusion tolerance, as the projector made for one point takes it (the bounded
-    // Init's default is PConfusion). It only bounds how far outside a bounded surface's
-    // parameters a foot may fall: on the planes, cylinders, cones, spheres, and tori Silico's
-    // sketches make, unbounded or periodic, it changes nothing.
-    onto.Init(surface, u_first, u_last, v_first, v_last, Precision::Confusion());
+    onto.Init(measured.surface, measured.u_first, measured.u_last, measured.v_first,
+              measured.v_last, Precision::Confusion());
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
@@ -2519,14 +2606,15 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
         continue;
       }
       const TopoDS_Face &offset = TopoDS::Face(made);
-      const double distance = worst_distance(offset, onto, thickness);
-      GProp_GProps measured;
-      BRepGProp::SurfaceProperties(offset, measured);
+      const Reading reading = read_offset(offset, onto, measured, thickness);
+      GProp_GProps properties;
+      BRepGProp::SurfaceProperties(offset, properties);
       Bnd_Box box;
       BRepBndLib::Add(offset, box);
       const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
-      offsets.push_back(
-          FaceDistance{static_cast<uint32_t>(i), distance, measured.Mass(), diagonal});
+      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), reading.distance,
+                                     reading.nearest_past_end, reading.samples,
+                                     reading.past_end, properties.Mass(), diagonal});
     }
   }
   return std::make_unique<Shape>(Shape{result});
@@ -2639,34 +2727,25 @@ const Shape &Loft::section(uint32_t k) const {
 }
 
 namespace {
-// A loft's history (docs/ports/loft.md, section 3), section k as input k, numbered in its own
-// shape's TopExp::MapShapes order. Ruled (OCCT rules two sections however it's asked), each
-// section's edges and vertices are the walls' own: an edge generates the walls it bounds,
-// and a vertex the side edges that end at it, read from the result's boundaries, since
-// OCCT's Generated gives every wall of an edge's column, the spans it doesn't bound too.
-// Smoothed, a middle section has no element in the result and the end sections' edges are
-// rebuilt: each edge and vertex generates what OCCT's Generated gives, the one wall and side
-// edge of its column. The first section's face is modified into the first end face and the
-// last generates the last (a closed loft has none). For each element, `Kept` comes first.
-void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> &sections,
-                  const silico_loft::LoftBuild &built, rust::Vec<HistoryEntry> &history) {
+// A loft's history (docs/ports/loft.md, sections 3 and 7), section k as input k, numbered in
+// its own shape's TopExp::MapShapes order: facts only (ARCHITECTURE.md, Process model). For
+// each element, `Kept` comes first, where the result has it. The first section's face is
+// modified into the first end face and the last generates the last (a closed loft has
+// none). Built ruled (as Rust says: OCCT rules two sections however it's asked), that's all:
+// every section edge and vertex is the result's own, and the walls and side edges each
+// bounds are the core's to read from the result's topology (History::paired_loft), since
+// OCCT's Generated gives a ruled edge every wall of its column, the spans it doesn't bound
+// too. Smoothed, a middle section has no element in the result and the end sections' edges
+// are rebuilt: each edge and vertex generates what OCCT's Generated gives, the one wall and
+// side edge of its column.
+void loft_history(const silico_loft::LoftInput &input, bool built_ruled,
+                  const std::vector<Shape> &sections, const silico_loft::LoftBuild &built,
+                  rust::Vec<HistoryEntry> &history) {
   const ResultMaps maps(built.solid);
   const ShapeMap &result_vertices = maps.kinds[0];
   const ShapeMap &result_edges = maps.kinds[1];
   const ShapeMap &result_faces = maps.kinds[2];
   const size_t n = sections.size();
-  const bool ruled = input.ruled || n == 2;
-  ShapeMap section_edges;
-  for (const Shape &section : sections) {
-    TopExp::MapShapes(section.shape, TopAbs_EDGE, section_edges);
-  }
-  TopTools_IndexedDataMapOfShapeListOfShape edge_faces, vertex_edges;
-  TopExp::MapShapesAndAncestors(built.solid, TopAbs_EDGE, TopAbs_FACE, edge_faces);
-  TopExp::MapShapesAndAncestors(built.solid, TopAbs_VERTEX, TopAbs_EDGE, vertex_edges);
-  auto is_end = [&](const TopoDS_Shape &face) {
-    return (!built.first_face.IsNull() && face.IsSame(built.first_face)) ||
-           (!built.last_face.IsNull() && face.IsSame(built.last_face));
-  };
   // Each of `outputs` that the result has, once, in the result's order.
   auto in_result = [](const ShapeMap &result, const TopTools_ListOfShape &outputs) {
     std::vector<int> found;
@@ -2678,6 +2757,16 @@ void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> 
     }
     std::sort(found.begin(), found.end());
     return found;
+  };
+  // What OCCT's makers say `source` generated, of the result's `kind`, each at its place.
+  auto generated = [&](const TopoDS_Shape &source, const ShapeMap &result) {
+    TopTools_ListOfShape outputs;
+    for (const auto &maker : built.makers) {
+      for (const TopoDS_Shape &output : maker->Generated(source)) {
+        outputs.Append(output);
+      }
+    }
+    return in_result(result, outputs);
   };
   for (size_t k = 0; k < n; ++k) {
     const uint32_t in = static_cast<uint32_t>(k);
@@ -2705,62 +2794,33 @@ void loft_history(const silico_loft::LoftInput &input, const std::vector<Shape> 
       }
     }
     for (int i = 1; i <= edges.Extent(); ++i) {
-      const TopoDS_Shape &edge = edges(i);
-      if (const int kept = result_edges.FindIndex(edge)) {
+      if (const int kept = result_edges.FindIndex(edges(i))) {
         push(Kind::Edge, i, Relation::Kept, Kind::Edge, kept, 0);
       }
-      TopTools_ListOfShape walls;
-      if (ruled) {
-        if (const int at = edge_faces.FindIndex(edge)) {
-          for (const TopoDS_Shape &face : edge_faces(at)) {
-            if (!is_end(face)) {
-              walls.Append(face);
-            }
-          }
+      if (!built_ruled) {
+        uint32_t position = 0;
+        for (int wall : generated(edges(i), result_faces)) {
+          push(Kind::Edge, i, Relation::Generated, Kind::Face, wall, ++position);
         }
-      } else {
-        for (const auto &maker : built.makers) {
-          for (const TopoDS_Shape &face : maker->Generated(edge)) {
-            walls.Append(face);
-          }
-        }
-      }
-      uint32_t position = 0;
-      for (int wall : in_result(result_faces, walls)) {
-        push(Kind::Edge, i, Relation::Generated, Kind::Face, wall, ++position);
       }
     }
     for (int i = 1; i <= vertices.Extent(); ++i) {
-      const TopoDS_Shape &vertex = vertices(i);
-      if (const int kept = result_vertices.FindIndex(vertex)) {
+      if (const int kept = result_vertices.FindIndex(vertices(i))) {
         push(Kind::Vertex, i, Relation::Kept, Kind::Vertex, kept, 0);
       }
-      TopTools_ListOfShape sides;
-      if (ruled) {
-        if (const int at = vertex_edges.FindIndex(vertex)) {
-          for (const TopoDS_Shape &edge : vertex_edges(at)) {
-            if (!section_edges.Contains(edge)) {
-              sides.Append(edge);
-            }
-          }
+      if (!built_ruled) {
+        uint32_t position = 0;
+        for (int side : generated(vertices(i), result_edges)) {
+          push(Kind::Vertex, i, Relation::Generated, Kind::Edge, side, ++position);
         }
-      } else {
-        for (const auto &maker : built.makers) {
-          for (const TopoDS_Shape &edge : maker->Generated(vertex)) {
-            sides.Append(edge);
-          }
-        }
-      }
-      uint32_t position = 0;
-      for (int side : in_result(result_edges, sides)) {
-        push(Kind::Vertex, i, Relation::Generated, Kind::Edge, side, ++position);
       }
     }
   }
 }
 } // namespace
 
-std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &end) {
+std::unique_ptr<Shape> Loft::build(bool built_ruled, rust::Vec<HistoryEntry> &history,
+                                   LoftEnd &end) {
   const silico_loft::LoftBuild built = silico_loft::build_loft(impl_->input);
   end.chain = static_cast<uint32_t>(built.chain);
   end.status = loft_status(built.status);
@@ -2776,7 +2836,7 @@ std::unique_ptr<Shape> Loft::build(rust::Vec<HistoryEntry> &history, LoftEnd &en
     break;
   }
   end.kind = LoftEndKind::Built;
-  loft_history(impl_->input, impl_->sections, built, history);
+  loft_history(impl_->input, built_ruled, impl_->sections, built, history);
   return std::make_unique<Shape>(Shape{built.solid});
 }
 
@@ -2829,46 +2889,39 @@ std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> fac
   const gp_Dir pull(how.pull.x, how.pull.y, how.pull.z);
   const gp_Pln neutral(gp_Pnt(how.point.x, how.point.y, how.point.z),
                        gp_Dir(how.normal.x, how.normal.y, how.normal.z));
+  // The recipe, shared with the stress test's drafts (cpp/draft.h). A number past an int's
+  // reach is past the shape's faces, so the recipe refuses it as it does one.
+  const auto numbers = [](rust::Slice<const uint32_t> list) {
+    std::vector<int> out;
+    for (uint32_t n : list) {
+      out.push_back(static_cast<int>(std::min(n, static_cast<uint32_t>(std::numeric_limits<int>::max()))));
+    }
+    return out;
+  };
   BRepOffsetAPI_DraftAngle maker(input);
-  for (uint32_t face : faces) {
-    if (face == 0 || face > static_cast<uint32_t>(all.Extent())) {
-      throw Standard_Failure("a face to draft isn't the shape's");
-    }
-    maker.Add(TopoDS::Face(all(static_cast<int>(face))), pull, how.angle, neutral, Standard_True);
-    if (!maker.AddDone()) {
-      report.stage = DraftStage::Add;
-      report.face = face;
-      report.status = draft_status(maker.Status());
-      blame(input, maker.ProblematicShape(), report);
-      return nullptr;
-    }
+  const silico_draft::DraftBuild built =
+      silico_draft::build_draft(maker, all, numbers(faces), pull, how.angle, neutral, numbers(pointed));
+  for (int face : built.reached) {
+    report.reached.push_back(static_cast<uint32_t>(face));
   }
-  // The faces the adds reached, listed or by tangency (ModifiedFaces), in increasing order;
-  // and not built if one of them is among `pointed`, whose build would crash (the caller's
-  // list: break-it, M6.15).
-  ShapeMap modified;
-  for (const TopoDS_Shape &face : maker.ModifiedFaces()) {
-    modified.Add(face);
-  }
-  bool stop = false;
-  for (int i = 1; i <= all.Extent(); ++i) {
-    if (modified.Contains(all(i))) {
-      const uint32_t number = static_cast<uint32_t>(i);
-      report.reached.push_back(number);
-      stop = stop || std::binary_search(pointed.begin(), pointed.end(), number);
-    }
-  }
-  if (stop) {
+  switch (built.outcome) {
+  case silico_draft::DraftOutcome::AddRefused:
+    report.stage = DraftStage::Add;
+    report.face = static_cast<uint32_t>(built.face);
+    report.status = draft_status(built.status);
+    blame(input, built.problem, report);
+    return nullptr;
+  case silico_draft::DraftOutcome::Reached:
     report.stage = DraftStage::Reached;
     return nullptr;
-  }
-  maker.Build();
-  if (!maker.IsDone()) {
+  case silico_draft::DraftOutcome::BuildRefused:
     report.stage = DraftStage::Build;
     report.face = 0;
-    report.status = draft_status(maker.Status());
-    blame(input, maker.ProblematicShape(), report);
+    report.status = draft_status(built.status);
+    blame(input, built.problem, report);
     return nullptr;
+  case silico_draft::DraftOutcome::Built:
+    break;
   }
   report.stage = DraftStage::Built;
   const TopoDS_Shape result = maker.Shape();

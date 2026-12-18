@@ -2004,10 +2004,11 @@ impl SweepNumbers {
 
 /// The fake's sweep of `faces`, one face a fake kernel made from a region, along `path`,
 /// refused as the kernel refuses it (its `Refusal`s, worded by the path a worker's reply
-/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, and
-/// a result with no volume (the fake's measures, [`Measured::along`]). The fake has no OCCT
-/// to ask where a loop goes, so it places each at `placement`. Numbered as [`AlongNumbers`]
-/// says.
+/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, a
+/// profile of more edges or more side faces than the kernel builds
+/// ([`silico_protocol::check_sweep_sides`]), and a result with no volume (the fake's
+/// measures, [`Measured::along`]). The fake has no OCCT to ask where a loop goes, so it
+/// places each at `placement`. Numbered as [`AlongNumbers`] says.
 fn along(
     faces: &ShapeData,
     path: &SweepPath,
@@ -2033,13 +2034,20 @@ fn along(
             ),
         }));
     };
+    let layout = FacesLayout::of(&regions);
+    if let Err(invalid) = silico_protocol::check_sweep_sides(layout.counts.edges, path.curves.len())
+    {
+        return Err(refused(Refusal::InvalidParameter {
+            parameter: invalid.name(None),
+            message: invalid.message,
+        }));
+    }
     if Measured::along(&regions, path, orientation).volume == 0.0 {
         return Err(refused(Refusal::ResultInvalid {
             operation: silico_protocol::Operation::Sweep,
             edges: Vec::new(),
         }));
     }
-    let layout = FacesLayout::of(&regions);
     let numbers = AlongNumbers::of(&layout, path);
     let (inputs, ends) = numbers.raw();
     let history = History {
@@ -2682,7 +2690,7 @@ fn sum(a: ElementCounts, b: ElementCounts) -> ElementCounts {
 
 /// A boolean's counts, as the fake models it: both inputs' faces, edges, and vertices, and
 /// the solids of one that met: a fuse's one (none of none), a cut's and a common's its
-/// base's. So a boolean of the fake is one solid, as D2 holds them (`sweep`'s checks): the
+/// base's. So a boolean of the fake is one solid, as D2 holds them (`sketch_feature`'s checks): the
 /// fake can't model a split, which tests of that rule build on the real kernel or write by
 /// hand.
 fn boolean_counts(op: BooleanOp, a: ElementCounts, b: ElementCounts) -> ElementCounts {
@@ -5515,6 +5523,118 @@ mod tests {
         );
         // An open history read as a closed one's.
         assert!(good.path_sweep_fault(true).is_some());
+    }
+
+    /// A rail listing a third end besides its two right ones: refused, as a rail is one
+    /// edge between two vertices.
+    #[test]
+    fn a_rail_with_a_third_end_is_refused() {
+        let (_, raw) = raw_sweep(false);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[4] = vec![5, 9, 1];
+        assert_eq!(
+            h.checked_path_sweep(false).unwrap_err(),
+            "the profile's Vertex1 has its rail Edge5 not from Vertex5 to Vertex9"
+        );
+    }
+
+    /// A square swept round one circle, paired: its first vertex's one rail, which starts and
+    /// ends at that vertex (its one end, v), and another of the result's vertices, w.
+    fn ring_rail() -> (History, usize, u32, u32) {
+        let ring = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 20.0,
+            }],
+        };
+        let square = square(-1.0, 1.0)
+            .into_iter()
+            .map(|c| match c {
+                Curve::Line { start, end } => Curve::Line {
+                    start: [start[0] + 20.0, start[1]],
+                    end: [end[0] + 20.0, end[1]],
+                },
+                other => other,
+            })
+            .collect();
+        let Reply::Built(built) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xz, square, Vec::new()),
+            path: ring,
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
+            panic!("not built")
+        };
+        let paired = built.history.checked_path_sweep(true).unwrap();
+        let rail = paired.inputs[0].vertices[0]
+            .generated
+            .iter()
+            .find(|r| r.element.kind == ElementKind::Edge)
+            .unwrap()
+            .element
+            .index as usize;
+        let ends = paired.topology.edge_vertices[rail - 1].clone();
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        let (v, w) = (ends[0], ends[0] % paired.result.vertices + 1);
+        assert_ne!(v, w);
+        (paired, rail, v, w)
+    }
+
+    /// The one-curve ring's rail given these ends: refused as not coming back to its vertex.
+    fn ring_rail_refused(ends: Vec<u32>) {
+        let (mut h, rail, v, _) = ring_rail();
+        h.topology.edge_vertices[rail - 1] = ends.clone();
+        assert_eq!(
+            h.path_sweep_fault(true),
+            Some(format!(
+                "the profile's Vertex1 has its last rail, Edge{rail}, not from Vertex{v} back to Vertex{v}"
+            )),
+            "{ends:?}"
+        );
+    }
+
+    /// A square swept round one circle: its vertex's one rail starts and ends at that vertex
+    /// (one end); a rail with that end and another, either way round, is refused as not
+    /// coming back.
+    #[test]
+    fn a_one_curve_rings_rail_with_two_ends_is_refused() {
+        let (_, _, v, w) = ring_rail();
+        ring_rail_refused(vec![v, w]);
+        ring_rail_refused(vec![w, v]);
+    }
+
+    /// The ring's rail a point at another of the result's vertices: one end, but not its
+    /// vertex's, so refused (a check of one end alone, not which, would take it); and the
+    /// rail with no ends at all, refused too (a check that no end is another vertex would
+    /// take it).
+    #[test]
+    fn a_one_curve_rings_rail_a_point_at_another_vertex_is_refused() {
+        let (_, _, _, w) = ring_rail();
+        ring_rail_refused(vec![w]);
+        ring_rail_refused(vec![]);
+    }
+
+    /// A rail with the right end but the wrong start, on an open path and on a closed one's
+    /// last rail: each refused, through the reader's whole check too. (Rail (1, 2), edge 5,
+    /// runs from vertex 5 to 9; a closed path's rail (1, 3), edge 9, from 9 back to 1.)
+    #[test]
+    fn a_rail_from_the_wrong_vertex_to_the_right_one_is_refused() {
+        let (_, raw) = raw_sweep(false);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[4] = vec![1, 9];
+        assert_eq!(
+            h.checked_path_sweep(false).unwrap_err(),
+            "the profile's Vertex1 has its rail Edge5 not from Vertex5 to Vertex9"
+        );
+        let (_, raw) = raw_sweep(true);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[8] = vec![1, 5];
+        assert_eq!(
+            h.checked_path_sweep(true).unwrap_err(),
+            "the profile's Vertex1 has its last rail, Edge9, not from Vertex9 back to Vertex1"
+        );
     }
 
     #[test]

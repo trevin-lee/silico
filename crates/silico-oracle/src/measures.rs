@@ -599,8 +599,8 @@ pub fn body(model: &Model, id: &FeatureId) -> Result<Value, String> {
         | Operation::Groove { .. }
         | Operation::Helix { .. }
         | Operation::HelixCut { .. }
-        | Operation::PathSweep { .. }
-        | Operation::PathSweepCut { .. }
+        | Operation::Sweep { .. }
+        | Operation::SweepCut { .. }
         | Operation::LinearPattern { .. }
         | Operation::PolarPattern { .. }
         | Operation::Mirror { .. }

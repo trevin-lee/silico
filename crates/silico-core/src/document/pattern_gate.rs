@@ -9,7 +9,7 @@ use silico_protocol::{MAX_LENGTH, format_number};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use super::model::{Feature, FeatureId, Made, Operation};
+use super::model::{Feature, FeatureId, Made, Operation, copyable_types};
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, PatternFeature, PolarDistribution,
     Skipped,
@@ -428,9 +428,10 @@ impl<'a> Gate<'a, '_> {
         }
     }
 
-    /// A pattern's or mirror's originals: at least one, none twice, each a pad, pocket,
-    /// revolve, or groove before this feature in its base's chain. Each repeat found by a
-    /// look-up, so a long list costs its length, not its square.
+    /// A pattern's or mirror's originals: at least one, none twice, each a feature a pattern
+    /// copies ([`Made::copyable`]: a pad, pocket, revolve, groove, helix, helix cut, sweep,
+    /// sweep cut, hole, loft, or loft cut) before this feature in its base's chain. Each
+    /// repeat found by a look-up, so a long list costs its length, not its square.
     fn originals(
         &mut self,
         index: usize,
@@ -449,7 +450,10 @@ impl<'a> Gate<'a, '_> {
             self.add(
                 "copies.features".to_owned(),
                 format!("{what} {id} copies no features"),
-                "name the pads, pockets, revolves, grooves, or holes to copy, or copy the whole base with a copies of type solid".to_owned(),
+                format!(
+                    "name the features to copy, each {}; or copy the whole base with a copies of type solid",
+                    copyable_list()
+                ),
             );
             return;
         }
@@ -497,30 +501,27 @@ impl<'a> Gate<'a, '_> {
                     ),
                     "use the ID of a feature before this one".to_owned(),
                 )),
-                Ordering::Less
-                    if !matches!(
-                        copied.operation.made(),
-                        Made::Sweep(_) | Made::Hole | Made::Loft { .. }
-                    ) =>
-                {
+                Ordering::Less if !copied.operation.made().copyable() => {
                     let suggestion = match &copied.operation {
                         Operation::Fillet { .. } => {
-                            "copy the feature it rounds, then fillet the copies' edges by name; or copy the whole base with a copies of type solid"
+                            "copy the feature it rounds, then fillet the copies' edges by name; or copy the whole base with a copies of type solid".to_owned()
                         }
                         Operation::Chamfer { .. } => {
-                            "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid"
+                            "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid".to_owned()
                         }
-                        _ => {
-                            "copy the pads, pockets, revolves, grooves, holes, or lofts it's built from; or copy the whole base with a copies of type solid"
-                        }
+                        _ => format!(
+                            "copy the features it's built from, each {}; or copy the whole base with a copies of type solid",
+                            copyable_list()
+                        ),
                     };
                     Some((
                         format!(
-                            "is {}, a {}, not a pad, pocket, revolve, groove, hole, or loft",
+                            "is {}, a {}, not {}",
                             copied.name.as_str(),
-                            copied.operation.type_name()
+                            copied.operation.type_name(),
+                            copyable_list()
                         ),
-                        suggestion.to_owned(),
+                        suggestion,
                     ))
                 }
                 Ordering::Less if !in_chain => Some((
@@ -626,6 +627,14 @@ fn wide_mm(nm: i128) -> String {
 /// `ndeg` nanodegrees as degrees, as the file writes an angle: exact.
 fn degrees(ndeg: i128) -> String {
     super::quantity::write_decimal(ndeg, super::quantity::ANGLE_DECIMALS)
+}
+
+/// Every type a pattern or mirror copies ([`Made::copyable`]), as its refusals offer them,
+/// in [`copyable_types`]' order: "a pad, pocket, revolve, groove, helix, helix_cut, sweep,
+/// sweep_cut, hole, loft, or loft_cut".
+fn copyable_list() -> String {
+    let types: Vec<String> = copyable_types().map(str::to_owned).collect();
+    format!("a {}", crate::error::either(&types))
 }
 
 #[cfg(test)]

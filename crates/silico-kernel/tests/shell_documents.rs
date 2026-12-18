@@ -3,12 +3,16 @@
 //! changing the result; a pad's top face, removed by name, found again after the pad's
 //! length changes, and `reference_broken` with candidates once an edit splits it; a fillet
 //! on an inside edge, named from the offset faces it joins, surviving a change of thickness;
-//! each refusal of the rebuild OCCT comes to, with its code, parameter, and elements; and a
+//! each refusal of the rebuild OCCT comes to, with its code, parameter, and elements; a
 //! fillet between curved faces (a B-spline face) shelled with the intersection join, which
-//! the kernel's offset check must not refuse (shell.md's open question). Every volume and
-//! area is worked by hand. Sketches are solved as stored, by the fake sketch solver.
+//! the kernel's offset check must not refuse (shell.md's open question); and the M6 review's
+//! P15-H, lofts' B-spline walls and a sweep's trimmed cylinders shelled where OCCT carries
+//! their offsets past their surfaces' ends, built as FreeCAD builds them, and an offset
+//! nearer than the thickness still refused. Every volume and area is worked by hand, or is
+//! FreeCAD's. Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
+use super::numbers::relative_error;
 use super::pattern_docs::{self, SOLID, down, failure, map, names, polar, summary, up, with};
 use super::shells::{TOP, block, shell, side};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
@@ -21,7 +25,7 @@ use std::time::Duration;
 use silico_core::ErrorCode;
 use silico_core::elements::{Geometry, elements};
 use silico_core::fake::FakeSketches;
-use silico_core::kernel::{ElementKind, Surface};
+use silico_core::kernel::{ElementKind, KernelWorker, Surface};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 
@@ -620,4 +624,590 @@ fn a_solid_a_polar_pattern_turned_is_shelled_as_the_same_solid_placed_where_it_l
         // And the copy's top itself, kept, its name its own.
         assert!(listed.iter().any(|e| e.name.to_string() == copy_top));
     }
+}
+
+/// Squares of side 20, 16, and 10 at heights 0, 10, and 20, lofted (`k0000001`), ruled or
+/// smooth: every wall a B-spline patch, the ruled ones flat.
+fn tapering_loft(ruled: bool) -> Vec<String> {
+    let squares = [(20.0, 0.0), (16.0, 10.0), (10.0, 20.0)];
+    let ids = ["s0000001", "s0000002", "s0000003"];
+    super::loft_documents::lofted(
+        squares
+            .iter()
+            .zip(ids)
+            .map(|(&(side, z), id)| {
+                (
+                    super::loft_documents::square(id, side, [0.0, 0.0], 0.0, 0, false),
+                    id,
+                    z,
+                )
+            })
+            .collect(),
+        ruled,
+    )
+}
+
+/// The ruled tapering loft's shell, 1 thick, its top removed, inside or outside, where its
+/// offsets meet without joins between them (inside, any join; outside, the intersection
+/// join), by hand. The loft is two frusta of square pyramids, a wall's plane x + 0.2z = 10
+/// below z 10 and x + 0.3z = 11 above; each offset 1 along its unit normal, (1, 0, 0.2) /
+/// √1.04 or (1, 0, 0.3) / √1.09, moves its plane's constant by √1.04 or √1.09. The solid the
+/// offsets bound runs from z 1 (inside) or −1 (outside) to the top's plane, z 20, its half
+/// width at z the lesser of the two planes', so its square's area (2w)² is a quadratic on
+/// each side of where they cross, integrated exactly by Simpson's rule. The shell is the loft,
+/// 10/3 · (400 + 256 + 320) + 10/3 · (256 + 100 + 160) = 4,973⅓, less the inside solid, or
+/// the outside solid less the loft.
+fn ruled_loft_shell_by_hand(outside: bool) -> f64 {
+    let side = if outside { 1.0 } else { -1.0 };
+    let (lower, upper) = (side * 1.04_f64.sqrt(), side * 1.09_f64.sqrt());
+    let w = |z: f64| (10.0 + lower - 0.2 * z).min(11.0 + upper - 0.3 * z);
+    let simpson = |a: f64, b: f64| {
+        let area = |z: f64| 4.0 * w(z) * w(z);
+        (b - a) / 6.0 * (area(a) + 4.0 * area((a + b) / 2.0) + area(b))
+    };
+    // Where the planes' half widths cross: 10 + lower − 0.2z = 11 + upper − 0.3z.
+    let cross = 10.0 * (1.0 + upper - lower);
+    let bounded = simpson(-side, cross) + simpson(cross, 20.0);
+    let loft = 10.0 / 3.0 * (400.0 + 256.0 + 320.0) + 10.0 / 3.0 * (256.0 + 100.0 + 160.0);
+    side * (bounded - loft)
+}
+
+#[test]
+fn a_tapering_lofts_walls_shelled_either_way_with_either_join_are_built_as_freecad_builds_them() {
+    // The M6 review's P15-H: next to the removed top, OCCT carries an offset wall past the
+    // end of its B-spline patch to the top's plane (it extends the patch, then offsets it),
+    // and the kernel's offset check measured those points against the patch as it ends, so
+    // a true 1 mm wall read as 1.09 to 1.99 mm off its face, and six of these eight were
+    // refused as passing the face's curvature, the ruled loft's flat walls too.
+    //
+    // Each is FreeCAD 1.1.3's (Part.makeLoft of the same squares, then makeThickness of the
+    // top, ±1, tolerance 1e-7, joins 0 and 2, every one valid; the CI VM, 2026-12-17): its
+    // faces, edges, and vertices, and its volume, measured as FreeCAD measures it (OCCT's
+    // default integration), as the oracle compares them. The oracle would hold a shell of a
+    // loft to a curved boolean's 1e-5; these are held to 1e-9, as every one agreed to 1e-13
+    // (the same OCCT, the same steps). FreeCAD's measure of the smooth loft's offset walls
+    // is up to 1.5e-5 from Silico's adaptive one (outside, with the intersection join), so
+    // it's the like-for-like measure that's compared. Three of the ruled loft's are worked
+    // by hand (`ruled_loft_shell_by_hand`): FreeCAD's to 1e-12, and Silico's own measure is
+    // held to them at 1e-9, a planar shape's tolerance, its walls being flat.
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let inside = ruled_loft_shell_by_hand(false);
+    let outside = ruled_loft_shell_by_hand(true);
+    let mut wrong: Vec<String> = Vec::new();
+    for (ruled, direction, join, freecad, by_hand, counts) in [
+        (
+            true,
+            "inside",
+            "arc",
+            1507.5636791997,
+            Some(inside),
+            [19, 40, 24],
+        ),
+        (
+            true,
+            "inside",
+            "intersection",
+            1507.5636791997,
+            Some(inside),
+            [19, 40, 24],
+        ),
+        (true, "outside", "arc", 1811.1114676511, None, [43, 88, 48]),
+        (
+            true,
+            "outside",
+            "intersection",
+            1856.7566650254,
+            Some(outside),
+            [19, 40, 24],
+        ),
+        (false, "inside", "arc", 1523.0801082726, None, [11, 24, 16]),
+        (
+            false,
+            "inside",
+            "intersection",
+            1523.0824283441,
+            None,
+            [11, 24, 16],
+        ),
+        (false, "outside", "arc", 1824.4521546875, None, [23, 48, 28]),
+        (
+            false,
+            "outside",
+            "intersection",
+            1867.3020973856,
+            None,
+            [11, 24, 16],
+        ),
+    ] {
+        let case = format!(
+            "{} {direction} {join}",
+            if ruled { "ruled" } else { "smooth" }
+        );
+        if let Some(by_hand) = by_hand {
+            assert_close(&format!("{case} by hand"), by_hand, freecad, 1e-12);
+        }
+        let model = built(&with(
+            tapering_loft(ruled),
+            &[shell(
+                "h0000001",
+                "k0000001",
+                &["k0000001.loft.Face(G s0000003.sketch.Face1)"],
+                "1",
+                direction,
+                join,
+            )],
+        ));
+        // Every case's outcome, so a failure lists them all.
+        let built = match model.outcome(&id("h0000001")) {
+            Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+            other => {
+                wrong.push(format!("{case}: {other:?}"));
+                continue;
+            }
+        };
+        let s = built.summary().unwrap();
+        let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+        let got = [s.faces, s.edges, s.vertices];
+        if relative_error(as_freecad, freecad) > 1e-9
+            || by_hand.is_some_and(|v| relative_error(s.volume, v) > 1e-9)
+            || got != counts
+            || !s.valid
+        {
+            wrong.push(format!(
+                "{case}: {} ({as_freecad} as FreeCAD measures) against {freecad} (by hand \
+                 {by_hand:?}), {got:?} against {counts:?}, valid {}",
+                s.volume, s.valid
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_b_spline_fillets_offset_nearer_than_the_thickness_is_still_refused_wherever_it_lies() {
+    // The other side of P15-H's rule: only a point further than the thickness, its nearest
+    // point on the end of its face's surface, goes unmeasured; one nearer is measured wherever
+    // its nearest point lies. shell.md (Open questions) records the boss's concave r 1
+    // fillet, a B-spline, shelled outward exactly 1, its radius, where the fillet's offset
+    // degenerates to its spine: OCCT builds a sliver 0.999999 from the fillet (FreeCAD's
+    // result valid, 1,829.163875), and Silico refuses it, naming two of the fillet's faces, with
+    // the advice to make the wall thinner than its radius. Still refused; and 0.5 outward
+    // built, FreeCAD 1.1.3's 881.887007 (makeThickness of the same cylinder, boss, and
+    // fillet, join 0, tolerance 1e-7, valid; the CI VM, 2026-12-17) to a curved boolean's
+    // 1e-5, as the fillet's other shells above.
+    let shelled = |thickness: &str| {
+        built(&with(
+            bossed_cylinder(),
+            &[shell(
+                "h0000001",
+                "f0000001",
+                &[TOP],
+                thickness,
+                "outside",
+                "arc",
+            )],
+        ))
+    };
+    let base = built(&bossed_cylinder());
+    assert_bspline_fillet(&base);
+    let blends: Vec<String> = names(&map(&base, "f0000001"))
+        .into_iter()
+        .filter(|(kind, name)| *kind == ElementKind::Face && name.starts_with("f0000001.fillet."))
+        .map(|(_, name)| name)
+        .collect();
+    let error = failure(&shelled("1"), "h0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.parameter(), Some("thickness"), "{error:?}");
+    // Two of the fillet's faces: those whose offsets OCCT made slivers.
+    assert_eq!(error.elements().len(), 2, "{error:?}");
+    for named in error.elements() {
+        assert!(
+            blends.contains(named),
+            "{named} isn't the fillet's: {blends:?}"
+        );
+        assert!(
+            error
+                .message()
+                .contains(&format!("{named} (its offset lies 0.999999 mm from it)")),
+            "{error:?}"
+        );
+    }
+    assert_close(
+        "the boss shelled 0.5 outward",
+        summary(&shelled("0.5"), "h0000001").volume,
+        881.8870068038,
+        1e-5,
+    );
+}
+
+/// Circles r 5, 10, and 5 at heights 0, 10, and 20, lofted smooth (`k0000001`, loft_documents'
+/// L5): a barrel, its wall one B-spline patch curved both ways, r 5 at each end.
+fn barrel() -> Vec<String> {
+    super::loft_documents::lofted(
+        [(5.0, 0.0), (10.0, 10.0), (5.0, 20.0)]
+            .into_iter()
+            .zip(["s0000001", "s0000002", "s0000003"])
+            .map(|((r, z), id)| (circles(id, "xy", &[([0.0, 0.0], r)]), id, z))
+            .collect(),
+        false,
+    )
+}
+
+#[test]
+fn a_barrels_wall_shelled_inside_is_built_within_its_end_radius_and_refused_past_it() {
+    // P15-H's rule on a wall curved both ways. Its top removed and shelled 4 inside, the
+    // wall's offset is carried up past its patch's end to the top's plane, as the tapering
+    // loft's is, and was refused (4.379967 from it); it is built, FreeCAD 1.1.3's (makeLoft
+    // of the same circles, smooth, then makeThickness of the top, −4, tolerance 1e-7, joins
+    // 0 and 2, valid; the CI VM, 2026-12-17), measured as FreeCAD measures it, to 1e-9, as
+    // the tapering loft's. 5.5 inside passes the wall's end radius, 5, so its offset passes
+    // the axis near the top, as a frustum's past its apex: FreeCAD's result with the arc join
+    // is invalid (4,068.795543), and Silico refuses it naming the wall, whose offset lies
+    // nearer than 5.5, its nearest point on the patch's end there: measured, whereas one
+    // further isn't. With the intersection join OCCT gives the barrel back unchanged
+    // (FreeCAD's result the loft's 4,502.949485, its 3 faces), which Silico refuses as
+    // offsetting no face.
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let top = "k0000001.loft.Face(G s0000003.sketch.Face1)";
+    let wall =
+        "k0000001.loft.Face(G s0000001.sketch.Edge.ca000001, G s0000003.sketch.Edge.ca000001)";
+    for join in ["arc", "intersection"] {
+        let model = built(&with(
+            barrel(),
+            &[shell("h0000001", "k0000001", &[top], "4", "inside", join)],
+        ));
+        let built = match model.outcome(&id("h0000001")) {
+            Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+            other => panic!("4 {join}: {other:?}"),
+        };
+        let s = built.summary().unwrap();
+        assert_close(
+            &format!("4 {join}"),
+            kernel.measure_as_freecad(&built.shape).unwrap().volume,
+            3471.965893684,
+            1e-9,
+        );
+        assert_eq!([s.faces, s.edges, s.vertices], [5, 6, 4], "4 {join}");
+        assert!(s.valid, "4 {join}");
+    }
+    let model = built(&with(
+        barrel(),
+        &[shell(
+            "h0000001",
+            "k0000001",
+            &[top],
+            "5.5",
+            "inside",
+            "arc",
+        )],
+    ));
+    let error = failure(&model, "h0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert_eq!(error.parameter(), Some("thickness"), "{error:?}");
+    assert_eq!(error.elements(), [wall.to_string()], "{error:?}");
+    let lies = error
+        .message()
+        .split(&format!("{wall} (its offset lies "))
+        .nth(1)
+        .and_then(|rest| rest.split(" mm").next())
+        .and_then(|d| d.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("no distance: {error:?}"));
+    assert!(lies < 5.5 - 1e-7, "{error:?}");
+    let error = failure(
+        &built(&with(
+            barrel(),
+            &[shell(
+                "h0000001",
+                "k0000001",
+                &[top],
+                "5.5",
+                "inside",
+                "intersection",
+            )],
+        )),
+        "h0000001",
+    );
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert!(
+        error
+            .message()
+            .contains("the shell offsets no face of k0000001's solid"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_square_swept_round_an_arc_and_shelled_outside_with_the_intersection_join_is_built() {
+    // The sweep's side of P15-H. A 2 × 2 square swept up 20, round a quarter arc r 10, and
+    // on 30 (path_sweep_documents' tube path): its walls along the arc are cylinders trimmed
+    // to it, and outward with the intersection join each wall's offset is carried past its
+    // trim to meet its neighbours' outside. Measured against the trim, those points had no
+    // nearest point on it (OCCT's projection onto an analytic surface keeps only the feet
+    // inside its bounds), so the shell was refused as unmeasurable; measured against the
+    // cylinder the trim is of, as OCCT extends it, it is built. Either end removed, t thick:
+    // the square grown to 2 + 2t swept along the path, 50 + 5π long (its centre's, by
+    // Pappus, the square being symmetric about it), and the kept end's offset slab, (2 +
+    // 2t)² · t, less the sweep's 4 · (50 + 5π): 254.5 + 25π at 0.5, and 10.44 · (50 + 5π) +
+    // 12.996 at 0.9. FreeCAD 1.1.3's makePipeShell of the same square along the same path
+    // and makeThickness of either end, join 2, tolerance 1e-7, is that (333.039816,
+    // 698.987137; valid, 27 faces, 56 edges, 32 vertices; the CI VM, 2026-12-17).
+    let base = vec![
+        super::sweeps::polygon(
+            "s0000001",
+            "xy",
+            &[[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+        ),
+        super::path_sweeps::tube_path(20.0, 10.0, 30.0),
+        super::path_sweeps::path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ];
+    let length = 50.0 + 5.0 * PI;
+    for end in [
+        "e0000001.sweep.Face(M s0000001.sketch.Face1)",
+        "e0000001.sweep.Face(G s0000001.sketch.Face1)",
+    ] {
+        for (t, by_hand) in [("0.5", 254.5 + 25.0 * PI), ("0.9", 10.44 * length + 12.996)] {
+            let model = built(&with(
+                base.clone(),
+                &[shell(
+                    "h0000001",
+                    "e0000001",
+                    &[end],
+                    t,
+                    "outside",
+                    "intersection",
+                )],
+            ));
+            let s = summary(&model, "h0000001");
+            assert_close(&format!("{end} {t}"), s.volume, by_hand, 1e-9);
+            assert_eq!([s.faces, s.edges, s.vertices], [27, 56, 32], "{end} {t}");
+            assert!(s.valid, "{end} {t}");
+        }
+    }
+}
+
+/// A polygon's area and the x of its centroid, its corners counter-clockwise.
+fn area_and_centroid_x(corners: &[[f64; 2]]) -> (f64, f64) {
+    let n = corners.len();
+    let (mut twice, mut moment) = (0.0, 0.0);
+    for i in 0..n {
+        let ([x0, y0], [x1, y1]) = (corners[i], corners[(i + 1) % n]);
+        let cross = x0 * y1 - x1 * y0;
+        twice += cross;
+        moment += (x0 + x1) * cross;
+    }
+    (twice / 2.0, moment / (3.0 * twice))
+}
+
+/// A convex polygon, its corners counter-clockwise, with each side moved `t` outward (inward
+/// where `t` is negative) and its corners where the moved sides meet: the section of a wall
+/// offset with the intersection join.
+fn offset_polygon(corners: &[[f64; 2]], t: f64) -> Vec<[f64; 2]> {
+    let n = corners.len();
+    let sides: Vec<([f64; 2], [f64; 2])> = (0..n)
+        .map(|i| {
+            let ([ax, ay], [bx, by]) = (corners[i], corners[(i + 1) % n]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = (dx * dx + dy * dy).sqrt();
+            ([ax + t * dy / length, ay - t * dx / length], [dx, dy])
+        })
+        .collect();
+    (0..n)
+        .map(|i| {
+            let ([px, py], [dx, dy]) = sides[(i + n - 1) % n];
+            let ([qx, qy], [ex, ey]) = sides[i];
+            let s = ((qx - px) * ey - (qy - py) * ex) / (dx * ey - dy * ex);
+            [px + s * dx, py + s * dy]
+        })
+        .collect()
+}
+
+#[test]
+fn a_slanted_wall_swept_round_an_arc_is_shelled_against_its_cones_own_nappe() {
+    // The M6 review's P15-H, round 1: a profile's slanted side swept round the tube path's
+    // arc is a cone trimmed to it, and measured against the whole cone, both nappes, its
+    // offset toward the apex lay nearer the other nappe than the thickness (0.20162 from it,
+    // the slant's 87° cone, 0.5 outward): refused, where FreeCAD builds it. Measured against
+    // the face's own nappe, which OCCT never extends past its apex, it's built. A trapezoid,
+    // its slants two cones, and a quadrilateral, its bottom one, swept up 20, round a
+    // quarter arc r 10 about an axis at x = −10, and on 30, either end removed. With the
+    // intersection join each section is the profile's offset polygon, so by Pappus (the
+    // arc's radius at a section's centroid 10 + x̄) a section of area a sweeps
+    // a · (50 + (10 + x̄) · π/2): outward 0.5 the grown section's sweep and its slab at the
+    // kept end less the profile's, inward the profile's less the shrunk section's, its
+    // cavity 0.5 short of the kept end (inward the arc join is the same solid). Outward with
+    // the arc join, FreeCAD 1.1.3's (makePipeShell of the same profile along the same path,
+    // then makeThickness of either end, tolerance 1e-7, joins 0 and 2, every one valid; the
+    // CI VM, 2026-12-17; the intersection join's and the inward ones are the values by hand
+    // to 1e-12), measured as FreeCAD measures it, to a curved shape's 1e-8 (the oracle's
+    // CURVED).
+    let profiles: [(&[[f64; 2]], f64); 2] = [
+        (
+            &[[-2.0, -1.0], [2.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+            400.9762744659,
+        ),
+        (
+            &[[-8.0, 0.0], [2.0, 0.5], [2.0, 3.0], [-8.0, 3.0]],
+            842.9399455965,
+        ),
+    ];
+    let swept = |corners: &[[f64; 2]], extra: f64| {
+        let (a, x) = area_and_centroid_x(corners);
+        a * (50.0 + (10.0 + x) * PI / 2.0 + extra)
+    };
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (corners, outward_arc) in profiles {
+        let base = vec![
+            super::sweeps::polygon("s0000001", "xy", corners),
+            super::path_sweeps::tube_path(20.0, 10.0, 30.0),
+            super::path_sweeps::path_sweep(
+                "e0000001", "sweep", None, "s0000001", "s0000002", "follow",
+            ),
+        ];
+        let outward = swept(&offset_polygon(corners, 0.5), 0.5) - swept(corners, 0.0);
+        let inward = swept(corners, 0.0) - swept(&offset_polygon(corners, -0.5), -0.5);
+        for end in [
+            "e0000001.sweep.Face(M s0000001.sketch.Face1)",
+            "e0000001.sweep.Face(G s0000001.sketch.Face1)",
+        ] {
+            for (direction, join, expected, counts) in [
+                ("outside", "arc", outward_arc, [47, 96, 52]),
+                ("outside", "intersection", outward, [27, 56, 32]),
+                ("inside", "arc", inward, [27, 56, 32]),
+                ("inside", "intersection", inward, [27, 56, 32]),
+            ] {
+                let case = format!("{corners:?} {end} {direction} {join}");
+                let model = built(&with(
+                    base.clone(),
+                    &[shell(
+                        "h0000001",
+                        "e0000001",
+                        &[end],
+                        "0.5",
+                        direction,
+                        join,
+                    )],
+                ));
+                let built = match model.outcome(&id("h0000001")) {
+                    Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+                    other => {
+                        wrong.push(format!("{case}: {other:?}"));
+                        continue;
+                    }
+                };
+                let s = built.summary().unwrap();
+                let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+                if relative_error(as_freecad, expected) > 1e-8 {
+                    wrong.push(format!(
+                        "{case}: {as_freecad} as FreeCAD measures, not {expected}"
+                    ));
+                }
+                if join == "intersection" && relative_error(s.volume, expected) > 1e-9 {
+                    wrong.push(format!("{case}: {} by Silico, not {expected}", s.volume));
+                }
+                if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+                    wrong.push(format!(
+                        "{case}: {:?} valid {}",
+                        [s.faces, s.edges, s.vertices],
+                        s.valid
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_slanted_wall_revolved_is_shelled_against_its_cones_own_nappe() {
+    // P15-H's cone on a revolve, refused before the review too: (2, 0), (12, 0.5), (12, 3),
+    // and (2, 3) on xy revolved 90° about y, its bottom side a cone of semi-angle about 87°
+    // whose apex lies on the axis just below it, untrimmed in the revolve's face. 0.5
+    // outward, its offset passes nearer the cone's other nappe than 0.5 (0.20162), and was
+    // refused; measured against the face's own nappe, it's built, as FreeCAD 1.1.3 builds it
+    // (the same face revolved, then makeThickness of either end, tolerance 1e-7, joins 0
+    // and 2, every one valid; the CI VM, 2026-12-17), each measured as FreeCAD measures it,
+    // to a curved shape's 1e-8 (the oracle's CURVED). Inward too.
+    let base = vec![
+        super::sweeps::polygon(
+            "s0000001",
+            "xy",
+            &[[2.0, 0.0], [12.0, 0.5], [12.0, 3.0], [2.0, 3.0]],
+        ),
+        super::sweeps::turned(
+            "r0000001",
+            "revolve",
+            None,
+            "s0000001",
+            "y_axis",
+            &super::sweeps::angle("90"),
+        ),
+    ];
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (end, values) in [
+        (
+            "r0000001.revolve.Face(M s0000001.sketch.Face1)",
+            [
+                165.8577324878,
+                169.7756038319,
+                135.3705060981,
+                135.3705061640,
+            ],
+        ),
+        (
+            "r0000001.revolve.Face(G s0000001.sketch.Face1)",
+            [
+                165.8577324878,
+                169.7756102231,
+                135.3705060835,
+                135.3705060901,
+            ],
+        ),
+    ] {
+        for ((direction, join, counts), expected) in [
+            ("outside", "arc", [23, 48, 28]),
+            ("outside", "intersection", [11, 24, 16]),
+            ("inside", "arc", [11, 24, 16]),
+            ("inside", "intersection", [11, 24, 16]),
+        ]
+        .into_iter()
+        .zip(values)
+        {
+            let case = format!("{end} {direction} {join}");
+            let model = built(&with(
+                base.clone(),
+                &[shell(
+                    "h0000001",
+                    "r0000001",
+                    &[end],
+                    "0.5",
+                    direction,
+                    join,
+                )],
+            ));
+            let built = match model.outcome(&id("h0000001")) {
+                Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+                other => {
+                    wrong.push(format!("{case}: {other:?}"));
+                    continue;
+                }
+            };
+            let s = built.summary().unwrap();
+            let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+            if relative_error(as_freecad, expected) > 1e-8 {
+                wrong.push(format!(
+                    "{case}: {as_freecad} as FreeCAD measures, not {expected}"
+                ));
+            }
+            if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+                wrong.push(format!(
+                    "{case}: {:?} valid {}",
+                    [s.faces, s.edges, s.vertices],
+                    s.valid
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

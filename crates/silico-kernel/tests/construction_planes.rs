@@ -331,6 +331,72 @@ fn a_pad_mirrored_about_a_plane_is_whole_moves_with_the_plane_and_has_no_side() 
 }
 
 #[test]
+fn a_pad_on_the_last_of_eleven_planes_40_degrees_apart_mirrored_about_it_is_whole() {
+    // R8-H on the real kernel: planes w0000001 to w0000011, each at 40° about x to the one
+    // before, the first to xy: 440°, so the last is xy turned 80° about x, its normal +Z
+    // turned toward −Y, n = (0, −s, c), s = sin 80° and c = cos 80° (tables), through the
+    // origin, d = 0. Its normal came out 4.5 ulps short of a unit, and the mirror about it
+    // was refused, which FreeCAD builds. A sketch on it, x +X, has y = n × x = (0, c, s);
+    // the rectangle (2, 1) to (8, 4) padded 5 along n, mirrored about the plane it's sketched
+    // on: the copy padded 5 along −n, touching it, one solid, the rectangle 10 thick through
+    // the plane, 6 · 3 · 10 = 180 mm³, centred at 5x + 2.5y = (5, 2.5c, 2.5s); its box the
+    // least and most of the corners ux + vy + tn, u 2 to 8, v 1 to 4, t −5 to 5: y = vc − ts
+    // from c − 5s to 4c + 5s, and z = vs + tc from s − 5c to 4s + 5c. Its area the two ends,
+    // 2 · 18, and the sides, 18 · 10: 216. Unrefined, each side is the pad's and the copy's,
+    // split at the plane: 8 sides and 2 ends, 10 faces; 4 edges round each end and round the
+    // plane, and each corner's edge in two, 20 edges; 4 vertices at each end and at the
+    // plane, 12.
+    const S: f64 = 0.984_807_753_012_208_1;
+    const C: f64 = 0.173_648_177_666_930_35;
+    let mut features: Vec<String> = (1..=11)
+        .map(|k| {
+            let from = if k == 1 {
+                "xy".to_owned()
+            } else {
+                format!("w{:07}", k - 1)
+            };
+            plane(
+                &format!("w{k:07}"),
+                &format!(r#"{{"type": "angle", "from": "{from}", "hinge": "x", "angle": 40}}"#),
+                false,
+            )
+        })
+        .collect();
+    features.push(on_plane(
+        "s0000002",
+        "w0000011",
+        "+x",
+        false,
+        [2.0, 1.0],
+        6.0,
+        3.0,
+    ));
+    features.push(pad("p0000002", None, "s0000002", &one_side("5")));
+    features.push(mirror("m0000001", "p0000002", "w0000011"));
+    let model = publish(&engine(), &features);
+    assert_solid(
+        &model,
+        "m0000001",
+        180.0,
+        [5.0, 2.5 * C, 2.5 * S],
+        [2.0, C - 5.0 * S, S - 5.0 * C],
+        [8.0, 4.0 * C + 5.0 * S, 4.0 * S + 5.0 * C],
+    );
+    let whole = summary(&model, "m0000001");
+    assert_near(whole.area, 216.0, 1e-9 * 216.0, "area");
+    assert_eq!((whole.faces, whole.edges, whole.vertices), (10, 20, 12));
+    let (n, d) = placed(&model, "w0000011");
+    assert_near3(n, [0.0, -S, C], 1e-14, "n");
+    assert_near(
+        (n[1] * n[1] + n[2] * n[2]).sqrt(),
+        1.0,
+        4.0 * f64::EPSILON,
+        "|n|",
+    );
+    assert_eq!(d, 0.0);
+}
+
+#[test]
 fn a_plane_offset_from_the_pads_top_is_found_again_when_the_pad_grows_and_broken_when_its_face_goes()
  {
     // Offset 5 from the top: z = 15 on the pad 10 high, z = 17 on the pad 12 high; a 4 × 2

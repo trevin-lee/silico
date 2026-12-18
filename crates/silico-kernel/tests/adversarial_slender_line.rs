@@ -1,6 +1,6 @@
 //! Break-it on the slender-line refusal on the real kernel (docs/ports/sketch-features.md,
-//! *A line nearly along the axis*; `silico_core::sweep::slender_line`): a profile line whose
-//! length is within 1e-7 of its length along the axis, which OCCT's
+//! *A line nearly along the axis*; `silico_core::sketch_feature::slender_line`): a profile line
+//! whose length is within 1e-7 of its length along the axis, which OCCT's
 //! `GeomAdaptor_SurfaceOfRevolution::GetType` builds as a cylinder through one end. At the
 //! rule's exact boundary, on every origin plane and a box's face, about a slanted axis line,
 //! turned symmetrically, and a kilometre long. Every volume is worked by hand: each side of
@@ -348,5 +348,81 @@ fn a_kilometre_frustum_is_refused_within_the_rule_and_built_right_past_it() {
         volume(&model, "rrrrrrrr"),
         PI * 1e6 * (25.0 + 5.0 * 5.5 + 5.5 * 5.5) / 3.0,
         1e-9,
+    );
+}
+
+#[test]
+fn a_side_rising_under_the_tolerance_is_built_as_the_plane_occt_makes_of_it() {
+    // Fable for the maintainer, 2026-12-17 (the maintainer's veto open): a side rising 1e-7
+    // or less along the axis isn't refused, as the cylinder's line is, but built as OCCT's
+    // `GetType` makes it: a plane at the height of the side's first point as the profile
+    // walks it (docs/ports/sketch-features.md, *A line nearly square to the axis*). A disc
+    // r = 5, t = 1e-3 thick, its top side from the rim to the axis rising or falling
+    // h = 5e-8, a whole turn about the y axis. By hand, the true solid is the cylinder
+    // π r² t and, over it, a cone π r² h / 3 (the top rising to the axis) or a cylinder of
+    // height h less that cone, 2 π r² h / 3 (the top falling to it).
+    // The core walks every outer loop counter-clockwise, whatever order the file gives its
+    // corners, so on the +x side the top is walked from the rim and on the −x side from the
+    // axis. With the plane at y_p and the wall up to H, the faces meet only to within h, and
+    // the divergence theorem gives the measure π r² (y_p + 2H) / 3:
+    //   - Rising, walked from the rim: y_p = H = t, the cylinder π r² t, the cone short.
+    //   - Rising, mirrored onto −x (its corners clockwise in the file), walked from the
+    //     axis: y_p = t + h, H = t, π r² t + π r² h / 3, right.
+    //   - Falling, walked from the rim: y_p = H = t + h, the cylinder π r² (t + h), a cone
+    //     over the true π r² t + 2π r² h / 3.
+    // The cone, 1.309e-6 mm³, is 1.7e-5 of the disc, so each is told from the others far
+    // beyond the 1e-9 the measure is held to.
+    let (r, t, h) = (5.0_f64, 1e-3_f64, 5e-8_f64);
+    let cylinder = PI * r * r * t;
+    let cone = PI * r * r * h / 3.0;
+    let engine = engine();
+    for (what, corners, measured) in [
+        (
+            "rising, walked from the rim",
+            [[0.0, 0.0], [r, 0.0], [r, t], [0.0, t + h]],
+            cylinder,
+        ),
+        (
+            "rising, mirrored, walked from the axis",
+            [[0.0, 0.0], [-r, 0.0], [-r, t], [0.0, t + h]],
+            cylinder + cone,
+        ),
+        (
+            "falling, walked from the rim",
+            [[0.0, 0.0], [r, 0.0], [r, t + h], [0.0, t]],
+            PI * r * r * (t + h),
+        ),
+    ] {
+        let model = publish(
+            &engine,
+            &[
+                &with_axis(r#""xy""#, &corners, [0.0, 0.0], [0.0, 10.0]),
+                &turned("rrrrrrrr", "revolve", None, "ssssssss", "nz000001", TURN),
+            ],
+        );
+        // Built, not refused: the near-square side is no slender line.
+        super::close::assert_close(what, volume(&model, "rrrrrrrr"), measured, 1e-9);
+    }
+    // The hand values against the frustum sum, which gives the true solid: the cone short,
+    // exact, and the cone over.
+    super::close::assert_close(
+        "rising, true",
+        turned_by_hand(
+            &[[0.0, 0.0], [r, 0.0], [r, t], [0.0, t + h]],
+            [0.0, 0.0],
+            [0.0, 10.0],
+        ),
+        cylinder + cone,
+        1e-12,
+    );
+    super::close::assert_close(
+        "falling, true",
+        turned_by_hand(
+            &[[0.0, 0.0], [r, 0.0], [r, t + h], [0.0, t]],
+            [0.0, 0.0],
+            [0.0, 10.0],
+        ),
+        cylinder + 2.0 * cone,
+        1e-12,
     );
 }

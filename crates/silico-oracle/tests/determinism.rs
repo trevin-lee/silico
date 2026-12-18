@@ -5,7 +5,7 @@
 //! box (M4.6), FreeCAD-style measures, and meshes;
 //! and so does every sketch-feature case (M3.6), pattern case (M6.4), shell case (M6.10),
 //! hole case (M6.12), plane case (construction planes, Planes 3), helix case (Helix 4),
-//! draft case (M6.16), and loft case (M6.L3), its document
+//! draft case (M6.16), loft case (M6.L3), and sweep case (M6.S4), its document
 //! rebuilt twice by recompute,
 //! and every measure case's answer (M4.5), as the command API writes it, its witness's
 //! points included, its document rebuilt twice.
@@ -210,7 +210,8 @@ fn run(cases: &[Case]) -> Digests {
 
 /// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
 /// case's (M6.10), every hole case's (M6.12), every plane case's (Planes 3), every
-/// helix case's (Helix 4), every draft case's (M6.16), and every loft case's (M6.L3):
+/// helix case's (Helix 4), every draft case's (M6.16), every loft case's (M6.L3), and
+/// every sweep case's (M6.S4):
 /// each document rebuilt by recompute on a fresh pool and sketch worker, each case's solid
 /// as its feature built it (its last step's history), digested on a fresh worker, under
 /// the case's name.
@@ -224,6 +225,7 @@ fn run_features() -> Digests {
     let helices = digests_of_cases(&features::load_helices(dir).unwrap().unwrap());
     let drafts = digests_of_cases(&features::load_drafts(dir).unwrap().unwrap());
     let lofts = digests_of_cases(&features::load_lofts(dir).unwrap().unwrap());
+    let sweeps = digests_of_cases(&features::load_sweeps(dir).unwrap().unwrap());
     for (name, found) in patterns
         .into_iter()
         .chain(shells)
@@ -232,6 +234,7 @@ fn run_features() -> Digests {
         .chain(helices)
         .chain(drafts)
         .chain(lofts)
+        .chain(sweeps)
     {
         assert!(
             digests.insert(name.clone(), found).is_none(),
@@ -354,4 +357,43 @@ fn every_oracle_case_builds_the_same_every_time_and_everywhere() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+// M6 review (LO-7): a ruled loft's worker reports facts only, and the core pairs each section
+// element with what it bounds (`History::paired_loft`). The pairs must be the history the
+// bridge read off the result's boundaries before: each baseless loft case's history, as the
+// core pairs and checks it, digests to the value the committed reference held for its raw
+// history then, on every platform (the reference was recorded on the Mac).
+#[test]
+fn each_baseless_lofts_paired_history_is_the_one_the_bridge_reported_before() {
+    let cases = features::load_lofts(Path::new(CASES)).unwrap().unwrap();
+    let engine = Recompute::new(KernelPool::start());
+    let model = rebuild(&engine, cases.document.clone()).unwrap().unwrap();
+    // Each case: its name, ruled and closed as its document has them, and the history digest
+    // the reference held before the core paired a loft's history.
+    let before = [
+        ("loft_simple_additive", false, false, "1ed9cfce85d5d956"),
+        ("loft_closed_ruled", true, true, "9b73566ccda4c787"),
+        ("loft_cones", false, false, "f523ad66f42c33a7"),
+        ("loft_tnp", false, false, "1ed9cfce85d5d956"),
+        ("loft_three_squares", true, false, "f7e1f0af8bb2098c"),
+    ];
+    for (name, ruled, closed, want) in before {
+        let case = cases.cases.iter().find(|c| c.name == name).unwrap();
+        let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&case.feature) else {
+            panic!("{name} wasn't built");
+        };
+        let raw = built.history.as_ref().unwrap();
+        let paired = raw.checked_loft(ruled, closed).unwrap();
+        assert_ne!(
+            &paired, raw,
+            "{name}: built ruled, its raw history isn't its pairs"
+        );
+        let digest = digest_json(&Fates {
+            inputs: &paired.inputs,
+            result: &paired.result,
+            ends: &paired.ends,
+        });
+        assert_eq!(digest, want, "{name}");
+    }
 }

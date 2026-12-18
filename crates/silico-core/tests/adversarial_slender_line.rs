@@ -1,6 +1,6 @@
-//! Break-it on the slender-line refusal (`silico_core::sweep::slender_line` in
-//! `sweep::check_axis`; docs/ports/sketch-features.md, *A line nearly along the axis*) on the
-//! fake kernel: a slender line in a hole loop, one two regions share, arcs and circles
+//! Break-it on the slender-line refusal (`silico_core::sketch_feature::slender_line` in
+//! `sketch_feature::check_axis`; docs/ports/sketch-features.md, *A line nearly along the axis*) on
+//! the fake kernel: a slender line in a hole loop, one two regions share, arcs and circles
 //! (never lines to OCCT's rule), the order of the axis's checks, the extent's other forms,
 //! and the refusal's numbers on a kilometre line about a slanted axis. Every gap is worked
 //! by hand: a side tapering by d over a along the axis is √(a² + d²) − a ≈ d²/2a longer

@@ -2274,7 +2274,7 @@ impl Tab {
         let normal = read.plane.as_ref().ok()?.normal();
         Some(crate::dialog::DIRECTION_PLACES.map(|reversed| {
             crate::parameters::way_said(
-                silico_core::document::SweepFeature::Pad,
+                silico_core::document::SketchFeature::Pad,
                 reversed,
                 Some(normal),
             )

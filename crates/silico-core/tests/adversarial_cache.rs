@@ -785,6 +785,65 @@ fn a_path_sweeps_entry_whose_history_cant_be_paired_is_a_miss() {
     assert_eq!(built(&model, "e0000001").1.history, fresh.history);
 }
 
+// M6 review (LO-7): a loft's entry is checked as the worker's reply is, its raw history
+// paired by the running core and judged by the loft's rule (`History::checked_loft`).
+// Expected: a sound entry is a hit; an entry whose history holds together but can't be
+// paired (a ruled section's edge reporting the walls it generated, as the bridge did before
+// the core paired them) is a miss, the loft run again and its history the kernel's.
+#[test]
+fn a_lofts_entry_whose_history_cant_be_paired_is_a_miss() {
+    let dir = Scratch::new("forged-loft");
+    let plane = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "offset", "from": "xy", "distance": 30}, "reversed": false}"#;
+    let top = sweeps::rectangle("s0000002", "xy", [-10.0, -10.0], 20.0, 20.0).replace(
+        r#""plane": "xy""#,
+        r#""plane": {"feature": "w0000001", "x": "+x", "reversed": false}"#,
+    );
+    let loft = r#"{"id": "f0000001", "type": "loft", "v": 1, "name": "Loft", "sections": ["s0000001", "s0000002"], "ruled": true, "closed": false}"#;
+    let features = [
+        sweeps::rectangle("s0000001", "xy", [-5.0, -5.0], 10.0, 10.0),
+        plane.to_owned(),
+        top,
+        loft.to_owned(),
+    ];
+    let text = format!(
+        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 11, \"features\": [{}]}}",
+        features.join(", ")
+    );
+    let session = || {
+        Recompute::with_cache(FakeKernel::new(2).unwrap(), cache::cache(&dir.0))
+            .with_sketches(FakeSketches::new())
+    };
+    let first = session();
+    let model = published(&first, checked(&text));
+    let sent = calls(&first);
+    assert!(sent.contains(&"Loft"), "{sent:?}");
+    let (key, fresh) = built(&model, "f0000001");
+    drop(first);
+    // A sound entry: a hit, no kernel call.
+    let again = session();
+    let model = published(&again, checked(&text));
+    assert!(calls(&again).is_empty(), "{:?}", calls(&again));
+    assert_eq!(built(&model, "f0000001").1.history, fresh.history);
+    drop(again);
+    // The first square's first edge, kept, reporting the wall it bounds: it holds together,
+    // but a ruled loft's worker reports no such thing, so the core can't pair it.
+    let entry_at = entry_path(&dir.0, &key);
+    let mut entry = decode(&std::fs::read(&entry_at).unwrap());
+    let history = entry.history.as_mut().expect("a loft has a history");
+    let paired = history.checked_loft(true, false).unwrap();
+    let edge = &mut history.inputs[0].edges[0];
+    assert!(edge.kept.is_some() && edge.generated.is_empty());
+    edge.generated = paired.inputs[0].edges[0].generated.clone();
+    assert!(!edge.generated.is_empty());
+    assert_eq!(history.validate(2), Ok(()));
+    assert!(history.checked_loft(true, false).is_err());
+    std::fs::write(&entry_at, encode(&dir.0, &entry)).unwrap();
+    let next = session();
+    let model = published(&next, checked(&text));
+    assert_eq!(calls(&next), ["Loft"]);
+    assert_eq!(built(&model, "f0000001").1.history, fresh.history);
+}
+
 // Once: an entry's checksum was a bare SHA-256, and its key a hash of public parts (the
 // kernel's identity, the same for every user of a release, the platform, and the document's
 // steps), so anyone could write an entry every check passes. A `.silico-cache/` committed

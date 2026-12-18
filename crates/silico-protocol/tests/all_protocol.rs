@@ -5,6 +5,10 @@
 
 #[path = "../../silico-core/tests/common/test_programs.rs"]
 mod test_programs;
+/// A timed test's limit in its thread's CPU time, which a loaded machine (a mutants shard)
+/// doesn't change.
+#[path = "../../silico-core/tests/common/within.rs"]
+mod within;
 
 #[path = "adversarial_describe.rs"]
 mod adversarial_describe;
@@ -12,6 +16,8 @@ mod adversarial_describe;
 mod adversarial_export;
 #[path = "adversarial_face_frame.rs"]
 mod adversarial_face_frame;
+#[path = "adversarial_loft_history.rs"]
+mod adversarial_loft_history;
 #[path = "adversarial_parts.rs"]
 mod adversarial_parts;
 #[path = "adversarial_profile.rs"]

@@ -559,8 +559,8 @@ fn the_three_words_copy_and_bite_every_input_and_no_other_word_copies() {
                     | OpCode::LoftCut
                     | OpCode::Helix
                     | OpCode::HelixCut
-                    | OpCode::PathSweep
-                    | OpCode::PathSweepCut
+                    | OpCode::Sweep
+                    | OpCode::SweepCut
             ),
             "{op:?}"
         );
@@ -1000,7 +1000,7 @@ fn a_copy_counts_a_level_on_top_of_its_names_duplicates_and_under_its_own() {
 #[test]
 fn a_pattern_steps_freecad_op_code_is_fus_a_cut_steps_too() {
     // N10's open item, settled by M6.3: a pattern's or mirror's every step writes `FUS` in
-    // FreeCAD's form, its cut step's too, as a sweep feature writes `XTR` for its fuse or cut
+    // FreeCAD's form, its cut step's too, as a sketch feature writes `XTR` for its fuse or cut
     // (S4: one word names every step of the feature), where FreeCAD 1.1 writes `CUT` for a
     // subtractive tool's copies (`FeatureTransformed.cpp:399` at `af2d42a4aa`). A pocket's
     // copy cut into a base, its face split in two by the base: each piece's name, a source

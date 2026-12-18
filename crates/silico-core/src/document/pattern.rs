@@ -189,6 +189,7 @@ pub enum Copies {
     /// a set, read in any order and written sorted. A hole in the base's chain may be one
     /// too, its every hole copied in each instance. A loft or loft cut in the base's chain
     /// may be one too. A sweep or sweep cut in the base's chain may be one too.
+    /// A helix or helix cut in the base's chain may be one too.
     Features {
         #[schemars(length(min = 1))]
         features: Vec<FeatureId>,

@@ -13,10 +13,12 @@
 //! and at most a kilometre or turns an angle above 0° and at most 360°, and turns about the
 //! sketch's x or y axis or a line of the sketch. What only a solve can tell (an axis whose
 //! ends the solve brings together) is the rebuild's. A hole (docs/ports/hole.md, section
-//! 7.5) drills a sketch before it, which has a point that isn't construction and at most a
-//! thousand, and its values are in range and, for a blind hole, draw a profile the kernel
-//! takes (`crate::hole`). A construction plane (docs/ports/construction-planes.md, section
-//! 7.5) has its values in range and no fingerprint, and every plane named by its ID (a
+//! 7.5) drills a sketch before it, which has at most a thousand points that aren't
+//! construction (one with none is the rebuild's to refuse: what a sketch lacks for a later
+//! feature is the rebuild's, a count past a cap the gate's), and its values are in range
+//! and, for a blind hole, draw a profile the kernel takes (`crate::hole`). A construction
+//! plane (docs/ports/construction-planes.md, section 7.5) has its values in range and no
+//! fingerprint, and every plane named by its ID (a
 //! sketch's `plane.feature`, a plane's `method.from`, a mirror's `plane`) is a plane before
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
@@ -1050,14 +1052,14 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                     Operation::Sketch(_) => Some(used),
                     _ => None,
                 });
-        // A hole's sketch's points: one at least that isn't construction, at most a
-        // thousand (section 7.5).
+        // A hole's sketch's points: at most a thousand (section 7.5). One with none that
+        // isn't construction is the rebuild's to refuse, as a sketch that makes no profile is.
         if let (Operation::Hole { .. }, Some(Operation::Sketch(sketch))) = (
             &feature.operation,
             swept
                 .and_then(|used| features.get(used))
                 .map(|f| &f.operation),
-        ) && let Some(refusal) = crate::hole::points_refused(target.as_str(), sketch)
+        ) && let Some(refusal) = crate::hole::too_many_points(target.as_str(), sketch)
         {
             problems.add(|| refusal.into_error(&label(index)));
         }
@@ -1088,9 +1090,11 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 }),
             }
         }
-        // A path sweep's path: another sketch before it, not its profile's, with a curve that
-        // isn't construction (docs/ports/sweep.md, section 7). Whether its curves make one
-        // chain is the rebuild's, so the sketch can be edited through a state that doesn't.
+        // A path sweep's path: another sketch before it, not its profile's
+        // (docs/ports/sweep.md, section 7). Whether it has curves, and whether they make one
+        // chain, is the rebuild's, so the sketch can be edited through a state that has none
+        // or doesn't: what a sketch lacks for a later feature is the rebuild's to say, a count
+        // past a cap the gate's.
         if let Some(path) = feature.operation.path() {
             let along = holder(path);
             if let Some(refusal) = used_sketch(
@@ -1102,23 +1106,18 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 problems.add(|| refusal);
             }
             if let Some(along) = along.filter(|&along| along < index)
-                && let Operation::Sketch(sketch) = &features[along].operation
+                && matches!(features[along].operation, Operation::Sketch(_))
+                && path == target
             {
-                if path == target {
-                    problems.add(|| {
-                        refuse(
-                            "path",
-                            format!(
-                                "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
-                            ),
-                            "draw the path in a sketch of its own".to_owned(),
-                        )
-                    });
-                } else if let Some(refusal) =
-                    crate::path::gate_refusal(what, &label(index), path, sketch)
-                {
-                    problems.add(|| refusal);
-                }
+                problems.add(|| {
+                    refuse(
+                        "path",
+                        format!(
+                            "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
+                        ),
+                        "draw the path in a sketch of its own".to_owned(),
+                    )
+                });
             }
         }
     }
@@ -1157,7 +1156,7 @@ fn made_of_sketch(
         Some(base)
             if is_edge
                 && base.operation.sketch() == Some(&sketch)
-                && matches!(base.operation.made(), super::Made::Sweep(_)) =>
+                && matches!(base.operation.made(), super::Made::SketchFeature(_)) =>
         {
             let word = Maker::of(&base.operation).map_or("", |maker| maker.type_word().word());
             let at_its_plane = matches!(
@@ -1831,5 +1830,86 @@ mod tests {
                 None => prop_assert!(i128::from(h) > 100 * i128::from(s), "{h} {s} -> None"),
             }
         }
+    }
+
+    /// Every problem the gate finds in a document of `features`, under naming scheme 11:
+    /// each one's parameter, message, and suggestion.
+    fn problems(features: &[&str]) -> Vec<(String, String, String)> {
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
+            features.join(", ")
+        );
+        let document = crate::document::read(text.as_bytes()).unwrap();
+        let Err(invalid) = super::validate(&document) else {
+            return Vec::new();
+        };
+        invalid
+            .errors()
+            .iter()
+            .map(|e| {
+                (
+                    e.parameter().unwrap_or_default().to_owned(),
+                    e.message().to_owned(),
+                    e.suggestion().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// A 10 mm cube at the origin, `b0000001`: its elements Face1 to Face6, Edge1 to
+    /// Edge12, and Vertex1 to Vertex8.
+    const CUBE: &str = r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 10, "width": 10, "height": 10}"#;
+
+    /// A plane `w0000001` by `method` (its JSON).
+    fn plane(method: &str) -> String {
+        format!(
+            r#"{{"id": "w0000001", "type": "plane", "v": 1, "name": "Datum", "method": {method}, "reversed": false}}"#
+        )
+    }
+
+    #[test]
+    fn a_planes_point_or_edge_of_the_wrong_kind_is_told_the_kind_its_method_takes() {
+        // docs/ports/construction-planes.md: three_points takes three vertices, and
+        // normal_to_edge a straight or circular edge. A name of another kind is refused
+        // naming the kind it is, and told the kind its field takes, never another field's.
+        let points = plane(
+            r#"{"type": "three_points", "points": ["b0000001.box.Vertex1", "b0000001.box.Edge1", "b0000001.box.Vertex3"]}"#,
+        );
+        assert_eq!(
+            problems(&[CUBE, &points]),
+            [(
+                "method.points.1".to_owned(),
+                r#"method.points.1, "b0000001.box.Edge1", names an edge, not a vertex"#.to_owned(),
+                "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
+        let edge = plane(r#"{"type": "normal_to_edge", "edge": "b0000001.box.Face1", "at": 0.5}"#);
+        assert_eq!(
+            problems(&[CUBE, &edge]),
+            [(
+                "method.edge".to_owned(),
+                r#"method.edge, "b0000001.box.Face1", names a face, not an edge"#.to_owned(),
+                "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_plane_naming_an_element_of_itself_names_no_feature_before_it() {
+        // A plane is named by its ID, and only a plane before its user (construction-planes
+        // note, section 7.2), so a name of an element of a plane before it is refused as
+        // naming a plane's element, which it has none of. A plane's own ID in its own name
+        // is no plane before it: it's no feature before it at all, and refused so, as any
+        // name of a later or missing feature is.
+        let itself =
+            plane(r#"{"type": "normal_to_edge", "edge": "w0000001.plane.Edge1", "at": 0.5}"#);
+        assert_eq!(
+            problems(&[CUBE, &itself]),
+            [(
+                "method.edge".to_owned(),
+                r#"method.edge, "w0000001.plane.Edge1", isn't an edge's name: no feature w0000001 before this one, at column 1"#.to_owned(),
+                "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
     }
 }

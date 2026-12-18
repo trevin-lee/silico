@@ -3,7 +3,7 @@
 //! 10 mm cube's side, made by the faces request, swept by the prism request, and fused with
 //! the cube (a pad) or cut from it (a pocket) by the boolean request, with FreeCAD 1.1.3's
 //! fuzzy value, as FreeCAD 1.1.3's PartDesign Pad and Pocket were measured; and the pad's
-//! refusal as adding nothing (design S7, `silico_core::sweep::check_result`).
+//! refusal as adding nothing (design S7, `silico_core::sketch_feature::check_result`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::close;
@@ -11,8 +11,8 @@ use super::close;
 use close::assert_close;
 use silico_core::ErrorCode;
 use silico_core::document::FeatureId;
-use silico_core::document::SweepFeature;
-use silico_core::sweep::{Measured, check_result};
+use silico_core::document::SketchFeature;
+use silico_core::sketch_feature::{Measured, check_result};
 use silico_kernel::{
     BooleanOp, Curve, FaceRegions, Region, ShapeSummary, SketchPlane, boolean, make, make_faces,
     prism, summarize,
@@ -99,7 +99,7 @@ fn a_thin_wall_flush_with_the_base_under_the_fuzzy_value_is_dropped_and_the_pad_
     assert_eq!((fused.faces, fused.edges, fused.vertices), (6, 12, 8));
     let refused = check_result(
         &pad,
-        SweepFeature::Pad,
+        SketchFeature::Pad,
         &base,
         &measured(&cube),
         &measured(&fused),
@@ -125,7 +125,7 @@ fn a_thin_wall_flush_with_the_base_under_the_fuzzy_value_is_dropped_and_the_pad_
     assert_eq!(
         check_result(
             &pad,
-            SweepFeature::Pad,
+            SketchFeature::Pad,
             &base,
             &measured(&cube),
             &measured(&fused)

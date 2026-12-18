@@ -118,9 +118,37 @@ const DOCUMENTS: &[&str] = &[
 {"id": "e0000003", "type": "sweep", "v": 1, "name": "Ring", "sketch": "s0000005", "path": "s0000006", "orientation": "follow"}]}"#,
 ];
 
+/// Documents of features no digested document built when the slices below were pinned,
+/// digested with [`DOCUMENTS`] by the pin, by a pin of their own that a scheme bump never
+/// moves (every scheme a strict superset of the one before), and outside the slices, each
+/// of which holds the digest its scheme gave the documents before it: a linear pattern's
+/// grid of a pocket with a skip, its copies overlapping the original, patterned again
+/// about z, and the whole solid mirrored (N10's copies, scheme 6: which instance each copy
+/// is, and the copies step's map built over its inputs in instance order); and a pad's two
+/// sides drafted, every element keeping its base's name (docs/ports/draft.md), a hole at
+/// two points drilled through it, and the hole patterned, each instance's second hole moved
+/// from its first (N12, docs/ports/hole.md 7.7).
+const COPIES_AND_DRAFT: &[&str] = &[
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Plate", "plane": "xy", "points": [{"id": "pa000001", "x": -50, "y": -30, "construction": false}, {"id": "pa000002", "x": 50, "y": -30, "construction": false}, {"id": "pa000003", "x": 50, "y": 30, "construction": false}, {"id": "pa000004", "x": -50, "y": 30, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 5, "reversed": false}},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Hole", "plane": "xy", "points": [{"id": "pc000001", "x": -40, "y": -20, "construction": false}], "lines": [], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 2.75, "construction": false}], "arcs": [], "constraints": []},
+{"id": "q0000001", "type": "pocket", "v": 1, "name": "Hole", "base": "p0000001", "sketch": "s0000002", "extent": {"type": "through_all", "reversed": true}},
+{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Grid", "base": "q0000001", "copies": {"type": "features", "features": ["q0000001"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 3}, {"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 4}, "count": 2}], "skip": [[1, 1]]},
+{"id": "t0000002", "type": "polar_pattern", "v": 1, "name": "Turned", "base": "t0000001", "copies": {"type": "features", "features": ["q0000001"]}, "axis": "z", "reversed": false, "distribution": {"type": "extent", "angle": 360}, "count": 2, "skip": []},
+{"id": "m0000001", "type": "mirror", "v": 1, "name": "Mirror", "base": "t0000002", "copies": {"type": "solid"}, "plane": "xy"}]}"#,
+    r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
+{"id": "s0000001", "type": "sketch", "v": 1, "name": "Square", "plane": "xy", "points": [{"id": "pa000001", "x": -20, "y": -20, "construction": false}, {"id": "pa000002", "x": 20, "y": -20, "construction": false}, {"id": "pa000003", "x": 20, "y": 20, "construction": false}, {"id": "pa000004", "x": -20, "y": 20, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": true}},
+{"id": "d0000001", "type": "draft", "v": 1, "name": "Draft", "base": "p0000001", "faces": ["p0000001.pad.Face(G s0000001.sketch.Edge.na000001)", "p0000001.pad.Face(G s0000001.sketch.Edge.na000003)"], "angle": 3, "neutral": "xy", "reversed": false},
+{"id": "s0000002", "type": "sketch", "v": 1, "name": "Points", "plane": "xy", "points": [{"id": "pb000001", "x": 0, "y": 0, "construction": false}, {"id": "pb000002", "x": 10, "y": 0, "construction": false}], "lines": [], "circles": [], "arcs": [], "constraints": []},
+{"id": "h0000001", "type": "hole", "v": 1, "name": "Holes", "base": "d0000001", "sketch": "s0000002", "diameter": 6, "head": {"type": "none"}, "extent": {"type": "through_all", "reversed": false}},
+{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Rows", "base": "h0000001", "copies": {"type": "features", "features": ["h0000001"]}, "directions": [{"along": "y", "reversed": false, "distribution": {"type": "spacing", "length": 12}, "count": 2}], "skip": []}]}"#,
+];
+
 /// Every element name of every feature of every document, in timeline and element order.
 fn names() -> String {
-    names_of(DOCUMENTS)
+    names_of(DOCUMENTS) + &names_of(COPIES_AND_DRAFT)
 }
 
 /// Every element name of every feature of `documents`, in timeline and element order.
@@ -317,6 +345,32 @@ fn by_hand() -> Vec<History> {
     ]
 }
 
+/// A unit cube's map, the hand-written histories' input.
+fn cube() -> ElementMap {
+    ElementMap::primitive(
+        id("aaaaaaaa"),
+        &Primitive::Box {
+            dx: 1.0,
+            dy: 1.0,
+            dz: 1.0,
+        },
+    )
+}
+
+/// A sweep's map of three faces, two edges, and a vertex, by number: the copies' tool.
+fn pad() -> ElementMap {
+    ElementMap::by_number(
+        id("pppppppp"),
+        OpCode::Pad,
+        ElementCounts {
+            faces: 3,
+            edges: 2,
+            vertices: 1,
+            ..ElementCounts::default()
+        },
+    )
+}
+
 /// Every name the builder gives from the recorded and the hand-written histories.
 fn built() -> String {
     let mut out = String::new();
@@ -328,14 +382,7 @@ fn built() -> String {
             &mut out,
         );
     }
-    let cube = ElementMap::primitive(
-        id("aaaaaaaa"),
-        &Primitive::Box {
-            dx: 1.0,
-            dy: 1.0,
-            dz: 1.0,
-        },
-    );
+    let cube = cube();
     for history in by_hand() {
         history.validate(1).unwrap();
         written(
@@ -345,16 +392,7 @@ fn built() -> String {
     }
     // Copies (N10, scheme 6): a sweep's map copied as a pattern's tool, at a grid's
     // instances and a polar pattern's, and the cube copied whole by a mirror and a grid.
-    let pad = ElementMap::by_number(
-        id("pppppppp"),
-        OpCode::Pad,
-        ElementCounts {
-            faces: 3,
-            edges: 2,
-            vertices: 1,
-            ..ElementCounts::default()
-        },
-    );
+    let pad = pad();
     for (op, copied, of, offsets) in [
         (OpCode::LinearPattern, Copied::Tool, &pad, &[2][..]),
         (OpCode::LinearPattern, Copied::Tool, &pad, &[0, 1]),
@@ -370,6 +408,81 @@ fn built() -> String {
             &mut out,
         );
     }
+    out
+}
+
+/// Every name the builder gives a copies step's result from a history written by hand
+/// (N10), outside [`built`] since the slices below pinned that, as no recorded history is a
+/// copies step's: the cube as its base, then the pad's map copied at instance 2 and at
+/// instance 1, in that order; the base's Face1 kept, and its Face2 and each copy's Face1
+/// merged into one face, named from all three, ordered by input (the base's first, then
+/// instance 2's, then instance 1's), not by their text.
+fn built_copies() -> String {
+    let mut out = String::new();
+    let cube = cube();
+    let pad = pad();
+    let copy = |offsets: &[u32]| {
+        let instance = Instance::new(offsets).unwrap();
+        ElementMap::copy(
+            &pad,
+            id("tttttttt"),
+            OpCode::LinearPattern,
+            Copied::Tool,
+            &instance,
+        )
+        .unwrap()
+    };
+    let (second, first) = (copy(&[2]), copy(&[1]));
+    let merged = || ElementFate {
+        modified: vec![reported(ElementKind::Face, 2, 1)],
+        ..ElementFate::default()
+    };
+    let copied = || InputHistory {
+        faces: vec![merged()],
+        edges: vec![],
+        vertices: vec![],
+    };
+    let history = History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![
+                    ElementFate {
+                        kept: Some(1),
+                        ..ElementFate::default()
+                    },
+                    merged(),
+                ],
+                edges: vec![],
+                vertices: vec![],
+            },
+            copied(),
+            copied(),
+        ],
+        result: ElementCounts {
+            faces: 2,
+            edges: 0,
+            vertices: 0,
+            solids: 1,
+        },
+        ends: Default::default(),
+        topology: Topology {
+            face_edges: vec![vec![], vec![]],
+            outer_edges: vec![vec![], vec![]],
+            edge_vertices: vec![],
+            solid_faces: vec![vec![1, 2]],
+        },
+        cells: vec![vec![0], vec![0, 1], vec![0, 2]],
+    };
+    history.validate(3).unwrap();
+    written(
+        &ElementMap::operation(
+            id("tttttttt"),
+            OpCode::LinearPattern,
+            &[&cube, &second, &first],
+            &history,
+        ),
+        &mut out,
+    );
     out
 }
 
@@ -429,7 +542,7 @@ fn the_histories_take_every_step_of_the_builder() {
 fn the_documents_take_every_form_of_a_sweep_features_names() {
     // So the digest holds M3.6's forms (design S4): a sketch's curve, point, circle's vertex
     // (from above), only region, and one of several (from below), each as a source of a
-    // sweep feature's element, M uncollapsed and G.
+    // sketch feature's element, M uncollapsed and G.
     let names = names();
     for needle in [
         "p0000001.pad.Face(G s0000001.sketch.Edge.na000001)",
@@ -482,8 +595,56 @@ fn the_documents_take_every_form_of_a_sweep_features_names() {
 }
 
 #[test]
+fn the_digest_takes_a_copies_steps_names_and_a_drafts() {
+    // So the digest holds a copies step's map (N10), whose names no recorded history and no
+    // older document gives: the grid's copy at (2, 1) of the pocket's wall, never at the
+    // skipped (1, 1); the polar pattern's copy of it; the mirror's copy of the pad's side;
+    // the hole's second point's wall copied, moved from its first (N12, hole.md 7.7); the
+    // draft's sides keeping the pad's names; and the hand-written step's face named from
+    // its three inputs in input order.
+    let names = names();
+    for needle in [
+        "t0000001.linear_pattern.Face(C2,1 q0000001.pocket.Face(G s0000002.sketch.Edge.ca000001))",
+        "t0000002.polar_pattern.Face(C1 q0000001.pocket.Face(G s0000002.sketch.Edge.ca000001))",
+        "m0000001.mirror.Face(S1 p0000001.pad.Face(G s0000001.sketch.Edge.na000001))",
+        "t0000001.linear_pattern.Face(C1 h0000001.hole.Face(G wall s0000002.sketch.Vertex.pb000002))",
+    ] {
+        assert!(names.contains(needle), "no {needle} in:\n{names}");
+    }
+    assert!(
+        !names.contains("t0000001.linear_pattern.Face(C1,1 "),
+        "the skipped instance named:\n{names}"
+    );
+    // The draft's map: each of its sides by the pad's own name, under the draft's ID.
+    for side in ["na000001", "na000003"] {
+        let kept = format!(" p0000001.pad.Face(G s0000001.sketch.Edge.{side})\n");
+        assert!(
+            names
+                .lines()
+                .any(|line| line.starts_with("d0000001 ") && format!("{line}\n").ends_with(&kept)),
+            "{side}:\n{names}"
+        );
+    }
+    let copies = built_copies();
+    let merged = copies
+        .lines()
+        .find(|line| line.contains("aaaaaaaa.box.Face2"))
+        .unwrap();
+    let at = |needle: &str| {
+        merged
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {merged}"))
+    };
+    assert!(
+        at("aaaaaaaa.box.Face2") < at("C2 pppppppp.pad.Face1")
+            && at("C2 pppppppp.pad.Face1") < at("C1 pppppppp.pad.Face1"),
+        "{merged}"
+    );
+}
+
+#[test]
 fn the_names_a_scheme_gives_are_pinned_with_its_version() {
-    let digest: String = Sha256::digest((names() + &built()).as_bytes())
+    let digest: String = Sha256::digest((names() + &built() + &built_copies()).as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
@@ -491,9 +652,38 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
         (std::str::from_utf8(NAMING_SCHEME).unwrap(), digest.as_str()),
         (
             "silico naming 11\n",
-            "ad7f187ea841a6153691ff265cf16be6d85f5d932267ce96d4c6f8e43690d5a5"
+            "bdde311737079694357d5519215cf0806a9ab988f12af373aaf9e6b0d604385e"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
+    );
+}
+
+#[test]
+fn scheme_11_names_its_documents_as_before_the_copies_and_the_draft_joined_the_digest() {
+    // Scheme 11's pin before COPIES_AND_DRAFT and built_copies joined it: no name of
+    // DOCUMENTS or of the hand-written histories moved when they did.
+    let digest: String = Sha256::digest((names_of(DOCUMENTS) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "ad7f187ea841a6153691ff265cf16be6d85f5d932267ce96d4c6f8e43690d5a5"
+    );
+}
+
+#[test]
+fn the_copies_and_the_drafts_names_are_pinned_for_every_scheme_after() {
+    // Each scheme names what the one before did (a strict superset), so this pin is never
+    // moved by a bump: a later scheme that renames a copy, a copies step's merged face, or a
+    // draft's kept face fails it.
+    let digest: String = Sha256::digest((names_of(COPIES_AND_DRAFT) + &built_copies()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "2bf04086069b7b258c8318378521fa03edcb9d58f8b6f83ade240bafb8d3f43c"
     );
 }
 
@@ -582,7 +772,7 @@ fn every_name_the_scheme_gives_reads_back_as_itself() {
     // histories get reads back, written alike; and with its type word changed, reads as
     // another name. (Names by number are unstable, refused as references by the gate, but
     // they read.)
-    let all = names() + &built();
+    let all = names() + &built() + &built_copies();
     let any = |_: &FeatureId| Some(silico_core::naming::Maker::By(OpCode::Fuse));
     let mut read = 0;
     for line in all.lines() {

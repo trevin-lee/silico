@@ -1331,7 +1331,7 @@ fn which_operations_keep_an_inputs_outside_is_a_fixed_table() {
     for op in [OpCode::Fillet, OpCode::Chamfer, OpCode::Shell] {
         assert!(op.bites(0), "{op:?}");
     }
-    // M3.6 adds the sweep features and the sketch (design S4), scheme 6 the patterns and
+    // M3.6 adds the sketch features and the sketch (design S4), scheme 6 the patterns and
     // mirror (N10), scheme 7 the shell (N11), scheme 8 the hole (N12), scheme 9 the helix
     // and helix cut (docs/ports/helix.md, section 7.5), scheme 10 the loft and loft cut
     // (docs/ports/loft.md, section 3, N14), and scheme 11 the sweep and sweep cut
@@ -1385,8 +1385,8 @@ fn what_each_step_keeps_of_each_input_is_the_designs_three_valued_table() {
         OpCode::Groove,
         OpCode::Helix,
         OpCode::HelixCut,
-        OpCode::PathSweep,
-        OpCode::PathSweepCut,
+        OpCode::Sweep,
+        OpCode::SweepCut,
     ] {
         assert_eq!(op.side(Stage::Sweep, 0), Side::Neither, "{op:?}");
         assert_eq!(op.side(Stage::Last, 0), Side::Outside, "{op:?}");

@@ -1,9 +1,11 @@
 //! Break-it for M6.10's shell on the real kernel, through the document: thicknesses at the
 //! gate's bounds (1 nm and a kilometre), a shell of a shell, a cube whose top edges are
-//! rounded shelled through its top or through a round, and a face of a pattern's copy
-//! removed. Each expected value is worked by hand or is FreeCAD 1.1.3's for the same solid
-//! (`Part.makeThickness`, tolerance 1e-7, run on the CI VM, 2026-12-03, the script's
-//! numbers quoted in each test). Sketches are solved as stored, by the fake sketch solver.
+//! rounded shelled through its top or through a round, a face of a pattern's copy removed,
+//! and, for the M6 review's P15-H, a hemisphere and a swept tube shelled against their
+//! whole surfaces, past their trims and past their curvature. Each expected value is worked
+//! by hand or is FreeCAD 1.1.3's for the same solid (`Part.makeThickness`, tolerance 1e-7,
+//! run on the CI VM, 2026-12-03, and for P15-H's, 2026-12-17, the script's numbers quoted in
+//! each test). Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
 use super::pattern_docs::{self, direction, failure, linear_as, of, summary, up, with};
@@ -228,4 +230,145 @@ fn a_face_of_a_patterns_copy_is_removed_by_its_copy_name_as_freecad_shells_it() 
         2081.699111843,
         1e-9,
     );
+}
+
+/// Break-it for P15-H (the M6 review): the offset check measured against whole surfaces, and
+/// a point past a surface's end unmeasured unless nearer. A hemisphere r 5 (a quarter disc
+/// on xz revolved about z), its flat face removed: a sphere's poles aren't ends, and its
+/// offsets are measured against the whole sphere, built where the wall stays inside its
+/// radius, by hand (2π/3 · (5³ − (5 − t)³) inside, 2π/3 · ((5 + t)³ − 5³) outside), FreeCAD
+/// 1.1.3's the same (70.947634, 229.074464, 86.655597; makeSphere(5, …, 0, 90) and
+/// makeThickness of its flat face, joins 0 and 2, valid; the CI VM, 2026-12-17), and
+/// refused past it, its offset 6 inside lying at radius 1 beyond the centre, 4 from the
+/// sphere (FreeCAD's result invalid).
+#[test]
+fn a_hemispheres_shell_is_measured_against_its_whole_sphere() {
+    use super::path_sweeps::{arc, line, point};
+    use super::sweeps::{angle, sketch_of, turned};
+    let hemisphere = vec![
+        sketch_of(
+            "s0000001",
+            "xz",
+            &[
+                point("pa000001", 0.0, 0.0),
+                point("pa000002", 5.0, 0.0),
+                point("pa000003", 0.0, 5.0),
+            ],
+            &[
+                line("na000001", "pa000001", "pa000002"),
+                line("na000002", "pa000003", "pa000001"),
+            ],
+            &[],
+            &[arc("aa000001", "pa000001", "pa000002", "pa000003")],
+        ),
+        turned(
+            "r0000001",
+            "revolve",
+            None,
+            "s0000001",
+            "y_axis",
+            &angle("360"),
+        ),
+    ];
+    let flat = "r0000001.revolve.Face(G s0000001.sketch.Edge.na000001)";
+    let sphere = "r0000001.revolve.Face(G s0000001.sketch.Edge.aa000001)";
+    let third = 2.0 * std::f64::consts::PI / 3.0;
+    let cube = |r: f64| r * r * r;
+    for join in ["arc", "intersection"] {
+        for (t, direction, by_hand) in [
+            ("0.5", "inside", third * (125.0 - cube(4.5))),
+            ("2.5", "inside", third * (125.0 - cube(2.5))),
+            ("0.5", "outside", third * (cube(5.5) - 125.0)),
+        ] {
+            let model = built(&with(
+                hemisphere.clone(),
+                &[shell("h0000001", "r0000001", &[flat], t, direction, join)],
+            ));
+            let s = summary(&model, "h0000001");
+            assert_close(&format!("{t} {direction} {join}"), s.volume, by_hand, 1e-9);
+            assert_eq!([s.faces, s.edges, s.vertices], [3, 6, 4]);
+        }
+        let error = failure(
+            &built(&with(
+                hemisphere.clone(),
+                &[shell("h0000001", "r0000001", &[flat], "6", "inside", join)],
+            )),
+            "h0000001",
+        );
+        assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+        assert_eq!(error.elements(), [sphere.to_string()], "{error:?}");
+        assert!(
+            error
+                .message()
+                .contains(&format!("{sphere} (its offset lies 4 mm from it)")),
+            "{error:?}"
+        );
+    }
+}
+
+/// Break-it for P15-H on a sweep's torus: a disc r 2 swept up 20, round a quarter arc r 10,
+/// and on 30 (its walls two cylinders and a torus, trimmed), an end removed. Outward 0.5
+/// with the intersection join, the offsets carried past their trims, is built: by hand, the
+/// disc grown to r 2.5 swept along the path's 50 + 5π, and the kept end's slab π · 2.5² ·
+/// 0.5, less the sweep's 4π(50 + 5π): π(115.625 + 11.25π), FreeCAD 1.1.3's 474.279700 (its
+/// makePipeShell and makeThickness, join 2; the CI VM, 2026-12-17). Inward 2.5, past the
+/// disc's radius, each wall's offset passes the path's line inside it: refused, the
+/// straight run's cylinder r 2 offset to r 0.5 beyond its axis, 1.5 from it (FreeCAD calls
+/// its result valid, 776.067200, a wall through the tube's axis).
+#[test]
+fn a_tube_swept_round_an_arc_is_shelled_outside_past_its_trims_and_refused_past_its_axis() {
+    use super::path_sweeps::{path_sweep, tube_path};
+    use super::sweeps::circles;
+    let tube = vec![
+        circles("s0000001", "xy", &[([0.0, 0.0], 2.0)]),
+        tube_path(20.0, 10.0, 30.0),
+        path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ];
+    let pi = std::f64::consts::PI;
+    for end in [
+        "e0000001.sweep.Face(M s0000001.sketch.Face1)",
+        "e0000001.sweep.Face(G s0000001.sketch.Face1)",
+    ] {
+        let model = built(&with(
+            tube.clone(),
+            &[shell(
+                "h0000001",
+                "e0000001",
+                &[end],
+                "0.5",
+                "outside",
+                "intersection",
+            )],
+        ));
+        let s = summary(&model, "h0000001");
+        assert_close(end, s.volume, pi * (115.625 + 11.25 * pi), 1e-9);
+        assert_eq!([s.faces, s.edges, s.vertices], [9, 14, 8], "{end}");
+        let error = failure(
+            &built(&with(
+                tube.clone(),
+                &[shell(
+                    "h0000001",
+                    "e0000001",
+                    &[end],
+                    "2.5",
+                    "inside",
+                    "intersection",
+                )],
+            )),
+            "h0000001",
+        );
+        assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+        // Each wall: the straight runs' cylinders, and the torus between them.
+        assert_eq!(
+            error.elements(),
+            ["na000001", "aa000001", "na000002"].map(|curve| format!(
+                "e0000001.sweep.Face(G s0000001.sketch.Edge.ca000001, G s0000002.sketch.Edge.{curve})"
+            )),
+            "{error:?}"
+        );
+        assert!(
+            error.message().contains("(its offset lies 1.5 mm from it)"),
+            "{error:?}"
+        );
+    }
 }

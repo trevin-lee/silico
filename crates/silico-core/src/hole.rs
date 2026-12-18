@@ -12,7 +12,7 @@ use crate::document::{
     Angle, DepthTo, DrillPoint, ElementId, FeatureId, HoleExtent, HoleHead, Length, Sketch,
 };
 use crate::naming::Role;
-use crate::sweep::{Slender, slender_line};
+use crate::sketch_feature::{Slender, slender_line};
 use crate::{Error, ErrorCode};
 
 /// The most holes a hole feature cuts: the kernel's cap on a copies request, the tool and
@@ -796,24 +796,33 @@ pub fn too_far(
     })
 }
 
-/// The gate's refusal of a hole's sketch by its points (section 7.5): none that isn't
-/// construction (FreeCAD's "Finding axis failed", FH:1993), or more than [`MOST_HOLES`].
-pub fn points_refused(sketch_id: &str, sketch: &Sketch) -> Option<Refusal> {
-    let n = hole_points(sketch).len();
-    if n == 0 {
-        let all = if sketch.points.is_empty() {
-            "and it has none"
-        } else {
-            "and all of its points are"
-        };
-        return Some(Refusal::new(
-            "sketch",
-            format!(
-                "sketch {sketch_id} has no point a hole goes at: a hole goes at each of its points that isn't construction, {all}"
-            ),
-            "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't",
-        ));
+/// The rebuild's refusal of a hole's sketch with no point a hole goes at (section 7.5): none
+/// that isn't construction (FreeCAD's "Finding axis failed", FH:1993). The rebuild's, not
+/// the gate's, so the sketch can be edited through a state with none, the hole failing
+/// meanwhile, as a pad's profile sketch can: what a sketch lacks for a later feature is the
+/// rebuild's to say, a count past a cap ([`too_many_points`]) the gate's.
+pub fn no_point(sketch_id: &str, sketch: &Sketch) -> Option<Refusal> {
+    if !hole_points(sketch).is_empty() {
+        return None;
     }
+    let all = if sketch.points.is_empty() {
+        "and it has none"
+    } else {
+        "and all of its points are"
+    };
+    Some(Refusal::new(
+        "sketch",
+        format!(
+            "sketch {sketch_id} has no point a hole goes at: a hole goes at each of its points that isn't construction, {all}"
+        ),
+        "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't",
+    ))
+}
+
+/// The gate's refusal of a hole's sketch by its points (section 7.5): more than
+/// [`MOST_HOLES`] that aren't construction.
+pub fn too_many_points(sketch_id: &str, sketch: &Sketch) -> Option<Refusal> {
+    let n = hole_points(sketch).len();
     (n > MOST_HOLES).then(|| {
         Refusal::new(
             "sketch",

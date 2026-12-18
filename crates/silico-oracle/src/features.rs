@@ -55,6 +55,19 @@
 //! test: FreeCAD walks each section from how its first one is drawn, so a case's sketches are
 //! drawn as FreeCAD's own test draws them, and its expected values, worked by hand, say what
 //! the untwisted loft measures.
+//! Sweep cases (M6.S4, docs/ports/sweep.md, section 5) are an eighth document, [`SWEEPS`]:
+//! each sweep and sweep cut is a case, built by FreeCAD as PartDesign's `AdditivePipe` or
+//! `SubtractivePipe` (`Refine = False`), its `Profile` the sweep's sketch and its `Spine` the
+//! path sketch's edges (its curves that aren't construction, as Silico's path is, never its
+//! lone points, which FreeCAD's pipe refuses in a spine), `Mode` `Standard` for `follow` and
+//! `Fixed` for `fixed`, and `Transition` and `Transformation` FreeCAD's defaults,
+//! `Transformed` and `Constant`, which a smooth path never reaches. FreeCAD sweeps a profile
+//! where it lies along the whole spine, both ways from the point of it nearest the profile
+//! (OCCT's placement), and Silico from the path's end on the profile's plane (decision 3),
+//! so each case's open path meets that plane only at its start, and each closed one crosses
+//! it inside the profile at the point nearest it, where both build the same solid; an open
+//! path that comes back across the plane nearer the profile is a recorded divergence
+//! (section 2's S7d).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -66,7 +79,8 @@ use silico_core::document::{
     Axis, Checked, Copies, DepthTo, DrillPoint, ElementId, Feature, FeatureId, HelixExtent,
     HelixHand, HoleExtent, HoleHead, LinearDistribution, Operation, OriginAxis, OriginOrName,
     OriginPlane, PadExtent, Plane, PlaneMethod, PlaneReference, PocketExtent, PolarDistribution,
-    Position, ShellDirection, ShellJoin, Sketch, TurnExtent, read, skipped_in_range,
+    Position, ShellDirection, ShellJoin, Sketch, SweepOrientation, TurnExtent, read,
+    skipped_in_range,
 };
 use silico_core::kernel::KernelWorker;
 use silico_core::pool::KernelPool;
@@ -99,6 +113,9 @@ pub const HELICES: &str = "helices.silico";
 /// The file of loft cases in an oracle directory (M6.L3): a Silico document, whose lofts and
 /// loft cuts are cases as its pads are.
 pub const LOFTS: &str = "lofts.silico";
+/// The file of sweep cases in an oracle directory (M6.S4): a Silico document, whose sweeps
+/// and sweep cuts are cases as its pads are.
+pub const SWEEPS: &str = "sweeps.silico";
 
 /// The file of plane cases in an oracle directory: a Silico document whose pads of sketches
 /// on construction planes, and mirrors about them, are cases as any pad or mirror is, each
@@ -356,6 +373,12 @@ pub fn load_lofts(dir: &Path) -> Result<Option<Cases>, String> {
     load_file(dir, LOFTS)
 }
 
+/// The cases in `dir`'s [`SWEEPS`], as [`load`] reads [`FILE`]'s, each sweep and sweep cut
+/// a case too; none if it has none.
+pub fn load_sweeps(dir: &Path) -> Result<Option<Cases>, String> {
+    load_file(dir, SWEEPS)
+}
+
 /// The cases in `dir`'s `file`; none if it has none.
 fn load_file(dir: &Path, file: &str) -> Result<Option<Cases>, String> {
     let path = dir.join(file);
@@ -396,7 +419,7 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
         if !is_case(&feature.operation) {
             if note.contains(EXPECTED) {
                 return Err(format!(
-                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, pattern, mirror, shell, draft, loft, or loft cut, so it isn't a case, but its note says what it's expected to measure"
+                    "{id} isn't a pad, pocket, revolve, or groove, nor a hole, helix, helix cut, sweep, sweep cut, pattern, mirror, shell, draft, loft, or loft cut, so it isn't a case, but its note says what it's expected to measure"
                 ));
             }
             if feature.operation.makes_solid() && !used.contains(id) {
@@ -442,9 +465,9 @@ fn cases(features: &[Feature]) -> Result<Vec<FeatureCase>, String> {
     Ok(found)
 }
 
-/// A pad, pocket, revolve, groove, hole, helix, or helix cut (each a feature of a sketch), a
-/// linear pattern, polar pattern, or mirror, a shell, a draft, or a loft or loft cut: what a
-/// case is.
+/// A pad, pocket, revolve, groove, hole, helix, helix cut, sweep, or sweep cut (each a
+/// feature of a sketch), a linear pattern, polar pattern, or mirror, a shell, a draft, or a
+/// loft or loft cut: what a case is.
 fn is_case(operation: &Operation) -> bool {
     operation.sketch().is_some()
         || matches!(
@@ -478,7 +501,8 @@ pub(crate) fn part_design_model(
 }
 
 /// The features `id` is built from, and it, in timeline order: its bases, back to a
-/// primitive or a sweep or loft with none, the sketches each sweep or loft uses, and the
+/// primitive or a sweep or loft with none, the sketches each sweep or loft uses (a sweep
+/// along a path its path's too), and the
 /// construction planes its sketches lie on and its mirrors mirror about, with the planes
 /// those are built on. A case's bases are one line, as a PartDesign body's features are; a
 /// plane on a solid off that line is refused, since FreeCAD would fuse that solid into the
@@ -505,11 +529,15 @@ fn chain<'a>(
         for section in feature.operation.sections() {
             wanted.insert(place(section)?);
         }
+        if let Some(path) = feature.operation.path() {
+            wanted.insert(place(path)?);
+        }
         at = match &feature.operation {
             Operation::Pad { base, .. }
             | Operation::Revolve { base, .. }
             | Operation::Helix { base, .. }
-            | Operation::Loft { base, .. } => base.as_ref().map(place).transpose()?,
+            | Operation::Loft { base, .. }
+            | Operation::Sweep { base, .. } => base.as_ref().map(place).transpose()?,
             // A pattern's originals are in its base's chain (the gate's rule), so reached.
             Operation::Pocket { base, .. }
             | Operation::Groove { base, .. }
@@ -520,7 +548,8 @@ fn chain<'a>(
             | Operation::Shell { base, .. }
             | Operation::Draft { base, .. }
             | Operation::Hole { base, .. }
-            | Operation::LoftCut { base, .. } => Some(place(base)?),
+            | Operation::LoftCut { base, .. }
+            | Operation::SweepCut { base, .. } => Some(place(base)?),
             Operation::Box { .. }
             | Operation::Cylinder { .. }
             | Operation::Sphere { .. }
@@ -660,7 +689,7 @@ fn tolerance(
                 true
             }
             // A sweep's walls are swept surfaces: along an arc, tori and other revolutions.
-            Operation::PathSweep { .. } | Operation::PathSweepCut { .. } => true,
+            Operation::Sweep { .. } | Operation::SweepCut { .. } => true,
             // A primitive other than a box, a fillet, a chamfer, a boolean: every type says,
             // so a new one has to.
             Operation::Cylinder { .. }
@@ -742,6 +771,8 @@ pub enum PartDesignFeature {
     Draft(Draft),
     /// An AdditiveLoft or SubtractiveLoft (M6.L3), unrefined.
     Loft(Loft),
+    /// An AdditivePipe or SubtractivePipe (M6.S4), unrefined.
+    Pipe(Pipe),
 }
 
 /// An AdditiveHelix or SubtractiveHelix, in FreeCAD's terms (docs/ports/helix.md, section
@@ -772,6 +803,19 @@ pub struct Loft {
     pub sections: Vec<String>,
     pub ruled: bool,
     pub closed: bool,
+    pub subtractive: bool,
+}
+
+/// A sweep in FreeCAD's terms: an `AdditivePipe`, or a `SubtractivePipe` where
+/// `subtractive`, its `Profile` the sketch `profile` and its `Spine` the edges of the sketch
+/// `spine`, each by its ID; `Mode` `Standard` (Silico's `follow`: OCCT's corrected Frenet
+/// trihedron) or `Fixed` (`fixed`: every section parallel to the profile).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pipe {
+    pub id: String,
+    pub profile: String,
+    pub spine: String,
+    pub mode: &'static str,
     pub subtractive: bool,
 }
 
@@ -1448,6 +1492,31 @@ fn part_design(
                 ruled: *ruled,
                 closed: *closed,
                 subtractive: matches!(feature.operation, Operation::LoftCut { .. }),
+            }))
+        }
+        Operation::Sweep {
+            sketch,
+            path,
+            orientation,
+            ..
+        }
+        | Operation::SweepCut {
+            sketch,
+            path,
+            orientation,
+            ..
+        } => {
+            sketch_of(sketch)?;
+            sketch_of(path)?;
+            Ok(PartDesignFeature::Pipe(Pipe {
+                id,
+                profile: sketch.as_str().to_owned(),
+                spine: path.as_str().to_owned(),
+                mode: match orientation {
+                    SweepOrientation::Follow => "Standard",
+                    SweepOrientation::Fixed => "Fixed",
+                },
+                subtractive: matches!(feature.operation, Operation::SweepCut { .. }),
             }))
         }
         other => Err(format!(

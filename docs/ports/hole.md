@@ -411,6 +411,8 @@ No new request: three steps of requests the kernel has, one of them widened.
 
 **Refusals the core words, as for every boolean:** more than one solid (S5, "hole h0000001 cuts its base p0000001 in two"); a change of nothing (S7, by volume, "hole h0000001 removes nothing from its base"); OCCT's failure, an empty result, an invalid one (M2's booleans). A hole whose sketch lies inside the base, making a void, is one solid with an inner shell, and is built, as FreeCAD builds it.
 
+**A hang kept.** The cut is a pattern's copies request, so a cut whose worker hangs (`worker_timeout` once it had started) is kept for the session as a pattern's copies step's is (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*): an edit downstream of the hole doesn't hold a worker for the kernel's 60 seconds at every rebuild. Its advice says so, and its suggestion to check with fresh to ask again, and, if it hangs again, to change the hole's diameter or head or drill fewer points at once; it isn't kept on disk, since a hang isn't a fact about the shape (`cache::lasting`).
+
 ### 7.5 Refusals and the warning
 
 No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, blocked), and one warning code is (decision 8). Each example is one member of an envelope's `errors`, in the error contract's shape (M4.1 section 2).
@@ -421,7 +423,6 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 |---|---|---|
 | No `base`, or one that breaks M2's base rules | `base` | S1, as a pocket's |
 | `sketch` not a sketch before this feature | `sketch` | S1 |
-| A sketch with no hole point | `sketch` | FreeCAD's "Finding axis failed" (FH:1993) |
 | More than 1,000 hole points | `sketch` | the kernel's cap |
 | A diameter of 0 or less, or past a kilometre | `diameter` | FH:1735, `c8efc26982`: FreeCAD refuses under 10 × `Precision::Confusion`, 1e-6 mm, which at the file's nanometre resolution is exactly "above 0" |
 | A head's diameter not above `diameter` | `head.diameter` | FH:1830 refuses one below; one equal fails in OCCT, "BRep_API: command not done" *(1.1.3)*, on its edge of no length |
@@ -432,6 +433,8 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 | A drill point to the tip whose cone is as tall as the depth allows or taller: its shoulder, L − R/tan(A/2) down, within 1e-7 mm of the head's bottom (or of the sketch's plane, with no head) or above it | `extent.depth` | FH:1922, "Hole error: Invalid drill point", stricter by the tolerance |
 | A drill point to the shoulder whose tip is past a kilometre down | `extent.drill_point.angle` | the faces request's reach (M6.12) |
 | A drill point's or a countersink's cone so slender that OCCT would make it a cylinder: its side's length within 1e-7 mm of its length along the hole (OCCT's `GeomAdaptor_SurfaceOfRevolution`, which turns such a line into a cylinder: a ⌀0.002 drill point at 0.01° built that way, a valid solid of twice the cone's volume; FreeCAD 1.1.3's PartDesign Revolution of the same section builds it so too, valid, 2.946e-5 mm³ for the 1.514e-5 by hand, and only a bare `Part` revolve of its face throws, `BRep_API: command not done`; the revolve's and groove's rule too, docs/ports/sketch-features.md, *A line nearly along the axis*) | `extent.drill_point.angle`, `head.angle` | M6.12's break-it |
+
+Not refused: a drill point's or countersink's cone so flat that its side rises 1e-7 mm or less along the hole (within about 2e-6° of 180° on a ⌀10 hole) is built as the flat floor OCCT makes of it, a plane at its first point's height: the shoulder's, for a drill point, which the hole's section walks from the shoulder to the apex, so the cone is missing, up to π · 1e-7 · r² / 3, about 2.6e-6 mm³ on a ⌀10 hole; a countersink's error grows with its diameter, by the whole-turn form (Fable for the maintainer, 2026-12-17; docs/ports/sketch-features.md, *A line nearly square to the axis*).
 
 A counterbore as deep as the hole (the TestHole counterbore's 5 in a 10 hole is fine; this one isn't):
 
@@ -447,17 +450,12 @@ A countersink too wide for its hole's depth, the probe's case (section 1):
 
 (For a ⌀9 hole 1 deep. FreeCAD's message is "Hole error: Invalid countersink".)
 
-A sketch with no hole point, a construction rectangle only, its corners construction too:
-
-```json
-{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't", "candidates": [], "ranking": [], "advice": null}
-```
-
 **The rebuild,** naming the feature; what uses a refused hole is blocked (M2.4):
 
 | Refusal | Code | Parameter | Elements |
 |---|---|---|---|
 | The sketch fails to solve | blocked on the sketch | | |
+| A sketch with no hole point: all of its points construction, or none | `invalid_input` | `sketch` | |
 | Two hole points at one place, once solved (within 1e-7 mm) | `invalid_input` | `sketch` | both points' IDs |
 | A hole point more than a kilometre from the first on an axis, past what a copy's move may be (or the first past a kilometre of the origin, where its axis can't be) | `invalid_input` | `sketch` | the first point's ID and the far one's |
 | Through all of a base past half a kilometre (the through-all length past a kilometre) | `invalid_input` | `extent` | |
@@ -465,6 +463,12 @@ A sketch with no hole point, a construction rectangle only, its corners construc
 | More than one solid | `kernel_failed` | | |
 | A change of nothing | `kernel_failed` | | |
 | OCCT can't build it; an empty or invalid result | `kernel_failed`, `invalid_result` | | |
+
+A sketch with no hole point is the rebuild's, not the gate's (Fable's ruling FQ1b, the M6 milestone review), so the sketch can be edited through a state with none (its one point switched to construction, or deleted and drawn again), the hole failing meanwhile, as a pad's profile sketch can, and as FreeCAD keeps that edit and fails the hole ("Finding axis failed", FH:1993). The rule: what a sketch lacks for a later feature is the rebuild's to say; a count past a cap (more than 1,000 hole points, or a pattern's instances times them, section 7.10) is the gate's. A construction rectangle only, its corners construction too ("…and it has none" where the sketch has no point at all):
+
+```json
+{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't", "candidates": [], "ranking": [], "advice": null}
+```
 
 Two hole points at one place:
 
@@ -478,7 +482,7 @@ A hole that cuts its base in two (S5's words):
 {"code": "kernel_failed", "message": "hole h0000001 cuts its base p0000001 in two: the result is 2 solids", "feature": "h0000001", "elements": [], "elements_total": 0, "parameter": null, "cause": null, "suggestion": "move the sketch's points or make the holes smaller, so the base stays in one piece", "candidates": [], "ranking": [], "advice": null}
 ```
 
-**The warning, `holes_changed_nothing`** (decision 8): a hole is named when none of its faces is in the result, by the history's fates, as a pattern's instance is (M6.0, section 4.3), or when each of its faces in the result is also the base's or an earlier hole's, one drilled exactly onto a hole already there, by that section's rule (Fable, 2026-12-03), in words of its own after any that missed. A hole whose every new face lies inside others though it cuts is never named: the boolean's cells show it removing a piece of the base no earlier hole holds (docs/ports/boolean-cells.md; patterns.md, decision 6). The order is section 4.3's: six ⌀6 holes on a circle of radius 2 round a seventh whose point comes first cover its disc between them, yet the seventh, first, cuts its disc, and each of the six its crescent outside it, so none is named (Fable, 2026-12-12). Its elements are the hole points' IDs, bare, as a sketch feature's errors list a sketch's members (`sweep.rs`; M4.1's `ends_not_joined`), so they paste into a sketch command; the first 100 and their total; its parameter `sketch`. Five holes on a 100 mm plate, the fifth at x 110:
+**The warning, `holes_changed_nothing`** (decision 8): a hole is named when none of its faces is in the result, by the history's fates, as a pattern's instance is (M6.0, section 4.3), or when each of its faces in the result is also the base's or an earlier hole's, one drilled exactly onto a hole already there, by that section's rule (Fable, 2026-12-03), in words of its own after any that missed. A hole whose every new face lies inside others though it cuts is never named: the boolean's cells show it removing a piece of the base no earlier hole holds (docs/ports/boolean-cells.md; patterns.md, decision 6). The order is section 4.3's: six ⌀6 holes on a circle of radius 2 round a seventh whose point comes first cover its disc between them, yet the seventh, first, cuts its disc, and each of the six its crescent outside it, so none is named (Fable, 2026-12-12). Its elements are the hole points' IDs, bare, as a sketch feature's errors list a sketch's members (`sketch_feature.rs`; M4.1's `ends_not_joined`), so they paste into a sketch command; the first 100 and their total; its parameter `sketch`. Five holes on a 100 mm plate, the fifth at x 110:
 
 ```json
 {"code": "holes_changed_nothing", "message": "hole h0000001: the hole at point e0000005 of sketch s0000003 removes nothing (no face of it is in the result)", "feature": "h0000001", "elements": ["e0000005"], "elements_total": 1, "parameter": "sketch", "cause": null, "suggestion": "move the point onto the base, or make it construction if no hole is meant there", "candidates": [], "ranking": [], "advice": null}
@@ -559,7 +563,7 @@ All in mm and mm³. Each FreeCAD value in section 1 was observed; each below is 
 - **The warning:** five holes, one past the plate's edge: 4 holes' volume, `holes_changed_nothing` naming that point only (decision 8).
 - **Refusals:** each of section 7.5's, with its message, from the gate and the rebuild.
 - **The oracle** (`tests/oracle/holes.silico`, protected, approved by addition, with its `oracle-reference.json` entries; `crates/silico-oracle/tests/hole_oracle.rs`), as built: each hole built by FreeCAD 1.1.3's `PartDesign::Hole` with `Refine = False`, `BaseProfileType = 7`, threads off and untapered, the head cut's values custom (`HoleCutCustomValues`), `DrillForDepth` as `depth_to` has it (false to the shoulder, true to the tip), through all as `DepthType = ThroughAll` with `DrillPoint = Flat`, and `reversed` as `Reversed`, every property it sets but the profile read back after the recompute; each pattern or mirror of a hole by `LinearPattern`, `PolarPattern`, or `Mirrored` of it. The harness gives a sketch's lone points to FreeCAD as points of their own (a construction one as construction), and refuses a hole whose sketch FreeCAD's set and Silico's rule (the core's own `hole::hole_points`) drill differently (a line's or an arc's ends that aren't construction, a construction circle or arc about a point that isn't, a circle about a construction point), naming both sets. A hole's cut, and a pattern's or mirror's of holes, is held to a curved shape's tolerance (1e-8 in volume and centre, 1e-7 in the box), not a curved boolean's 1e-5: its walls meet its base's planar faces in exact circles, and the looser one let a hole half a millimetre off pass (#647). The 29 cases, each volume by hand (cylinders, cones, and frusta), and every one built alike by FreeCAD and Silico, with the same faces, edges, and vertices (observed: the two sides to 3e-16, their hand values to 5e-11, nine decimals of every volume the same): TestHole.py's four on its 10 mm cube, drilled up (plain 1000 − 90π = 717.256661; to the tip 1000 − 9π(10 − 2/tan 59°) = 751.234529, 8 faces; counterbore 1000 − 125π = 607.300918; countersink 1000 − 97.875π = 692.516619) and its unrefined overlap (1100 − 90π, 15 faces, and its two pads, 14 faces fused); section 1's observed cases (to the shoulder 8000 − 9π(10 + 1/tan 59°), flat 8000 − 90π, the counterbore and countersink through 4000 − 232.804π and 4000 − 160.149333π, four lone points 16000 − 360π in one cut, two circles about one shared centre 8000 − 90π, the sketch 5 above the cube's top 8000 − 45π, a construction line with construction ends and a lone point 4000 − 10π); a 90° point to the tip, 8000 − 72π; a ⌀11 × 3 counterbore over a ⌀6 hole 10 deep at 118°, to the shoulder 8000 − π(153.75 + 9/tan 59°) and to the tip 8000 − π(153.75 − 18/tan 59°); a ⌀12 × 90° countersink over a ⌀6 hole 12 deep to the shoulder at 118°, 8000 − π(144 + 9/tan 59°); a hole through all reversed, 4000 − 90π; a hole sketched on `xz`, along +y, 8000 − 90π; a hole at an arc's centre, its ends and a lone point construction, 8000 − 90π; and a ⌀2 hole on a disc of radius 30 (8990π) in a bolt circle of four about z (8960π), a two-point ⌀4 hole stepped 20 along x three times (32000 − 240π), and a two-point hole mirrored in yz (32000 − 160π). `pixi run oracle`: every case agrees.
-- **Determinism:** every case rebuilt twice, byte for byte, and in `cross_platform_determinism`.
+- **Determinism:** every case rebuilt twice, byte for byte, and in the oracle's determinism sweep (`every_oracle_case_builds_the_same_every_time_and_everywhere`, crates/silico-oracle/tests/determinism.rs).
 
 ## Decisions
 

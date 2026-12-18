@@ -333,11 +333,11 @@ inline Placed place(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
 // sweep). A wall faces outward when its loop runs counter-clockwise about the path where the
 // loop is placed, so the loops are reversed when the path leaves the plane against the face's
 // normal there; then nothing is turned to face outward after, and a solid that comes out
-// inside out crossed itself. Nothing here checks that the solid doesn't overlap itself:
-// BRepAlgoAPI_Check's self-interference test finds it, but costs hundreds of times the sweep
-// (docs/ports/sweep.md, decision 6), so the core's exact rules stand in for it. On an open
-// path the ends are faced on the makers' first and last wires; on a closed path the outer
-// loop's shell bounds the solid and each hole's is a void in it.
+// inside out crossed itself or was carried backward. Nothing here checks that the solid
+// doesn't overlap itself: BRepAlgoAPI_Check's self-interference test finds it, but costs
+// hundreds of times the sweep (docs/ports/sweep.md, decision 6), so the core's exact rules
+// stand in for it. On an open path the ends are faced on the makers' first and last wires;
+// on a closed path the outer loop's shell bounds the solid and each hole's is a void in it.
 // OCCT's exceptions pass through.
 inline Swept sweep(const TopoDS_Face &face, const TopoDS_Wire &path, bool open,
                    Orientation orientation) {

@@ -107,8 +107,11 @@ enum Part {
 impl ElementMap {
     /// The map of `feature`'s loft step (`operation`, a loft or loft cut), through `sections`
     /// in order, `faces` each face section's faces step's history in order, `lofted` the
-    /// loft's (section k its input k), which the core has checked. The feature's fuse or cut
-    /// then names its solid from its base's map and this one, as a pad's does.
+    /// loft's (section k its input k), the raw history the worker reported, which the step's
+    /// read has checked, paired here by the running core (`History::paired_loft`,
+    /// ARCHITECTURE.md's *Process model*). A history that can't be paired, which the step's
+    /// read refuses before it's kept, names every element by its number. The feature's fuse
+    /// or cut then names its solid from its base's map and this one, as a pad's does.
     pub fn loft(
         feature: FeatureId,
         operation: OpCode,
@@ -119,6 +122,14 @@ impl ElementMap {
         closed: bool,
     ) -> Self {
         let mut builder = Builder::new(feature.clone(), operation, Stage::Sweep);
+        let Ok(lofted) = lofted.paired_loft(ruled) else {
+            builder.by_number(lofted);
+            builder.settle(&[]);
+            return builder.map;
+        };
+        let lofted = &lofted;
+        // Paired by how OCCT built it, but named by how the document asks (N14): a smoothed
+        // square to a point is built ruled and keeps its smooth names.
         let namer = Namer::new(sections, ruled, closed);
         // Each result element, and the section elements the history reports it from.
         let mut from: BTreeMap<ElementRef, BTreeSet<(usize, Part, bool)>> = BTreeMap::new();

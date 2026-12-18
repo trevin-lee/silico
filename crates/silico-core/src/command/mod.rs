@@ -720,8 +720,8 @@ fn values(operation: &Operation) -> String {
         | Operation::Groove { .. }
         | Operation::Helix { .. }
         | Operation::HelixCut { .. }
-        | Operation::PathSweep { .. }
-        | Operation::PathSweepCut { .. } => {
+        | Operation::Sweep { .. }
+        | Operation::SweepCut { .. } => {
             let mut values = Vec::new();
             if let Some((_, base)) = operation.inputs().first() {
                 values.push(format!("base {base}"));
@@ -748,10 +748,10 @@ fn values(operation: &Operation) -> String {
             if let Operation::Helix { hand, .. } | Operation::HelixCut { hand, .. } = operation {
                 values.push(format!("hand {}", hand.as_str()));
             }
-            if let Operation::PathSweep {
+            if let Operation::Sweep {
                 path, orientation, ..
             }
-            | Operation::PathSweepCut {
+            | Operation::SweepCut {
                 path, orientation, ..
             } = operation
             {

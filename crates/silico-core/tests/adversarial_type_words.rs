@@ -474,7 +474,7 @@ fn config(cases: u32) -> Config {
 #[test]
 fn every_name_any_operation_gives_reads_back_from_its_text_and_finds_its_element() {
     // Under every operation (common and chamfer included, which the grammar's own round trip
-    // never builds, and the sweep features' last steps), each name a map holds is written
+    // never builds, and the sketch features' last steps), each name a map holds is written
     // with its type words and read back as a name that finds the same element. (Not a
     // sketch's: its map is named by its IDs, `ElementMap::sketch`, and its whole names are
     // refused as references, its elements being in no solid.)

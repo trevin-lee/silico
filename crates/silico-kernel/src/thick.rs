@@ -24,9 +24,11 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
-/// centre of curvature, which OCCT builds and calls valid); an offset face too narrow for
-/// OCCT to hold apart (the wall as thick as the solid, or within twice its tolerance of it); and a result that's empty, inside out, or invalid, as every
-/// operation's is checked.
+/// centre of curvature, which OCCT builds and calls valid; a point past its face's surface's
+/// end, where OCCT carried the offset on, measured only if it's nearer: docs/ports/shell.md,
+/// section 7); an offset face too narrow for OCCT to hold apart (the wall as thick as the
+/// solid, or within twice its tolerance of it); and a result that's empty, inside out, or
+/// invalid, as every operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
     faces: &[u32],
@@ -61,6 +63,15 @@ pub fn thick_solid(
     };
     if offsets.is_empty() {
         return Err(KernelError::new(Refusal::NothingOffset));
+    }
+    for offset in offsets.iter().filter(|o| o.past_end > 0) {
+        tracing::debug!(
+            face = offset.face,
+            past_end = offset.past_end,
+            samples = offset.samples,
+            nearest_past_end = offset.nearest_past_end,
+            "an offset face's points measured past its face's surface's end"
+        );
     }
     if let Some(off) = offsets_off(&offsets, thickness.abs()) {
         return Err(KernelError::new(off));
@@ -105,14 +116,25 @@ fn too_narrow(offset: &ffi::FaceDistance) -> bool {
 }
 
 /// The refusal of the offset faces that don't lie `thickness` from their faces, if any does:
-/// each face once, at the first of its offsets that's off, in increasing order. A distance
-/// that isn't a number (OCCT's projection found no point) is off.
+/// each face once, at the first of its offsets that's off, in increasing order.
+///
+/// Every point of a true offset lies `thickness` from its face's surface. A point whose
+/// nearest point on the surface is on one of its ends lies past the surface, where OCCT
+/// carried the offset on (the intersection join's, or a removed face's cap's, extension of a
+/// B-spline wall: `BRepOffset_Tool`'s `EnlargeGeometry`), and is at least `thickness` from
+/// it, further by how far past the end it lies. So an offset is off where a point whose
+/// nearest point isn't on an end lies further or nearer than `thickness` by more than the
+/// tolerance, or has no nearest point (its distance not a number), or where a point whose
+/// nearest point is on an end lies nearer by more than it (docs/ports/shell.md, section 7).
 fn offsets_off(offsets: &[ffi::FaceDistance], thickness: f64) -> Option<Refusal> {
     let mut off: BTreeMap<u32, f64> = BTreeMap::new();
     for offset in offsets {
         let near = (offset.distance - thickness).abs() <= OFFSET_DISTANCE_TOLERANCE;
+        let past_end_nearer = offset.nearest_past_end < thickness - OFFSET_DISTANCE_TOLERANCE;
         if !near {
             off.entry(offset.face).or_insert(offset.distance);
+        } else if past_end_nearer {
+            off.entry(offset.face).or_insert(offset.nearest_past_end);
         }
     }
     (!off.is_empty()).then(|| Refusal::OffsetsOff {
@@ -132,8 +154,21 @@ mod tests {
         ffi::FaceDistance {
             face,
             distance,
+            nearest_past_end: f64::INFINITY,
+            samples: 9,
+            past_end: 0,
             area: 1.0,
             diagonal: 1.0,
+        }
+    }
+
+    /// `at`'s offset with some of its points measured past its face's surface's end, the
+    /// nearest of them `nearest`.
+    fn past_end(face: u32, distance: f64, nearest: f64) -> ffi::FaceDistance {
+        ffi::FaceDistance {
+            nearest_past_end: nearest,
+            past_end: 3,
+            ..at(face, distance)
         }
     }
 
@@ -176,12 +211,51 @@ mod tests {
     }
 
     #[test]
+    fn a_point_past_its_surfaces_end_is_off_only_if_it_lies_nearer_than_the_thickness() {
+        let tolerance = OFFSET_DISTANCE_TOLERANCE;
+        // Further past the end, by any amount, or within the tolerance of the thickness: a
+        // loft's wall carried on by the intersection join (P15-H).
+        assert_eq!(
+            offsets_off(
+                &[
+                    past_end(1, 2.0, 2.0),
+                    past_end(2, 2.0, 2.6),
+                    past_end(3, 2.0, 1e6),
+                    past_end(4, 2.0, 2.0 - 0.9 * tolerance),
+                    past_end(5, 2.0 + 0.9 * tolerance, f64::INFINITY),
+                ],
+                2.0
+            ),
+            None
+        );
+        // Exactly the tolerance nearer: not off, as a point not past an end isn't at exactly
+        // the tolerance either way.
+        assert_eq!(offsets_off(&[past_end(1, 2.0, 2.0 - tolerance)], 2.0), None);
+        // Nearer by more than the tolerance: off, at the nearest such point; and a point whose
+        // nearest isn't on an end, off, is reported before it, past the end or not.
+        let Some(Refusal::OffsetsOff { offsets, .. }) = offsets_off(
+            &[
+                past_end(3, 2.0, 1.0),
+                past_end(1, 2.0, 2.0 - 2.0 * tolerance),
+                past_end(2, 2.6, 1.0),
+                past_end(4, f64::NAN, 2.5),
+            ],
+            2.0,
+        ) else {
+            panic!("an offset past its end nearer than the thickness wasn't refused");
+        };
+        let found: Vec<(u32, f64)> = offsets.iter().map(|o| (o.face, o.distance)).collect();
+        assert_eq!(found[..3], [(1, 2.0 - 2.0 * tolerance), (2, 2.6), (3, 1.0)]);
+        assert_eq!(found[3].0, 4);
+        assert!(found[3].1.is_nan());
+    }
+
+    #[test]
     fn an_offset_face_narrower_than_the_tolerance_or_unmeasured_is_too_narrow() {
         let face = |area: f64, diagonal: f64| ffi::FaceDistance {
-            face: 1,
-            distance: 2.0,
             area,
             diagonal,
+            ..at(1, 2.0)
         };
         // 12 long: a face 2e-8 or 2e-7 wide (area 2.4e-7, 2.4e-6) is, one 0.1 wide isn't.
         assert!(too_narrow(&face(2.4e-7, 12.0)));

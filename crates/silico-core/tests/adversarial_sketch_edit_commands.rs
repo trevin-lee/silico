@@ -718,8 +718,8 @@ fn everything_removed_from_a_padded_sketch_is_applied_and_check_says_why_the_pad
         r#"{"session": "s1", "model": "current", "fresh": false}"#,
     );
     // The pad fails, as data naming it: its sketch has no curves (profile.rs's first
-    // refusal, its advice in the cause), one refusal (sweep.rs's `unprofiled`), its parameter
-    // the pad's `sketch`, no element at fault. The sketch itself isn't failed.
+    // refusal, its advice in the cause), one refusal (sketch_feature.rs's `unprofiled`), its
+    // parameter the pad's `sketch`, no element at fault. The sketch itself isn't failed.
     assert_eq!(checked["ok"], true, "{checked}");
     let problems = checked["result"]["problems"].as_array().unwrap();
     let pad = problems

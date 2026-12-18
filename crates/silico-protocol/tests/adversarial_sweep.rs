@@ -6,10 +6,14 @@
 use std::f64::consts::TAU;
 
 use proptest::prelude::*;
+use std::time::Duration;
+
+use crate::within::within;
+
 use silico_protocol::{
-    ANGULAR_TOLERANCE, ElementCounts, ElementFate, ElementKind, ElementRef, History, InputHistory,
-    LENGTH_TOLERANCE, MAX_LENGTH, Reported, SweepKind, check_prism, check_revolution,
-    check_through_all, is_whole_turn, radians, through_all_length,
+    ANGULAR_TOLERANCE, ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History,
+    InputHistory, LENGTH_TOLERANCE, MAX_LENGTH, Reported, SweepKind, Topology, check_prism,
+    check_revolution, check_through_all, is_whole_turn, radians, through_all_length,
 };
 
 /// A direction the check takes as a unit vector, 2 ulps long: (1 + 2ε, 0, 0), whose length
@@ -396,4 +400,236 @@ fn edge_float() -> impl Strategy<Value = f64> {
         Just(5e-324),
         -1e7f64..1e7,
     ]
+}
+
+/// A fate generating `elements` of `kind`, each at its place from 1.
+fn generating(kind: ElementKind, elements: impl IntoIterator<Item = u32>) -> ElementFate {
+    ElementFate {
+        generated: (1u32..)
+            .zip(elements)
+            .map(|(position, index)| Reported {
+                element: ElementRef { kind, index },
+                position,
+            })
+            .collect(),
+        ..ElementFate::default()
+    }
+}
+
+/// A sweep's raw history of these profile and path fates, on a result of `faces` faces each
+/// bounded by `face_edges`, and `edges` edges with no vertices.
+fn sweep_reply(
+    profile: (Vec<ElementFate>, Vec<ElementFate>),
+    path: (Vec<ElementFate>, Vec<ElementFate>),
+    face_edges: Vec<Vec<u32>>,
+    edges: u32,
+) -> History {
+    let faces = u32::try_from(face_edges.len()).unwrap();
+    History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![ElementFate::default()],
+                edges: profile.0,
+                vertices: profile.1,
+            },
+            InputHistory {
+                faces: vec![],
+                edges: path.0,
+                vertices: path.1,
+            },
+        ],
+        result: ElementCounts {
+            faces,
+            edges,
+            vertices: 0,
+            solids: 0,
+        },
+        ends: Ends::default(),
+        topology: Topology {
+            outer_edges: face_edges.clone(),
+            face_edges,
+            edge_vertices: vec![vec![]; edges as usize],
+            solid_faces: vec![],
+        },
+        cells: vec![],
+    }
+}
+
+/// Replies of a few tens of kilobytes that the path sweep's pairing would turn into
+/// 16,000,000 pairs before any rule refused them (the M6 review's round 2, as the loft's):
+/// 4,000 profile edges all generating Face1, which 4,000 section edges at the start bound;
+/// and 4,000 profile vertices all generating Edge1, which bounds the walls of 4,000 path
+/// curves. Each refused before it's paired, as one element reported for two of the
+/// profile's.
+#[test]
+fn a_sweep_reply_that_reports_one_element_for_many_is_refused_before_its_paired() {
+    let n = 4000u32;
+    let face = ElementKind::Face;
+    let edge = ElementKind::Edge;
+    let walls = sweep_reply(
+        (vec![generating(face, [1]); n as usize], vec![]),
+        (
+            vec![ElementFate::default()],
+            vec![generating(edge, 1..=n), ElementFate::default()],
+        ),
+        vec![(1..=n).collect()],
+        n,
+    );
+    let rails = sweep_reply(
+        (vec![], vec![generating(edge, [1]); n as usize]),
+        (
+            (1..=n).map(|c| generating(face, [c])).collect(),
+            vec![ElementFate::default(); n as usize + 1],
+        ),
+        vec![vec![1]; n as usize],
+        1,
+    );
+    for (history, what) in [
+        (walls, "Face1 is reported for the profile's Edge2"),
+        (rails, "Edge1 is reported for the profile's Vertex2"),
+    ] {
+        assert_eq!(history.validate(2), Ok(()));
+        let bytes = silico_protocol::encoded_len(&history).unwrap();
+        assert!(bytes < 200_000, "the reply is {bytes} bytes");
+        let got = within(Duration::from_secs(5), move || {
+            history.paired_path_sweep(false)
+        });
+        assert_eq!(
+            got,
+            Err(format!("{what} and for another of its elements")),
+            "a {bytes}-byte reply"
+        );
+    }
+}
+
+/// A reply of 20,000 profile vertices and edges, each with its own rail or wall, along a path
+/// of 20,000 curves: nothing repeated, but each profile element was walked against every
+/// point and every curve against every rail, 400,000,000 steps. Paired in time.
+#[test]
+fn a_sweep_reply_of_many_profile_elements_and_path_curves_is_paired_in_time() {
+    let n = 20_000u32;
+    let face = ElementKind::Face;
+    let edge = ElementKind::Edge;
+    let history = sweep_reply(
+        (
+            (1..=n).map(|i| generating(face, [i])).collect(),
+            (1..=n).map(|j| generating(edge, [j])).collect(),
+        ),
+        (
+            (1..=n).map(|c| generating(face, [n + c])).collect(),
+            (1..=n + 1).map(|k| generating(edge, [n + k])).collect(),
+        ),
+        vec![vec![]; 2 * n as usize],
+        2 * n + 1,
+    );
+    assert_eq!(history.validate(2), Ok(()));
+    let paired = within(Duration::from_secs(10), move || {
+        history.paired_path_sweep(false)
+    })
+    .unwrap();
+    // Nothing bounds anything, so each element pairs with nothing but what it reported.
+    assert_eq!(paired.inputs[0].edges[0].generated.len(), 1);
+    assert_eq!(paired.inputs[1].edges[0].generated.len(), 1);
+}
+
+/// The path's side, as the profile's: 4,000 path curves all claiming Face1, which 4,000
+/// profile vertices' rails bound (each curve would pair with every rail), and three path
+/// points all reporting Edge1 as their section. Each refused before it's paired.
+#[test]
+fn a_sweep_reply_whose_path_elements_all_claim_one_element_is_refused_before_its_paired() {
+    let n = 4000u32;
+    let (face, edge) = (ElementKind::Face, ElementKind::Edge);
+    let curves = sweep_reply(
+        (vec![], (1..=n).map(|j| generating(edge, [j])).collect()),
+        (
+            vec![generating(face, [1]); n as usize],
+            vec![ElementFate::default(); n as usize + 1],
+        ),
+        vec![(1..=n).collect()],
+        n,
+    );
+    let points = sweep_reply(
+        (vec![], vec![]),
+        (
+            vec![ElementFate::default(); 2],
+            vec![generating(edge, [1]); 3],
+        ),
+        vec![],
+        1,
+    );
+    for (history, what) in [
+        (curves, "Face1 is reported for the path's Edge2"),
+        (points, "Edge1 is reported for the path's Vertex2"),
+    ] {
+        assert_eq!(history.validate(2), Ok(()));
+        let got = within(Duration::from_secs(5), move || {
+            history.paired_path_sweep(false).map(|_| ())
+        });
+        assert_eq!(got, Err(format!("{what} and for another of its elements")));
+    }
+}
+
+/// A circle swept along a closed path of `c` curves, as the worker would report it if the
+/// path had that many: its one edge's walls, its one vertex's rails, each curve's wall, and
+/// each point's section edge, every count and rule kept.
+fn ring_reply(c: u32) -> History {
+    let (face, edge) = (ElementKind::Face, ElementKind::Edge);
+    let section = |k: u32| c + k + 1;
+    let rail_vertices = |n: u32| {
+        let mut v = vec![n, (n % c) + 1];
+        v.sort_unstable();
+        v
+    };
+    let wall_edges = |n: u32| {
+        let mut e = vec![n, section(n - 1), section(n % c)];
+        e.sort_unstable();
+        e
+    };
+    let face_edges: Vec<Vec<u32>> = (1..=c).map(wall_edges).collect();
+    let mut edge_vertices: Vec<Vec<u32>> = (1..=c).map(rail_vertices).collect();
+    edge_vertices.extend((0..c).map(|k| vec![k + 1]));
+    History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![ElementFate::default()],
+                edges: vec![generating(face, 1..=c)],
+                vertices: vec![generating(edge, 1..=c)],
+            },
+            InputHistory {
+                faces: vec![],
+                edges: (1..=c).map(|n| generating(face, [n])).collect(),
+                vertices: (0..c).map(|k| generating(edge, [section(k)])).collect(),
+            },
+        ],
+        result: ElementCounts {
+            faces: c,
+            edges: 2 * c,
+            vertices: c,
+            solids: 1,
+        },
+        ends: Ends::default(),
+        topology: Topology {
+            outer_edges: face_edges.clone(),
+            face_edges,
+            edge_vertices,
+            solid_faces: vec![(1..=c).collect()],
+        },
+        cells: vec![],
+    }
+}
+
+/// The reader's whole check of a sweep's reply (pairing, validation, and the rule) is
+/// linear in the reply: a circle along a closed path of 30,000 curves, a sound history of
+/// a megabyte and more, was walked once per curve along its vertex's every rail (the M6
+/// review's round 2, 6.4 s at 16,000 curves in release); now well under a second in debug.
+#[test]
+fn the_readers_whole_check_of_a_sweep_is_linear_in_the_reply() {
+    let history = ring_reply(30_000);
+    let got = within(Duration::from_secs(20), move || {
+        history.checked_path_sweep(true).map(|_| ())
+    });
+    assert_eq!(got, Ok(()));
+    // And it's a sweep's, by hand: the same reply of three curves is a ring of three walls.
+    let small = ring_reply(3).checked_path_sweep(true).unwrap();
+    assert_eq!(small.inputs[0].edges[0].generated.len(), 3 + 3);
 }

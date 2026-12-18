@@ -1,7 +1,7 @@
 //! The round-2 tests review's proofs (each an evil `check_axis` or `checked()` that passed
 //! every test before): the axis is checked region by region (the crossing for each region
 //! alone, naming only its curves; the angle against the farthest point of all), in both
-//! orders of the regions; and a sweep feature whose solid, or whose base's, can't be
+//! orders of the regions; and a sketch feature whose solid, or whose base's, can't be
 //! measured can't be checked, so it fails with the measure's error, naming itself.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::model::WAIT;

@@ -462,13 +462,44 @@ def helix(body, sketches, f):
     return o
 
 
+def pipe(body, sketches, f):
+    """An AdditivePipe or SubtractivePipe (docs/ports/sweep.md, section 1): its Profile the
+    sweep's sketch and its Spine every edge of the path's sketch, Mode Standard (Silico's follow) or
+    Fixed (fixed), Transition and Transformation FreeCAD's defaults, Transformed and Constant
+    (a smooth path reaches no corner), unrefined; each property it sets read back after the
+    recompute, so FreeCAD can't have changed one unseen."""
+    o = body.newObject("PartDesign::SubtractivePipe" if f["subtractive"] else "PartDesign::AdditivePipe", "pipe")
+    o.Profile = sketches[f["profile"]][0]
+    # The spine is the path sketch's edges, its curves that aren't construction, as Silico's
+    # path is: the whole sketch's shape holds each lone point as a vertex too, which
+    # FeaturePipe's buildPipePath refuses ("Element in spine is neither an edge nor a wire").
+    spine = sketches[f["spine"]][0]
+    o.Spine = (spine, ["Edge%d" % (i + 1) for i in range(len(spine.Shape.Edges))])
+    want = {
+        # Not refined (design S8): its default comes from the user's preferences.
+        "Refine": False,
+        "Mode": f["mode"],
+        "Transition": "Transformed",
+        "Transformation": "Constant",
+    }
+    for prop, value in want.items():
+        setattr(o, prop, value)
+    o = recomputed(body.Document, o)
+    for prop, value in want.items():
+        got = getattr(o, prop)
+        if got != value:
+            raise RuntimeError("the pipe's %s is %r, not the %r it was given" % (prop, got, value))
+    return o
+
+
 def part_design(doc, features):
     """A sketch-feature or pattern case (silico-oracle's features.rs): its features in one
     PartDesign body, sketches attached to the body's origin planes, or to a construction
     plane's datum (a PartDesign::Plane), with their curves where
     the document stores them (and each point no curve holds as a point of its own), and
     FreeCAD's Pad, Pocket, Revolution, Groove, LinearPattern, PolarPattern, Mirrored,
-    Thickness, Hole, AdditiveHelix, SubtractiveHelix, and Draft, each unrefined. The last
+    Thickness, Hole, AdditiveHelix, SubtractiveHelix, Draft, AdditiveLoft, SubtractiveLoft,
+    AdditivePipe, and SubtractivePipe, each unrefined. The last
     feature's shape."""
     body = doc.addObject("PartDesign::Body", "Body")
     origin = {o.Role: o for o in body.Origin.OriginFeatures}
@@ -563,6 +594,8 @@ def part_design(doc, features):
             o.Closed = f["closed"]
             o.Refine = False
             last = solids[f["id"]] = recomputed(doc, o)
+        elif kind == "pipe":
+            last = solids[f["id"]] = pipe(body, sketches, f)
         else:
             raise ValueError("unknown feature " + kind)
     if last is None or body.Tip != last:

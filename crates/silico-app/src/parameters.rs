@@ -15,8 +15,8 @@
 //! document holds it at the tab's revision ([`FeatureRead`]: `text` of the feature, at that
 //! revision by number, so the read never reads the file and never reloads it), read off
 //! the UI thread as its dialog's is; its extent read by the core's reader
-//! ([`read_extent`]), and a sweep's way by the core's rule ([`sweep::prism_direction`]), as
-//! the dialog's arrows read them (`crate::arrow`).
+//! ([`read_extent`]), and a sweep's way by the core's rule ([`sketch_feature::prism_direction`]),
+//! as the dialog's arrows read them (`crate::arrow`).
 
 use eframe::egui::Color32;
 use silico_core::command::sketch::SketchRead;
@@ -25,11 +25,11 @@ use silico_core::command::{Revision, Running, SessionId, Sessions, TextAnswer};
 use silico_core::document::json::{Node, Value};
 use silico_core::document::{
     ANGLE_DECIMALS, Angle, Extent, FeatureId, HelixExtent, Length, PadExtent, Plane, PocketExtent,
-    SweepFeature, TurnExtent, read_extent,
+    SketchFeature, TurnExtent, read_extent,
 };
 use silico_core::kernel::{Clients, SketchPlane};
+use silico_core::sketch_feature;
 use silico_core::sketch_states::SketchState;
-use silico_core::sweep;
 
 use crate::dialog::member;
 use crate::theme;
@@ -435,7 +435,7 @@ fn length(node: &Node, key: &str) -> Option<Length> {
 /// The extent `node` holds, of a feature of `kind`, read as the core reads a document's
 /// (`read_extent`, of its text as the core's writer writes it from its tree): none if it
 /// doesn't read, as the core would refuse it.
-fn extent_of(kind: SweepFeature, node: &Node) -> Option<Extent> {
+fn extent_of(kind: SketchFeature, node: &Node) -> Option<Extent> {
     let text = wire::write(&Json::node(node), Layout::OneLine).ok()?;
     read_extent(kind, &text).ok()
 }
@@ -447,10 +447,10 @@ pub fn feature_rows(kind: &str, node: &Node, context: &Context<'_>) -> Vec<Row> 
     let mut rows = Vec::new();
     let base = feature(node, "base").map(|base| named("Base", &base, context));
     let sweep_kind = match kind {
-        "pad" => Some(SweepFeature::Pad),
-        "pocket" => Some(SweepFeature::Pocket),
-        "revolve" => Some(SweepFeature::Revolve),
-        "groove" => Some(SweepFeature::Groove),
+        "pad" => Some(SketchFeature::Pad),
+        "pocket" => Some(SketchFeature::Pocket),
+        "revolve" => Some(SketchFeature::Revolve),
+        "groove" => Some(SketchFeature::Groove),
         _ => None,
     };
     if let Some(sweeps) = sweep_kind {
@@ -588,11 +588,15 @@ fn axis_row(axis: &str) -> Row {
 /// normal), a pocket's `Default (+Y)` or `Reversed (−Y)` (its default against the normal,
 /// so not called Normal, which beside a pad's on the same sketch would read as another
 /// facing), the way the core's rule gives for the stored flag
-/// ([`sweep::prism_direction`]) as a signed axis where it's one (the minus a true minus,
+/// ([`sketch_feature::prism_direction`]) as a signed axis where it's one (the minus a true minus,
 /// as the prototype's), else as the prototype writes a direction, and not at all before
 /// the sketch is placed; a turn's sense, right-handed about its axis, or left-handed
 /// reversed. None for a form with no way to flip.
-fn direction_words(kind: SweepFeature, extent: Extent, normal: Option<[f64; 3]>) -> Option<String> {
+fn direction_words(
+    kind: SketchFeature,
+    extent: Extent,
+    normal: Option<[f64; 3]>,
+) -> Option<String> {
     let reversed = match extent {
         Extent::Pad(PadExtent::OneSide { reversed, .. })
         | Extent::Pocket(
@@ -614,15 +618,15 @@ fn direction_words(kind: SweepFeature, extent: Extent, normal: Option<[f64; 3]>)
 }
 
 /// A sweep's way flipped or not (`reversed`), as its Direction says it: its word
-/// ([`direction_word`]), then the way the core's rule gives ([`sweep::prism_direction`]) as
-/// a signed axis or its components ([`way_words`]) once its sketch's `normal` is known
+/// ([`direction_word`]), then the way the core's rule gives ([`sketch_feature::prism_direction`])
+/// as a signed axis or its components ([`way_words`]) once its sketch's `normal` is known
 /// (`Normal (−Y)`); its word alone before. What the parameters pane's Direction row and the
 /// pad dialog's Direction's tooltips (`crate::dialog::direction_choices`) both say.
-pub(crate) fn way_said(kind: SweepFeature, reversed: bool, normal: Option<[f64; 3]>) -> String {
+pub(crate) fn way_said(kind: SketchFeature, reversed: bool, normal: Option<[f64; 3]>) -> String {
     let word = direction_word(kind, reversed);
     match normal {
         Some(normal) => {
-            let way = sweep::prism_direction(kind, reversed, normal);
+            let way = sketch_feature::prism_direction(kind, reversed, normal);
             format!("{word} ({})", way_words(way))
         }
         None => word.to_owned(),
@@ -631,7 +635,7 @@ pub(crate) fn way_said(kind: SweepFeature, reversed: bool, normal: Option<[f64; 
 
 /// A sweep's way's word: `Reversed` flipped; else `Normal` for one that adds (a pad's, along
 /// its sketch's normal), `Default` for one that cuts (a pocket's, against it).
-pub(crate) fn direction_word(kind: SweepFeature, reversed: bool) -> &'static str {
+pub(crate) fn direction_word(kind: SketchFeature, reversed: bool) -> &'static str {
     match (reversed, kind.adds()) {
         (true, _) => "Reversed",
         (false, true) => "Normal",
@@ -1368,7 +1372,7 @@ mod tests {
             })
         };
         let words = |extent, plane: SketchPlane| {
-            direction_words(SweepFeature::Pad, extent, Some(plane.normal())).unwrap()
+            direction_words(SketchFeature::Pad, extent, Some(plane.normal())).unwrap()
         };
         // SketchPlane's normals: XY's +Z, XZ's −Y, YZ's +X.
         assert_eq!(
@@ -1385,7 +1389,7 @@ mod tests {
         // never -0.
         let oblique = [0.6, 0.0, 0.8];
         assert_eq!(
-            direction_words(SweepFeature::Pad, one_side(true), Some(oblique)).unwrap(),
+            direction_words(SketchFeature::Pad, one_side(true), Some(oblique)).unwrap(),
             "Reversed (\u{2212}0.6, 0, \u{2212}0.8)"
         );
         // A face's normal along Z but a hair short of a unit (the kernel's, unit to about
@@ -1393,11 +1397,11 @@ mod tests {
         // so written whole, never rounded to +Z; reversed, its minus a true minus.
         let short = [0.0, 0.0, 1.0 - f64::EPSILON / 2.0];
         assert_eq!(
-            direction_words(SweepFeature::Pad, one_side(false), Some(short)).unwrap(),
+            direction_words(SketchFeature::Pad, one_side(false), Some(short)).unwrap(),
             "Normal (0, 0, 0.9999999999999999)"
         );
         assert_eq!(
-            direction_words(SweepFeature::Pad, one_side(true), Some(short)).unwrap(),
+            direction_words(SketchFeature::Pad, one_side(true), Some(short)).unwrap(),
             "Reversed (0, 0, \u{2212}0.9999999999999999)"
         );
     }

@@ -103,8 +103,14 @@ fn circle(c: [f64; 2], r: f64) -> Vec<Curve> {
     }]
 }
 
+/// The loft of `sections`, its history, the worker's raw form, paired and checked by the
+/// loft's rule as the core's reader checks every reply (`History::checked_loft`).
 fn lofted(sections: &[LoftPart], ruled: bool, closed: bool) -> Built {
-    loft(sections, ruled, closed).unwrap()
+    let built = loft(sections, ruled, closed).unwrap();
+    if let Err(fault) = built.history.checked_loft(ruled, closed) {
+        panic!("the loft's history breaks the loft's rule: {fault}");
+    }
+    built
 }
 
 fn faces(shapes: &[Shape]) -> Vec<LoftPart<'_>> {
@@ -897,11 +903,11 @@ fn generated(fate: &silico_kernel::ElementFate, kind: ElementKind) -> Vec<u32> {
 
 #[test]
 fn a_ruled_lofts_sections_name_the_walls_they_bound() {
-    // Squares 10, 20, 10 at 0, 15, 30 (L19), ruled: each section's edge generates the walls it
-    // bounds, one for an end section's, two for the middle's (not the whole column, which
-    // OCCT's Generated gives); each vertex the side edges from it; each section's edge kept,
-    // shared with its walls; the first face modified into the first end face, and the last
-    // generating the last.
+    // Squares 10, 20, 10 at 0, 15, 30 (L19), ruled, as the core pairs the worker's history:
+    // each section's edge generates the walls it bounds, one for an end section's, two for
+    // the middle's (not the whole column, which OCCT's Generated gives); each vertex the side
+    // edges from it; each section's edge kept, shared with its walls; the first face modified
+    // into the first end face, and the last generating the last.
     let halves = [5.0, 10.0, 5.0];
     let heights = [0.0, 15.0, 30.0];
     let shapes: Vec<Shape> = (0..3)
@@ -909,6 +915,7 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
         .collect();
     let built = lofted(&faces(&shapes), true, false);
     assert_loft("L19", &built, 7000.0, 1e-12, (10, 20, 12));
+    let history = built.history.checked_loft(true, false).unwrap();
     let corner = |k: usize, i: usize| {
         let p = square_points([0.0; 2], halves[k])[i];
         [p[0], p[1], heights[k]]
@@ -923,7 +930,7 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
             corner(k + 1, i),
         )
     };
-    for (k, input) in built.history.inputs.iter().enumerate() {
+    for (k, input) in history.inputs.iter().enumerate() {
         let section_edges = edges_of(&shapes[k]);
         assert_eq!(input.edges.len(), 4);
         for (e, fate) in input.edges.iter().enumerate() {
@@ -996,6 +1003,53 @@ fn a_ruled_lofts_sections_name_the_walls_they_bound() {
                 (modified, generated(face_fate, ElementKind::Face)),
                 (vec![], vec![top])
             ),
+        }
+    }
+}
+
+#[test]
+fn a_ruled_lofts_worker_reports_what_its_sections_keep_and_no_more() {
+    // The worker reports facts only (ARCHITECTURE.md, Process model): built ruled, asked so or
+    // of two sections however asked, every section edge and vertex is kept, and generates
+    // nothing, the walls and side edges each bounds being the core's to read from the
+    // result's topology; the faces report their end faces. L19's squares ruled, two of them
+    // asked smoothed, a point above two squares, and a closed ring.
+    let halves = [5.0, 10.0, 5.0];
+    let shapes: Vec<Shape> = (0..3)
+        .map(|k| {
+            face(
+                level([0.0, 15.0, 30.0][k]),
+                square([0.0; 2], halves[k]),
+                vec![],
+            )
+        })
+        .collect();
+    let ring = ring(Some(5.0));
+    let cases: Vec<(&str, Vec<LoftPart>, bool, bool)> = vec![
+        ("L19", faces(&shapes), true, false),
+        ("two asked smoothed", faces(&shapes[..2]), false, false),
+        (
+            "to a point",
+            vec![
+                LoftPart::Face(&shapes[0]),
+                LoftPart::Face(&shapes[1]),
+                LoftPart::Point([0.0, 0.0, 30.0]),
+            ],
+            true,
+            false,
+        ),
+        ("R4h", faces(&ring), true, true),
+    ];
+    for (what, parts, ruled, closed) in cases {
+        let built = lofted(&parts, ruled, closed);
+        for (k, input) in built.history.inputs.iter().enumerate() {
+            for fate in input.edges.iter().chain(&input.vertices) {
+                assert!(fate.kept.is_some(), "{what}: section {k} keeps its element");
+                assert!(
+                    fate.modified.is_empty() && fate.generated.is_empty(),
+                    "{what}: section {k} reports {fate:?}"
+                );
+            }
         }
     }
 }
@@ -1495,4 +1549,53 @@ fn square_holes_drawn_from_another_corner_loft_to_a_prism() {
             (10, 24, 16),
         );
     }
+}
+
+#[test]
+fn a_shell_logs_each_offset_face_measured_past_its_surfaces_end_and_no_other() {
+    // P15-H: the barrel (L5 smoothed, circles r 5, 10, 5), its top removed and shelled 4
+    // inside, has its wall's offset carried past the patch's end to the top's plane, so its
+    // wall is logged, at debug, as measured past its surface's end; a box's planes have no
+    // ends, so its shell logs no face.
+    const PAST: &str = "an offset face's points measured past its face's surface's end";
+    let shapes: Vec<Shape> = [(0.0, 5.0), (10.0, 10.0), (20.0, 5.0)]
+        .into_iter()
+        .map(|(z, r)| face(level(z), circle([0.0; 2], r), vec![]))
+        .collect();
+    let barrel = lofted(&faces(&shapes), false, false).shape;
+    let top = face_where(&barrel, |p| (p[2] - 20.0).abs() < 1e-9);
+    let bottom = face_where(&barrel, |p| p[2].abs() < 1e-9);
+    let wall = 1 + 2 + 3 - bottom - top;
+    let (built, logged) = super::logs::logged_of(tracing::Level::DEBUG, || {
+        silico_kernel::thick_solid(&barrel, &[top], -4.0, silico_protocol::ThickJoin::Arc)
+    });
+    assert!(built.is_ok(), "{:?}", built.err());
+    let lines: Vec<&str> = logged.lines().filter(|l| l.contains(PAST)).collect();
+    assert_eq!(lines.len(), 1, "{logged}");
+    assert!(lines[0].contains(&format!("face={wall} ")), "{logged}");
+    // Not every point: the wall's middle, at the middle of its UV bounds, has its nearest
+    // point on the barrel's patch inside it, so only the samples carried past the patch's
+    // end are counted past it (a test that every point lies on an end would count them all).
+    // By hand: the offset wall is sampled at its middle and at each of its four edges' ends
+    // and middle (its bottom circle, its top circle, and its seam twice), 1 + 4 · 3 = 13;
+    // past the patch's end, at z = 20, are the top circle's three and each seam's top end,
+    // 3 + 2 = 5 (its bottom, at the bottom's offset z = 4, lies inside the patch).
+    let field = |name: &str| -> u32 {
+        let at = lines[0].find(&format!("{name}=")).unwrap() + name.len() + 1;
+        lines[0][at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (past_end, samples) = (field("past_end"), field("samples"));
+    assert!(past_end < samples, "{logged}");
+    assert_eq!((past_end, samples), (5, 13), "{logged}");
+    let cube = make_box(20.0, 20.0, 20.0).unwrap();
+    let (built, logged) = super::logs::logged_of(tracing::Level::DEBUG, || {
+        silico_kernel::thick_solid(&cube, &[6], -1.0, silico_protocol::ThickJoin::Arc)
+    });
+    assert!(built.is_ok(), "{:?}", built.err());
+    assert!(!logged.contains(PAST), "{logged}");
 }

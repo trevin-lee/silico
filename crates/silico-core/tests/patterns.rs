@@ -215,6 +215,31 @@ fn grid_skip(skip: &str) -> String {
 }
 
 #[test]
+fn a_grids_two_offset_skip_is_refused_once_its_first_direction_is_dropped() {
+    // ARCHITECTURE.md, *Topological naming* (Fable, FQ3, 2026-12-18): `skip` goes by place in
+    // `directions`, so with direction 1 dropped an entry of two offsets names a second
+    // direction the pattern no longer has, and is refused at its place in `skip`; an entry
+    // of one offset is taken, one step along the direction left.
+    let direction_1 = "{\n          \"along\": \"x\",\n          \"reversed\": false,\n          \"distribution\": {\"type\": \"extent\", \"length\": 80},\n          \"count\": 3\n        },\n        ";
+    let two = edited(&grid_skip("[[2, 1]]"), direction_1, "");
+    let refusals = refused(&two);
+    let at_skip: Vec<&String> = refusals
+        .iter()
+        .filter(|r| r.contains("\"parameter\": \"skip.0\""))
+        .collect();
+    assert_eq!(at_skip.len(), 1, "{refusals:?}");
+    assert!(
+        at_skip[0]
+            .contains("skip.0, [2, 1], has 2 offsets, and linear_pattern t0000001 has 1 direction"),
+        "{}",
+        at_skip[0]
+    );
+    let one = edited(&grid_skip("[[1]]"), direction_1, "");
+    let refusals = refused(&one);
+    assert!(refusals.is_empty(), "{refusals:?}");
+}
+
+#[test]
 fn each_gate_refusal_on_the_plate_is_its_example_byte_for_byte() {
     let examples = gate_examples();
     let text = plate_text();
@@ -1031,8 +1056,8 @@ fn a_linear_patterns_reach_directions_and_originals_hold_at_their_edges() {
         ),
         (
             "\"features\": [\"s0000003\"]},\n      \"directions\"",
-            "copies.features.0 s0000003 is Corner hole outline, a sketch, not a pad, pocket, revolve, groove, hole, or loft",
-            "copy the pads, pockets, revolves, grooves, holes, or lofts it's built from",
+            "copies.features.0 s0000003 is Corner hole outline, a sketch, not a pad, pocket, revolve, groove, helix, helix_cut, sweep, sweep_cut, hole, loft, or loft_cut",
+            "copy the features it's built from, each a pad, pocket, revolve, groove, helix, helix_cut, sweep, sweep_cut, hole, loft, or loft_cut; or copy the whole base with a copies of type solid",
         ),
     ] {
         let errors = refused(&edited(&plate_text(), copies, to));
@@ -1663,7 +1688,7 @@ fn a_chamfer_as_an_original_is_told_to_copy_the_feature_it_bevels() {
         errors,
         [(
             Some("copies.features.0"),
-            "copies.features.0 c0000001 is Corner hole rim, a chamfer, not a pad, pocket, revolve, groove, hole, or loft",
+            "copies.features.0 c0000001 is Corner hole rim, a chamfer, not a pad, pocket, revolve, groove, helix, helix_cut, sweep, sweep_cut, hole, loft, or loft_cut",
             Some(
                 "copy the feature it bevels, then chamfer the copies' edges by name; or copy the whole base with a copies of type solid"
             ),

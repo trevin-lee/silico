@@ -25,7 +25,7 @@ Element names are how saved documents, other features, and agents point at geome
 1. **Name stability.** Does this change alter the names produced for an existing model? Build the base revision in a `/tmp` worktree, run the golden corpus (or the relevant tests) on both base and head, and diff the element names. Any change to an existing name is critical unless it comes with a versioned migration.
 
 2. **Reference resolution after edits.** Make upstream edits: change a dimension, edit a sketch, add, delete, or reorder a feature. Then check whether each downstream reference
-   - resolves to the geometrically equivalent element (correct),
+   - resolves to the equivalent element, the one that came about the same way, as its name writes it, wherever it now lies (correct: ARCHITECTURE.md, *Topological naming*; a linear pattern's copies go by their place in `directions`, N10),
    - fails loudly with a structured error (acceptable), or
    - resolves to a different element without any error (critical).
 
