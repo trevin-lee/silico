@@ -5584,8 +5584,7 @@ mod tests {
 
     /// The one-curve ring's rail given these ends: refused as not coming back to its vertex.
     fn ring_rail_refused(ends: Vec<u32>) {
-        let (paired, rail, v, _) = ring_rail();
-        let mut h = paired;
+        let (mut h, rail, v, _) = ring_rail();
         h.topology.edge_vertices[rail - 1] = ends.clone();
         assert_eq!(
             h.path_sweep_fault(true),
@@ -5607,11 +5606,14 @@ mod tests {
     }
 
     /// The ring's rail a point at another of the result's vertices: one end, but not its
-    /// vertex's, so refused (a check of one end alone, not which, would take it).
+    /// vertex's, so refused (a check of one end alone, not which, would take it); and the
+    /// rail with no ends at all, refused too (a check that no end is another vertex would
+    /// take it).
     #[test]
     fn a_one_curve_rings_rail_a_point_at_another_vertex_is_refused() {
         let (_, _, _, w) = ring_rail();
         ring_rail_refused(vec![w]);
+        ring_rail_refused(vec![]);
     }
 
     /// A rail with the right end but the wrong start, on an open path and on a closed one's
