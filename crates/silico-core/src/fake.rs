@@ -5525,6 +5525,70 @@ mod tests {
         assert!(good.path_sweep_fault(true).is_some());
     }
 
+    /// A rail listing a third end besides its two right ones: refused, as a rail is one
+    /// edge between two vertices.
+    #[test]
+    fn a_rail_with_a_third_end_is_refused() {
+        let (_, raw) = raw_sweep(false);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[4] = vec![5, 9, 1];
+        assert_eq!(
+            h.checked_path_sweep(false).unwrap_err(),
+            "the profile's Vertex1 has its rail Edge5 not from Vertex5 to Vertex9"
+        );
+    }
+
+    /// A square swept round one circle: its vertex's one rail starts and ends at that vertex
+    /// (one end); a rail with that end and another is refused as not coming back.
+    #[test]
+    fn a_one_curve_rings_rail_with_two_ends_is_refused() {
+        let ring = SweepPath {
+            plane: SketchPlane::Xy,
+            curves: vec![Curve::Circle {
+                center: [0.0, 0.0],
+                radius: 20.0,
+            }],
+        };
+        let square = square(-1.0, 1.0)
+            .into_iter()
+            .map(|c| match c {
+                Curve::Line { start, end } => Curve::Line {
+                    start: [start[0] + 20.0, start[1]],
+                    end: [end[0] + 20.0, end[1]],
+                },
+                other => other,
+            })
+            .collect();
+        let Reply::Built(built) = answer(&Op::Sweep {
+            faces: profile(SketchPlane::Xz, square, Vec::new()),
+            path: ring,
+            orientation: SweepOrientation::Follow,
+            placement: 0.0,
+        })
+        .unwrap() else {
+            panic!("not built")
+        };
+        let paired = built.history.checked_path_sweep(true).unwrap();
+        let rail = paired.inputs[0].vertices[0]
+            .generated
+            .iter()
+            .find(|r| r.element.kind == ElementKind::Edge)
+            .unwrap()
+            .element
+            .index as usize;
+        let ends = paired.topology.edge_vertices[rail - 1].clone();
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        let (v, w) = (ends[0], ends[0] % paired.result.vertices + 1);
+        let mut h = paired.clone();
+        h.topology.edge_vertices[rail - 1] = vec![v, w];
+        assert_eq!(
+            h.path_sweep_fault(true),
+            Some(format!(
+                "the profile's Vertex1 has its last rail, Edge{rail}, not from Vertex{v} back to Vertex{v}"
+            ))
+        );
+    }
+
     /// A rail with the right end but the wrong start, on an open path and on a closed one's
     /// last rail: each refused, through the reader's whole check too. (Rail (1, 2), edge 5,
     /// runs from vertex 5 to 9; a closed path's rail (1, 3), edge 9, from 9 back to 1.)

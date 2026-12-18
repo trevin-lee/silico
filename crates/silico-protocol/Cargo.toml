@@ -17,6 +17,7 @@ postcard.workspace = true
 libm.workspace = true
 
 [dev-dependencies]
+cpu-time.workspace = true
 proptest.workspace = true
 stats_alloc.workspace = true
 
