@@ -238,7 +238,8 @@ pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, 
 /// [`SKETCH_FIRST`]: said after [`PLANES`] in `initialize`'s instructions.
 pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none. To fix its turns instead, give the `extent` as `{\"type\": \"pitch_turns\", \"pitch\": P, \"turns\": T, \"reversed\": false}` or `{\"type\": \"height_turns\", \"height\": H, \"turns\": T, \"reversed\": false}`, T to nine decimals, the third value worked out exactly.";
 /// That a pattern or mirror copies a loft (M6.L3): said after the other tips in the
-/// descriptions [`PATTERNS`] is in, so each description's old text is its new one's prefix.
+/// descriptions [`PATTERNS`] is in, but [`SWEEP_COPIES`], so each description's old text is
+/// its new one's prefix.
 pub const LOFT_COPIES: &str =
     "`copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.";
 /// That a pattern or mirror copies a sweep (M6.S4): said last in the descriptions
@@ -532,11 +533,16 @@ mod tests {
         // M6's design and its port notes by its own test), each type as the file writes it,
         // said in the descriptions of the tools an agent adds and reads a pattern through
         // (Fable's ruling FQ4, 2026-12-18).
+        // Each as a word of its own (or its plural, as "pads" and "grooves" are), so a
+        // `hole` is never found in "whole", nor a `loft` in "loft_cut".
         for command in [Command::AddFeature, Command::Pattern] {
-            let description = super::words(command).1;
+            let description = super::words(command).1.to_lowercase();
+            let words: std::collections::BTreeSet<&str> = description
+                .split(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+                .collect();
             for word in copyable_types() {
                 assert!(
-                    description.contains(word),
+                    words.contains(word) || words.contains(format!("{word}s").as_str()),
                     "{command:?} never names {word}: {description}"
                 );
             }
