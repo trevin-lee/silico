@@ -1419,7 +1419,7 @@ fn the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_i
         .flat_map(|i| (0..31).map(move |j| 500.0 - holes_at(i, j)[0]))
         .collect();
     let moment1 = 6400.0 * 300.0 - distances.iter().map(|d| hole_area * d).sum::<f64>();
-    let moment2 = 80.0 * (340f64.powi(3) - 260f64.powi(3)) / 3.0
+    let moment2 = 80.0 * (340.0 * 340.0 * 340.0 - 260.0 * 260.0 * 260.0) / 3.0
         - distances
             .iter()
             .map(|d| hole_area * (d * d + a * a / 4.0))
