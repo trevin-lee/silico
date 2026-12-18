@@ -6093,7 +6093,9 @@ impl Plan {
 /// faces step, which takes no step's result, and one for a through-all prism, whose base
 /// only sizes it) that holds together, and, for a sweep, keeps the sweep's rule
 /// (`History::sweep_fault`), and for a helix, the helix's, by its turns
-/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it.
+/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it; a sweep along a
+/// path's and a loft's, the raw history kept, pairs and keeps its rule
+/// (`History::checked_path_sweep`, `History::checked_loft`), as their readers hold a reply.
 fn fits(step: &Step, built: &Built) -> bool {
     // The identity passes its base through, history and all: its base's, whatever its
     // step, which holds together.
@@ -6116,6 +6118,9 @@ fn fits(step: &Step, built: &Built) -> bool {
                         .is_none(),
                     Step::Sweep { path, .. } => {
                         history.checked_path_sweep(path.is_closed()).is_ok()
+                    }
+                    Step::Loft { ruled, closed, .. } => {
+                        history.checked_loft(*ruled, *closed).is_ok()
                     }
                     _ => true,
                 }

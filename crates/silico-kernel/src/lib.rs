@@ -582,6 +582,7 @@ mod ffi {
         fn section(self: &Loft, k: u32) -> Result<&Shape>;
         fn build(
             self: Pin<&mut Loft>,
+            built_ruled: bool,
             history: &mut Vec<HistoryEntry>,
             end: &mut LoftEnd,
         ) -> Result<UniquePtr<Shape>>;

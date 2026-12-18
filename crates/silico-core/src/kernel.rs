@@ -578,7 +578,9 @@ impl KernelRequest<BuiltData> {
     /// Values the request refuses ([`silico_protocol::check_loft`]: the count, a closed loft
     /// not ruled or of fewer than three, a point not first or last, a point's coordinates not
     /// finite or past a kilometre) are refused here, before a worker, by the rule the worker
-    /// checks again. The history has section k as input k.
+    /// checks again. The history has section k as input k, the worker's raw form, which the
+    /// result keeps; the core pairs it and checks the pairs ([`History::checked_loft`]), and a
+    /// reply that can't be paired so is the worker's fault.
     pub fn loft(sections: &[LoftSection], ruled: bool, closed: bool) -> Result<Self, Error> {
         if let Err(invalid) = silico_protocol::check_loft(sections, ruled, closed) {
             return Err(refused("loft", None, invalid));
@@ -588,7 +590,7 @@ impl KernelRequest<BuiltData> {
             ruled,
             closed,
         };
-        Ok(Self::new(op, read_built(sections.len())))
+        Ok(Self::new(op, read_loft(sections.len(), ruled, closed)))
     }
 
     /// A copy of `tool` at each of `placements`, fused into `base` or cut from it in one
@@ -1386,6 +1388,25 @@ fn read_path_sweep(closed: bool) -> impl FnOnce(&'static str, Reply) -> Result<B
             .history
             .checked_path_sweep(closed)
             .map_err(|problem| broken_rule(name, "a sweep along a path's", problem))?;
+        Ok(built)
+    }
+}
+
+/// Reads a loft's result: its history, the worker's raw form, checked as any history of its
+/// `sections` ([`read_built`]), then paired and checked by the loft's rule
+/// ([`History::checked_loft`]); the raw history is kept, the pairs the running core's.
+fn read_loft(
+    sections: usize,
+    ruled: bool,
+    closed: bool,
+) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
+    let read = read_built(sections);
+    move |name, reply| {
+        let built = read(name, reply)?;
+        built
+            .history
+            .checked_loft(ruled, closed)
+            .map_err(|problem| broken_rule(name, "a loft's", problem))?;
         Ok(built)
     }
 }
@@ -2771,6 +2792,127 @@ mod tests {
         assert_eq!(
             (prism.read)("Prism", Reply::Done).unwrap_err().code(),
             ErrorCode::ProtocolError
+        );
+    }
+
+    /// A cone, a circle to a point 15 above it, as the worker reports it built ruled (two
+    /// sections, asked smoothed): faces the base 1 and the wall 2; edges the circle 1, the
+    /// seam 2, and the apex edge 3; vertices the circle's 1 and the point 2; the circle's
+    /// face modified into the base, every section element kept, and nothing more.
+    fn raw_cone() -> BuiltData {
+        let kept = |n: u32| ElementFate {
+            kept: Some(n),
+            ..ElementFate::default()
+        };
+        BuiltData {
+            shape: ShapeData::checked(Blob::inline(vec![]), true),
+            history: History {
+                inputs: vec![
+                    InputHistory {
+                        faces: vec![ElementFate {
+                            modified: vec![Reported {
+                                element: ElementRef::face(1),
+                                position: 1,
+                            }],
+                            ..ElementFate::default()
+                        }],
+                        edges: vec![kept(1)],
+                        vertices: vec![kept(1)],
+                    },
+                    InputHistory {
+                        faces: Vec::new(),
+                        edges: Vec::new(),
+                        vertices: vec![kept(2)],
+                    },
+                ],
+                result: ElementCounts {
+                    faces: 2,
+                    edges: 3,
+                    vertices: 2,
+                    solids: 1,
+                },
+                ends: Ends::default(),
+                topology: Topology {
+                    face_edges: vec![vec![1], vec![1, 2, 3]],
+                    outer_edges: vec![vec![1], vec![1, 2, 3]],
+                    edge_vertices: vec![vec![1], vec![1, 2], vec![2]],
+                    solid_faces: vec![vec![1, 2]],
+                },
+                cells: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_lofts_reply_is_kept_as_the_worker_sent_it_and_refused_where_its_pairs_break_the_rule() {
+        let face = ShapeData::checked(Blob::inline(vec![]), true);
+        let cone = [
+            LoftSection::Face(face.clone()),
+            LoftSection::Point([0.0, 0.0, 15.0]),
+        ];
+        let read = |built: BuiltData| {
+            let request = KernelRequest::loft(&cone, false, false).unwrap();
+            (request.read)("Loft", Reply::Built(built))
+        };
+        // Kept raw: the pairs are the running core's, never the cache's.
+        assert_eq!(read(raw_cone()), Ok(raw_cone()));
+        // What the core pairs it to, by hand: the circle its wall (not the base), its vertex
+        // the seam (not the circle), the point the seam and its apex edge.
+        let paired = raw_cone().history.checked_loft(false, false).unwrap();
+        let generated = |fate: &ElementFate| -> Vec<(ElementRef, u32)> {
+            fate.generated
+                .iter()
+                .map(|r| (r.element, r.position))
+                .collect()
+        };
+        assert_eq!(
+            generated(&paired.inputs[0].edges[0]),
+            [(ElementRef::face(2), 1)]
+        );
+        assert_eq!(
+            generated(&paired.inputs[0].vertices[0]),
+            [(ElementRef::edge(2), 1)]
+        );
+        assert_eq!(
+            generated(&paired.inputs[1].vertices[0]),
+            [(ElementRef::edge(2), 1), (ElementRef::edge(3), 2)]
+        );
+        type Spoil = fn(&mut History);
+        let cases: [(Spoil, &str); 3] = [
+            (
+                |h| {
+                    h.inputs[0].edges[0].generated = vec![Reported {
+                        element: ElementRef::face(2),
+                        position: 1,
+                    }];
+                },
+                "section 0's Edge1 reports what it became, which the core reads from a ruled loft's result",
+            ),
+            (
+                |h| h.inputs[1].vertices[0].kept = None,
+                "section 1's Vertex1 isn't kept, but a ruled loft keeps every section's vertices",
+            ),
+            // Inconsistent for any history: read as one first.
+            (
+                |h| {
+                    h.inputs.pop();
+                },
+                "the history is for 1 input shapes, but the operation had 2",
+            ),
+        ];
+        for (spoil, why) in cases {
+            let mut bad = raw_cone();
+            spoil(&mut bad.history);
+            let error = read(bad).unwrap_err();
+            assert_eq!(error.code(), ErrorCode::ProtocolError, "{why}");
+            assert_eq!(error.cause(), Some(why));
+            assert_eq!(error.suggestion(), Some("start a new kernel worker"));
+        }
+        let mut bad = raw_cone();
+        bad.history.inputs[1].vertices[0].kept = None;
+        assert_eq!(
+            read(bad).unwrap_err().message(),
+            "the kernel worker sent a history that breaks a loft's rule for Loft"
         );
     }
 
