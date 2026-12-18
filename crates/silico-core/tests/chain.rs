@@ -1321,8 +1321,9 @@ mod hostile {
     }
 
     /// [`relinked`], but a result `taken` says the gate already took is not put through it
-    /// again: the gate's answer on a document is its answer on one canonically equal to it,
-    /// so the model's verdict is the same, and the gate's time is spent once.
+    /// again: the gate's verdict on a document is its verdict on one canonically equal to it
+    /// (it reads each sketch's members in ID order), so the model's verdict is the same, and
+    /// the gate's time is spent once.
     fn relinked_with(
         original: &Document,
         order: &[String],
@@ -1675,6 +1676,8 @@ mod hostile {
                             prop_assert!(error.suggestion().is_some(), "{}: {}", at, error);
                         }
                         (Ok((moved, gate)), Some((expected, changed))) => {
+                            // Held by construction (`got` is `Ok` only where the gate took the
+                            // move), and kept as the test always asserted it.
                             prop_assert!(gate.is_ok(), "{}", at);
                             let gated_moved = gate.unwrap();
                             prop_assert!(
