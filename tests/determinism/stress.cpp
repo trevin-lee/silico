@@ -1892,8 +1892,9 @@ std::string draft(const DraftCase& c) {
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(c.shape, TopAbs_FACE, faces);
   BRepOffsetAPI_DraftAngle d(c.shape);
-  // No face of these drafts comes to a point (a build that reached one would crash the run),
-  // so none is `pointed`.
+  // No face these drafts' adds reach comes to a point (draft_O's sphere is refused at its
+  // Add, and G8's disk and cap are never reached; a build that reached one would crash the
+  // run), so none is `pointed`.
   const silico_draft::DraftBuild built = silico_draft::build_draft(d, faces, c.faces, c.pull, c.angle, c.neutral, {});
   switch (built.outcome) {
     case silico_draft::DraftOutcome::AddRefused:
