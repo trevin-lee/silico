@@ -214,6 +214,25 @@ fn a_point_on_its_neighbours_plane_or_within_the_merge_distance_of_it_is_refused
         );
         assert_eq!(lofts_sent(engine.kernel()), 0, "{what}");
     }
+    // Past it: on a plane tilted 0.01°, 0.001 sin 0.01° = 1.745e-7 above xy, the point is
+    // across space from the square and lofted.
+    let engine = engine();
+    let features = vec![
+        square("s0000001", 10.0),
+        tilted("w0000002", 0.01),
+        on(point("s0000002", [1.0, 0.001]), "w0000002"),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &features);
+    assert!(
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
+    assert_eq!(lofts_sent(engine.kernel()), 1);
 }
 
 #[test]

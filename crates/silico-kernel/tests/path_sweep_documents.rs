@@ -348,30 +348,35 @@ fn s8s_torus_is_named_from_its_circle_and_its_path_circle() {
     assert_eq!(name_set(&model, "e0000001"), want);
 }
 
+/// S8b's joints where they lie on XZ (sketch (x, y) at world (x, 0, y)), the k-th from
+/// (−10, −20) counter-clockwise, as [`s8b`] draws them.
+const S8B_CORNERS: [(f64, f64); 8] = [
+    (-10.0, -20.0),
+    (10.0, -20.0),
+    (20.0, -10.0),
+    (20.0, 10.0),
+    (10.0, 20.0),
+    (-10.0, 20.0),
+    (-20.0, 10.0),
+    (-20.0, -10.0),
+];
+
+/// S8b's arcs' centres on XZ, the k-th arc's `pc00000{k + 1}`.
+const S8B_CENTRES: [(f64, f64); 4] = [(10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)];
+
 /// S8b's path on XZ: the 40 × 40 rectangle about the origin, corners rounded r 10, its
 /// eight joints' IDs `joints[k]` for the k-th from (−10, −20) counter-clockwise, its
 /// centres pc000001 to pc000004, its lines na000001 to na000004 (the bottom, right, top,
 /// left) and arcs aa000001 to aa000004 (bottom right, top right, top left, bottom left).
 fn s8b(joints: [&str; 8]) -> String {
-    let corners = [
-        (-10.0, -20.0),
-        (10.0, -20.0),
-        (20.0, -10.0),
-        (20.0, 10.0),
-        (10.0, 20.0),
-        (-10.0, 20.0),
-        (-20.0, 10.0),
-        (-20.0, -10.0),
-    ];
-    let centres = [(10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)];
-    let mut points: Vec<String> = corners
+    let mut points: Vec<String> = S8B_CORNERS
         .iter()
         .zip(joints)
         .map(|(&(x, y), id)| point(id, x, y))
         .collect();
     let centre_ids = ["pc000001", "pc000002", "pc000003", "pc000004"];
     points.extend(
-        centres
+        S8B_CENTRES
             .iter()
             .zip(centre_ids)
             .map(|(&(x, y), id)| point(id, x, y)),
@@ -470,19 +475,6 @@ fn s8bs_names_are_its_curves_and_joints_whichever_point_is_least() {
     assert_eq!(name_set(&model, "e0000001"), renamed);
 }
 
-/// S8b's joints where they lie on XZ (sketch (x, y) at world (x, 0, y)), the k-th from
-/// (−10, −20) counter-clockwise, as [`s8b`] draws them.
-const S8B_CORNERS: [(f64, f64); 8] = [
-    (-10.0, -20.0),
-    (10.0, -20.0),
-    (20.0, -10.0),
-    (20.0, 10.0),
-    (10.0, 20.0),
-    (-10.0, 20.0),
-    (-20.0, 10.0),
-    (-20.0, -10.0),
-];
-
 fn sq(v: f64) -> f64 {
     v * v
 }
@@ -520,7 +512,6 @@ fn s8bs_rails_lie_along_their_own_curves() {
     // to (20, −10), and so on round), and further from its neighbours' (a line's rail's
     // middle 2 out from the line's middle; an arc's on the arc r 12).
     let point = "s0000001.sketch.Vertex(U s0000001.sketch.Edge.ca000001)";
-    let centres = [(10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)];
     let to_line = |m: [f64; 3], k: usize| {
         let (a, b) = (S8B_CORNERS[2 * k], S8B_CORNERS[2 * k + 1]);
         let (dx, dz) = (b.0 - a.0, b.1 - a.1);
@@ -530,7 +521,7 @@ fn s8bs_rails_lie_along_their_own_curves() {
     // A quarter arc: a point's direction from the centre lies between its ends' directions
     // where it has no negative part along either; past them, the nearest end.
     let to_arc = |m: [f64; 3], k: usize| {
-        let c = centres[k];
+        let c = S8B_CENTRES[k];
         let (s, e) = (S8B_CORNERS[2 * k + 1], S8B_CORNERS[(2 * k + 2) % 8]);
         let (px, pz) = (m[0] - c.0, m[2] - c.1);
         let along = |q: (f64, f64)| px * (q.0 - c.0) + pz * (q.1 - c.1);

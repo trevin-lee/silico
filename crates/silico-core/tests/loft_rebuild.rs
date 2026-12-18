@@ -27,8 +27,13 @@ fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> 
 
 /// A construction plane `id` `distance` from xy.
 fn offset(id: &str, distance: f64) -> String {
+    offset_from(id, "xy", distance)
+}
+
+/// A construction plane `id` `distance` from origin plane `from`.
+fn offset_from(id: &str, from: &str, distance: f64) -> String {
     format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "xy", "distance": {distance}}}, "reversed": false}}"#
+        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": false}}"#
     )
 }
 
@@ -978,13 +983,6 @@ fn a_pattern_of_a_loft_and_a_pad_on_it_names_the_pads_copies_from_the_pads_own_s
     }
 }
 
-/// A construction plane `id` `d` along x from yz.
-fn offset_yz(id: &str, d: f64) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "yz", "distance": {d}}}, "reversed": false}}"#
-    )
-}
-
 /// A sketch `id` on xy of one point, `pp000001`, at `at`.
 fn apex(id: &str, at: [f64; 2]) -> String {
     format!(
@@ -1000,8 +998,7 @@ fn a_closed_rings_last_and_first_on_one_plane_are_refused_as_one_plane() {
     // xy again centred (60, 0). Every pair but the closing one lies across space; the last
     // and the first both lie on xy, so the ring is refused at its first section, naming
     // the two, before the kernel (docs/ports/loft.md, section 7's table).
-    let engine = engine();
-    let upright = |id: &str, plane: &str| {
+    let across_x = |id: &str, plane: &str| {
         rectangle(id, "xy", [-5.0, 15.0], 10.0, 10.0).replace(
             r#""plane": "xy""#,
             &format!(r#""plane": {{"feature": "{plane}", "x": "+y", "reversed": false}}"#),
@@ -1009,10 +1006,10 @@ fn a_closed_rings_last_and_first_on_one_plane_are_refused_as_one_plane() {
     };
     let features = vec![
         square("s0000001", 10.0),
-        offset_yz("w0000001", 20.0),
-        upright("s0000002", "w0000001"),
-        offset_yz("w0000002", 40.0),
-        upright("s0000003", "w0000002"),
+        offset_from("w0000001", "yz", 20.0),
+        across_x("s0000002", "w0000001"),
+        offset_from("w0000002", "yz", 40.0),
+        across_x("s0000003", "w0000002"),
         rectangle("s0000004", "xy", [55.0, -5.0], 10.0, 10.0),
         loft(
             "loft",
@@ -1023,53 +1020,60 @@ fn a_closed_rings_last_and_first_on_one_plane_are_refused_as_one_plane() {
             true,
         ),
     ];
-    let error = failure(&published(&engine, &features), "k0000001");
-    assert_eq!(error.code(), ErrorCode::InvalidInput);
-    assert_eq!(error.parameter(), Some("sections.0"));
-    assert!(error.elements().is_empty(), "{error:?}");
     assert_eq!(
-        error.message(),
-        "loft k0000001's sections 3 and 0, sketches s0000004 and s0000001, lie on one plane: a loft joins sections across the space between them"
+        refusal(features),
+        (
+            ErrorCode::InvalidInput,
+            Some("sections.0".to_owned()),
+            vec![],
+            "loft k0000001's sections 3 and 0, sketches s0000004 and s0000001, lie on one plane: a loft joins sections across the space between them"
+                .to_owned()
+        )
     );
-    assert!(lofts(engine.kernel()).is_empty());
 }
 
 #[test]
-fn a_point_first_on_the_next_sections_plane_or_within_1e7_of_it_is_refused_as_one_plane() {
+fn a_point_first_within_the_merge_distance_of_the_next_plane_is_refused_past_it_lofted() {
     // A point section first is judged against the section after it, as a point last is
     // against the one before it: the apex at (1, 1) on xy, the square's own plane; and on a
     // plane tilted 0.001° about x at its sketch's (1, 0.001), 0.001 sin 0.001° = 1.745e-8
-    // above xy, off it but within 1e-7. Refused at the square, before the kernel.
-    let tilted = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "angle", "from": "xy", "hinge": "x", "angle": 0.001}, "reversed": false}"#;
-    for (what, point) in [
-        ("on xy", vec![apex("s0000001", [1.0, 1.0])]),
-        (
-            "1.745e-8 above",
-            vec![
-                tilted.to_owned(),
-                on(apex("s0000001", [1.0, 0.001]), "w0000001", false),
-            ],
-        ),
-    ] {
-        let engine = engine();
+    // above xy, off it but within 1e-7: each refused at the square, before the kernel. On
+    // a plane tilted 0.01°, 0.001 sin 0.01° = 1.745e-7 above, past 1e-7: lofted.
+    let tilted = |angle: &str| {
+        format!(
+            r#"{{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "angle", "from": "xy", "hinge": "x", "angle": {angle}}}, "reversed": false}}"#
+        )
+    };
+    let off = |angle: &str| {
+        vec![
+            tilted(angle),
+            on(apex("s0000001", [1.0, 0.001]), "w0000001", false),
+        ]
+    };
+    let lofted = |point: Vec<String>| {
         let mut features = point;
         features.push(square("s0000002", 10.0));
-        features.push(loft(
-            "loft",
-            "k0000001",
-            None,
-            &["s0000001", "s0000002"],
-            true,
-            false,
-        ));
-        let error = failure(&published(&engine, &features), "k0000001");
-        assert_eq!(error.code(), ErrorCode::InvalidInput, "{what}");
-        assert_eq!(error.parameter(), Some("sections.1"), "{what}");
+        features.push(ruled(&["s0000001", "s0000002"], false));
+        features
+    };
+    for (what, point) in [
+        ("on xy", vec![apex("s0000001", [1.0, 1.0])]),
+        ("1.745e-8 above", off("0.001")),
+    ] {
         assert_eq!(
-            error.message(),
-            "loft k0000001's sections 0 and 1, sketches s0000001 and s0000002, lie on one plane: a loft joins sections across the space between them",
+            refusal(lofted(point)),
+            (
+                ErrorCode::InvalidInput,
+                Some("sections.1".to_owned()),
+                vec![],
+                "loft k0000001's sections 0 and 1, sketches s0000001 and s0000002, lie on one plane: a loft joins sections across the space between them"
+                    .to_owned()
+            ),
             "{what}"
         );
-        assert!(lofts(engine.kernel()).is_empty(), "{what}");
     }
+    assert_eq!(
+        lofts_sent_by(&lofted(off("0.01"))),
+        [(vec![true, false], true, false)]
+    );
 }

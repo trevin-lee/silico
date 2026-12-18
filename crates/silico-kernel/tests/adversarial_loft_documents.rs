@@ -150,7 +150,8 @@ fn a_point_lofted_to_a_section_with_a_bore_is_refused_naming_the_point_section()
     // point joined to a section with a hole ("the same amount of wires or vertices"), and
     // the rebuild refuses it first, either way round, naming the point's section and the
     // section with the hole, never the kernel request's own check (break-it, M6.L3) nor a
-    // solid (docs/ports/loft.md, section 7: a point closes the outer loop it's joined to).
+    // solid (docs/ports/loft.md, section 7, *Same holes*: a point closes the outer loop it's
+    // joined to, and a hole has none to close on).
     for (apex_first, parameter) in [(true, "sections.0"), (false, "sections.1")] {
         let engine = engine();
         let ring = circles("s0000002", "xy", &[([0.0, 0.0], 10.0), ([0.0, 0.0], 5.0)]);
@@ -166,9 +167,7 @@ fn a_point_lofted_to_a_section_with_a_bore_is_refused_naming_the_point_section()
         };
         features.push(loft("loft", None, &order, true, false));
         let model = publish(&engine, &features);
-        let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("k0000001")) else {
-            panic!("{apex_first}: {:?}", model.outcome(&id("k0000001")));
-        };
+        let error = failure(&model, "k0000001");
         assert_eq!(error.code(), ErrorCode::InvalidInput, "{apex_first}");
         assert_eq!(error.parameter(), Some(parameter), "{apex_first}");
         let k = &parameter["sections.".len()..];
