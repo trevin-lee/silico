@@ -810,7 +810,9 @@ proptest! {
             prop_assert!(refused.contains("past the arc's axis"), "{}", refused);
             let said = number_after(&refused, "reaches ");
             let past = reach - big_r;
-            prop_assert!((said - past).abs() <= 1e-6 * reach.abs().max(1.0), "said {said}, past by {past}: {refused}");
+            // To the rounding of the coordinates it's worked from (the reach toward the centre's
+            // scale), far under the least `past` the assumption above lets through.
+            prop_assert!((said - past).abs() <= 1e-9 * reach.abs().max(1.0), "said {said}, past by {past}: {refused}");
         } else {
             prop_assert!(got.is_ok(), "refused a disc reaching {reach} short of R {big_r}: {got:?}");
         }

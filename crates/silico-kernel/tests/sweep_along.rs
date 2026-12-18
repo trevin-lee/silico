@@ -1346,15 +1346,6 @@ fn a_vertex_on_an_arcs_axis_stays_where_it_is_and_is_reported_once() {
 
 // --- The kernel's caps (docs/ports/sweep.md, section 7, *The kernel's caps*) ---------------
 
-/// The circle of radius `r` about the origin drawn as `n` arcs, each from angle 2πk/n.
-fn circle_of_arcs(n: usize, r: f64) -> Vec<Curve> {
-    let angle = |k: usize| 2.0 * PI * k as f64 / n as f64;
-    let at = |k: usize| [r * libm::cos(angle(k % n)), r * libm::sin(angle(k % n))];
-    (0..n)
-        .map(|k| arc([0.0, 0.0], r, angle(k), angle(k + 1), at(k), at(k + 1)))
-        .collect()
-}
-
 /// The regular `n`-gon of circumradius `r` about the origin, its first corner on +x.
 fn polygon(n: usize, r: f64) -> Vec<Curve> {
     let at = |k: usize| {
@@ -1402,30 +1393,76 @@ fn s_chain(m: usize) -> SweepPath {
 #[test]
 fn the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_its_minute() {
     // The slowest sweep the caps take, as measured on the CI VM (section 7, *The kernel's
-    // caps*: 11 s there, nearly all of it the measure of its tori): a disc of radius 5 drawn
-    // as 10 arcs along 100 quarter arcs, 1000 side faces, swept and measured through a worker
-    // within its minute, as a rebuild asks it (held to a wall clock, so tests/mutants.sh
-    // leaves it out; the caps' refusals are the next test's). By hand: the disc's centroid
-    // and its circle's are on the path, so its volume is its area times the path's length,
-    // 25π · 100 · 10π = 25,000π², and its walls' area the circle's length times it,
-    // 10π · 1000π, with its ends' 2 · 25π (Pappus); each pair of arcs is symmetric under the
-    // half turn about y through its joint, so the whole is about (1000, 0, 1000); its box
-    // from x −5 (the first arc's start) to 2005 (the last's end), z 0 to 2000, the disc flat
-    // at both ends; 10 walls along each arc and the two ends, 10 rails along each arc and 10
-    // sections at each of 101 points, 10 vertices at each point.
+    // caps*: 15 s there, most of it the measure of its tori): the 80 × 80 square from
+    // (160, −40) with 496 holes r 0.4 (16 columns at x 162 to 192, 31 rows at y −30 to 30),
+    // 500 edges, along two eighth-turn arcs r 300 about (500, 0, 0), 1000 side faces, swept
+    // and measured through a worker within its minute, as a rebuild asks it (held to a wall
+    // clock, so tests/mutants.sh leaves it out; the caps' refusals are the next test's).
+    // By hand (Pappus, about the arcs' axis, y through (500, 0, 0), a quarter turn in all):
+    // the volume is π/2 times the profile's first moment of distance ρ = 500 − x from the
+    // axis, its walls' area π/2 times its loops' first moment of length, with the ends' two
+    // faces; its centre from the second moment (`arc_centroid`), y 0 by symmetry; its box
+    // from x 160 (the left side at the start, ρ 340) to 500 (the end, square to x), z to
+    // 340; 4 + 496 vertices, each a rail along each arc and at each of 3 points.
+    let (a, holes_at) = (0.4, |i: usize, j: usize| {
+        [162.0 + 2.0 * i as f64, 2.0 * j as f64 - 30.0]
+    });
+    let holes: Vec<Vec<Curve>> = (0..16)
+        .flat_map(|i| (0..31).map(move |j| (i, j)))
+        .map(|(i, j)| vec![circle(holes_at(i, j), a)])
+        .collect();
+    assert_eq!(holes.len(), 496);
+    let hole_area = PI * a * a;
+    // ρ's first and second moments: the square's, ∫∫ (500 − x) and (500 − x)², less each
+    // hole's, πa²·d and πa²(d² + a²/4) at its centre's distance d.
+    let distances: Vec<f64> = (0..16)
+        .flat_map(|i| (0..31).map(move |j| 500.0 - holes_at(i, j)[0]))
+        .collect();
+    let moment1 = 6400.0 * 300.0 - distances.iter().map(|d| hole_area * d).sum::<f64>();
+    let moment2 = 80.0 * (340f64.powi(3) - 260f64.powi(3)) / 3.0
+        - distances
+            .iter()
+            .map(|d| hole_area * (d * d + a * a / 4.0))
+            .sum::<f64>();
+    // The loops' first moments of length: the square's sides (x 160, x 240, and two along
+    // x from 160 to 240, about 300), and each hole's circle, 2πa · d.
+    let walls = 80.0 * 340.0
+        + 80.0 * 260.0
+        + 2.0 * 80.0 * 300.0
+        + distances.iter().map(|d| 2.0 * PI * a * d).sum::<f64>();
+    let ends = 2.0 * (6400.0 - 496.0 * hole_area);
+    let r = 300.0;
+    let eighth = [
+        200.0 + r * (1.0 - libm::cos(PI / 4.0)),
+        r * libm::sin(PI / 4.0),
+    ];
+    let along = path(
+        SketchPlane::Xz,
+        vec![
+            arc([500.0, 0.0], r, PI, 3.0 * PI / 4.0, [200.0, 0.0], eighth),
+            arc(
+                [500.0, 0.0],
+                r,
+                3.0 * PI / 4.0,
+                FRAC_PI_2,
+                eighth,
+                [500.0, 300.0],
+            ),
+        ],
+    );
     let mut k = kernel();
-    let disc = k
+    let faces = k
         .make_faces(&FaceRegions {
             plane: SketchPlane::Xy,
             regions: vec![Region {
-                outer: circle_of_arcs(10, 5.0),
-                holes: Vec::new(),
+                outer: rectangle(160.0, -40.0, 80.0, 80.0),
+                holes: holes.into_iter().map(reversed).collect(),
             }],
         })
         .unwrap()
         .shape;
     let built = k
-        .sweep_along(&disc, &s_chain(100), Follow, 0.0)
+        .sweep_along(&faces, &along, Follow, 0.0)
         .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
     let s = k
         .summarize(&built.shape)
@@ -1433,14 +1470,15 @@ fn the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_i
     assert!(s.valid);
     assert_eq!(
         [s.faces, s.edges, s.vertices],
-        [10 * 100 + 2, 10 * 100 + 10 * 101, 10 * 101]
+        [500 * 2 + 2, 500 * 2 + 500 * 3, 500 * 3]
     );
-    assert_close("volume", s.volume, 25_000.0 * PI * PI, PRECISE);
-    assert_close("area", s.area, 10_000.0 * PI * PI + 50.0 * PI, PRECISE);
-    for (k, want) in [1000.0, 0.0, 1000.0].into_iter().enumerate() {
+    assert_close("volume", s.volume, FRAC_PI_2 * moment1, PRECISE);
+    assert_close("area", s.area, FRAC_PI_2 * walls + ends, PRECISE);
+    let centre = arc_centroid([500.0, 0.0], PI, FRAC_PI_2, moment1, moment2);
+    for k in 0..3 {
         assert!(
-            (s.center[k] - want).abs() <= PRECISE * 1e3,
-            "centre {:?}",
+            (s.center[k] - centre[k]).abs() <= PRECISE * 1e2,
+            "centre {:?}, by hand {centre:?}",
             s.center
         );
     }
@@ -1448,7 +1486,7 @@ fn the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_i
     for (got, want) in low
         .into_iter()
         .chain(high)
-        .zip([-5.0, -5.0, 0.0, 2005.0, 5.0, 2000.0])
+        .zip([160.0, -40.0, 0.0, 500.0, 40.0, 340.0])
     {
         assert!((got - want).abs() <= BOX_NEAR, "box {:?}", [low, high]);
     }

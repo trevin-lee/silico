@@ -28,8 +28,9 @@ rules take must be valid and not inside out, have the volume worked out here to 
 (and, on a path of lines, the centre of mass), the faces a wall for each profile edge and path
 curve (each pairing one of each, by OCCT's history) and the two ends on an open path, and each
 loop placed where the core would place it. Each probe of section 2 must also have the volume
-the note worked out another way, or the note's verdict. The cases the rules refuse must be exactly those listed
-here, with OCCT's verdicts counted: what it would have built without the rules.
+the note worked out another way, or the note's verdict. The cases the rules refuse must be
+exactly those listed here, with OCCT's verdicts counted: what it would have built without the
+rules.
 """
 
 import json

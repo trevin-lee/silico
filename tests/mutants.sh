@@ -52,7 +52,7 @@ sketch_wall_clock=(
 # export holds a sphere's seam and a large torus to the tolerance at the finest one; the
 # rule itself, at every other scale and tolerance, the round-primitives test holds. And the
 # slowest helix the caps take, 15 s unloaded under the worker's minute, and the slowest sweep
-# along a path they take, 11 s, swept and measured: what each alone tests is that OCCT's pipe,
+# along a path they take, 15 s, swept and measured: what each alone tests is that OCCT's pipe,
 # and its measure, finish in time; the caps' refusals are tested beside each.
 kernel_wall_clock=(
   helix::the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute

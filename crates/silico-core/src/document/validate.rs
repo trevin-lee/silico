@@ -16,8 +16,9 @@
 //! 7.5) drills a sketch before it, which has at most a thousand points that aren't
 //! construction (one with none is the rebuild's to refuse: what a sketch lacks for a later
 //! feature is the rebuild's, a count past a cap the gate's), and its values are in range
-//! and, for a blind hole, draw a profile the kernel takes (`crate::hole`). A construction plane (docs/ports/construction-planes.md, section
-//! 7.5) has its values in range and no fingerprint, and every plane named by its ID (a
+//! and, for a blind hole, draw a profile the kernel takes (`crate::hole`). A construction
+//! plane (docs/ports/construction-planes.md, section 7.5) has its values in range and no
+//! fingerprint, and every plane named by its ID (a
 //! sketch's `plane.feature`, a plane's `method.from`, a mirror's `plane`) is a plane before
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut

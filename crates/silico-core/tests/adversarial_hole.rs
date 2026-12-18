@@ -1333,9 +1333,21 @@ fn a_pattern_of_a_hole_with_no_point_is_read_with_no_anchor_no_nan_and_its_block
                 other => panic!("{what}: {other:?}"),
             }
             // The read: no anchor (a hole with no point has no mean), and nothing it gives
-            // is a NaN or an infinity.
+            // is a NaN or an infinity. Its one problem is the block on the hole, never a
+            // Silico bug for a centre of no area (round 1's tests review: an anchor taken of
+            // no points measures 0/0, which the read refused as internal).
             let read = pattern_read(&model, &id).unwrap_or_else(|p| panic!("{what}: {p:?}"));
             assert_eq!(read.anchor, None, "{what}");
+            assert_eq!(read.problems_total, 1, "{what}: {:#?}", read.problems);
+            let [problem] = read.problems.as_slice() else {
+                panic!("{what}: {:#?}", read.problems);
+            };
+            assert_ne!(problem.code(), ErrorCode::Internal, "{what}: {problem:?}");
+            assert_eq!(problem.feature(), Some(*pattern), "{what}: {problem:?}");
+            assert!(
+                problem.message().contains("h0000001"),
+                "{what}: {problem:?}"
+            );
             let text = format!("{read:?}");
             assert!(
                 !text.contains("NaN") && !text.contains("inf"),

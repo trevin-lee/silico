@@ -49,8 +49,8 @@ pub const MAX_SWEEP_PROFILE_EDGES: u32 = 500;
 /// arc makes a torus's patch, which takes OCCT's precise measure about 10 ms on the CI VM
 /// (2026-12-17), so 2000 of them took 19 to 25 s to measure and 4000 50 s, where 10,000 of
 /// any other kind took under a second. At 1000, within the other two caps, the slowest, a
-/// profile of 10 arcs along 100 arcs, took 11 s, swept and measured (docs/ports/sweep.md,
-/// section 7, *The kernel's caps*). A profile of 250 lines along 250 lines (62,500) crashed
+/// square with 496 round holes along two arcs, took 15 s, swept and measured
+/// (docs/ports/sweep.md, section 7, *The kernel's caps*). A profile of 250 lines along 250 lines (62,500) crashed
 /// the worker after 33 s, the M6 milestone review's probe.
 pub const MAX_SWEEP_SIDES: u64 = 1000;
 
