@@ -2682,7 +2682,7 @@ fn sum(a: ElementCounts, b: ElementCounts) -> ElementCounts {
 
 /// A boolean's counts, as the fake models it: both inputs' faces, edges, and vertices, and
 /// the solids of one that met: a fuse's one (none of none), a cut's and a common's its
-/// base's. So a boolean of the fake is one solid, as D2 holds them (`sweep`'s checks): the
+/// base's. So a boolean of the fake is one solid, as D2 holds them (`sketch_feature`'s checks): the
 /// fake can't model a split, which tests of that rule build on the real kernel or write by
 /// hand.
 fn boolean_counts(op: BooleanOp, a: ElementCounts, b: ElementCounts) -> ElementCounts {

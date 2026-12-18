@@ -1,5 +1,5 @@
 //! A broken name's candidates' `ranking` (Fable's decision of 2026-11-08, for the
-//! maintainer), over the sweep features' maps `sweep_names` builds: names that find nothing,
+//! maintainer), over the sketch features' maps `sweep_names` builds: names that find nothing,
 //! made from the maps' own names, read as a selection reads them (`selection::resolve_in`),
 //! and each candidate's rank held to what the names themselves say. The elements a name is
 //! made from are read off its text here, never by the core's own walk: each `id.type.KindN`

@@ -714,7 +714,7 @@ pub fn gate_refusal(word: &str, label: &str, path: &FeatureId, sketch: &Sketch) 
 /// refusals, as one error, `invalid_input` (or the first other code among them), naming
 /// the feature (a `word`, `sweep` or `sweep cut`) and its `path`, every refusal's message in
 /// its cause, and the elements at fault each in the path's sketch, as a sketch feature's
-/// profile refusals are worded (`sweep::unprofiled`).
+/// profile refusals are worded (`sketch_feature::unprofiled`).
 pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &Refused) -> Error {
     // Each element in the path's sketch: a point a vertex, a curve an edge.
     let kinds: BTreeMap<&str, (&ElementId, SketchKind)> = sketch
@@ -732,7 +732,7 @@ pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &
             Some((_, SketchKind::Constraint)) | None => text,
         })
         .collect();
-    crate::sweep::refused_as(
+    crate::sketch_feature::refused_as(
         &format!(
             "{word} {} follows sketch {}",
             sweeping.feature, sweeping.path

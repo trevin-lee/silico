@@ -77,7 +77,7 @@ pub fn check(
         }
     };
     let word = found.operation.type_name();
-    let axis = crate::sweep::axis_line(document, feature, solution)?;
+    let axis = crate::sketch_feature::axis_line(document, feature, solution)?;
     let refused = |parameter: &str, message: String, suggestion: String| {
         Error::new(ErrorCode::InvalidInput, message)
             .with_feature(feature.as_str())
@@ -96,7 +96,7 @@ pub fn check(
     let tolerance = LENGTH_TOLERANCE;
     let reaches: Vec<(f64, f64)> = edges
         .iter()
-        .map(|edge| crate::sweep::reach(edge, axis.origin, axis.direction))
+        .map(|edge| crate::sketch_feature::reach(edge, axis.origin, axis.direction))
         .collect();
     let low = reaches.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
     let high = reaches
@@ -259,7 +259,7 @@ pub fn check(
         .regions
         .iter()
         .flat_map(|region| &region.outer.curves)
-        .map(|edge| crate::sweep::reach(edge, axis.origin, along))
+        .map(|edge| crate::sketch_feature::reach(edge, axis.origin, along))
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(b, t), (l, h)| {
             (b.min(l), t.max(h))
         });
@@ -542,7 +542,7 @@ fn short_turns_gap(nearest: f64, pitch: f64, tall: f64, short_of_whole: f64) -> 
 
 /// A curve's farthest point from `from`, closed-form: a line's ends; a circle's centre's
 /// distance and its radius; an arc's ends, or its circle's farthest point where that lies
-/// on it (the farthest along the centre's direction, as [`crate::sweep::reach`] finds it:
+/// on it (the farthest along the centre's direction, as [`crate::sketch_feature::reach`] finds it:
 /// nearer than that on the arc, the farthest is an end).
 fn farthest_from(edge: &Edge, from: [f64; 2]) -> f64 {
     let away = |p: [f64; 2]| silico_protocol::distance(p, from);
@@ -559,7 +559,7 @@ fn farthest_from(edge: &Edge, from: [f64; 2]) -> f64 {
             }
             // A line through `from` whose left is the centre's direction from it.
             let toward = [(center[1] - from[1]) / c, -(center[0] - from[0]) / c];
-            let (_, along) = crate::sweep::reach(edge, from, toward);
+            let (_, along) = crate::sketch_feature::reach(edge, from, toward);
             ends.max(along)
         }
     }
@@ -569,7 +569,7 @@ fn farthest_from(edge: &Edge, from: [f64; 2]) -> f64 {
 /// `plane`, taken back into the sketch's plane (the sketch's x and y components of its
 /// offset from the sketch's origin): along each model axis, each curve's extent is its
 /// extent along that axis's shadow in the sketch's plane, closed-form, as
-/// [`crate::sweep::reach`] gives it. On an origin plane, that's the box's centre in the
+/// [`crate::sketch_feature::reach`] gives it. On an origin plane, that's the box's centre in the
 /// sketch's own axes.
 fn box_centre(edges: &[&Edge], plane: SketchPlane) -> [f64; 2] {
     let (origin, x, y) = (plane.origin(), plane.x_axis(), plane.y_axis());
@@ -587,7 +587,7 @@ fn box_centre(edges: &[&Edge], plane: SketchPlane) -> [f64; 2] {
         let direction = [shadow[1] / length, -shadow[0] / length];
         let (low, high) = edges
             .iter()
-            .map(|edge| crate::sweep::reach(edge, [0.0, 0.0], direction))
+            .map(|edge| crate::sketch_feature::reach(edge, [0.0, 0.0], direction))
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), (a, b)| {
                 (l.min(a), h.max(b))
             });

@@ -12,7 +12,7 @@ use crate::document::{
     Angle, DepthTo, DrillPoint, ElementId, FeatureId, HoleExtent, HoleHead, Length, Sketch,
 };
 use crate::naming::Role;
-use crate::sweep::{Slender, slender_line};
+use crate::sketch_feature::{Slender, slender_line};
 use crate::{Error, ErrorCode};
 
 /// The most holes a hole feature cuts: the kernel's cap on a copies request, the tool and

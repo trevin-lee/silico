@@ -1,4 +1,4 @@
-//! The council's round 4 (robustness's proof): a refused sweep feature whose last step (its
+//! The council's round 4 (robustness's proof): a refused sketch feature whose last step (its
 //! cut) is in hand, kept or cached, without its earlier ones (its faces and its sweep: a
 //! cache entry dropped as unusable, a write that failed, a process that died between
 //! writes) is reported as its refusal, as a fresh recompute reports it, never as a step

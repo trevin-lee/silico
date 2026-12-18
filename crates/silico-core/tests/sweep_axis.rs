@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use silico_core::ErrorCode;
 use silico_core::document::{Checked, Coordinate, ElementId};
 use silico_core::sketch::SketchSolution;
-use silico_core::sweep::check_axis_length;
+use silico_core::sketch_feature::check_axis_length;
 use sweeps::*;
 
 /// The PROFILE sketch with `revolve` about `axis`, checked, and a solution putting

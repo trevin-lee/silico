@@ -1,5 +1,5 @@
 //! The council's round 3 (architecture's and robustness's proofs): a step's verdict gate
-//! was its first sharer's, but an M2 boolean and a sweep feature can share one step (step
+//! was its first sharer's, but an M2 boolean and a sketch feature can share one step (step
 //! keys hold no IDs: a baseless reversed pad makes the pocket's prism). Each feature's
 //! verdict is its own, in its own words, and a step only refused features' descendants need
 //! isn't started; every outcome is the same fresh and warm, and nothing is ever reported as
@@ -475,7 +475,7 @@ fn a_step_a_live_pad_shares_with_a_dead_pocket_is_run_once() {
     // any-owner): on a fresh engine, the cube B above XY, sketch S, and the pocket Q of S
     // down 10 into B, which misses it: refused, removing nothing. Then, on the same engine,
     // the reversed pocket G on Q (up 10: dead, made from a refused feature) and the baseless
-    // pad W of S up 10 (live): a sweep feature owns its faces and prism steps, which carry no
+    // pad W of S up 10 (live): a sketch feature owns its faces and prism steps, which carry no
     // check, and the reversed pocket's prism is the pad's, one step. It's run once; W is
     // built, G blocked on Q.
     let engine = engine();

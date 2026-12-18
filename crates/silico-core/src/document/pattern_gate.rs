@@ -500,7 +500,7 @@ impl<'a> Gate<'a, '_> {
                 Ordering::Less
                     if !matches!(
                         copied.operation.made(),
-                        Made::Sweep(_) | Made::Hole | Made::Loft { .. }
+                        Made::SketchFeature(_) | Made::Hole | Made::Loft { .. }
                     ) =>
                 {
                     let suggestion = match &copied.operation {

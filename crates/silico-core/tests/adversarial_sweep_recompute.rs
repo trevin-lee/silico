@@ -655,14 +655,23 @@ mod axis_reach {
         let (document, solution, _, _) = case([0.0, 0.0], 2.0, a, 2.0, 0.0, 0.0);
         let profile = silico_core::profile::profile(&document, &id("ssssssss"), &solution).unwrap();
         assert!(
-            silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile)
-                .is_ok()
+            silico_core::sketch_feature::check_axis_turn(
+                &document,
+                &id("rrrrrrrr"),
+                &solution,
+                &profile
+            )
+            .is_ok()
         );
         let (document, solution, _, _) = case([0.0, 0.0], 2.0, a, 2.0 + 1e-5, 0.0, 0.0);
         let profile = silico_core::profile::profile(&document, &id("ssssssss"), &solution).unwrap();
-        let error =
-            silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile)
-                .unwrap_err();
+        let error = silico_core::sketch_feature::check_axis_turn(
+            &document,
+            &id("rrrrrrrr"),
+            &solution,
+            &profile,
+        )
+        .unwrap_err();
         assert!(
             error
                 .message()
@@ -743,7 +752,12 @@ mod axis_reach {
             let across = (d[0] * chord[1] - d[1] * chord[0]).abs();
             prop_assume!((gap - TOL).abs() > 1e-12 && (across - TOL).abs() > 1e-12);
             let slender = gap <= TOL && across > TOL;
-            let got = silico_core::sweep::check_axis_turn(&document, &id("rrrrrrrr"), &solution, &profile);
+            let got = silico_core::sketch_feature::check_axis_turn(
+                &document,
+                &id("rrrrrrrr"),
+                &solution,
+                &profile,
+            );
             match got {
                 Err(error) if error.message().contains("crosses its profile") => {
                     prop_assert!(crossing, "refused, but sampled {low} .. {high}: {}", error.message());

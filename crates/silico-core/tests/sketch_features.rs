@@ -740,7 +740,7 @@ fn a_fillet_naming_an_edge_made_from_a_sketchs_only_region_is_admitted() {
 #[test]
 fn recompute_builds_a_sweep_from_its_sketch_and_what_uses_it() {
     // M3.6, step iv (design S3): a pad onto a base is its faces, its prism, and its fuse,
-    // and a feature using it builds on it. Each sweep feature alike, with its own steps.
+    // and a feature using it builds on it. Each sketch feature alike, with its own steps.
     let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
     let sketch = rectangle("s0000001", "xy", [0.0, 0.0], 4.0, 2.0);
     // A 10 mm cube under the sketch's plane: a pad goes up from its top, a pocket down into

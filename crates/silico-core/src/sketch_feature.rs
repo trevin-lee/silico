@@ -15,7 +15,7 @@
 use silico_protocol::{EndAtStart, MEASURE_PRECISION, format_number, no_distance};
 
 use crate::document::{
-    Axis, Checked, Extent, FeatureId, Length, Operation, PROBLEMS_LISTED, SweepFeature,
+    Axis, Checked, Extent, FeatureId, Length, Operation, PROBLEMS_LISTED, SketchFeature,
 };
 use crate::profile::Profile;
 use crate::sketch::SketchSolution;
@@ -59,7 +59,7 @@ fn solved_axis<'a>(
         .with_feature(feature.as_str()));
     };
     let word = match found.operation.made() {
-        crate::document::Made::Sweep(kind) => kind.word(),
+        crate::document::Made::SketchFeature(kind) => kind.word(),
         _ => "revolve",
     };
     let along = |to| SolvedAxis {
@@ -601,7 +601,7 @@ fn unchecked(what: String) -> Error {
 /// sketch nothing sweeps may be open.
 pub fn unprofiled(
     feature: &FeatureId,
-    kind: SweepFeature,
+    kind: SketchFeature,
     sketch: &FeatureId,
     refused: &crate::profile::Refused,
 ) -> Error {
@@ -707,12 +707,12 @@ pub struct Measured {
 /// (docs/ports/sweep.md, §7).
 pub fn check_regions(
     feature: &FeatureId,
-    kind: SweepFeature,
+    kind: SketchFeature,
     sketch: &FeatureId,
     profile: &Profile,
 ) -> Result<(), Error> {
     let one_region =
-        kind.adds() || matches!(kind, SweepFeature::HelixCut | SweepFeature::PathSweepCut);
+        kind.adds() || matches!(kind, SketchFeature::HelixCut | SketchFeature::SweepCut);
     if !one_region || profile.regions.len() <= 1 {
         return Ok(());
     }
@@ -764,18 +764,18 @@ pub fn check_regions(
         .with_elements(listed)
         .with_elements_total(total as u64)
         .with_suggestion(match kind {
-            SweepFeature::Helix | SweepFeature::HelixCut => format!(
+            SketchFeature::Helix | SketchFeature::HelixCut => format!(
                 "sweep each region in a {} of its own sketch, or join them into one region",
                 kind.word()
             ),
-            SweepFeature::PathSweep | SweepFeature::PathSweepCut => format!(
+            SketchFeature::Sweep | SketchFeature::SweepCut => format!(
                 "sweep each region in a {} of its own sketch along the same path, or join them into one region",
                 kind.word().replace('_', " ")
             ),
             _ => format!(
                 "{} each region from its own sketch, or join them into one region; a {} takes several",
                 kind.word(),
-                if kind == SweepFeature::Pad {
+                if kind == SketchFeature::Pad {
                     "pocket"
                 } else {
                     "groove"
@@ -878,20 +878,20 @@ pub fn result_holds(kind: impl Into<Sketched>, before: &Measured, after: &Measur
 /// takes from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sketched {
-    Sweep(SweepFeature),
+    SketchFeature(SketchFeature),
     Loft { adds: bool },
 }
 
-impl From<SweepFeature> for Sketched {
-    fn from(kind: SweepFeature) -> Self {
-        Sketched::Sweep(kind)
+impl From<SketchFeature> for Sketched {
+    fn from(kind: SketchFeature) -> Self {
+        Sketched::SketchFeature(kind)
     }
 }
 
 impl Changes for Sketched {
     fn word(self) -> &'static str {
         match self {
-            Sketched::Sweep(kind) => Changes::word(kind),
+            Sketched::SketchFeature(kind) => Changes::word(kind),
             Sketched::Loft { adds: true } => "loft",
             Sketched::Loft { adds: false } => "loft_cut",
         }
@@ -899,14 +899,14 @@ impl Changes for Sketched {
 
     fn adds(self) -> bool {
         match self {
-            Sketched::Sweep(kind) => Changes::adds(kind),
+            Sketched::SketchFeature(kind) => Changes::adds(kind),
             Sketched::Loft { adds } => adds,
         }
     }
 
     fn when_lost(self) -> &'static str {
         match self {
-            Sketched::Sweep(kind) => kind.when_lost(),
+            Sketched::SketchFeature(kind) => kind.when_lost(),
             Sketched::Loft { adds: true } => "OCCT lost both shapes: move a section slightly",
             Sketched::Loft { adds: false } => {
                 "move the sections, so the loft cut leaves some of its base"
@@ -916,7 +916,7 @@ impl Changes for Sketched {
 
     fn when_parted(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_parted(),
+            Sketched::SketchFeature(kind) => kind.when_parted(),
             Sketched::Loft { adds: true } => {
                 "move the sections so the loft reaches its base, or loft with no base".to_owned()
             }
@@ -928,7 +928,7 @@ impl Changes for Sketched {
 
     fn when_too_small(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_too_small(),
+            Sketched::SketchFeature(kind) => kind.when_too_small(),
             Sketched::Loft { adds: true } => {
                 "make the loft larger, or make it on a smaller part".to_owned()
             }
@@ -940,7 +940,7 @@ impl Changes for Sketched {
 
     fn when_unchanged(self) -> String {
         match self {
-            Sketched::Sweep(kind) => kind.when_unchanged(),
+            Sketched::SketchFeature(kind) => kind.when_unchanged(),
             Sketched::Loft { adds: true } => {
                 "if the loft lies inside its base, move its sections so it reaches out of it"
                     .to_owned()
@@ -1121,13 +1121,13 @@ trait Changes: Copy {
     fn when_unchanged(self) -> String;
 }
 
-impl Changes for SweepFeature {
+impl Changes for SketchFeature {
     fn word(self) -> &'static str {
-        SweepFeature::word(self)
+        SketchFeature::word(self)
     }
 
     fn adds(self) -> bool {
-        SweepFeature::adds(self)
+        SketchFeature::adds(self)
     }
 
     fn when_lost(self) -> &'static str {
@@ -1394,7 +1394,7 @@ pub struct LengthEnd {
 /// The way a pad (`kind` adding) or a pocket sweeps from a plane whose normal is `normal`:
 /// along it for a pad, against it for a pocket, and either the other way when `reversed`
 /// (docs/design/m3.6-sketch-features.md, *Directions*).
-pub fn prism_direction(kind: SweepFeature, reversed: bool, normal: [f64; 3]) -> [f64; 3] {
+pub fn prism_direction(kind: SketchFeature, reversed: bool, normal: [f64; 3]) -> [f64; 3] {
     let sign = if kind.adds() != reversed { 1.0 } else { -1.0 };
     normal.map(|c| plus_zero(c * sign))
 }
@@ -1408,8 +1408,8 @@ pub fn prism_direction(kind: SweepFeature, reversed: bool, normal: [f64; 3]) -> 
 pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
     use crate::document::{PadExtent, PocketExtent};
     let kind = match extent {
-        Extent::Pad(_) => SweepFeature::Pad,
-        Extent::Pocket(_) => SweepFeature::Pocket,
+        Extent::Pad(_) => SketchFeature::Pad,
+        Extent::Pocket(_) => SketchFeature::Pocket,
         Extent::Turn(_) | Extent::Helix(_) => return None,
     };
     let along = |d: [f64; 3], length: f64| d.map(|c| plus_zero(c * length));

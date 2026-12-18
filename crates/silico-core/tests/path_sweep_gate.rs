@@ -97,7 +97,7 @@ fn a_sweep_and_a_sweep_cut_are_read_as_written_and_written_back_the_same() {
     };
     assert_eq!(
         tube.operation,
-        Operation::PathSweep {
+        Operation::Sweep {
             base: None,
             sketch: id("s0000001"),
             path: id("s0000002"),
@@ -106,7 +106,7 @@ fn a_sweep_and_a_sweep_cut_are_read_as_written_and_written_back_the_same() {
     );
     assert_eq!(
         cut.operation,
-        Operation::PathSweepCut {
+        Operation::SweepCut {
             base: id("k7f2qx3m"),
             sketch: id("s0000001"),
             path: id("s0000002"),

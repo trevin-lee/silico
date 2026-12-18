@@ -698,7 +698,7 @@ fn each_arrow_stands_where_the_cores_prism_ends_for_every_form_and_plane() {
             set_text(&mut dialog, LENGTH, "10.5");
             set_text(&mut dialog, LENGTH2, "4");
             let h = pad_handles(&dialog, plane);
-            let prism = silico_core::sweep::prism(extent, plane.normal()).unwrap();
+            let prism = silico_core::sketch_feature::prism(extent, plane.normal()).unwrap();
             assert_eq!(h.direction, prism.direction, "{kind:?} {form}");
             let Some(span) = prism.span else {
                 assert!(h.distances.is_empty(), "{form}: {h:?}");

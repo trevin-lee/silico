@@ -429,7 +429,7 @@ fn the_histories_take_every_step_of_the_builder() {
 fn the_documents_take_every_form_of_a_sweep_features_names() {
     // So the digest holds M3.6's forms (design S4): a sketch's curve, point, circle's vertex
     // (from above), only region, and one of several (from below), each as a source of a
-    // sweep feature's element, M uncollapsed and G.
+    // sketch feature's element, M uncollapsed and G.
     let names = names();
     for needle in [
         "p0000001.pad.Face(G s0000001.sketch.Edge.na000001)",
