@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "common/cached.rs"]
+mod cached;
 #[path = "common/close.rs"]
 mod close;
 #[path = "../../silico-core/tests/common/drafts.rs"]

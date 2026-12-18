@@ -651,7 +651,20 @@ fn a_cache_round_trip_rebuilds_the_patterns_steps_and_names_without_asking_the_k
             panic!("{feature}");
         };
         assert_eq!(x.shape, y.shape, "{feature}");
+        // Its history whole, a copies step's cells among it: a cache hit works out every
+        // verdict again from them (`pattern::verdict`).
+        assert_eq!(x.history, y.history, "{feature}");
     }
+    // The pattern of the pattern's step is a copies step whose cells the cache kept: each
+    // copy of the solid its own cell, by the fake's rule (0 the base, then each copy).
+    let Some(FeatureOutcome::Built { built, .. }) = b.outcome(&id("t0000009")) else {
+        panic!("t0000009");
+    };
+    assert!(
+        !built.history.as_ref().unwrap().cells.is_empty(),
+        "{:?}",
+        built.history
+    );
     assert_eq!(
         a.pattern_verdicts(&id("t0000003")),
         b.pattern_verdicts(&id("t0000003"))
