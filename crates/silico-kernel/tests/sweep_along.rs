@@ -1343,3 +1343,242 @@ fn a_vertex_on_an_arcs_axis_stays_where_it_is_and_is_reported_once() {
         );
     }
 }
+
+// --- The kernel's caps (docs/ports/sweep.md, section 7, *The kernel's caps*) ---------------
+
+/// The regular `n`-gon of circumradius `r` about the origin, its first corner on +x.
+fn polygon(n: usize, r: f64) -> Vec<Curve> {
+    let at = |k: usize| {
+        let a = 2.0 * PI * (k % n) as f64 / n as f64;
+        [r * libm::cos(a), r * libm::sin(a)]
+    };
+    (0..n).map(|k| line(at(k), at(k + 1))).collect()
+}
+
+/// `m` collinear lines of 1 mm on XZ up from the origin.
+fn lines_up(m: usize) -> SweepPath {
+    path(
+        SketchPlane::Xz,
+        (0..m)
+            .map(|i| line([0.0, i as f64], [0.0, (i + 1) as f64]))
+            .collect(),
+    )
+}
+
+/// `m` quarter arcs of radius 20 on XZ from the origin, turning one way then the other: the
+/// first about (20, 0, 0) to (20, 0, 20), the second about (20, 0, 40) to (40, 0, 40), and so
+/// on, each pair 40 along x and z, smooth at every joint, rising at its start and its end.
+fn s_chain(m: usize) -> SweepPath {
+    let r = 20.0;
+    let curves = (0..m)
+        .map(|i| {
+            let o = (i / 2) as f64 * 2.0 * r;
+            if i % 2 == 0 {
+                arc([o + r, o], r, PI, FRAC_PI_2, [o, o], [o + r, o + r])
+            } else {
+                arc(
+                    [o + r, o + 2.0 * r],
+                    r,
+                    -FRAC_PI_2,
+                    0.0,
+                    [o + r, o + r],
+                    [o + 2.0 * r, o + 2.0 * r],
+                )
+            }
+        })
+        .collect();
+    path(SketchPlane::Xz, curves)
+}
+
+#[test]
+fn the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_its_minute() {
+    // The slowest sweep the caps take, as measured on the CI VM (section 7, *The kernel's
+    // caps*: 15 s there, most of it the measure of its tori): the 80 × 80 square from
+    // (160, −40) with 496 holes r 0.4 (16 columns at x 162 to 192, 31 rows at y −30 to 30),
+    // 500 edges, along two eighth-turn arcs r 300 about (500, 0, 0), 1000 side faces, swept
+    // and measured through a worker within its minute, as a rebuild asks it (held to a wall
+    // clock, so tests/mutants.sh leaves it out; the caps' refusals are the next test's).
+    // By hand (Pappus, about the arcs' axis, y through (500, 0, 0), a quarter turn in all):
+    // the volume is π/2 times the profile's first moment of distance ρ = 500 − x from the
+    // axis, its walls' area π/2 times its loops' first moment of length, with the ends' two
+    // faces; its centre from the second moment (`arc_centroid`), y 0 by symmetry; its box
+    // from x 160 (the left side at the start, ρ 340) to 500 (the end, square to x), z to
+    // 340; 4 + 496 vertices, each a rail along each arc and at each of 3 points.
+    let (a, holes_at) = (0.4, |i: usize, j: usize| {
+        [162.0 + 2.0 * i as f64, 2.0 * j as f64 - 30.0]
+    });
+    let holes: Vec<Vec<Curve>> = (0..16)
+        .flat_map(|i| (0..31).map(move |j| (i, j)))
+        .map(|(i, j)| vec![circle(holes_at(i, j), a)])
+        .collect();
+    assert_eq!(holes.len(), 496);
+    let hole_area = PI * a * a;
+    // ρ's first and second moments: the square's, ∫∫ (500 − x) and (500 − x)², less each
+    // hole's, πa²·d and πa²(d² + a²/4) at its centre's distance d.
+    let distances: Vec<f64> = (0..16)
+        .flat_map(|i| (0..31).map(move |j| 500.0 - holes_at(i, j)[0]))
+        .collect();
+    let moment1 = 6400.0 * 300.0 - distances.iter().map(|d| hole_area * d).sum::<f64>();
+    let moment2 = 80.0 * (340.0 * 340.0 * 340.0 - 260.0 * 260.0 * 260.0) / 3.0
+        - distances
+            .iter()
+            .map(|d| hole_area * (d * d + a * a / 4.0))
+            .sum::<f64>();
+    // The loops' first moments of length: the square's sides (x 160, x 240, and two along
+    // x from 160 to 240, about 300), and each hole's circle, 2πa · d.
+    let walls = 80.0 * 340.0
+        + 80.0 * 260.0
+        + 2.0 * 80.0 * 300.0
+        + distances.iter().map(|d| 2.0 * PI * a * d).sum::<f64>();
+    let ends = 2.0 * (6400.0 - 496.0 * hole_area);
+    let r = 300.0;
+    let eighth = [
+        200.0 + r * (1.0 - libm::cos(PI / 4.0)),
+        r * libm::sin(PI / 4.0),
+    ];
+    let along = path(
+        SketchPlane::Xz,
+        vec![
+            arc([500.0, 0.0], r, PI, 3.0 * PI / 4.0, [200.0, 0.0], eighth),
+            arc(
+                [500.0, 0.0],
+                r,
+                3.0 * PI / 4.0,
+                FRAC_PI_2,
+                eighth,
+                [500.0, 300.0],
+            ),
+        ],
+    );
+    let mut k = kernel();
+    let faces = k
+        .make_faces(&FaceRegions {
+            plane: SketchPlane::Xy,
+            regions: vec![Region {
+                outer: rectangle(160.0, -40.0, 80.0, 80.0),
+                holes: holes.into_iter().map(reversed).collect(),
+            }],
+        })
+        .unwrap()
+        .shape;
+    let built = k
+        .sweep_along(&faces, &along, Follow, 0.0)
+        .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
+    let s = k
+        .summarize(&built.shape)
+        .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
+    assert!(s.valid);
+    assert_eq!(
+        [s.faces, s.edges, s.vertices],
+        [500 * 2 + 2, 500 * 2 + 500 * 3, 500 * 3]
+    );
+    assert_close("volume", s.volume, FRAC_PI_2 * moment1, PRECISE);
+    assert_close("area", s.area, FRAC_PI_2 * walls + ends, PRECISE);
+    let centre = arc_centroid([500.0, 0.0], PI, FRAC_PI_2, moment1, moment2);
+    for k in 0..3 {
+        assert!(
+            (s.center[k] - centre[k]).abs() <= PRECISE * 1e2,
+            "centre {:?}, by hand {centre:?}",
+            s.center
+        );
+    }
+    let [low, high] = s.bounds.unwrap();
+    for (got, want) in low
+        .into_iter()
+        .chain(high)
+        .zip([160.0, -40.0, 0.0, 500.0, 40.0, 340.0])
+    {
+        assert!((got - want).abs() <= BOX_NEAR, "box {:?}", [low, high]);
+    }
+    if let Err(fault) = built.history.checked_path_sweep(false) {
+        panic!("the history: {fault}");
+    }
+}
+
+#[test]
+fn one_more_profile_edge_path_curve_or_side_face_than_the_caps_is_refused_before_occt() {
+    // Each refused before OCCT is asked, in the kernel's words: at the caps OCCT sweeps and
+    // measures in seconds; past them it takes past the worker's minute or crashes the worker
+    // (section 7, *The kernel's caps*). The milestone review's sweep, 250 lines along 250
+    // collinear lines, crashed the worker after 33 s, on every rebuild.
+    let invalid = |parameter: &str, message: &str| Refusal::InvalidParameter {
+        parameter: parameter.to_owned(),
+        message: message.to_owned(),
+    };
+    let polygon_face = |n: usize| face(SketchPlane::Xy, polygon(n, 5.0), Vec::new());
+    assert_eq!(
+        refusal(&polygon_face(250), &lines_up(250), Follow, 0.0),
+        invalid("path", "a path may have at most 100 curves, got 250")
+    );
+    assert_eq!(
+        refusal(&polygon_face(101), &s_chain(10), Follow, 0.0),
+        invalid(
+            "path",
+            "the sweep's profile of 101 edges along a path of 10 curves makes 1010 side faces, and the kernel builds at most 1000: use a path of fewer curves or a simpler profile"
+        )
+    );
+    assert_eq!(
+        refusal(&polygon_face(500), &lines_up(3), Fixed, 0.0),
+        invalid(
+            "path",
+            "the sweep's profile of 500 edges along a path of 3 curves makes 1500 side faces, and the kernel builds at most 1000: use a path of fewer curves or a simpler profile"
+        )
+    );
+    let too_many_edges = invalid(
+        "faces",
+        "the sweep's profile has 501 edges, and the kernel sweeps at most 500: use a simpler profile",
+    );
+    assert_eq!(
+        refusal(&polygon_face(501), &lines_up(1), Follow, 0.0),
+        too_many_edges
+    );
+    // A profile's every loop counts: a square with a 497-gon hole is 501 edges.
+    let holed = face(
+        SketchPlane::Xy,
+        rectangle(-10.0, -10.0, 20.0, 20.0),
+        vec![reversed(polygon(497, 5.0))],
+    );
+    assert_eq!(refusal(&holed, &lines_up(1), Follow, 0.0), too_many_edges);
+    // At the caps, a profile of 500 edges along 2 lines, and a disc along a path of 100
+    // curves, are each taken (the slowest the caps take is the previous test's).
+    let at_edges = swept(&polygon_face(500), &lines_up(2), Follow, 0.0);
+    assert_eq!(summarize(&at_edges.shape).unwrap().faces, 1002);
+    let at_curves = swept(&disc(0.0, 0.0, 2.0), &s_chain(100), Follow, 0.0);
+    let s = summarize(&at_curves.shape).unwrap();
+    assert!(s.valid);
+    assert_close("volume", s.volume, 4.0 * PI * 100.0 * 10.0 * PI, PRECISE);
+}
+
+#[test]
+fn through_the_worker_a_sweep_past_the_caps_is_refused_as_data_and_the_worker_lives() {
+    let mut k = kernel();
+    let faces = k
+        .make_faces(&FaceRegions {
+            plane: SketchPlane::Xy,
+            regions: vec![Region {
+                outer: polygon(250, 5.0),
+                holes: Vec::new(),
+            }],
+        })
+        .unwrap()
+        .shape;
+    let error = k
+        .sweep_along(&faces, &lines_up(5), Follow, 0.0)
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(error.parameter(), Some("path"));
+    assert!(
+        error.message().contains("makes 1250 side faces"),
+        "{}",
+        error.message()
+    );
+    // A path past its own cap the core's request refuses before sending.
+    let sent = k.requests_sent();
+    let Err(error) = KernelRequest::sweep_along(&faces, &lines_up(101), Follow, 0.0) else {
+        panic!("a path of 101 curves was sent");
+    };
+    assert_eq!(error.parameter(), Some("path"));
+    assert_eq!(k.requests_sent(), sent);
+    let built = k.sweep_along(&faces, &lines_up(4), Follow, 0.0).unwrap();
+    assert_eq!(k.summarize(&built.shape).unwrap().faces, 250 * 4 + 2);
+}

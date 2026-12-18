@@ -1,9 +1,10 @@
 //! Break-it for D7, a construction plane's ID as a draft's `neutral` (docs/ports/draft.md,
 //! section 7.4; docs/ports/construction-planes.md, section 7.2), on the fake kernel: planes
-//! whose normals are made by chains of angled planes, so a unit only to their rounding; a
-//! plane at the origin reversed, its zeros' signs; a plane suppressed in the file, and
-//! suppressed and unsuppressed by the command; a plane not placed, and one placed past the
-//! draft's reach, with a fuse after the draft; a plane on another body's face, that body
+//! whose normals are made by chains of angled planes, which drifted from a unit an ulp or so
+//! a plane until each was made one as it's placed, and a mirror about the last of such a
+//! chain; a plane at the origin reversed, its zeros' signs; a plane suppressed in the file,
+//! and suppressed and unsuppressed by the command; a plane not placed, and one placed past
+//! the draft's reach, with a fuse after the draft; a plane on another body's face, that body
 //! built and refused; the timeline's inputs and health; hostile `neutral`, `faces`, and
 //! `base` values naming a plane; and a session's draft edited onto a plane, the plane moved,
 //! removed, and reordered.
@@ -22,7 +23,7 @@ use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{FaceDescription, Op, Surface};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::timeline::{Excepted, Health, timeline};
-use silico_protocol::{FaceOrientation, Reply};
+use silico_protocol::{FaceOrientation, Placement, Reply};
 
 use super::drafts::{TOP, block, draft, plane, sides};
 use super::pattern_docs::{document, with};
@@ -79,7 +80,8 @@ fn chain_id(k: usize) -> String {
 }
 
 /// Planes each at its angle in `angles` to the one before, the first to `from`, all hinged
-/// on x: each normal turned about x from the last, never made a unit again.
+/// on x: each normal turned about x from the last, which drifts from a unit length an ulp or
+/// so a plane unless the rebuild makes each one a unit as it places it (R8-H).
 fn chain(from: &str, angles: &[String]) -> Vec<String> {
     angles
         .iter()
@@ -89,6 +91,27 @@ fn chain(from: &str, angles: &[String]) -> Vec<String> {
             angled(&chain_id(k + 1), &on, angle)
         })
         .collect()
+}
+
+/// Chains of angled planes for the property tests: from xy or xz, one to 24 planes, half of
+/// them one angle repeated (which drifts furthest), each angle one a file can write within
+/// (−180°, 180°): whole and half degrees, and any nanodegree.
+fn chains() -> impl Strategy<Value = (&'static str, Vec<String>)> {
+    let angle = prop_oneof![
+        (-179i64..=179).prop_map(|d| d.to_string()),
+        (-359i64..=359).prop_map(|h| format!("{}", h as f64 / 2.0)),
+        (-179_999_999_999i64..=179_999_999_999).prop_map(|n| {
+            let sign = if n < 0 { "-" } else { "" };
+            let n = n.unsigned_abs();
+            format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
+        }),
+    ];
+    let mixed = proptest::collection::vec(angle.clone(), 1..=24);
+    let repeated = (angle, 1usize..=24).prop_map(|(angle, n)| vec![angle; n]);
+    (
+        prop_oneof![Just("xy"), Just("xz")],
+        prop_oneof![mixed, repeated],
+    )
 }
 
 /// The 10 mm cube, `planes` after it, and its four sides drafted 5° by `d0000001` about
@@ -123,9 +146,9 @@ fn a_draft_about_the_last_of_eleven_planes_each_40_degrees_from_the_one_before_i
     // its rounding, so a chain of them drifts from unit length by an ulp or so a plane.
     // Eleven planes 40° apart, hinged on x, end 4.5 ulps short (|n| − 1 = −4.5ε), past the
     // 4ε `check_draft` takes, and the draft about it was refused on `normal`, no field of a
-    // draft. The plane's normal is now made exactly a unit before it's drafted about, as a
-    // face's is (section 7.1) and as FreeCAD's gp_Dir makes any plane's (FeatureDraft.cpp,
-    // `gp_Pln(.., gp_Dir(n.x, n.y, n.z))`).
+    // draft. The plane's normal is now made a unit as it's placed, as a face's is (section
+    // 7.1) and as FreeCAD's gp_Dir makes any plane's (FeatureDraft.cpp,
+    // `gp_Pln(.., gp_Dir(n.x, n.y, n.z))`), so every user of the plane takes it a unit.
     let angles = vec!["40".to_owned(); 11];
     let features = about(&chain("xy", &angles), &chain_id(11));
     let engine = engine();
@@ -156,22 +179,7 @@ fn a_draft_about_any_chain_of_angled_planes_is_drafted_or_refused_on_neutral() {
         failure_persistence: None,
         ..Config::default()
     });
-    let angle = prop_oneof![
-        // Whole and half degrees, and any nanodegree, within (−180°, 180°).
-        (-179i64..=179).prop_map(|d| d.to_string()),
-        (-359i64..=359).prop_map(|h| format!("{}", h as f64 / 2.0)),
-        (-179_999_999_999i64..=179_999_999_999).prop_map(|n| {
-            let sign = if n < 0 { "-" } else { "" };
-            let n = n.unsigned_abs();
-            format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
-        }),
-    ];
-    let mixed = proptest::collection::vec(angle.clone(), 1..=24);
-    let repeated = (angle, 1usize..=24).prop_map(|(angle, n)| vec![angle; n]);
-    let strategy = (
-        prop_oneof![Just("xy"), Just("xz")],
-        prop_oneof![mixed, repeated],
-    );
+    let strategy = chains();
     let result = runner.run(&strategy, |(from, angles)| {
         let planes = chain(from, &angles);
         let last = chain_id(angles.len());
@@ -188,6 +196,150 @@ fn a_draft_about_any_chain_of_angled_planes_is_drafted_or_refused_on_neutral() {
                 );
             }
             other => prop_assert!(false, "{:?}: {:?}", angles, other),
+        }
+        Ok(())
+    });
+    if let Err(failure) = result {
+        panic!("{failure}");
+    }
+}
+
+/// The 10 mm cube, `planes` after it, and `m0000001`, a mirror of its whole solid about
+/// `plane`.
+fn mirrored(planes: &[String], plane: &str) -> Vec<String> {
+    let mut features = block(10.0, "10");
+    features.extend_from_slice(planes);
+    features.push(format!(
+        r#"{{"id": "m0000001", "type": "mirror", "v": 1, "name": "Mirror", "base": "p0000001", "copies": {{"type": "solid"}}, "plane": "{plane}"}}"#
+    ));
+    features
+}
+
+/// Every reflection the fake was asked to copy by: its plane's point and normal.
+fn mirrors(kernel: &FakeKernel) -> Vec<([f64; 3], [f64; 3])> {
+    kernel
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call.op {
+            Op::Copies { placements, .. } => Some(placements),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|placement| match placement {
+            Placement::Mirror { origin, normal } => Some((origin, normal)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `from`'s normal turned right-handed about +X by `degrees`, by the rotation matrix, not
+/// by a chain of Rodrigues' turns: xy's +Z to (0, −sin A, cos A), xz's −Y to (0, −cos A,
+/// −sin A).
+fn turned_about_x(from: &str, degrees: f64) -> [f64; 3] {
+    let a = degrees.to_radians();
+    let (sin, cos) = (libm::sin(a), libm::cos(a));
+    match from {
+        "xy" => [0.0, -sin, cos],
+        "xz" => [0.0, -cos, -sin],
+        _ => panic!("{from}"),
+    }
+}
+
+#[test]
+fn a_mirror_about_the_last_of_eleven_planes_each_40_degrees_from_the_one_before_is_built() {
+    // R8-H, the draft's case above for a mirror: the eleventh plane's normal came out 4.5
+    // ulps short of unit length, past the 4ε a copy's mirror normal is checked to, and the
+    // mirror was refused on `plane` ("the mirror plane's normal must be a unit vector"),
+    // which FreeCAD builds (gp_Dir makes any plane's normal a unit). Eleven turns of 40°
+    // about x from xy are 440°, so 80°: by hand, +Z turned right-handed about +X goes
+    // toward −Y, (0, −sin 80°, cos 80°), sin 80° = 0.98480775301220805936 and cos 80° =
+    // 0.17364817766693034885 (tables), through the origin, the hinge being the x axis.
+    let angles = vec!["40".to_owned(); 11];
+    let features = mirrored(&chain("xy", &angles), &chain_id(11));
+    let engine = engine();
+    let model = published(&engine, &features);
+    assert!(
+        built(&model, "m0000001"),
+        "{:?}",
+        model.outcome(&id("m0000001"))
+    );
+    let asked = mirrors(engine.kernel());
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let (origin, normal) = asked[0];
+    assert_eq!(origin.map(f64::to_bits), [0u64; 3], "{origin:?}");
+    let want = [0.0, -0.984_807_753_012_208_1, 0.173_648_177_666_930_35];
+    for k in 0..3 {
+        assert!((normal[k] - want[k]).abs() <= 1e-14, "{normal:?}");
+    }
+    assert!(
+        (norm(normal) - 1.0).abs() <= 4.0 * f64::EPSILON,
+        "{normal:?}"
+    );
+    // The plane itself, as every user of it takes it (the `plane` read, a sketch's frame,
+    // the step key), a unit to the same 4ε.
+    let Some(FeatureOutcome::Plane(at)) = model.outcome(&id(&chain_id(11))) else {
+        panic!("{:?}", model.outcome(&id(&chain_id(11))));
+    };
+    assert!(
+        (norm(at.normal) - 1.0).abs() <= 4.0 * f64::EPSILON,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_mirror_about_any_chain_of_angled_planes_is_built_about_the_planes_turned_normal() {
+    // As the draft's chains: up to 24 planes at any angle a file can write, from xy or xz,
+    // hinged on x, half of them one angle repeated, any of them reversed. The whole cube
+    // mirrored about the last is always built (the fake judges no overlap), about a normal
+    // a unit to 4ε and, to 1e-12, the first plane's normal turned by the angles' sum, by
+    // the rotation matrix, and negated once for each plane reversed (a turn of −n is the
+    // turn of n negated, so the flips commute with the turns).
+    let engine = engine();
+    let mut runner = TestRunner::new(Config {
+        cases: 1000,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let strategy = (chains(), proptest::collection::vec(any::<bool>(), 24));
+    let result = runner.run(&strategy, |((from, angles), flips)| {
+        let planes: Vec<String> = chain(from, &angles)
+            .into_iter()
+            .zip(&flips)
+            .map(|(plane, &flip)| {
+                plane.replace(r#""reversed": false"#, &format!(r#""reversed": {flip}"#))
+            })
+            .collect();
+        let flipped = flips.iter().take(angles.len()).filter(|&&f| f).count();
+        let sign = if flipped % 2 == 0 { 1.0 } else { -1.0 };
+        let before = mirrors(engine.kernel()).len();
+        let model = published(&engine, &mirrored(&planes, &chain_id(angles.len())));
+        prop_assert!(
+            built(&model, "m0000001"),
+            "{:?}: {:?}",
+            angles,
+            model.outcome(&id("m0000001"))
+        );
+        let asked = mirrors(engine.kernel());
+        // A document rebuilt before is its cache's: nothing asked again.
+        if let Some(&(_, normal)) = asked.get(before) {
+            prop_assert!(
+                (norm(normal) - 1.0).abs() <= 4.0 * f64::EPSILON,
+                "{:?}: {:?}",
+                angles,
+                normal
+            );
+            let sum: f64 = angles.iter().map(|a| a.parse::<f64>().unwrap()).sum();
+            let want = turned_about_x(from, sum).map(|c| c * sign);
+            for k in 0..3 {
+                prop_assert!(
+                    (normal[k] - want[k]).abs() <= 1e-12,
+                    "{:?} {:?}: {:?} against {:?}",
+                    angles,
+                    flips,
+                    normal,
+                    want
+                );
+            }
         }
         Ok(())
     });

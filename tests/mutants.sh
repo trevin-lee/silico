@@ -51,10 +51,12 @@ sketch_wall_clock=(
 # 22 s of meshing unloaded and minutes on a starved shard: what they alone test is that the
 # export holds a sphere's seam and a large torus to the tolerance at the finest one; the
 # rule itself, at every other scale and tolerance, the round-primitives test holds. And the
-# slowest helix the caps take, 15 s unloaded under the worker's minute: what it alone tests is
-# that OCCT's pipe finishes in time; the caps' refusals are tested beside it.
+# slowest helix the caps take, 15 s unloaded under the worker's minute, and the slowest sweep
+# along a path they take, 15 s, swept and measured: what each alone tests is that OCCT's pipe,
+# and its measure, finish in time; the caps' refusals are tested beside each.
 kernel_wall_clock=(
   helix::the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute
+  sweep_along::the_slowest_sweep_the_caps_take_builds_and_measures_through_a_worker_within_its_minute
   adversarial_revolution_measures::a_bspline_meridian_of_many_spans_turned_measures_as_pappus
   adversarial_measure_refine_u::a_rough_bspline_face_of_a_thousand_spans_trimmed_to_a_triangle_measures_in_time
   adversarial_export::the_largest_sphere_and_torus_at_the_finest_tolerance_are_exported_within_it

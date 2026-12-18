@@ -567,7 +567,7 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
         }
     };
     let all = sketch(r#"{"id": "pa000001", "x": 0, "y": 0, "construction": true}"#);
-    let refused = points_refused("s0000004", &all).unwrap();
+    let refused = no_point("s0000004", &all).unwrap();
     assert_eq!(refused.parameter, "sketch");
     assert_eq!(
         refused.message,
@@ -578,7 +578,7 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
         "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't"
     );
     assert!(
-        points_refused("s0000004", &sketch(""))
+        no_point("s0000004", &sketch(""))
             .unwrap()
             .message
             .ends_with("and it has none")
@@ -588,7 +588,11 @@ fn a_sketch_with_no_point_that_isnt_construction_is_refused_in_the_designs_words
     let two = sketch(
         r#"{"id": "pb000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000001", "x": 1, "y": 0, "construction": false}, {"id": "pc000001", "x": 2, "y": 0, "construction": true}"#,
     );
-    assert_eq!(points_refused("s0000004", &two), None);
+    assert_eq!(no_point("s0000004", &two), None);
+    assert_eq!(too_many_points("s0000004", &two), None);
+    // The cap isn't the rebuild's, nor the lack of a point the gate's.
+    assert_eq!(too_many_points("s0000004", &all), None);
+    assert_eq!(too_many_points("s0000004", &sketch("")), None);
     let ids: Vec<&str> = hole_points(&two)
         .into_iter()
         .map(ElementId::as_str)
@@ -616,8 +620,9 @@ fn more_than_a_thousand_hole_points_are_refused() {
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(points_refused("s0000004", &points(1000)), None);
-    let refused = points_refused("s0000004", &points(1001)).unwrap();
+    assert_eq!(too_many_points("s0000004", &points(1000)), None);
+    assert_eq!(no_point("s0000004", &points(1001)), None);
+    let refused = too_many_points("s0000004", &points(1001)).unwrap();
     assert_eq!(
         refused.message,
         "sketch s0000004 has 1001 points a hole goes at, past the 1000 holes one hole feature cuts"

@@ -206,25 +206,58 @@ fn a_holes_fields_are_each_read_strictly_by_their_paths() {
 }
 
 #[test]
-fn a_sketch_with_no_hole_point_is_refused_in_the_designs_words() {
-    // Section 7.5's third example: a construction rectangle, its corners construction too.
-    let sketch = r#"{"id": "s0000004", "type": "sketch", "v": 1, "name": "Layout", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": true}, {"id": "pa000002", "x": 10, "y": 0, "construction": true}, {"id": "pa000003", "x": 10, "y": 10, "construction": true}, {"id": "pa000004", "x": 0, "y": 10, "construction": true}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": true}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": true}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": true}], "circles": [], "arcs": [], "constraints": []}"#;
-    let mut features = plate_hole(sketch, "6", NONE, &through(false));
-    features[3] = hole(
-        "h0000002",
-        "p0000001",
-        "s0000004",
-        "6",
-        NONE,
-        &through(false),
-    );
-    let error = problem(&features);
+fn a_sketch_with_no_hole_point_or_none_at_all_is_taken_by_the_gate() {
+    // Fable's ruling FQ1b: what a sketch lacks for a later feature is the rebuild's to say
+    // (hole_rebuild.rs has the hole's refusal, in section 7.5's words). A construction
+    // rectangle, its corners construction too; and a sketch with no point.
+    let construction = r#"{"id": "s0000004", "type": "sketch", "v": 1, "name": "Layout", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": true}, {"id": "pa000002", "x": 10, "y": 0, "construction": true}, {"id": "pa000003", "x": 10, "y": 10, "construction": true}, {"id": "pa000004", "x": 0, "y": 10, "construction": true}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": true}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": true}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": true}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": true}], "circles": [], "arcs": [], "constraints": []}"#;
+    let empty = r#"{"id": "s0000004", "type": "sketch", "v": 1, "name": "Layout", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []}"#;
+    for sketch in [construction, empty] {
+        let mut features = plate_hole(sketch, "6", NONE, &through(false));
+        features[3] = hole(
+            "h0000002",
+            "p0000001",
+            "s0000004",
+            "6",
+            NONE,
+            &through(false),
+        );
+        validate(&read(doc(&features).as_bytes()).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_sketch_of_more_than_a_thousand_hole_points_is_refused_by_the_gate() {
+    // The cap stays the gate's (section 7.5). A sketch's own cap, 1,024 unknowns, two for each
+    // point, comes first: 512 points are taken; 1,001 are refused for both, the hole's
+    // refusal its own, at `sketch`.
+    let grid = |n: usize| -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|i| [(i % 40) as f64 - 19.5, (i / 40) as f64 * 0.5 - 15.0])
+            .collect()
+    };
+    let features = |n: usize| {
+        plate_hole(
+            &at("s0000002", "xy", &grid(n)),
+            "0.1",
+            NONE,
+            &through(false),
+        )
+    };
+    validate(&read(doc(&features(512)).as_bytes()).unwrap()).unwrap();
+    let invalid = validate(&read(doc(&features(1001)).as_bytes()).unwrap()).unwrap_err();
+    let holes: Vec<&silico_core::Error> = invalid
+        .errors()
+        .iter()
+        .filter(|e| e.feature() == Some("h0000001"))
+        .collect();
+    assert_eq!(holes.len(), 1, "{:#?}", invalid.errors());
     assert_refused(
-        &error,
-        "h0000002",
+        holes[0],
+        "h0000001",
         "sketch",
-        "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are",
-        "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't",
+        "sketch s0000002 has 1001 points a hole goes at, past the 1000 holes one hole feature cuts",
+        "split the holes between hole features, or make some of the points construction",
     );
 }
 

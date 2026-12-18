@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::faces::{MAX_FACE_CURVES, check_curve_at, unsigned};
+use crate::faces::{check_curve_at, unsigned};
 use crate::history::{ElementFate, ElementKind, ElementRef, Ends, History, InputHistory, Reported};
 use crate::primitive::{InvalidParameter, format_number};
 use crate::{Curve, SketchPlane};
@@ -28,6 +28,31 @@ pub enum SweepOrientation {
     /// axes; SolidWorks' *Keep Normal Constant*, Fusion's *Parallel*).
     Fixed,
 }
+
+/// The most curves a sweep's path may have. OCCT's pipe along a path of arcs takes a time
+/// that jumps past about a hundred of them: on the CI VM (2026-12-17), a disc along 101 arcs
+/// built in 0.05 s and along 105 in 1.44 s, and a profile of 20 arcs along 100 arcs in 0.75
+/// s, along 120 in 22.8 s, and along 300 not within the worker's minute; along lines, the
+/// time grows with the square of the curves, a disc along 10,000 lines 26.9 s. A path of a
+/// hundred curves is far more than a sweep's path has (docs/ports/sweep.md, section 7, *The
+/// kernel's caps*). A cap can be loosened later, never tightened.
+pub const MAX_SWEEP_PATH_CURVES: usize = 100;
+
+/// The most edges a sweep's profile may have, whatever its path. OCCT's pipe takes a time
+/// that grows with the square of the profile's edges: along one line, a 1000-gon took 1.45 s
+/// on the CI VM (2026-12-17), a 2000-gon 4.8 s, a 4000-gon 19.1 s, and a 10,000-gon ran past
+/// the worker's minute. The helix's cap (`MAX_HELIX_PROFILE_EDGES`), alike.
+pub const MAX_SWEEP_PROFILE_EDGES: u32 = 500;
+
+/// The most side faces a sweep may have, its profile's edges times its path's curves,
+/// counted in integers. The sweep and its measure together: a profile's arc along a path's
+/// arc makes a torus's patch, which takes OCCT's precise measure about 10 ms on the CI VM
+/// (2026-12-17), so 2000 of them took 19 to 25 s to measure and 4000 50 s, where 10,000 of
+/// any other kind took under a second. At 1000, within the other two caps, the slowest, a
+/// square with 496 round holes along two arcs, took 15 s, swept and measured
+/// (docs/ports/sweep.md, section 7, *The kernel's caps*). A profile of 250 lines along 250
+/// lines (62,500) crashed the worker after 33 s, the M6 milestone review's probe.
+pub const MAX_SWEEP_SIDES: u64 = 1000;
 
 /// A sweep's path: the curves of one sketch, on its plane, in the sketch's coordinates, in
 /// order from where the sweep starts, each walked from its start to its end, each curve's end
@@ -98,7 +123,7 @@ impl SweepPath {
     }
 
     /// Whether it can be swept along: its plane's frame sound ([`SketchPlane::check`]); at
-    /// least one curve and at most [`MAX_FACE_CURVES`]; each curve's values as a profile's
+    /// least one curve and at most [`MAX_SWEEP_PATH_CURVES`]; each curve's values as a profile's
     /// are checked (finite and within a kilometre, a line's and an arc's ends more than OCCT's
     /// tolerance apart, an arc's radius above it and its ends where its angles put them, less
     /// than a turn); a circle only as the whole path; each curve starting exactly where the
@@ -111,9 +136,9 @@ impl SweepPath {
         if self.curves.is_empty() {
             return Err(invalid_path("the path has no curve".to_owned()));
         }
-        if self.curves.len() > MAX_FACE_CURVES {
+        if self.curves.len() > MAX_SWEEP_PATH_CURVES {
             return Err(invalid_path(format!(
-                "a path may have at most {MAX_FACE_CURVES} curves, got {}",
+                "a path may have at most {MAX_SWEEP_PATH_CURVES} curves, got {}",
                 self.curves.len()
             )));
         }
@@ -169,6 +194,29 @@ pub fn check_sweep(path: &SweepPath, placement: f64) -> Result<(), InvalidParame
         });
     }
     Ok(())
+}
+
+/// Whether a profile of `edges` edges can be swept along a path of `curves` curves: at most
+/// [`MAX_SWEEP_PROFILE_EDGES`] edges (refused at `faces`), and at most [`MAX_SWEEP_SIDES`]
+/// side faces, edges times curves, in integers (refused at `path`). The path's own cap is
+/// [`SweepPath::check`]'s.
+pub fn check_sweep_sides(edges: u32, curves: usize) -> Result<(), InvalidParameter> {
+    if edges > MAX_SWEEP_PROFILE_EDGES {
+        return Err(InvalidParameter {
+            parameter: "faces",
+            message: format!(
+                "the sweep's profile has {edges} edges, and the kernel sweeps at most {MAX_SWEEP_PROFILE_EDGES}: use a simpler profile"
+            ),
+        });
+    }
+    let sides = u64::from(edges).saturating_mul(u64::try_from(curves).unwrap_or(u64::MAX));
+    if sides <= MAX_SWEEP_SIDES {
+        Ok(())
+    } else {
+        Err(invalid_path(format!(
+            "the sweep's profile of {edges} edges along a path of {curves} curves makes {sides} side faces, and the kernel builds at most {MAX_SWEEP_SIDES}: use a path of fewer curves or a simpler profile"
+        )))
+    }
 }
 
 /// A loop of a profile, for messages: its outer loop (0) or a hole, as the face holds them.
@@ -980,20 +1028,46 @@ mod tests {
     }
 
     #[test]
-    fn a_path_takes_as_many_curves_as_a_face_and_no_more() {
+    fn a_path_takes_a_hundred_curves_and_no_more() {
         // A zigzag of `n` lines, each point used once.
         let zigzag = |n: usize| {
             let at = |k: usize| [k as f64, (k % 2) as f64];
             path((0..n).map(|k| line(at(k), at(k + 1))).collect())
         };
-        assert!(zigzag(MAX_FACE_CURVES).check().is_ok());
-        let over = zigzag(MAX_FACE_CURVES + 1).check().unwrap_err();
+        assert_eq!(MAX_SWEEP_PATH_CURVES, 100);
+        assert!(zigzag(100).check().is_ok());
+        let over = zigzag(101).check().unwrap_err();
+        assert_eq!(over.parameter, "path");
+        assert_eq!(over.message, "a path may have at most 100 curves, got 101");
+    }
+
+    #[test]
+    fn a_profile_of_five_hundred_edges_and_a_thousand_side_faces_and_no_more_is_swept() {
+        let refused = |edges: u32, curves: usize| match check_sweep_sides(edges, curves) {
+            Ok(()) => "accepted",
+            Err(invalid) => invalid.parameter,
+        };
+        assert_eq!((MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES), (500, 1000));
+        assert_eq!(refused(500, 2), "accepted");
+        assert_eq!(refused(500, 3), "path");
+        assert_eq!(refused(10, 100), "accepted");
+        assert_eq!(refused(11, 100), "path");
+        assert_eq!(refused(100, 10), "accepted");
+        assert_eq!(refused(101, 10), "path");
+        assert_eq!(refused(1, 1000), "accepted");
+        assert_eq!(refused(1, 1001), "path");
+        assert_eq!(refused(501, 1), "faces");
+        assert_eq!(refused(250, 250), "path");
+        // No overflow at either end's extreme.
+        assert_eq!(refused(500, usize::MAX), "path");
+        assert_eq!(refused(u32::MAX, 1), "faces");
         assert_eq!(
-            over.message,
-            format!(
-                "a path may have at most {MAX_FACE_CURVES} curves, got {}",
-                MAX_FACE_CURVES + 1
-            )
+            check_sweep_sides(250, 5).unwrap_err().message,
+            "the sweep's profile of 250 edges along a path of 5 curves makes 1250 side faces, and the kernel builds at most 1000: use a path of fewer curves or a simpler profile"
+        );
+        assert_eq!(
+            check_sweep_sides(501, 1).unwrap_err().message,
+            "the sweep's profile has 501 edges, and the kernel sweeps at most 500: use a simpler profile"
         );
     }
 

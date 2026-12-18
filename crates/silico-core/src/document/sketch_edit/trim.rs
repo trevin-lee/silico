@@ -43,8 +43,9 @@ pub struct Trim {
 /// with the cutter becomes an end tangency there, with no `on`, its `direction` as the
 /// stored drawing shows it (decision 8: the solve after the edit must agree, which is the
 /// command's). A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
-/// a held end's, then a held tangency's, then the nearest, then the first along the curve
-/// and by cutter ID (the note's §4). A line's direction constraints and edge tangencies go
+/// a held end's, then a held tangency's, then a crossing's, then a contact's or an
+/// overlap's end's; within a rank the nearest, then the first along the curve and by
+/// cutter ID (the note's §4). A line's direction constraints and edge tangencies go
 /// to every piece (§4, item 9); the rest follow §3's table, a point on the removed part
 /// dropped with its `on` (`333ca836c0`). A curve's end trimmed away goes, with its
 /// constraints, unless another curve uses it, which keeps it.
@@ -743,6 +744,9 @@ struct Cut {
     /// The cutter's edge tangency with the curve, the sketch's first, if it has one: a new
     /// end at the cut makes it an end tangency there, with no `on`.
     tangent: Option<ElementId>,
+    /// Whether the cutter's carrier touches the curve's there, tangent ([`meetings`]), or lies
+    /// along it ([`overlaps`]), rather than crossing it.
+    contact: bool,
 }
 
 /// What the sketch already holds of a cutter to the trimmed curve at a cut, which ranks the
@@ -754,20 +758,28 @@ enum Rank {
     /// The cutter, held edge-tangent to the curve: a new point, the tangency made an end
     /// tangency there, no `on`.
     HeldTangency,
-    /// Neither: a new point, `on` the cutter.
-    Other,
+    /// Neither, crossing the curve, or ending on it where their carriers cross: a new point,
+    /// `on` the cutter.
+    Crossing,
+    /// Neither, touching the curve, tangent, or ending on it where the cutter lies along its
+    /// carrier: a new point, `on` the cutter. Last, as such an `on` doesn't place the end
+    /// along the curve: the cutter's normal there is the curve's, so the `on` repeats what
+    /// holds the curve's carrier and leaves the end free.
+    Contact,
 }
 
 impl Cut {
     /// How the trim ranks the cuts at one place ([`Rank`]): a held end, then a held
-    /// tangency, then any other.
+    /// tangency, then a crossing, then a contact.
     fn rank(&self) -> Rank {
         if self.held {
             Rank::HeldEnd
         } else if self.tangent.is_some() {
             Rank::HeldTangency
+        } else if self.contact {
+            Rank::Contact
         } else {
-            Rank::Other
+            Rank::Crossing
         }
     }
 }
@@ -834,6 +846,13 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
             continue;
         };
         let tangent = tangent(cutter);
+        let meet = meetings(geo, &other);
+        let along_it = overlaps(geo, &other);
+        // Whether the carriers touch at `at`, tangent.
+        let touches = |at: [f64; 2]| {
+            meet.iter()
+                .any(|(xy, contact)| *contact && distance(*xy, at) <= LENGTH_TOLERANCE)
+        };
         let mut found: Vec<Cut> = Vec::new();
         // Its ends on the curve.
         for end in end_ids(sketch, cutter).into_iter().cloned() {
@@ -848,12 +867,13 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                     cutter: (*cutter).clone(),
                     held: held(cutter, &end),
                     tangent: tangent.clone(),
+                    contact: along_it || touches(at),
                     end: Some(end),
                 });
             }
         }
         // Its crossings and contacts with it, where both span them.
-        for xy in crossings(geo, &other) {
+        for (xy, contact) in meet.iter().copied() {
             let at = geo.project(xy);
             if geo.spans(at) && other.spans(other.project(xy)) {
                 let near_found = found.iter().any(|c| distance(c.at, at) <= LENGTH_TOLERANCE);
@@ -865,6 +885,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                         end: None,
                         held: false,
                         tangent: tangent.clone(),
+                        contact,
                     });
                 }
             }
@@ -907,18 +928,42 @@ pub(crate) fn lies_along(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> 
 
 /// Where the carriers of `a` and `b` (a line through its ends, a round's whole circle)
 /// meet: crossings, and a tangent contact where the gap is at most 1e-7 mm. None where they
-/// overlap ([`lies_along`]): an overlap's cuts are the ends of each on the other.
+/// overlap ([`overlaps`]): an overlap's cuts are the ends of each on the other.
 pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
+    meetings(a, b).into_iter().map(|(xy, _)| xy).collect()
+}
+
+/// Whether the carriers of `a` and `b` are one: two lines along each other ([`lies_along`]),
+/// or two rounds about one centre with one radius, each within 1e-7 mm. [`meetings`] has
+/// none for them.
+fn overlaps(a: &Geo, b: &Geo) -> bool {
+    match (a, b) {
+        (Geo::Line { from: p, to: q }, Geo::Line { from: r, to: s }) => lies_along(*p, *q, *r, *s),
+        _ => match (a.round(), b.round()) {
+            (Some((c1, r1)), Some((c2, r2))) => {
+                distance(c1, c2) <= LENGTH_TOLERANCE && (r1 - r2).abs() <= LENGTH_TOLERANCE
+            }
+            _ => false,
+        },
+    }
+}
+
+/// [`crossings`], each with whether it's a tangent contact: a line and a round whose centre
+/// is its radius from the line, or two rounds touching outside or inside, each within
+/// 1e-7 mm. Two lines only cross.
+fn meetings(a: &Geo, b: &Geo) -> Vec<([f64; 2], bool)> {
+    if overlaps(a, b) {
+        return Vec::new();
+    }
     match (a, b) {
         (Geo::Line { from: p, to: q }, Geo::Line { from: r, to: s }) => {
-            let collinear = lies_along(*p, *q, *r, *s);
             let (d1, d2) = ([q[0] - p[0], q[1] - p[1]], [s[0] - r[0], s[1] - r[1]]);
             let det = d1[0] * d2[1] - d1[1] * d2[0];
-            if collinear || det == 0.0 {
+            if det == 0.0 {
                 return Vec::new();
             }
             let t = ((r[0] - p[0]) * d2[1] - (r[1] - p[1]) * d2[0]) / det;
-            vec![[p[0] + t * d1[0], p[1] + t * d1[1]]]
+            vec![([p[0] + t * d1[0], p[1] + t * d1[1]], false)]
         }
         (Geo::Line { from, to }, round) | (round, Geo::Line { from, to }) => {
             let Some((center, radius)) = round.round() else {
@@ -927,7 +972,7 @@ pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
             let foot = project_on_line(*from, *to, center);
             let away = distance(foot, center);
             if (away - radius).abs() <= LENGTH_TOLERANCE {
-                return vec![foot];
+                return vec![(foot, true)];
             }
             if away > radius {
                 return Vec::new();
@@ -936,8 +981,8 @@ pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
             let length = distance(*from, *to);
             let unit = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
             vec![
-                [foot[0] - half * unit[0], foot[1] - half * unit[1]],
-                [foot[0] + half * unit[0], foot[1] + half * unit[1]],
+                ([foot[0] - half * unit[0], foot[1] - half * unit[1]], false),
+                ([foot[0] + half * unit[0], foot[1] + half * unit[1]], false),
             ]
         }
         (one, other) => {
@@ -945,7 +990,7 @@ pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
                 return Vec::new();
             };
             let apart = distance(c1, c2);
-            if apart <= LENGTH_TOLERANCE && (r1 - r2).abs() <= LENGTH_TOLERANCE || apart == 0.0 {
+            if apart == 0.0 {
                 return Vec::new();
             }
             let unit = [(c2[0] - c1[0]) / apart, (c2[1] - c1[1]) / apart];
@@ -954,7 +999,7 @@ pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
             if outside || inside {
                 // Toward the other's centre, unless this one is inside it.
                 let toward = if inside && r1 < r2 { -r1 } else { r1 };
-                return vec![[c1[0] + unit[0] * toward, c1[1] + unit[1] * toward]];
+                return vec![([c1[0] + unit[0] * toward, c1[1] + unit[1] * toward], true)];
             }
             if apart > r1 + r2 || apart < (r1 - r2).abs() {
                 return Vec::new();
@@ -963,8 +1008,8 @@ pub(crate) fn crossings(a: &Geo, b: &Geo) -> Vec<[f64; 2]> {
             let half = (r1 * r1 - along * along).max(0.0).sqrt();
             let base = [c1[0] + along * unit[0], c1[1] + along * unit[1]];
             vec![
-                [base[0] - half * unit[1], base[1] + half * unit[0]],
-                [base[0] + half * unit[1], base[1] - half * unit[0]],
+                ([base[0] - half * unit[1], base[1] + half * unit[0]], false),
+                ([base[0] + half * unit[1], base[1] - half * unit[0]], false),
             ]
         }
     }
@@ -1215,7 +1260,7 @@ impl Layout {
 
 /// Of the cuts within 1e-7 mm of `cut`, the best ranked ([`Cut::rank`]), then the nearest,
 /// then the first in the cuts' order (along the curve, then by cutter ID): that order is the
-/// bound on a tie of two of one rank at one place.
+/// bound on a tie of two of one rank at one place, two crossings or two contacts.
 fn best_at(cuts: &[Cut], cut: &Cut) -> Cut {
     cuts.iter()
         .filter(|c| distance(c.at, cut.at) <= LENGTH_TOLERANCE)

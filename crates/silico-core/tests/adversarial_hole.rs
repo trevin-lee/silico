@@ -692,9 +692,11 @@ fn a_holes_base_or_sketch_naming_itself_a_later_feature_or_nothing_is_refused() 
 }
 
 #[test]
-fn a_sketch_of_curves_whose_every_point_is_construction_is_refused_but_one_lone_point_is_a_hole() {
-    // A circle and a line, every point construction: no hole point, refused at `sketch`.
-    // The same with one lone point that isn't: one hole.
+fn a_sketch_of_curves_whose_every_point_is_construction_fails_the_hole_but_one_lone_point_is_a_hole()
+ {
+    // A circle and a line, every point construction: no hole point, taken by the gate and
+    // refused by the rebuild at `sketch` (Fable's ruling FQ1b). The same with one lone point
+    // that isn't: one hole.
     let sketch = |lone: bool| {
         let extra = if lone {
             r#", {"id": "pz000001", "x": 5, "y": 5, "construction": false}"#
@@ -720,13 +722,27 @@ fn a_sketch_of_curves_whose_every_point_is_construction_is_refused_but_one_lone_
             ),
         ]
     };
-    let texts = features(false);
-    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let error = refusal(&document(&texts));
-    assert_eq!(error.parameter(), Some("sketch"), "{error:?}");
-    let texts = features(true);
-    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    validate(&read(document(&texts).as_bytes()).unwrap()).unwrap();
+    for lone in [false, true] {
+        let texts = features(lone);
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        validate(&read(document(&texts).as_bytes()).unwrap()).unwrap();
+        let model = published(&engine(), &features(lone));
+        let hole = FeatureId::new("h0000001").unwrap();
+        if lone {
+            assert!(
+                matches!(model.outcome(&hole), Some(FeatureOutcome::Built { .. })),
+                "{:?}",
+                model.outcome(&hole)
+            );
+        } else {
+            let error = failure(&model, "h0000001");
+            assert_eq!(error.parameter(), Some("sketch"), "{error:?}");
+            assert!(
+                error.message().ends_with("and all of its points are"),
+                "{error:?}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1228,4 +1244,125 @@ fn a_pattern_of_a_hole_whose_counts_overflow_is_refused_and_never_panics() {
         matches!(result, Err(_) | Ok(Err(_))),
         "a pattern of 2^64 instances was taken"
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// A hole with no point (Fable's ruling FQ1b): taken by the gate, refused by the rebuild.
+// Every reader of what it left reports the failure and never panics or gives a NaN.
+// ---------------------------------------------------------------------------------------
+
+/// The plate, sketch s0000003 of two construction points (`all`) or none, hole h0000001
+/// ⌀6 through the plate at its points, and `patterns` of it.
+fn pointless(all: bool, patterns: &[String]) -> Vec<String> {
+    let sketch = if all {
+        points(
+            "s0000003",
+            "xy",
+            &[
+                ("pa000001", [5.0, 5.0], true),
+                ("pa000002", [-5.0, 5.0], true),
+            ],
+        )
+    } else {
+        points("s0000003", "xy", &[])
+    };
+    with(
+        plate(),
+        &[
+            &[
+                sketch,
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000003",
+                    "6",
+                    NONE,
+                    &through_all(false),
+                ),
+            ][..],
+            patterns,
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn a_pattern_of_a_hole_with_no_point_is_read_with_no_anchor_no_nan_and_its_block_said() {
+    use super::pattern_docs::{direction, linear_as, mirror, of, polar};
+    use silico_core::command::pattern::read as pattern_read;
+    use silico_core::timeline::{Excepted, Health, timeline};
+    // A polar pattern, a linear one of a thousand instances (its count of holes, a thousand
+    // times none, no cap's), and a mirror, each of the hole alone.
+    let patterns = [
+        (
+            "t0000001",
+            polar("t0000001", "h0000001", &of("h0000001"), "z", "360", 4),
+        ),
+        (
+            "t0000002",
+            linear_as(
+                "t0000002",
+                "h0000001",
+                &of("h0000001"),
+                &[direction("x", "spacing", "20", 1000)],
+                "[]",
+            ),
+        ),
+        (
+            "t0000003",
+            mirror("t0000003", "h0000001", &of("h0000001"), "yz"),
+        ),
+    ];
+    for all in [true, false] {
+        for (pattern, text) in &patterns {
+            let what = format!("{pattern}, all construction {all}");
+            let features = pointless(all, std::slice::from_ref(text));
+            // The gate takes it.
+            let checked = super::pattern_docs::checked(&features);
+            let model = published(&engine(), &features);
+            assert!(
+                matches!(
+                    model.outcome(&FeatureId::new("h0000001").unwrap()),
+                    Some(FeatureOutcome::Failed { .. })
+                ),
+                "{what}"
+            );
+            let id = FeatureId::new(pattern).unwrap();
+            match model.outcome(&id) {
+                Some(FeatureOutcome::Blocked { on }) => assert_eq!(on.as_str(), "h0000001"),
+                other => panic!("{what}: {other:?}"),
+            }
+            // The read: no anchor (a hole with no point has no mean), and nothing it gives
+            // is a NaN or an infinity. Its one problem is the block on the hole, never a
+            // Silico bug for a centre of no area (round 1's tests review: an anchor taken of
+            // no points measures 0/0, which the read refused as internal).
+            let read = pattern_read(&model, &id).unwrap_or_else(|p| panic!("{what}: {p:?}"));
+            assert_eq!(read.anchor, None, "{what}");
+            assert_eq!(read.problems_total, 1, "{what}: {:#?}", read.problems);
+            let [problem] = read.problems.as_slice() else {
+                panic!("{what}: {:#?}", read.problems);
+            };
+            assert_ne!(problem.code(), ErrorCode::Internal, "{what}: {problem:?}");
+            assert_eq!(problem.feature(), Some(*pattern), "{what}: {problem:?}");
+            assert!(
+                problem.message().contains("h0000001"),
+                "{what}: {problem:?}"
+            );
+            let text = format!("{read:?}");
+            assert!(
+                !text.contains("NaN") && !text.contains("inf"),
+                "{what}: {text}"
+            );
+            // The timeline: the hole failed, its one problem; the pattern not healthy; the
+            // plate built, no problem on it, warned only of its missing fingerprint.
+            let marks = timeline(checked.document(), Some(&model), &Excepted::default());
+            let health = |id: &str| {
+                let entry = marks.features.iter().find(|e| e.id.as_str() == id).unwrap();
+                (entry.health, entry.problems)
+            };
+            assert_eq!(health("p0000001"), (Health::Warning, 0), "{what}");
+            assert_eq!(health("h0000001"), (Health::Error, 1), "{what}");
+            assert_ne!(health(pattern).0, Health::Healthy, "{what}");
+        }
+    }
 }

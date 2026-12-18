@@ -160,6 +160,7 @@ fn main() -> BuildResult<()> {
         "cpp/sweep.h",
         "cpp/wire.h",
         "cpp/boolean.h",
+        "cpp/draft.h",
         "cpp/helix.h",
         "cpp/loft.h",
         "cpp/step.h",
