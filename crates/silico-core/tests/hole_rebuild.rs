@@ -1146,3 +1146,78 @@ fn a_pattern_of_two_holes_names_each_ones_copies_from_its_own_tool() {
         copies_of_the_second(r#"{"type": "features", "features": ["h0000001", "h0000002"]}"#);
     assert_eq!(both, alone);
 }
+
+#[test]
+fn a_holes_cut_that_hangs_is_kept_for_the_session_until_check_with_fresh() {
+    // The hole's cut is a copies request, as a pattern's copies step is (docs/ports/hole.md,
+    // 7.4), so its hang is kept for the session as that step's is (docs/design/m6.0-patterns.md,
+    // section 4.2, *A hang kept*): an edit downstream of it doesn't hold a worker for the
+    // kernel's timeout at every rebuild, and `check` with `fresh` asks again.
+    let kernel_engine = engine();
+    kernel_engine.kernel().refuse(|op| {
+        matches!(op, Op::Copies { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let features = plate_holes(&[[0.0, 0.0], [10.0, 0.0]], &through(false));
+    for _ in 0..2 {
+        let model = published(&kernel_engine, &features);
+        let error = failure(&model, "h0000001");
+        assert_eq!(error.code(), ErrorCode::WorkerTimeout);
+        // The hole's own words, not a pattern's copies' (which say to lower a count).
+        assert_eq!(
+            error.suggestion(),
+            Some(
+                "check with fresh (silico check --fresh) to ask the kernel again; if the hole hangs again, change its diameter or head, or drill fewer points at once"
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.said().advice, Some("try_again"), "{error:?}");
+    }
+    // Asked once: the second rebuild took the hang kept.
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 1);
+    // `check` with `fresh` asks again.
+    let fresh = match kernel_engine
+        .start_fresh(super::pattern_docs::checked(&features))
+        .wait_timeout(Duration::from_secs(60))
+    {
+        Ok(Ok(silico_core::recompute::RunOutcome::Published(model))) => model,
+        _ => panic!("not published"),
+    };
+    assert_eq!(failure(&fresh, "h0000001").code(), ErrorCode::WorkerTimeout);
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 2);
+}
+
+#[test]
+fn a_holes_kept_hang_is_asked_again_once_its_points_change_and_never_for_another_failure() {
+    // /break-it on the kept hang: it's kept by the cut's step, so moving a point (another
+    // step) asks the kernel again; and a refusal that isn't a hang is never worded as one.
+    let kernel_engine = engine();
+    kernel_engine.kernel().refuse(|op| {
+        matches!(op, Op::Copies { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let at = |x: f64| plate_holes(&[[0.0, 0.0], [x, 0.0]], &through(false));
+    published(&kernel_engine, &at(10.0));
+    published(&kernel_engine, &at(10.0));
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 1);
+    let moved = published(&kernel_engine, &at(12.0));
+    assert_eq!(failure(&moved, "h0000001").code(), ErrorCode::WorkerTimeout);
+    assert_eq!(cuts(kernel_engine.kernel()).len(), 2);
+
+    let refusing = engine();
+    refusing.kernel().refuse(|op| {
+        matches!(op, Op::Copies { .. })
+            .then(|| silico_core::Error::new(ErrorCode::KernelFailed, "Copies failed"))
+    });
+    let error = failure(&published(&refusing, &at(10.0)), "h0000001");
+    assert_eq!(error.code(), ErrorCode::KernelFailed);
+    assert!(
+        !error
+            .suggestion()
+            .unwrap_or_default()
+            .contains("check with fresh"),
+        "{error:?}"
+    );
+}

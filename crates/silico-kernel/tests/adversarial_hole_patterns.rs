@@ -5,6 +5,7 @@
 //! nothing, on pockets and holes. Every volume by hand. A test that breaks the code is
 //! kept failing with a `// BREAKS:` comment; one that passes stays as protection.
 
+use super::cached::{Counted, Scratch};
 use super::close::assert_close;
 use super::holes::{NONE, at, flat, hole, through};
 use super::pattern_docs::{self, down, of, polar, summary, with};
@@ -380,6 +381,35 @@ fn a_hole_drilled_onto_a_same_size_hole_is_named_and_onto_a_shallower_one_is_not
     );
 }
 
+/// The plate with a ⌀2 hole through it at the origin, `h0000001`, patterned 3 × 3 at a 1.2
+/// pitch along x and y, `t0000001`, skipping `skip`.
+fn hole_grid(skip: &str) -> Vec<String> {
+    with(
+        plate(),
+        &[
+            at("s0000002", "xy", &[[0.0, 0.0]]),
+            hole(
+                "h0000001",
+                "p0000001",
+                "s0000002",
+                "2",
+                NONE,
+                &through(false),
+            ),
+            pattern_docs::linear_as(
+                "t0000001",
+                "h0000001",
+                &of("h0000001"),
+                &[
+                    pattern_docs::direction("x", "spacing", "1.2", 3),
+                    pattern_docs::direction("y", "spacing", "1.2", 3),
+                ],
+                skip,
+            ),
+        ],
+    )
+}
+
 #[test]
 fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_not_named_as_it_alone_cuts_its_core() {
     // ⌀2 holes through the plate at a 1.2 pitch, 3 × 3: the centre hole's wall lies wholly
@@ -392,32 +422,7 @@ fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_not_named_as_it_alone_cuts
     // with a = (1.2 − √0.56)/2 where the arc meets the diagonal: 0.172807 mm², 1.72807 mm³
     // through the 10. The nine's union, 17.889602 mm² (integrated by hand in Python between
     // the circles' crossings to 1e-12), is the volume removed, 178.896015.
-    let grid = |skip: &str| {
-        built(&with(
-            plate(),
-            &[
-                at("s0000002", "xy", &[[0.0, 0.0]]),
-                hole(
-                    "h0000001",
-                    "p0000001",
-                    "s0000002",
-                    "2",
-                    NONE,
-                    &through(false),
-                ),
-                pattern_docs::linear_as(
-                    "t0000001",
-                    "h0000001",
-                    &of("h0000001"),
-                    &[
-                        pattern_docs::direction("x", "spacing", "1.2", 3),
-                        pattern_docs::direction("y", "spacing", "1.2", 3),
-                    ],
-                    skip,
-                ),
-            ],
-        ))
-    };
+    let grid = |skip: &str| built(&hole_grid(skip));
     let model = grid("[]");
     assert_close(
         "the nine holes' union",
@@ -440,4 +445,44 @@ fn an_inner_hole_whose_walls_lie_in_its_neighbours_is_not_named_as_it_alone_cuts
         message.contains("cuts its base") && message.contains("the result is 2 solids"),
         "{message}"
     );
+}
+
+#[test]
+fn the_inner_holes_verdict_is_worked_out_again_from_the_cells_the_cache_kept() {
+    // The grid above, rebuilt by two sessions through one cache directory: the first on the
+    // kernel, the second from the cache alone, asking the kernel nothing. A cache hit works
+    // out each instance's verdict again from the step's history (`pattern::verdict`), and
+    // the centre hole, none of whose faces is in the result, is told from one that changes
+    // nothing only by its cells (its core, a piece of the plate no earlier input holds). So
+    // the cells must come back from the cache whole: each time, no instance is named, no
+    // warning is given, and the nine holes' union, 178.896015 by hand, is removed.
+    let scratch = Scratch::new("hole-grid-cells");
+    let features = hole_grid("[]");
+    for from_the_cache in [false, true] {
+        let engine = Recompute::with_cache(Counted::new(WORKER, 2), scratch.cache())
+            .with_sketches(FakeSketches::new());
+        let model = pattern_docs::published(&engine, &features, HANG);
+        assert_eq!(
+            engine.kernel().asked() == 0,
+            from_the_cache,
+            "{from_the_cache}"
+        );
+        assert_close(
+            "the nine holes' union",
+            PLATE - built_valid(&model, "t0000001"),
+            178.896_015_239_359_3,
+            1e-9,
+        );
+        assert!(
+            changed_nothing(&model, "t0000001").is_empty(),
+            "{from_the_cache}: {:?}",
+            changed_nothing(&model, "t0000001")
+        );
+        let said = warnings(&model);
+        assert!(
+            said.iter()
+                .all(|w| w.code() != silico_core::WarningCode::InstancesChangedNothing),
+            "{from_the_cache}: {said:#?}"
+        );
+    }
 }
