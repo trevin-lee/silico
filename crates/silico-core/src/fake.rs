@@ -5525,6 +5525,27 @@ mod tests {
         assert!(good.path_sweep_fault(true).is_some());
     }
 
+    /// A rail with the right end but the wrong start, on an open path and on a closed one's
+    /// last rail: each refused, through the reader's whole check too. (Rail (1, 2), edge 5,
+    /// runs from vertex 5 to 9; a closed path's rail (1, 3), edge 9, from 9 back to 1.)
+    #[test]
+    fn a_rail_from_the_wrong_vertex_to_the_right_one_is_refused() {
+        let (_, raw) = raw_sweep(false);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[4] = vec![1, 9];
+        assert_eq!(
+            h.checked_path_sweep(false).unwrap_err(),
+            "the profile's Vertex1 has its rail Edge5 not from Vertex5 to Vertex9"
+        );
+        let (_, raw) = raw_sweep(true);
+        let mut h = raw.clone();
+        h.topology.edge_vertices[8] = vec![1, 5];
+        assert_eq!(
+            h.checked_path_sweep(true).unwrap_err(),
+            "the profile's Vertex1 has its last rail, Edge9, not from Vertex9 back to Vertex1"
+        );
+    }
+
     #[test]
     fn the_cores_reader_takes_a_sweeps_history_only_if_it_pairs_and_keeps_the_rule() {
         // The core's request for a sweep along a path reads the worker's raw reply, pairs it,

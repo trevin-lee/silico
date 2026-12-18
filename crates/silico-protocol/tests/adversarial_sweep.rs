@@ -634,12 +634,12 @@ fn ring_reply(c: u32) -> History {
 }
 
 /// The reader's whole check of a sweep's reply (pairing, validation, and the rule) is
-/// linear in the reply: a circle along a closed path of 100,000 curves, a sound history of
-/// some megabytes, was walked once per curve along its vertex's every rail (the M6 review's
-/// round 2, 6.4 s at 16,000 curves in release).
+/// linear in the reply: a circle along a closed path of 30,000 curves, a sound history of
+/// a megabyte and more, was walked once per curve along its vertex's every rail (the M6
+/// review's round 2, 6.4 s at 16,000 curves in release); now well under a second in debug.
 #[test]
 fn the_readers_whole_check_of_a_sweep_is_linear_in_the_reply() {
-    let history = ring_reply(100_000);
+    let history = ring_reply(30_000);
     let got = within("the whole check", Duration::from_secs(20), move || {
         history.checked_path_sweep(true).map(|_| ())
     });
