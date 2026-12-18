@@ -229,12 +229,22 @@ mod ffi {
         off_plane: f64,
     }
 
-    /// An offset face of a thick solid, and, of its points sampled, the distance to the
-    /// surface of the face it was offset from (`face`, numbered from 1 in the input) furthest
-    /// from the thickness, NaN where OCCT's projection found no point.
+    /// An offset face of a thick solid, and what was measured of its points sampled against
+    /// the surface of the face it was offset from (`face`, numbered from 1 in the input), as
+    /// OCCT extends that surface past the face (the bridge's `measured_surface`).
     struct FaceDistance {
         face: u32,
+        /// Of the points whose nearest point on the surface isn't on one of its ends, the
+        /// distance furthest from the thickness: NaN where OCCT's projection found no point,
+        /// the thickness where every point's nearest is on an end.
         distance: f64,
+        /// Of the points whose nearest point is on an end (where OCCT carried the offset on
+        /// past the surface), the least distance; infinite if none.
+        nearest_past_end: f64,
+        /// How many points were sampled.
+        samples: u32,
+        /// How many of them had their nearest point on an end.
+        past_end: u32,
         /// The offset face's area.
         area: f64,
         /// The diagonal of the offset face's bounding box.

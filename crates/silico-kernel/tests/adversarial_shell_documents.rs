@@ -2,9 +2,10 @@
 //! gate's bounds (1 nm and a kilometre), a shell of a shell, a cube whose top edges are
 //! rounded shelled through its top or through a round, a face of a pattern's copy removed,
 //! and, for the M6 review's P15-H, a hemisphere and a swept tube shelled against their
-//! whole surfaces, past their trims and past their curvature. Each expected value is worked by hand or is FreeCAD 1.1.3's for the same solid
-//! (`Part.makeThickness`, tolerance 1e-7, run on the CI VM, 2026-12-03, the script's
-//! numbers quoted in each test). Sketches are solved as stored, by the fake sketch solver.
+//! whole surfaces, past their trims and past their curvature. Each expected value is worked
+//! by hand or is FreeCAD 1.1.3's for the same solid (`Part.makeThickness`, tolerance 1e-7,
+//! run on the CI VM, 2026-12-03, and for P15-H's, 2026-12-17, the script's numbers quoted in
+//! each test). Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
 use super::pattern_docs::{self, direction, failure, linear_as, of, summary, up, with};
@@ -241,9 +242,9 @@ fn a_face_of_a_patterns_copy_is_removed_by_its_copy_name_as_freecad_shells_it() 
 /// refused past it, its offset 6 inside lying at radius 1 beyond the centre, 4 from the
 /// sphere (FreeCAD's result invalid).
 #[test]
-fn a_hemispheres_shell_is_measured_against_its_whole_sphere_its_poles_no_ends() {
+fn a_hemispheres_shell_is_measured_against_its_whole_sphere() {
     use super::path_sweeps::{arc, line, point};
-    use super::sweeps::{sketch_of, turned};
+    use super::sweeps::{angle, sketch_of, turned};
     let hemisphere = vec![
         sketch_of(
             "s0000001",
@@ -266,7 +267,7 @@ fn a_hemispheres_shell_is_measured_against_its_whole_sphere_its_poles_no_ends() 
             None,
             "s0000001",
             "y_axis",
-            r#"{"type": "one_side", "angle": 360, "reversed": false}"#,
+            &angle("360"),
         ),
     ];
     let flat = "r0000001.revolve.Face(G s0000001.sketch.Edge.na000001)";
@@ -357,6 +358,14 @@ fn a_tube_swept_round_an_arc_is_shelled_outside_past_its_trims_and_refused_past_
             "h0000001",
         );
         assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+        // Each wall: the straight runs' cylinders, and the torus between them.
+        assert_eq!(
+            error.elements(),
+            ["na000001", "aa000001", "na000002"].map(|curve| format!(
+                "e0000001.sweep.Face(G s0000001.sketch.Edge.ca000001, G s0000002.sketch.Edge.{curve})"
+            )),
+            "{error:?}"
+        );
         assert!(
             error.message().contains("(its offset lies 1.5 mm from it)"),
             "{error:?}"

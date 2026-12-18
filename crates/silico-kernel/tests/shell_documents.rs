@@ -818,8 +818,7 @@ fn a_b_spline_fillets_offset_nearer_than_the_thickness_is_still_refused_wherever
     let error = failure(&shelled("1"), "h0000001");
     assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
     assert_eq!(error.parameter(), Some("thickness"), "{error:?}");
-    // Two of the fillet's three faces (the rim is three pieces of one curve, the fillet a
-    // face along each, but one of them two faces): those whose offsets OCCT made slivers.
+    // Two of the fillet's faces: those whose offsets OCCT made slivers.
     assert_eq!(error.elements().len(), 2, "{error:?}");
     for named in error.elements() {
         assert!(
@@ -863,8 +862,11 @@ fn a_barrels_wall_shelled_inside_is_built_within_its_end_radius_and_refused_past
     // 0 and 2, valid; the CI VM, 2026-12-17), measured as FreeCAD measures it, to 1e-9, as
     // the tapering loft's. 5.5 inside passes the wall's end radius, 5, so its offset passes
     // the axis near the top, as a frustum's past its apex: FreeCAD's result with the arc join
-    // is invalid, and Silico refuses it naming the wall, whose offset lies nearer than 5.5,
-    // its nearest point on the patch's end there: measured, whereas one further isn't.
+    // is invalid (4,068.795543), and Silico refuses it naming the wall, whose offset lies
+    // nearer than 5.5, its nearest point on the patch's end there: measured, whereas one
+    // further isn't. With the intersection join OCCT gives the barrel back unchanged
+    // (FreeCAD's result the loft's 4,502.949485, its 3 faces), which Silico refuses as
+    // offsetting no face.
     let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
     let top = "k0000001.loft.Face(G s0000003.sketch.Face1)";
     let wall =
@@ -911,6 +913,27 @@ fn a_barrels_wall_shelled_inside_is_built_within_its_end_radius_and_refused_past
         .and_then(|d| d.parse::<f64>().ok())
         .unwrap_or_else(|| panic!("no distance: {error:?}"));
     assert!(lies < 5.5 - 1e-7, "{error:?}");
+    let error = failure(
+        &built(&with(
+            barrel(),
+            &[shell(
+                "h0000001",
+                "k0000001",
+                &[top],
+                "5.5",
+                "inside",
+                "intersection",
+            )],
+        )),
+        "h0000001",
+    );
+    assert_eq!(error.code(), ErrorCode::KernelFailed, "{error:?}");
+    assert!(
+        error
+            .message()
+            .contains("the shell offsets no face of k0000001's solid"),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -954,13 +977,237 @@ fn a_square_swept_round_an_arc_and_shelled_outside_with_the_intersection_join_is
                     "intersection",
                 )],
             ));
-            let s = match model.outcome(&id("h0000001")) {
-                Some(FeatureOutcome::Built { built, .. }) => built.summary().unwrap().clone(),
-                other => panic!("{end} {t}: {other:?}"),
-            };
+            let s = summary(&model, "h0000001");
             assert_close(&format!("{end} {t}"), s.volume, by_hand, 1e-9);
             assert_eq!([s.faces, s.edges, s.vertices], [27, 56, 32], "{end} {t}");
             assert!(s.valid, "{end} {t}");
         }
     }
+}
+
+/// A polygon's area and the x of its centroid, its corners counter-clockwise.
+fn area_and_centroid_x(corners: &[[f64; 2]]) -> (f64, f64) {
+    let n = corners.len();
+    let (mut twice, mut moment) = (0.0, 0.0);
+    for i in 0..n {
+        let ([x0, y0], [x1, y1]) = (corners[i], corners[(i + 1) % n]);
+        let cross = x0 * y1 - x1 * y0;
+        twice += cross;
+        moment += (x0 + x1) * cross;
+    }
+    (twice / 2.0, moment / (3.0 * twice))
+}
+
+/// A convex polygon, its corners counter-clockwise, with each side moved `t` outward (inward
+/// where `t` is negative) and its corners where the moved sides meet: the section of a wall
+/// offset with the intersection join.
+fn offset_polygon(corners: &[[f64; 2]], t: f64) -> Vec<[f64; 2]> {
+    let n = corners.len();
+    let sides: Vec<([f64; 2], [f64; 2])> = (0..n)
+        .map(|i| {
+            let ([ax, ay], [bx, by]) = (corners[i], corners[(i + 1) % n]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = (dx * dx + dy * dy).sqrt();
+            ([ax + t * dy / length, ay - t * dx / length], [dx, dy])
+        })
+        .collect();
+    (0..n)
+        .map(|i| {
+            let ([px, py], [dx, dy]) = sides[(i + n - 1) % n];
+            let ([qx, qy], [ex, ey]) = sides[i];
+            let s = ((qx - px) * ey - (qy - py) * ex) / (dx * ey - dy * ex);
+            [px + s * dx, py + s * dy]
+        })
+        .collect()
+}
+
+#[test]
+fn a_slanted_wall_swept_round_an_arc_is_shelled_against_its_cones_own_nappe() {
+    // The M6 review's P15-H, round 1: a profile's slanted side swept round the tube path's
+    // arc is a cone trimmed to it, and measured against the whole cone, both nappes, its
+    // offset toward the apex lay nearer the other nappe than the thickness (0.20162 from it,
+    // the slant's 87° cone, 0.5 outward): refused, where FreeCAD builds it. Measured against
+    // the face's own nappe, which OCCT never extends past its apex, it's built. A trapezoid,
+    // its slants two cones, and a quadrilateral, its bottom one, swept up 20, round a
+    // quarter arc r 10 about an axis at x = −10, and on 30, either end removed. With the
+    // intersection join each section is the profile's offset polygon, so by Pappus (the
+    // arc's radius at a section's centroid 10 + x̄) a section of area a sweeps
+    // a · (50 + (10 + x̄) · π/2): outward 0.5 the grown section's sweep and its slab at the
+    // kept end less the profile's, inward the profile's less the shrunk section's, its
+    // cavity 0.5 short of the kept end (inward the arc join is the same solid). Outward with
+    // the arc join, FreeCAD 1.1.3's (makePipeShell of the same profile along the same path,
+    // then makeThickness of either end, tolerance 1e-7, joins 0 and 2, every one valid; the
+    // CI VM, 2026-12-17; the intersection join's and the inward ones are the values by hand
+    // to 1e-12), measured as FreeCAD measures it, to a curved shape's 1e-8 (the oracle's
+    // CURVED).
+    let profiles: [(&[[f64; 2]], f64); 2] = [
+        (
+            &[[-2.0, -1.0], [2.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+            400.9762744659,
+        ),
+        (
+            &[[-8.0, 0.0], [2.0, 0.5], [2.0, 3.0], [-8.0, 3.0]],
+            842.9399455965,
+        ),
+    ];
+    let swept = |corners: &[[f64; 2]], extra: f64| {
+        let (a, x) = area_and_centroid_x(corners);
+        a * (50.0 + (10.0 + x) * PI / 2.0 + extra)
+    };
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (corners, outward_arc) in profiles {
+        let base = vec![
+            super::sweeps::polygon("s0000001", "xy", corners),
+            super::path_sweeps::tube_path(20.0, 10.0, 30.0),
+            super::path_sweeps::path_sweep(
+                "e0000001", "sweep", None, "s0000001", "s0000002", "follow",
+            ),
+        ];
+        let outward = swept(&offset_polygon(corners, 0.5), 0.5) - swept(corners, 0.0);
+        let inward = swept(corners, 0.0) - swept(&offset_polygon(corners, -0.5), -0.5);
+        for end in [
+            "e0000001.sweep.Face(M s0000001.sketch.Face1)",
+            "e0000001.sweep.Face(G s0000001.sketch.Face1)",
+        ] {
+            for (direction, join, expected, counts) in [
+                ("outside", "arc", outward_arc, [47, 96, 52]),
+                ("outside", "intersection", outward, [27, 56, 32]),
+                ("inside", "arc", inward, [27, 56, 32]),
+                ("inside", "intersection", inward, [27, 56, 32]),
+            ] {
+                let case = format!("{corners:?} {end} {direction} {join}");
+                let model = built(&with(
+                    base.clone(),
+                    &[shell(
+                        "h0000001",
+                        "e0000001",
+                        &[end],
+                        "0.5",
+                        direction,
+                        join,
+                    )],
+                ));
+                let built = match model.outcome(&id("h0000001")) {
+                    Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+                    other => {
+                        wrong.push(format!("{case}: {other:?}"));
+                        continue;
+                    }
+                };
+                let s = built.summary().unwrap();
+                let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+                if relative_error(as_freecad, expected) > 1e-8 {
+                    wrong.push(format!(
+                        "{case}: {as_freecad} as FreeCAD measures, not {expected}"
+                    ));
+                }
+                if join == "intersection" && relative_error(s.volume, expected) > 1e-9 {
+                    wrong.push(format!("{case}: {} by Silico, not {expected}", s.volume));
+                }
+                if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+                    wrong.push(format!(
+                        "{case}: {:?} valid {}",
+                        [s.faces, s.edges, s.vertices],
+                        s.valid
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_slanted_wall_revolved_is_shelled_against_its_cones_own_nappe() {
+    // P15-H's cone on a revolve, refused before the review too: (2, 0), (12, 0.5), (12, 3),
+    // and (2, 3) on xy revolved 90° about y, its bottom side a cone of semi-angle about 87°
+    // whose apex lies on the axis just below it, untrimmed in the revolve's face. 0.5
+    // outward, its offset passes nearer the cone's other nappe than 0.5 (0.20162), and was
+    // refused; measured against the face's own nappe, it's built, as FreeCAD 1.1.3 builds it
+    // (the same face revolved, then makeThickness of either end, tolerance 1e-7, joins 0
+    // and 2, every one valid; the CI VM, 2026-12-17), each measured as FreeCAD measures it,
+    // to a curved shape's 1e-8 (the oracle's CURVED). Inward too.
+    let base = vec![
+        super::sweeps::polygon(
+            "s0000001",
+            "xy",
+            &[[2.0, 0.0], [12.0, 0.5], [12.0, 3.0], [2.0, 3.0]],
+        ),
+        super::sweeps::turned(
+            "r0000001",
+            "revolve",
+            None,
+            "s0000001",
+            "y_axis",
+            &super::sweeps::angle("90"),
+        ),
+    ];
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (end, values) in [
+        (
+            "r0000001.revolve.Face(M s0000001.sketch.Face1)",
+            [
+                165.8577324878,
+                169.7756038319,
+                135.3705060981,
+                135.3705061640,
+            ],
+        ),
+        (
+            "r0000001.revolve.Face(G s0000001.sketch.Face1)",
+            [
+                165.8577324878,
+                169.7756102231,
+                135.3705060835,
+                135.3705060901,
+            ],
+        ),
+    ] {
+        for ((direction, join, counts), expected) in [
+            ("outside", "arc", [23, 48, 28]),
+            ("outside", "intersection", [11, 24, 16]),
+            ("inside", "arc", [11, 24, 16]),
+            ("inside", "intersection", [11, 24, 16]),
+        ]
+        .into_iter()
+        .zip(values)
+        {
+            let case = format!("{end} {direction} {join}");
+            let model = built(&with(
+                base.clone(),
+                &[shell(
+                    "h0000001",
+                    "r0000001",
+                    &[end],
+                    "0.5",
+                    direction,
+                    join,
+                )],
+            ));
+            let built = match model.outcome(&id("h0000001")) {
+                Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+                other => {
+                    wrong.push(format!("{case}: {other:?}"));
+                    continue;
+                }
+            };
+            let s = built.summary().unwrap();
+            let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+            if relative_error(as_freecad, expected) > 1e-8 {
+                wrong.push(format!(
+                    "{case}: {as_freecad} as FreeCAD measures, not {expected}"
+                ));
+            }
+            if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+                wrong.push(format!(
+                    "{case}: {:?} valid {}",
+                    [s.faces, s.edges, s.vertices],
+                    s.valid
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
