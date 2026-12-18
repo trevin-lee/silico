@@ -5,7 +5,7 @@
 // then the sweeps (docs/ports/sweep.md, section 7, The stress test's sweeps),
 // swept by the kernel's recipe, then the lofts (docs/ports/loft.md, section 8, M6.L1),
 // each built by the kernel's recipe, then the drafts (M6.14, docs/ports/draft.md, section 8),
-// each made as the kernel's draft makes it.
+// each made by the kernel's recipe.
 // Usage: stress <output.json> [cases]   (cases: how many of the 605; the helices, sweeps, lofts, and drafts follow)
 
 #include <BRepAdaptor_Surface.hxx>
@@ -60,6 +60,7 @@
 #include <gp_XY.hxx>
 
 #include "silico-kernel/cpp/boolean.h"
+#include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
 #include "silico-kernel/cpp/sweep.h"
@@ -1832,10 +1833,11 @@ std::string loftEntry(const silico_loft::LoftInput& in) {
 
 // ---- Drafts (M6.14, docs/ports/draft.md, section 8) ----
 //
-// Each is one BRepOffsetAPI_DraftAngle, its faces (numbered from 1 in TopExp::MapShapes
-// order) added in increasing order and no Add after a refusal, as the kernel's draft
-// makes it (section 7.1). A refusal is written as an error: which Add, or the Build,
-// OCCT's status, and the element it blames by kind and number in the input. A draft
+// Each is made by the kernel's own recipe (crates/silico-kernel/cpp/draft.h, section 7.1):
+// one BRepOffsetAPI_DraftAngle, its faces (numbered from 1 in TopExp::MapShapes order)
+// added in increasing order and no Add after a refusal. A refusal is written as an error:
+// which Add, or the Build, OCCT's status, and the element it blames by kind and number in
+// the input (the harness's own words, not the kernel's). A draft
 // that builds is written as every other case, with its history besides: each input
 // face's, edge's, and vertex's image by ModifiedShape, as its number in the result
 // (0 where it has none), and the faces Generated gives a new face (the drafted ones).
@@ -1889,20 +1891,22 @@ std::string draftError(const std::string& what) { return "{\"error\": \"" + esca
 std::string draft(const DraftCase& c) {
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(c.shape, TopAbs_FACE, faces);
-  std::vector<int> order = c.faces;
-  std::sort(order.begin(), order.end());
   BRepOffsetAPI_DraftAngle d(c.shape);
-  for (int f : order) {
-    d.Add(TopoDS::Face(faces(f)), c.pull, c.angle, c.neutral);
-    if (!d.AddDone()) {
-      return draftError("draft: Add refused Face" + std::to_string(f) + ": " + draftStatus(d.Status()) +
-                        ", problem " + blamed(c.shape, d.ProblematicShape()));
-    }
-  }
-  d.Build();
-  if (!d.IsDone()) {
-    return draftError(std::string("draft: Build refused: ") + draftStatus(d.Status()) + ", problem " +
-                      blamed(c.shape, d.ProblematicShape()));
+  // No face these drafts' adds reach comes to a point (draft_O's sphere is refused at its
+  // Add, and G8's disk and cap are never reached; a build that reached one would crash the
+  // run), so none is `pointed`.
+  const silico_draft::DraftBuild built = silico_draft::build_draft(d, faces, c.faces, c.pull, c.angle, c.neutral, {});
+  switch (built.outcome) {
+    case silico_draft::DraftOutcome::AddRefused:
+      return draftError("draft: Add refused Face" + std::to_string(built.face) + ": " + draftStatus(built.status) +
+                        ", problem " + blamed(c.shape, built.problem));
+    case silico_draft::DraftOutcome::Reached:
+      return draftError("draft: a face it reached comes to a point");
+    case silico_draft::DraftOutcome::BuildRefused:
+      return draftError(std::string("draft: Build refused: ") + draftStatus(built.status) + ", problem " +
+                        blamed(c.shape, built.problem));
+    case silico_draft::DraftOutcome::Built:
+      break;
   }
   const TopoDS_Shape& r = d.Shape();
   std::string body = summarize(r, false);
