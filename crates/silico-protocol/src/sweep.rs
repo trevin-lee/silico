@@ -26,7 +26,7 @@ pub const THROUGH_ALL_FACTOR: f64 = 2.02;
 
 /// The relative precision the precise measures (a summary's volume and area,
 /// `BRepGProp::VolumeProperties` and `SurfaceProperties`) are integrated to. The kernel's
-/// measure takes it from here, and a sweep feature that changes its base's volume by no more
+/// measure takes it from here, and a sketch feature that changes its base's volume by no more
 /// than this much of it changes nothing (design S7), so neither can change alone.
 pub const MEASURE_PRECISION: f64 = 1e-9;
 

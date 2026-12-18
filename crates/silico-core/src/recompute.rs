@@ -3605,8 +3605,9 @@ struct Plan {
     waits: BTreeSet<usize>,
 }
 
-/// A pad's, pocket's, revolve's, or groove's fuse or cut: its feature, what it is, and its
-/// base, for `sketch_feature::check_result`.
+/// A sketch feature's fuse or cut (a pad's, pocket's, revolve's, groove's, helix's, or
+/// sweep's, or a loft's): its feature, what it is, and its base, for
+/// `sketch_feature::check_result`.
 #[derive(Debug, Clone)]
 struct SketchFeatureCheck {
     feature: FeatureId,
@@ -3680,8 +3681,9 @@ fn measured_of(built: &Built) -> Option<crate::sketch_feature::Measured> {
     })
 }
 
-/// A sketch some pad, pocket, revolve, or groove sweeps, solved before the plan is made
-/// (design S3): its solve, and its profile, or why it makes none.
+/// A sketch a feature uses (a sketch feature's profile or a sweep's path, a loft's section,
+/// a hole's points), solved before the plan is made (design S3): its solve, and its profile,
+/// or why it makes none.
 #[derive(Debug, Clone)]
 struct Swept {
     solution: Arc<SketchSolution>,
@@ -5590,8 +5592,8 @@ impl Plan {
                     &measured_of(built)?,
                 ))
             }
-            Check::SketchFeature(sweep) => Some(crate::sketch_feature::result_holds(
-                sweep.kind,
+            Check::SketchFeature(check) => Some(crate::sketch_feature::result_holds(
+                check.kind,
                 &before()?,
                 &measured_of(built)?,
             )),
@@ -7243,7 +7245,7 @@ impl<K: Kernel + 'static> Engine<K> {
         started.map(drop)
     }
 
-    /// The sketches `document`'s pads, pockets, revolves, and grooves sweep, each solved
+    /// The sketches `document`'s features use (`Operation::sketches`), each solved
     /// (those not solved before, now, for `generation`) and its profile made: by sketch,
     /// those that solved. None if a newer recompute supersedes this one meanwhile.
     fn solve_swept(
@@ -10385,14 +10387,14 @@ fn checked(
                     Err(Unmeasured::Bug(error)) => Err(error),
                 })
         }
-        Check::SketchFeature(sweep) => {
+        Check::SketchFeature(check) => {
             measures()
                 .map_err(Unmeasured::error)
                 .and_then(|(before, after)| {
                     crate::sketch_feature::check_result(
-                        &sweep.feature,
-                        sweep.kind,
-                        &sweep.base,
+                        &check.feature,
+                        check.kind,
+                        &check.base,
                         &before,
                         &after,
                     )

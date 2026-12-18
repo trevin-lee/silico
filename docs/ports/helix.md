@@ -292,7 +292,7 @@ Each is valid, 6/9/5, and passes the boolean check. With every oracle case's axi
 
 **It returns** the solid and its history, from the pipe's own maps (`BRepFill_Pipe::Face(spine edge, profile edge)`, and its first and last shapes), each vertex's side found from its edges' side faces (section 7.3, *A profile with a hole*), carried through `ShapeFix_Solid`'s reshape where that changes anything (its `Apply`, which gives the element the fixed solid holds: its `Value` gives a replaced edge's own record, an edge not in the result, as a half disc swept half a turn showed; an element the fixed solid doesn't hold is the helix's failure); and its refusals as data: OCCT's failure, an empty result, a result that isn't one valid solid (checked after `ShapeFix_Solid`, as every result is). FreeCAD keeps a fixed solid unchecked.
 
-**The boolean** with the base is a step of its own, a fuse for `helix` and a cut for `helix_cut`, as a sweep feature's is (N9), with the automatic fuzzy value; then S5's one solid and S7's change of nothing.
+**The boolean** with the base is a step of its own, a fuse for `helix` and a cut for `helix_cut`, as a sketch feature's is (N9), with the automatic fuzzy value; then S5's one solid and S7's change of nothing.
 
 **The fake kernel** gets a symbolic helix, its bytes saying what made it, as its other requests'.
 
@@ -399,7 +399,7 @@ So:
 - **A turn's elements keep their names** through any edit that keeps the turn: a pitch, a height that keeps the turns, the profile's size, the hand.
 - **The end face and its edges have no turn,** so a fillet on the end's edge follows the end when the turns change from 4 to 5, and the edge where turns 4 and 5 now meet, which is new, is `turn4`: no reference moves silently to it.
 - **A turn that goes is broken loudly:** turns from 4.5 to 4 remove turn 5, and a reference to it is `reference_broken` with candidates.
-- **The kind word fixes the side** (N9): a helix's own boolean bites its sweep, so no `I` appears, as in a sweep feature's names.
+- **The kind word fixes the side** (N9): a helix's own boolean bites its sweep, so no `I` appears, as in a sketch feature's names.
 - **FreeCAD's form** writes the turn as Silico's text before its source, as the hole's role. FreeCAD 1.1.3's AdditiveHelix keeps no element map (its shape's `ElementMapSize` is 0, probed on the CI VM in Helix 3), so it writes no op code of its own to read off; the form writes `PIP`, `TopoShapeOpCode`'s pipe, the operation that sweeps it (N13).
 
 **The scheme** is the next after those on main: 9 if the helix is the next feature to name, a strict superset of 8. *Alternative* (decision 9): FreeCAD's `n/m` ranks with no grammar change, every side face renamed when the number of turns changes (`G2/4` becomes `G2/5`).
