@@ -113,10 +113,10 @@ pub(crate) fn origin_neutral(plane: OriginPlane) -> Plane {
 
 /// A plane feature, `plane`, as placed (`at`), as a draft's neutral plane, as its step sends it the
 /// kernel and its read gives it (docs/ports/draft.md, section 7.4): through its point nearest the
-/// origin, n·d, its normal its own n made exactly a unit, its `reversed` taken. A plane may lie up
-/// to a sketch plane's reach out, past where `check_draft` takes a point (within a kilometre of the
-/// origin on each axis): one whose point is past that is refused, `invalid_input` naming `neutral`,
-/// as a far neutral face is.
+/// origin, n·d, its normal its own n, a unit as `crate::plane::place` makes it, its `reversed`
+/// taken. A plane may lie up to a sketch plane's reach out, past where `check_draft` takes a
+/// point (within a kilometre of the origin on each axis): one whose point is past that is
+/// refused, `invalid_input` naming `neutral`, as a far neutral face is.
 pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Error> {
     let point = at.origin();
     // A placed plane's point is finite (`crate::plane` refuses one past the reach); the
@@ -133,14 +133,13 @@ pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Er
             "move {plane} nearer the origin, or draft about xy, xz, yz, or a planar face"
         )));
     }
-    // The placed normal is a unit vector only to the rounding its method's arithmetic left
-    // (an angled plane's, cos·n + sin·(h × n), drifts an ulp a plane down a chain of them),
-    // past what `check_draft` takes: made exactly a unit here, as a neutral face's is, and
-    // as FreeCAD's `gp_Dir` makes a datum's (`/break-it`). A placed plane's zeros are +0
-    // already (`crate::plane::place`), and +0 over a length stays +0.
+    // The placed normal is a unit to the 4ε `check_draft` takes, however long the chain of
+    // planes it's built on (`crate::plane::place` makes each method's one: an angled plane's,
+    // cos·n + sin·(h × n), drifted an ulp a plane down a chain of them, `/break-it`, R8-H),
+    // and its zeros +0.
     Ok(Plane {
         point,
-        normal: vec3::normalize(at.normal),
+        normal: at.normal,
     })
 }
 
