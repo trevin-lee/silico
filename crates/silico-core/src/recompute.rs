@@ -5164,10 +5164,15 @@ impl Plan {
             return HolePlan::Refused(error);
         }
         let Some(&(_, _, first)) = placed.first() else {
-            // The gate refuses a hole with no point.
+            // A sketch with no point a hole goes at: the rebuild's to refuse, not the gate's,
+            // so the sketch can be edited through it (section 7.5).
             return HolePlan::Refused(
-                silico_bug("a hole has no point, though the gate checked it has")
-                    .with_feature(feature.id.as_str()),
+                crate::hole::no_point(sketch.as_str(), drawn)
+                    .map(|refusal| refusal.into_error(feature.id.as_str()))
+                    .unwrap_or_else(|| {
+                        silico_bug("a hole has points but none was placed")
+                            .with_feature(feature.id.as_str())
+                    }),
             );
         };
         let n = plane.normal();

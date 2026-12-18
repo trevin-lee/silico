@@ -2,6 +2,7 @@
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
+#include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
 #include "silico-kernel/src/lib.rs.h"
@@ -2801,46 +2802,39 @@ std::unique_ptr<Shape> draft(const Shape &shape, rust::Slice<const uint32_t> fac
   const gp_Dir pull(how.pull.x, how.pull.y, how.pull.z);
   const gp_Pln neutral(gp_Pnt(how.point.x, how.point.y, how.point.z),
                        gp_Dir(how.normal.x, how.normal.y, how.normal.z));
+  // The recipe, shared with the stress test's drafts (cpp/draft.h). A number past an int's
+  // reach is past the shape's faces, so the recipe refuses it as it does one.
+  const auto numbers = [](rust::Slice<const uint32_t> list) {
+    std::vector<int> out;
+    for (uint32_t n : list) {
+      out.push_back(static_cast<int>(std::min(n, static_cast<uint32_t>(std::numeric_limits<int>::max()))));
+    }
+    return out;
+  };
   BRepOffsetAPI_DraftAngle maker(input);
-  for (uint32_t face : faces) {
-    if (face == 0 || face > static_cast<uint32_t>(all.Extent())) {
-      throw Standard_Failure("a face to draft isn't the shape's");
-    }
-    maker.Add(TopoDS::Face(all(static_cast<int>(face))), pull, how.angle, neutral, Standard_True);
-    if (!maker.AddDone()) {
-      report.stage = DraftStage::Add;
-      report.face = face;
-      report.status = draft_status(maker.Status());
-      blame(input, maker.ProblematicShape(), report);
-      return nullptr;
-    }
+  const silico_draft::DraftBuild built =
+      silico_draft::build_draft(maker, all, numbers(faces), pull, how.angle, neutral, numbers(pointed));
+  for (int face : built.reached) {
+    report.reached.push_back(static_cast<uint32_t>(face));
   }
-  // The faces the adds reached, listed or by tangency (ModifiedFaces), in increasing order;
-  // and not built if one of them is among `pointed`, whose build would crash (the caller's
-  // list: break-it, M6.15).
-  ShapeMap modified;
-  for (const TopoDS_Shape &face : maker.ModifiedFaces()) {
-    modified.Add(face);
-  }
-  bool stop = false;
-  for (int i = 1; i <= all.Extent(); ++i) {
-    if (modified.Contains(all(i))) {
-      const uint32_t number = static_cast<uint32_t>(i);
-      report.reached.push_back(number);
-      stop = stop || std::binary_search(pointed.begin(), pointed.end(), number);
-    }
-  }
-  if (stop) {
+  switch (built.outcome) {
+  case silico_draft::DraftOutcome::AddRefused:
+    report.stage = DraftStage::Add;
+    report.face = static_cast<uint32_t>(built.face);
+    report.status = draft_status(built.status);
+    blame(input, built.problem, report);
+    return nullptr;
+  case silico_draft::DraftOutcome::Reached:
     report.stage = DraftStage::Reached;
     return nullptr;
-  }
-  maker.Build();
-  if (!maker.IsDone()) {
+  case silico_draft::DraftOutcome::BuildRefused:
     report.stage = DraftStage::Build;
     report.face = 0;
-    report.status = draft_status(maker.Status());
-    blame(input, maker.ProblematicShape(), report);
+    report.status = draft_status(built.status);
+    blame(input, built.problem, report);
     return nullptr;
+  case silico_draft::DraftOutcome::Built:
+    break;
   }
   report.stage = DraftStage::Built;
   const TopoDS_Shape result = maker.Shape();

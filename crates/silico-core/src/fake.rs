@@ -2004,10 +2004,11 @@ impl SweepNumbers {
 
 /// The fake's sweep of `faces`, one face a fake kernel made from a region, along `path`,
 /// refused as the kernel refuses it (its `Refusal`s, worded by the path a worker's reply
-/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, and
-/// a result with no volume (the fake's measures, [`Measured::along`]). The fake has no OCCT
-/// to ask where a loop goes, so it places each at `placement`. Numbered as [`AlongNumbers`]
-/// says.
+/// takes): values [`silico_protocol::check_sweep`] refuses, faces that aren't one face, a
+/// profile of more edges or more side faces than the kernel builds
+/// ([`silico_protocol::check_sweep_sides`]), and a result with no volume (the fake's
+/// measures, [`Measured::along`]). The fake has no OCCT to ask where a loop goes, so it
+/// places each at `placement`. Numbered as [`AlongNumbers`] says.
 fn along(
     faces: &ShapeData,
     path: &SweepPath,
@@ -2033,13 +2034,20 @@ fn along(
             ),
         }));
     };
+    let layout = FacesLayout::of(&regions);
+    if let Err(invalid) = silico_protocol::check_sweep_sides(layout.counts.edges, path.curves.len())
+    {
+        return Err(refused(Refusal::InvalidParameter {
+            parameter: invalid.name(None),
+            message: invalid.message,
+        }));
+    }
     if Measured::along(&regions, path, orientation).volume == 0.0 {
         return Err(refused(Refusal::ResultInvalid {
             operation: silico_protocol::Operation::Sweep,
             edges: Vec::new(),
         }));
     }
-    let layout = FacesLayout::of(&regions);
     let numbers = AlongNumbers::of(&layout, path);
     let (inputs, ends) = numbers.raw();
     let history = History {
