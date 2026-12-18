@@ -674,7 +674,8 @@ fn a_sweeps_entry_whose_history_breaks_the_sweeps_rule_is_a_miss() {
 }
 
 // Once: a helix's entry was checked only for holding together, not for the helix's rule
-// (`History::helix_fault`), which `read_helix` holds every worker's reply to, so a sealed
+// (`History::helix_fault`, now `History::checked_helix`, which pairs the raw history first),
+// which `read_helix` holds every worker's reply to, so a sealed
 // entry whose history broke it was published and its turns named from it. Expected: a miss,
 // as a sweep's is.
 #[test]
@@ -705,7 +706,49 @@ fn a_helixs_entry_whose_history_breaks_the_helixs_rule_is_a_miss() {
         .retain(|r| r.element.kind != ElementKind::Solid);
     assert_eq!(face.generated.len(), sides - 1);
     assert_eq!(history.validate(1), Ok(()));
-    assert!(history.helix_fault(2).is_some());
+    assert!(history.paired_helix(2).is_ok());
+    assert!(history.checked_helix(2).is_err());
+    std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
+    let next = session();
+    let model = published(&next, checked(&text));
+    assert_eq!(calls(&next), ["HelixSweep"]);
+    assert_eq!(built(&model, "xxxxxxxx").1.history, fresh.history);
+}
+
+// #707: a helix's entry keeps the worker's raw history, which the core pairs by turn
+// (`History::paired_helix`). One that holds together but can't be paired (here, its first
+// edge reporting the start the core reads from the result, as the bridge once derived it) is
+// a miss, as a worker's reply with it would be refused.
+#[test]
+fn a_helixs_entry_whose_history_cant_be_paired_is_a_miss() {
+    let dir = Scratch::new("unpaired-helix");
+    let helix = r#"{"id": "xxxxxxxx", "type": "helix", "v": 1, "name": "Coil", "sketch": "ssssssss", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 10, "reversed": false}, "hand": "right"}"#;
+    let text = sweeps::document(&[
+        &sweeps::rectangle("ssssssss", "xz", [5.0, 0.0], 2.0, 2.0),
+        helix,
+    ]);
+    let session = || {
+        Recompute::with_cache(FakeKernel::new(2).unwrap(), cache::cache(&dir.0))
+            .with_sketches(FakeSketches::new())
+    };
+    let first = session();
+    let model = published(&first, checked(&text));
+    assert_eq!(calls(&first), ["HelixSweep", "MakeFaces"]);
+    let (helix_key, fresh) = built(&model, "xxxxxxxx");
+    drop(first);
+    let path = entry_path(&dir.0, &helix_key);
+    let mut entry = decode(&std::fs::read(&path).unwrap());
+    let history = entry.history.as_mut().expect("a helix has a history");
+    let paired = history.paired_helix(2).unwrap();
+    history.inputs[0].edges[0] = paired.inputs[0].edges[0].clone();
+    assert_eq!(history.validate(1), Ok(()));
+    assert_eq!(
+        history.paired_helix(2).map(|_| ()),
+        Err(
+            "the profile's Edge1 reports its start, which the core reads from the result"
+                .to_owned()
+        )
+    );
     std::fs::write(&path, encode(&dir.0, &entry)).unwrap();
     let next = session();
     let model = published(&next, checked(&text));

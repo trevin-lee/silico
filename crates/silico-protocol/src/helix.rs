@@ -7,11 +7,11 @@
 //! refuses a bad request before sending it, the worker refuses it again, and the core refuses
 //! a reply that breaks them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::history::{ElementKind, History};
+use crate::history::{ElementKind, ElementRef, History, Reported};
 use crate::primitive::{InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, format_number};
 use crate::sweep::{ANGULAR_TOLERANCE, check_point, check_unit};
 use crate::vec3::dot;
@@ -363,6 +363,314 @@ impl History {
         }
         None
     }
+
+    /// A helix's raw history, as the worker reports it, paired ([`History::paired_helix`]),
+    /// checked as any one-input history ([`History::validate`]), and checked by the helix's
+    /// rule for `turns` turns ([`History::helix_fault`]): the pairs, or what's wrong. The
+    /// core's reader runs this on every reply and keeps the raw history, so what's cached is
+    /// the worker's and the pairs are always the running core's; whatever names a helix's
+    /// elements pairs it again. The worker runs it too, so a result that isn't a helix turn
+    /// by turn is refused as OCCT's failure to sweep one.
+    pub fn checked_helix(&self, turns: u32) -> Result<History, String> {
+        let paired = self.paired_helix(turns)?;
+        paired.validate(1)?;
+        match paired.helix_fault(turns) {
+            None => Ok(paired),
+            Some(fault) => Err(fault),
+        }
+    }
+
+    /// A helix's history of `turns` turns paired (docs/ports/helix.md, section 7.3), from the
+    /// history the worker reports (its *raw* form): OCCT's answers, and what only geometry
+    /// can tell. The profile's face is modified into the pipe's first face (position 1), and
+    /// generates its last face (position `turns`) and the solid (position 1), as OCCT's pipe
+    /// says; each profile edge generates its side face in each turn, at the turn's number, as
+    /// the pipe says of it and the path's edge for that turn; each profile vertex is modified
+    /// into its start, the first face's vertex at its point (position 1); and nothing else.
+    /// Each element as the result has it, through `ShapeFix_Solid`'s reshape.
+    ///
+    /// Paired, as [`History::helix_fault`] reads it, by the result's topology, turn 0 the
+    /// first face:
+    ///
+    /// - A profile edge is modified into its start, the one edge its side face in turn 1 and
+    ///   the first face share (position 1), and generates, where each turn t ends, the one
+    ///   edge its side faces in turns t and t + 1 share, or, in the last turn, its side face
+    ///   and the last face (position t).
+    /// - A profile vertex generates its side in each turn t, the one edge that holds the
+    ///   vertex where turn t − 1 ends (its start, for turn 1), lies on a face of turn t, and
+    ///   on none of turn t − 1 (position t); and where turn t ends, the side's other vertex
+    ///   (position t), the last turn's on the last face.
+    ///
+    /// The face's history is as sent. What's wrong with the raw form, if the core can't pair
+    /// it: the face's first or last face not one, an edge or a vertex kept, an edge modified
+    /// or generating anything but one face in each turn, a vertex generating anything or
+    /// modified into anything but one vertex, a face reported for two turns or two elements,
+    /// a start reported for two vertices, or a pair the topology doesn't give as one element.
+    /// Every repeat is refused before anything is paired, and each vertex is walked through
+    /// once, so the pairing's work and its pairs are bounded by the reply's lists and the
+    /// topology's. That the pairs keep the helix's rule is [`History::helix_fault`]'s to say.
+    pub fn paired_helix(&self, turns: u32) -> Result<History, String> {
+        if turns == 0 {
+            return Err("a helix has a turn or more, not 0".to_owned());
+        }
+        let [input] = self.inputs.as_slice() else {
+            return Err(format!(
+                "the helix's history has {} inputs, not the profile alone",
+                self.inputs.len()
+            ));
+        };
+        let [face] = input.faces.as_slice() else {
+            return Err(format!(
+                "the helix's profile has {} faces, not one",
+                input.faces.len()
+            ));
+        };
+        let only = |list: &[Reported], kind: ElementKind, what: &str| -> Result<u32, String> {
+            let found: Vec<u32> = list
+                .iter()
+                .filter(|r| r.element.kind == kind)
+                .map(|r| r.element.index)
+                .collect();
+            match found.as_slice() {
+                [one] => Ok(*one),
+                _ => Err(format!(
+                    "the profile's face reports {} {what} faces, not one",
+                    found.len()
+                )),
+            }
+        };
+        let first = only(&face.modified, ElementKind::Face, "first")?;
+        let last = only(&face.generated, ElementKind::Face, "last")?;
+        // Each face OCCT reports once: the first, the last, and each edge's side in each turn.
+        let mut turn_of: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut claim = |face: u32, turn: u32, what: &dyn Fn() -> String| {
+            if turn_of.insert(face, turn).is_some() {
+                Err(format!(
+                    "Face{face} is reported for {} and for another",
+                    what()
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        claim(first, 0, &|| "the first face".to_owned())?;
+        if last == first {
+            return Err(format!("Face{last} is both the first face and the last"));
+        }
+        let mut sides: Vec<Vec<u32>> = Vec::with_capacity(input.edges.len());
+        for (i, fate) in (1u32..).zip(&input.edges) {
+            if fate.kept.is_some() || !fate.modified.is_empty() {
+                return Err(format!(
+                    "the profile's Edge{i} reports its start, which the core reads from the result"
+                ));
+            }
+            if let Some(r) = fate
+                .generated
+                .iter()
+                .find(|r| r.element.kind != ElementKind::Face)
+            {
+                return Err(format!(
+                    "the profile's Edge{i} generates {}, but the helix's pipe gives it only faces",
+                    r.element
+                ));
+            }
+            if fate.generated.len() as u64 != u64::from(turns) {
+                return Err(format!(
+                    "the profile's Edge{i} generates {} faces, not one in each of {turns} turns",
+                    fate.generated.len()
+                ));
+            }
+            let mut by_turn: Vec<Option<u32>> = vec![None; fate.generated.len()];
+            for r in &fate.generated {
+                let slot = (r.position as usize)
+                    .checked_sub(1)
+                    .and_then(|t| by_turn.get_mut(t));
+                match slot {
+                    Some(slot @ None) => *slot = Some(r.element.index),
+                    _ => {
+                        return Err(format!(
+                            "the profile's Edge{i} generates {} at turn {}, not one face in each of turns 1 to {turns}",
+                            r.element, r.position
+                        ));
+                    }
+                }
+            }
+            let faces: Vec<u32> = by_turn.into_iter().flatten().collect();
+            for (t, &side) in (1u32..).zip(&faces) {
+                claim(side, t, &|| format!("the profile's Edge{i} in turn {t}"))?;
+            }
+            sides.push(faces);
+        }
+        if turn_of.contains_key(&last) {
+            return Err(format!(
+                "Face{last} is the last face, and reported for another"
+            ));
+        }
+        let mut starts: BTreeMap<u32, u32> = BTreeMap::new();
+        for (j, fate) in (1u32..).zip(&input.vertices) {
+            let start = match (
+                fate.kept,
+                fate.modified.as_slice(),
+                fate.generated.is_empty(),
+            ) {
+                (None, [r], true) if r.element.kind == ElementKind::Vertex && r.position == 1 => {
+                    r.element.index
+                }
+                _ => {
+                    return Err(format!(
+                        "the profile's Vertex{j} reports more than its start, one vertex at position 1, which the core pairs from"
+                    ));
+                }
+            };
+            if let Some(k) = starts.insert(start, j) {
+                return Err(format!(
+                    "Vertex{start} is the start of both the profile's Vertex{k} and its Vertex{j}"
+                ));
+            }
+        }
+        // The result's lists, by number; none for a number the topology hasn't.
+        let topology = &self.topology;
+        let edges_of = |face: u32| -> &[u32] {
+            (face as usize)
+                .checked_sub(1)
+                .and_then(|f| topology.face_edges.get(f))
+                .map_or(&[], Vec::as_slice)
+        };
+        let vertices_of = |edge: u32| -> &[u32] {
+            (edge as usize)
+                .checked_sub(1)
+                .and_then(|e| topology.edge_vertices.get(e))
+                .map_or(&[], Vec::as_slice)
+        };
+        let edge_set = |face: u32| -> BTreeSet<u32> { edges_of(face).iter().copied().collect() };
+        // The one edge face `a` shares with face `b`, whose edges are `of_b`.
+        let shared = |a: u32, (b, of_b): (u32, &BTreeSet<u32>), what: &dyn Fn() -> String| {
+            let found: BTreeSet<u32> = edges_of(a)
+                .iter()
+                .copied()
+                .filter(|e| of_b.contains(e))
+                .collect();
+            match found.len() {
+                1 => Ok(found.into_iter().next().unwrap_or_default()),
+                n => Err(format!(
+                    "Face{a} and Face{b} share {n} edges, not one, {}",
+                    what()
+                )),
+            }
+        };
+        let (first_edges, last_edges) = (edge_set(first), edge_set(last));
+        let reported = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        let mut paired = self.clone();
+        let [out] = paired.inputs.as_mut_slice() else {
+            return Err("the helix's history isn't the profile's alone".to_owned());
+        };
+        for ((i, fate), faces) in (1u32..).zip(&mut out.edges).zip(&sides) {
+            let mut generated = Vec::with_capacity(2 * faces.len());
+            // The face before this turn's side, and its edges: the first face's, built once.
+            let mut before: (u32, Option<BTreeSet<u32>>) = (first, None);
+            for (t, &side) in (1u32..).zip(faces) {
+                let of_before = before.1.as_ref().unwrap_or(&first_edges);
+                let start = shared(side, (before.0, of_before), &|| {
+                    format!("where the profile's Edge{i} starts turn {t}")
+                })?;
+                if t == 1 {
+                    fate.modified = vec![reported(ElementKind::Edge, start, 1)];
+                } else {
+                    generated.push(reported(ElementKind::Edge, start, t - 1));
+                }
+                generated.push(reported(ElementKind::Face, side, t));
+                before = (side, Some(edge_set(side)));
+            }
+            let end = shared(before.0, (last, &last_edges), &|| {
+                format!("where the profile's Edge{i} ends the last turn")
+            })?;
+            generated.push(reported(ElementKind::Edge, end, turns));
+            generated.sort();
+            fate.generated = generated;
+        }
+        // Each edge's turns: of the faces of each turn it lies on, the first face turn 0.
+        let mut edge_turns: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for (&face, &turn) in &turn_of {
+            for &edge in edges_of(face) {
+                edge_turns.entry(edge).or_default().insert(turn);
+            }
+        }
+        let vertices_on = |edges: &BTreeSet<u32>| -> BTreeSet<u32> {
+            edges
+                .iter()
+                .flat_map(|&e| vertices_of(e).iter().copied())
+                .collect()
+        };
+        let (first_vertices, last_vertices) = (vertices_on(&first_edges), vertices_on(&last_edges));
+        if let Some((start, j)) = starts.iter().find(|(v, _)| !first_vertices.contains(v)) {
+            return Err(format!(
+                "the profile's Vertex{j} starts at Vertex{start}, which isn't on the first face"
+            ));
+        }
+        let mut holders: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (edge, vertices) in (1u32..).zip(&topology.edge_vertices) {
+            for &vertex in vertices {
+                holders.entry(vertex).or_default().push(edge);
+            }
+        }
+        // Each vertex where a turn ends walked through once, so the walks are bounded by the
+        // topology's lists.
+        let mut walked: BTreeSet<u32> = starts.keys().copied().collect();
+        for (j, fate) in (1u32..).zip(&mut out.vertices) {
+            let Some(&Reported { element, .. }) = fate.modified.first() else {
+                continue;
+            };
+            let mut at = element.index;
+            let mut generated = Vec::new();
+            for t in 1..=turns {
+                let found: Vec<u32> = holders
+                    .get(&at)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|e| {
+                        edge_turns
+                            .get(e)
+                            .is_some_and(|on| on.contains(&t) && !on.contains(&(t - 1)))
+                    })
+                    .collect();
+                let [side] = found.as_slice() else {
+                    return Err(format!(
+                        "the profile's Vertex{j} has {} sides in turn {t}, not one",
+                        found.len()
+                    ));
+                };
+                let next = match vertices_of(*side) {
+                    [a, b] if *a == at && b != a => *b,
+                    [a, b] if *b == at && b != a => *a,
+                    _ => {
+                        return Err(format!(
+                            "the profile's Vertex{j}'s side in turn {t}, Edge{side}, isn't an edge from Vertex{at} to another vertex"
+                        ));
+                    }
+                };
+                if !walked.insert(next) {
+                    return Err(format!(
+                        "Vertex{next} is where the profile's Vertex{j} ends turn {t}, and reported for another"
+                    ));
+                }
+                generated.push(reported(ElementKind::Edge, *side, t));
+                generated.push(reported(ElementKind::Vertex, next, t));
+                at = next;
+            }
+            if !last_vertices.contains(&at) {
+                return Err(format!(
+                    "the profile's Vertex{j} ends its last turn at Vertex{at}, which isn't on the last face"
+                ));
+            }
+            generated.sort();
+            fate.generated = generated;
+        }
+        Ok(paired)
+    }
 }
 
 #[cfg(test)]
@@ -489,7 +797,12 @@ mod tests {
 
     /// The history a helix of `turns` turns of a profile of `e` edges, each edge i from vertex
     /// i to vertex i + 1 (the last back to 1; one edge, a circle, from its one vertex), keeps
-    /// by its rule, numbered as the fake kernel numbers it.
+    /// by its rule, numbered as the fake kernel numbers it, with the result's topology by
+    /// that numbering: edge i where turn b ends (b 0 the start) is edge b·E + i, vertex j's
+    /// side in turn t edge E·(T + 1) + (t − 1)·V + j, vertex j where turn b ends vertex
+    /// b·V + j; edge i's side in turn t face (t − 1)·E + i, bounded by its edge where the turn
+    /// before ends and where this one does, and its vertices' sides in the turn; the first
+    /// face E·T + 1 and the last E·T + 2.
     fn history(e: u32, turns: u32) -> History {
         let v = e;
         let r = |kind, index, position| Reported {
@@ -544,9 +857,273 @@ mod tests {
                 solids: 1,
             },
             ends: Ends::default(),
-            topology: Default::default(),
+            topology: topology(e, turns),
             cells: Vec::new(),
         }
+    }
+
+    /// The topology of [`history`]'s numbering.
+    fn topology(e: u32, turns: u32) -> crate::Topology {
+        let v = e;
+        let ends = |i: u32| -> Vec<u32> { if e == 1 { vec![1] } else { vec![i, i % e + 1] } };
+        let bound = |b: u32, i: u32| b * e + i;
+        let side = |t: u32, j: u32| e * (turns + 1) + (t - 1) * v + j;
+        let vertex = |b: u32, j: u32| b * v + j;
+        let mut face_edges: Vec<Vec<u32>> = Vec::new();
+        for t in 1..=turns {
+            for i in 1..=e {
+                face_edges.push(
+                    [bound(t - 1, i), bound(t, i)]
+                        .into_iter()
+                        .chain(ends(i).into_iter().map(|j| side(t, j)))
+                        .collect(),
+                );
+            }
+        }
+        for b in [0, turns] {
+            face_edges.push((1..=e).map(|i| bound(b, i)).collect());
+        }
+        let mut edge_vertices: Vec<Vec<u32>> = Vec::new();
+        for b in 0..=turns {
+            for i in 1..=e {
+                edge_vertices.push(ends(i).into_iter().map(|j| vertex(b, j)).collect());
+            }
+        }
+        for t in 1..=turns {
+            for j in 1..=v {
+                edge_vertices.push(vec![vertex(t - 1, j), vertex(t, j)]);
+            }
+        }
+        let outer_edges = face_edges
+            .iter()
+            .map(|list| {
+                let mut list = list.clone();
+                list.sort_unstable();
+                list
+            })
+            .collect();
+        crate::Topology {
+            face_edges,
+            outer_edges,
+            edge_vertices,
+            solid_faces: vec![(1..=e * turns + 2).collect()],
+        }
+    }
+
+    /// `paired`'s raw form, as the worker reports it: the face's as it is, each edge's side
+    /// faces alone, and each vertex's start alone.
+    fn raw(paired: &History) -> History {
+        let mut raw = paired.clone();
+        for fate in &mut raw.inputs[0].edges {
+            fate.modified.clear();
+            fate.generated
+                .retain(|r| r.element.kind == ElementKind::Face);
+        }
+        for fate in &mut raw.inputs[0].vertices {
+            fate.generated.clear();
+        }
+        raw
+    }
+
+    #[test]
+    fn a_helixs_raw_history_is_paired_by_its_topology_into_its_rule() {
+        for (e, turns) in [(1, 1), (1, 4), (2, 3), (4, 4), (3, 30), (4, 1)] {
+            let want = history(e, turns);
+            assert_eq!(want.validate(1), Ok(()), "{e} edges, {turns} turns");
+            let raw = raw(&want);
+            assert_ne!(raw, want);
+            assert_eq!(
+                raw.paired_helix(turns),
+                Ok(want.clone()),
+                "{e} edges, {turns} turns"
+            );
+            assert_eq!(
+                raw.checked_helix(turns),
+                Ok(want),
+                "{e} edges, {turns} turns"
+            );
+        }
+        // Read as another number of turns, it's paired into a history the rule refuses, or not
+        // paired at all.
+        let raw = raw(&history(4, 3));
+        assert!(raw.checked_helix(2).is_err());
+        assert!(raw.checked_helix(4).is_err());
+    }
+
+    /// A change to one element's fate.
+    type Change<'a> = dyn Fn(&mut ElementFate) + 'a;
+
+    #[test]
+    fn a_raw_history_the_core_cant_pair_is_refused_saying_why() {
+        let good = raw(&history(4, 3));
+        let pair = |change: &dyn Fn(&mut History)| {
+            let mut h = good.clone();
+            change(&mut h);
+            h.paired_helix(3).map(|_| ()).unwrap_err()
+        };
+        let r = |kind, index, position| Reported {
+            element: ElementRef { kind, index },
+            position,
+        };
+        use ElementKind::{Edge, Face, Vertex};
+        assert_eq!(
+            good.paired_helix(0).map(|_| ()),
+            Err("a helix has a turn or more, not 0".to_owned())
+        );
+        assert_eq!(
+            pair(&|h| h.inputs.push(InputHistory::default())),
+            "the helix's history has 2 inputs, not the profile alone"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].faces.push(ElementFate::default())),
+            "the helix's profile has 2 faces, not one"
+        );
+        // The face's first and last faces, one each and not one face.
+        assert_eq!(
+            pair(&|h| h.inputs[0].faces[0].modified.clear()),
+            "the profile's face reports 0 first faces, not one"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].faces[0]
+                .generated
+                .retain(|r| r.element.kind != Face)),
+            "the profile's face reports 0 last faces, not one"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].faces[0].generated[0].element.index = 13),
+            "Face13 is both the first face and the last"
+        );
+        // Each edge: one face in each turn, nothing else.
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[1].kept = Some(2)),
+            "the profile's Edge2 reports its start, which the core reads from the result"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[1].modified = vec![r(Edge, 2, 1)]),
+            "the profile's Edge2 reports its start, which the core reads from the result"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[0].generated[0] = r(Edge, 5, 1)),
+            "the profile's Edge1 generates Edge5, but the helix's pipe gives it only faces"
+        );
+        assert_eq!(
+            pair(&|h| {
+                h.inputs[0].edges[0].generated.pop();
+            }),
+            "the profile's Edge1 generates 2 faces, not one in each of 3 turns"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[0].generated[2].position = 1),
+            "the profile's Edge1 generates Face9 at turn 1, not one face in each of turns 1 to 3"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[0].generated[2].position = 4),
+            "the profile's Edge1 generates Face9 at turn 4, not one face in each of turns 1 to 3"
+        );
+        // Each face reported once.
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[1].generated[0].element.index = 1),
+            "Face1 is reported for the profile's Edge2 in turn 1 and for another"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[1].generated[0].element.index = 13),
+            "Face13 is reported for the profile's Edge2 in turn 1 and for another"
+        );
+        assert_eq!(
+            pair(&|h| h.inputs[0].edges[1].generated[0].element.index = 14),
+            "Face14 is the last face, and reported for another"
+        );
+        // Each vertex: its start alone, a vertex at 1, the start of no other.
+        let changes: [(usize, &Change<'_>); 6] = [
+            (1, &|f: &mut ElementFate| f.kept = Some(1)),
+            (2, &|f: &mut ElementFate| f.modified.clear()),
+            (3, &|f: &mut ElementFate| f.modified[0].position = 2),
+            (4, &|f: &mut ElementFate| f.modified[0] = r(Edge, 4, 1)),
+            (1, &|f: &mut ElementFate| f.generated.push(r(Edge, 17, 1))),
+            (2, &|f: &mut ElementFate| f.modified.push(r(Vertex, 9, 1))),
+        ];
+        for (j, change) in changes {
+            assert_eq!(
+                pair(&|h| change(&mut h.inputs[0].vertices[j - 1])),
+                format!(
+                    "the profile's Vertex{j} reports more than its start, one vertex at position 1, which the core pairs from"
+                )
+            );
+        }
+        assert_eq!(
+            pair(&|h| h.inputs[0].vertices[3].modified[0].element.index = 2),
+            "Vertex2 is the start of both the profile's Vertex2 and its Vertex4"
+        );
+        // A start off the first face, or a vertex the walk reaches twice.
+        assert_eq!(
+            pair(&|h| h.inputs[0].vertices[3].modified[0].element.index = 5),
+            "the profile's Vertex4 starts at Vertex5, which isn't on the first face"
+        );
+    }
+
+    #[test]
+    fn a_topology_that_doesnt_give_one_element_for_a_pair_is_refused_naming_it() {
+        // 4 edges, 3 turns: faces 1–12 the sides (turn t's (t − 1)·4 + i), 13 the first, 14
+        // the last; edges 1–16 where the turns end (b·4 + i), 17–28 the vertices' sides;
+        // vertices 1–16.
+        let good = raw(&history(4, 3));
+        let pair = |change: &dyn Fn(&mut crate::Topology)| {
+            let mut h = good.clone();
+            change(&mut h.topology);
+            h.paired_helix(3).map(|_| ()).unwrap_err()
+        };
+        // Edge1's side in turn 1 and the first face share nothing, or two edges.
+        assert_eq!(
+            pair(&|t| t.face_edges[0].retain(|&e| e != 1)),
+            "Face1 and Face13 share 0 edges, not one, where the profile's Edge1 starts turn 1"
+        );
+        assert_eq!(
+            pair(&|t| t.face_edges[0].push(2)),
+            "Face1 and Face13 share 2 edges, not one, where the profile's Edge1 starts turn 1"
+        );
+        assert_eq!(
+            pair(&|t| t.face_edges[4].retain(|&e| e != 5)),
+            "Face5 and Face1 share 0 edges, not one, where the profile's Edge1 starts turn 2"
+        );
+        assert_eq!(
+            pair(&|t| t.face_edges[13].retain(|&e| e != 13)),
+            "Face9 and Face14 share 0 edges, not one, where the profile's Edge1 ends the last turn"
+        );
+        // A face the topology hasn't shares nothing.
+        assert_eq!(
+            pair(&|t| t.face_edges.truncate(12)),
+            "Face1 and Face13 share 0 edges, not one, where the profile's Edge1 starts turn 1"
+        );
+        // Vertex1's side in turn 1, edge 17: missing, doubled, a point, or on the first face.
+        assert_eq!(
+            pair(&|t| t.edge_vertices[16] = vec![2, 6]),
+            "the profile's Vertex1 has 0 sides in turn 1, not one"
+        );
+        assert_eq!(
+            pair(&|t| {
+                t.edge_vertices.push(vec![1, 7]);
+                t.face_edges[0].push(29);
+            }),
+            "the profile's Vertex1 has 2 sides in turn 1, not one"
+        );
+        assert_eq!(
+            pair(&|t| t.edge_vertices[16] = vec![1]),
+            "the profile's Vertex1's side in turn 1, Edge17, isn't an edge from Vertex1 to another vertex"
+        );
+        // The walk reaching a vertex twice: Vertex1's side in turn 1 ending where Vertex2's
+        // starts.
+        assert_eq!(
+            pair(&|t| t.edge_vertices[16] = vec![1, 2]),
+            "Vertex2 is where the profile's Vertex1 ends turn 1, and reported for another"
+        );
+        // The last turn ending off the last face: its edges 15 and 16 leaving out vertex 16.
+        assert_eq!(
+            pair(&|t| {
+                t.edge_vertices[14] = vec![15, 14];
+                t.edge_vertices[15] = vec![14, 13];
+            }),
+            "the profile's Vertex4 ends its last turn at Vertex16, which isn't on the last face"
+        );
     }
 
     fn fault(history: &History, turns: u32) -> String {

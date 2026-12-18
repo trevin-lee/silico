@@ -325,8 +325,16 @@ fn a_prism_and_a_turn_of_faces_have_the_real_kernels_counts_and_rule() {
                     fake_swept.history.result, real_swept.history.result,
                     "{what}"
                 );
-                assert_eq!(real_swept.history.sweep_fault(kind), None, "{what}");
-                assert_eq!(fake_swept.history.sweep_fault(kind), None, "{what}");
+                assert_eq!(
+                    real_swept.history.checked_sweep(kind).map(|_| ()),
+                    Ok(()),
+                    "{what}"
+                );
+                assert_eq!(
+                    fake_swept.history.checked_sweep(kind).map(|_| ()),
+                    Ok(()),
+                    "{what}"
+                );
                 if n == 1 && !turn {
                     let real_summary: ShapeSummary = done(real.submit(
                         real.generation(),
@@ -745,11 +753,12 @@ fn a_helix_has_the_real_kernels_counts_rule_measures_and_refusals() {
                 fake_swept.history.result, real_swept.history.result,
                 "{name}"
             );
-            assert_eq!(real_swept.history.helix_fault(turns), None, "{name}");
-            assert_eq!(fake_swept.history.helix_fault(turns), None, "{name}");
+            // Each raw history paired as the core pairs it, and checked by the helix's rule.
+            let real_paired = real_swept.history.checked_helix(turns).unwrap();
+            let fake_paired = fake_swept.history.checked_helix(turns).unwrap();
             assert_eq!(
-                helix_adjacency(&fake_swept.history),
-                helix_adjacency(&real_swept.history),
+                helix_adjacency(&fake_paired),
+                helix_adjacency(&real_paired),
                 "{name}: the elements by their roles"
             );
             if symmetric {

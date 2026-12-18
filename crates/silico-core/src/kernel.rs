@@ -1361,16 +1361,18 @@ fn read_built(inputs: usize) -> impl FnOnce(&'static str, Reply) -> Result<Built
     }
 }
 
-/// Reads a sweep's result: its history checked as any one-input operation's
-/// ([`read_built`]), and by the sweep's own rule ([`History::sweep_fault`]).
+/// Reads a sweep's result: its history, the worker's raw form, checked as any one-input
+/// operation's ([`read_built`]), then paired and checked by the sweep's own rule
+/// ([`History::checked_sweep`]); the raw history is kept, the pairs the running core's.
 fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(1);
     move |name, reply| {
         let built = read(name, reply)?;
-        match built.history.sweep_fault(kind) {
-            None => Ok(built),
-            Some(problem) => Err(broken_rule(name, "a sweep's", problem)),
-        }
+        built
+            .history
+            .checked_sweep(kind)
+            .map_err(|problem| broken_rule(name, "a sweep's", problem))?;
+        Ok(built)
     }
 }
 
@@ -1422,21 +1424,19 @@ fn broken_rule(name: &str, rule: &str, problem: String) -> Error {
     .with_suggestion("start a new kernel worker")
 }
 
-/// Reads a helix's result: its history checked as any one-input operation's
-/// ([`read_built`]), and by the helix's own rule for `turns` turns ([`History::helix_fault`]).
+/// Reads a helix's result: its history, the worker's raw form, checked as any one-input
+/// operation's ([`read_built`]), then paired by turn and checked by the helix's own rule for
+/// `turns` turns ([`History::checked_helix`]); the raw history is kept, the pairs the running
+/// core's.
 fn read_helix(turns: u32) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(1);
     move |name, reply| {
         let built = read(name, reply)?;
-        match built.history.helix_fault(turns) {
-            None => Ok(built),
-            Some(problem) => Err(Error::new(
-                ErrorCode::ProtocolError,
-                format!("the kernel worker sent a history that breaks the helix's rule for {name}"),
-            )
-            .with_cause(problem)
-            .with_suggestion("start a new kernel worker")),
-        }
+        built
+            .history
+            .checked_helix(turns)
+            .map_err(|problem| broken_rule(name, "the helix's", problem))?;
+        Ok(built)
     }
 }
 
