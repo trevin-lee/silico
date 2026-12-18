@@ -425,11 +425,15 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
             None => SketchPlane::Face(*model.frame(sketch_id)?),
         };
         let points = crate::hole::hole_points(sketch);
+        // None with no point, which the gate takes and the rebuild refuses
+        // (`hole::no_point`), so the read says why from the pattern, as a loft's of points.
+        if points.is_empty() {
+            return None;
+        }
         let mut sum = [0.0; 3];
         for point in &points {
             sum = add(sum, plane.place(solution.point(point)?));
         }
-        // One point at least: the gate refuses a hole with none (`hole::points_refused`).
         let n = points.len() as f64;
         let radius = diameter.mm() / 2.0;
         return Some((

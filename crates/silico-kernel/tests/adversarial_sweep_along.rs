@@ -19,7 +19,7 @@ use silico_kernel::{
     summarize, sweep_along, to_brep, translate,
 };
 use silico_protocol::{
-    MAX_FACE_CURVES, Operation, ShapeSummary, SweepOrientation, SweepPath, check_sweep,
+    MAX_SWEEP_PATH_CURVES, Operation, ShapeSummary, SweepOrientation, SweepPath, check_sweep,
 };
 
 use SweepOrientation::{Fixed, Follow};
@@ -214,8 +214,8 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
     for good in [-0.0, 0.0, 5e-324, f64::MAX] {
         assert!(check_sweep(&ok, good).is_ok(), "{good:?}");
     }
-    // A path of as many curves as a profile may have is taken; one more is refused, naming
-    // the path.
+    // A path of a hundred curves is taken; one more is refused, naming the path (the sweep's
+    // cap, MAX_SWEEP_PATH_CURVES, docs/ports/sweep.md, section 7, *The kernel's caps*).
     let chain = |n: usize| {
         path(
             SketchPlane::Xz,
@@ -224,16 +224,11 @@ fn the_requests_check_takes_and_refuses_its_edge_values() {
                 .collect(),
         )
     };
-    assert!(check_sweep(&chain(MAX_FACE_CURVES), 0.0).is_ok());
-    let error = check_sweep(&chain(MAX_FACE_CURVES + 1), 0.0).unwrap_err();
+    assert_eq!(MAX_SWEEP_PATH_CURVES, 100);
+    assert!(check_sweep(&chain(100), 0.0).is_ok());
+    let error = check_sweep(&chain(101), 0.0).unwrap_err();
     assert_eq!(error.parameter, "path");
-    assert_eq!(
-        error.message,
-        format!(
-            "a path may have at most {MAX_FACE_CURVES} curves, got {}",
-            MAX_FACE_CURVES + 1
-        )
-    );
+    assert_eq!(error.message, "a path may have at most 100 curves, got 101");
     // A joint an ulp apart is refused; one that differs only in a zero's sign is the same
     // point.
     let gap = path(
@@ -777,6 +772,54 @@ fn the_fake_refuses_what_the_kernel_refuses_of_a_path_in_the_profiles_plane() {
             "{orientation:?}: the fake's {} against the kernel's {}",
             fake.message(),
             real.message()
+        );
+    }
+}
+
+#[test]
+fn the_fake_refuses_what_the_kernel_refuses_past_the_sweeps_caps() {
+    // The core's tests rebuild sweeps on the fake: past the kernel's caps it must refuse as
+    // the kernel does, the same code, parameter, and words (docs/ports/sweep.md, section 7,
+    // *The kernel's caps*): a 101-gon along 10 lines, 1010 side faces, and a 501-gon along
+    // one.
+    let gon = |n: usize| {
+        let at = |k: usize| {
+            let a = 2.0 * PI * (k % n) as f64 / n as f64;
+            [5.0 * libm::cos(a), 5.0 * libm::sin(a)]
+        };
+        regions(
+            SketchPlane::Xy,
+            (0..n).map(|k| line(at(k), at(k + 1))).collect(),
+            Vec::new(),
+        )
+    };
+    let up_by = |m: usize| {
+        path(
+            SketchPlane::Xz,
+            (0..m)
+                .map(|i| line([0.0, i as f64], [0.0, (i + 1) as f64]))
+                .collect(),
+        )
+    };
+    for (n, m, parameter) in [(101, 10, "path"), (501, 1, "faces")] {
+        let faces = on_the_fake(silico_core::kernel::KernelRequest::make_faces(&gon(n)).unwrap())
+            .unwrap()
+            .shape;
+        let Err(fake) = on_the_fake(
+            silico_core::kernel::KernelRequest::sweep_along(&faces, &up_by(m), Follow, 0.0)
+                .unwrap(),
+        ) else {
+            panic!("{n} × {m}: the fake swept past the caps");
+        };
+        let mut k = kernel();
+        let real = through_core(&mut k, &gon(n), &up_by(m), Follow, 0.0)
+            .expect_err("the kernel swept past the caps");
+        assert_eq!(real.code(), ErrorCode::InvalidInput, "{n} × {m}");
+        assert_eq!(real.parameter(), Some(parameter), "{n} × {m}");
+        assert_eq!(
+            (fake.code(), fake.parameter(), fake.message()),
+            (real.code(), real.parameter(), real.message()),
+            "{n} × {m}"
         );
     }
 }

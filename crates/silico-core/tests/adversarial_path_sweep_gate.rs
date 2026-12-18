@@ -1,7 +1,8 @@
-//! Break-it for the sweep's gate (`silico_core::path::gate_refusal`, the sweep arms of
-//! `document::validate`, `chain`, and `suppression`): paths a confused agent or a corrupted
-//! file writes. The gate reads no chain (a branch, pieces: the rebuild's, M6.S4's review),
-//! so every expectation here is that it takes them, or refuses a path of no curve.
+//! Break-it for the sweep's gate (the sweep arms of `document::validate`, `chain`, and
+//! `suppression`): paths a confused agent or a corrupted file writes. The gate reads no
+//! chain (a branch, pieces: the rebuild's, M6.S4's review), nor whether a path has a curve
+//! that isn't construction (the rebuild's too, Fable's ruling FQ1b), so every expectation
+//! here is that it takes them.
 
 use std::time::Duration;
 
@@ -123,10 +124,9 @@ proptest! {
 
     /// Lines between random points of a circle (no two at one place, none of zero length),
     /// some construction, written in a random order, branching and in pieces as they fall:
-    /// the gate takes every path with a curve that isn't construction, and refuses the rest
-    /// once, at `path`, for having none.
+    /// the gate takes every one, those of construction alone too.
     #[test]
-    fn the_gate_refuses_a_path_for_having_no_curve_and_for_nothing_else_of_its_chain(
+    fn the_gate_refuses_a_path_for_nothing_of_its_chain_nor_for_having_no_curve(
         (n, lines, order) in graphs()
     ) {
         let points: Vec<String> = (0..n)
@@ -143,19 +143,7 @@ proptest! {
             })
             .collect();
         let problems = problems(&along(&points, &written, &[]));
-        if lines.iter().all(|l| l.2) {
-            prop_assert_eq!(problems.len(), 1, "{:#?}", problems);
-            prop_assert_eq!(problems[0].code(), ErrorCode::InvalidInput);
-            prop_assert_eq!(problems[0].feature(), Some("e0000001"));
-            prop_assert_eq!(problems[0].parameter(), Some("path"));
-            prop_assert!(
-                problems[0].message().contains("has no curve but construction"),
-                "{}",
-                problems[0].message()
-            );
-        } else {
-            prop_assert!(problems.is_empty(), "{:#?}", problems);
-        }
+        prop_assert!(problems.is_empty(), "{:#?}", problems);
     }
 }
 

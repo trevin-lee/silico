@@ -418,9 +418,10 @@ fn one_arc_from_the_profiles_plane_back_down_through_the_profile() {
     // is at least sqrt 18 from it), and a rigid turn of it about the axis through the arc's
     // 143.13 degrees is an embedded solid (in each slice y = const the disc is a segment at
     // height 3 over the axis, one point at each radius). Silico refuses it, structured,
-    // naming the arc ("reaches 10 mm toward its centre, past the arc's axis: the sweep would
-    // cross itself": the rule measures reach in the profile's plane, and the disc, beyond
-    // the axis's x, moves down, against the way the path leaves the plane). FreeCAD places
+    // naming the arc ("reaches 5 mm past the arc's axis, where it would move backward
+    // through its own plane": the disc reaches x 1, the axis is at x −4, and the disc,
+    // beyond the axis's x, moves down, against the way the path leaves the plane: Fable's
+    // ruling FQ1a, a recorded parity gap). FreeCAD places
     // the disc where the path meets the plane nearest its centre, the origin, and builds the
     // turn from -106.26 to 36.87 degrees: 4 pi theta, its centre by hand. Held as each does.
     let theta = PI - libm::atan(0.75);
@@ -455,7 +456,10 @@ fn one_arc_from_the_profiles_plane_back_down_through_the_profile() {
             assert_eq!(e.code(), silico_core::ErrorCode::InvalidInput, "{e:?}");
             let text = format!("{e:?}");
             assert!(
-                text.contains("aa000001") && text.contains("past the arc's axis"),
+                text.contains("aa000001")
+                    && text.contains(
+                        "reaches 5 mm past the arc's axis, where it would move backward through its own plane"
+                    ),
                 "{text}"
             );
         }
@@ -475,6 +479,98 @@ fn one_arc_from_the_profiles_plane_back_down_through_the_profile() {
             (f[k] - centre[k]).abs() < 1e-5,
             "FreeCAD's centre {f:?} against the turn's {centre:?}"
         );
+    }
+}
+
+#[test]
+fn a_square_wholly_past_its_arcs_axis_s12d() {
+    // S12d (the M6 milestone review's port case, Fable's ruling FQ1a): the square x 25 to 29,
+    // y −2 to 2 on xy, along the quarter arc r 20 on xz about (20, 0, 0) from the origin up
+    // to (20, 0, 20). The square lies wholly past the arc's axis (x 20), so turned rigidly
+    // about it every point moves down, backward through its plane, and the turn sweeps the
+    // quarter annulus r 5 to 9 below the plane. Silico refuses it, naming the arc ("reaches
+    // 9 mm past the arc's axis", 29 − 20); FreeCAD builds it valid: a recorded parity gap
+    // (docs/ports/sweep.md, section 2). By hand: Pappus, 16 · 7 · π/2 = 56π; the quarter
+    // annulus's centroid 4/(3 · π/2) · (9³ − 5³)/(9² − 5²) = 302/(21π) from the axis along
+    // +x and down −z; the box [20, −2, −9] to [29, 2, 0].
+    let volume = 56.0 * PI;
+    let off = 302.0 / (21.0 * PI);
+    let centre = [20.0 + off, 0.0, -off];
+    let corners = [(25.0, -2.0), (29.0, -2.0), (29.0, 2.0), (25.0, 2.0)];
+    let cases = loaded(json!([
+        {
+            "id": "s0000001", "type": "sketch", "v": 1, "name": "square_past_axis", "plane": "xy",
+            "points": corners
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, y))| point(&format!("pa00000{}", i + 1), x, y, false))
+                .collect::<Vec<_>>(),
+            "lines": (0..4)
+                .map(|i| json!({
+                    "id": format!("na00000{}", i + 1),
+                    "from": format!("pa00000{}", i + 1),
+                    "to": format!("pa00000{}", (i + 1) % 4 + 1),
+                    "construction": false
+                }))
+                .collect::<Vec<_>>(),
+            "circles": [], "arcs": [], "constraints": []
+        },
+        {
+            "id": "s0000002", "type": "sketch", "v": 1, "name": "quarter_r20", "plane": "xz",
+            "points": [
+                point("pa000001", 20.0, 0.0, false), point("pa000002", 20.0, 20.0, false),
+                point("pa000003", 0.0, 0.0, false)
+            ],
+            "lines": [], "circles": [],
+            "arcs": [{"id": "aa000001", "center": "pa000001", "start": "pa000002", "end": "pa000003", "construction": false}],
+            "constraints": []
+        },
+        {
+            "id": "e0000001", "type": "sweep", "v": 1, "name": "wholly_past_axis",
+            "sketch": "s0000001", "path": "s0000002", "orientation": "follow",
+            "note": format!(
+                "Refused by Silico: a recorded parity gap. Expected: volume {volume}; center {} 0 {}.",
+                centre[0], centre[2]
+            )
+        }
+    ]));
+    let found = ours(&cases);
+    match found.iter().find(|(n, _)| n == "wholly_past_axis") {
+        Some((_, Ours::Failed(e))) => {
+            assert_eq!(e.code(), silico_core::ErrorCode::InvalidInput, "{e:?}");
+            assert_eq!(e.parameter(), Some("path"), "{e:?}");
+            assert_eq!(e.elements(), ["s0000002.sketch.Edge.aa000001"], "{e:?}");
+            assert!(
+                e.message().contains(
+                    "(radius 20 mm), reaches 9 mm past the arc's axis, where it would move backward through its own plane"
+                ),
+                "{e:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let Outcome::Built(freecad) = theirs(&cases, "wholly_past_axis") else {
+        panic!("FreeCAD didn't build it");
+    };
+    assert!(freecad.valid, "{freecad:?}");
+    assert!(
+        near(freecad.volume, volume, 1e-6),
+        "{freecad:?} against {volume}"
+    );
+    let f = freecad.center.unwrap();
+    for k in 0..3 {
+        assert!(
+            (f[k] - centre[k]).abs() < 1e-5,
+            "FreeCAD's centre {f:?} against the turn's {centre:?}"
+        );
+    }
+    let [low, high] = freecad.bounds.unwrap();
+    for (got, want) in low
+        .iter()
+        .chain(&high)
+        .zip([20.0, -2.0, -9.0, 29.0, 2.0, 0.0])
+    {
+        assert!((got - want).abs() < 1e-6, "FreeCAD's box {low:?} {high:?}");
     }
 }
 

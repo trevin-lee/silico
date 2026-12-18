@@ -34933,6 +34933,83 @@ fn construction_on_selected_curves_with_the_palettes_construction_on_leaves_it_o
     assert_eq!(never_waits::waits(), 0);
 }
 
+// ---- A sweep's path edited to nothing to follow (Fable's ruling FQ1b) ---------------------
+
+/// A disc r 2 on xy, "Profile" (s0000001), swept up "Path" (s0000002), its one line na000001
+/// on xz from pa000001 at the origin to pa000002 (0, 50): S3 of docs/ports/sweep.md.
+const SWEPT_UP: &str = r#"{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "features": [
+    {"id": "s0000001", "type": "sketch", "v": 1, "name": "Profile", "plane": "xy", "points": [{"id": "pc000001", "x": 0, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "cc000001", "center": "pc000001", "radius": 2, "construction": false}], "arcs": [], "constraints": []},
+    {"id": "s0000002", "type": "sketch", "v": 1, "name": "Path", "plane": "xz", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 0, "y": 50, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}], "circles": [], "arcs": [], "constraints": []},
+    {"id": "e0000001", "type": "sweep", "v": 1, "name": "Sweep", "sketch": "s0000001", "path": "s0000002", "orientation": "follow"}
+  ]
+}
+"#;
+
+/// [`SWEPT_UP`] opened, the sweep built, and its path's sketch edited (Edit Sketch from the
+/// browser), its one line selected.
+fn path_line_selected(f: &Fixture) -> AppHarness {
+    let (mut h, _) = f.opened("swept.silico", SWEPT_UP);
+    step_until(&mut h, "its sketches", |h| shows(h, "Browser", "Path"));
+    settled(&mut h);
+    assert_eq!(showing(&h, "Timeline", "error"), None);
+    double_click(&mut h, "Browser", "Path");
+    step_until(&mut h, "sketch mode", |h| sketch_mode(h).is_some());
+    sketch_read(&mut h);
+    select_member(&mut h, "na000001", silico_core::document::ElementKind::Line);
+    h
+}
+
+/// The edit taken (no refusal said), sketch mode finished, and the sweep marked failed on
+/// the timeline.
+fn assert_taken_and_the_sweep_marked(f: &Fixture, mut h: AppHarness) {
+    settled(&mut h);
+    assert_eq!(h.state().tabs()[0].message, None);
+    leave_sketch(&mut h, true);
+    step_until(&mut h, "the sweep's mark", |h| {
+        showing(h, "Timeline", "error").is_some_and(|text| text == "error")
+    });
+    // The core says why: the path's sketch makes no path.
+    let text = text_of(&f.sessions, &h);
+    assert!(
+        core_says(f, &text, "e0000001")
+            .contains("sweep e0000001 follows sketch s0000002, which makes no path"),
+        "{}",
+        core_says(f, &text, "e0000001")
+    );
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn construction_on_a_sweeps_only_path_line_is_taken_and_the_timeline_marks_the_sweep_failed() {
+    let f = fixture();
+    let mut h = path_line_selected(&f);
+    press_x(&mut h);
+    settled(&mut h);
+    let path = sketch_of_text(&f, &h, "s0000002");
+    assert!(path.lines.iter().all(|l| l.construction), "{path:?}");
+    assert_taken_and_the_sweep_marked(&f, h);
+}
+
+#[test]
+fn delete_of_a_sweeps_only_path_line_is_taken_and_the_timeline_marks_the_sweep_failed() {
+    let f = fixture();
+    let mut h = path_line_selected(&f);
+    h.key_press(eframe::egui::Key::Delete);
+    step(&mut h);
+    settled(&mut h);
+    assert!(sketch_of_text(&f, &h, "s0000002").lines.is_empty());
+    assert!(
+        h.state().tabs()[0]
+            .sent
+            .contains(&Sent::SketchEdit("sketch_remove"))
+    );
+    assert_taken_and_the_sweep_marked(&f, h);
+}
+
 // ---- The lean review of 453ccfd8 and f89d73c7 ----
 
 /// As [`counting`], but a length of 97 mm or 98 mm disagrees with the others (in conflict,
