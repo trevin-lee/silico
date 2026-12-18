@@ -5538,10 +5538,9 @@ mod tests {
         );
     }
 
-    /// A square swept round one circle: its vertex's one rail starts and ends at that vertex
-    /// (one end); a rail with that end and another is refused as not coming back.
-    #[test]
-    fn a_one_curve_rings_rail_with_two_ends_is_refused() {
+    /// A square swept round one circle, paired: its first vertex's one rail, which starts and
+    /// ends at that vertex (its one end, v), and another of the result's vertices, w.
+    fn ring_rail() -> (History, usize, u32, u32) {
         let ring = SweepPath {
             plane: SketchPlane::Xy,
             curves: vec![Curve::Circle {
@@ -5579,14 +5578,40 @@ mod tests {
         let ends = paired.topology.edge_vertices[rail - 1].clone();
         assert_eq!(ends.len(), 1, "{ends:?}");
         let (v, w) = (ends[0], ends[0] % paired.result.vertices + 1);
-        let mut h = paired.clone();
-        h.topology.edge_vertices[rail - 1] = vec![v, w];
+        assert_ne!(v, w);
+        (paired, rail, v, w)
+    }
+
+    /// The one-curve ring's rail given these ends: refused as not coming back to its vertex.
+    fn ring_rail_refused(ends: Vec<u32>) {
+        let (paired, rail, v, _) = ring_rail();
+        let mut h = paired;
+        h.topology.edge_vertices[rail - 1] = ends.clone();
         assert_eq!(
             h.path_sweep_fault(true),
             Some(format!(
                 "the profile's Vertex1 has its last rail, Edge{rail}, not from Vertex{v} back to Vertex{v}"
-            ))
+            )),
+            "{ends:?}"
         );
+    }
+
+    /// A square swept round one circle: its vertex's one rail starts and ends at that vertex
+    /// (one end); a rail with that end and another, either way round, is refused as not
+    /// coming back.
+    #[test]
+    fn a_one_curve_rings_rail_with_two_ends_is_refused() {
+        let (_, _, v, w) = ring_rail();
+        ring_rail_refused(vec![v, w]);
+        ring_rail_refused(vec![w, v]);
+    }
+
+    /// The ring's rail a point at another of the result's vertices: one end, but not its
+    /// vertex's, so refused (a check of one end alone, not which, would take it).
+    #[test]
+    fn a_one_curve_rings_rail_a_point_at_another_vertex_is_refused() {
+        let (_, _, _, w) = ring_rail();
+        ring_rail_refused(vec![w]);
     }
 
     /// A rail with the right end but the wrong start, on an open path and on a closed one's
