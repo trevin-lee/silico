@@ -103,8 +103,9 @@ impl History {
     ///
     /// each at its place from 1 in element order. Smoothed, the history is as sent: OCCT's
     /// own answers. What's wrong with a ruled raw form, if the core can't pair it: a section's
-    /// edge or vertex that reports what it became, which the core reads from the result. That
-    /// the pairs keep the loft's rule is [`History::loft_fault`]'s to say.
+    /// edge or vertex that reports what it became, which the core reads from the result, or a
+    /// result element two section elements keep. That the pairs keep the loft's rule is
+    /// [`History::loft_fault`]'s to say.
     pub fn paired_loft(&self, ruled: bool) -> Result<History, String> {
         if !loft_built_ruled(ruled, self.inputs.len()) {
             return Ok(self.clone());
@@ -135,6 +136,9 @@ impl History {
             }
             kept_edges.extend(input.edges.iter().filter_map(|f| f.kept));
         }
+        // No element kept twice, so no wall or side is paired more than once for each section
+        // element that bounds it: the pairs are bounded by the topology's lists.
+        self.loft_keepers()?;
         let edge_faces = holders(&self.topology.face_edges);
         let vertex_edges = holders(&self.topology.edge_vertices);
         let held = |by: &BTreeMap<u32, BTreeSet<u32>>, element: u32, less: &BTreeSet<u32>| {
@@ -160,6 +164,31 @@ impl History {
             }
         }
         Ok(paired)
+    }
+
+    /// Each result edge and vertex a section keeps, and which section's element keeps it; or
+    /// the first kept by two section elements, which no loft's history has. [`History::paired_loft`]
+    /// asks it before pairing, so each kept element is paired once and the pairs are bounded
+    /// by the topology's lists, however many section elements a reply says keep one element.
+    fn loft_keepers(&self) -> Result<[BTreeMap<u32, Source>; 2], String> {
+        let mut keepers: [BTreeMap<u32, Source>; 2] = [BTreeMap::new(), BTreeMap::new()];
+        for (k, input) in self.inputs.iter().enumerate() {
+            for ((word, fates), kept_by) in [("Edge", &input.edges), ("Vertex", &input.vertices)]
+                .into_iter()
+                .zip(keepers.iter_mut())
+            {
+                for (i, fate) in (1u32..).zip(fates.iter()) {
+                    let Some(kept) = fate.kept else { continue };
+                    if let Some(&(j, l)) = kept_by.get(&kept) {
+                        return Err(format!(
+                            "{word}{kept} is kept by both section {j}'s {word}{l} and section {k}'s {word}{i}"
+                        ));
+                    }
+                    kept_by.insert(kept, (k, i));
+                }
+            }
+        }
+        Ok(keepers)
     }
 
     /// What's wrong with a loft's paired history ([`History::paired_loft`]), if anything, for
@@ -312,25 +341,10 @@ impl History {
                 }
             }
         }
-        // Each result element a section keeps, and which.
-        let mut keepers: [BTreeMap<u32, Source>; 2] = [BTreeMap::new(), BTreeMap::new()];
-        for (k, input) in self.inputs.iter().enumerate() {
-            for ((word, fates), kept_by) in [("Edge", &input.edges), ("Vertex", &input.vertices)]
-                .into_iter()
-                .zip(keepers.iter_mut())
-            {
-                for (i, fate) in (1u32..).zip(fates.iter()) {
-                    let Some(kept) = fate.kept else { continue };
-                    if let Some(&(j, l)) = kept_by.get(&kept) {
-                        return Some(format!(
-                            "{word}{kept} is kept by both section {j}'s {word}{l} and section {k}'s {word}{i}"
-                        ));
-                    }
-                    kept_by.insert(kept, (k, i));
-                }
-            }
-        }
-        let [kept_edges, kept_vertices] = keepers;
+        let [kept_edges, kept_vertices] = match self.loft_keepers() {
+            Ok(keepers) => keepers,
+            Err(fault) => return Some(fault),
+        };
         if let Some(v) = (1..=self.result.vertices).find(|v| !kept_vertices.contains_key(v)) {
             return Some(format!("Vertex{v} is kept by no section's vertex"));
         }
