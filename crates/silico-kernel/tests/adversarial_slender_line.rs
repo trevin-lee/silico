@@ -361,12 +361,15 @@ fn a_side_rising_under_the_tolerance_is_built_as_the_plane_occt_makes_of_it() {
     // h = 5e-8, a whole turn about the y axis. By hand, the true solid is the cylinder
     // π r² t and, over it, a cone π r² h / 3 (the top rising to the axis) or a cylinder of
     // height h less that cone, 2 π r² h / 3 (the top falling to it).
-    //   - Rising, walked from the rim (the corners counter-clockwise): the plane at the
-    //     rim's height t, and the solid measures as the cylinder π r² t, the cone short.
-    //   - Rising, walked from the axis (the same profile mirrored across the axis): the
-    //     plane at the apex, and the solid measures right, π r² t + π r² h / 3.
-    //   - Falling, walked from the rim: the plane at the rim's height t + h, and the solid
-    //     measures as that cylinder, π r² (t + h), a cone over the true π r² t + 2π r² h / 3.
+    // The core walks every outer loop counter-clockwise, whatever order the file gives its
+    // corners, so on the +x side the top is walked from the rim and on the −x side from the
+    // axis. With the plane at y_p and the wall up to H, the faces meet only to within h, and
+    // the divergence theorem gives the measure π r² (y_p + 2H) / 3:
+    //   - Rising, walked from the rim: y_p = H = t, the cylinder π r² t, the cone short.
+    //   - Rising, mirrored onto −x (its corners clockwise in the file), walked from the
+    //     axis: y_p = t + h, H = t, π r² t + π r² h / 3, right.
+    //   - Falling, walked from the rim: y_p = H = t + h, the cylinder π r² (t + h), a cone
+    //     over the true π r² t + 2π r² h / 3.
     // The cone, 1.309e-6 mm³, is 1.7e-5 of the disc, so each is told from the others far
     // beyond the 1e-9 the measure is held to.
     let (r, t, h) = (5.0_f64, 1e-3_f64, 5e-8_f64);
@@ -380,8 +383,8 @@ fn a_side_rising_under_the_tolerance_is_built_as_the_plane_occt_makes_of_it() {
             cylinder,
         ),
         (
-            "rising, walked from the axis",
-            [[0.0, 0.0], [0.0, t + h], [-r, t], [-r, 0.0]],
+            "rising, mirrored, walked from the axis",
+            [[0.0, 0.0], [-r, 0.0], [-r, t], [0.0, t + h]],
             cylinder + cone,
         ),
         (
