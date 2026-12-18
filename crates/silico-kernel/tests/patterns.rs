@@ -680,6 +680,35 @@ fn a_grids_chamfered_copies_follow_its_directions_swapped_and_break_with_one_dro
 }
 
 #[test]
+fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped() {
+    // ARCHITECTURE.md, *Topological naming* (Fable, 2026-12-17): a direction is a place in
+    // `directions`. In the 3 × 3 grid of the test above, 40 along x by 20 along y from the
+    // corner hole at (−40, −20), `C1` is one step along x, at (0, −20); with direction 1
+    // dropped, the one left y, `C1` is one step along y, at (−40, 0), and a chamfer on its
+    // rim follows it there and builds, removing the same.
+    let grid = [
+        direction("x", "spacing", "40", 3),
+        direction("y", "spacing", "20", 3),
+    ];
+    let model = built(&plate(&grid, &[rim("1")]));
+    let away = summary(&model, "t0000001").volume - summary(&model, "c0000001").volume;
+    assert_close("in the grid", away, chamfered_away(), 1e-6);
+    let centre = rim_centre(&model, "t0000001", &rim("1"));
+    assert!(centre[0].abs() < 1e-12, "{centre:?}");
+    assert_close("y in the grid", centre[1], -20.0, 1e-12);
+    let dropped = [grid[1].clone()];
+    let model = built(&plate(&dropped, &[rim("1")]));
+    let Some(FeatureOutcome::Built { .. }) = model.outcome(&id("c0000001")) else {
+        panic!("{:?}", model.outcome(&id("c0000001")));
+    };
+    let away = summary(&model, "t0000001").volume - summary(&model, "c0000001").volume;
+    assert_close("along y", away, chamfered_away(), 1e-6);
+    let centre = rim_centre(&model, "t0000001", &rim("1"));
+    assert_close("x along y", centre[0], -40.0, 1e-12);
+    assert!(centre[1].abs() < 1e-12, "{centre:?}");
+}
+
+#[test]
 fn a_pattern_rebuilt_on_another_engine_is_the_same_byte_for_byte() {
     // Section 9: placements from the integers, names from the tool's map and the step's
     // history: two engines, two pools, the same shape, measures, and names.
