@@ -17,7 +17,9 @@ use crate::history::{ElementFate, ElementKind, ElementRef, History, Reported};
 /// Whether a loft of `sections` sections, asked `ruled` or not, is built ruled: asked so, or
 /// of two sections, which OCCT rules however it's asked (docs/ports/loft.md, §2). The one
 /// statement of it: the worker tells the bridge, and the core's reader, naming, and the fake
-/// kernel pair and check a loft's history by it.
+/// kernel pair and check a loft's history by it. Names are another matter: naming picks a
+/// wall's and a side's name by the `ruled` the document asks (docs/design/m2.7-naming.md,
+/// N14), so a smoothed square to a point keeps its smooth names though OCCT rules it.
 pub fn loft_built_ruled(ruled: bool, sections: usize) -> bool {
     ruled || sections == 2
 }
@@ -163,11 +165,12 @@ impl History {
     /// What's wrong with a loft's paired history ([`History::paired_loft`]), if anything, for
     /// a loft asked `ruled` and `closed`, its sections the history's inputs, as
     /// docs/ports/loft.md, §3 and §7 (*As built*), have it. It has two sections or more, each
-    /// a face (one face, its loops' edges and vertices) or a point (one vertex); no section
-    /// element is
-    /// modified but an open loft's first face, which is modified into one face, the first end
-    /// face, and generates nothing; its last face generates one face, the last end face; no
-    /// other face reports anything, and no section's face is kept. A face's edges generate
+    /// a face (one face, its loops' edges and vertices) or a point (one vertex), a point only
+    /// first or last, never in a closed loft, and not every section one, as
+    /// [`check_loft`](crate::check_loft) asks of a request; no section element is modified but an open loft's first face, which is
+    /// modified into one face, the first end face, and generates nothing; its last face
+    /// generates one face, the last end face; no other face reports anything, and no
+    /// section's face is kept. A face's edges generate
     /// faces only, and its vertices edges only. The result is one solid, with no whole-shape
     /// ends, and every vertex is kept by one section element.
     ///
@@ -218,6 +221,19 @@ impl History {
                     "section {k} has {f} faces, {e} edges, and {v} vertices, neither one face's nor a point's"
                 ));
             }
+        }
+        if let Some(k) = (1..n - 1).find(|&k| point(k)) {
+            return Some(format!(
+                "section {k} is a point, but only a loft's first or last section may be"
+            ));
+        }
+        if let Some(k) = (0..n).find(|&k| closed && point(k)) {
+            return Some(format!(
+                "section {k} is a point, but a closed loft's sections are faces"
+            ));
+        }
+        if (0..n).all(point) {
+            return Some("every section is a point, but a loft has a face among them".to_owned());
         }
         // Each section's face: the ends it reports.
         let mut first_end = None;
@@ -836,6 +852,41 @@ mod tests {
                 two_squares(),
                 true,
                 Box::new(|h| h.inputs[0].faces.push(ElementFate::default())),
+            ),
+            (
+                "section 0 has 1 faces, 4 edges, and 0 vertices, neither one face's nor a point's",
+                two_squares(),
+                true,
+                Box::new(|h| h.inputs[0].vertices.clear()),
+            ),
+            (
+                "section 0 has 1 faces, 0 edges, and 4 vertices, neither one face's nor a point's",
+                two_squares(),
+                true,
+                Box::new(|h| h.inputs[0].edges.clear()),
+            ),
+            (
+                "section 1 is a point, but only a loft's first or last section may be",
+                three_smoothed(),
+                false,
+                Box::new(|h| {
+                    let middle = &mut h.inputs[1];
+                    middle.faces.clear();
+                    middle.edges.clear();
+                    middle.vertices.truncate(1);
+                }),
+            ),
+            (
+                "every section is a point, but a loft has a face among them",
+                two_squares(),
+                true,
+                Box::new(|h| {
+                    for (k, section) in h.inputs.iter_mut().enumerate() {
+                        section.faces.clear();
+                        section.edges.clear();
+                        section.vertices = vec![fate(Some(k as u32 + 1), Vec::new())];
+                    }
+                }),
             ),
             (
                 "section 0's face is kept as Face1, which no loft's is",

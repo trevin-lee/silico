@@ -128,6 +128,8 @@ impl ElementMap {
             return builder.map;
         };
         let lofted = &lofted;
+        // Paired by how OCCT built it, but named by how the document asks (N14): a smoothed
+        // square to a point is built ruled and keeps its smooth names.
         let namer = Namer::new(sections, ruled, closed);
         // Each result element, and the section elements the history reports it from.
         let mut from: BTreeMap<ElementRef, BTreeSet<(usize, Part, bool)>> = BTreeMap::new();

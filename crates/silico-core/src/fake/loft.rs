@@ -353,6 +353,7 @@ pub(super) fn lofted(sections: &[Section], ruled: bool, closed: bool) -> Lofted 
 /// where its section is an end, and a point's vertex kept and generating its side edges (never
 /// its apex edges, which OCCT's `Generated` doesn't give).
 fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
+    // Smoothed, the one row the walls and sides lie in.
     let rows = at.rows_of(k);
     match section {
         Section::Face(regions) => {
@@ -364,7 +365,10 @@ fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
                     generated: if at.ruled {
                         Vec::new()
                     } else {
-                        reported(ElementRef::face, &[at.wall(0, c)])
+                        reported(
+                            ElementRef::face,
+                            &rows.iter().map(|&row| at.wall(row, c)).collect::<Vec<_>>(),
+                        )
                     },
                 })
                 .collect();
@@ -375,7 +379,10 @@ fn input(at: &Numbers, k: usize, section: &Section) -> InputHistory {
                     generated: if at.ruled {
                         Vec::new()
                     } else {
-                        reported(ElementRef::edge, &[at.side(0, c)])
+                        reported(
+                            ElementRef::edge,
+                            &rows.iter().map(|&row| at.side(row, c)).collect::<Vec<_>>(),
+                        )
                     },
                 })
                 .collect();
@@ -789,8 +796,17 @@ mod tests {
                 sections.push(Section::Point([0.0, 0.0, 30.0]));
             }
             let (made, checked) = paired(&sections, ruled, closed);
+            // The fake's own numbering, held to the result's boundaries here and the core's
+            // pairing held to it above, so neither checks the pairing by its own algorithm.
+            let at = Numbers::of(&sections, ruled, closed);
+            let numbered: Vec<InputHistory> = sections
+                .iter()
+                .enumerate()
+                .map(|(k, section)| by_numbers(&at, k, section))
+                .collect();
+            assert_eq!(checked.inputs, numbered, "{what}");
             let topology = &made.topology;
-            for (k, input) in checked.inputs.iter().enumerate() {
+            for (k, input) in numbered.iter().enumerate() {
                 let ends: Vec<u32> = input
                     .faces
                     .iter()
