@@ -453,9 +453,12 @@ impl History {
     /// wherever OCCT gives one, and its sides `generated`. Where an element's end is its
     /// start, the same element of the result (an edge or a vertex on a revolution's axis,
     /// which the turn leaves where it is, or a whole turn's seam), it's reported once, as its
-    /// start: the end is dropped. Nothing else changes, and nothing in the raw form keeps it
-    /// from being paired; that the pairs keep the sweep's rule is [`History::sweep_fault`]'s
-    /// to say. Each list's work is bounded by its own length.
+    /// start: the end is dropped, where it's the element's one start, its one `generated`
+    /// element of its own kind, and at position 1, as OCCT's one `LastShape` is. Anything else
+    /// is left as sent, for [`History::sweep_fault`] to refuse (a second end that is the start
+    /// isn't hidden). Nothing in the raw form keeps it from being paired; that the pairs keep
+    /// the sweep's rule is [`History::sweep_fault`]'s to say. Each list's work is bounded by
+    /// its own length.
     pub fn paired_sweep(&self) -> History {
         let mut paired = self.clone();
         for input in &mut paired.inputs {
@@ -465,9 +468,20 @@ impl History {
                 .chain(&mut input.edges)
                 .chain(&mut input.vertices)
             {
-                let starts: BTreeSet<crate::ElementRef> =
-                    fate.modified.iter().map(|r| r.element).collect();
-                fate.generated.retain(|r| !starts.contains(&r.element));
+                let [start] = fate.modified.as_slice() else {
+                    continue;
+                };
+                let mut ends = fate
+                    .generated
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.element.kind == start.element.kind);
+                if let (Some((at, end)), None) = (ends.next(), ends.next())
+                    && end.element == start.element
+                    && end.position == 1
+                {
+                    fate.generated.remove(at);
+                }
             }
         }
         paired

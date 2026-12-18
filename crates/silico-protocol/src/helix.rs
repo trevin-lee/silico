@@ -276,6 +276,11 @@ impl History {
                 self.result.solids
             ));
         }
+        if turns > MAX_HELIX_TURNS {
+            return Some(format!(
+                "the helix's history is read as {turns} turns, more than the kernel builds ({MAX_HELIX_TURNS})"
+            ));
+        }
         let every_turn: Vec<u32> = (1..=turns).collect();
         let mut claimed = BTreeSet::new();
         for (kind, fates) in [
@@ -410,8 +415,10 @@ impl History {
     /// once, so the pairing's work and its pairs are bounded by the reply's lists and the
     /// topology's. That the pairs keep the helix's rule is [`History::helix_fault`]'s to say.
     pub fn paired_helix(&self, turns: u32) -> Result<History, String> {
-        if turns == 0 {
-            return Err("a helix has a turn or more, not 0".to_owned());
+        if turns == 0 || turns > MAX_HELIX_TURNS {
+            return Err(format!(
+                "a helix has from 1 to {MAX_HELIX_TURNS} turns, not {turns}"
+            ));
         }
         let [input] = self.inputs.as_slice() else {
             return Err(format!(
@@ -968,7 +975,20 @@ mod tests {
         use ElementKind::{Edge, Face, Vertex};
         assert_eq!(
             good.paired_helix(0).map(|_| ()),
-            Err("a helix has a turn or more, not 0".to_owned())
+            Err("a helix has from 1 to 150 turns, not 0".to_owned())
+        );
+        assert_eq!(
+            good.paired_helix(MAX_HELIX_TURNS + 1).map(|_| ()),
+            Err("a helix has from 1 to 150 turns, not 151".to_owned())
+        );
+        assert_eq!(
+            good.paired_helix(3)
+                .unwrap()
+                .helix_fault(u32::MAX)
+                .as_deref(),
+            Some(
+                "the helix's history is read as 4294967295 turns, more than the kernel builds (150)"
+            )
         );
         assert_eq!(
             pair(&|h| h.inputs.push(InputHistory::default())),

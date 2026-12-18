@@ -348,6 +348,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A resource counted taken (a slot "started", so free) before the thread or process that backs it exists, by a path other than the one that grows on demand: a request queued in between starts nothing, and if the start then fails the count is put back without growing again or failing the waiters; run it with threads exhausted (`pool_slot_spawn_fails`) and sweep the request across the start with a spin lead
 - An index from a worker (a cell's input, an element's number) that a check refuses and then words 1-based as `index + 1` in its own u32: `u32::MAX` overflows, a panic in a debug build and "input 0" in a release one; word it in a wider type
 - A rule over a worker's history that walks `1..=result.<kind>` and skips the elements nothing reports (a smoothed loft's rebuilt edges): a count of `u32::MAX` with no topology behind it runs for minutes; give each walk an element it must fault at, or walk only what's reported
+- A core step that normalizes a worker's raw facts before checking them (an end that is its start dropped, reported once): it can hide a second fact no worker sends (an edge with two ends, one its start), so a reply the old check refused now passes; give each element one more entry of the dropped kind and see it refused
 
 ## Recompute and scheduling
 
