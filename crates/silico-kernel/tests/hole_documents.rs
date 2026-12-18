@@ -856,3 +856,101 @@ fn a_holes_freecad_form_writes_its_role_and_the_revolutions_code() {
         "wall gpa000001v;SKT;:G;RVL;:M;RVL"
     );
 }
+
+// --- A hole's sketch edited through a state with no point (Fable's ruling FQ1b) ----------
+
+mod no_point {
+    use super::*;
+    use silico_core::cache::Cache;
+    use silico_core::command::{CheckModel, Response, Revision, Running, SessionId, Sessions};
+    use silico_core::document::FeatureId;
+    use silico_core::document::json::read;
+    use silico_core::sketch::SketchSolver;
+
+    fn answer<T>(running: Running<T>) -> Response<T> {
+        running
+            .wait_timeout(HANG)
+            .unwrap_or_else(|_| panic!("the command didn't answer in {HANG:?}"))
+    }
+
+    fn opened(dir: &Path, text: &str) -> (Sessions<KernelPool>, SessionId) {
+        let secret = dir.join("secret");
+        let pool = KernelPool::start_on_demand(Path::new(WORKER), 2).unwrap();
+        let sessions = Sessions::with_stand_ins(
+            pool,
+            move |cache: &Path| Cache::with_secret(cache, &secret),
+            || Ok(Box::new(FakeSketches::new()) as Box<dyn SketchSolver>),
+        );
+        let path = dir.join("plate.silico");
+        std::fs::write(&path, text).unwrap();
+        let id = answer(sessions.open(&path, false)).session.unwrap().id;
+        (sessions, id)
+    }
+
+    fn errors(sessions: &Sessions<KernelPool>, id: &SessionId) -> Vec<silico_core::Error> {
+        answer(sessions.check(id, CheckModel::Current { fresh: false }))
+            .result
+            .unwrap()
+            .problems
+            .errors()
+            .to_vec()
+    }
+
+    fn set_construction(sessions: &Sessions<KernelPool>, id: &SessionId, to: bool) {
+        let revision: Revision = sessions.status(id).session.unwrap().revision;
+        let set = answer(sessions.set_field(
+            id,
+            revision,
+            FeatureId::new("s0000002").unwrap(),
+            "points.pa000001.construction".to_owned(),
+            read(to.to_string().as_bytes()).unwrap(),
+        ));
+        assert!(set.result.is_ok(), "{:?}", set.result);
+    }
+
+    #[test]
+    fn a_holes_only_point_made_construction_is_taken_and_made_a_point_again_drills_it() {
+        // The plate 40 × 40 × 10 and a through hole ⌀6 at its centre: 16000 − π · 3² · 10.
+        let dir = tempfile::tempdir().unwrap();
+        let features = with(
+            plate(),
+            &[
+                at("s0000002", "xy", &[[0.0, 0.0]]),
+                hole(
+                    "h0000001",
+                    "p0000001",
+                    "s0000002",
+                    "6",
+                    NONE,
+                    &through(false),
+                ),
+            ],
+        );
+        let (sessions, id) = opened(dir.path(), &pattern_docs::document(&features));
+        let drilled = 16000.0 - 90.0 * PI;
+        let volume = |sessions: &Sessions<KernelPool>| {
+            summary(&sessions.published(&id).result.unwrap().model, "h0000001").volume
+        };
+        // Its fingerprints written first, so a drift would be an error.
+        let formatted = answer(sessions.format(&id, None, true));
+        assert!(formatted.result.is_ok(), "{:?}", formatted.result);
+        assert!(errors(&sessions, &id).is_empty());
+        assert_close("drilled", volume(&sessions), drilled, 1e-9);
+        // Its one point made construction: taken; the hole fails, in section 7.5's words.
+        set_construction(&sessions, &id, true);
+        let errors_now = errors(&sessions, &id);
+        assert_eq!(errors_now.len(), 1, "{errors_now:#?}");
+        let error = &errors_now[0];
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+        assert_eq!(error.feature(), Some("h0000001"), "{error:?}");
+        assert_eq!(error.parameter(), Some("sketch"), "{error:?}");
+        assert_eq!(
+            error.message(),
+            "sketch s0000002 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are"
+        );
+        // Made a point again: drilled as before, no drift.
+        set_construction(&sessions, &id, false);
+        assert!(errors(&sessions, &id).is_empty());
+        assert_close("drilled again", volume(&sessions), drilled, 1e-9);
+    }
+}

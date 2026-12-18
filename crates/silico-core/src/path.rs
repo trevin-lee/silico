@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{
-    Curve, LENGTH_TOLERANCE, SketchPlane, SweepOrientation, SweepPath, format_number,
+    Curve, LENGTH_TOLERANCE, MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES,
+    SketchPlane, SweepOrientation, SweepPath, format_number,
 };
 
 use crate::document::{ElementId, ElementKind as SketchKind, FeatureId, PROBLEMS_LISTED, Sketch};
@@ -685,31 +686,6 @@ impl Run {
     }
 }
 
-/// What the gate refuses of `sketch`, sketch `path`, as the path of sweep `label` (a `word`,
-/// its type word), from its text alone (docs/ports/sweep.md, §7, the gate's table): no curve
-/// but construction, an `invalid_input` error naming the feature and its `path`, as a hole's
-/// sketch with no point is refused. How its curves join (a branch, pieces) is the rebuild's
-/// (`profile::chain`, [`unchained`]), so a path sketch can be edited through a state that
-/// isn't one chain, the sweep failing meanwhile, as a pad's profile can.
-pub fn gate_refusal(word: &str, label: &str, path: &FeatureId, sketch: &Sketch) -> Option<Error> {
-    let drawn = sketch.lines.iter().any(|l| !l.construction)
-        || sketch.arcs.iter().any(|a| !a.construction)
-        || sketch.circles.iter().any(|c| !c.construction);
-    (!drawn).then(|| {
-        Error::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "{word} {label}'s path, sketch {path}, has no curve but construction: a path is its sketch's curves that aren't construction"
-            ),
-        )
-        .with_feature(label)
-        .with_parameter("path")
-        .with_suggestion(format!(
-            "draw the path in sketch {path}, or switch its curves from construction"
-        ))
-    })
-}
-
 /// Why sketch `sketch`, `sweeping`'s path, makes no path: `refused`, `profile::chain`'s
 /// refusals, as one error, `invalid_input` (or the first other code among them), naming
 /// the feature (a `word`, `sweep` or `sweep cut`) and its `path`, every refusal's message in
@@ -749,11 +725,69 @@ pub fn unchained(sweeping: Sweeping<'_>, word: &str, sketch: &Sketch, refused: &
     )
 }
 
+/// Whether a sweep of `region`, its profile, along `chain`, its path, is past what the
+/// kernel sweeps ([`silico_protocol::check_sweep_sides`], [`SweepPath::check`]): a profile
+/// of more than [`MAX_SWEEP_PROFILE_EDGES`] curves (at `sketch`), a path of more than
+/// [`MAX_SWEEP_PATH_CURVES`] (at `path`), or more than [`MAX_SWEEP_SIDES`] side faces, the
+/// profile's curves times the path's (at `path`), each an `invalid_input` error naming
+/// `sweeping`'s feature and its sketches, and no element (docs/ports/sweep.md, section 7,
+/// *The kernel's caps*). The kernel refuses the same; the core says so in the sketch's
+/// terms, before the kernel is asked.
+fn too_many_curves(sweeping: Sweeping<'_>, chain: &Chain, region: &Region) -> Option<Error> {
+    let refused = |parameter: &str, message: String, suggestion: String| {
+        Error::new(ErrorCode::InvalidInput, message)
+            .with_feature(sweeping.feature.as_str())
+            .with_parameter(parameter)
+            .with_suggestion(suggestion)
+    };
+    let profile = std::iter::once(&region.outer)
+        .chain(&region.holes)
+        .map(|l| l.curves.len() as u64)
+        .sum::<u64>();
+    let path = chain.curves.len() as u64;
+    let (most_profile, most_path) = (
+        u64::from(MAX_SWEEP_PROFILE_EDGES),
+        MAX_SWEEP_PATH_CURVES as u64,
+    );
+    if profile > most_profile {
+        return Some(refused(
+            "sketch",
+            format!(
+                "the profile, sketch {}, has {profile} curves, more than the {most_profile} a sweep along a path sweeps",
+                sweeping.profile
+            ),
+            format!("draw the profile with at most {most_profile} curves"),
+        ));
+    }
+    if path > most_path {
+        return Some(refused(
+            "path",
+            format!(
+                "the path, sketch {}, has {path} curves, more than the {most_path} a sweep follows",
+                sweeping.path
+            ),
+            format!("draw the path with at most {most_path} curves"),
+        ));
+    }
+    let sides = profile * path;
+    (sides > MAX_SWEEP_SIDES).then(|| {
+        refused(
+            "path",
+            format!(
+                "the profile's {profile} curves along the path's {path}, sketch {}, would make {sides} side faces, more than the {MAX_SWEEP_SIDES} a sweep makes",
+                sweeping.path
+            ),
+            "draw the path or the profile with fewer curves".to_owned(),
+        )
+    })
+}
+
 /// `chain`, a sweep's path on `path_plane` (its sketch's plane, resolved), placed against
 /// `region`, the profile's one region on `profile_plane`, to be swept as `orientation`
 /// says: its curves from where the sweep starts, and where the profile's loops must be
 /// placed; or why it can't be swept, an `invalid_input` error naming `sweeping`'s feature
-/// and the elements at fault, each in its own sketch ([`Sweeping`]).
+/// and the elements at fault, each in its own sketch ([`Sweeping`]). First of those, a
+/// sweep past the kernel's caps ([`too_many_curves`]).
 pub fn place(
     sweeping: Sweeping<'_>,
     chain: &Chain,
@@ -790,6 +824,9 @@ pub fn place(
             "a sweep's path was placed with a curve of no length, or a profile whose outer loop is one curve but not a circle".to_owned(),
         )
         .with_feature(feature.as_str()));
+    }
+    if let Some(refused) = too_many_curves(sweeping, chain, region) {
+        return Err(refused);
     }
     let plane = ProfilePlane::of(profile_plane);
     let outer = region.outer.sent();
@@ -1032,8 +1069,10 @@ fn closed_placement(scene: &Scene<'_>) -> Result<(usize, f64, f64), Error> {
     Ok((c, along, start + along))
 }
 
-/// The profile carried along the path, `follow` (decision 6): along each arc it stays on
-/// the path's side of the arc's axis, touching it only at a smooth point of its outline,
+/// The profile carried along the path, `follow` (decision 6): no point of it moves backward
+/// through its own plane on any arc. Turned rigidly about an arc's axis, a point past the
+/// axis, on the far side from the path, moves backward, so along each arc the profile stays
+/// on the path's side of the arc's axis, touching it only at a smooth point of its outline,
 /// never along an edge or at a corner (`check-sweep-hand.py`'s `reaches_past_axis`). The
 /// sweep starts `along` its path's curve `curve`, where `leaves` found it leaving the plane.
 fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Error> {
@@ -1088,10 +1127,10 @@ fn clear_of_axes(scene: &Scene<'_>, curve: usize, along: f64) -> Result<(), Erro
                 if reach > tolerance {
                     return Err(scene.refuse(
                         format!(
-                            "the profile, carried along {} (radius {} mm), reaches {} mm toward its centre, past the arc's axis: the sweep would cross itself",
+                            "the profile, carried along {} (radius {} mm), reaches {} mm past the arc's axis, where it would move backward through its own plane",
                             scene.named(c),
                             format_number(radius),
-                            format_number(radius + reach)
+                            format_number(reach)
                         ),
                         vec![scene.sweeping.path_curve(&scene.edges[c].curve)],
                         "give the arc a larger radius, or keep the profile nearer the path on the arc's inside",
@@ -1216,6 +1255,9 @@ impl Outline {
 
     /// The outline's reach along `u` past the point `c0` (its greatest (q − c0) · u), and
     /// whether a line of it lies on the axis there, or a corner touches it, to `tolerance`.
+    /// With `c0` a point of an arc's axis and `u` pointing from the path across it, a reach
+    /// above 0 is how far the profile lies past the axis, where turning about it moves it
+    /// backward through its own plane.
     fn reach(&self, c0: Xyz, u: Xyz, n0: Xyz, tolerance: f64) -> (f64, Touch) {
         let mut reach = f64::NEG_INFINITY;
         let mut along_edge = None;

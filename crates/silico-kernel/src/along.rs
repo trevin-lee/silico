@@ -8,7 +8,7 @@
 
 use silico_protocol::{
     ElementCounts, Ends, LENGTH_TOLERANCE, Operation, PipeStatus, Refusal, SweepOrientation,
-    SweepPath, check_sweep,
+    SweepPath, check_sweep, check_sweep_sides,
 };
 
 use crate::{
@@ -34,7 +34,9 @@ use crate::{
 /// topology (ARCHITECTURE.md, invariant 2).
 ///
 /// Refused before OCCT: the values [`check_sweep`] refuses; faces that aren't one face on a
-/// plane, or one reversed or moved. Refused after: a loop OCCT would place elsewhere
+/// plane, or one reversed or moved; a profile of more edges, or more side faces, than the
+/// kernel builds ([`check_sweep_sides`]: OCCT's pipe takes past the worker's minute, or
+/// crashes, on one). Refused after: a loop OCCT would place elsewhere
 /// ([`Refusal::LoopMisplaced`]); a loop's pipe not done, with OCCT's status; OCCT's throw;
 /// and a result that's invalid, empty, or inside out. Nothing checks that the solid doesn't
 /// overlap itself: the core's exact rules stand in for OCCT's self-interference check, which
@@ -59,6 +61,8 @@ pub fn sweep_along(
             ),
         }));
     }
+    check_sweep_sides(profile.edges, path.curves.len())
+        .map_err(|invalid| refused(None, invalid))?;
     let closed = path.is_closed();
     let points: Vec<ffi::Point3> = path
         .points()
@@ -120,7 +124,8 @@ pub fn sweep_along(
     let result = checked_result(&[faces], solid, operation.clone())?;
     match amount_of(result.get()?, &[])? {
         // A sweep with no volume (a fixed one folded back on itself) or turned inside out
-        // isn't a solid, whatever OCCT's check says.
+        // (it crossed itself or was carried backward) isn't a solid, whatever OCCT's check
+        // says.
         Amount::None | Amount::InsideOut => {
             return Err(KernelError::new(Refusal::ResultInvalid {
                 operation,

@@ -421,7 +421,6 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 |---|---|---|
 | No `base`, or one that breaks M2's base rules | `base` | S1, as a pocket's |
 | `sketch` not a sketch before this feature | `sketch` | S1 |
-| A sketch with no hole point | `sketch` | FreeCAD's "Finding axis failed" (FH:1993) |
 | More than 1,000 hole points | `sketch` | the kernel's cap |
 | A diameter of 0 or less, or past a kilometre | `diameter` | FH:1735, `c8efc26982`: FreeCAD refuses under 10 × `Precision::Confusion`, 1e-6 mm, which at the file's nanometre resolution is exactly "above 0" |
 | A head's diameter not above `diameter` | `head.diameter` | FH:1830 refuses one below; one equal fails in OCCT, "BRep_API: command not done" *(1.1.3)*, on its edge of no length |
@@ -449,17 +448,12 @@ A countersink too wide for its hole's depth, the probe's case (section 1):
 
 (For a ⌀9 hole 1 deep. FreeCAD's message is "Hole error: Invalid countersink".)
 
-A sketch with no hole point, a construction rectangle only, its corners construction too:
-
-```json
-{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't", "candidates": [], "ranking": [], "advice": null}
-```
-
 **The rebuild,** naming the feature; what uses a refused hole is blocked (M2.4):
 
 | Refusal | Code | Parameter | Elements |
 |---|---|---|---|
 | The sketch fails to solve | blocked on the sketch | | |
+| A sketch with no hole point: all of its points construction, or none | `invalid_input` | `sketch` | |
 | Two hole points at one place, once solved (within 1e-7 mm) | `invalid_input` | `sketch` | both points' IDs |
 | A hole point more than a kilometre from the first on an axis, past what a copy's move may be (or the first past a kilometre of the origin, where its axis can't be) | `invalid_input` | `sketch` | the first point's ID and the far one's |
 | Through all of a base past half a kilometre (the through-all length past a kilometre) | `invalid_input` | `extent` | |
@@ -467,6 +461,12 @@ A sketch with no hole point, a construction rectangle only, its corners construc
 | More than one solid | `kernel_failed` | | |
 | A change of nothing | `kernel_failed` | | |
 | OCCT can't build it; an empty or invalid result | `kernel_failed`, `invalid_result` | | |
+
+A sketch with no hole point is the rebuild's, not the gate's (Fable's ruling FQ1b, the M6 milestone review), so the sketch can be edited through a state with none (its one point switched to construction, or deleted and drawn again), the hole failing meanwhile, as a pad's profile sketch can, and as FreeCAD keeps that edit and fails the hole ("Finding axis failed", FH:1993). The rule: what a sketch lacks for a later feature is the rebuild's to say; a count past a cap (more than 1,000 hole points, or a pattern's instances times them, section 7.10) is the gate's. A construction rectangle only, its corners construction too ("…and it has none" where the sketch has no point at all):
+
+```json
+{"code": "invalid_input", "message": "sketch s0000004 has no point a hole goes at: a hole goes at each of its points that isn't construction, and all of its points are", "feature": "h0000002", "elements": [], "elements_total": 0, "parameter": "sketch", "cause": null, "suggestion": "add a point to the sketch where the hole goes, or switch a point that's construction to a point that isn't", "candidates": [], "ranking": [], "advice": null}
+```
 
 Two hole points at one place:
 

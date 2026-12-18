@@ -78,7 +78,10 @@ pub use loft::{
     FaceFacts, LoftSection, LoftStatus, LoopFacts, LoopProblem, MAX_LOFT_EDGES, MAX_LOFT_SECTIONS,
     check_loft, check_loft_points, loft_sections_refusal,
 };
-pub use path::{PipeStatus, SweepOrientation, SweepPath, check_sweep, loop_name};
+pub use path::{
+    MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES, PipeStatus, SweepOrientation,
+    SweepPath, check_sweep, check_sweep_sides, loop_name,
+};
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
     Primitive, SIZE_FIELD, check_offset, format_number, mesh_floor,

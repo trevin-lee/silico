@@ -13,10 +13,12 @@
 //! and at most a kilometre or turns an angle above 0° and at most 360°, and turns about the
 //! sketch's x or y axis or a line of the sketch. What only a solve can tell (an axis whose
 //! ends the solve brings together) is the rebuild's. A hole (docs/ports/hole.md, section
-//! 7.5) drills a sketch before it, which has a point that isn't construction and at most a
-//! thousand, and its values are in range and, for a blind hole, draw a profile the kernel
-//! takes (`crate::hole`). A construction plane (docs/ports/construction-planes.md, section
-//! 7.5) has its values in range and no fingerprint, and every plane named by its ID (a
+//! 7.5) drills a sketch before it, which has at most a thousand points that aren't
+//! construction (one with none is the rebuild's to refuse: what a sketch lacks for a later
+//! feature is the rebuild's, a count past a cap the gate's), and its values are in range
+//! and, for a blind hole, draw a profile the kernel takes (`crate::hole`). A construction
+//! plane (docs/ports/construction-planes.md, section 7.5) has its values in range and no
+//! fingerprint, and every plane named by its ID (a
 //! sketch's `plane.feature`, a plane's `method.from`, a mirror's `plane`) is a plane before
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
@@ -1050,14 +1052,14 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                     Operation::Sketch(_) => Some(used),
                     _ => None,
                 });
-        // A hole's sketch's points: one at least that isn't construction, at most a
-        // thousand (section 7.5).
+        // A hole's sketch's points: at most a thousand (section 7.5). One with none that
+        // isn't construction is the rebuild's to refuse, as a sketch that makes no profile is.
         if let (Operation::Hole { .. }, Some(Operation::Sketch(sketch))) = (
             &feature.operation,
             swept
                 .and_then(|used| features.get(used))
                 .map(|f| &f.operation),
-        ) && let Some(refusal) = crate::hole::points_refused(target.as_str(), sketch)
+        ) && let Some(refusal) = crate::hole::too_many_points(target.as_str(), sketch)
         {
             problems.add(|| refusal.into_error(&label(index)));
         }
@@ -1088,9 +1090,11 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 }),
             }
         }
-        // A path sweep's path: another sketch before it, not its profile's, with a curve that
-        // isn't construction (docs/ports/sweep.md, section 7). Whether its curves make one
-        // chain is the rebuild's, so the sketch can be edited through a state that doesn't.
+        // A path sweep's path: another sketch before it, not its profile's
+        // (docs/ports/sweep.md, section 7). Whether it has curves, and whether they make one
+        // chain, is the rebuild's, so the sketch can be edited through a state that has none
+        // or doesn't: what a sketch lacks for a later feature is the rebuild's to say, a count
+        // past a cap the gate's.
         if let Some(path) = feature.operation.path() {
             let along = holder(path);
             if let Some(refusal) = used_sketch(
@@ -1102,23 +1106,18 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                 problems.add(|| refusal);
             }
             if let Some(along) = along.filter(|&along| along < index)
-                && let Operation::Sketch(sketch) = &features[along].operation
+                && matches!(features[along].operation, Operation::Sketch(_))
+                && path == target
             {
-                if path == target {
-                    problems.add(|| {
-                        refuse(
-                            "path",
-                            format!(
-                                "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
-                            ),
-                            "draw the path in a sketch of its own".to_owned(),
-                        )
-                    });
-                } else if let Some(refusal) =
-                    crate::path::gate_refusal(what, &label(index), path, sketch)
-                {
-                    problems.add(|| refusal);
-                }
+                problems.add(|| {
+                    refuse(
+                        "path",
+                        format!(
+                            "path {path} is the sketch its profile is, sketch {target}: a {what} sweeps one sketch's profile along another's curves"
+                        ),
+                        "draw the path in a sketch of its own".to_owned(),
+                    )
+                });
             }
         }
     }

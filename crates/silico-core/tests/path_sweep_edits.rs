@@ -199,3 +199,156 @@ fn a_file_edited_by_hand_with_a_gap_in_a_sweeps_path_opens_and_the_rest_rebuilds
     let (_dir, sessions) = opened(&part(true));
     assert_the_sweep_fails_and_the_block_builds(&sessions);
 }
+
+// --- A path sketch with no curve but construction, or none (Fable's ruling FQ1b) -------------
+
+/// S3 (docs/ports/sweep.md, section 2): the disc r 2 on XY, s0000001, swept up the line 50
+/// on XZ, s0000002 (na000001, from pa000001 at the origin to pa000002): 4π · 50 = 200π.
+fn s3() -> String {
+    let features = [
+        super::sweeps::circles("s0000001", "xy", &[([0.0, 0.0], 2.0)]),
+        sketch_of(
+            "s0000002",
+            "xz",
+            &[point("pa000001", 0.0, 0.0), point("pa000002", 0.0, 50.0)],
+            &[line("na000001", "pa000001", "pa000002")],
+            &[],
+            &[],
+        ),
+        path_sweep("e0000001", "sweep", None, "s0000001", "s0000002", "follow"),
+    ];
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
+        features.join(", ")
+    )
+}
+
+/// The session's revision now.
+fn revision_now(sessions: &Sessions<Arc<FakeKernel>>) -> Revision {
+    sessions.status(&s1()).session.unwrap().revision
+}
+
+/// The session's model checked: its errors.
+fn errors_now(sessions: &Sessions<Arc<FakeKernel>>) -> Vec<silico_core::Error> {
+    answer(sessions.check(&s1(), CheckModel::Current { fresh: false }))
+        .result
+        .unwrap()
+        .problems
+        .errors()
+        .to_vec()
+}
+
+/// The sweep's volume in the session's published model: the fake measures a sweep as its
+/// profile's area times its path's length.
+fn swept_volume(sessions: &Sessions<Arc<FakeKernel>>) -> f64 {
+    let published = sessions.published(&s1()).result.unwrap();
+    match published
+        .model
+        .outcome(&FeatureId::new("e0000001").unwrap())
+    {
+        Some(FeatureOutcome::Built { built, .. }) => built.summary().unwrap().volume,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The sweep its one error, failed at its rebuild for a path sketch with no curve to follow.
+#[track_caller]
+fn assert_the_sweep_has_no_path(sessions: &Sessions<Arc<FakeKernel>>) {
+    let errors = errors_now(sessions);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    let error = &errors[0];
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+    assert_eq!(error.feature(), Some("e0000001"), "{error:?}");
+    assert_eq!(error.parameter(), Some("path"), "{error:?}");
+    assert!(error.elements().is_empty(), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "sweep e0000001 follows sketch s0000002, which makes no path (1 refusal)"
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "the sketch has no curves to make a path of (draw a chain of lines and arcs, or a circle, that aren't construction geometry)"
+        )
+    );
+}
+
+#[track_caller]
+fn assert_200_pi_with_no_error(sessions: &Sessions<Arc<FakeKernel>>) {
+    let errors = errors_now(sessions);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let volume = swept_volume(sessions);
+    let want = 200.0 * std::f64::consts::PI;
+    assert!(
+        (volume - want).abs() <= 1e-9 * want,
+        "{volume} against {want}"
+    );
+}
+
+#[test]
+fn a_paths_only_line_made_construction_is_taken_and_made_profile_again_sweeps_200_pi() {
+    let (_dir, sessions) = opened(&s3());
+    // Its fingerprints written first, so a drift would be an error.
+    let formatted = answer(sessions.format(&s1(), None, true));
+    assert!(formatted.result.is_ok(), "{:?}", formatted.result);
+    assert_200_pi_with_no_error(&sessions);
+    let field = "lines.na000001.construction".to_owned();
+    let set = answer(sessions.set_field(
+        &s1(),
+        revision_now(&sessions),
+        FeatureId::new("s0000002").unwrap(),
+        field.clone(),
+        read(b"true").unwrap(),
+    ));
+    assert!(set.result.is_ok(), "{:?}", set.result);
+    assert_the_sweep_has_no_path(&sessions);
+    let back = answer(sessions.set_field(
+        &s1(),
+        revision_now(&sessions),
+        FeatureId::new("s0000002").unwrap(),
+        field,
+        read(b"false").unwrap(),
+    ));
+    assert!(back.result.is_ok(), "{:?}", back.result);
+    // 200π again, and no drift.
+    assert_200_pi_with_no_error(&sessions);
+}
+
+#[test]
+fn a_paths_only_line_removed_then_a_new_one_drawn_are_each_taken() {
+    let (_dir, sessions) = opened(&s3());
+    let removed = answer(sessions.sketch_remove(
+        &s1(),
+        revision_now(&sessions),
+        FeatureId::new("s0000002").unwrap(),
+        vec![Reference::new("na000001").unwrap()],
+    ));
+    assert!(removed.result.is_ok(), "{:?}", removed.result);
+    assert_the_sweep_has_no_path(&sessions);
+    // A new line up 50 from (0, 0), drawn again: the sweep is 200π once more.
+    let added = answer(
+        sessions.sketch_add(
+            &s1(),
+            revision_now(&sessions),
+            FeatureId::new("s0000002").unwrap(),
+            NewMembers {
+                points: read(
+                    format!(
+                        "[{}, {}]",
+                        point("pc000001", 0.0, 0.0),
+                        point("pc000002", 0.0, 50.0)
+                    )
+                    .as_bytes(),
+                )
+                .unwrap(),
+                lines: read(format!("[{}]", line("nc000001", "pc000001", "pc000002")).as_bytes())
+                    .unwrap(),
+                circles: read(b"[]").unwrap(),
+                arcs: read(b"[]").unwrap(),
+                constraints: read(b"[]").unwrap(),
+            },
+        ),
+    );
+    assert!(added.result.is_ok(), "{:?}", added.result);
+    assert_200_pi_with_no_error(&sessions);
+}

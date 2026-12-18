@@ -20,15 +20,17 @@ the path's curves. From them alone, never from OCCT's measures, this works out:
 
 It also applies the core's rules (docs/ports/sweep.md, section 7, and decisions 4 and 6), which
 stand in for OCCT's self-interference check, too costly to run on a rebuild: a profile carried
-along an arc must not reach past the arc's axis (touching it at a point is allowed where the
-profile is smooth, at a corner or along an edge it isn't); and a `fixed` path must never turn back toward the profile's plane, nor run along it
-(so a closed path, which always turns back, isn't swept `fixed`). Every case the rules take must
-be valid and not inside out, have the volume worked out here to 1e-7 of it (and, on a path of
-lines, the centre of mass), the faces a wall for each profile edge and path curve (each pairing
-one of each, by OCCT's history) and the two ends on an open path, and each loop placed where the
-core would place it. Each probe of section 2 must also have the volume the note worked out
-another way, or the note's verdict. The cases the rules refuse must be exactly those listed
-here, with OCCT's verdicts counted: what it would have built without the rules.
+along an arc must not reach past the arc's axis, where it would move backward through its own
+plane (touching it at a point is allowed where the profile is smooth, at a corner or along an
+edge it isn't); and a `fixed` path must never turn back toward the profile's plane, nor run
+along it (so a closed path, which always turns back, isn't swept `fixed`). Every case the
+rules take must be valid and not inside out, have the volume worked out here to 1e-7 of it
+(and, on a path of lines, the centre of mass), the faces a wall for each profile edge and path
+curve (each pairing one of each, by OCCT's history) and the two ends on an open path, and each
+loop placed where the core would place it. Each probe of section 2 must also have the volume
+the note worked out another way, or the note's verdict. The cases the rules refuse must be
+exactly those listed here, with OCCT's verdicts counted: what it would have built without the
+rules.
 """
 
 import json
@@ -280,12 +282,13 @@ def corners(loop):
 
 
 def reaches_past_axis(path, pieces, loops, plane, normal):
-    """The core's rule along each arc (follow): the profile, carried rigidly along the path to
-    the arc, must stay on the near side of the arc's axis, where d/dθ of the swept volume,
-    n · (a × (q − c)), changes sign: max over the profile of (q − c) · u ≤ 0, u = a × n
-    normalized (for a profile square to the path, the reach toward the arc's centre no more
-    than its radius). Touching the axis at a point is allowed where the profile is smooth (S12b's
-    circle), not at a corner, where OCCT throws (a zero direction), as FreeCAD 1.1.3 does. Returns
+    """The core's rule along each arc (follow): no point of the profile, carried rigidly along
+    the path to the arc, moves backward through its own plane as it turns, so it must stay on
+    the near side of the arc's axis, where d/dθ of the swept volume, n · (a × (q − c)),
+    changes sign: max over the profile of (q − c) · u ≤ 0, u = a × n normalized (for a
+    profile square to the path, the reach toward the arc's centre no more than its radius).
+    Touching the axis at a point is allowed where the profile is smooth (S12b's circle), not at
+    a corner, where OCCT throws (a zero direction), as FreeCAD 1.1.3 does. Returns
     None if every arc keeps it, "past" if one reaches past, "edge" if an edge of the profile lies
     along an axis, "corner" if a corner touches one."""
     n0 = leaving(path, pieces, normal)

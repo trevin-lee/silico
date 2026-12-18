@@ -461,12 +461,13 @@ fn a_ring_of_arcs_crossing_a_tilted_profile_plane_at_a_joint_is_placed_there() {
 #[test]
 fn a_ring_of_two_half_arcs_with_a_square_past_its_axis_at_the_joint_is_refused() {
     // The square x −5 to 22 holds the joint (20, 0) and not (−20, 0), and reaches 5 past
-    // the ring's axis, the model's y through the origin: 25 toward the centre from the path.
+    // the ring's axis, the model's y through the origin: 25 toward the centre from the path,
+    // less the ring's radius, 20.
     let ring = ring_of_arcs(20.0, 2, 0.0);
     let refused = follow(&ring, &square(-5.0, -2.0, 22.0, 2.0)).unwrap_err();
     assert!(refused.contains("past the arc's axis"), "{refused}");
     assert!(
-        (number_after(&refused, "reaches ") - 25.0).abs() < 1e-9,
+        (number_after(&refused, "reaches ") - 5.0).abs() < 1e-9,
         "{refused}"
     );
 }
@@ -661,7 +662,8 @@ fn a_concave_bite_toward_the_centre_doesnt_count_its_circles_far_side() {
     d.line(&p3, &p0);
     let bitten = region(&d);
     assert!(follow(&quarter_at(0.0, 3.0), &bitten).is_ok());
-    // A bulge the other way, the arc round the right to (3.5, 0), reaches 3.5: refused.
+    // A bulge the other way, the arc round the right to (3.5, 0), reaches 3.5 from the arc's
+    // centre, 0.5 past its axis at 3: refused.
     let mut d = Draw::new();
     let (p0, p1, p2, p3) = (
         d.point(-5.0, -2.0),
@@ -679,7 +681,7 @@ fn a_concave_bite_toward_the_centre_doesnt_count_its_circles_far_side() {
     let bulged = region(&d);
     let refused = follow(&quarter_at(0.0, 3.0), &bulged).unwrap_err();
     assert!(
-        (number_after(&refused, "reaches ") - 3.5).abs() < 1e-9,
+        (number_after(&refused, "reaches ") - 0.5).abs() < 1e-9,
         "{refused}"
     );
 }
@@ -779,7 +781,7 @@ proptest! {
     /// An arc of radius R from the origin, leaving XY along +z and curving toward the
     /// direction (cos β, sin β, 0); a disc of radius ρ about (sx, sy) on XY reaches
     /// (sx, sy)·d + ρ toward the arc's centre. Refused past the axis exactly when that is
-    /// more than R, and the refusal says the reach.
+    /// more than R, and the refusal says how far past, that less R.
     #[test]
     fn follow_refuses_a_disc_exactly_when_it_reaches_past_the_arcs_centre(
         big_r in radius(),
@@ -807,7 +809,10 @@ proptest! {
             let refused = got.err().ok_or_else(|| TestCaseError::fail(format!("kept a disc reaching {reach} past R {big_r}")))?;
             prop_assert!(refused.contains("past the arc's axis"), "{}", refused);
             let said = number_after(&refused, "reaches ");
-            prop_assert!((said - reach).abs() <= 1e-6 * reach.abs().max(1.0), "said {said}, reach {reach}: {refused}");
+            let past = reach - big_r;
+            // To the rounding of the coordinates it's worked from (the reach toward the centre's
+            // scale), far under the least `past` the assumption above lets through.
+            prop_assert!((said - past).abs() <= 1e-9 * reach.abs().max(1.0), "said {said}, past by {past}: {refused}");
         } else {
             prop_assert!(got.is_ok(), "refused a disc reaching {reach} short of R {big_r}: {got:?}");
         }
@@ -861,32 +866,45 @@ proptest! {
 }
 
 // Review, M6.S4 round 2: a refusal of `place` that names a closed path's curves names the
-// first hundred and counts them all, as every refusal's elements are listed.
+// first hundred and counts them all, as every refusal's elements are listed. Since the M6
+// milestone review (R9-M), a path of more than a hundred curves is refused for them first,
+// naming none (docs/ports/sweep.md, section 7, *The kernel's caps*), so a closed path's
+// refusal lists every curve: a ring of a hundred, all of them, in the order the chain walks.
 #[test]
-fn a_closed_ring_of_120_arcs_swept_fixed_lists_100_curves_and_counts_120() {
-    let ring = ring_of_arcs(20.0, 120, 0.0);
+fn a_closed_ring_of_120_arcs_is_refused_for_its_curves_and_one_of_100_swept_fixed_lists_all() {
+    let swept_fixed = |ring: &Draw| {
+        place(
+            sweeping(),
+            &chain(ring),
+            SketchPlane::Xz,
+            SketchPlane::Xy,
+            &disc(20.0, 0.0, 2.0),
+            SweepOrientation::Fixed,
+        )
+        .unwrap_err()
+    };
+    let e = swept_fixed(&ring_of_arcs(20.0, 120, 0.0));
+    assert_eq!(
+        e.message(),
+        "the path, sketch s0000002, has 120 curves, more than the 100 a sweep follows"
+    );
+    assert_eq!(e.parameter(), Some("path"));
+    assert!(e.elements().is_empty(), "{e}");
+    assert_eq!(e.elements_total(), 0, "{e}");
+    let ring = ring_of_arcs(20.0, 100, 0.0);
     // The chain walks from its least-ID point, the first on the ring, along the smaller-ID
     // of its two arcs, the first drawn: the arcs in the order drawn.
     let arcs: Vec<String> = ring.sketch.arcs.iter().map(|a| a.id.to_string()).collect();
-    assert_eq!(arcs.len(), 120);
-    let e = place(
-        sweeping(),
-        &chain(&ring),
-        SketchPlane::Xz,
-        SketchPlane::Xy,
-        &disc(20.0, 0.0, 2.0),
-        SweepOrientation::Fixed,
-    )
-    .unwrap_err();
+    assert_eq!(arcs.len(), 100);
+    let e = swept_fixed(&ring);
     assert!(
         e.message()
             .starts_with("a closed path can't be swept fixed"),
         "{e}"
     );
     assert_eq!(e.elements().len(), 100, "{e}");
-    assert_eq!(e.elements_total(), 120, "{e}");
-    // The first hundred: the first arc first, the hundredth last.
-    for (k, element) in [(0, &e.elements()[0]), (99, &e.elements()[99])] {
+    assert_eq!(e.elements_total(), 100, "{e}");
+    for (k, element) in e.elements().iter().enumerate() {
         assert!(
             element.ends_with(&format!(".sketch.Edge.{}", arcs[k])),
             "{k}: {element}"
