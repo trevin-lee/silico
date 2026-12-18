@@ -287,6 +287,19 @@ fn characters_outside_the_language_are_refused_by_code_point() {
     );
     assert!(unread("=1\n").contains("the character U+000A at column 2"));
     assert!(unread("=1 % 2").contains("% (U+0025) at column 3"));
+    // Only a space of another kind, and the three signs, have a suggestion: a character
+    // with no stand-in in the language has none.
+    for source in ["=1 % 2", "=a\u{202e}b", "=w\u{ed}dth", "=2 \u{2264} 3"] {
+        assert_eq!(
+            Expression::parse(source).unwrap_err().suggestion(),
+            None,
+            "{source}"
+        );
+    }
+    assert_eq!(
+        Expression::parse("=1\u{2003}+ 2").unwrap_err().suggestion(),
+        Some("write a space (U+0020) where a space goes")
+    );
     assert!(unread("=a; b").contains("; (U+003B) at column 2"));
     assert!(unread("=1\u{a0}+ 2").contains("the character U+00A0 at column 2"));
     // An invisible one is escaped in the quote, so the message draws as it reads.
