@@ -6,9 +6,9 @@
 use std::f64::consts::TAU;
 
 use proptest::prelude::*;
-use std::sync::mpsc;
-use std::thread;
 use std::time::Duration;
+
+use crate::within::within;
 
 use silico_protocol::{
     ANGULAR_TOLERANCE, ElementCounts, ElementFate, ElementKind, ElementRef, Ends, History,
@@ -402,21 +402,6 @@ fn edge_float() -> impl Strategy<Value = f64> {
     ]
 }
 
-/// `f`'s answer within `limit`, or a panic naming `what`.
-fn within<T: Send + 'static>(
-    what: &str,
-    limit: Duration,
-    f: impl FnOnce() -> T + Send + 'static,
-) -> T {
-    let (send, receive) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = send.send(f());
-    });
-    receive
-        .recv_timeout(limit)
-        .unwrap_or_else(|_| panic!("{what}: no answer within {limit:?}"))
-}
-
 /// A fate generating `elements` of `kind`, each at its place from 1.
 fn generating(kind: ElementKind, elements: impl IntoIterator<Item = u32>) -> ElementFate {
     ElementFate {
@@ -506,7 +491,7 @@ fn a_sweep_reply_that_reports_one_element_for_many_is_refused_before_its_paired(
         assert_eq!(history.validate(2), Ok(()));
         let bytes = silico_protocol::encoded_len(&history).unwrap();
         assert!(bytes < 200_000, "the reply is {bytes} bytes");
-        let got = within("pairing", Duration::from_secs(5), move || {
+        let got = within(Duration::from_secs(5), move || {
             history.paired_path_sweep(false)
         });
         assert_eq!(
@@ -538,7 +523,7 @@ fn a_sweep_reply_of_many_profile_elements_and_path_curves_is_paired_in_time() {
         2 * n + 1,
     );
     assert_eq!(history.validate(2), Ok(()));
-    let paired = within("pairing", Duration::from_secs(10), move || {
+    let paired = within(Duration::from_secs(10), move || {
         history.paired_path_sweep(false)
     })
     .unwrap();
@@ -577,7 +562,7 @@ fn a_sweep_reply_whose_path_elements_all_claim_one_element_is_refused_before_its
         (points, "Edge1 is reported for the path's Vertex2"),
     ] {
         assert_eq!(history.validate(2), Ok(()));
-        let got = within("pairing", Duration::from_secs(5), move || {
+        let got = within(Duration::from_secs(5), move || {
             history.paired_path_sweep(false).map(|_| ())
         });
         assert_eq!(got, Err(format!("{what} and for another of its elements")));
@@ -640,7 +625,7 @@ fn ring_reply(c: u32) -> History {
 #[test]
 fn the_readers_whole_check_of_a_sweep_is_linear_in_the_reply() {
     let history = ring_reply(30_000);
-    let got = within("the whole check", Duration::from_secs(20), move || {
+    let got = within(Duration::from_secs(20), move || {
         history.checked_path_sweep(true).map(|_| ())
     });
     assert_eq!(got, Ok(()));

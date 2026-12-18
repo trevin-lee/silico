@@ -6899,6 +6899,7 @@ dependencies = [
 name = "silico-protocol"
 version = "0.0.0"
 dependencies = [
+ "cpu-time",
  "libm",
  "postcard",
  "proptest",
