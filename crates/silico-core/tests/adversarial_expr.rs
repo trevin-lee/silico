@@ -1050,6 +1050,27 @@ fn each_refusal_is_at_the_column_of_what_it_names() {
     }
 }
 
+/// The depth a refusal reports counts a unit word after a `)` as ending the atom it binds
+/// to, whatever follows it: the minuses before `(1) mm` close there, so `(` after it, and a
+/// unit after it, open from the outside (by hand: 65 minuses and the group's parenthesis
+/// are 66; then 10 minuses in a group, or after a `^`, are 11).
+#[test]
+fn a_unit_after_a_parenthesis_ends_its_atom_in_the_depth_a_refusal_reports() {
+    for text in [
+        format!("={}(1) mm({}1)", "-".repeat(65), "-".repeat(10)),
+        format!("={}(1) mm mm ^ {}1", "-".repeat(65), "-".repeat(10)),
+    ] {
+        let error = Expression::parse(&text).unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!(
+                "{} nests 66 deep, more than the 64 an expression may",
+                q(&text)
+            )
+        );
+    }
+}
+
 // -------------------------------------------------------------- the stack
 
 /// The deepest trees the limits let through, read, printed, evaluated, settled, cloned, and
