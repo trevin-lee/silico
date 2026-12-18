@@ -100,12 +100,12 @@ impl JsonSchema for FormatVersion {
 
 /// The naming scheme a document's element names were written under (`naming`, M4.0): one
 /// whose names Silico reads as they are ([`crate::naming::NAMING_SCHEMES_READ`]: the one it
-/// names by, [`crate::naming::NAMING_SCHEME_NUMBER`], and 5, of which that's a strict
-/// superset, N10), so a name is never read under a scheme that names otherwise than its
-/// own. A document of another scheme is refused, naming it; one that records none was saved
-/// before the header recorded it, and is read as scheme
-/// [`crate::naming::UNRECORDED_NAMING_SCHEME`]. Every save writes the scheme Silico names
-/// by.
+/// names by, [`crate::naming::NAMING_SCHEME_NUMBER`], and every scheme from 5 before it,
+/// each a strict superset of the one before, N10 to N15), so a name is never read under a
+/// scheme that names otherwise than its own. A document of another scheme is refused,
+/// naming it; one that records none was saved before the header recorded it, and is read
+/// as scheme [`crate::naming::UNRECORDED_NAMING_SCHEME`]. Every save writes the scheme
+/// Silico names by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NamingScheme;
 

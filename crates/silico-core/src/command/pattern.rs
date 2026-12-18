@@ -426,7 +426,8 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
         };
         let points = crate::hole::hole_points(sketch);
         // None with no point, which the gate takes and the rebuild refuses
-        // (`hole::no_point`), so the read says why from the pattern, as a loft's of points.
+        // (`hole::no_point`), so the read says why from the pattern, as it does for a loft
+        // whose sections are all points (above).
         if points.is_empty() {
             return None;
         }
@@ -782,6 +783,155 @@ mod tests {
                 p
             )),
             [1.0, 4.0, 3.0]
+        );
+    }
+
+    /// A sketch `id` on `plane` (its JSON) of the rectangle from `at`, `w` by `h`: its
+    /// corners pa000001 to pa000004, counter-clockwise, and its sides na000001 to na000004.
+    fn rectangle(id: &str, plane: &str, at: [i32; 2], w: i32, h: i32) -> String {
+        let [x, y] = at;
+        let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let points: Vec<String> = corners
+            .iter()
+            .enumerate()
+            .map(|(i, [x, y])| {
+                format!(
+                    r#"{{"id": "pa00000{}", "x": {x}, "y": {y}, "construction": false}}"#,
+                    i + 1
+                )
+            })
+            .collect();
+        let lines: Vec<String> = (0..4)
+            .map(|i| {
+                format!(
+                    r#"{{"id": "na00000{}", "from": "pa00000{}", "to": "pa00000{}", "construction": false}}"#,
+                    i + 1,
+                    i + 1,
+                    (i + 1) % 4 + 1
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "Sketch", "plane": {plane}, "points": [{}], "lines": [{}], "circles": [], "arcs": [], "constraints": []}}"#,
+            points.join(", "),
+            lines.join(", ")
+        )
+    }
+
+    /// `features` rebuilt on the fake kernel and sketches, and published.
+    fn published(features: &[String]) -> std::sync::Arc<Model> {
+        use crate::recompute::{Recompute, RunOutcome};
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
+            features.join(", ")
+        );
+        let checked =
+            crate::document::Checked::new(crate::document::read(text.as_bytes()).unwrap()).unwrap();
+        let engine = Recompute::new(crate::fake::FakeKernel::new(2).unwrap())
+            .with_sketches(crate::fake::FakeSketches::new());
+        match engine
+            .start(std::sync::Arc::new(checked))
+            .wait_timeout(std::time::Duration::from_secs(60))
+        {
+            Ok(Ok(RunOutcome::Published(model))) => model,
+            Ok(other) => panic!("not published: {other:?}"),
+            Err(_) => panic!("the rebuild didn't finish in a minute"),
+        }
+    }
+
+    fn id(text: &str) -> FeatureId {
+        FeatureId::new(text).unwrap()
+    }
+
+    const FIVE_UP: &str = r#"{"type": "one_side", "length": 5, "reversed": false}"#;
+
+    #[test]
+    fn a_read_whose_anchor_cant_be_had_with_nothing_to_say_why_says_its_a_bug() {
+        // docs/design/m6.0-patterns.md, section 5: "A read never leaves its geometry null
+        // with no problem to say why." A mirror about xz of the whole solid of a 100 × 60
+        // pad from (−50, −10) builds, its plane an origin plane's, so its references are
+        // read from no base; then its base's outcome is replaced by a failure, which no
+        // document reaches with the mirror built: the anchor, the base's centre of mass,
+        // can't be had, and the mirror's own problems, none, don't say why. The read says
+        // it's a bug, once, and gives the mirror's plane still.
+        use crate::recompute::FeatureOutcome;
+        let features = [
+            rectangle("s0000001", r#""xy""#, [-50, -10], 100, 60),
+            format!(
+                r#"{{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {FIVE_UP}}}"#
+            ),
+            r#"{"id": "t0000001", "type": "mirror", "v": 1, "name": "Mirror", "base": "p0000001", "copies": {"type": "solid"}, "plane": "xz"}"#.to_owned(),
+        ];
+        let model = published(&features);
+        let pattern = id("t0000001");
+        let whole = read(&model, &pattern).unwrap_or_else(|p| panic!("{:?}", p.errors()));
+        assert_eq!(whole.problems_total, 0, "{:?}", whole.problems);
+        assert!(whole.anchor.is_some() && whole.plane.is_some());
+        let failed = model.with_outcome(
+            &id("p0000001"),
+            FeatureOutcome::Failed(Error::new(ErrorCode::KernelFailed, "OCCT refused it")),
+        );
+        let got = read(&failed, &pattern).unwrap_or_else(|p| panic!("{:?}", p.errors()));
+        assert_eq!(got.anchor, None);
+        assert_eq!(got.plane, whole.plane);
+        assert_eq!(got.problems_total, 1, "{:?}", got.problems);
+        assert_eq!(got.problems[0].code(), ErrorCode::Internal);
+        assert_eq!(
+            got.problems[0].message(),
+            "t0000001: the pattern's references or anchor couldn't be read, nor why"
+        );
+    }
+
+    #[test]
+    fn an_anchor_past_every_length_is_null_and_said_never_a_refused_read() {
+        // A 4 × 2 rectangle from (1, 1) on a plane 20 above xy, its x the model's +x, padded
+        // and patterned twice along x, 2 apart. By hand: its area 8, its centre (3, 2) on
+        // the plane, so the anchor is (3, 2, 20). Then the sketch's frame is moved to an
+        // origin of 1e308 along x, which no document reaches: the centre is placed at
+        // (1e308, 2, 20), finite, but its area times it, 8e308, is past the largest double,
+        // so Σ(Aᵢ · cᵢ) / Σ Aᵢ is infinite along x though the area is 8. The anchor is null,
+        // a problem saying why (docs/design/m6.0-patterns.md, section 5: a read never leaves
+        // its geometry null with no problem to say why), and the rest of the read is given,
+        // never refused whole.
+        let features = [
+            r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "offset", "from": "xy", "distance": 20}, "reversed": false}"#.to_owned(),
+            rectangle(
+                "s0000002",
+                r#"{"feature": "w0000001", "x": "+x", "reversed": false}"#,
+                [1, 1],
+                4,
+                2,
+            ),
+            format!(
+                r#"{{"id": "p0000002", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000002", "extent": {FIVE_UP}}}"#
+            ),
+            r#"{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Pattern", "base": "p0000002", "copies": {"type": "features", "features": ["p0000002"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "spacing", "length": 2}, "count": 2}], "skip": []}"#.to_owned(),
+        ];
+        let model = published(&features);
+        let pattern = id("t0000001");
+        let near = read(&model, &pattern).unwrap_or_else(|p| panic!("{:?}", p.errors()));
+        assert_eq!(near.problems_total, 0, "{:?}", near.problems);
+        let mm = Length::from_nm;
+        assert_eq!(
+            near.anchor,
+            Some([mm(3_000_000), mm(2_000_000), mm(20_000_000)])
+        );
+        let far = model.framed(
+            &id("s0000002"),
+            silico_protocol::FaceFrame {
+                origin: [1e308, 0.0, 20.0],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+            },
+        );
+        let got = read(&far, &pattern).unwrap_or_else(|p| panic!("{:?}", p.errors()));
+        assert_eq!(got.anchor, None);
+        assert_eq!(got.directions, near.directions);
+        assert_eq!(got.problems_total, 1, "{:?}", got.problems);
+        assert_eq!(got.problems[0].code(), ErrorCode::Internal);
+        assert_eq!(
+            got.problems[0].message(),
+            "t0000001: its originals' profiles have no area to centre"
         );
     }
 

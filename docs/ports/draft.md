@@ -210,9 +210,9 @@ Draft {
 - **A hang** is kept for the session, as a pattern's copies step and a shell keep one.
 - **The fake kernel** drafts symbolically: every element kept but the listed faces, each modified into the face of its own number, its bytes saying what drafted it, `drafted` the listed faces alone, and `check_draft`'s refusals by the same rule.
 
-### 7.2 The `draft` type: **a proposal, for the maintainer**
+### 7.2 The `draft` type (M6.16): **approved (Fable for the maintainer, 2026-12-13), and built (#679)**
 
-It changes the format (`document-schema.json`, a protected file), so it's the maintainer's, as every type has been. Decisions 1 to 5 shape it; each field below is as they recommend.
+It changes the format (`document-schema.json`, a protected file), so it was the maintainer's to approve, as every type has been: Fable approved it for him on 2026-12-13, logged for his veto, and M6.16 built it (#679). Decisions 1 to 5 shape it; each field below is as they recommend.
 
 ```json
 {
