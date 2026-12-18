@@ -546,3 +546,105 @@ fn a_sweep_reply_of_many_profile_elements_and_path_curves_is_paired_in_time() {
     assert_eq!(paired.inputs[0].edges[0].generated.len(), 1);
     assert_eq!(paired.inputs[1].edges[0].generated.len(), 1);
 }
+
+/// The path's side, as the profile's: 4,000 path curves all claiming Face1, which 4,000
+/// profile vertices' rails bound (each curve would pair with every rail), and three path
+/// points all reporting Edge1 as their section. Each refused before it's paired.
+#[test]
+fn a_sweep_reply_whose_path_elements_all_claim_one_element_is_refused_before_its_paired() {
+    let n = 4000u32;
+    let (face, edge) = (ElementKind::Face, ElementKind::Edge);
+    let curves = sweep_reply(
+        (vec![], (1..=n).map(|j| generating(edge, [j])).collect()),
+        (
+            vec![generating(face, [1]); n as usize],
+            vec![ElementFate::default(); n as usize + 1],
+        ),
+        vec![(1..=n).collect()],
+        n,
+    );
+    let points = sweep_reply(
+        (vec![], vec![]),
+        (
+            vec![ElementFate::default(); 2],
+            vec![generating(edge, [1]); 3],
+        ),
+        vec![],
+        1,
+    );
+    for (history, what) in [
+        (curves, "Face1 is reported for the path's Edge2"),
+        (points, "Edge1 is reported for the path's Vertex2"),
+    ] {
+        assert_eq!(history.validate(2), Ok(()));
+        let got = within("pairing", Duration::from_secs(5), move || {
+            history.paired_path_sweep(false).map(|_| ())
+        });
+        assert_eq!(got, Err(format!("{what} and for another of its elements")));
+    }
+}
+
+/// A circle swept along a closed path of `c` curves, as the worker would report it if the
+/// path had that many: its one edge's walls, its one vertex's rails, each curve's wall, and
+/// each point's section edge, every count and rule kept.
+fn ring_reply(c: u32) -> History {
+    let (face, edge) = (ElementKind::Face, ElementKind::Edge);
+    let section = |k: u32| c + k + 1;
+    let rail_vertices = |n: u32| {
+        let mut v = vec![n, (n % c) + 1];
+        v.sort_unstable();
+        v
+    };
+    let wall_edges = |n: u32| {
+        let mut e = vec![n, section(n - 1), section(n % c)];
+        e.sort_unstable();
+        e
+    };
+    let face_edges: Vec<Vec<u32>> = (1..=c).map(wall_edges).collect();
+    let mut edge_vertices: Vec<Vec<u32>> = (1..=c).map(rail_vertices).collect();
+    edge_vertices.extend((0..c).map(|k| vec![k + 1]));
+    History {
+        inputs: vec![
+            InputHistory {
+                faces: vec![ElementFate::default()],
+                edges: vec![generating(face, 1..=c)],
+                vertices: vec![generating(edge, 1..=c)],
+            },
+            InputHistory {
+                faces: vec![],
+                edges: (1..=c).map(|n| generating(face, [n])).collect(),
+                vertices: (0..c).map(|k| generating(edge, [section(k)])).collect(),
+            },
+        ],
+        result: ElementCounts {
+            faces: c,
+            edges: 2 * c,
+            vertices: c,
+            solids: 1,
+        },
+        ends: Ends::default(),
+        topology: Topology {
+            outer_edges: face_edges.clone(),
+            face_edges,
+            edge_vertices,
+            solid_faces: vec![(1..=c).collect()],
+        },
+        cells: vec![],
+    }
+}
+
+/// The reader's whole check of a sweep's reply (pairing, validation, and the rule) is
+/// linear in the reply: a circle along a closed path of 100,000 curves, a sound history of
+/// some megabytes, was walked once per curve along its vertex's every rail (the M6 review's
+/// round 2, 6.4 s at 16,000 curves in release).
+#[test]
+fn the_readers_whole_check_of_a_sweep_is_linear_in_the_reply() {
+    let history = ring_reply(100_000);
+    let got = within("the whole check", Duration::from_secs(20), move || {
+        history.checked_path_sweep(true).map(|_| ())
+    });
+    assert_eq!(got, Ok(()));
+    // And it's a sweep's, by hand: the same reply of three curves is a ring of three walls.
+    let small = ring_reply(3).checked_path_sweep(true).unwrap();
+    assert_eq!(small.inputs[0].edges[0].generated.len(), 3 + 3);
+}

@@ -927,12 +927,16 @@ impl History {
             kind,
             index: u32::try_from(n).unwrap_or(u32::MAX),
         };
-        let claimed_by = |kind, source: Option<ElementRef>| {
-            fate.generated
-                .iter()
-                .find(|r| r.element.kind == kind && by_path.get(&r.element).copied() == source)
-                .map(|r| r.element.index)
-        };
+        // What it generates of each kind for each path element (or none), the first of each,
+        // read once: a lookup at each point, so a chain costs its fate's length, not its
+        // length times the path's.
+        let mut claimed: BTreeMap<(ElementKind, Option<ElementRef>), u32> = BTreeMap::new();
+        for r in &fate.generated {
+            claimed
+                .entry((r.element.kind, by_path.get(&r.element).copied()))
+                .or_insert(r.element.index);
+        }
+        let claimed_by = |kind, source: Option<ElementRef>| claimed.get(&(kind, source)).copied();
         // The vertex it has at point k (from 0), if any.
         let at = |k: usize| -> Option<u32> {
             match (closed, k) {
@@ -948,20 +952,21 @@ impl History {
                 ),
             }
         };
-        let ends_of = |edge: u32| -> Result<Vec<u32>, String> {
-            let mut ends = (edge as usize)
+        // A rail's ends, as the topology lists them (validated: no repeats), read in place.
+        let ends_of = |edge: u32| -> Result<&[u32], String> {
+            (edge as usize)
                 .checked_sub(1)
                 .and_then(|i| self.topology.edge_vertices.get(i))
-                .ok_or_else(|| format!("has a rail, Edge{edge}, the topology doesn't have"))?
-                .clone();
-            ends.sort_unstable();
-            ends.dedup();
-            Ok(ends)
+                .map(Vec::as_slice)
+                .ok_or_else(|| format!("has a rail, Edge{edge}, the topology doesn't have"))
         };
-        let set = |a: u32, b: u32| {
-            let mut ends = vec![a.min(b), a.max(b)];
-            ends.dedup();
-            ends
+        // Whether a rail's ends are a and b (one vertex, where they're one).
+        let joins = |ends: &[u32], a: u32, b: u32| {
+            if a == b {
+                ends == [a]
+            } else {
+                ends.len() == 2 && ends.contains(&a) && ends.contains(&b)
+            }
         };
         let first = at(0).ok_or("has no vertex where the path starts")?;
         let mut before = first;
@@ -971,7 +976,7 @@ impl History {
                 .ok_or_else(|| format!("has no rail along the path's Edge{n}"))?;
             let ends = ends_of(rail)?;
             if closed && n == c {
-                if ends != set(before, first) {
+                if !joins(ends, before, first) {
                     return Err(format!(
                         "has its last rail, Edge{rail}, not from Vertex{before} back to Vertex{first}"
                     ));
@@ -998,7 +1003,7 @@ impl History {
                     n + 1
                 )
             })?;
-            if next == before || ends != set(before, next) {
+            if next == before || !joins(ends, before, next) {
                 return Err(format!(
                     "has its rail Edge{rail} not from Vertex{before} to Vertex{next}"
                 ));
