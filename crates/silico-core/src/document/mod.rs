@@ -42,6 +42,7 @@ pub use model::{
     FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,
     ID_LENGTH, Made, Name, NameField, NamingScheme, NmRatio, Operation, PadExtent, PocketExtent,
     Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation, TurnExtent, Units,
+    copyable_types,
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
