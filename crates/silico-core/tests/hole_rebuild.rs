@@ -1164,8 +1164,15 @@ fn a_holes_cut_that_hangs_is_kept_for_the_session_until_check_with_fresh() {
         let model = published(&kernel_engine, &features);
         let error = failure(&model, "h0000001");
         assert_eq!(error.code(), ErrorCode::WorkerTimeout);
-        let suggestion = error.suggestion().unwrap_or_default();
-        assert!(suggestion.contains("check with fresh"), "{error:?}");
+        // The hole's own words, not a pattern's copies' (which say to lower a count).
+        assert_eq!(
+            error.suggestion(),
+            Some(
+                "check with fresh (silico check --fresh) to ask the kernel again; if the hole hangs again, change its diameter or head, or drill fewer points at once"
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.said().advice, Some("try_again"), "{error:?}");
     }
     // Asked once: the second rebuild took the hang kept.
     assert_eq!(cuts(kernel_engine.kernel()).len(), 1);

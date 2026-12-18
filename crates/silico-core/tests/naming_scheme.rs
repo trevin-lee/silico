@@ -118,15 +118,16 @@ const DOCUMENTS: &[&str] = &[
 {"id": "e0000003", "type": "sweep", "v": 1, "name": "Ring", "sketch": "s0000005", "path": "s0000006", "orientation": "follow"}]}"#,
 ];
 
-/// Documents of the features whose names came with no scheme of their own after the slices
-/// below were pinned, digested with [`DOCUMENTS`] by the pin but outside those slices, each
+/// Documents of features no digested document built when the slices below were pinned,
+/// digested with [`DOCUMENTS`] by the pin, by a pin of their own that a scheme bump never
+/// moves (every scheme a strict superset of the one before), and outside the slices, each
 /// of which holds the digest its scheme gave the documents before it: a linear pattern's
 /// grid of a pocket with a skip, its copies overlapping the original, patterned again
 /// about z, and the whole solid mirrored (N10's copies, scheme 6: which instance each copy
 /// is, and the copies step's map built over its inputs in instance order); and a pad's two
 /// sides drafted, every element keeping its base's name (docs/ports/draft.md), a hole at
 /// two points drilled through it, and the hole patterned, each instance's second hole moved
-/// from its first (N12, docs/ports/hole.md 7.7). A later scheme's slice digests these too.
+/// from its first (N12, docs/ports/hole.md 7.7).
 const COPIES_AND_DRAFT: &[&str] = &[
     r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "features": [
 {"id": "s0000001", "type": "sketch", "v": 1, "name": "Plate", "plane": "xy", "points": [{"id": "pa000001", "x": -50, "y": -30, "construction": false}, {"id": "pa000002", "x": 50, "y": -30, "construction": false}, {"id": "pa000003", "x": 50, "y": 30, "construction": false}, {"id": "pa000004", "x": -50, "y": 30, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false}, {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false}, {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}], "circles": [], "arcs": [], "constraints": []},
@@ -344,6 +345,32 @@ fn by_hand() -> Vec<History> {
     ]
 }
 
+/// A unit cube's map, the hand-written histories' input.
+fn cube() -> ElementMap {
+    ElementMap::primitive(
+        id("aaaaaaaa"),
+        &Primitive::Box {
+            dx: 1.0,
+            dy: 1.0,
+            dz: 1.0,
+        },
+    )
+}
+
+/// A sweep's map of three faces, two edges, and a vertex, by number: the copies' tool.
+fn pad() -> ElementMap {
+    ElementMap::by_number(
+        id("pppppppp"),
+        OpCode::Pad,
+        ElementCounts {
+            faces: 3,
+            edges: 2,
+            vertices: 1,
+            ..ElementCounts::default()
+        },
+    )
+}
+
 /// Every name the builder gives from the recorded and the hand-written histories.
 fn built() -> String {
     let mut out = String::new();
@@ -355,14 +382,7 @@ fn built() -> String {
             &mut out,
         );
     }
-    let cube = ElementMap::primitive(
-        id("aaaaaaaa"),
-        &Primitive::Box {
-            dx: 1.0,
-            dy: 1.0,
-            dz: 1.0,
-        },
-    );
+    let cube = cube();
     for history in by_hand() {
         history.validate(1).unwrap();
         written(
@@ -372,16 +392,7 @@ fn built() -> String {
     }
     // Copies (N10, scheme 6): a sweep's map copied as a pattern's tool, at a grid's
     // instances and a polar pattern's, and the cube copied whole by a mirror and a grid.
-    let pad = ElementMap::by_number(
-        id("pppppppp"),
-        OpCode::Pad,
-        ElementCounts {
-            faces: 3,
-            edges: 2,
-            vertices: 1,
-            ..ElementCounts::default()
-        },
-    );
+    let pad = pad();
     for (op, copied, of, offsets) in [
         (OpCode::LinearPattern, Copied::Tool, &pad, &[2][..]),
         (OpCode::LinearPattern, Copied::Tool, &pad, &[0, 1]),
@@ -408,24 +419,8 @@ fn built() -> String {
 /// instance 2's, then instance 1's), not by their text.
 fn built_copies() -> String {
     let mut out = String::new();
-    let cube = ElementMap::primitive(
-        id("aaaaaaaa"),
-        &Primitive::Box {
-            dx: 1.0,
-            dy: 1.0,
-            dz: 1.0,
-        },
-    );
-    let pad = ElementMap::by_number(
-        id("pppppppp"),
-        OpCode::Pad,
-        ElementCounts {
-            faces: 3,
-            edges: 2,
-            vertices: 1,
-            ..ElementCounts::default()
-        },
-    );
+    let cube = cube();
+    let pad = pad();
     let copy = |offsets: &[u32]| {
         let instance = Instance::new(offsets).unwrap();
         ElementMap::copy(
@@ -660,6 +655,35 @@ fn the_names_a_scheme_gives_are_pinned_with_its_version() {
             "bdde311737079694357d5519215cf0806a9ab988f12af373aaf9e6b0d604385e"
         ),
         "the names changed: bump NAMING_SCHEME, then pin the new digest"
+    );
+}
+
+#[test]
+fn scheme_11_names_its_documents_as_before_the_copies_and_the_draft_joined_the_digest() {
+    // Scheme 11's pin before COPIES_AND_DRAFT and built_copies joined it: no name of
+    // DOCUMENTS or of the hand-written histories moved when they did.
+    let digest: String = Sha256::digest((names_of(DOCUMENTS) + &built()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "ad7f187ea841a6153691ff265cf16be6d85f5d932267ce96d4c6f8e43690d5a5"
+    );
+}
+
+#[test]
+fn the_copies_and_the_drafts_names_are_pinned_for_every_scheme_after() {
+    // Each scheme names what the one before did (a strict superset), so this pin is never
+    // moved by a bump: a later scheme that renames a copy, a copies step's merged face, or a
+    // draft's kept face fails it.
+    let digest: String = Sha256::digest((names_of(COPIES_AND_DRAFT) + &built_copies()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "2bf04086069b7b258c8318378521fa03edcb9d58f8b6f83ade240bafb8d3f43c"
     );
 }
 

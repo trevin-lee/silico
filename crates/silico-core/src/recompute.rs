@@ -6218,7 +6218,7 @@ impl Hang {
                 "check with fresh (silico check --fresh) to ask the kernel again; if the copies hang again, lower a count"
             }
             Hang::Hole => {
-                "check with fresh (silico check --fresh) to ask the kernel again; if the holes hang again, drill fewer points at once"
+                "check with fresh (silico check --fresh) to ask the kernel again; if the hole hangs again, change its diameter or head, or drill fewer points at once"
             }
             Hang::Shell => crate::shell::HUNG,
             Hang::Draft => crate::draft::HUNG,
@@ -6226,10 +6226,10 @@ impl Hang {
     }
 }
 
-/// `error`, a step's request's, kept for the session if it's a hang ([`hung`]): `what`'s,
-/// a pattern's copies request's or a reference's description's (section 4.2, *A hang
-/// kept*), or a shell's thick solid's, so an edit downstream of it doesn't hold a worker for
-/// the kernel's timeout at every rebuild. Its advice says so, and to check with fresh to ask
+/// `error`, a step's request's, kept for the session if it's a hang ([`hung`]): `what`, one
+/// of [`Hang`]'s steps (a pattern's copies request or a reference's description, section
+/// 4.2, *A hang kept*; a hole's cut; a shell's thick solid; a draft's), so an edit
+/// downstream of it doesn't hold a worker for the kernel's timeout at every rebuild. Its advice says so, and to check with fresh to ask
 /// again. The one rule every step that keeps a hang keeps it by.
 fn kept_if_hung(error: Error, what: Hang) -> Error {
     if !hung(&error) {
@@ -14290,11 +14290,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_hang_of_a_patterns_or_a_shells_request_is_kept_and_said_so() {
+    fn only_a_hang_of_a_step_that_keeps_one_is_kept_and_said_so() {
         use crate::worker::Advice;
         // Section 4.2, *A hang kept*: a copies request that hung is kept for the session,
-        // its advice and suggestion saying so; and a shell's thick solid by the same rule
-        // (docs/ports/shell.md, §2), its suggestion saying what to try. Any other failure,
+        // its advice and suggestion saying so; a hole's cut, the same request
+        // (docs/ports/hole.md, 7.4), and a shell's thick solid (docs/ports/shell.md, §2) by
+        // the same rule, each suggestion saying what to try. Any other failure,
         // or a worker slow to start (try again, said of the launch), is as it was, never
         // kept.
         let timeout = || Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out");
@@ -14305,7 +14306,7 @@ mod tests {
             ),
             (
                 Hang::Hole,
-                "check with fresh (silico check --fresh) to ask the kernel again; if the holes hang again, drill fewer points at once",
+                "check with fresh (silico check --fresh) to ask the kernel again; if the hole hangs again, change its diameter or head, or drill fewer points at once",
             ),
             (
                 Hang::Shell,
@@ -14332,9 +14333,8 @@ mod tests {
                 assert!(!kept_hang(&kept));
             }
         }
-        // Each is its own: the two hangs' words differ, and a timeout said for any other
-        // reason isn't kept.
-        assert_ne!(Hang::Copies.why(), Hang::Shell.why());
+        // Each is its own: every hang's words differ, and a timeout said for any other reason
+        // isn't kept.
         let words: std::collections::BTreeSet<&str> = Hang::ALL.iter().map(|h| h.why()).collect();
         assert_eq!(words.len(), Hang::ALL.len());
         let said = timeout().with_advice(Advice::TryAgain {
