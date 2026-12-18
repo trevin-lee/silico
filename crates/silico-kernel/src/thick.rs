@@ -228,6 +228,9 @@ mod tests {
             ),
             None
         );
+        // Exactly the tolerance nearer: not off, as a point not past an end isn't at exactly
+        // the tolerance either way.
+        assert_eq!(offsets_off(&[past_end(1, 2.0, 2.0 - tolerance)], 2.0), None);
         // Nearer by more than the tolerance: off, at the nearest such point; and a point whose
         // nearest isn't on an end, off, is reported before it, past the end or not.
         let Some(Refusal::OffsetsOff { offsets, .. }) = offsets_off(

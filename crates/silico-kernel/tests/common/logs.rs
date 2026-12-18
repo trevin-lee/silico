@@ -1,5 +1,5 @@
-//! What an in-process kernel call logs at WARN and above, captured as text: OCCT's warnings
-//! reach a caller only as the kernel's log.
+//! What an in-process kernel call logs at WARN and above (or another level), captured as
+//! text: OCCT's warnings reach a caller only as the kernel's log.
 #![allow(dead_code)]
 
 use std::sync::{Arc, Mutex};
@@ -19,10 +19,15 @@ impl std::io::Write for Captured {
 
 /// `f`'s value, and what it logged at WARN and above on this thread.
 pub fn warnings_of<T>(f: impl FnOnce() -> T) -> (T, String) {
+    logged_of(tracing::Level::WARN, f)
+}
+
+/// `f`'s value, and what it logged at `level` and above on this thread.
+pub fn logged_of<T>(level: tracing::Level, f: impl FnOnce() -> T) -> (T, String) {
     let logs = Captured::default();
     let writer = logs.clone();
     let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(level)
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
