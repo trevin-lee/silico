@@ -1372,7 +1372,7 @@ impl Made {
 /// The `type` of every feature a pattern or mirror can copy ([`Made::copyable`]), as the
 /// file writes it: the sketch features in [`SketchFeature::ALL`]'s order, then `hole`,
 /// `loft`, and `loft_cut`.
-pub(crate) fn copyable_types() -> impl Iterator<Item = &'static str> {
+pub fn copyable_types() -> impl Iterator<Item = &'static str> {
     SketchFeature::ALL
         .into_iter()
         .map(SketchFeature::word)

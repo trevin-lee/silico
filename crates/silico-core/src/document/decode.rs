@@ -2169,6 +2169,35 @@ mod tests {
     }
 
     #[test]
+    fn the_schemas_copies_description_keeps_its_old_words_and_names_every_type_a_pattern_copies() {
+        // The text agents read for `copies.features` names every type the gate takes there
+        // (`copyable_types`, held to M6's design by the test above), each as prose writes it,
+        // its underscore a space. A protected description may only gain sentences, its old
+        // text a byte-for-byte prefix (Fable's ruling FQ4, 2026-12-18).
+        let schema: serde_json::Value =
+            serde_json::from_str(&crate::document::schema().unwrap()).unwrap();
+        let variants = schema["$defs"]["Copies"]["oneOf"].as_array().unwrap();
+        let features: Vec<&str> = variants
+            .iter()
+            .filter(|v| v["properties"]["type"]["const"] == "features")
+            .map(|v| v["description"].as_str().unwrap())
+            .collect();
+        let [described] = features[..] else {
+            panic!("one `features` variant, not {features:?}")
+        };
+        let old = "The tools of `features`, each a pad, pocket, revolve, or groove in the base's chain:\na set, read in any order and written sorted. A hole in the base's chain may be one\ntoo, its every hole copied in each instance. A loft or loft cut in the base's chain\nmay be one too. A sweep or sweep cut in the base's chain may be one too.";
+        assert!(described.starts_with(old), "{described}");
+        assert_eq!(
+            described,
+            format!("{old}\nA helix or helix cut in the base's chain may be one too.")
+        );
+        for word in super::super::model::copyable_types() {
+            let prose = word.replace('_', " ");
+            assert!(described.contains(&prose), "{prose}: {described}");
+        }
+    }
+
+    #[test]
     fn an_extent_read_alone_is_the_one_its_feature_reads_and_refused_as_it_would_be() {
         use crate::document::read_extent;
         let mm = Length::from_nm;

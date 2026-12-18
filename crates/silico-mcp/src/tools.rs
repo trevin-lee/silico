@@ -237,10 +237,16 @@ pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, 
 /// How to sweep a coil, a spring, or a thread (docs/ports/helix.md), extending
 /// [`SKETCH_FIRST`]: said after [`PLANES`] in `initialize`'s instructions.
 pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none. To fix its turns instead, give the `extent` as `{\"type\": \"pitch_turns\", \"pitch\": P, \"turns\": T, \"reversed\": false}` or `{\"type\": \"height_turns\", \"height\": H, \"turns\": T, \"reversed\": false}`, T to nine decimals, the third value worked out exactly.";
-/// That a pattern or mirror copies a loft (M6.L3): said last in the descriptions
-/// [`PATTERNS`] is in, so each description's old text is its new one's prefix.
+/// That a pattern or mirror copies a loft (M6.L3): said after the other tips in the
+/// descriptions [`PATTERNS`] is in, so each description's old text is its new one's prefix.
 pub const LOFT_COPIES: &str =
     "`copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.";
+/// That a pattern or mirror copies a sweep (M6.S4): said last in the descriptions
+/// [`PATTERNS`] is in, after [`LOFT_COPIES`], so each description's old text is its new
+/// one's prefix (Fable's ruling FQ4, 2026-12-18). Not in `initialize`'s instructions, which
+/// the recorded sessions hold; [`SWEEPS`] says it there.
+pub const SWEEP_COPIES: &str =
+    "`copies` names a `sweep` or `sweep_cut` to copy as it names a pad or pocket.";
 
 /// How to loft a solid through sketches, for the server's instructions.
 pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each on a plane of its own (a `plane`, as above) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`). A pattern or mirror copies a loft as it copies a pad or pocket.";
@@ -457,9 +463,10 @@ fn words(command: Command) -> (&'static str, String) {
             READ_CURRENT,
             PLANES,
             LOFT_COPIES,
+            SWEEP_COPIES,
         ],
         Command::Plane => &[READ_CURRENT, PLANES],
-        Command::Pattern => &[PATTERNS, READ_CURRENT, LOFT_COPIES],
+        Command::Pattern => &[PATTERNS, READ_CURRENT, LOFT_COPIES, SWEEP_COPIES],
         Command::Begin
         | Command::Commit
         | Command::SetField
@@ -516,7 +523,25 @@ fn words(command: Command) -> (&'static str, String) {
 
 #[cfg(test)]
 mod tests {
-    use silico_core::document::MAX_DOCUMENT_HELIX_TURNS;
+    use silico_core::command::Command;
+    use silico_core::document::{MAX_DOCUMENT_HELIX_TURNS, copyable_types};
+
+    #[test]
+    fn the_pattern_tools_descriptions_name_every_type_a_pattern_copies() {
+        // The gate's one list of what a pattern or mirror copies (`copyable_types`, held to
+        // M6's design and its port notes by its own test), each type as the file writes it,
+        // said in the descriptions of the tools an agent adds and reads a pattern through
+        // (Fable's ruling FQ4, 2026-12-18).
+        for command in [Command::AddFeature, Command::Pattern] {
+            let description = super::words(command).1;
+            for word in copyable_types() {
+                assert!(
+                    description.contains(word),
+                    "{command:?} never names {word}: {description}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_helices_line_gives_the_gates_cap_on_turns() {
