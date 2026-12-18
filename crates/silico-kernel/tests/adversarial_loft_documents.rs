@@ -145,13 +145,13 @@ fn named_once(model: &Model, feature: &str) {
 }
 
 #[test]
-fn a_point_lofted_to_a_section_with_a_bore_is_two_cones_or_refused_by_name() {
-    // A circle r 10 with a bore r 5, 20 above an apex: the outer cone less the bore's cone,
-    // (π/3) 20 (100 − 25) = 500π, either way round. Section 7 lets a point join a section
-    // with a hole (only face sections must agree in holes); FreeCAD refuses it ("the same
-    // amount of wires or vertices"). Either is fine if it is exact: a valid 500π solid, or
-    // a refusal naming the section, never OCCT's failure or an invalid solid.
-    for apex_first in [true, false] {
+fn a_point_lofted_to_a_section_with_a_bore_is_refused_naming_the_point_section() {
+    // A circle r 10 with a bore r 5, 20 above an apex (or below it): FreeCAD refuses a
+    // point joined to a section with a hole ("the same amount of wires or vertices"), and
+    // the rebuild refuses it first, either way round, naming the point's section and the
+    // section with the hole, never the kernel request's own check (break-it, M6.L3) nor a
+    // solid (docs/ports/loft.md, section 7: a point closes the outer loop it's joined to).
+    for (apex_first, parameter) in [(true, "sections.0"), (false, "sections.1")] {
         let engine = engine();
         let ring = circles("s0000002", "xy", &[([0.0, 0.0], 10.0), ([0.0, 0.0], 5.0)]);
         let mut features = Vec::new();
@@ -166,35 +166,19 @@ fn a_point_lofted_to_a_section_with_a_bore_is_two_cones_or_refused_by_name() {
         };
         features.push(loft("loft", None, &order, true, false));
         let model = publish(&engine, &features);
-        match model.outcome(&id("k0000001")) {
-            Some(FeatureOutcome::Built { .. }) => {
-                let (volume, _, _, _, valid) = built(&model, "k0000001");
-                assert!(valid, "{apex_first}");
-                near(&format!("{apex_first}"), volume, 500.0 * PI, 1e-6);
-                named_once(&model, "k0000001");
-            }
-            Some(FeatureOutcome::Failed(error)) => {
-                // Was a break (break-it, M6.L3): the kernel request's own check refused it,
-                // naming neither the loft's section nor its sketch. The rebuild now refuses it
-                // first, naming the point's section, as FreeCAD refuses it.
-                assert_eq!(
-                    error.code(),
-                    ErrorCode::InvalidInput,
-                    "{apex_first}: {error:?}"
-                );
-                assert!(
-                    error
-                        .parameter()
-                        .is_some_and(|p| p.starts_with("sections.")),
-                    "{apex_first}: {error:?}"
-                );
-                assert!(
-                    error.message().starts_with("loft k0000001"),
-                    "{apex_first}: {error:?}"
-                );
-            }
-            other => panic!("{apex_first}: {other:?}"),
-        }
+        let Some(FeatureOutcome::Failed(error)) = model.outcome(&id("k0000001")) else {
+            panic!("{apex_first}: {:?}", model.outcome(&id("k0000001")));
+        };
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{apex_first}");
+        assert_eq!(error.parameter(), Some(parameter), "{apex_first}");
+        let k = &parameter["sections.".len()..];
+        assert_eq!(
+            error.message(),
+            format!(
+                "loft k0000001's section {k}, sketch s0000001, is one point, and sketch s0000002 has 1 hole: a point closes the outer loop it's joined to, and a hole has none to close on"
+            ),
+            "{apex_first}"
+        );
     }
 }
 
