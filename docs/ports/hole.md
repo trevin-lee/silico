@@ -433,6 +433,8 @@ No error code is added (`invalid_input`, `kernel_failed`, `invalid_result`, bloc
 | A drill point to the shoulder whose tip is past a kilometre down | `extent.drill_point.angle` | the faces request's reach (M6.12) |
 | A drill point's or a countersink's cone so slender that OCCT would make it a cylinder: its side's length within 1e-7 mm of its length along the hole (OCCT's `GeomAdaptor_SurfaceOfRevolution`, which turns such a line into a cylinder: a ⌀0.002 drill point at 0.01° built that way, a valid solid of twice the cone's volume; FreeCAD 1.1.3's PartDesign Revolution of the same section builds it so too, valid, 2.946e-5 mm³ for the 1.514e-5 by hand, and only a bare `Part` revolve of its face throws, `BRep_API: command not done`; the revolve's and groove's rule too, docs/ports/sketch-features.md, *A line nearly along the axis*) | `extent.drill_point.angle`, `head.angle` | M6.12's break-it |
 
+Not refused: a drill point's or countersink's cone so flat that its side rises 1e-7 mm or less along the hole (within about 2e-6° of 180° on a ⌀10 hole) is built as the flat floor OCCT makes of it, a plane at its first point's height, under 1.1e-6 mm³ off the true cone (Fable for the maintainer, 2026-12-17; docs/ports/sketch-features.md, *A line nearly square to the axis*).
+
 A counterbore as deep as the hole (the TestHole counterbore's 5 in a 10 hole is fine; this one isn't):
 
 ```json
