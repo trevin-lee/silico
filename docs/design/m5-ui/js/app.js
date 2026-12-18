@@ -972,8 +972,8 @@
   const PROTO = [
     ['1', 'Start'], ['1b', 'Blank canvas'], ['2', 'Part open'], ['2r', 'Rebuilding'], ['3', 'Pad dialog'], ['3e', 'Failed preview'], ['4', 'Selection'],
     ['5', 'Sketch: dimension'], ['5n', 'New sketch'], ['6a', 'Failed feature'], ['6b', 'Broken reference'], ['6c', 'Agent edit'], ['6d', 'Agent edit + your edits'], ['7', 'Shortcuts'],
-    ['17', 'Parameters'], ['17a', 'Parameters: + Parameter'], ['17b', 'Parameters: renamed'], ['17c', 'Parameters: remove refused'], ['17d', 'Parameters: a cycle'], ['17e', 'Parameters: unknown name'], ['17f', 'Parameters: wrong kind'], ['17g', 'Parameters: bad spelling'], ['17h', 'Parameters: a name refused'], ['17i', 'Parameters: names alike'],
-    ['18', 'Pad: fx'], ['18a', 'Pad: fx, its value'], ['18b', 'Pad: a number refused'], ['18c', 'Pad: wrong kind'], ['18d', 'Pad: out of range'], ['18e', 'Pad: unknown name'], ['18f', 'Pad: a new parameter'], ['18g', 'Pad: suggestions'],
+    ['17', 'Parameters'], ['17a', 'Parameters: + Parameter'], ['17b', 'Parameters: renamed'], ['17c', 'Parameters: remove refused'], ['17d', 'Parameters: a cycle'], ['17e', 'Parameters: unknown name'], ['17f', 'Parameters: wrong kind'], ['17g', 'Parameters: bad spelling'], ['17h', 'Parameters: a name refused'], ['17i', 'Parameters: names alike'], ['17j', 'Parameters: a unit of another kind'],
+    ['18', 'Pad: fx'], ['18a', 'Pad: fx, its value'], ['18b', 'Pad: a number refused'], ['18c', 'Pad: wrong kind'], ['18d', 'Pad: out of range'], ['18e', 'Pad: unknown name'], ['18f', 'Pad: a new parameter'], ['18g', 'Pad: suggestions'], ['18h', 'Pad: a number with a unit word'],
     ['19', 'Sketch: fx dimensions'], ['19a', 'Modify: an expression'], ['19b', 'Modify: a number refused'], ['19c', 'Modify: a bare parameter'], ['19d', 'Modify: a new parameter'],
   ];
   function renderProto() {

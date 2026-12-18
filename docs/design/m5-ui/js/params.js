@@ -15,16 +15,27 @@
   const FUNCS = ['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs', 'min', 'max', 'floor', 'ceil', 'round', 'exp', 'ln', 'log10', 'pow', 'hypot'];
   const LATER = ['e', 'tau', 'true', 'false', 'if', 'and', 'or', 'not', 'mod'];
   const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-  // What a reserved word is, as "(…)" says it (section 2.5; matched ignoring case).
+  // What a reserved word is, as "(…)" says it: section 4's {what it is} (matched ignoring case).
   function reservedWhat(w) {
     const l = w.toLowerCase();
-    if (l in UNITS) return 'a unit word';
+    if (l in UNITS) return 'a unit';
     if (FUNCS.includes(l)) return 'a function';
     if (l === 'pi') return 'the constant pi';
-    if (l === 'e' || l === 'tau') return "a constant's name, and isn't a constant";
-    if (LATER.includes(l)) return 'kept for the language';
+    if (l === 'e' || l === 'tau') return 'not a constant';
+    if (LATER.includes(l)) return 'kept for later';
     return null;
   }
+  // Section 4.1's suggestion for a reserved word in an expression: e and tau's, and a word the
+  // grammar takes written in another case; none otherwise.
+  function reservedFix(w) {
+    const l = w.toLowerCase();
+    if (l === 'e') return 'write exp(1)';
+    if (l === 'tau') return 'write 2 * pi';
+    if (w !== l && (l in UNITS || FUNCS.includes(l) || l === 'pi')) return `write ${l}`;
+    return null;
+  }
+  // Each function's arguments (section 2.4): min and max two or more.
+  const ARITY = { atan2: 2, pow: 2, hypot: 2, min: -2, max: -2 };
   function fail(message, o = {}) { const e = new Error(message); e.silico = Object.assign({ code: 'invalid_input', message, suggestion: null, cause: null, candidates: [] }, o); return e; }
   const read = (t, col, what, sug) => fail(`"=${t}" can't be read at column ${col}: ${what}`, { suggestion: sug || null });
 
@@ -56,7 +67,7 @@
     const toks = lex(t); let k = 0; const opens = [];
     const peek = () => toks[k]; const next = () => toks[k++];
     const unclosed = () => { const c = opens[opens.length - 1]; return read(t, c, 'an unclosed parenthesis', `close the parenthesis at column ${c}`); };
-    const reserved = (p) => fail(`"=${t}" reads ${p.text} at column ${p.col}, which is reserved (${reservedWhat(p.text)})`, { suggestion: p.text.toLowerCase() === 'e' ? 'write exp(1)' : null });
+    const reserved = (p) => fail(`"=${t}" reads ${p.text} at column ${p.col}, which is reserved (${reservedWhat(p.text)})`, { suggestion: reservedFix(p.text) });
     function sum() { let a = product(); while (peek() && (peek().type === '+' || peek().type === '-')) { const op = next(); a = { t: 'bin', op: op.type, a, b: product(), col: op.col }; } return a; }
     function product() { let a = unary(); while (peek() && (peek().type === '*' || peek().type === '/')) { const op = next(); a = { t: 'bin', op: op.type, a, b: unary(), col: op.col }; } return a; }
     function unary() { if (peek() && peek().type === '-') { const op = next(); return { t: 'neg', a: unary(), col: op.col }; } return power(); }
@@ -69,17 +80,21 @@
       const q = peek(); if (q && q.type === 'word' && Object.prototype.hasOwnProperty.call(UNITS, q.text)) throw read(t, q.col, 'a unit after a unit');
       return { t: 'unit', a: node, u: p.text, col: p.col };
     }
-    function close() { const c = next(); if (!c) throw unclosed(); if (c.type !== ')') throw read(t, c.col, c.type === ',' ? "a comma outside a function's arguments" : `${c.text} where ) should close the parenthesis at column ${opens[opens.length - 1]}`); opens.pop(); return c; }
+    function close() { const c = next(); if (!c) throw unclosed(); if (c.type !== ')') throw read(t, c.col, c.type === ',' ? "a comma outside a function's arguments" : `${c.text} where an operator should be`); opens.pop(); return c; }
     function atom() {
       const p = next();
-      if (!p) { if (opens.length) throw unclosed(); throw read(t, t.length + 1, 'an operator with nothing after it'); }
+      if (!p) { if (opens.length) throw unclosed(); const last = toks[toks.length - 1]; throw read(t, last.col, `nothing after ${last.text}`); }
       if (p.type === 'num') return unitAfter({ t: 'num', text: p.text, v: Number(p.text), col: p.col }, true);
       if (p.type === '(') { opens.push(p.col); const a = sum(); close(); return unitAfter({ t: 'paren', a, col: p.col }, true); }
       if (p.type === 'word') {
-        if (FUNCS.includes(p.text) && peek() && peek().type === '(') {
+        if (FUNCS.includes(p.text) && !(peek() && peek().type === '(')) throw read(t, p.col, `${p.text} without its arguments: write ${p.text}(…)`);
+        if (FUNCS.includes(p.text)) {
           opens.push(next().col); const args = [sum()];
           while (peek() && peek().type === ',') { next(); args.push(sum()); }
-          close(); return unitAfter({ t: 'call', fn: p.text, args, col: p.col }, true);
+          close();
+          const k = ARITY[p.text] || 1; const n = args.length;
+          if (k > 0 ? n !== k : n < -k) throw read(t, p.col, `${p.text} takes ${k > 0 ? `${k} argument${k === 1 ? '' : 's'}` : `${-k} or more arguments`}, and has ${n}`);
+          return unitAfter({ t: 'call', fn: p.text, args, col: p.col }, true);
         }
         if (p.text === 'pi') return unitAfter({ t: 'pi', col: p.col }, false);
         if (reservedWhat(p.text)) throw reserved(p);
@@ -131,13 +146,13 @@
   }
   const unitless = (q) => q.L === 0 && q.A === 0;
   const plainUnit = (q) => (q.L === 1 && q.A === 0) || (q.L === 0 && q.A === 1);
+  // Section 4's {unit}: mm^L then deg^A, an exponent of 1 unwritten and a zero exponent's unit left out.
+  const unitSpell = (q) => [q.L ? (q.L === 1 ? 'mm' : 'mm^' + q.L) : '', q.A ? (q.A === 1 ? 'deg' : 'deg^' + q.A) : ''].filter(Boolean).join(' ');
   function unitName(q) {
     if (unitless(q)) return 'a number with no unit';
     if (q.L === 1 && q.A === 0) return 'a length';
     if (q.L === 0 && q.A === 1) return 'an angle';
-    if (q.L === 2 && q.A === 0) return 'an area';
-    if (q.L === 3 && q.A === 0) return 'a volume';
-    return [q.L ? 'mm^' + q.L : '', q.A ? 'deg^' + q.A : ''].filter(Boolean).join(' ');
+    return 'a quantity in ' + unitSpell(q);
   }
   function fmtQ(q) {
     if (!q) return '?';
@@ -145,7 +160,7 @@
     if (q.L === 1 && q.A === 0) return A().fmt(v, 6).replace(/,/g, '') + ' mm';
     if (q.L === 0 && q.A === 1) return A().fmt(v, 9).replace(/,/g, '') + '°';
     if (unitless(q)) return String(v);
-    return String(v) + ' ' + unitName(q).replace(/^an? /, '');
+    return String(v) + ' ' + unitSpell(q);
   }
   // Section 2.3's rule: a bare literal takes the other operand's plain unit, never the field's.
   function agree(t, a, b, n, verb) {
@@ -340,6 +355,7 @@
       path.forEach((n) => inCycle.add(n));
       const order = [...path];
       const first = params.find((x) => order.includes(x.name)).name; while (order[0] !== first) order.push(order.shift());
+      if (order.length === 1) { push({ row: first, rows: order, parameter: `parameters.${first}.value`, col: 'value', message: `parameter ${first} reads itself: ${first} = "${params.find((x) => x.name === first).value}"`, suggestion: "give it a value that doesn't read it" }); continue; }
       const list = order.length === 2 ? `${order[0]} and ${order[1]}` : order.join(', ');
       const val = (n) => params.find((x) => x.name === n).value;
       push({ row: first, rows: order, parameter: `parameters.${first}.value`, col: 'value', message: `parameters ${list} read each other: ${order.map((n) => `${n} = "${val(n)}"`).join(', ')}`, suggestion: order.length === 2 ? 'give one of them a value that reads neither' : 'give one of them a value that reads none of the others' });
@@ -386,6 +402,22 @@
     return { message: `${path} is a string, not ${k[0]} or an expression`, suggestion: k[1] };
   }
   function featName(d, id) { return d ? A().featName(d, id) : id; }
+  // The app's reader (read_typed) takes one form the commands refuse (M7.0 section 7): an optional
+  // -, a number, and one unit word of the field's kind, sent as the plain number it evaluates to,
+  // rounded as the kind is written; a unit word of another kind refused in section 4.3's words.
+  function unitNumber(s, kind, path, feature) {
+    const m = /^(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?) *([a-z]+)$/.exec(s);
+    if (!m || !Object.prototype.hasOwnProperty.call(UNITS, m[2])) return null;
+    const [f, L, An] = UNITS[m[2]]; const q = { v: Number(m[1]) * f, L, A: An };
+    const want = KIND_UNIT[kind];
+    if (q.L !== want.L || q.A !== want.A) {
+      const t = `${m[1]} ${m[2]}`;
+      const message = kind === 'number' ? `"=${t}" is ${unitName(q)}, and ${path} is a number with no unit` : `"=${t}" is ${unitName(q)}, and ${path} is ${kind === 'length' ? 'a length' : 'an angle'}`;
+      return { err: { code: 'invalid_input', feature: feature || null, parameter: path, message, cause: null, suggestion: null, candidates: [] } };
+    }
+    const r = kind === 'angle' ? 1e9 : 1e6;
+    return { v: Math.round(q.v * r) / r, unit: m[2] };
+  }
   // What a cell, a value box, or the Modify box holds, as the document would write it: a
   // number, an "=…" (canonical), a bare name read as "=name" (M7.0 section 7), or the string
   // refusal (section 4.1).
@@ -394,6 +426,7 @@
     if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return { value: Number(s) };
     if (s[0] === '=') { try { return { value: '=' + pr(parse(s.slice(1))) }; } catch (e) { return { err: e.silico }; } }
     if (NAME_RE.test(s) && !reservedWhat(s)) return { value: '=' + s, bare: s };
+    const u = unitNumber(s, kind, path); if (u) return u.err ? { err: u.err } : { value: u.v };
     return { err: Object.assign({ code: 'invalid_input' }, stringRefusal(path, kind)) };
   }
 
@@ -598,10 +631,14 @@
     if (bad && pend) h += P.errs.map((e) => card(e, { where: 'cell', make: true })).join('') + `<div class="pnote">${A().kbd(['Esc'])} puts the cell back. Nothing changes until it reads.</div>`;
     if (P.refusal && P.refusal.name === p.name) {
       const rr = P.refusal.readers;
-      h += `<div class="err-card pcard" role="alert"><div class="ec-head">${icon('error')}<span class="t">${esc(p.name)} is read by ${rr.length} ${rr.length === 1 ? 'field' : 'fields'}, so it can't be removed</span><span class="ec-code">invalid_input</span></div>
-        <div class="ec-body"><div class="ec-kv">${rr.slice(0, 100).map((r) => `<span class="k">${r.feature ? esc(featName(d, r.feature)) : 'Parameter'}</span><span><span class="mono">${esc(r.feature ? r.field : r.field)}</span> <span class="subdued">reads it: ${esc(r.text)}</span></span>`).join('')}</div>
-        <div class="ec-fix">write each of them without ${esc(p.name)} first, or rename ${esc(p.name)} to keep them reading it</div>
-        <div class="ec-actions"><button class="btn btn-ghost" data-act="copy" data-text="${esc(JSON.stringify(rr.map((r) => ({ code: 'invalid_input', message: `${r.feature || 'parameter ' + r.param} reads ${p.name} at ${r.field}`, feature: r.feature, parameter: r.field }))))}">Copy as JSON</button><button class="btn btn-ghost" data-pact="dismissRefusal">Dismiss</button></div></div></div>`;
+      // remove_parameter's refusal (M7.0 section 6.2): a summary, then one error for each reader, the first 100.
+      const n = rr.length; const head = `${p.name} is read by ${n} ${n === 1 ? 'field' : 'fields'}, so it can't be removed`;
+      const errs = [{ code: 'invalid_input', message: head, feature: null, parameter: `parameters.${p.name}`, cause: null, suggestion: `write each of them without ${p.name} first` }]
+        .concat(rr.slice(0, 100).map((r) => ({ code: 'invalid_input', message: `"${r.text}" reads ${p.name}`, feature: r.feature, parameter: r.field, cause: null, suggestion: null })));
+      h += `<div class="err-card pcard" role="alert"><div class="ec-head">${icon('error')}<span class="t">${esc(head)}</span><span class="ec-code">invalid_input</span></div>
+        <div class="ec-body"><div class="ec-kv">${errs.slice(1).map((e, i) => `<span class="k">${rr[i].feature ? esc(featName(d, rr[i].feature)) : 'Parameter'}</span><span><span class="mono">${esc(e.parameter)}</span> <span class="subdued">${esc(e.message)}</span></span>`).join('')}</div>
+        <div class="ec-fix">${esc(errs[0].suggestion)}</div>
+        <div class="ec-actions"><button class="btn btn-ghost" data-act="copy" data-text="${esc(JSON.stringify(errs))}" data-tip="Copies the structured errors an agent receives">Copy as JSON</button><button class="btn btn-ghost" data-pact="dismissRefusal">Dismiss</button></div></div></div>`;
     } else if (P.expanded === p.name && rs.length) {
       h += `<div class="preadlist"><div class="cand-h" style="color:var(--g550)">Read directly by</div>${rs.map((r) => `<div class="prd" ${r.feature ? `data-phover="${r.feature}"` : ''}><span class="r-icon">${icon(r.feature ? ({ s: 'sketch', p: 'pad', h: 'pocket', f: 'fillet' }[r.feature[0]] || 'box') : 'fx')}</span><span class="prd-n">${esc(readerName(d, r))}</span><span class="mono subdued">${esc(r.field)}</span><span class="mono prd-t">${esc(r.text)}</span></div>`).join('')}
         <div class="pnote">A feature that reads it through another parameter is that parameter's reader.</div></div>`;
@@ -644,6 +681,10 @@
     const s = text.trim(); const params = d.params || [];
     const vals = (d.paramGate || gate(params, d.fx, d)).vals;
     if (s === '') return { kind: 'error', errs: [{ code: 'invalid_input', message: `${o.path} needs a value`, parameter: o.path }] };
+    // "6 mm": read as the plain number it is, then as a number typed (section 7).
+    const un = unitNumber(s, o.kind, o.path, o.feature);
+    if (un && un.err) return { kind: 'error', errs: [un.err] };
+    if (un) { const r = readBox(d, String(un.v), o); return Object.assign(r, { from: s }); }
     if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) {
       const v = Number(s);
       if (o.current) {
@@ -752,6 +793,7 @@
     if (sug) h += `<div class="prop prow-sub"><span></span><div style="min-width:0;position:relative">${sug}</div></div>`;
     if (D.fxView) h += `<div class="prop prow-sub"><span></span><span class="subdued pmsg">The value ${esc(val)} is the expression's. ${icon('fx')} shows the expression to edit it.</span></div>`;
     else if (r && r.kind === 'expr') h += `<div class="prop prow-sub"><span></span><span class="subdued pmsg">${esc(r.cause)}${r.bare ? ` · read as <span class="mono">=${esc(r.bare)}</span>` : ''}</span></div>`;
+    else if (r && r.from && r.kind === 'number') h += `<div class="prop prow-sub"><span></span><span class="subdued pmsg">${esc(r.from)} is ${esc(A().fmt(r.v, 6).replace(/,/g, ''))} mm, sent as the number ${esc(String(r.v))}</span></div>`;
     if (D.refuse) {
       h += `<div class="pboxnote err"><div class="pmsg-t">${icon('error')}<span>${esc(FIELD[DIALOG_FIELD[input]].path)} is driven by "${esc(D.refuse.expr)}"</span></div>
         <div class="pmsg subdued">A number here replaces the expression only if you choose it. Or write it as an expression.</div>
@@ -987,7 +1029,8 @@
       case '17e': withDialog(() => typeCell('hole_y', 'value', '=(widht - pitch) / 2')); return true;
       case '17f': withDialog(() => typeCell('hole_d', 'value', '=holes * 2.75')); return true;
       case '17g': withDialog(() => typeCell('hole_y', 'value', '=(width - pitch / 2')); return true;
-      case '17h': withDialog(() => { ACT.add(); Object.assign(P.add, { name: '2nd hole', value: '6 mm', note: '' }); addCheck(P.add); A().render(); }); return true;
+      case '17h': withDialog(() => { ACT.add(); Object.assign(P.add, { name: '2nd hole', value: '6 mm + 1', note: '' }); addCheck(P.add); A().render(); }); return true;
+      case '17j': withDialog(() => typeCell('holes', 'value', '6 mm')); return true;
       case '17i': withDialog(() => { ACT.add(); Object.assign(P.add, { name: 'Width', kind: 'length', value: '50', note: '' }); addCheck(P.add); A().render(); }); return true;
       case '18': withPad(); return true;
       case '18a': withPad(() => ACT.fxView()); return true;
@@ -996,6 +1039,7 @@
       case '18d': withPad(() => typeDialog('dist', '=width - 40')); return true;
       case '18e': withPad(() => typeDialog('dist', '=widht')); return true;
       case '18f': withPad(() => typeDialog('dist', 'depth')); return true;
+      case '18h': withPad(() => typeDialog('dist', '1 in')); return true;
       case '18g': withPad(() => typeDialog('dist', '=w')); return true;
       case '19': withSketch(); return true;
       case '19a': withSketch(() => { SK.openDim('W'); }); return true;
