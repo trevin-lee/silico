@@ -26,6 +26,19 @@ It follows docs/design/m5.0-app.md (§3, §4, §8, §9, §12) and the two UX stu
 | 6c | **File changed on disk**, no unsaved edits: reloaded, changes marked | Prototype ▾ › 6c |
 | 6d | **File changed on disk** while you have unsaved edits: Reload / Keep mine / Show changes, and Save held | Prototype ▾ › 6d |
 | 7 | **Shortcut sheet**, filterable | `?` anywhere, or *Shortcuts* in the status bar |
+| 17 | **Parameters dialog** (M7.8, under review): M7.0 §3.1's six parameters, each with its kind, value or expression, value, readers, and note | MODIFY › *Change Parameters* (fx), or *Change Parameters…* in the document's properties; Prototype ▾ › 17 |
+| 17a | **Add Parameter**, from *+ Parameter* | Prototype ▾ › 17a |
+| 17b | **A rename**, its readers rewritten and listed | Click a name, type `depth`, ↵; Prototype ▾ › 17b |
+| 17c | **Remove refused** while three fields read the parameter, naming each | The bin on `width`'s row; Prototype ▾ › 17c |
+| 17d–17g | **A cell refused**: a cycle, an unknown name with its candidates, the wrong kind, an unclosed parenthesis | Type `=hole_y * 2` in `pitch`, `=(widht - pitch) / 2` in `hole_y`, `=holes * 2.75` in `hole_d`, `=(width - pitch / 2` in `hole_y`; Prototype ▾ › 17d to 17g |
+| 17h, 17i | **A name refused**: not a name, and a string value; two names alike but for case | Prototype ▾ › 17h, 17i |
+| 18 | **Pad's Distance holding `=width`**: the expression, its value, *fx*, and the arrow locked | Double-click *Legs* in a 17–19 state; Prototype ▾ › 18 |
+| 18a | **fx pressed**: the value, read-only | Prototype ▾ › 18a |
+| 18b–18e | **The box refused**: a number on an expression (Replace or Keep), the wrong kind, out of range, an unknown name | Type `45`, `=holes * 2`, `=width - 40`, `=widht`; Prototype ▾ › 18b to 18e |
+| 18f | **A parameter made on the fly** from a name no parameter has | Type `depth`; Prototype ▾ › 18f |
+| 18g | **Suggestions** while a name is typed, Tab taking the first | Type `=w`; Prototype ▾ › 18g |
+| 19 | **Sketch dimensions driven by expressions**, marked *fx*; the palette's *Expressions* shows their text | Edit *Bracket profile* in a 17–19 state; Prototype ▾ › 19 |
+| 19a–19d | **The Modify box** on an expression's dimension: its expression; a number refused; a number on a bare parameter setting it; a name no parameter has | Double-click a dimension; Prototype ▾ › 19a to 19d |
 
 Also built: the command search (`S`), File menu, context menus on the canvas, timeline and browser, What's Wrong (click the red status or the document's root), Save As, close-with-unsaved-edits, the over-defining-dimension prompt (sketch palette › *Try: dimension a defined line*), suppress, rename (F2), the rollback bar, Undo/Redo with named steps in their tooltips, visibility eyes, view cube faces/edges/corners, orthographic/perspective, grid toggle, Look At.
 
@@ -204,6 +217,7 @@ The sheet (`?`) is generated from the same command registry as menus, tooltips a
 - `js/app.js`: state, the stand-in model (health, problems, rebuild, undo), and every panel's render.
 - `js/interact.js`: actions, keyboard and the Esc chain, viewport hooks, menus, Select Other, agents' edits, the prototype's states.
 - `js/sketch.js`: sketch mode (states, glyphs, dimensions, Modify box, line tool with inference).
+- `js/params.js` (M7.8, under review): the parameters: M7.0's expression language and its refusals as a stand-in gate, the Parameters dialog, the value boxes' *fx*, the Modify box on a dimension an expression drives, and states 17 to 19d.
 - `js/viewport.js`: three.js stand-in for `re_renderer` (lighting, edges in points, picking, view cube, triad, Fusion navigation).
 - `js/geometry.js`: the bracket from §7, face by face, with element names. `js/icons.js`: the icon set.
 - `vendor/three.min.js` (MIT), `fonts/Inter-Medium.otf` (OFL, copied from re_ui 0.38.1, `OFL.txt` beside it).
@@ -226,3 +240,46 @@ Trevin: "looks good, build it". The open questions are taken as recommended abov
 - *Neither is in the picking layer.* `re_renderer` draws every mesh and line into it with depth, whatever its ID, which would cover the faces and edges behind a plane from a pick (a sketch's curves cover what's under their stroke). So each is `re_renderer`'s own draw data wrapped so its renderer draws every phase but the picking layer's (`render/planes.rs`, `Unpicked`): a frame's picking is the same with planes as without, pixel for pixel, and a plane takes no click.
 
 Which show is one rule for every way a plane shows. Each plane's eye shows it; they open hidden, as the prototype's `vis.planes` and Fusion's and SolidWorks' origin planes do (m5.0-app.md's "everything shows" otherwise). The Origin folder's eye is the planes', as the prototype's folder row's: open while any shows, and a click shows all three if none shows, else hides them all; its label is "Show origin planes" or "Hide origin planes", apart from the origin point's row, also named Origin. The app's origin point and axes keep their own eyes, and draw nothing yet. The origin's rows aren't faded with their eyes closed, as the prototype's plane rows aren't. A plane's browser row under the pointer draws it hovered, eye open or not: the prototype's `planeRow` lights the plane its row selects, but the app's origin rows don't select, so the pointer lights it, as a timeline item hovered lights its faces (#485). Create Sketch's pick (from the toolbar, CREATE's drop-down, the canvas's menu, or the empty part's hint) shows all three, the one under the pointer lit, or else the one whose browser row is: the prototype's `startPickPlane` (`crate::plane_pick`). A plane its eye shows is in the reach the view is clamped by, as a shown sketch's curves are, so a view zoomed in past what it allows is raised to it; one shown for a moment (its row hovered, Create Sketch's pick on) never moves the view, and is drawn only if the view as it is holds it. Each fill colour's square is uploaded once and placed for each plane by its transform, as a body's faces are. The planes are the prototype's fixed 50 mm whatever the model's size; Fusion and SolidWorks size theirs to the model, a later change.
+
+## Under review: Parameters (M7.8, 2026-12-18)
+
+Drawn for M7's step M7.8 (docs/roadmap/m7-parameters.md, decision 6), from docs/design/m7.0-parameters.md, for Trevin's approval before M7.9 ports it. The approved states (1 to 7) open the bracket as M5 drew it, with no parameters; states 17 to 19d open M7.0 §3.1's parametric bracket (`thickness`, `width`, `pitch`, `hole_d`, `hole_y`, `holes`, its sketch's width `=width * 1.5`, both thicknesses `=thickness`, the pad `=width`, the holes' dimensions `=hole_d`, `=hole_y`, `=pitch`, the fillet `=thickness`), so nothing approved changes. `js/params.js` stands in for the core: it reads M7.0's language, evaluates it with units, and refuses in M7.0's words, message for message, wherever M7.0 gives them.
+
+### What each screen sends
+
+| Screen | Sends |
+|---|---|
+| A value cell, ↵ or leaving it | `set_parameter` (`value`), undo step "Set width" |
+| A name cell | `rename_parameter`, every reader's token rewritten in the same edit; "Rename width to depth" |
+| A note cell | `set_parameter` (`note`); "Set width" |
+| Add Parameter's Add | `add_parameter`, at the end of the list; "Add parameter slot_w" |
+| The bin | `remove_parameter`; "Remove holes" |
+| Pad's Distance, Fillet's Radius | `set_field` of the field, `"=…"` or a number |
+| Make *name* (a box, a card, or the Modify box) | `add_parameter` of the field's value now, then the field `=name` |
+| The Modify box: `=…` or a name | the dimension's `value` as `"=…"` (M7.0 §7, `read_typed`) |
+| The Modify box: a number on `=width` (`width` a number) | `set_parameter` of `width` (§7's exception) |
+
+### Choices (each with its basis; recommended as drawn)
+
+- **PA1. The table's columns.** Name, Kind (its unit after it, *Length · mm*), Value or expression, Value, Readers, Note, and a bin. Fusion's are Parameter, Name, Unit, Expression, Value, Comments (fusion.md, *Parameters*). Silico has only the document's own parameters (no model parameters, so no Parameter column, no favourites, no timeline order); a parameter has a kind, not a unit (M7.0 §3), so Unit becomes Kind; Readers is Silico's (what `remove_parameter` and a rename touch). The dialog's title is Fusion's *Parameters* (M7.0 §12.12).
+- **PA2. + Parameter** opens a small *Add Parameter* dialog, as Fusion's does: Name, Kind (Length, Angle, Number), Value or expression, Note. A new parameter goes at the end (M7.0: the order is only for reading).
+- **PA3. Automatic Compute, always.** Each cell's change is applied on ↵ or on leaving the cell, rebuilt while the dialog stays open, and is its own undo step at once; *Cancel* takes every one back, *OK* keeps them. Fusion's *Automatic Compute* checkbox and *Apply* are left out: a rebuild runs in the background and Stop stops it.
+- **PA4. Live refusals.** A cell or box is read as it's typed; a refusal shows the moment the text can't be sent, in a card under the row with M7.0's message, its path, its cause, its suggestion, and Copy as JSON (the structured error an agent gets). Nothing is sent while a cell is red; OK is off; Esc puts the cell back. While the word being typed is the start of a parameter's name, the suggestions show instead and the refusal waits (Fusion's suggestions, SolidWorks' type-ahead).
+- **PA5. A bare name means `=name`** in a cell and a value box as M7.0 §7 has it for the Modify box (`read_typed`). Text that's neither a number, `=…`, nor a name, such as `6 mm`, gets M7.0 §10's string refusal ("…is a string, not a length in millimetres or an expression"). Fusion's `Width=50` (make and use in one) is not drawn: M7.0's language has no `=` inside a name.
+- **PA6. A number on an expression** (M7.0 §7: "by default the box refuses it… M7.8's prototype settles the control"): the box turns red and says "extent.length is driven by "=width"", with two buttons, **Replace it with 45 mm** and **Keep "=width"**. Only Replace sends the number (`set_field` replacing the expression). The same in the Modify box. A Modify box on a bare parameter whose value is a number sets the parameter instead (§7), saying what else reads it.
+- **PA7. fx.** Fusion's toggle at the box's right end: pressed, the box shows the value, read-only (SolidWorks: "You cannot change an evaluated value when it is displayed in the input field"); pressed again, the expression. Beside an expression the box shows its value; under it, the cause, `"=width" is 40 mm, from width = 40 mm`.
+- **PA8. The pad's arrow is locked** while its distance is an expression: grey, *fx* on its label, a drag refused with a toast saying why. A drag writes a number, which PA6 refuses (M7.0 §7: "The same holds in every value box that shows an expression"). After *Replace* it drags again.
+- **PA9. A parameter made on the fly** takes the field's value now and its kind (Make *depth*: a length of 40 mm), then the field reads it. Offered when a name no parameter has is typed (M7.0 §7), and from an unknown name's card.
+- **PA10. The sketch's mark** is *fx* in the dimension's label, in the info blue, not SolidWorks' red Σ (red is Silico's error colour, and the over-defined sketch's). The palette's new *Expressions* check shows each label's expression in place of its value; the legend gains *Driven by an expression*; hovering a dimension puts its expression and cause in the status bar. Double-clicking a dimension opens its Modify box on its expression (SolidWorks).
+- **PA11. Words of the prototype's own,** where M7.0 gives none, each for Trevin to keep or change: the remove refusal, "width is read by 3 fields, so it can't be removed", each reader listed with its field and text, and "write each of them without width first, or rename width to keep them reading it" (Copy as JSON gives one `invalid_input` per reader, "Legs reads width at extent.length"); the box's refusal, "{path} is driven by "={t}""; and an empty box, "{path} needs a value".
+- **PA12. The properties pane's feature section is renamed *Inputs*** (it was *Parameters*), so *Parameters* means only the document's (M7.0 §12.12). A pad's Extent and a fillet's Radius show *fx* and the expression there, the value after it.
+
+### What M7.0 leaves unclear (for Trevin or M7.0's author, not decided here)
+
+1. **"Driven dimension" means two things.** The M5 prototype and SolidWorks call a reference dimension "driven" (grey, in parentheses: the palette's legend); the roadmap's M7.8 row calls a dimension an expression drives "driven" too. The prototype says *driven by an expression* for the second.
+2. **§12.12** says the M5 pane becomes *Properties*, but the pane is already titled *Properties*; what clashes is its *Parameters* section (PA12).
+3. **A parameter's path in messages:** `parameters.{index}` is 0-based (§10's example), and the wrong-kind message's `{field}` for a parameter presumably its path, `parameters.hole_d.value`. Drawn so.
+4. **Spellings never listed:** `{unit}`, `{unit a}`, `{what it is}` (a reserved word's), and how an angle's value is written in a cause.
+5. **Refusals with no words:** `remove_parameter`'s, the box's "driven by" (§7 says only "saying the dimension is driven by"), a result of another unit than its field's (an area into a length), and parse errors beyond the five §10 lists.
+6. **A cycle of three or more:** §10 words two ("parameters a and b read each other"); the list form for more isn't given.
+7. **`6 mm` in a cell:** the commands refuse a string (§10, decision 6); whether the UI may read it as `=6 mm` isn't said. Drawn as the commands' refusal (PA5).

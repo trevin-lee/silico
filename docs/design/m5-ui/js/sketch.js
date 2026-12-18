@@ -50,7 +50,7 @@
       featureId: opts.featureId || null, plane: opts.plane || 'Face', name: opts.name,
       frame: { o: fr.o, U: fr.U, V: fr.V }, uL: fr.uL || 'u', vL: fr.vL || 'v', uC: fr.uC || '#ff6981', vC: fr.vC || '#7a95ff',
       tool: null, chain: null, cursor: null, inf: null, hoverLine: null, modify: null,
-      opts: { constraints: true, dims: true, points: true, profile: true, auto: true },
+      opts: { constraints: true, dims: true, points: true, profile: true, auto: true, expressions: false },
       prevCam: { az: VP.cam.az, el: VP.cam.el, target: VP.cam.target.clone(), height: VP.cam.height },
       openSnap: A().snap(d), rollModel: opts.featureId === 's0000001',
       points: { origin: { u: 0, v: 0, origin: true } }, lines: [], seq: 1,
@@ -58,6 +58,11 @@
     if (K.kind === 'bracket') {
       K.dims = { W: d.p.W, H: d.p.H, tb: d.p.tb }; K.tu = d.p.tu;
       K.placed = { tu: opts.mode !== 'placing' };
+      // Each dimension's expression, as the document holds it (M7.0 section 3.2); a dimension
+      // being placed has none yet.
+      K.fx = {};
+      if (window.PARAMS) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) if (d.fx && d.fx[key]) K.fx[dim] = d.fx[key];
+      if (opts.mode === 'placing') delete K.fx.tu;
       K.extra = [];
       if (opts.mode === 'placing') { K.tool = 'dimension'; K.modify = { target: 'tu', text: String(d.p.tu), line: 'na000005', fresh: true }; }
     }
@@ -94,9 +99,15 @@
     if (k.kind === 'bracket') {
       const st = lstate();
       const over = st.def === 'over';
+      const changed = k.tu !== d.p.tu || over || k.touched;
       exit();
-      A().edit((dd) => { dd.p.tu = k.tu; dd.sketchState.s0000001 = over ? 'over' : st.def === 'under' ? 'under' : 'full'; }, { label: 'Edit Bracket profile' });
-      if (!(k.tu !== d.p.tu || over)) A().toast('Bracket profile unchanged');
+      // A parameter set from a Modify box is part of the sketch's one undo step (its transaction).
+      A().edit((dd) => {
+        dd.p.tu = k.tu; dd.p.W = k.dims.W; dd.p.H = k.dims.H; dd.p.tb = k.dims.tb;
+        dd.sketchState.s0000001 = over ? 'over' : st.def === 'under' ? 'under' : 'full';
+        if (window.PARAMS) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) { if (k.fx[dim]) dd.fx[key] = k.fx[dim]; else delete dd.fx[key]; }
+      }, { label: 'Edit Bracket profile', before: k.openSnap });
+      if (!changed) A().toast('Bracket profile unchanged');
       return;
     }
     if (!k.lines.length) { exit(); A().toast('Empty sketch discarded. Nothing was added.'); return; }
@@ -112,14 +123,29 @@
     A().S.vis.sketches[id] = true; A().syncSketchLines(); A().render();
     A().toast(name + ' added. Pad (in CREATE) makes it solid once its profile closes.', 'check');
   }
-  function cancel() { if (!K) return; exit(); A().toast('Sketch changes discarded'); }
+  function cancel() {
+    if (!K) return; const k = K; exit();
+    const d = A().doc(); if (k.touched && d && A().snap(d) !== k.openSnap) { A().restore(d, k.openSnap); A().evaluate(d); }
+    A().toast('Sketch changes discarded');
+  }
   function toastA(t) { A().toast(t); }
 
   // ── Modify box (Smart Dimension's value) ──
   function focusModify() { const el = document.querySelector('[data-key="sk-mod"]'); if (el) { el.focus(); el.select(); } }
-  function modifyInput(v) { if (K && K.modify) { K.modify.text = v; K.modify.err = null; } }
+  function modifyInput(v) {
+    if (!(K && K.modify)) return;
+    K.modify.text = v; K.modify.err = null;
+    if (!window.PARAMS) return;
+    // The box says what its text does as it's typed (M7.8), so it's drawn again, the caret kept.
+    const el = document.activeElement; const s0 = el && el.selectionStart, s1 = el && el.selectionEnd; const had = el && el.dataset && el.dataset.key === 'sk-mod';
+    PARAMS.modifyInput(K, v); A().renderCanvasUI();
+    const n = document.querySelector('[data-key="sk-mod"]'); if (n && had) { n.focus(); try { n.setSelectionRange(s0, s1); } catch (e) { /* */ } }
+  }
   function modifyAccept() {
-    const M = K.modify; const r = A().parseValue(M.text, 'A length');
+    const M = K.modify;
+    // An expression, a parameter's name, or a number on a dimension an expression drives (M7.0 section 7).
+    if (window.PARAMS) { const h = PARAMS.modifyAccept(K); if (h === true) return; if (typeof h === 'number') M.text = String(h); }
+    const r = A().parseValue(M.text, 'A length');
     if (r.err) { M.err = r.err; A().render(); return; }
     if (M.target === 'tu') { K.tu = r.v; K.placed.tu = true; K.modify = null; A().render(); A().toast('Dimension placed. Bracket profile is fully defined.', 'check'); return; }
     if (M.target === 'line') {
@@ -161,8 +187,18 @@
     }
     return best && best.id;
   }
+  function dimAt(e) {
+    if (!K || !K.dimHits) return null;
+    const r = document.getElementById('gl').getBoundingClientRect(); const x = e.clientX - r.left, y = e.clientY - r.top;
+    const h = K.dimHits.find((b) => x >= b.x - 3 && x <= b.x + b.w + 3 && y >= b.y - 3 && y <= b.y + b.h + 3);
+    return h ? h.dim : null;
+  }
+  function dimValue(dim) { return dim === 'tu' ? K.tu : K.dims[dim]; }
+  function openDim(dim) { if (!window.PARAMS) return; K.modifyAt = null; PARAMS.modifyOpen(K, dim, dimValue(dim)); A().render(); setTimeout(focusModify, 0); }
   function onMove(e) {
     if (!K) return;
+    const hd = K.kind === 'bracket' && !K.modify ? dimAt(e) : null;
+    if (hd !== K.hoverDim) { K.hoverDim = hd; VP.request(); }
     const p = sketchPt(e); K.cursor = p;
     if (K.tool === 'dimension' && !K.modify) K.hoverLine = nearestLine(e);
     if (K.tool === 'line' && p) infer(p, e);
@@ -189,6 +225,7 @@
   }
   function onClick(e) {
     if (!K) return;
+    if (K.tool === 'dimension' && !K.modify && dimAt(e)) { openDim(dimAt(e)); return; }
     if (K.tool === 'dimension' && !K.modify) {
       const id = nearestLine(e);
       if (id) {
@@ -216,7 +253,11 @@
     }
     if (!K.tool) A().toast('Pick a tool: Line (L), Smart Dimension (D)…');
   }
-  function onDbl() { if (K && K.chain) { K.chain = null; A().render(); } }
+  function onDbl(e) {
+    if (K && K.chain) { K.chain = null; A().render(); return; }
+    // Double-click a dimension: its Modify box, on its expression if one drives it.
+    if (K && K.kind === 'bracket' && !K.modify && e && dimAt(e)) openDim(dimAt(e));
+  }
   function setTool(t) {
     if (!K) return;
     if (['rect', 'circle', 'arc', 'point', 'trim'].includes(t) && K.kind === 'bracket') { A().toast('This prototype draws lines (L) in a new sketch, and places dimensions (D).'); }
@@ -260,6 +301,7 @@
     return `<g transform="translate(${(x - 8).toFixed(1)},${(y - 8).toFixed(1)})"><rect width="16" height="16" rx="3" fill="#212121" stroke="${col || '#525151'}"/><g transform="translate(2,2) scale(0.6)" stroke="${col || '#bfbfbf'}" fill="none" stroke-width="2.2" stroke-linecap="round">${ICONS[name]}</g></g>`;
   }
   function dimension(a, b, nx, ny, off, label, col, opts = {}) {
+    // opts.fx: the dimension is driven by an expression, marked fx (M7.8); opts.hit: its key for a double-click.
     // a, b: screen points; (nx, ny): unit offset direction in screen space
     const A1 = { x: a.x + nx * off, y: a.y + ny * off }, B1 = { x: b.x + nx * off, y: b.y + ny * off };
     let s = seg({ x: a.x + nx * 4, y: a.y + ny * 4 }, { x: A1.x + nx * 5, y: A1.y + ny * 5 }, col, 1) + seg({ x: b.x + nx * 4, y: b.y + ny * 4 }, { x: B1.x + nx * 5, y: B1.y + ny * 5 }, col, 1);
@@ -269,9 +311,12 @@
     s += arrow(A1, 1) + arrow(B1, -1);
     const mx = (A1.x + B1.x) / 2, my = (A1.y + B1.y) / 2;
     if (!opts.noLabel) {
-      const tw = label.length * 6.6 + 10;
-      s += `<rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${tw}" height="18" rx="3" fill="#000" fill-opacity=".85" ${opts.box ? `stroke="${col}"` : ''}/>`;
-      s += `<text x="${mx.toFixed(1)}" y="${(my + 4).toFixed(1)}" fill="${col}" font-size="11.5" text-anchor="middle" font-family="Inter Silico, Inter" style="font-variant-numeric:tabular-nums">${label}</text>`;
+      const fxw = opts.fx ? 15 : 0;
+      const tw = label.length * (opts.mono ? 6.9 : 6.6) + 10 + fxw;
+      s += `<rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${tw}" height="18" rx="3" fill="#000" fill-opacity=".85" ${opts.box ? `stroke="${col}"` : opts.fx ? 'stroke="#2b3c66"' : ''}/>`;
+      if (opts.fx) s += `<g transform="translate(${(mx - tw / 2 + 3).toFixed(1)},${(my - 6.5).toFixed(1)}) scale(0.65)" stroke="#adbbff" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS.fx}</g>`;
+      s += `<text x="${(mx + fxw / 2).toFixed(1)}" y="${(my + 4).toFixed(1)}" fill="${col}" font-size="${opts.mono ? 11 : 11.5}" text-anchor="middle" font-family="${opts.mono ? 'ui-monospace, Menlo, monospace' : 'Inter Silico, Inter'}" style="font-variant-numeric:tabular-nums">${A().esc(label)}</text>`;
+      if (opts.hit && K) K.dimHits.push({ dim: opts.hit, x: mx - tw / 2, y: my - 9, w: tw, h: 18, mid: { x: mx, y: my } });
     }
     return { svg: s, mid: { x: mx, y: my } };
   }
@@ -303,22 +348,35 @@
       }
       s += glyph(S.P1.x - 14, S.P1.y + 14, 'cCoincident');
     }
+    K.dimHits = [];
     if (K.opts.dims) {
       const { W, H, tb } = K.dims;
       const dcol = st.def === 'over' ? COL.over : '#cfcfcf';
-      s += dimension(S.P1, S.P2, 0, 1, 26, A().fmt(W), dcol).svg;
-      s += dimension(S.P1, S.P6, -1, 0, 30, A().fmt(H), dcol).svg;
-      s += dimension(S.P2, S.P3, 1, 0, 26, A().fmt(tb), dcol).svg;
-      if (K.placed.tu) s += dimension(S.P6, S.P5, 0, -1, 26, A().fmt(K.tu), '#cfcfcf').svg;
+      const lab = (dim, v) => (window.PARAMS ? PARAMS.dimLabel(K, dim, v) : { text: A().fmt(v), fx: false });
+      const dd = (a, b, nx, ny, off, dim, v, col) => {
+        if (K.modify && K.modify.target === 'dim' && K.modify.dim === dim) return '';
+        const l = lab(dim, v); const hov = K.hoverDim === dim;
+        return dimension(a, b, nx, ny, off, l.text, hov ? '#ffffff' : col, { fx: l.fx, mono: l.fx && K.opts.expressions, hit: dim, box: hov }).svg;
+      };
+      s += dd(S.P1, S.P2, 0, 1, 26, 'W', W, dcol);
+      s += dd(S.P1, S.P6, -1, 0, 30, 'H', H, dcol);
+      s += dd(S.P2, S.P3, 1, 0, 26, 'tb', tb, dcol);
+      if (K.placed.tu) s += dd(S.P6, S.P5, 0, -1, 26, 'tu', K.tu, '#cfcfcf');
       for (const x of K.extra) {
         const l = LLINES.find((q) => q[0] === x.line);
         const lbl = x.driven ? '(' + A().fmt(x.value) + ')' : A().fmt(x.value);
         s += dimension(S[l[1]], S[l[2]], 0, -1, 40, lbl, x.driven ? COL.driven : COL.over).svg;
       }
       if (K.modify) {
-        const M = K.modify;
+        const M = K.modify; const was = K.modifyAt;
         if (M.target === 'tu') { const dm = dimension(S.P6, S.P5, 0, -1, 26, '', COL.sel, { noLabel: true }); s += dm.svg; K.modifyAt = dm.mid; }
+        else if (M.target === 'dim') {
+          const at = { W: [S.P1, S.P2, 0, 1, 26], H: [S.P1, S.P6, -1, 0, 30], tb: [S.P2, S.P3, 1, 0, 26], tu: [S.P6, S.P5, 0, -1, 26] }[M.dim];
+          const dm = dimension(at[0], at[1], at[2], at[3], at[4], '', COL.sel, { noLabel: true }); s += dm.svg; K.modifyAt = dm.mid;
+        }
         else { const l = LLINES.find((q) => q[0] === M.line); const horiz = l[3] === 'H'; const dm = dimension(S[l[1]], S[l[2]], horiz ? 0 : 1, horiz ? -1 : 0, 40, '', COL.sel, { noLabel: true }); s += dm.svg; K.modifyAt = dm.mid; }
+        // A box opened from a dimension (double-click, M7.8) learns where it goes only here: it's drawn once that's known.
+        if (!was && K.modifyAt && window.PARAMS) setTimeout(() => { if (K && K.modify) { A().renderCanvasUI(); focusModify(); } }, 0);
       }
     }
     return s;
@@ -369,16 +427,23 @@
       <div class="p-sec"><div class="p-head">Tool</div>${K.tool ? `<div style="display:flex;align-items:center;gap:6px">${icon({ line: 'line', dimension: 'dimension' }[K.tool] || 'line')}<span class="strong">${K.tool === 'dimension' ? 'Smart Dimension' : 'Line'}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">Esc leaves</span></div>
         ${K.tool === 'line' ? `<div class="subdued" style="font-size:11px;margin-top:3px">Click, click: a chain. Double-click ends it. Hold ${A().KEYNAME.Mod} to add no relations.</div>${chk('auto', 'Automatic relations')}` : `<div class="subdued" style="font-size:11px;margin-top:3px">Click a line, then type its value.</div>`}` : '<div class="subdued" style="font-size:11px">None. Line <span class="kbd">L</span>, Smart Dimension <span class="kbd">D</span></div>'}
         ${chk('construction', 'Construction', ['X'])}</div>
-      <div class="p-sec"><div class="p-head">Show</div>${chk('profile', 'Profile')}${chk('points', 'Points')}${chk('dims', 'Dimensions')}${chk('constraints', 'Constraints')}
+      <div class="p-sec"><div class="p-head">Show</div>${chk('profile', 'Profile')}${chk('points', 'Points')}${chk('dims', 'Dimensions')}${window.PARAMS ? chk('expressions', 'Expressions') : ''}${chk('constraints', 'Constraints')}
         <button class="check" data-act="lookAtSketch">${icon('lookAt')}Look At<span class="k">${A().kbd(['Mod', '8'])}</span></button></div>
       <div class="p-sec"><div class="p-head">Colours</div><div class="legend">
         <i style="background:${COL.under}"></i><span>Under defined</span><i style="background:${COL.full}"></i><span>Fully defined</span>
         <i style="background:${COL.over}"></i><span>Over defined, unsolvable</span><i style="background:${COL.invalid}"></i><span>Invalid (zero length)</span>
         <i style="background:${COL.dangling}"></i><span>Dangling reference</span><i style="background:${COL.driven}"></i><span>Driven dimension</span>
+        ${window.PARAMS ? `<span class="legend-fx">${icon('fx')}</span><span>Driven by an expression</span>` : ''}
         <i style="background:transparent;border-top:2px dashed #9f9f9f;height:0"></i><span>Construction</span></div></div>
       ${K.kind === 'bracket' && st.def === 'full' && !K.extra.length ? `<div class="p-sec"><button class="btn btn-ghost" style="width:100%;justify-content:flex-start" data-act="skDemoOver">${icon('dimension')} Try: dimension a defined line</button></div>` : ''}
     </div>`;
-    if (K.modify && K.modifyAt) {
+    if (K.modify && K.modifyAt && window.PARAMS) {
+      const M = K.modify; const w = Math.max(72, Math.min(230, M.text.length * 7 + 18));
+      // Kept clear of the palette, which would cover the box's note.
+      const pal = document.querySelector('.palette'); let x = Math.round(K.modifyAt.x - w / 2 - 30);
+      if (pal) x = Math.min(x, pal.offsetLeft - 8 - Math.max(330, w + 120));
+      html += PARAMS.modifyBox(K, Math.max(8, x), Math.round(K.modifyAt.y - 15));
+    } else if (K.modify && K.modifyAt) {
       const M = K.modify; const x = K.modifyAt.x - 74, y = K.modifyAt.y - 15;
       html += `<div class="modify-box" style="left:${x}px;top:${y}px" role="dialog" aria-label="Modify dimension"><input data-key="sk-mod" data-input="skmod" class="${M.err ? 'bad' : ''}" value="${A().esc(M.text)}" aria-label="Value in millimetres"><span class="unit">mm</span>
         <button class="ab-btn" data-act="skModOk" aria-label="Accept" data-tip="Accept" data-tipk="Enter">${icon('check')}</button><button class="ab-btn" data-act="skModCancel" aria-label="Cancel" data-tip="Cancel" data-tipk="Esc">${icon('close')}</button></div>
@@ -403,6 +468,11 @@
   function statusText() {
     const st = state(); const [lbl, col] = defLabel(st);
     const c = K.cursor;
+    if (K.hoverDim && window.PARAMS) {
+      const cause = PARAMS.dimCause(K, K.hoverDim);
+      const id = { W: 'ka000007', H: 'ka000008', tb: 'ka000009', tu: 'ka00000a' }[K.hoverDim];
+      return `<span class="st-item">Editing Bracket profile</span><span class="st-sep"></span><span class="st-item"><span class="mono">${id}</span>${cause ? ` · ${icon('fx')} ${A().esc(cause)}` : ` · ${A().fmt(dimValue(K.hoverDim))} mm`} · double-click to change it</span>`;
+    }
     return `<span class="st-item">Editing ${K.kind === 'bracket' ? 'Bracket profile' : 'sketch'}</span><span class="st-sep"></span><span class="st-item" style="font-variant-numeric:tabular-nums;min-width:150px">${c ? `${K.uL} ${A().fmtF(c.u)} · ${K.vL} ${A().fmtF(c.v)} mm` : '—'}</span><span class="st-sep"></span><span class="st-item" style="color:${col}">${lbl}</span>`;
   }
   function opt(k) { if (K) { K.opts[k] = !K.opts[k]; A().render(); } }
@@ -423,6 +493,6 @@
     A().render();
   }
 
-  window.SK = { enter, finish, cancel, esc, state, overlay, renderCanvasUI, renderProps, statusText, onMove, onClick, onDbl, setTool, modifyInput, modifyAccept, overdefineChoice, opt, demoOver, makeDriven, lookAt, seedNew, FRAMES, get K() { return K; } };
+  window.SK = { openDim, enter, finish, cancel, esc, state, overlay, renderCanvasUI, renderProps, statusText, onMove, onClick, onDbl, setTool, modifyInput, modifyAccept, overdefineChoice, opt, demoOver, makeDriven, lookAt, seedNew, FRAMES, get K() { return K; } };
   window.SK.cancelModify = () => { if (K && K.modify) { K.modify = null; A().render(); } };
 })();
