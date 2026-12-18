@@ -10597,6 +10597,17 @@ impl Model {
         model
     }
 
+    /// This model with the sketch `id` placed on `frame`: a test's stand-in for a frame no
+    /// document reaches (every face and plane the gate admits lies within a kilometre of
+    /// the origin). Its slots its own ([`Model::unnamed`]), as [`Model::with_outcome`]'s.
+    pub(crate) fn framed(&self, id: &FeatureId, frame: silico_protocol::FaceFrame) -> Model {
+        let mut model = self.unnamed();
+        let mut frames = (*model.frames).clone();
+        frames.insert(id.clone(), frame);
+        model.frames = Arc::new(frames);
+        model
+    }
+
     /// This model with feature `id`'s solid measured as `summary` says, if it built: a
     /// test's stand-in for measures past what a fingerprint holds, which no solid the gate
     /// admits has (a kilometre each way is 1e18 mm³, and a volume holds to 1.7e32).
