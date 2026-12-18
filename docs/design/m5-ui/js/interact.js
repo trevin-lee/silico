@@ -69,7 +69,7 @@
       case 'pocket': case 'revolve': case 'groove': case 'chamfer': case 'union': case 'subtract': case 'intersect':
         A.toast(A.CMD[id].label + ' opens its dialog here, docked at the right, like Pad.'); return;
       case 'fillet': if (d && d.kind === 'bracket') A.openDialog('fillet', 'f0000001'); return;
-      case 'parameters': if (d && window.PARAMS) PARAMS.open(); return;
+      case 'parameters': if (d && A.PX()) PARAMS.open(); return;
       case 'measure': A.toast('Measure: select two faces. The Properties panel shows their distance or angle.'); return;
       case 'filterFace': toggleFilter('face'); return;
       case 'filterEdge': toggleFilter('edge'); return;
@@ -185,7 +185,7 @@
     // Trevin's decision of 2026-11-09: solids are made sketch-first, as SolidWorks makes them, so
     // CREATE holds no primitives; a primitive a file holds is edited (editFeature), never made here.
     createMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['createSketch', 'sep', 'pad', 'pocket', 'revolve', 'groove'].map(cmdItem)); },
-    modifyMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['fillet', 'chamfer', 'sep', { head: 'Combine' }, 'union', 'subtract', 'intersect', 'sep', 'parameters'].map(cmdItem)); },
+    modifyMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['fillet', 'chamfer', 'sep', { head: 'Combine' }, 'union', 'subtract', 'intersect', ...(A.PX() ? ['sep', 'parameters'] : [])].map(cmdItem)); },
     selectMenu(el) {
       const r = el.getBoundingClientRect();
       menu(r.left, r.bottom + 2, [{ head: 'Selection filters' },
@@ -475,7 +475,7 @@
   function segD(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy; let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L; t = Math.max(0, Math.min(1, t)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); }
   VP.hooks.onPointerDown = function (e) {
     // A distance an expression drives can't be dragged: its value is the expression's (M7.0 section 7).
-    if (arrowHit(e) && window.PARAMS && PARAMS.locked('p0000001:extent.length')) { A.toast(`Distance is driven by "${doc().fx['p0000001:extent.length']}". Edit the expression in the dialog, or replace it with a number there.`, 'fx'); return true; }
+    if (arrowHit(e) && A.PX() && PARAMS.locked('p0000001:extent.length')) { A.toast(`Distance is driven by "${doc().fx['p0000001:extent.length']}". Edit the expression in the dialog, or replace it with a number there.`, 'fx'); return true; }
     if (arrowHit(e)) { const g = arrowGeom(); dragArrow = { x: e.clientX, y: e.clientY, D0: doc().p.D, g }; return true; }
     return false;
   };
@@ -497,7 +497,7 @@
     }
     const g = arrowGeom();
     if (g && !g.flat) {
-      const fxLocked = window.PARAMS && PARAMS.locked('p0000001:extent.length');
+      const fxLocked = A.PX() && PARAMS.locked('p0000001:extent.length');
       const col = dragArrow ? '#ffffff' : fxLocked ? '#827f7f' : '#4676ff';
       s += `<line x1="${g.a.x}" y1="${g.a.y}" x2="${g.tip.x}" y2="${g.tip.y}" stroke="${col}" stroke-width="2.5"/>`;
       const px = -g.uy, py = g.ux;

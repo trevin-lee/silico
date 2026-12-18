@@ -625,3 +625,4 @@ button.st-item:hover { background: var(--g300); color: var(--g1000); }
 .err-card.narrow .ec-head { flex-wrap: wrap; row-gap: 2px; }
 .err-card.narrow .ec-head .t { flex: 1 1 calc(100% - 30px); }
 .err-card.narrow .ec-head .ec-code { margin-left: 24px; }
+.modify-note .pboxcards { max-height: 300px; overflow: auto; }

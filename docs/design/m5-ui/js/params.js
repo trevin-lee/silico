@@ -227,17 +227,18 @@
   // ───────── The bracket's parameters and the fields that read them ─────────
   // M7.0 section 3.1's block, and section 3.2's fields, the bracket's dimensions among them.
   const FIELDS = [
-    { key: 's0000001:constraints.ka000007.value', feature: 's0000001', path: 'constraints.ka000007.value', kind: 'length', p: 'W', dim: 'W' },
-    { key: 's0000001:constraints.ka000008.value', feature: 's0000001', path: 'constraints.ka000008.value', kind: 'length', p: 'H', dim: 'H' },
-    { key: 's0000001:constraints.ka000009.value', feature: 's0000001', path: 'constraints.ka000009.value', kind: 'length', p: 'tb', dim: 'tb' },
-    { key: 's0000001:constraints.ka00000a.value', feature: 's0000001', path: 'constraints.ka00000a.value', kind: 'length', p: 'tu', dim: 'tu' },
-    { key: 'p0000001:extent.length', feature: 'p0000001', path: 'extent.length', kind: 'length', p: 'D', what: 'pad', range: [0, 1e6] },
-    { key: 's0000002:constraints.kb000001.value', feature: 's0000002', path: 'constraints.kb000001.value', kind: 'length', p: 'hd' },
-    { key: 's0000002:constraints.kb000004.value', feature: 's0000002', path: 'constraints.kb000004.value', kind: 'length', p: 'hy' },
-    { key: 's0000002:constraints.kb000006.value', feature: 's0000002', path: 'constraints.kb000006.value', kind: 'length', p: 'pitch' },
-    { key: 's0000003:constraints.kc000001.value', feature: 's0000003', path: 'constraints.kc000001.value', kind: 'length', p: 'hd' },
-    { key: 's0000003:constraints.kc000004.value', feature: 's0000003', path: 'constraints.kc000004.value', kind: 'length', p: 'hy' },
-    { key: 's0000003:constraints.kc000006.value', feature: 's0000003', path: 'constraints.kc000006.value', kind: 'length', p: 'pitch' },
+    // `form`: a sketch dimension's form, whose range the core's sketch gate words (a distance_y is signed).
+    { key: 's0000001:constraints.ka000007.value', feature: 's0000001', path: 'constraints.ka000007.value', kind: 'length', p: 'W', dim: 'W', form: 'length' },
+    { key: 's0000001:constraints.ka000008.value', feature: 's0000001', path: 'constraints.ka000008.value', kind: 'length', p: 'H', dim: 'H', form: 'length' },
+    { key: 's0000001:constraints.ka000009.value', feature: 's0000001', path: 'constraints.ka000009.value', kind: 'length', p: 'tb', dim: 'tb', form: 'length' },
+    { key: 's0000001:constraints.ka00000a.value', feature: 's0000001', path: 'constraints.ka00000a.value', kind: 'length', p: 'tu', dim: 'tu', form: 'length' },
+    { key: 'p0000001:extent.length', feature: 'p0000001', path: 'extent.length', kind: 'length', p: 'D', what: 'pad' },
+    { key: 's0000002:constraints.kb000001.value', feature: 's0000002', path: 'constraints.kb000001.value', kind: 'length', p: 'hd', form: 'diameter' },
+    { key: 's0000002:constraints.kb000004.value', feature: 's0000002', path: 'constraints.kb000004.value', kind: 'length', p: 'hy', form: 'distance_y' },
+    { key: 's0000002:constraints.kb000006.value', feature: 's0000002', path: 'constraints.kb000006.value', kind: 'length', p: 'pitch', form: 'distance_y' },
+    { key: 's0000003:constraints.kc000001.value', feature: 's0000003', path: 'constraints.kc000001.value', kind: 'length', p: 'hd', form: 'diameter' },
+    { key: 's0000003:constraints.kc000004.value', feature: 's0000003', path: 'constraints.kc000004.value', kind: 'length', p: 'hy', form: 'distance_y' },
+    { key: 's0000003:constraints.kc000006.value', feature: 's0000003', path: 'constraints.kc000006.value', kind: 'length', p: 'pitch', form: 'distance_y' },
     { key: 'f0000001:radius', feature: 'f0000001', path: 'radius', kind: 'length', p: 'r', what: 'fillet' },
   ];
   const FIELD = Object.fromEntries(FIELDS.map((f) => [f.key, f]));
@@ -299,7 +300,7 @@
     } catch (e) { if (e.silico && e.silico.cause == null && readList()) e.silico.cause = `"=${t}" reads ${readList()}`; throw e; }
     const from = readList();
     const cause = `"=${t}" is ${fmtQ(q)}${from ? ', from ' + from : ''}`;
-    try { kindCheck(pr(tree), q, kind, path); } catch (e) { e.silico.cause = cause; throw e; }
+    try { kindCheck(t, q, kind, path); } catch (e) { e.silico.cause = cause; throw e; }
     return { q, cause, canon: '=' + pr(tree), used };
   }
 
@@ -308,24 +309,28 @@
     const errors = [];
     const push = (o) => errors.push(Object.assign({ code: 'invalid_input', feature: null, cause: null, suggestion: null, candidates: [] }, o));
     const seen = new Map();
+    const at = params.map((p) => p.name); // each parameter's path segment: its name, or its index (section 4)
     params.forEach((p, i) => {
-      if (!NAME_RE.test(p.name) || p.name.length > 64) { push({ row: p.name, parameter: `parameters.${i}.name`, message: `parameter ${i}'s name "${p.name}" isn't a name: a letter or _, then letters, digits, or _, at most 64 bytes`, col: 'name' }); return; }
+      if (!NAME_RE.test(p.name) || p.name.length > 64) { at[i] = String(i); push({ row: p.name, parameter: `parameters.${i}.name`, message: `parameter ${i}'s name "${p.name}" isn't a name: a letter or _, then letters, digits, or _, at most 64 bytes`, col: 'name' }); return; }
       const what = reservedWhat(p.name);
       if (what) { push({ row: p.name, parameter: `parameters.${p.name}.name`, message: `"${p.name}" is reserved (${what}), and can't name a parameter`, col: 'name' }); return; }
       const twin = seen.get(p.name.toLowerCase());
-      if (twin && twin.name === p.name) push({ row: p.name, rowIndex: i, parameter: `parameters.${i}.name`, message: `two parameters are named "${p.name}"`, col: 'name' });
-      else if (twin) push({ row: p.name, parameter: `parameters.${p.name}.name`, message: `two parameters are named "${twin.name}" and "${p.name}", which differ only in case`, col: 'name' });
-      else seen.set(p.name.toLowerCase(), p);
+      if (twin && twin.name === p.name) { at[i] = String(i); push({ row: p.name, rowIndex: i, parameter: `parameters.${i}.name`, message: `two parameters are named "${p.name}"`, col: 'name' }); }
+      else if (twin) {
+        const message = `two parameters are named "${twin.name}" and "${p.name}", which differ only in case`;
+        push({ row: twin.name, parameter: `parameters.${twin.name}.name`, message, col: 'name' });
+        push({ row: p.name, parameter: `parameters.${p.name}.name`, message, col: 'name' });
+      } else seen.set(p.name.toLowerCase(), p);
     });
     if (params.length > 1000) push({ parameter: 'parameters', message: `the document has ${params.length} parameters, more than the 1000 it may have` });
     // Each value read; an expression's names noted for the cycle check.
     const trees = {};
-    for (const p of params) {
-      if (typeof p.value === 'string') {
-        if (p.value[0] !== '=') { push({ row: p.name, parameter: `parameters.${p.name}.value`, col: 'value', ...stringRefusal(`parameters.${p.name}.value`, p.kind) }); continue; }
-        try { trees[p.name] = [...names(parse(p.value.slice(1)))]; } catch (e) { push(Object.assign({ row: p.name, parameter: `parameters.${p.name}.value`, col: 'value' }, e.silico)); }
-      }
-    }
+    params.forEach((p, i) => {
+      if (typeof p.value !== 'string') return;
+      const vp = `parameters.${at[i]}.value`;
+      if (p.value[0] !== '=') { push({ row: p.name, parameter: vp, col: 'value', ...stringRefusal(vp, p.kind) }); return; }
+      try { const t = [...names(parse(p.value.slice(1)))]; if (at[i] === p.name) trees[p.name] = t; } catch (e) { push(Object.assign({ row: p.name, parameter: vp, col: 'value' }, e.silico)); }
+    });
     // A cycle, named whole from its member first in list order, round it once.
     const inCycle = new Set();
     for (const p of params) {
@@ -335,7 +340,7 @@
       path.forEach((n) => inCycle.add(n));
       const order = [...path];
       const first = params.find((x) => order.includes(x.name)).name; while (order[0] !== first) order.push(order.shift());
-      const list = order.length === 2 ? `${order[0]} and ${order[1]}` : order.slice(0, -1).join(', ') + ', and ' + order[order.length - 1];
+      const list = order.length === 2 ? `${order[0]} and ${order[1]}` : order.join(', ');
       const val = (n) => params.find((x) => x.name === n).value;
       push({ row: first, rows: order, parameter: `parameters.${first}.value`, col: 'value', message: `parameters ${list} read each other: ${order.map((n) => `${n} = "${val(n)}"`).join(', ')}`, suggestion: order.length === 2 ? 'give one of them a value that reads neither' : 'give one of them a value that reads none of the others' });
     }
@@ -358,8 +363,7 @@
       try {
         const r = evalText(text, params, vals, f.kind, f.path);
         const v = Math.round(r.q.v * 1e6) / 1e6;
-        if (f.range && !(v > f.range[0] && v <= f.range[1])) throw fail(`${f.what} ${f.path} must be a length above 0 mm and at most 1000000 mm (a kilometre), got ${A().fmt(v, 6).replace(/,/g, '')}`, { suggestion: `give the ${f.what} a valid ${f.path}`, cause: r.cause });
-        if (!f.range && !(v > 0)) throw fail(`${featName(d, f.feature)}'s ${f.path} must be above 0 mm, got ${A().fmt(v, 6)}`, { cause: r.cause });
+        const re = rangeErr(f, v); if (re) throw fail(re.message, { suggestion: re.suggestion, cause: r.cause });
         fields[key] = { v, cause: r.cause };
       } catch (e) { if (!e.silico) throw e; fields[key] = null; const usesBad = [...names(safeTree(text))].some((n) => failed.has(n) || inCycle.has(n)); if (!usesBad) push(Object.assign({ feature: f.feature, field: key, parameter: f.path }, e.silico)); }
     }
@@ -477,7 +481,7 @@
     } else if (e.col === 'name') {
       const to = e.text.trim(); if (to === p.name) { P.pend = null; P.errs = []; A().render(); return; }
       const params = d.params.map((x) => (x === p ? Object.assign({}, x, { name: to }) : x));
-      const g = gate(params, {}, d); const errs = g.errors.filter((x) => x.col === 'name');
+      const g = gate(params, {}, d); const errs = g.errors.filter((x) => x.col === 'name' && x.row === to);
       if (errs.length) { P.errs = errs; A().render(); return; }
       const rs = readers(d, p.name); const from = p.name;
       P.pend = null; P.errs = [];
@@ -505,7 +509,7 @@
     const d = A().doc(); const errs = [];
     if (a.name.trim()) {
       const params = [...d.params, { name: a.name.trim(), kind: a.kind, value: 0 }];
-      gate(params, {}, d).errors.filter((x) => x.col === 'name').forEach((x) => errs.push(x));
+      gate(params, {}, d).errors.filter((x) => x.col === 'name' && x.row === a.name.trim()).forEach((x) => errs.push(x)); // the new row's own (a case twin is refused at each)
     }
     if (a.value.trim()) {
       // A name that can't be the path is named by its index (M7.0 section 4).
@@ -644,11 +648,14 @@
       const v = Number(s);
       if (o.current) {
         const bare = bareParam(d, o.current);
-        if (bare && o.dimension) return { kind: 'setParam', name: bare.name, v, others: readers(d, bare.name).filter((r) => r.key !== o.key).length, readersList: readers(d, bare.name).filter((r) => r.key !== o.key) };
+        if (bare && o.dimension) {
+          const g = gate(params.map((x) => (x === bare ? Object.assign({}, x, { value: v }) : x)), d.fx, d);
+          if (g.errors.length) return { kind: 'error', errs: g.errors, setParam: bare.name };
+          return { kind: 'setParam', name: bare.name, v, others: readers(d, bare.name).filter((r) => r.key !== o.key).length, readersList: readers(d, bare.name).filter((r) => r.key !== o.key) };
+        }
         if (!o.replace) return { kind: 'refuse', v, expr: o.current };
       }
-      if (!(v > 0)) return { kind: 'error', errs: [rangeErr(o, v)] };
-      if (o.range && v > o.range[1]) return { kind: 'error', errs: [rangeErr(o, v)] };
+      const re = rangeErr(fieldOf(o), v); if (re) return { kind: 'error', errs: [re] };
       return { kind: 'number', v };
     }
     let t = s; let bare = null;
@@ -661,18 +668,28 @@
     try {
       const r = evalText(t, params, vals, o.kind, o.path);
       const v = Math.round(r.q.v * 1e6) / 1e6;
-      if (!(v > 0) || (o.range && v > o.range[1])) return { kind: 'error', errs: [Object.assign(rangeErr(o, v), { cause: r.cause })] };
+      const re = rangeErr(fieldOf(o), v); if (re) return { kind: 'error', errs: [Object.assign(re, { cause: r.cause })] };
       return { kind: 'expr', text: r.canon, v, cause: r.cause, bare };
     } catch (e) {
       if (!e.silico) throw e;
       return { kind: 'error', errs: [Object.assign({ feature: o.feature, parameter: o.path }, e.silico)] };
     }
   }
+  // A field's own range, in the words the core gives today (M7.0 section 4.3: "the field's message as
+  // today"): the pad's (pattern_gate's), the fillet's (silico-protocol's check_length), and a sketch
+  // dimension's (sketch_gate's, a distance_x or distance_y signed). Null when the value is in range.
   function rangeErr(o, v) {
     const g = A().fmt(v, 6).replace(/,/g, '');
-    if (o.what === 'pad') return { code: 'invalid_input', feature: o.feature, parameter: o.path, message: `pad ${o.path} must be a length above 0 mm and at most 1000000 mm (a kilometre), got ${g}`, suggestion: `give the pad a valid ${o.path}` };
-    return { code: 'invalid_input', feature: o.feature, parameter: o.path, message: `${o.path} must be above 0 mm, got ${g}` };
+    const base = { code: 'invalid_input', feature: o.feature, parameter: o.path, cause: null, suggestion: null, candidates: [] };
+    if (o.what === 'pad') return v > 0 && v <= 1e6 ? null : Object.assign(base, { message: `pad ${o.path} must be a length above 0 mm and at most 1000000 mm (a kilometre), got ${g}`, suggestion: `give the pad a valid ${o.path}` });
+    if (o.what === 'fillet') return v > 1e-7 && v <= 1e6 ? null : Object.assign(base, { message: `the fillet's radius must be a length above 1e-7 mm and at most 1e6 mm (a kilometre), got ${g}` });
+    const form = o.form || 'length'; const signed = form === 'distance_x' || form === 'distance_y';
+    const most = form === 'diameter' ? 2e6 : 1e6;
+    if (signed ? Math.abs(v) <= most : v > 0 && v <= most) return null;
+    const range = signed ? `at most ${most} mm either way` : `above 0 and at most ${most} mm`;
+    return Object.assign(base, { message: `a ${form}'s value is ${g} mm, but it must be ${range}`, suggestion: `give the ${form} a value ${range}` });
   }
+  const fieldOf = (o) => (o.key && FIELD[o.key]) || { feature: o.feature, path: o.path, form: 'length' };
   // "=width", "width" a parameter whose own value is a number (M7.0 section 7's exception).
   function bareParam(d, expr) {
     const tr = safeTree(String(expr)); if (!tr || tr.t !== 'name') return null;
@@ -989,6 +1006,6 @@
     return false;
   }
 
-  window.PARAMS = { setSeeded, proto, seed, apply, gate, open, close, render, readers, dialogOpen, dialogInput, dialogRows, modifyOpen, modifyInput, modifyAccept, modifyBox, dimLabel, dimCause, show, locked, DIMKEY, FIELD, parse, pr, fmtQ, readBox, syncK,
+  window.PARAMS = { setSeeded, on: () => seeded, proto, seed, apply, gate, open, close, render, readers, dialogOpen, dialogInput, dialogRows, modifyOpen, modifyInput, modifyAccept, modifyBox, dimLabel, dimCause, show, locked, DIMKEY, FIELD, parse, pr, fmtQ, readBox, syncK,
     get P() { return P; }, set pend(v) { if (P) P.pend = v; }, commit, ACT, addCheck, remove, cellValue };
 })();

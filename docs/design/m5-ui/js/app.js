@@ -8,6 +8,8 @@
   const KEYNAME = { Mod: MAC ? '⌘' : 'Ctrl', Shift: MAC ? '⇧' : 'Shift', Alt: MAC ? '⌥' : 'Alt', Enter: '↵', Del: MAC ? '⌫' : 'Del', Esc: 'Esc' };
   const kbd = (keys) => (keys && keys.length ? `<span class="keys">${keys.map((k) => `<span class="kbd">${esc(KEYNAME[k] || k)}</span>`).join('')}</span>` : '');
   const fmt = (n, d = 2) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
+  // M7.8's parameters show only in the states under review (17 to 19d): the approved ones stay as approved.
+  const PX = () => !!(window.PARAMS && window.PARAMS.on());
   const fmtF = (n, d = 2) => Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
   // ───────── Commands: one registry for menus, tooltips, the shortcut sheet, and search ─────────
@@ -398,7 +400,7 @@
       const hasEdge = S.sel.some((s) => s.kind === 'edge');
       panels = `
         <div class="tb-panel"><div class="tb-row">${tbBtn('createSketch', { on: !!S.pickPlane })}${tbBtn('pad')}${tbBtn('pocket')}${tbBtn('revolve')}${tbBtn('groove')}</div><button class="tb-label" data-act="createMenu" aria-haspopup="menu">Create ${icon('down')}</button></div>
-        <div class="tb-panel"><div class="tb-row">${tbBtn('fillet', { why: hasEdge ? 'Rounds the ' + S.sel.filter((s) => s.kind === 'edge').length + ' selected edge(s)' : 'Rounds edges. Select them first, or after' })}${tbBtn('chamfer')}${tbBtn('union')}${tbBtn('subtract')}${tbBtn('intersect')}${tbBtn('parameters', { on: !!S.params })}</div><button class="tb-label" data-act="modifyMenu" aria-haspopup="menu">Modify ${icon('down')}</button></div>
+        <div class="tb-panel"><div class="tb-row">${tbBtn('fillet', { why: hasEdge ? 'Rounds the ' + S.sel.filter((s) => s.kind === 'edge').length + ' selected edge(s)' : 'Rounds edges. Select them first, or after' })}${tbBtn('chamfer')}${tbBtn('union')}${tbBtn('subtract')}${tbBtn('intersect')}${PX() ? tbBtn('parameters', { on: !!S.params }) : ''}</div><button class="tb-label" data-act="modifyMenu" aria-haspopup="menu">Modify ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">${tbBtn('measure')}</div><button class="tb-label" data-act="noop">Inspect ${icon('down')}</button></div>
         <div class="tb-panel"><div class="tb-row">
           ${tbBtn('filterFace', { act: 'filter', toggle: S.filter.face, pressable: true })}${tbBtn('filterEdge', { act: 'filter', toggle: S.filter.edge, pressable: true })}${tbBtn('filterVertex', { act: 'filter', toggle: S.filter.vertex, pressable: true })}
@@ -518,7 +520,7 @@
       ${prop('Revision', d.rev + (d.modelRev !== d.rev ? ` <span class="subdued">· model ${d.modelRev}</span>` : ''))}
       ${prop('Units', 'mm · 1 nm resolution')}
       ${prop('Features', d.features.length)}
-      ${d.params ? prop('Parameters', `${d.params.length} · <span class="link" data-act="cmd" data-cmd="parameters">Change Parameters…</span>`) : ''}
+      ${PX() ? prop('Parameters', `${d.params.length} · <span class="link" data-act="cmd" data-cmd="parameters">Change Parameters…</span>`) : ''}
       ${prop('Saved', dirty(d) ? `<span class="strong">${d.undo.length} unsaved edit${d.undo.length === 1 ? '' : 's'}</span>` : 'Yes')}
       ${prop('File on disk', d.disk === 'unchanged' ? 'Unchanged' : d.disk === 'changed' ? '<span class="warn-text">Changed by another program</span>' : '<span class="err-text">Gone</span>')}
       ${g ? section('Model') + prop('Bodies', 1) + prop('Volume', fmtF(g.volume, 2) + ' mm³') + prop('Area', fmtF(g.area, 2) + ' mm²') + prop('Size', `${fmt(g.bbox[0])} × ${fmt(g.bbox[1])} × ${fmt(g.bbox[2])} mm`) + prop('Faces', g.faces.length) : section('Model') + `<div class="hint-block">${d.features.length ? 'Nothing is built yet.' : 'An empty part. <b>Create Sketch</b>, pick a plane, and draw a profile; <b>Pad</b> then makes it solid.'}</div>`}
@@ -542,19 +544,19 @@
     if (f.type === 'sketch') {
       const st = sketchDefState(d, id);
       rows += prop('Plane', f.plane) + prop('Definition', st === 'under' ? '<span style="color:var(--sk-under)">Under defined</span>' : st === 'over' ? '<span class="err-text">Over defined</span>' : 'Fully defined');
-      const nfx = window.PARAMS ? Object.keys(d.fx || {}).filter((k) => k.startsWith(id + ':')).length : 0;
+      const nfx = PX() ? Object.keys(d.fx || {}).filter((k) => k.startsWith(id + ':')).length : 0;
       if (id === 's0000001') rows += prop('Curves', '6 lines') + prop('Dimensions', `${fmt(p.W)}, ${fmt(p.H)}, ${fmt(p.tb)}, ${fmt(p.tu)} mm`);
       else rows += prop('Curves', `2 circles, ⌀ ${fmt(p.hd || 5.5)} mm`);
       if (nfx) rows += prop('Expressions', `<span class="fx-inline">${icon('fx')}</span>${nfx} of its dimensions`);
     }
-    if (f.type === 'pad') rows += prop('Profile', '<span class="link" data-act="selectFeature" data-id="s0000001">Bracket profile</span> · 1 region') + prop('Extent', `Distance · ${window.PARAMS ? PARAMS.show(d, 'p0000001:extent.length', p.D) : fmt(p.D) + ' mm'}`) + prop('Direction', p.rev ? 'Reversed (+Y)' : 'Normal (−Y)');
+    if (f.type === 'pad') rows += prop('Profile', '<span class="link" data-act="selectFeature" data-id="s0000001">Bracket profile</span> · 1 region') + prop('Extent', `Distance · ${PX() ? PARAMS.show(d, 'p0000001:extent.length', p.D) : fmt(p.D) + ' mm'}`) + prop('Direction', p.rev ? 'Reversed (+Y)' : 'Normal (−Y)');
     if (f.type === 'pocket') rows += prop('Profile', `<span class="link" data-act="selectFeature" data-id="${f.inputs[1]}">${esc(d.features.find((x) => x.id === f.inputs[1]).name)}</span> · 2 regions`) + prop('Extent', 'Through all') + prop('Base', esc(d.features.find((x) => x.id === f.inputs[0]).name));
-    if (f.type === 'fillet') rows += prop('Edges', '1 · the inside corner') + prop('Radius', window.PARAMS ? PARAMS.show(d, 'f0000001:radius', p.r) : fmt(p.r) + ' mm') + prop('Base', 'Upright holes');
+    if (f.type === 'fillet') rows += prop('Edges', '1 · the inside corner') + prop('Radius', PX() ? PARAMS.show(d, 'f0000001:radius', p.r) : fmt(p.r) + ' mm') + prop('Base', 'Upright holes');
     return `<div class="panel-title">Properties</div><div class="panel-body">
       <div class="prop-head"><div class="ph-icon">${icon(FEATURE_ICON[f.type])}</div><div><div class="ph-title">${esc(f.name)}</div><div class="ph-sub">${FEATURE_KIND[f.type]} · <span class="mono">${f.id}</span></div></div></div>
       ${pr.map((x) => errCard(x, { noShow: true })).join('')}
       ${d.outside[id] ? `<div class="err-card info"><div class="ec-head">${icon('rebuild')}<span class="t">Changed on disk</span></div><div class="ec-body"><p>${esc(d.outside[id])}</p><div class="ec-actions"><button class="btn btn-ghost" data-act="ackOutside" data-id="${id}">Mark as seen</button></div></div></div>` : ''}
-      ${section('Inputs')}${rows}
+      ${section(PX() ? 'Inputs' : 'Parameters')}${rows}
       ${section('Health')}${prop('State', healthTxt)}${prop('ID', `<span class="mono">${f.id}</span>`, { copy: f.id })}
       <div style="display:flex;gap:6px;padding:10px var(--pad)">
         <button class="btn btn-secondary" data-act="editFeature" data-id="${id}">${icon('edit')} ${f.type === 'sketch' ? 'Edit Sketch' : 'Edit feature'}</button>
@@ -620,16 +622,16 @@
     if (D.type === 'pad') {
       inputs += `<div class="prop"><span class="k">Profile</span><div class="selbox ${D.activeBox === 'profile' ? 'active' : ''}" data-act="activateBox" data-box="profile" data-tip="Selection box" data-tipd="Click a sketch in the browser or a closed region in the canvas">${D.profile ? `<span class="chip">${icon('sketch')} ${esc(D.profile)} · 1 region</span><span class="grow" style="flex:1"></span><button class="ab-btn" style="height:18px;min-width:18px" data-act="clearProfile" aria-label="Clear">${icon('close')}</button>` : '<span class="subdued">Select a sketch profile</span>'}</div></div>`;
       inputs += `<div class="prop"><span class="k">Extent</span><button class="field select" data-act="noop">Distance ${icon('down')}</button></div>`;
-      if (window.PARAMS && D.featureId) inputs += PARAMS.dialogRows(D, 'Distance', 'dist', 'mm', !D.profile);
+      if (PX() && D.featureId) inputs += PARAMS.dialogRows(D, 'Distance', 'dist', 'mm', !D.profile);
       else inputs += `<div class="prop"><span class="k">Distance</span><div class="field ${D.bad ? 'bad' : ''}"><input data-key="dlg-dist" data-input="dist" value="${esc(D.text)}" aria-label="Distance in millimetres" inputmode="decimal" ${D.profile ? '' : 'disabled'}><span class="unit">mm</span></div></div>`;
-      if (D.bad && !(window.PARAMS && D.featureId)) inputs += `<div class="prop"><span></span><span class="err-text" style="font-size:11px;white-space:normal">${esc(D.bad)}</span></div>`;
+      if (D.bad && !(PX() && D.featureId)) inputs += `<div class="prop"><span></span><span class="err-text" style="font-size:11px;white-space:normal">${esc(D.bad)}</span></div>`;
       inputs += `<div class="prop"><span class="k">Direction</span><div class="seg" role="radiogroup"><button class="${!D.rev ? 'on' : ''}" data-act="dlgRev" data-v="0" role="radio" aria-checked="${!D.rev}" data-tip="Normal (−Y)">${icon('pad')}</button><button class="${D.rev ? 'on' : ''}" data-act="dlgRev" data-v="1" role="radio" aria-checked="${!!D.rev}" data-tip="Reversed (+Y)" style="transform:scaleY(-1)">${icon('pad')}</button></div></div>`;
     } else if (D.type === 'fillet') {
       const pr = d.problems.find((x) => x.code === 'reference_broken');
       inputs += `<div class="prop"><span class="k">Edges</span><div class="selbox ${D.activeBox === 'edges' ? 'active' : ''}" data-act="activateBox" data-box="edges">${pr ? `<span class="chip" style="background:#5c001a;color:#ffd1d6">${icon('error')} 1 missing</span>` : `<span class="chip">${icon('selEdge')} Inside corner edge</span>`}<span style="flex:1"></span><span class="subdued" style="font-size:11px">1</span></div></div>`;
-      if (window.PARAMS) inputs += PARAMS.dialogRows(D, 'Radius', 'rad', 'mm', false);
+      if (PX()) inputs += PARAMS.dialogRows(D, 'Radius', 'rad', 'mm', false);
       else inputs += `<div class="prop"><span class="k">Radius</span><div class="field ${D.bad ? 'bad' : ''}"><input data-key="dlg-rad" data-input="rad" value="${esc(D.text)}" aria-label="Radius in millimetres" inputmode="decimal"><span class="unit">mm</span></div></div>`;
-      if (D.bad && !window.PARAMS) inputs += `<div class="prop"><span></span><span class="err-text" style="font-size:11px;white-space:normal">${esc(D.bad)}</span></div>`;
+      if (D.bad && !PX()) inputs += `<div class="prop"><span></span><span class="err-text" style="font-size:11px;white-space:normal">${esc(D.bad)}</span></div>`;
     } else if (D.type === 'pocket') {
       inputs += `<div class="prop"><span class="k">Profile</span><div class="selbox"><span class="chip">${icon('sketch')} ${esc(featName(d, f.inputs[1]))} · 2 regions</span></div></div>`;
       inputs += `<div class="prop"><span class="k">Extent</span><button class="field select" data-act="noop">Through all ${icon('down')}</button></div>`;
@@ -659,7 +661,7 @@
     S.dialog = { type, featureId, name: f ? f.name : type === 'pad' ? 'Pad1' : 'Fillet1', openSnap: snap(d), openUndo: d.undo.length, openRev: d.rev, activeBox: null };
     if (type === 'pad') { S.dialog.profile = featureId ? 'Bracket profile' : null; S.dialog.text = featureId ? String(d.p.D) : '10'; S.dialog.rev = d.p.rev; if (!featureId) S.dialog.activeBox = 'profile'; }
     if (type === 'fillet') { S.dialog.text = String(d.p.r); }
-    if (window.PARAMS) PARAMS.dialogOpen(S.dialog);
+    if (PX()) PARAMS.dialogOpen(S.dialog);
     S.sel = []; S.selFeature = featureId || null;
     syncHighlight(); render();
     const inp = document.querySelector('[data-key="dlg-dist"],[data-key="dlg-rad"]'); if (inp && !inp.disabled) { inp.focus(); inp.select(); }
@@ -675,7 +677,7 @@
   function dialogInput(key, value) {
     const D = S.dialog; if (!D) return;
     if (key === 'name') { D.name = value; renderRightKeepFocus(); return; }
-    if (window.PARAMS && PARAMS.dialogInput(D, key, value)) return;
+    if (PX() && PARAMS.dialogInput(D, key, value)) return;
     D.text = value;
     const r = parseValue(value, key === 'dist' ? 'The distance' : 'The radius');
     D.bad = r.err || null;
@@ -918,7 +920,7 @@
   }
   function paletteItems() {
     const q = (S.palette.q || '').toLowerCase();
-    return Object.entries(CMD).filter(([id, c]) => !['ok', 'cancel', 'orbit', 'pan', 'zoom', 'sNoRel', 'selectOther'].includes(id))
+    return Object.entries(CMD).filter(([id, c]) => !['ok', 'cancel', 'orbit', 'pan', 'zoom', 'sNoRel', 'selectOther'].includes(id) && (id !== 'parameters' || PX()))
       .filter(([id, c]) => !q || c.label.toLowerCase().includes(q) || c.group.toLowerCase().includes(q) || (c.desc || '').toLowerCase().includes(q))
       .slice(0, 40);
   }
@@ -983,7 +985,7 @@
   }
 
   // Expose for sketch.js and interactions.
-  window.APP = { prop, section, S, CMD, KEYNAME, kbd, esc, fmt, fmtF, doc, render, renderStatus, renderTimeline, renderRight, renderCanvasUI, renderFloating, toast, edit, undo, redo, save, setSel, toggleSel, syncHighlight,
+  window.APP = { PX, prop, section, S, CMD, KEYNAME, kbd, esc, fmt, fmtF, doc, render, renderStatus, renderTimeline, renderRight, renderCanvasUI, renderFloating, toast, edit, undo, redo, save, setSel, toggleSel, syncHighlight,
     startRebuild, stopRebuild, resumeRebuild, publish, openDialog, okDialog, cancelDialog, dialogInput, makeDoc, evaluate, snap, restore, dirty, featName, paletteItems, CHILDREN, FEATURE_KIND, MAC, parseValue, renderBrowser };
   APP.syncSketchLines = () => syncSketchLines();
   function syncSketchLines() {

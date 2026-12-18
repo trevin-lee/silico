@@ -61,7 +61,7 @@
       // Each dimension's expression, as the document holds it (M7.0 section 3.2); a dimension
       // being placed has none yet.
       K.fx = {};
-      if (window.PARAMS) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) if (d.fx && d.fx[key]) K.fx[dim] = d.fx[key];
+      if (A().PX()) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) if (d.fx && d.fx[key]) K.fx[dim] = d.fx[key];
       if (opts.mode === 'placing') delete K.fx.tu;
       K.extra = [];
       if (opts.mode === 'placing') { K.tool = 'dimension'; K.modify = { target: 'tu', text: String(d.p.tu), line: 'na000005', fresh: true }; }
@@ -105,8 +105,8 @@
       A().edit((dd) => {
         dd.p.tu = k.tu; dd.p.W = k.dims.W; dd.p.H = k.dims.H; dd.p.tb = k.dims.tb;
         dd.sketchState.s0000001 = over ? 'over' : st.def === 'under' ? 'under' : 'full';
-        if (window.PARAMS) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) { if (k.fx[dim]) dd.fx[key] = k.fx[dim]; else delete dd.fx[key]; }
-      }, { label: 'Edit Bracket profile', before: k.openSnap });
+        if (A().PX()) for (const [dim, key] of Object.entries(PARAMS.DIMKEY)) { if (k.fx[dim]) dd.fx[key] = k.fx[dim]; else delete dd.fx[key]; }
+      }, { label: 'Edit Bracket profile', before: A().PX() ? k.openSnap : undefined });
       if (!changed) A().toast('Bracket profile unchanged');
       return;
     }
@@ -135,7 +135,7 @@
   function modifyInput(v) {
     if (!(K && K.modify)) return;
     K.modify.text = v; K.modify.err = null;
-    if (!window.PARAMS) return;
+    if (!A().PX()) return;
     // The box says what its text does as it's typed (M7.8), so it's drawn again, the caret kept.
     const el = document.activeElement; const s0 = el && el.selectionStart, s1 = el && el.selectionEnd; const had = el && el.dataset && el.dataset.key === 'sk-mod';
     PARAMS.modifyInput(K, v); A().renderCanvasUI();
@@ -144,7 +144,7 @@
   function modifyAccept() {
     const M = K.modify;
     // An expression, a parameter's name, or a number on a dimension an expression drives (M7.0 section 7).
-    if (window.PARAMS) { const h = PARAMS.modifyAccept(K); if (h === true) return; if (typeof h === 'number') M.text = String(h); }
+    if (A().PX()) { const h = PARAMS.modifyAccept(K); if (h === true) return; if (typeof h === 'number') M.text = String(h); }
     const r = A().parseValue(M.text, 'A length');
     if (r.err) { M.err = r.err; A().render(); return; }
     if (M.target === 'tu') { K.tu = r.v; K.placed.tu = true; K.modify = null; A().render(); A().toast('Dimension placed. Bracket profile is fully defined.', 'check'); return; }
@@ -188,13 +188,13 @@
     return best && best.id;
   }
   function dimAt(e) {
-    if (!K || !K.dimHits) return null;
+    if (!K || !K.dimHits || !A().PX()) return null;
     const r = document.getElementById('gl').getBoundingClientRect(); const x = e.clientX - r.left, y = e.clientY - r.top;
     const h = K.dimHits.find((b) => x >= b.x - 3 && x <= b.x + b.w + 3 && y >= b.y - 3 && y <= b.y + b.h + 3);
     return h ? h.dim : null;
   }
   function dimValue(dim) { return dim === 'tu' ? K.tu : K.dims[dim]; }
-  function openDim(dim) { if (!window.PARAMS) return; K.modifyAt = null; PARAMS.modifyOpen(K, dim, dimValue(dim)); A().render(); setTimeout(focusModify, 0); }
+  function openDim(dim) { if (!A().PX()) return; K.modifyAt = null; PARAMS.modifyOpen(K, dim, dimValue(dim)); A().render(); setTimeout(focusModify, 0); }
   function onMove(e) {
     if (!K) return;
     const hd = K.kind === 'bracket' && !K.modify ? dimAt(e) : null;
@@ -352,7 +352,7 @@
     if (K.opts.dims) {
       const { W, H, tb } = K.dims;
       const dcol = st.def === 'over' ? COL.over : '#cfcfcf';
-      const lab = (dim, v) => (window.PARAMS ? PARAMS.dimLabel(K, dim, v) : { text: A().fmt(v), fx: false });
+      const lab = (dim, v) => (A().PX() ? PARAMS.dimLabel(K, dim, v) : { text: A().fmt(v), fx: false });
       const dd = (a, b, nx, ny, off, dim, v, col) => {
         if (K.modify && K.modify.target === 'dim' && K.modify.dim === dim) return '';
         const l = lab(dim, v); const hov = K.hoverDim === dim;
@@ -376,7 +376,7 @@
         }
         else { const l = LLINES.find((q) => q[0] === M.line); const horiz = l[3] === 'H'; const dm = dimension(S[l[1]], S[l[2]], horiz ? 0 : 1, horiz ? -1 : 0, 40, '', COL.sel, { noLabel: true }); s += dm.svg; K.modifyAt = dm.mid; }
         // A box opened from a dimension (double-click, M7.8) learns where it goes only here: it's drawn once that's known.
-        if (!was && K.modifyAt && window.PARAMS) setTimeout(() => { if (K && K.modify) { A().renderCanvasUI(); focusModify(); } }, 0);
+        if (!was && K.modifyAt && A().PX()) setTimeout(() => { if (K && K.modify) { A().renderCanvasUI(); focusModify(); } }, 0);
       }
     }
     return s;
@@ -427,17 +427,17 @@
       <div class="p-sec"><div class="p-head">Tool</div>${K.tool ? `<div style="display:flex;align-items:center;gap:6px">${icon({ line: 'line', dimension: 'dimension' }[K.tool] || 'line')}<span class="strong">${K.tool === 'dimension' ? 'Smart Dimension' : 'Line'}</span><span style="flex:1"></span><span class="subdued" style="font-size:11px">Esc leaves</span></div>
         ${K.tool === 'line' ? `<div class="subdued" style="font-size:11px;margin-top:3px">Click, click: a chain. Double-click ends it. Hold ${A().KEYNAME.Mod} to add no relations.</div>${chk('auto', 'Automatic relations')}` : `<div class="subdued" style="font-size:11px;margin-top:3px">Click a line, then type its value.</div>`}` : '<div class="subdued" style="font-size:11px">None. Line <span class="kbd">L</span>, Smart Dimension <span class="kbd">D</span></div>'}
         ${chk('construction', 'Construction', ['X'])}</div>
-      <div class="p-sec"><div class="p-head">Show</div>${chk('profile', 'Profile')}${chk('points', 'Points')}${chk('dims', 'Dimensions')}${window.PARAMS ? chk('expressions', 'Expressions') : ''}${chk('constraints', 'Constraints')}
+      <div class="p-sec"><div class="p-head">Show</div>${chk('profile', 'Profile')}${chk('points', 'Points')}${chk('dims', 'Dimensions')}${A().PX() ? chk('expressions', 'Expressions') : ''}${chk('constraints', 'Constraints')}
         <button class="check" data-act="lookAtSketch">${icon('lookAt')}Look At<span class="k">${A().kbd(['Mod', '8'])}</span></button></div>
       <div class="p-sec"><div class="p-head">Colours</div><div class="legend">
         <i style="background:${COL.under}"></i><span>Under defined</span><i style="background:${COL.full}"></i><span>Fully defined</span>
         <i style="background:${COL.over}"></i><span>Over defined, unsolvable</span><i style="background:${COL.invalid}"></i><span>Invalid (zero length)</span>
         <i style="background:${COL.dangling}"></i><span>Dangling reference</span><i style="background:${COL.driven}"></i><span>Driven dimension</span>
-        ${window.PARAMS ? `<span class="legend-fx">${icon('fx')}</span><span>Driven by an expression</span>` : ''}
+        ${A().PX() ? `<span class="legend-fx">${icon('fx')}</span><span>Driven by an expression</span>` : ''}
         <i style="background:transparent;border-top:2px dashed #9f9f9f;height:0"></i><span>Construction</span></div></div>
       ${K.kind === 'bracket' && st.def === 'full' && !K.extra.length ? `<div class="p-sec"><button class="btn btn-ghost" style="width:100%;justify-content:flex-start" data-act="skDemoOver">${icon('dimension')} Try: dimension a defined line</button></div>` : ''}
     </div>`;
-    if (K.modify && K.modifyAt && window.PARAMS) {
+    if (K.modify && K.modifyAt && A().PX()) {
       const M = K.modify; const w = Math.max(72, Math.min(230, M.text.length * 7 + 18));
       // Kept clear of the palette, which would cover the box's note.
       const pal = document.querySelector('.palette'); let x = Math.round(K.modifyAt.x - w / 2 - 30);
@@ -468,7 +468,7 @@
   function statusText() {
     const st = state(); const [lbl, col] = defLabel(st);
     const c = K.cursor;
-    if (K.hoverDim && window.PARAMS) {
+    if (K.hoverDim && A().PX()) {
       const cause = PARAMS.dimCause(K, K.hoverDim);
       const id = { W: 'ka000007', H: 'ka000008', tb: 'ka000009', tu: 'ka00000a' }[K.hoverDim];
       return `<span class="st-item">Editing Bracket profile</span><span class="st-sep"></span><span class="st-item"><span class="mono">${id}</span>${cause ? ` · ${icon('fx')} ${A().esc(cause)}` : ` · ${A().fmt(dimValue(K.hoverDim))} mm`} · double-click to change it</span>`;
