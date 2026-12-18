@@ -1831,4 +1831,85 @@ mod tests {
             }
         }
     }
+
+    /// Every problem the gate finds in a document of `features`, under naming scheme 11:
+    /// each one's parameter, message, and suggestion.
+    fn problems(features: &[&str]) -> Vec<(String, String, String)> {
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "features": [{}]}}"#,
+            features.join(", ")
+        );
+        let document = crate::document::read(text.as_bytes()).unwrap();
+        let Err(invalid) = super::validate(&document) else {
+            return Vec::new();
+        };
+        invalid
+            .errors()
+            .iter()
+            .map(|e| {
+                (
+                    e.parameter().unwrap_or_default().to_owned(),
+                    e.message().to_owned(),
+                    e.suggestion().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// A 10 mm cube at the origin, `b0000001`: its elements Face1 to Face6, Edge1 to
+    /// Edge12, and Vertex1 to Vertex8.
+    const CUBE: &str = r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 10, "width": 10, "height": 10}"#;
+
+    /// A plane `w0000001` by `method` (its JSON).
+    fn plane(method: &str) -> String {
+        format!(
+            r#"{{"id": "w0000001", "type": "plane", "v": 1, "name": "Datum", "method": {method}, "reversed": false}}"#
+        )
+    }
+
+    #[test]
+    fn a_planes_point_or_edge_of_the_wrong_kind_is_told_the_kind_its_method_takes() {
+        // docs/ports/construction-planes.md: three_points takes three vertices, and
+        // normal_to_edge a straight or circular edge. A name of another kind is refused
+        // naming the kind it is, and told the kind its field takes, never another field's.
+        let points = plane(
+            r#"{"type": "three_points", "points": ["b0000001.box.Vertex1", "b0000001.box.Edge1", "b0000001.box.Vertex3"]}"#,
+        );
+        assert_eq!(
+            problems(&[CUBE, &points]),
+            [(
+                "method.points.1".to_owned(),
+                r#"method.points.1, "b0000001.box.Edge1", names an edge, not a vertex"#.to_owned(),
+                "write the vertex's name as Silico names it (feature.type.Vertex(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
+        let edge = plane(r#"{"type": "normal_to_edge", "edge": "b0000001.box.Face1", "at": 0.5}"#);
+        assert_eq!(
+            problems(&[CUBE, &edge]),
+            [(
+                "method.edge".to_owned(),
+                r#"method.edge, "b0000001.box.Face1", names a face, not an edge"#.to_owned(),
+                "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_plane_naming_an_element_of_itself_names_no_feature_before_it() {
+        // A plane is named by its ID, and only a plane before its user (construction-planes
+        // note, section 7.2), so a name of an element of a plane before it is refused as
+        // naming a plane's element, which it has none of. A plane's own ID in its own name
+        // is no plane before it: it's no feature before it at all, and refused so, as any
+        // name of a later or missing feature is.
+        let itself =
+            plane(r#"{"type": "normal_to_edge", "edge": "w0000001.plane.Edge1", "at": 0.5}"#);
+        assert_eq!(
+            problems(&[CUBE, &itself]),
+            [(
+                "method.edge".to_owned(),
+                r#"method.edge, "w0000001.plane.Edge1", isn't an edge's name: no feature w0000001 before this one, at column 1"#.to_owned(),
+                "name a straight or circular edge as Silico names it (feature.type.Edge(...)), of a feature before this plane, as elements or query gives it".to_owned(),
+            )]
+        );
+    }
 }
