@@ -686,7 +686,7 @@ fn a_grids_chamfered_copies_follow_its_directions_swapped_and_break_with_one_dro
 
 #[test]
 fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped() {
-    // ARCHITECTURE.md, *Topological naming* (Fable, 2026-12-17): a direction is a place in
+    // ARCHITECTURE.md, *Topological naming* (Fable, FQ3, 2026-12-18): a direction is a place in
     // `directions`. In the 3 × 3 grid of the test above, 40 along x by 20 along y from the
     // corner hole at (−40, −20), `C1` is one step along x, at (0, −20); with direction 1
     // dropped, the one left y, `C1` is one step along y, at (−40, 0), and a chamfer on its

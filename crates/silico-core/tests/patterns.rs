@@ -216,7 +216,7 @@ fn grid_skip(skip: &str) -> String {
 
 #[test]
 fn a_grids_two_offset_skip_is_refused_once_its_first_direction_is_dropped() {
-    // ARCHITECTURE.md, *Topological naming* (Fable, 2026-12-17): `skip` goes by place in
+    // ARCHITECTURE.md, *Topological naming* (Fable, FQ3, 2026-12-18): `skip` goes by place in
     // `directions`, so with direction 1 dropped an entry of two offsets names a second
     // direction the pattern no longer has, and is refused at its place in `skip`; an entry
     // of one offset is taken, one step along the direction left.
