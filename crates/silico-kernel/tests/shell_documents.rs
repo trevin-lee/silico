@@ -662,7 +662,7 @@ fn ruled_loft_shell_by_hand(outside: bool) -> f64 {
     let (lower, upper) = (side * 1.04_f64.sqrt(), side * 1.09_f64.sqrt());
     let w = |z: f64| (10.0 + lower - 0.2 * z).min(11.0 + upper - 0.3 * z);
     let simpson = |a: f64, b: f64| {
-        let area = |z: f64| (2.0 * w(z)).powi(2);
+        let area = |z: f64| 4.0 * w(z) * w(z);
         (b - a) / 6.0 * (area(a) + 4.0 * area((a + b) / 2.0) + area(b))
     };
     // Where the planes' half widths cross: 10 + lower − 0.2z = 11 + upper − 0.3z.
