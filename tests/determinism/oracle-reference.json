@@ -1906,7 +1906,7 @@
   "loft_closed_ruled": {
     "brep": "5e1526091525b172",
     "cameras": "66202c83f54e286d",
-    "history": "9b73566ccda4c787",
+    "history": "7bbea2156931b3f7",
     "measures": "9d8636ee3f60d060",
     "mesh": "b4774a499a20ec06",
     "summary": "74b2877aaa0a8d76",
@@ -1915,7 +1915,7 @@
   "loft_cones": {
     "brep": "eb1c9aabca8cda32",
     "cameras": "5af943fb97a96a69",
-    "history": "f523ad66f42c33a7",
+    "history": "e7d8c49dae454dd3",
     "measures": "ee15e1984bcee688",
     "mesh": "618392cfe6bca86d",
     "summary": "afd40856f9e3c8f8",
@@ -1933,7 +1933,7 @@
   "loft_simple_additive": {
     "brep": "3b3e4aef714542fc",
     "cameras": "a991f57d0d127c23",
-    "history": "1ed9cfce85d5d956",
+    "history": "a57d7e50eaedd834",
     "measures": "d18673cf59da54b1",
     "mesh": "dcb19516200e1280",
     "summary": "aa97df49d6739a54",
@@ -1960,7 +1960,7 @@
   "loft_three_squares": {
     "brep": "2c483268ea7e07f7",
     "cameras": "35d22df4482fce20",
-    "history": "f7e1f0af8bb2098c",
+    "history": "9e70d113d3ea251e",
     "measures": "2d949cc632bda405",
     "mesh": "e47bb9c573aeac85",
     "summary": "9066895bcc2db3f7",
@@ -1969,7 +1969,7 @@
   "loft_tnp": {
     "brep": "59864230a66b7087",
     "cameras": "143c6ccba96f5924",
-    "history": "1ed9cfce85d5d956",
+    "history": "a57d7e50eaedd834",
     "measures": "eb5d914f3a7c24bb",
     "mesh": "c44d5a916d2b7a7d",
     "summary": "b9c734ae24ad4294",
