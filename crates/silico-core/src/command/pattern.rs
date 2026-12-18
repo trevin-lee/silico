@@ -426,7 +426,8 @@ fn profile_centre(model: &Model, original: &FeatureId) -> Option<(f64, [f64; 3])
         };
         let points = crate::hole::hole_points(sketch);
         // None with no point, which the gate takes and the rebuild refuses
-        // (`hole::no_point`), so the read says why from the pattern, as a loft's of points.
+        // (`hole::no_point`), so the read says why from the pattern, as it does for a loft
+        // whose sections are all points (above).
         if points.is_empty() {
             return None;
         }

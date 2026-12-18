@@ -186,7 +186,7 @@ These verdicts are the referee for the core's cheap rules and are run again when
 
 ### What Silico names
 
-Proposed, the step's scheme (docs/ports/sweep.md, decision 8):
+Naming scheme 10, as M6.L3 built it (#683; docs/design/m2.7-naming.md, N14), the step's scheme (docs/ports/sweep.md, decision 8):
 
 | Element | Its sources | Its name |
 |---|---|---|
@@ -271,7 +271,7 @@ docs/ux/solidworks.md (§5, *Loft*) and docs/ux/fusion.md (*Loft*) have them, ea
 
 ## 7. What Silico does
 
-Proposed, for the maintainer (decisions below).
+Approved (the types by the maintainer's delegate, Fable, 2026-12-13, logged for his veto; the decisions below as taken), and built: the kernel's request in M6.L2 (#676), the types and their names in M6.L3 (#683).
 
 ### The sections
 
@@ -291,7 +291,7 @@ A loft's sections are sketches, two or more, in order. Each is read by the profi
 
 The matching (`silico_core::loft`) is decision 3(a) as matchprobe2 has it, but for four choices: a walk always runs counter-clockwise about the loft's direction (matchprobe2 also tried each walk the other way, which pairs a section with its mirror and can't be sent as an outer loop); a tie between walks whose starts lie on one ray from the centre (as a dart's tip and notch) goes to the greater midsection, then to the least start ID (Fable's ruling, 2026-12-13): of the walks whose sums tie, the greatest twist and every walk whose start lies on its ray (a sine within 1e-9 and a positive cosine, the turn-back band's form, so π and −π are alike); of those, the greatest midsection Am, the signed area about the later section's normal of the polygon through the midpoints of each carried point and the point it joins (the same for ruled and smooth), and every walk within 1e-9 of the sum's scale of it; then the least start ID, as the first loop's walk starts from its least start ID, so the drawing's order never decides; two sections whose centres lie within 1e-7 (OCCT's confusion, the bound FreeCAD's `makeElementLoft` refuses neighbours' centres of gravity within, TopoShapeExpansion.cpp 1.1.3:4376–4384) are refused as centred alike; and a section whose normal's component along the loft's direction is within 1e-9 holds that direction. The tie's two comparisons have a band because neither is exact in f64: turned through 2,000 random angles, the dart's two twists came out with T's greater 997 times, N's 938, and equal 65, and its carried Am is 17.499999999999996 against 26.5. The greater midsection is not always the walk whose walls don't cross: of 3,000 random tied darts, 659 had exactly one simple walk, and Am took the crossing one in 34. Am's sign never decides between two quadrilaterals whose tied walks start two apart, as the dart's do: their midsections sum to half the two loops' areas, which is positive, so the greater is also the larger in size, and the dart can't test the sign. Between hexagons it can decide: (15, 12), (−9, −7), (−5, −7), (3, 0), (7, −5), (5, 4) to T (13, 0), (0, 2), (−5, 4), N (4, 0), (−5, −4), (0, −2), the walks from T and N tied at 641.965399, give T −5.5 and N 3.75, and N's walk is taken. Where two neighbouring frames' unit normals u and v are opposite to within 1e-9, as a sine (u · v < 0 and |u × v| ≤ 1e-9, inclusive: a loft turning back through a section, which the neighbour rule only refuses where both neighbours lie wholly on one side), the carry is the exact half turn about the axis k the loft bends about toward the section after (2kkᵀ − I), then the least rotation taking −u to v (none where they're exactly opposite): it still takes u onto v exactly, and the bound only picks the twist, so normals that miss opposite by a rounding (frames turned in one plane do, as often as not) never turn about the axis their rounding gives. k is u × bend normalized; with the bend along u (|u × bend| ≤ 1e-9 |bend|), the axis square to u and to the first of x, y, and z whose component of u lies within 1e-9 of the least, so rounding can't choose between two axes u lies alike along. Outside the band, the carry is the least rotation, about u × v, unchanged. matchprobe2 had no such case. Each arc keeps the way it turns, so a concave arc of an outer loop is cut and sent clockwise, and the cut's columns are made in one sweep round: each vertex's column joined to the one before it where their points lie within 1e-7 on any loop (so a chain of vertices each that near the one before it is one column, however far apart its ends) (skipping any loop whose least distance from its centre keeps them more than twice 1e-7 apart), then the last to the first. A column apart from the one before it stays apart, so the sweep refuses as soon as the columns behind it pass the edge cap; with the cap before the cut (the most vertices any loop has, times the loops), the matching's work stays bounded at the section cap. Smoothed through three circles from `MakeFaces`, L5 measures 4,502.949470, FreeCAD's 4,502.949484 to 3e-9.
 
-### The `loft` and `loft_cut` types: **proposed, for the maintainer**
+### The `loft` and `loft_cut` types (M6.L3): **approved (Fable for the maintainer, 2026-12-13), and built (#683)**
 
 ```json
 {

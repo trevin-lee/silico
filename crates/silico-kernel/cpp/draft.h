@@ -1,9 +1,10 @@
 // A draft's recipe (docs/ports/draft.md, section 7.1): one `BRepOffsetAPI_DraftAngle` on the
-// solid, its faces added in increasing order (as FreeCAD 1.1.3's PartDesign Draft adds them),
-// each with OCCT's tangent propagation on (`Flag`, decision 4), and none added after one OCCT
-// refuses; then, before it's built, the faces the adds reached (listed, or by tangency:
-// `ModifiedFaces`), and no build if one of them is among the caller's `pointed`, whose build
-// would crash OCCT (break-it, M6.15); then the build. The stress test's drafts
+// solid, its faces added in increasing order, Silico's rule, so the order a file lists them
+// in changes nothing (FreeCAD 1.1.3's PartDesign Draft adds them in the order they're
+// listed), each with OCCT's tangent propagation on (`Flag`, decision 4), and none added
+// after one OCCT refuses; then, before it's built, the faces the adds reached (listed, or by
+// tangency: `ModifiedFaces`), and no build if one of them is among the caller's `pointed`,
+// whose build would crash OCCT (break-it, M6.15); then the build. The stress test's drafts
 // (tests/determinism/stress.cpp) are made through this, and so is the kernel's request
 // (M6.15), so the stress test proves the kernel's own recipe. Each says what it reports of
 // the maker (its status's words, its blamed element, its history) on its own side.

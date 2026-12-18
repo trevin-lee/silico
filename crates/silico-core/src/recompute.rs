@@ -6178,8 +6178,9 @@ fn kept(error: &Error) -> bool {
 
 /// A step whose request hangs, kept for the session ([`kept_if_hung`]): a pattern's copies
 /// step (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*), a hole's cut, the same
-/// copies request (docs/ports/hole.md, 7.4), and a shell's (docs/ports/shell.md, §2: OCCT's
-/// intersection join at exactly a fillet's radius never returns).
+/// copies request (docs/ports/hole.md, 7.4), a shell's (docs/ports/shell.md, §2: OCCT's
+/// intersection join at exactly a fillet's radius never returns), and a draft's
+/// (docs/ports/draft.md, 7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hang {
     Copies,
