@@ -5525,9 +5525,6 @@ mod tests {
         assert!(good.path_sweep_fault(true).is_some());
     }
 
-    /// A rail with the right end but the wrong start, on an open path and on a closed one's
-    /// last rail: each refused, through the reader's whole check too. (Rail (1, 2), edge 5,
-    /// runs from vertex 5 to 9; a closed path's rail (1, 3), edge 9, from 9 back to 1.)
     /// A rail listing a third end besides its two right ones: refused, as a rail is one
     /// edge between two vertices.
     #[test]
@@ -5592,6 +5589,9 @@ mod tests {
         );
     }
 
+    /// A rail with the right end but the wrong start, on an open path and on a closed one's
+    /// last rail: each refused, through the reader's whole check too. (Rail (1, 2), edge 5,
+    /// runs from vertex 5 to 9; a closed path's rail (1, 3), edge 9, from 9 back to 1.)
     #[test]
     fn a_rail_from_the_wrong_vertex_to_the_right_one_is_refused() {
         let (_, raw) = raw_sweep(false);
