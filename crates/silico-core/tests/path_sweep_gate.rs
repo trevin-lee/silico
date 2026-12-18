@@ -1,7 +1,7 @@
 //! Sweep 4: `sweep` and `sweep_cut` read, written, and checked by the gate
 //! (docs/ports/sweep.md, section 7, the gate's table): the path a sketch before the sweep,
-//! not its profile's, with a curve that isn't construction. Whether its curves make one
-//! chain is the rebuild's (path_sweep_rebuild.rs).
+//! not its profile's. Whether it has a curve that isn't construction, and whether its curves
+//! make one chain, is the rebuild's (path_sweep_rebuild.rs).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::path_sweeps::{arc, circle, line_as, path_sweep as sweep, point};
@@ -55,23 +55,6 @@ fn tube_path() -> (Vec<String>, Vec<String>, Vec<String>) {
         ],
         vec![arc("aa000001", "pa000003", "pa000002", "pa000004")],
     )
-}
-
-#[track_caller]
-fn assert_path_refusal(
-    error: &silico_core::Error,
-    message: &str,
-    elements: &[&str],
-    total: u64,
-    suggestion: &str,
-) {
-    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
-    assert_eq!(error.feature(), Some("e0000001"), "{error:?}");
-    assert_eq!(error.parameter(), Some("path"), "{error:?}");
-    assert_eq!(error.message(), message);
-    assert_eq!(error.elements(), elements);
-    assert_eq!(error.elements_total(), total);
-    assert_eq!(error.suggestion(), Some(suggestion));
 }
 
 #[test]
@@ -329,12 +312,11 @@ fn a_chain_open_or_closed_of_lines_arcs_or_one_circle_is_a_path_by_its_text() {
 }
 
 #[test]
-fn a_path_of_no_curve_but_construction_is_refused() {
-    let message = "sweep e0000001's path, sketch s0000002, has no curve but construction: a path is its sketch's curves that aren't construction";
-    let advice = "draw the path in sketch s0000002, or switch its curves from construction";
-    let refusals = problems_along(&[], &[], &[], &[]);
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(&refusals[0], message, &[], 0, advice);
+fn a_path_of_no_curve_but_construction_or_none_is_taken_by_the_gate_and_left_to_the_rebuild() {
+    // Fable's ruling FQ1b: what a sketch lacks for a later feature is the rebuild's to say,
+    // so a path sketch can be edited through a state with nothing to follow, as FreeCAD keeps
+    // that edit and fails the pipe (path_sweep_rebuild.rs has the sweep's refusal).
+    assert!(problems_along(&[], &[], &[], &[]).is_empty());
     let points = vec![point("pa000001", 0.0, 0.0), point("pa000002", 5.0, 0.0)];
     let refusals = problems_along(
         &points,
@@ -342,8 +324,7 @@ fn a_path_of_no_curve_but_construction_is_refused() {
         &[circle("ca000001", "pa000001", 5.0, true)],
         &[],
     );
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(&refusals[0], message, &[], 0, advice);
+    assert!(refusals.is_empty(), "{refusals:#?}");
     // A construction arc alone, about pa000003 from pa000001 to pa000002.
     let points = vec![
         point("pa000001", 5.0, 0.0),
@@ -353,9 +334,8 @@ fn a_path_of_no_curve_but_construction_is_refused() {
     let construction_arc = arc("aa000001", "pa000003", "pa000001", "pa000002")
         .replace(r#""construction": false"#, r#""construction": true"#);
     let refusals = problems_along(&points, &[], &[], &[construction_arc]);
-    assert_eq!(refusals.len(), 1, "{refusals:#?}");
-    assert_path_refusal(&refusals[0], message, &[], 0, advice);
-    // The same arc not construction, alone: a path, so the gate reads an arc's flag.
+    assert!(refusals.is_empty(), "{refusals:#?}");
+    // The same arc not construction, alone.
     let drawn_arc = arc("aa000001", "pa000003", "pa000001", "pa000002");
     let refusals = problems_along(&points, &[], &[], &[drawn_arc]);
     assert!(refusals.is_empty(), "{refusals:#?}");
@@ -409,25 +389,36 @@ fn a_path_that_branches_or_is_in_pieces_is_taken_by_the_gate_and_left_to_the_reb
 }
 
 #[test]
-fn a_sweep_cuts_path_refusals_name_it_a_sweep_cut() {
-    let refused = problem(&[
-        &empty_sketch("s0000001", "Profile", "xy"),
-        &empty_sketch("s0000002", "Path", "xz"),
-        &block("k7f2qx3m"),
-        &sweep(
-            "e0000001",
-            "sweep_cut",
-            Some("k7f2qx3m"),
-            "s0000001",
+fn a_sweep_cut_along_an_empty_path_sketch_or_one_of_construction_is_taken_by_the_gate() {
+    for path in [
+        empty_sketch("s0000002", "Path", "xz"),
+        sketch_of(
             "s0000002",
-            "fixed",
+            "xz",
+            &[point("pa000001", 0.0, 0.0), point("pa000002", 0.0, 5.0)],
+            &[line_as("na000001", "pa000001", "pa000002", true)],
+            &[],
+            &[],
         ),
-    ]);
-    assert_eq!(
-        refused.message(),
-        "sweep_cut e0000001's path, sketch s0000002, has no curve but construction: a path is its sketch's curves that aren't construction"
-    );
-    assert_eq!(refused.parameter(), Some("path"));
+    ] {
+        assert!(
+            checked(&[
+                &empty_sketch("s0000001", "Profile", "xy"),
+                &path,
+                &block("k7f2qx3m"),
+                &sweep(
+                    "e0000001",
+                    "sweep_cut",
+                    Some("k7f2qx3m"),
+                    "s0000001",
+                    "s0000002",
+                    "fixed",
+                ),
+            ])
+            .is_ok(),
+            "{path}"
+        );
+    }
 }
 
 #[test]

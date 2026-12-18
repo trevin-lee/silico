@@ -19,7 +19,7 @@ use silico_protocol::{Curve, SketchPlane, SweepOrientation, SweepPath};
 
 use super::path_sweeps::{self, annulus, arc, construction_line, line, path_sweep, point};
 use super::pattern_docs::{failure, map, names, summary};
-use super::sweeps::{box_at, circles, id, sketch_of};
+use super::sweeps::{box_at, circles, id, one_side, pad, rectangle, sketch_of};
 
 fn engine() -> Recompute<FakeKernel> {
     Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
@@ -531,6 +531,89 @@ fn a_path_whose_sketch_fails_blocks_the_sweep_on_it() {
     assert_eq!((entry.health, entry.problems), (Health::Error, 0));
 }
 
+/// A path sketch s0000002 on XZ with nothing to sweep along: a construction line up 50
+/// from the origin, or nothing at all.
+fn unpathed(construction_line_too: bool) -> String {
+    if construction_line_too {
+        sketch_of(
+            "s0000002",
+            "xz",
+            &[point("pa000001", 0.0, 0.0), point("pa000002", 0.0, 50.0)],
+            &[construction_line("na000001", "pa000001", "pa000002")],
+            &[],
+            &[],
+        )
+    } else {
+        sketch_of("s0000002", "xz", &[], &[], &[], &[])
+    }
+}
+
+#[test]
+fn a_path_sketch_with_no_curve_but_construction_or_none_fails_its_sweep_at_the_rebuild() {
+    // Fable's ruling FQ1b: what a sketch lacks for a later feature is the rebuild's to say.
+    // The profile, a disc r 2 (s0000001); the path, s0000002, with a construction line or
+    // nothing; an unrelated pad, the 10 × 20 rectangle s0000003 padded 5 (1000, by hand),
+    // p0000001; the sweep, or a sweep cut of the pad; and a pad on the sweep, p0000002.
+    for construction_line_too in [true, false] {
+        for (type_name, base, word) in [
+            ("sweep", None, "sweep"),
+            ("sweep_cut", Some("p0000001"), "sweep cut"),
+        ] {
+            let what = format!("{type_name}, construction line {construction_line_too}");
+            let rebuild = engine();
+            let model = published(
+                &rebuild,
+                &[
+                    circles("s0000001", "xy", &[([0.0, 0.0], 2.0)]),
+                    unpathed(construction_line_too),
+                    rectangle("s0000003", "xy", [30.0, 30.0], 10.0, 20.0),
+                    pad("p0000001", None, "s0000003", &one_side("5")),
+                    sweep(type_name, base, "follow"),
+                    pad("p0000002", Some("e0000001"), "s0000003", &one_side("1")),
+                ],
+            );
+            let error = failure(&model, "e0000001");
+            assert_eq!(error.code(), ErrorCode::InvalidInput, "{what}: {error:?}");
+            assert_eq!(error.feature(), Some("e0000001"), "{what}");
+            assert_eq!(error.parameter(), Some("path"), "{what}");
+            assert!(error.elements().is_empty(), "{what}: {error:?}");
+            assert_eq!(error.elements_total(), 0, "{what}");
+            assert_eq!(
+                error.message(),
+                format!("{word} e0000001 follows sketch s0000002, which makes no path (1 refusal)"),
+                "{what}"
+            );
+            assert_eq!(
+                error.cause(),
+                Some(
+                    "the sketch has no curves to make a path of (draw a chain of lines and arcs, or a circle, that aren't construction geometry)"
+                ),
+                "{what}"
+            );
+            assert_eq!(
+                error.suggestion(),
+                Some("fix sketch s0000002 where the cause says, or follow another sketch"),
+                "{what}"
+            );
+            // Refused before the kernel sweeps anything; the sketches solved, the pad built,
+            // 10 · 20 · 5; what uses the sweep blocked on it.
+            assert!(sweeps(rebuild.kernel()).is_empty(), "{what}");
+            for sketch in ["s0000001", "s0000002", "s0000003"] {
+                assert!(
+                    matches!(model.outcome(&id(sketch)), Some(FeatureOutcome::Sketch(_))),
+                    "{what}: {sketch} {:?}",
+                    model.outcome(&id(sketch))
+                );
+            }
+            assert_close(summary(&model, "p0000001").volume, 1000.0);
+            match model.outcome(&id("p0000002")) {
+                Some(FeatureOutcome::Blocked { on }) => assert_eq!(on, &id("e0000001"), "{what}"),
+                other => panic!("{what}: {other:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn each_rebuild_of_a_sweep_gives_the_same_names_and_requests_twice() {
     let run = || {
@@ -803,4 +886,99 @@ fn freecads_form_of_a_sweeps_names_writes_both_sources_and_its_op_code() {
         ),
         "gpa000002v;SKT;:G(gca000001;SKT;K-1);PSH"
     );
+}
+
+/// A profile sketch s0000001 on XY of `n` ≥ 4 lines: the strip from (0, −1) to (n − 3, 1),
+/// its bottom `n − 3` lines of 1 along y = −1 (pb000000 on), then up its right side, back
+/// along its top, and down its left; its area 2(n − 3).
+fn strip_of_lines(n: usize) -> String {
+    let b = n - 3;
+    let mut at: Vec<(f64, f64)> = (0..=b).map(|k| (k as f64, -1.0)).collect();
+    at.extend([(b as f64, 1.0), (0.0, 1.0)]);
+    let points: Vec<String> = at
+        .iter()
+        .enumerate()
+        .map(|(k, &(x, y))| point(&format!("pb{k:06}"), x, y))
+        .collect();
+    let lines: Vec<String> = (0..n)
+        .map(|k| {
+            line(
+                &format!("nb{k:06}"),
+                &format!("pb{k:06}"),
+                &format!("pb{:06}", (k + 1) % n),
+            )
+        })
+        .collect();
+    sketch_of("s0000001", "xy", &points, &lines, &[], &[])
+}
+
+/// A path sketch s0000002 on XZ of `m` lines of 1 up from (1, 0, 0).
+fn lines_up(m: usize) -> String {
+    let points: Vec<String> = (0..=m)
+        .map(|k| point(&format!("pc{k:06}"), 1.0, k as f64))
+        .collect();
+    let lines: Vec<String> = (0..m)
+        .map(|k| {
+            line(
+                &format!("nc{k:06}"),
+                &format!("pc{k:06}"),
+                &format!("pc{:06}", k + 1),
+            )
+        })
+        .collect();
+    sketch_of("s0000002", "xz", &points, &lines, &[], &[])
+}
+
+#[test]
+fn a_sweep_past_the_kernels_caps_fails_at_the_rebuild_before_the_kernel_is_asked() {
+    // R9-M (the M6 milestone review): the gate takes any number of curves up to a sketch's
+    // own cap, and the sweep's caps are the rebuild's (docs/ports/sweep.md, section 7, *The
+    // kernel's caps*). 101 profile lines along 10 path lines is 1010 side faces.
+    let rebuild = engine();
+    let model = published(
+        &rebuild,
+        &[
+            strip_of_lines(101),
+            lines_up(10),
+            sweep("sweep", None, "follow"),
+        ],
+    );
+    let error = failure(&model, "e0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
+    assert_eq!(error.parameter(), Some("path"));
+    assert_eq!(
+        error.message(),
+        "the profile's 101 curves along the path's 10, sketch s0000002, would make 1010 side faces, more than the 1000 a sweep makes"
+    );
+    assert!(error.elements().is_empty());
+    assert!(sweeps(rebuild.kernel()).is_empty());
+    // At the cap, 100 × 10, it's built: 2 · 97 · 10 = 1940 by Pappus, the fake's measure.
+    let rebuild = engine();
+    let model = published(
+        &rebuild,
+        &[
+            strip_of_lines(100),
+            lines_up(10),
+            sweep("sweep", None, "follow"),
+        ],
+    );
+    assert_close(summary(&model, "e0000001").volume, 1940.0);
+    assert_eq!(sweeps(rebuild.kernel()).len(), 1);
+    // 501 profile lines along one, at the profile's sketch.
+    let rebuild = engine();
+    let model = published(
+        &rebuild,
+        &[
+            strip_of_lines(501),
+            lines_up(1),
+            sweep("sweep", None, "follow"),
+        ],
+    );
+    let error = failure(&model, "e0000001");
+    assert_eq!(error.parameter(), Some("sketch"));
+    assert_eq!(
+        error.message(),
+        "the profile, sketch s0000001, has 501 curves, more than the 500 a sweep along a path sweeps"
+    );
+    assert!(sweeps(rebuild.kernel()).is_empty());
 }

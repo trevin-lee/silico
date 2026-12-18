@@ -1317,6 +1317,19 @@ mod hostile {
         order: &[String],
         made_tool: Option<&str>,
     ) -> Option<Document> {
+        relinked_with(original, order, made_tool, |_| false)
+    }
+
+    /// [`relinked`], but a result `taken` says the gate already took is not put through it
+    /// again: the gate's verdict on a document is its verdict on one canonically equal to it
+    /// (it reads each sketch's members in ID order), so the model's verdict is the same, and
+    /// the gate's time is spent once.
+    fn relinked_with(
+        original: &Document,
+        order: &[String],
+        made_tool: Option<&str>,
+        taken: impl Fn(&Document) -> bool,
+    ) -> Option<Document> {
         let roots = roots(original);
         let by_id: BTreeMap<String, &Feature> = original
             .features
@@ -1365,7 +1378,9 @@ mod hostile {
         }
         let mut document = original.clone();
         document.features = features;
-        validate(&document).ok()?;
+        if !taken(&document) {
+            validate(&document).ok()?;
+        }
         lineage_kept(original, &document).then_some(document)
     }
 
@@ -1425,8 +1440,14 @@ mod hostile {
     }
 
     /// What the design says a move of `id` before `before` gives: the document, or a
-    /// refusal (none); unchanged where it stays.
-    fn move_model(original: &Document, id: &str, before: Option<&str>) -> Option<(Document, bool)> {
+    /// refusal (none); unchanged where it stays. A result `taken` says the gate took already
+    /// isn't put through it again ([`relinked_with`]).
+    fn move_model(
+        original: &Document,
+        id: &str,
+        before: Option<&str>,
+        taken: impl Fn(&Document) -> bool,
+    ) -> Option<(Document, bool)> {
         let ids: Vec<String> = original.features.iter().map(|f| f.id.to_string()).collect();
         let from = ids.iter().position(|i| i == id).unwrap();
         let target = before.map_or(ids.len(), |b| ids.iter().position(|i| i == b).unwrap());
@@ -1440,7 +1461,7 @@ mod hostile {
         let moving = order.remove(from);
         let to = if target > from { target - 1 } else { target };
         order.insert(to, moving);
-        relinked(original, &order, Some(id)).map(|d| (d, true))
+        relinked_with(original, &order, Some(id), taken).map(|d| (d, true))
     }
 
     /// What A9 says removing `id` gives, or a refusal.
@@ -1610,20 +1631,27 @@ mod hostile {
         #[test]
         fn every_move_is_the_models_and_the_move_back_undoes_it(choices in choices()) {
             let original = generated(&choices);
+            // The original through the gate once, for every move of it, as `move_feature`
+            // would put it through for each.
+            let checked = gated(&original);
             let all: Vec<String> = original.features.iter().map(|f| f.id.to_string()).collect();
             for f in &all {
                 for before in all.iter().map(Some).chain([None]) {
                     // A move the chain takes is put through the gate, as the session puts
                     // every edit (`document::chain`'s contract): a stored name the move
                     // leaves after its feature, already outside its base's lineage (so not
-                    // the lineage rule's), is the gate's to refuse.
-                    let raw = move_feature(&original, &id(f), before.map(|b| id(b)).as_ref());
+                    // the lineage rule's), is the gate's to refuse. The gate runs once on
+                    // each moved document; its answer serves every check of it below, and
+                    // the move back starts from the document it took.
+                    let raw = chain::move_feature(&checked, &id(f), before.map(|b| id(b)).as_ref())
+                        .map(|moved| {
+                            let gate = Checked::new(moved.document.clone());
+                            (moved, gate)
+                        });
                     // The chain's own answer, without the gate, is the model's wherever no
                     // stored name was outside its base's lineage before the move: only such
                     // a name can make the chain take a move the gate then refuses.
-                    if let Ok(moved) = &raw
-                        && validate(&moved.document).is_err()
-                    {
+                    if let Ok((_, Err(_))) = &raw {
                         prop_assert!(
                             broken_before(&original),
                             "{} before {:?}: the chain took a move the gate refuses, and no name was broken before it",
@@ -1631,11 +1659,15 @@ mod hostile {
                             before
                         );
                     }
-                    let got = raw.and_then(|moved| match validate(&moved.document) {
-                        Ok(_) => Ok(moved),
+                    let got = raw.and_then(|(moved, gate)| match gate {
                         Err(invalid) => Err(invalid.errors()[0].clone()),
+                        gate => Ok((moved, gate)),
                     });
-                    let want = move_model(&original, f, before.map(String::as_str));
+                    // The model's own verdict, its result put through the gate unless it's
+                    // the moved document the gate just took.
+                    let want = move_model(&original, f, before.map(String::as_str), |d| {
+                        matches!(&got, Ok((moved, Ok(_))) if moved.document.canonically_eq(d))
+                    });
                     let at = format!("{f} before {before:?} in {all:?}");
                     match (got, want) {
                         (Err(error), None) => {
@@ -1643,8 +1675,11 @@ mod hostile {
                             prop_assert!(error.feature().is_some(), "{}: {}", at, error);
                             prop_assert!(error.suggestion().is_some(), "{}: {}", at, error);
                         }
-                        (Ok(moved), Some((expected, changed))) => {
-                            prop_assert!(validate(&moved.document).is_ok(), "{}", at);
+                        (Ok((moved, gate)), Some((expected, changed))) => {
+                            // Held by construction (`got` is `Ok` only where the gate took the
+                            // move), and kept as the test always asserted it.
+                            prop_assert!(gate.is_ok(), "{}", at);
+                            let gated_moved = gate.unwrap();
                             prop_assert!(
                                 moved.document.canonically_eq(&expected),
                                 "{}: got {:?}, the model {:?}",
@@ -1658,8 +1693,10 @@ mod hostile {
                             let back = all.get(from + 1).map(|b| id(b));
                             // The move back, where the model takes it (a move never makes a
                             // feature a tool, so a tool chain's end moved in can't move back).
-                            if changed && move_model(&moved.document, f, back.as_ref().map(FeatureId::as_str)).is_some() {
-                                let undone = move_feature(&moved.document, &id(f), back.as_ref());
+                            // The original went through the gate first, so the model's move back
+                            // that gives it again needn't.
+                            if changed && move_model(&moved.document, f, back.as_ref().map(FeatureId::as_str), |d| d.canonically_eq(&original)).is_some() {
+                                let undone = chain::move_feature(&gated_moved, &id(f), back.as_ref());
                                 prop_assert!(
                                     undone.as_ref().is_ok_and(|u| u.document.canonically_eq(&original)),
                                     "{}: moved back, {:?}",
@@ -1668,12 +1705,11 @@ mod hostile {
                                 );
                             }
                         }
-                        (Ok(moved), None) => prop_assert!(
+                        (Ok((moved, _)), None) => prop_assert!(
                             false,
-                            "{}: taken, the model refuses: {:?}, the gate {:?}",
+                            "{}: taken, the model refuses: {:?}, the gate took it",
                             at,
-                            moved.document.features.iter().map(|f| (f.id.to_string(), base_of(f), tool_of(f))).collect::<Vec<_>>(),
-                            validate(&moved.document).err()
+                            moved.document.features.iter().map(|f| (f.id.to_string(), base_of(f), tool_of(f))).collect::<Vec<_>>()
                         ),
                         (Err(error), Some(_)) => prop_assert!(false, "{}: refused, the model takes it: {}", at, error),
                     }
@@ -1723,17 +1759,22 @@ mod hostile {
         #[test]
         fn every_insert_rewires_only_its_bases_consumer_and_its_removal_undoes_it(choices in choices()) {
             let original = generated(&choices);
+            // The original through the gate once, for every insert into it, as `insert`
+            // would put it through for each.
+            let checked = gated(&original);
             let all: Vec<String> = original.features.iter().map(|f| f.id.to_string()).collect();
             for base in original.features.iter().filter(|f| f.operation.makes_solid()) {
+                // The pocket and its base's consumer are the base's, whatever the place: read
+                // and found once for every place.
+                let pocket = feature(&format!(
+                    r#"{{"id": "hzzzzzzz", "type": "pocket", "v": 1, "name": "New", "base": "{}", "sketch": "s0000001", "extent": {{"type": "through_all", "reversed": true}}}}"#,
+                    base.id
+                ));
+                let consumer = original.features.iter().position(|f| {
+                    f.operation.inputs().iter().any(|(_, i)| *i == &base.id)
+                });
                 for (place, before) in all.iter().map(Some).chain([None]).enumerate() {
-                    let pocket = feature(&format!(
-                        r#"{{"id": "hzzzzzzz", "type": "pocket", "v": 1, "name": "New", "base": "{}", "sketch": "s0000001", "extent": {{"type": "through_all", "reversed": true}}}}"#,
-                        base.id
-                    ));
-                    let got = insert(&original, pocket.clone(), before.map(|b| id(b)).as_ref());
-                    let consumer = original.features.iter().position(|f| {
-                        f.operation.inputs().iter().any(|(_, i)| *i == &base.id)
-                    });
+                    let got = chain::insert(&checked, pocket.clone(), before.map(|b| id(b)).as_ref());
                     let at = format!("on {} before {before:?} in {all:?}", base.id);
                     match (got, consumer) {
                         (Err(error), Some(c)) if c < place => {
@@ -1752,8 +1793,10 @@ mod hostile {
                                 .into_iter()
                                 .collect();
                             prop_assert_eq!(&inserted.rewired, &expected_rewired, "{}", at);
-                            if validate(&inserted.document).is_ok() {
-                                let undone = remove(&inserted.document, &id("hzzzzzzz"));
+                            // The result through the gate once: where it takes it, the removal
+                            // starts from what it took.
+                            if let Ok(gated_inserted) = Checked::new(inserted.document) {
+                                let undone = chain::remove(&gated_inserted, &id("hzzzzzzz"));
                                 prop_assert!(
                                     undone.as_ref().is_ok_and(|u| u.document.canonically_eq(&original)),
                                     "{}: removed again, {:?}",

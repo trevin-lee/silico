@@ -2136,6 +2136,39 @@ mod tests {
     }
 
     #[test]
+    fn the_types_a_pattern_copies_are_those_whose_solid_is_copyable_and_no_others() {
+        // M6's design and its port notes: a pattern or mirror copies a pad, pocket, revolve,
+        // or groove (M6.2), a hole (M6.12), a loft or loft cut (M6.L3), a helix or helix cut
+        // (Helix 3), and a sweep or sweep cut (M6.S4); nothing else.
+        let want = [
+            "pad",
+            "pocket",
+            "revolve",
+            "groove",
+            "helix",
+            "helix_cut",
+            "sweep",
+            "sweep_cut",
+            "hole",
+            "loft",
+            "loft_cut",
+        ];
+        assert_eq!(
+            super::super::model::copyable_types().collect::<Vec<_>>(),
+            want
+        );
+        for text in FEATURES {
+            let read = feature(0, super::super::json::read(text.as_bytes()).unwrap()).unwrap();
+            let type_name = read.operation.type_name();
+            assert_eq!(
+                read.operation.made().copyable(),
+                want.contains(&type_name),
+                "{type_name}"
+            );
+        }
+    }
+
+    #[test]
     fn an_extent_read_alone_is_the_one_its_feature_reads_and_refused_as_it_would_be() {
         use crate::document::read_extent;
         let mm = Length::from_nm;

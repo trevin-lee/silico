@@ -1347,6 +1347,38 @@ pub enum Made {
     Plane,
 }
 
+impl Made {
+    /// Whether a pattern or mirror can copy a feature that makes its solid so, naming it in
+    /// `copies.features`: one that builds a tool of its own and fuses it with its base or cuts
+    /// it from it, so the tool can be placed again (docs/design/m6.0-patterns.md): a sketch
+    /// feature, a hole, or a loft or loft cut. The gate's one rule for it, its words from
+    /// [`copyable_types`]. Every kind is listed, so a new one is decided here.
+    pub fn copyable(self) -> bool {
+        match self {
+            Made::SketchFeature(_) | Made::Hole | Made::Loft { .. } => true,
+            Made::Primitive(_)
+            | Made::Boolean(_)
+            | Made::Sketch
+            | Made::Fillet { .. }
+            | Made::Chamfer { .. }
+            | Made::Pattern(_)
+            | Made::Shell { .. }
+            | Made::Draft { .. }
+            | Made::Plane => false,
+        }
+    }
+}
+
+/// The `type` of every feature a pattern or mirror can copy ([`Made::copyable`]), as the
+/// file writes it: the sketch features in [`SketchFeature::ALL`]'s order, then `hole`,
+/// `loft`, and `loft_cut`.
+pub(crate) fn copyable_types() -> impl Iterator<Item = &'static str> {
+    SketchFeature::ALL
+        .into_iter()
+        .map(SketchFeature::word)
+        .chain(["hole", "loft", "loft_cut"])
+}
+
 impl Operation {
     /// Whether `self` and `other` are the same as canonical form writes them: equal, but
     /// two sketches compared with their lists in ID order
