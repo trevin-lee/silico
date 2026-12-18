@@ -327,10 +327,10 @@ fn units(node: Node) -> Result<(), Error> {
 /// `silico` is, so it's a whole number, and refused, naming it, unless it's one whose names
 /// this Silico reads as they are ([`NAMING_SCHEMES_READ`]: every scheme from 5 to its own,
 /// each a strict superset of the one before, N10 to N15): so no name is read under a scheme
-/// that names otherwise than the one it was written under. A document without it was saved before the header recorded
-/// it, so its names are [`UNRECORDED_NAMING_SCHEME`]'s (`document_at`, where the document
-/// starts, is where a refusal of that scheme points). Either is written back as this
-/// Silico's scheme.
+/// that names otherwise than the one it was written under. A document without it was saved
+/// before the header recorded it, so its names are [`UNRECORDED_NAMING_SCHEME`]'s
+/// (`document_at`, where the document starts, is where a refusal of that scheme points).
+/// Either is written back as this Silico's scheme.
 fn naming(node: Option<Node>, document_at: At) -> Result<NamingScheme, Error> {
     let (scheme, at) = match &node {
         Some(node) => (
