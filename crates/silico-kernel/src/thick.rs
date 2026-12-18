@@ -24,9 +24,11 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// Refused after: OCCT's offset not done, with its status; a result in which no face was
 /// offset (OCCT gives the solid back unchanged when the wall passes its middle); offset faces
 /// that don't lie the thickness from their faces, each named (a face offset through its
-/// centre of curvature, which OCCT builds and calls valid); an offset face too narrow for
-/// OCCT to hold apart (the wall as thick as the solid, or within twice its tolerance of it); and a result that's empty, inside out, or invalid, as every
-/// operation's is checked.
+/// centre of curvature, which OCCT builds and calls valid; a point past its face's surface's
+/// end, where OCCT carried the offset on, measured only if it's nearer: docs/ports/shell.md,
+/// section 7); an offset face too narrow for OCCT to hold apart (the wall as thick as the
+/// solid, or within twice its tolerance of it); and a result that's empty, inside out, or
+/// invalid, as every operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
     faces: &[u32],

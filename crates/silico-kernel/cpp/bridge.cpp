@@ -2324,21 +2324,68 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 }
 
 namespace {
+// Where a face's surface ends: its parameter bounds, but in a direction it's closed in (a
+// periodic or closed direction's bounds are a seam, not an end: OCCT extends neither,
+// BRepOffset_Tool's EnlargeGeometry), and none of a plane's, cylinder's, cone's, sphere's, or
+// torus's, which OCCT projects onto exactly, as a whole (a sphere's poles aren't ends; the
+// others' bounds are infinite or periodic). An infinite bound (Precision::Infinite, 2e100) is
+// never within the confusion of a foot. A B-spline patch, a loft's wall or a fillet's blend,
+// ends at its domain.
+struct SurfaceEnds {
+  double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
+  // Whether the bounds in u, and in v, are ends.
+  bool in_u = false, in_v = false;
+
+  explicit SurfaceEnds(const Handle(Geom_Surface) & surface) {
+    surface->Bounds(u_first, u_last, v_first, v_last);
+    const bool whole = surface->IsKind(STANDARD_TYPE(Geom_ElementarySurface));
+    in_u = !whole && !surface->IsUClosed();
+    in_v = !whole && !surface->IsVClosed();
+  }
+
+  // Whether (u, v) lies on an end, within OCCT's parametric confusion.
+  bool at_end(double u, double v) const {
+    auto at = [](double t, double bound) {
+      return std::fabs(t - bound) <= Precision::PConfusion();
+    };
+    return (in_u && (at(u, u_first) || at(u, u_last))) ||
+           (in_v && (at(v, v_first) || at(v, v_last)));
+  }
+};
+
 // Of the points of `offset` sampled, the distance to `surface` (projected by `onto`, made for
-// it once) furthest from `thickness`, or NaN if any has none. The points are the offset face's
-// own surface at the middle of its UV bounds and at the ends and middle of each edge's curve
-// on it: on its surface exactly, as a vertex's or an edge's 3D point, within their tolerances,
-// needn't be. Every point of a true offset lies `thickness` from its face's surface; a face
-// offset through its centre of curvature doesn't, in part or whole (a frustum's past its apex
-// only near the end it closes at, which its edges reach).
+// it once over its whole domain, whose ends are `ends`) furthest from `thickness`, or NaN if
+// any has none. The points are the offset face's own surface at the middle of its UV bounds
+// and at the ends and middle of each edge's curve on it: on its surface exactly, as a vertex's
+// or an edge's 3D point, within their tolerances, needn't be. Every point of a true offset
+// lies `thickness` from its face's surface; a face offset through its centre of curvature
+// doesn't, in part or whole (a frustum's past its apex only near the end it closes at, which
+// its edges reach), and lies nearer.
+//
+// A point further than `thickness` whose nearest point of the surface is on one of its ends
+// isn't measured: it lies past the surface's end, where the intersection join (or, inside, a
+// removed face's cap) carried the offset face on to meet its neighbour, OCCT extending the
+// face's surface and offsetting that (`EnlargeGeometry`, its offset surface's basis
+// extended). It is `thickness` from the extension, so at least that from the surface itself,
+// whose nearest point on its end tells nothing of how far the wall is. A tapering loft's walls
+// shelled inside, the offset carried up to the removed top's plane, read 1.09 to 1.80 mm off
+// at 1 thick (the M6 review's P15-H). A point nearer than `thickness` is measured wherever its
+// foot lies: no true offset, of the surface or of an extension of it, comes nearer.
 double worst_distance(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
-                      double thickness) {
+                      const SurfaceEnds &ends, double thickness) {
   double worst = thickness;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
   auto take = [&](double u, double v) {
     onto.Perform(own->Value(u, v));
-    const double d =
-        onto.NbPoints() > 0 ? onto.LowerDistance() : std::numeric_limits<double>::quiet_NaN();
+    double d = std::numeric_limits<double>::quiet_NaN();
+    if (onto.NbPoints() > 0) {
+      d = onto.LowerDistance();
+      double foot_u = 0, foot_v = 0;
+      onto.LowerDistanceParameters(foot_u, foot_v);
+      if (d > thickness && ends.at_end(foot_u, foot_v)) {
+        return;
+      }
+    }
     if (std::isnan(d) || std::isnan(worst)) {
       worst = std::numeric_limits<double>::quiet_NaN();
     } else if (std::fabs(d - thickness) > std::fabs(worst - thickness)) {
@@ -2502,16 +2549,35 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   const ShapeMap &result_faces = maps.kinds[static_cast<uint8_t>(Kind::Face)];
   const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
-    const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
-    // One projector for the face's surface, over all of it, its grid built once.
-    double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
-    surface->Bounds(u_first, u_last, v_first, v_last);
+    // The face's surface as it continues past the face: a rectangular trim of a plane,
+    // cylinder, cone, sphere, or torus is measured against the whole of it, as OCCT extends
+    // it (EnlargeGeometry enlarges a trimmed surface's basis). A sweep's walls along an arc
+    // are cylinders trimmed to it, and outward with the intersection join each wall's offset
+    // is carried past its trim to meet its neighbours': measured against the trim, those
+    // points have no nearest point on it at all (OCCT projects onto an analytic surface
+    // exactly and keeps only the feet inside its bounds), and read as unmeasurable. Any other
+    // trim is kept: its basis may be unbounded (an extrusion's), which OCCT's projection
+    // can't search, and a foot on the trim's end is read as `worst_distance` says.
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(all(i)));
+    Handle(Geom_Surface) basis = surface;
+    for (Handle(Geom_RectangularTrimmedSurface) trimmed =
+             Handle(Geom_RectangularTrimmedSurface)::DownCast(basis);
+         !trimmed.IsNull(); trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) {
+      basis = trimmed->BasisSurface();
+    }
+    if (basis->IsKind(STANDARD_TYPE(Geom_ElementarySurface))) {
+      surface = basis;
+    }
+    // One projector for the surface, over all of it, its grid built once.
+    const SurfaceEnds ends(surface);
     GeomAPI_ProjectPointOnSurf onto;
     // At OCCT's confusion tolerance, as the projector made for one point takes it (the bounded
     // Init's default is PConfusion). It only bounds how far outside a bounded surface's
-    // parameters a foot may fall: on the planes, cylinders, cones, spheres, and tori Silico's
-    // sketches make, unbounded or periodic, it changes nothing.
-    onto.Init(surface, u_first, u_last, v_first, v_last, Precision::Confusion());
+    // parameters a foot may fall: on the planes, cylinders, cones, spheres, and tori of
+    // Silico's pads, pockets, and revolves, unbounded or periodic, it changes nothing; a
+    // B-spline's feet stay on its domain, and one on its end is read as `worst_distance` says.
+    onto.Init(surface, ends.u_first, ends.u_last, ends.v_first, ends.v_last,
+              Precision::Confusion());
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
@@ -2519,7 +2585,7 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
         continue;
       }
       const TopoDS_Face &offset = TopoDS::Face(made);
-      const double distance = worst_distance(offset, onto, thickness);
+      const double distance = worst_distance(offset, onto, ends, thickness);
       GProp_GProps measured;
       BRepGProp::SurfaceProperties(offset, measured);
       Bnd_Box box;
