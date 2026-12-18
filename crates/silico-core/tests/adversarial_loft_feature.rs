@@ -214,6 +214,25 @@ fn a_point_on_its_neighbours_plane_or_within_the_merge_distance_of_it_is_refused
         );
         assert_eq!(lofts_sent(engine.kernel()), 0, "{what}");
     }
+    // Past it: on a plane tilted 0.01°, 0.001 sin 0.01° = 1.745e-7 above xy, the point is
+    // across space from the square and lofted.
+    let engine = engine();
+    let features = vec![
+        square("s0000001", 10.0),
+        tilted("w0000002", 0.01),
+        on(point("s0000002", [1.0, 0.001]), "w0000002"),
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine, &features);
+    assert!(
+        matches!(
+            model.outcome(&id("k0000001")),
+            Some(FeatureOutcome::Built { .. })
+        ),
+        "{:?}",
+        model.outcome(&id("k0000001"))
+    );
+    assert_eq!(lofts_sent(engine.kernel()), 1);
 }
 
 #[test]
@@ -809,6 +828,34 @@ fn a_loft_blocked_by_a_failed_section_is_an_error_in_the_timeline() {
     assert_eq!(
         model.outcome(&id("k0000001")),
         Some(&FeatureOutcome::Blocked { on: id("s0000001") })
+    );
+    let entry = timeline(model.document(), Some(&model), &Excepted::default())
+        .features
+        .into_iter()
+        .find(|e| e.id.as_str() == "k0000001")
+        .unwrap();
+    assert_eq!((entry.health, entry.problems), (Health::Error, 0));
+}
+
+#[test]
+fn a_loft_blocked_by_a_failed_later_section_is_an_error_in_the_timeline() {
+    // As the first section's failure is: a loft blocked on its last section, which failed
+    // (on a box's face by an unstable name), is the document's error, never a fault.
+    use silico_core::timeline::{Excepted, Health, timeline};
+    let s2 = square("s0000002", 4.0).replace(
+        r#""plane": "xy""#,
+        r#""plane": {"face": "b0000001.box.Face6", "x": "+x", "reversed": false}"#,
+    );
+    let features = vec![
+        box_at("b0000001", [-5.0, -5.0, 0.0], 10.0, 10.0, 10.0),
+        square("s0000001", 20.0),
+        s2,
+        loft("loft", None, &["s0000001", "s0000002"], true, false),
+    ];
+    let model = published(&engine(), &features);
+    assert_eq!(
+        model.outcome(&id("k0000001")),
+        Some(&FeatureOutcome::Blocked { on: id("s0000002") })
     );
     let entry = timeline(model.document(), Some(&model), &Excepted::default())
         .features
