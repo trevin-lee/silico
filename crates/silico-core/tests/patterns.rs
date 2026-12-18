@@ -236,12 +236,7 @@ fn a_grids_two_offset_skip_is_refused_once_its_first_direction_is_dropped() {
     );
     let one = edited(&grid_skip("[[1]]"), direction_1, "");
     let refusals = refused(&one);
-    assert!(
-        refusals
-            .iter()
-            .all(|r| !r.contains("\"parameter\": \"skip")),
-        "{refusals:?}"
-    );
+    assert!(refusals.is_empty(), "{refusals:?}");
 }
 
 #[test]

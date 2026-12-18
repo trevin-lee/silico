@@ -732,6 +732,18 @@ fn a_chamfer_on_c1_follows_to_the_one_direction_left_when_the_first_is_dropped()
         panic!("{:?}", skipped.outcome(&id("c0000001")));
     };
     assert_eq!(errors[0].code(), ErrorCode::ReferenceBroken);
+    assert!(
+        errors[0].candidates().contains(&rim("2")),
+        "{:?}",
+        errors[0].candidates()
+    );
+    // The plate, 100 × 60 × 5, less the original's hole and C2's: C1's isn't cut.
+    assert_close(
+        "two holes",
+        summary(&skipped, "t0000001").volume,
+        100.0 * 60.0 * 5.0 - 2.0 * PI * 2.75 * 2.75 * 5.0,
+        1e-6,
+    );
     let centre = rim_centre(&skipped, "t0000001", &rim("2"));
     assert_close("C2's x along y, C1 skipped", centre[0], -40.0, 1e-12);
     assert_close("C2's y along y, C1 skipped", centre[1], 20.0, 1e-12);
