@@ -732,7 +732,8 @@ fn an_unreadable_expression_of_hostile_characters_is_kept_written_and_outlined_e
 /// An expression of a megabyte of parentheses: read, refused by its length, and neither
 /// overflowing a stack nor taking long, at the reader, the gate, the writer, or the
 /// outline, on a thread of a quarter of a megabyte's stack. (It took 0.2 s of the thread's
-/// CPU in a debug build on talos; CI's runners take about three times as long.)
+/// CPU in a debug build on talos; CI's runners took three times as long for another of these
+/// tests, and a cost quadratic in its length would take hours.)
 #[test]
 fn a_megabyte_of_open_parentheses_is_refused_by_its_length_promptly() {
     let huge = format!("\"={}1 mm\"", "(".repeat(1 << 20));
@@ -764,15 +765,18 @@ fn a_megabyte_of_open_parentheses_is_refused_by_its_length_promptly() {
     assert!(written > 1 << 20 && outlined > 1 << 20);
 }
 
-/// Thousands of features each reading the parameters through every field: the gate, the
-/// outline, and an edit's reach each take a moment, not quadratic time. Each name an
-/// expression reads is found among the parameters by its name, not by a walk of the list
-/// (which made 5,000 boxes over 1,000 parameters take 2.2 s to gate in a debug build,
-/// against 0.44 s over 10); this took 0.5 s of the thread's CPU in a debug build on talos,
-/// 1.5 s on CI's runners, so its bound holds off a quadratic cost, not that constant.
-#[test]
-fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reached_promptly() {
-    let parameters: Vec<String> = (0..1000)
+/// The parameters box `i`'s field `j` reads, over `n`: `p{(7i + j) % n}`, its value, and
+/// three more each added and taken away.
+fn reads(i: usize, j: usize, n: usize) -> [usize; 4] {
+    let a = (i * 7 + j) % n;
+    [a, (a + 101) % n, (a + 202) % n, (a + 303) % n]
+}
+
+/// 2,000 boxes whose six fields each read `p{a} + p{b} - p{b} + p{c} - p{c} + p{d} - p{d}`
+/// ([`reads`]), over `n` length parameters `p0`, `p1`, … valued 1, 2, …; and the same with
+/// `p3` edited to 44.
+fn boxes_over(n: usize) -> (Document, Document) {
+    let parameters: Vec<String> = (0..n)
         .map(|i| {
             format!(
                 r#"{{"name": "p{i}", "kind": "length", "value": {}}}"#,
@@ -783,7 +787,10 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
     let parameters: Vec<&str> = parameters.iter().map(String::as_str).collect();
     let features: Vec<String> = (0..2000)
         .map(|i| {
-            let p = |j: usize| format!("\"=p{} + p999 - p999\"", (i * 7 + j) % 1000);
+            let p = |j: usize| {
+                let [a, b, c, d] = reads(i, j, n);
+                format!("\"=p{a} + p{b} - p{b} + p{c} - p{c} + p{d} - p{d}\"")
+            };
             format!(
                 r#"{{"id": "b{i:07}", "type": "box", "v": 1, "name": "B", "position": [{}, {}, {}], "length": {}, "width": {}, "height": {}}}"#,
                 p(0),
@@ -799,17 +806,49 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
     let mut edited = parameters.clone();
     edited[3] = r#"{"name": "p3", "kind": "length", "value": 44}"#;
     let after = doc(&edited, &features);
-    let (checked, outlined, reached) = within(Duration::from_secs(5), move || {
-        let checked = Checked::new(before.clone()).unwrap_or_else(|e| panic!("{:#?}", e.errors()));
-        let outlined = outline(&before);
-        let reached = net_reach(Before::Read(&before), &Default::default(), &after);
-        (checked, outlined, reached)
-    });
-    // Box i reads p3 at field j where (7i + j) % 1000 == 3, j from 0 to 5.
+    (before, after)
+}
+
+/// The boxes over `n` parameters gated, outlined, and reached, and the least of three
+/// runs' CPU time.
+fn gated_outlined_and_reached(n: usize) -> ((Checked, String, usize), Duration) {
+    let (before, after) = boxes_over(n);
+    let mut least = None;
+    let mut out = None;
+    for _ in 0..3 {
+        let (before, after) = (before.clone(), after.clone());
+        let (done, spent) = crate::within::spending(Duration::from_secs(120), move || {
+            let checked =
+                Checked::new(before.clone()).unwrap_or_else(|e| panic!("{:#?}", e.errors()));
+            let outlined = outline(&before);
+            let reached = net_reach(Before::Read(&before), &Default::default(), &after).len();
+            (checked, outlined, reached)
+        });
+        least = Some(least.map_or(spent, |l: Duration| l.min(spent)));
+        out = Some(done);
+    }
+    (out.unwrap(), least.unwrap())
+}
+
+/// Thousands of features each reading the parameters through every field: the gate, the
+/// outline, and an edit's reach each find a name an expression reads among the parameters
+/// by its name, not by a walk of the list, so a thousand parameters cost them little more
+/// than ten. The least of three runs' CPU time over a thousand was 1.1 to 1.25 times that
+/// over ten on talos, and 12 times with each name found by a walk (the scope's `value` and
+/// the gate's check of a name both walking the list), so the bound is 3: a ratio of one
+/// machine's two times, which holds whatever the machine's speed.
+#[test]
+fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reached_promptly() {
+    let (_, ten) = gated_outlined_and_reached(10);
+    let ((checked, outlined, reached), thousand) = gated_outlined_and_reached(1000);
+    assert!(
+        thousand <= ten * 3,
+        "over 1,000 parameters {thousand:?}, over 10 {ten:?}"
+    );
     let want = (0..2000usize)
-        .filter(|i| (0..6).any(|j| (i * 7 + j) % 1000 == 3))
+        .filter(|&i| (0..6).any(|j| reads(i, j, 1000)[0] == 3))
         .count();
-    assert_eq!(reached.len(), want);
+    assert_eq!(reached, want);
     assert_eq!(checked.document().features.len(), 2000);
     assert!(!outlined.contains("(?)"));
 }
@@ -818,10 +857,10 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
 /// name none of a thousand parameters has, each name as long as theirs. Each refusal's
 /// candidates are found among every name only where it's listed, and reach and the
 /// outline, which list none, never find them: before, every such name was measured
-/// against every parameter's on each gate, outline, and reach (8.8 s to gate 18,000 of
-/// them in a release build, against 0.11 s for known names); this took 1.7 s of the
-/// thread's CPU in a debug build on talos, and CI's runners take about three times as
-/// long.
+/// against every parameter's on each gate, outline, and reach (in round 1's larger proof,
+/// 8.8 s to gate 18,000 of them in a release build, against 0.11 s for known names). This
+/// document's 12,000 took 1.7 s of the thread's CPU in a debug build on talos; CI's runners
+/// took three times as long for another of these tests.
 #[test]
 fn two_thousand_boxes_reading_names_no_parameter_has_are_gated_outlined_and_reached_promptly() {
     let pad = "x".repeat(56);
