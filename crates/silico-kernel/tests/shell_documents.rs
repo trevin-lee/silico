@@ -1367,17 +1367,18 @@ fn a_wall_thicker_than_a_floor_on_its_removed_face_is_refused_as_reaching_outsid
     // circle r 4 about the floor's edge at r 20, y 1, takes 6.33 more below y = 1), FreeCAD
     // 1.1.3's makeThickness building OCCT's (docs/ports/shell.md, section 7). Refused at 4, 4.6, 5,
     // and 6, either join, reaching 3, 3.6, 4, and 5 outside; and at 1.0005, its floor's offset
-    // 5e-4 past the bottom, further than OCCT can tell (1e-7 and the result's tolerance).
+    // 5e-4 past the bottom (the arc join's 5.001e-4, OCCT's box of it 1e-7 further, as at 4,
+    // 3.0000001), further than OCCT can tell (1e-7 and the result's tolerance, 1e-6 and 2e-7).
     let (base, bottom) = revolved_with_bottom(&CUP);
     let mut wrong = Vec::new();
-    for (t, reach) in [
-        ("4", "3"),
-        ("4.6", "3.6"),
-        ("5", "4"),
-        ("6", "5"),
-        ("1.0005", "5e-4"),
+    for (t, arc, intersection) in [
+        ("4", "3", "3"),
+        ("4.6", "3.6", "3.6"),
+        ("5", "4", "4"),
+        ("6", "5", "5"),
+        ("1.0005", "5.001e-4", "5e-4"),
     ] {
-        for join in ["arc", "intersection"] {
+        for (join, reach) in [("arc", arc), ("intersection", intersection)] {
             let model = built(&with(
                 base.clone(),
                 &[shell("h0000001", "r0000001", &[&bottom], t, "inside", join)],
