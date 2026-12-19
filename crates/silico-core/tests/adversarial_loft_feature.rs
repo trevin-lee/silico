@@ -1030,33 +1030,38 @@ fn a_circle_within_reach_on_its_plane_but_placed_past_it_in_the_model_is_refused
             &format!(r#""plane": {{"feature": "{plane}", "x": "+y", "reversed": false}}"#),
         )
     };
-    let features = vec![
-        tilted("w0000001", 45.0),
-        offset_from("w0000002", "w0000001", -999_000.0),
-        offset_from("w0000003", "w0000001", -999_030.0),
-        x_y(
-            circles("s0000001", "xy", &[([400_000.0, 3_000.0], 20_000.0)]),
-            "w0000002",
-        ),
-        x_y(
-            rectangle("s0000002", "xy", [399_000.0, 2_000.0], 2_000.0, 2_000.0),
-            "w0000003",
-        ),
-        loft("loft", None, &["s0000001", "s0000002"], true, false),
-    ];
-    let model = published(&engine, &features);
-    let error = failure(&model, "k0000001");
-    assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
-    assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
-    assert_eq!(error.elements(), ["ca000001"], "{error:?}");
-    // The section runs against its sketch's normal, so it's sent flipped, its y reversed:
-    // the point is said as the sketch has it, y 3,000, never −3,000 (review round 4).
-    assert!(
-        error.message().starts_with(
-            "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [420000.0, 3000.0] in its sketch, ["
-        ),
-        "{error:?}"
-    );
+    // And the same below the sketch's x axis, y −3,000, said as −3,000, never 3,000: a flip
+    // written as the size of y alone would say both alike.
+    for y in [3_000.0, -3_000.0] {
+        let features = vec![
+            tilted("w0000001", 45.0),
+            offset_from("w0000002", "w0000001", -999_000.0),
+            offset_from("w0000003", "w0000001", -999_030.0),
+            x_y(
+                circles("s0000001", "xy", &[([400_000.0, y], 20_000.0)]),
+                "w0000002",
+            ),
+            x_y(
+                rectangle("s0000002", "xy", [399_000.0, y - 1_000.0], 2_000.0, 2_000.0),
+                "w0000003",
+            ),
+            loft("loft", None, &["s0000001", "s0000002"], true, false),
+        ];
+        let model = published(&engine, &features);
+        let error = failure(&model, "k0000001");
+        assert_eq!(lofts_sent(engine.kernel()), 0, "{error:?}");
+        assert_eq!(error.parameter(), Some("sections.0"), "{error:?}");
+        assert_eq!(error.elements(), ["ca000001"], "{error:?}");
+        // The section runs against its sketch's normal, so it's sent flipped, its y
+        // reversed: the point is said as the sketch has it, never with its y turned
+        // (review round 4).
+        assert!(
+            error.message().starts_with(&format!(
+                "loft k0000001's section 0, sketch s0000001, would be sent with a point of its curve ca000001 at [420000.0, {y:?}] in its sketch, ["
+            )),
+            "{y}: {error:?}"
+        );
+    }
 }
 
 #[test]
