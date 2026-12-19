@@ -37,6 +37,21 @@ impl Quantity {
     pub fn number(value: f64) -> Self {
         Quantity::new(value, Unit::NONE)
     }
+
+    /// Its value as [`Display`](fmt::Display) writes it, without its unit: a length as the
+    /// document writes a length (rounded to whole nanometres, `12`), an angle likewise (to
+    /// whole nanodegrees), and anything else, or a length or angle past what the document
+    /// holds, as its shortest round trip (`0.49999999999999994`, `1e31`). What `outline`
+    /// writes after an expression (docs/design/m7.0-parameters.md, section 6.4).
+    pub fn plain(&self) -> String {
+        match self.unit {
+            Unit::LENGTH => Length::rounded(self.value)
+                .map_or_else(|| number(self.value), |length| length.to_string()),
+            Unit::ANGLE => Angle::rounded(self.value)
+                .map_or_else(|| number(self.value), |angle| angle.to_string()),
+            _ => number(self.value),
+        }
+    }
 }
 
 /// As the refusals write it (section 4's `{value}`): a length as the document writes a
@@ -47,16 +62,10 @@ impl Quantity {
 impl fmt::Display for Quantity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.unit {
-            Unit::LENGTH => match Length::rounded(self.value) {
-                Some(length) => write!(f, "{length} mm"),
-                None => write!(f, "{} mm", number(self.value)),
-            },
-            Unit::ANGLE => match Angle::rounded(self.value) {
-                Some(angle) => write!(f, "{angle}°"),
-                None => write!(f, "{}°", number(self.value)),
-            },
-            Unit::NONE => f.write_str(&number(self.value)),
-            unit => write!(f, "{} {}", number(self.value), unit.symbol()),
+            Unit::LENGTH => write!(f, "{} mm", self.plain()),
+            Unit::ANGLE => write!(f, "{}°", self.plain()),
+            Unit::NONE => f.write_str(&self.plain()),
+            unit => write!(f, "{} {}", self.plain(), unit.symbol()),
         }
     }
 }

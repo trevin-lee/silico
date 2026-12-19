@@ -128,6 +128,12 @@ pub struct Limits {
     pub drag_move_seconds: u64,
     /// The most unknowns the part of a sketch a drag moves may have (`MAX_DRAG_UNKNOWNS`).
     pub drag_unknowns: usize,
+    /// The most bytes an expression may be after its `=` (`expr::MAX_BYTES`).
+    pub expression_bytes: usize,
+    /// How deeply an expression may nest (`expr::MAX_DEPTH`).
+    pub expression_depth: usize,
+    /// The most parameters a document may have (`document::MAX_PARAMETERS`).
+    pub parameters: usize,
 }
 
 /// What `version` answers.
@@ -162,6 +168,9 @@ pub const VERSION: Version = Version {
         disk_check_ms: crate::disk::DISK_CHECK_MS,
         drag_move_seconds: crate::drag::DRAG_MOVE_TIMEOUT.as_secs(),
         drag_unknowns: silico_protocol::MAX_DRAG_UNKNOWNS,
+        expression_bytes: crate::expr::MAX_BYTES,
+        expression_depth: crate::expr::MAX_DEPTH,
+        parameters: document::MAX_PARAMETERS,
     },
 };
 
@@ -516,8 +525,10 @@ fn formatted(
     })
 }
 
-/// The document's outline, for reading and for `git diff` (`silico show`): one line per
-/// feature, in timeline order, saying what it is, its values as the file writes them,
+/// The document's outline, for reading and for `git diff` (`silico show`): its parameters
+/// first, if it has any, after a line `parameters`, one to a line, each with its note on the
+/// line after (docs/design/m7.0-parameters.md, section 6.4, [`parameter_lines`]); then one
+/// line per feature, in timeline order, saying what it is, its values as the file writes them,
 /// and its fingerprint, if stored; its note, if any, on the line after; for a sketch, its
 /// points, curves, and constraints after that, a line each as the file writes them, and
 /// for a fillet or chamfer, its edges, a line each; and the bodies the timeline ends
@@ -532,12 +543,11 @@ pub fn outline(document: &Document) -> String {
         silico: _,
         units: _,
         naming: NamingScheme,
-        // Not outlined yet: the block's lines (docs/design/m7.0-parameters.md, section 6.4)
-        // come with M7.2's `outline`.
-        parameters: _,
+        parameters,
         features,
     } = document;
     let mut out = String::new();
+    parameter_lines(&mut out, parameters);
     for feature in features {
         let Feature {
             id,
@@ -635,6 +645,55 @@ pub fn outline(document: &Document) -> String {
         }
     );
     out
+}
+
+/// `parameters`' lines in an outline (docs/design/m7.0-parameters.md, section 6.4): none if
+/// there are none, so a document without them outlines as it did; otherwise `parameters`,
+/// then each in list order, `  thickness length 5`: its name, its kind, and its value as the
+/// document writes it, an expression quoted and followed by its value in parentheses,
+/// `"=(width - pitch) / 2" (12)`, as a length or an angle is written (rounded to whole
+/// nanometres or nanodegrees, never as the gate holds it), a number as its shortest round
+/// trip ([`Quantity::plain`]), or `(?)` where it didn't evaluate. Evaluated as the gate
+/// evaluates them, best effort ([`document::evaluate_parameters`]), so a document the gate
+/// refuses still shows each value that can be worked out. A note follows its parameter on a
+/// line of its own, `    note "Along y"`, as a feature's does. A name is written bare where
+/// it's spelled as a name and quoted otherwise (a document the gate refuses may name one
+/// anything, a line break too), so each parameter is one line.
+///
+/// [`Quantity::plain`]: crate::expr::Quantity::plain
+fn parameter_lines(out: &mut String, parameters: &[document::Parameter]) {
+    if parameters.is_empty() {
+        return;
+    }
+    out.push_str("parameters\n");
+    let values = document::evaluate_parameters(parameters);
+    for (parameter, evaluated) in parameters.iter().zip(values) {
+        let document::Parameter {
+            name,
+            kind,
+            value,
+            note,
+        } = parameter;
+        let name = if document::well_formed_name(name) {
+            name.clone()
+        } else {
+            quoted(name)
+        };
+        let value = match value {
+            document::ParameterValue::Length(length) => length.to_string(),
+            document::ParameterValue::Angle(angle) => angle.to_string(),
+            document::ParameterValue::Number(number) => number.plain().to_owned(),
+            document::ParameterValue::Expression(text) => format!(
+                "{} ({})",
+                quoted(text),
+                evaluated.map_or_else(|| "?".to_owned(), |quantity| quantity.plain())
+            ),
+        };
+        let _ = writeln!(out, "  {name} {} {value}", kind.as_str());
+        if let Some(note) = note {
+            let _ = writeln!(out, "    note {}", quoted(note));
+        }
+    }
 }
 
 /// A feature's values, as the file names and writes them.

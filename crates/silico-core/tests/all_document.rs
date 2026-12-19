@@ -180,6 +180,8 @@ mod meshes_read_worker_faults;
 mod parameters;
 #[path = "parameters_gate.rs"]
 mod parameters_gate;
+#[path = "parameters_reads.rs"]
+mod parameters_reads;
 #[path = "path_sweep_edits.rs"]
 mod path_sweep_edits;
 #[path = "path_sweep_gate.rs"]

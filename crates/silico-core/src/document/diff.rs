@@ -14,12 +14,17 @@
 //! A document that reads but that the gate refuses is diffed as it reads: an ID two features
 //! share pairs the first of them on one side with the first on the other, the second with
 //! the second, and so on (a sketch's members likewise).
+//!
+//! The parameters (docs/design/m7.0-parameters.md, section 6.4) are diffed alike, by name, in
+//! a list of their own ([`diff_parameters`]): each added, removed, or moved, and each of its
+//! fields that changed, `kind`, `value`, or `note`, before and after as the document writes
+//! them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::json::{self, MAX_DOCUMENT_LEN, Node, Plain, Value};
-use super::{Document, Feature, FeatureId, Operation, write};
+use super::{Document, Feature, FeatureId, Operation, Parameter, write};
 use crate::{Error, ErrorCode};
 
 /// One change between two documents: a feature's place in the timeline, or one of its fields.
@@ -44,6 +49,135 @@ pub struct Change {
 /// A feature's key on one side: its ID and how many features before it on that side share
 /// it (0 for a document the gate takes, whose IDs are unique).
 type Key = (FeatureId, usize);
+
+/// One change to a document's parameters: a parameter's place in the list, or one of its
+/// fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterChange {
+    /// The parameter changed, by name: a parameter's name is its identity, so one renamed is
+    /// one removed and another added.
+    pub parameter: String,
+    /// The field that changed; none for a change of the parameter's place (added, removed,
+    /// or moved).
+    pub field: Option<ParameterField>,
+    /// The field's value before, as the document writes it, or the parameter's place before
+    /// (from 0): `null` where it hadn't the field (a note), or wasn't there.
+    pub before: Plain,
+    /// The field's value after, or the parameter's place after: `null` likewise.
+    pub after: Plain,
+}
+
+/// A parameter's field that a change names: every one but its name, which is its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ParameterField {
+    Kind,
+    Value,
+    Note,
+}
+
+impl ParameterField {
+    /// Every field, in the order the document writes them.
+    pub const ALL: [ParameterField; 3] = [
+        ParameterField::Kind,
+        ParameterField::Value,
+        ParameterField::Note,
+    ];
+
+    /// As the document names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ParameterField::Kind => "kind",
+            ParameterField::Value => "value",
+            ParameterField::Note => "note",
+        }
+    }
+
+    /// `parameter`'s value of this field, as the document writes it: `null` for no note.
+    fn of(self, parameter: &Parameter) -> Plain {
+        match self {
+            ParameterField::Kind => Plain::String(parameter.kind.as_str().to_owned()),
+            ParameterField::Value => parameter.value.written(),
+            ParameterField::Note => parameter
+                .note
+                .as_ref()
+                .map_or(Plain::Null, |note| Plain::String(note.clone())),
+        }
+    }
+}
+
+/// Every change to the parameters from `from` to `to`, in the order `changes` gives the
+/// features' ([`diff`]), so a reader of one reads the other alike: in `to`'s list order
+/// (each parameter's change of place first, then its fields in the order the document
+/// writes them: `kind`, `value`, `note`), then each parameter removed, in `from`'s order.
+/// Each is keyed by its name, a name two share (in a document the gate refuses) pairing the
+/// first on one side with the first on the other, and so on; one is moved if its rank among
+/// the parameters both documents hold changed, so one removed or added moves none of the
+/// others. A field is compared as the document writes it, so a `length` of 40 made a
+/// `number` of 40 changes its `kind` alone. Empty where neither has any.
+pub fn diff_parameters(from: &Document, to: &Document) -> Vec<ParameterChange> {
+    let (from, to) = (&from.parameters, &to.parameters);
+    let _span = tracing::debug_span!("diff_parameters", from = from.len(), to = to.len()).entered();
+    let from_keys = counted(from.iter().map(|p| p.name.as_str()));
+    let to_keys = counted(to.iter().map(|p| p.name.as_str()));
+    let from_at: BTreeMap<&(&str, usize), usize> =
+        from_keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
+    let to_at: BTreeMap<&(&str, usize), usize> =
+        to_keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
+    let from_rank = ranks(&from_keys, &to_at);
+    let to_rank = ranks(&to_keys, &from_at);
+    let place = |at: Option<usize>| at.map_or(Plain::Null, |at| Plain::Number(at.to_string()));
+    let placed =
+        |parameter: &Parameter, before: Option<usize>, after: Option<usize>| ParameterChange {
+            parameter: parameter.name.clone(),
+            field: None,
+            before: place(before),
+            after: place(after),
+        };
+
+    let mut changes = Vec::new();
+    for (at, (key, parameter)) in to_keys.iter().zip(to).enumerate() {
+        let Some((was, before)) = from_at
+            .get(key)
+            .and_then(|&was| Some((was, from.get(was)?)))
+        else {
+            changes.push(placed(parameter, None, Some(at)));
+            continue;
+        };
+        if from_rank.get(key) != to_rank.get(key) {
+            changes.push(placed(parameter, Some(was), Some(at)));
+        }
+        for field in ParameterField::ALL {
+            let (a, b) = (field.of(before), field.of(parameter));
+            if a != b {
+                changes.push(ParameterChange {
+                    parameter: parameter.name.clone(),
+                    field: Some(field),
+                    before: a,
+                    after: b,
+                });
+            }
+        }
+    }
+    for (at, (key, parameter)) in from_keys.iter().zip(from).enumerate() {
+        if !to_at.contains_key(key) {
+            changes.push(placed(parameter, Some(at), None));
+        }
+    }
+    changes
+}
+
+/// Each of `ids` with how many before it share it: a key that's unique on its side.
+fn counted<K: Ord + Clone>(ids: impl IntoIterator<Item = K>) -> Vec<(K, usize)> {
+    let mut seen: BTreeMap<K, usize> = BTreeMap::new();
+    ids.into_iter()
+        .map(|id| {
+            let n = seen.entry(id.clone()).or_insert(0);
+            let key = (id, *n);
+            *n += 1;
+            key
+        })
+        .collect()
+}
 
 /// Every change from `from` to `to`, in `to`'s timeline order (each feature's change of
 /// place first, then its fields in canonical key order), then each feature removed, in
@@ -131,21 +265,11 @@ fn placed(document: &Document) -> Result<Vec<String>, Error> {
 
 /// Each feature's key, in timeline order.
 fn keys(document: &Document) -> Vec<Key> {
-    let mut seen: BTreeMap<&FeatureId, usize> = BTreeMap::new();
-    document
-        .features
-        .iter()
-        .map(|feature| {
-            let n = seen.entry(&feature.id).or_insert(0);
-            let key = (feature.id.clone(), *n);
-            *n += 1;
-            key
-        })
-        .collect()
+    counted(document.features.iter().map(|feature| feature.id.clone()))
 }
 
 /// The rank of each of `keys` that `other` holds too, among those, in `keys`' order.
-fn ranks<'a>(keys: &'a [Key], other: &BTreeMap<&Key, usize>) -> BTreeMap<&'a Key, usize> {
+fn ranks<'a, K: Ord>(keys: &'a [K], other: &BTreeMap<&K, usize>) -> BTreeMap<&'a K, usize> {
     keys.iter()
         .filter(|key| other.contains_key(key))
         .enumerate()

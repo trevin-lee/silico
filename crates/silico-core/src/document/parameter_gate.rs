@@ -116,6 +116,31 @@ fn refusal(path: String, message: String, suggestion: impl Into<String>) -> Erro
 pub(super) fn check(parameters: &[Parameter], problems: &mut Problems) -> Evaluated {
     let _span =
         tracing::debug_span!("parameters_validate", parameters = parameters.len()).entered();
+    Evaluated(
+        parameters
+            .iter()
+            .zip(run(parameters, problems))
+            .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
+            .collect(),
+    )
+}
+
+/// Each of `parameters`' values as the gate evaluates it, in list order, or `None` for one
+/// it doesn't (docs/design/m7.0-parameters.md, section 6.4's `(?)`): best effort, for a
+/// document the gate refuses too, each value worked out as [`check`] works it out, whatever
+/// the others' problems. A value that doesn't read, reads itself, a cycle, a name no
+/// parameter has, or one refused (or whose name is), or isn't its kind's, is `None`; and
+/// every one is where there are more than [`MAX_PARAMETERS`], whose values the gate leaves
+/// unworked.
+pub fn evaluate(parameters: &[Parameter]) -> Vec<Option<Quantity>> {
+    let _span =
+        tracing::debug_span!("parameters_evaluate", parameters = parameters.len()).entered();
+    run(parameters, &mut Problems::default())
+}
+
+/// [`check`]'s work: each problem added to `problems`, and each parameter's value or `None`,
+/// in list order.
+fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity>> {
     let count = parameters.len();
     if count > MAX_PARAMETERS {
         // The rest go unchecked: the document can't be taken until it has fewer, and a
@@ -129,7 +154,7 @@ pub(super) fn check(parameters: &[Parameter], problems: &mut Problems) -> Evalua
                 format!("remove parameters until there are at most {MAX_PARAMETERS}"),
             )
         });
-        return Evaluated::default();
+        return vec![None; count];
     }
     let keys = parameter_keys(parameters);
     let path = |index: usize, field: &str| format!("parameters.{}.{field}", keys[index]);
@@ -430,13 +455,7 @@ pub(super) fn check(parameters: &[Parameter], problems: &mut Problems) -> Evalua
             }
         }
     }
-    Evaluated(
-        parameters
-            .iter()
-            .zip(evaluated)
-            .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
-            .collect(),
-    )
+    evaluated
 }
 
 /// Each node's strongly connected component in the graph whose edges are `reads` (Kosaraju's,

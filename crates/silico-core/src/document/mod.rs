@@ -32,7 +32,7 @@ pub(crate) use decode::{
 };
 
 pub(crate) use decode::optional_members;
-pub use diff::{Change, diff, diff_until};
+pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
@@ -52,6 +52,7 @@ pub use parameter::{
     Decimal, DecimalError, MAX_NAME_BYTES, MAX_PARAMETERS, Parameter, ParameterKind,
     ParameterValue, parameter_keys, well_formed_name,
 };
+pub use parameter_gate::evaluate as evaluate_parameters;
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,
     MirrorPlane, OriginAxis, OriginOrName, PatternFeature, PolarDistribution, Skipped,

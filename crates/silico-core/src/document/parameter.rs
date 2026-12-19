@@ -11,6 +11,7 @@ use std::fmt;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
+use super::json::Plain;
 use super::quantity::{Angle, Length};
 use crate::expr::{self, Bound, Expression};
 
@@ -94,6 +95,17 @@ pub enum ParameterValue {
 }
 
 impl ParameterValue {
+    /// As the document writes it: a number's text, as its kind spells one, or the
+    /// expression's string.
+    pub fn written(&self) -> Plain {
+        match self {
+            ParameterValue::Length(length) => Plain::Number(length.to_string()),
+            ParameterValue::Angle(angle) => Plain::Number(angle.to_string()),
+            ParameterValue::Number(decimal) => Plain::Number(decimal.plain().to_owned()),
+            ParameterValue::Expression(text) => Plain::String(text.clone()),
+        }
+    }
+
     /// The expression `text` (a string starting with `=`) as a value holds it: its
     /// canonical text if it reads ([`Expression::parse`]), and as given if it doesn't.
     pub fn expression(text: &str) -> ParameterValue {

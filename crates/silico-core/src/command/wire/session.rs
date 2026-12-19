@@ -197,6 +197,9 @@ impl ToWire for Limits {
             ("disk_check_ms", Json::whole(self.disk_check_ms)),
             ("drag_move_seconds", Json::whole(self.drag_move_seconds)),
             ("drag_unknowns", Json::count(self.drag_unknowns)),
+            ("expression_bytes", Json::count(self.expression_bytes)),
+            ("expression_depth", Json::count(self.expression_depth)),
+            ("parameters", Json::count(self.parameters)),
         ])
     }
 }
@@ -483,6 +486,14 @@ pub struct LimitsSchema {
     /// The most unknowns the part of a sketch a drag moves may have (two a free point, one a
     /// free radius): past it, `drag_begin` is refused, naming `point`, or `curve`.
     pub drag_unknowns: u64,
+    /// The most bytes an expression may be after its `=`, both as given and as the document
+    /// writes it.
+    pub expression_bytes: u64,
+    /// How deeply an expression may nest: each parenthesis, each function's arguments, each
+    /// unary minus, and each `^`'s right side a level.
+    pub expression_depth: u64,
+    /// The most parameters a document may have.
+    pub parameters: u64,
 }
 
 /// `version`'s result.
