@@ -2198,6 +2198,16 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
   return std::make_unique<Shape>(Shape{result});
 }
 
+ConeDistance cone_distance(double rho, double h, double sin_half, double cos_half) {
+  const double s = rho * sin_half + h * cos_half;
+  // Tested as s ≤ 0, so a point not a number (s not a number) reads not a number on the
+  // nappe, unmeasured, never at the apex, past an end.
+  if (s <= 0) {
+    return ConeDistance{std::sqrt(rho * rho + h * h), true};
+  }
+  return ConeDistance{std::fabs(rho * cos_half - h * sin_half), false};
+}
+
 namespace {
 // The surface a face's offset is measured against, the bounds its projector searches, and
 // which of those bounds are ends. The face's surface as OCCT carries it on past the face
@@ -2208,10 +2218,11 @@ namespace {
 //   extends): a sweep's walls along an arc are cylinders and cones trimmed to it, whose
 //   offsets carried past the trim had no nearest point on it at all (the analytic projection
 //   keeps only the feet inside its bounds). A cone is measured against its face's own nappe,
-//   bounded at its apex, past which OCCT never extends it: its other nappe isn't the face's,
-//   and near the apex lies nearer than the face to an offset outward from it. None of their
-//   bounds is an end (a sphere's poles aren't; the others' are infinite, periodic, or the
-//   apex).
+//   whose end is its apex: its other nappe isn't the face's, and near the apex lies nearer
+//   than the face to an offset outward from it. Where OCCT's projection finds no foot on the
+//   nappe (a point on the axis, whose feet are a whole circle, or one past the apex), the
+//   distance is worked in closed form (`cone_closed_form`). No other of their bounds is an end (a
+//   sphere's poles aren't; the others' are infinite or periodic).
 // - any other surface (a B-spline patch: a loft's wall, a fillet's blend; an extrusion or a
 //   revolution, which may be unbounded and can't be searched whole) as the face holds it: its
 //   bounds are ends where it isn't closed (a periodic or closed direction's bounds are a seam,
@@ -2222,6 +2233,12 @@ struct MeasuredSurface {
   double u_first = 0, u_last = 0, v_first = 0, v_last = 0;
   // Whether the bounds in u, and in v, are ends.
   bool u_ends = false, v_ends = false;
+  // A cone's: its apex, the unit direction along its axis from the apex into the face's
+  // nappe, and its half-angle's sine and cosine (both at least 0).
+  bool cone = false;
+  gp_Pnt apex;
+  gp_Dir into;
+  double sin_half = 0, cos_half = 1;
 
   // Whether (u, v) lies on an end, within OCCT's parametric confusion.
   bool at_end(double u, double v) const {
@@ -2252,11 +2269,21 @@ MeasuredSurface measured_surface(const TopoDS_Face &face) {
       const double apex = -cone->RefRadius() / std::sin(cone->SemiAngle());
       double u_min = 0, u_max = 0, v_min = 0, v_max = 0;
       BRepTools::UVBounds(face, u_min, u_max, v_min, v_max);
-      if ((v_min + v_max) / 2 >= apex) {
+      // The face's nappe, decided once: the side of the apex its middle lies on. A point's
+      // height along the axis is v cos α from the cone's place, cos α above 0, so v above
+      // the apex's is along the axis, for the projector's bounds and the closed form alike.
+      const bool along_axis = (v_min + v_max) / 2 >= apex;
+      if (along_axis) {
         measured.v_first = apex;
       } else {
         measured.v_last = apex;
       }
+      measured.cone = true;
+      measured.apex = cone->Apex();
+      const gp_Dir axis = cone->Axis().Direction();
+      measured.into = along_axis ? axis : axis.Reversed();
+      measured.sin_half = std::fabs(std::sin(cone->SemiAngle()));
+      measured.cos_half = std::fabs(std::cos(cone->SemiAngle()));
     }
     return measured;
   }
@@ -2285,22 +2312,45 @@ struct Reading {
   uint32_t past_end = 0;
 };
 
+// A point's distance from a cone's nappe (`measured`, a cone), in closed form, where OCCT's
+// projection finds no foot on it (cone_distance): its ρ, the distance from the axis, and h,
+// along the axis from the apex into the nappe. (A point on the axis inside the nappe, an
+// inward offset's apex, has a circle of feet, h sin α away; one beyond the apex, an outward
+// offset's, has the apex.)
+ConeDistance cone_closed_form(const MeasuredSurface &measured, const gp_Pnt &point) {
+  const gp_Vec from_apex(measured.apex, point);
+  const double h = from_apex.Dot(gp_Vec(measured.into));
+  const double rho = (from_apex - h * gp_Vec(measured.into)).Magnitude();
+  return cone_distance(rho, h, measured.sin_half, measured.cos_half);
+}
+
 Reading read_offset(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
                     const MeasuredSurface &measured, double thickness) {
   Reading reading;
   reading.distance = thickness;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(offset);
+  auto past_end = [&](double d) {
+    ++reading.past_end;
+    reading.nearest_past_end = std::min(reading.nearest_past_end, d);
+  };
   auto take = [&](double u, double v) {
     ++reading.samples;
-    onto.Perform(own->Value(u, v));
+    const gp_Pnt point = own->Value(u, v);
+    onto.Perform(point);
     double d = std::numeric_limits<double>::quiet_NaN();
-    if (onto.NbPoints() > 0) {
+    if (onto.NbPoints() == 0 && measured.cone) {
+      const ConeDistance closed = cone_closed_form(measured, point);
+      if (closed.at_apex) {
+        past_end(closed.distance);
+        return;
+      }
+      d = closed.distance;
+    } else if (onto.NbPoints() > 0) {
       d = onto.LowerDistance();
       double foot_u = 0, foot_v = 0;
       onto.LowerDistanceParameters(foot_u, foot_v);
       if (measured.at_end(foot_u, foot_v)) {
-        ++reading.past_end;
-        reading.nearest_past_end = std::min(reading.nearest_past_end, d);
+        past_end(d);
         return;
       }
     }
@@ -2326,6 +2376,42 @@ Reading read_offset(const TopoDS_Face &offset, GeomAPI_ProjectPointOnSurf &onto,
     }
   }
   return reading;
+}
+
+// One projector for `measured`'s surface, its grid built once, at OCCT's confusion
+// tolerance, as the projector made for one point takes it (the bounded Init's default is
+// PConfusion).
+void init_projector(GeomAPI_ProjectPointOnSurf &onto, const MeasuredSurface &measured) {
+  onto.Init(measured.surface, measured.u_first, measured.u_last, measured.v_first,
+            measured.v_last, Precision::Confusion());
+}
+
+// What's read of `offset` as an offset of face `face` (its number), measured by `onto` against
+// `measured`, at `thickness`: read_offset's reading, the offset face's area and the diagonal
+// of its box.
+FaceDistance face_distance(uint32_t face, const TopoDS_Face &offset,
+                           GeomAPI_ProjectPointOnSurf &onto, const MeasuredSurface &measured,
+                           double thickness) {
+  const Reading reading = read_offset(offset, onto, measured, thickness);
+  GProp_GProps properties;
+  BRepGProp::SurfaceProperties(offset, properties);
+  Bnd_Box box;
+  BRepBndLib::Add(offset, box);
+  const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
+  return FaceDistance{face,           reading.distance, reading.nearest_past_end,
+                      reading.samples, reading.past_end, properties.Mass(),
+                      diagonal};
+}
+
+// The face numbered `face` (from 1) of `shape`, in TopExp::MapShapes order; throws if it has
+// none.
+TopoDS_Face numbered_face(const Shape &shape, uint32_t face) {
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  if (face == 0 || face > static_cast<uint32_t>(faces.Extent())) {
+    throw Standard_Failure("the shape has no such face");
+  }
+  return TopoDS::Face(faces(static_cast<int>(face)));
 }
 
 // OCCT's BRepOffset_Error by name, as OffsetStatus numbers them, so a reordering of OCCT's
@@ -2382,6 +2468,23 @@ bool turned(const TopoDS_Shape &shape) {
 }
 
 } // namespace
+
+ConeDistance cone_face_distance(const Shape &shape, uint32_t face, const Point3 &point) {
+  const MeasuredSurface measured = measured_surface(numbered_face(shape, face));
+  if (!measured.cone) {
+    throw Standard_Failure("the face isn't a cone");
+  }
+  return cone_closed_form(measured, gp_Pnt(point.x, point.y, point.z));
+}
+
+FaceDistance offset_distance(const Shape &shape, uint32_t face, const Shape &offset_shape,
+                             uint32_t offset_face, double thickness) {
+  const MeasuredSurface measured = measured_surface(numbered_face(shape, face));
+  GeomAPI_ProjectPointOnSurf onto;
+  init_projector(onto, measured);
+  return face_distance(face, numbered_face(offset_shape, offset_face), onto, measured,
+                       thickness);
+}
 
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
                                    ThickHow how, rust::Vec<HistoryEntry> &history,
@@ -2468,27 +2571,16 @@ std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_
   const double thickness = std::fabs(how.thickness);
   for (int i = 1; i <= all.Extent(); ++i) {
     const MeasuredSurface measured = measured_surface(TopoDS::Face(all(i)));
-    // One projector for the surface, its grid built once, at OCCT's confusion tolerance, as
-    // the projector made for one point takes it (the bounded Init's default is PConfusion).
     GeomAPI_ProjectPointOnSurf onto;
-    onto.Init(measured.surface, measured.u_first, measured.u_last, measured.v_first,
-              measured.v_last, Precision::Confusion());
+    init_projector(onto, measured);
     // Generated's list is the maker's own, rewritten by its next call: copied first.
     const NCollection_List<TopoDS_Shape> generated = maker.Generated(all(i));
     for (const TopoDS_Shape &made : generated) {
       if (made.ShapeType() != TopAbs_FACE || !result_faces.Contains(made)) {
         continue;
       }
-      const TopoDS_Face &offset = TopoDS::Face(made);
-      const Reading reading = read_offset(offset, onto, measured, thickness);
-      GProp_GProps properties;
-      BRepGProp::SurfaceProperties(offset, properties);
-      Bnd_Box box;
-      BRepBndLib::Add(offset, box);
-      const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
-      offsets.push_back(FaceDistance{static_cast<uint32_t>(i), reading.distance,
-                                     reading.nearest_past_end, reading.samples,
-                                     reading.past_end, properties.Mass(), diagonal});
+      offsets.push_back(face_distance(static_cast<uint32_t>(i), TopoDS::Face(made), onto,
+                                      measured, thickness));
     }
   }
   return std::make_unique<Shape>(Shape{result});

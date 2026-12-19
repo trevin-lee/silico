@@ -1211,3 +1211,127 @@ fn a_slanted_wall_revolved_is_shelled_against_its_cones_own_nappe() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A triangle (0, 0), (5, 0), (0, 10) on xy revolved a whole turn about y, a cone r 5 and
+/// 10 tall to a point on the axis, and the name of its base, its one planar face.
+fn revolved_cone() -> (Vec<String>, String) {
+    let base = vec![
+        super::sweeps::polygon("s0000001", "xy", &[[0.0, 0.0], [5.0, 0.0], [0.0, 10.0]]),
+        super::sweeps::turned(
+            "r0000001",
+            "revolve",
+            None,
+            "s0000001",
+            "y_axis",
+            &super::sweeps::angle("360"),
+        ),
+    ];
+    let revolved = built(&base);
+    let r = id("r0000001");
+    let listed = elements(
+        revolved.element_map(&r).unwrap(),
+        revolved.description(&r).unwrap().clone(),
+    )
+    .unwrap();
+    let planes: Vec<String> = listed
+        .iter()
+        .filter(|e| {
+            matches!(&e.geometry, Geometry::Face(face) if matches!(face.surface, Surface::Plane { .. }))
+        })
+        .map(|e| e.name.to_string())
+        .collect();
+    assert_eq!(planes.len(), 1, "{planes:?}");
+    (base, planes[0].clone())
+}
+
+#[test]
+fn a_pointed_cone_revolved_whole_is_shelled_through_its_apex_as_freecad_shells_it() {
+    // #731 through a document: a triangle (0, 0), (5, 0), (0, 10) on xy revolved a whole
+    // turn about y, a cone r 5 and 10 tall to a point on the axis, its base removed. The
+    // offset's apex lies on the axis, where OCCT's projection finds no foot, and was refused
+    // as unmeasured; the bridge works it in closed form. FreeCAD 1.1.3 (the same triangle
+    // revolved, then makeThickness of the base, tolerance 1e-7, joins 0 and 2; talos,
+    // 2026-12-18) builds each valid, its volume by hand: 1 inward either join,
+    // 250π/3 − π(10 − √5)³/12; 1 outward, π(10 + √5)³/12 − 250π/3 with the intersection
+    // join and 217.101752 with the arc's ball on the apex (adversarial_thick_solid.rs).
+    let (base, plane) = revolved_cone();
+    let cubed = |x: f64| x * x * x;
+    let inward = 250.0 * PI / 3.0 - PI * cubed(10.0 - 5f64.sqrt()) / 12.0;
+    let outward = PI * cubed(10.0 + 5f64.sqrt()) / 12.0 - 250.0 * PI / 3.0;
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (direction, join, expected, counts) in [
+        ("inside", "arc", inward, [3, 6, 4]),
+        ("inside", "intersection", inward, [3, 6, 4]),
+        ("outside", "arc", 217.101751794, [4, 8, 5]),
+        ("outside", "intersection", outward, [3, 6, 4]),
+    ] {
+        let case = format!("{direction} {join}");
+        let model = built(&with(
+            base.clone(),
+            &[shell(
+                "h0000001",
+                "r0000001",
+                &[&plane],
+                "1",
+                direction,
+                join,
+            )],
+        ));
+        let built = match model.outcome(&id("h0000001")) {
+            Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+            other => {
+                wrong.push(format!("{case}: {other:?}"));
+                continue;
+            }
+        };
+        let s = built.summary().unwrap();
+        let as_freecad = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+        if relative_error(as_freecad, expected) > 1e-8 {
+            wrong.push(format!(
+                "{case}: {as_freecad} as FreeCAD measures, not {expected}"
+            ));
+        }
+        if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+            wrong.push(format!(
+                "{case}: {:?} valid {}",
+                [s.faces, s.edges, s.vertices],
+                s.valid
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_pointed_cone_shelled_inward_past_where_its_cavity_vanishes_is_an_invalid_result() {
+    // #731: the cone above 5 inward with the arc join, past 2√5, where by hand nothing is
+    // hollowed. OCCT builds it valid at 262.143801, more than the cone's 250π/3 = 261.799388,
+    // and FreeCAD 1.1.3 keeps it (talos, 2026-12-18); an inward wall holding no less than its
+    // base is refused, in the shell's words for a result that isn't a solid.
+    let (base, plane) = revolved_cone();
+    let model = built(&with(
+        base,
+        &[shell(
+            "h0000001",
+            "r0000001",
+            &[&plane],
+            "5",
+            "inside",
+            "arc",
+        )],
+    ));
+    let error = failure(&model, "h0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidResult, "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the kernel's shell of r0000001's solid isn't a valid solid"
+    );
+    assert!(error.elements().is_empty());
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "try another thickness or join: a wall as thick as half the solid's width, or thinner than the kernel's precision, isn't a solid"
+        )
+    );
+}
