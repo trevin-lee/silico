@@ -140,6 +140,23 @@ fn reserved_words_are_refused_saying_what_they_are() {
             "\"=2 MM\" reads MM at column 3, which is reserved (a unit)",
             Some("write mm"),
         ),
+        // `M` is FreeCAD's arc minute, so it is told both (Fable, 2026-12-19); `Mm` and
+        // `MM` are no unit of FreeCAD's, and are told their lower case.
+        (
+            "=30 M",
+            "\"=30 M\" reads M at column 4, which is reserved (a unit)",
+            Some("write m for metres, or (… / 60) deg for arc minutes"),
+        ),
+        (
+            "=10 deg + M",
+            "\"=10 deg + M\" reads M at column 10, which is reserved (a unit)",
+            Some("write m for metres, or (… / 60) deg for arc minutes"),
+        ),
+        (
+            "=30 Mm",
+            "\"=30 Mm\" reads Mm at column 4, which is reserved (a unit)",
+            Some("write mm"),
+        ),
         (
             "=e",
             "\"=e\" reads e at column 1, which is reserved (not a constant)",

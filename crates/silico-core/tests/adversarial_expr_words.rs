@@ -309,9 +309,19 @@ fn a_reserved_rows_suggestion_followed_gives_what_its_place_gives() {
             let Some(suggestion) = error.suggestion() else {
                 panic!("{source}: {} has no suggestion", error.message())
             };
-            let lower = suggestion
-                .strip_prefix("write ")
-                .unwrap_or_else(|| panic!("{source}: {suggestion}"));
+            // `M` is told metres or arc minutes, FreeCAD's `M` (Fable, 2026-12-19); its
+            // metres followed as the others' lower case is.
+            let lower = if word == "M" {
+                assert_eq!(
+                    suggestion, "write m for metres, or (… / 60) deg for arc minutes",
+                    "{source}"
+                );
+                "m"
+            } else {
+                suggestion
+                    .strip_prefix("write ")
+                    .unwrap_or_else(|| panic!("{source}: {suggestion}"))
+            };
             assert_eq!(lower, word.to_lowercase(), "{source}");
             let followed = format!("={prefix}{lower}{suffix}");
             let column = prefix.len() + 1;
@@ -765,6 +775,9 @@ fn judge(source: &str) -> Result<(), String> {
             "e" => Some("write exp(1)".to_owned()),
             "tau" => Some("write 2 * pi".to_owned()),
             "log" => Some("write ln for the natural log, or log10 for base 10".to_owned()),
+            _ if word == "M" => {
+                Some("write m for metres, or (… / 60) deg for arc minutes".to_owned())
+            }
             _ => suggestion,
         };
         if error.suggestion() != suggestion.as_deref() {

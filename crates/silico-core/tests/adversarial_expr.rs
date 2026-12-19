@@ -452,6 +452,10 @@ fn reserved_words(word: &str, spelled: &str) -> (&'static str, Option<String>) {
         "tau" => Some("write 2 * pi".to_owned()),
         "log" => Some("write ln for the natural log, or log10 for base 10".to_owned()),
         _ if KEPT.contains(&word) || spelled == word => None,
+        // FreeCAD's arc minute, the one exception (Fable, 2026-12-19).
+        _ if spelled == "M" => {
+            Some("write m for metres, or (… / 60) deg for arc minutes".to_owned())
+        }
         _ => Some(format!("write {word}")),
     };
     (what, suggestion)

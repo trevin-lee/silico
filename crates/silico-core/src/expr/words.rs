@@ -315,15 +315,24 @@ impl Reserved {
 
     /// What to write instead of the word as `written` (section 4.1): a kept word's own, in
     /// any case (`write exp(1)` for `e`); `write {its lower case}` for a word the grammar
-    /// takes, written in another case; and none otherwise.
+    /// takes, written in another case, but for `M`, FreeCAD 1.1.3's arc minute, which may be
+    /// either (Fable, 2026-12-19); and none otherwise.
     pub fn suggestion(self, written: &str) -> Option<String> {
         match self {
             Reserved::Kept(.., instead) => instead.map(str::to_owned),
+            Reserved::Unit(UnitWord::M) if written == ARC_MINUTE => {
+                Some("write m for metres, or (… / 60) deg for arc minutes".to_owned())
+            }
             _ if written != self.word() => Some(format!("write {}", self.word())),
             _ => None,
         }
     }
 }
+
+/// A grammar word in another case that FreeCAD 1.1.3's lexer reads as a unit of its own:
+/// `M`, an arc minute (`src/App/Expression.l`, line 327), the one such spelling among
+/// Silico's reserved words (Fable, 2026-12-19).
+const ARC_MINUTE: &str = "M";
 
 /// Whether `word` is reserved in any case, so no parameter may be named it (section 2.5).
 pub fn is_reserved(word: &str) -> bool {
