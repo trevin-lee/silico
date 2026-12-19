@@ -437,6 +437,13 @@ fn values_in_causes_and_beyond() {
     );
     let (_, cause) = settle_refused("=tilt", Field::Length);
     assert_eq!(cause.as_deref(), Some("\"=tilt\" is 0°, from tilt = 0°"));
+    // A tie at the seventh decimal goes to even, as the document rounds: 40 / 5120 is
+    // 0.0078125 exactly, 0.007812 to the nanometre (half away from zero would give 0.007813).
+    let (_, cause) = settle_refused("=width / 5120", Field::Angle);
+    assert_eq!(
+        cause.as_deref(),
+        Some("\"=width / 5120\" is 0.007812 mm, from width = 40 mm")
+    );
     // An angle to the nanodegree, 9 decimals, not a length's 6: 30 / 7 is
     // 4.28571428571…, 4.285714286 to 9 decimals.
     let (_, cause) = settle_refused("=theta / 7", Field::Length);
