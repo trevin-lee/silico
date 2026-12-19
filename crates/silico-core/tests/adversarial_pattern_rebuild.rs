@@ -18,6 +18,7 @@ use silico_core::{ErrorCode, document::FeatureId};
 use silico_protocol::CopiesOp;
 
 use super::cache::{Scratch, session};
+use super::fake_rebuild::engine;
 use super::pattern_docs::{
     FIVE, HOLE, SOLID, THROUGH, checked, direction, document, failure, linear_as, map, mirror,
     names, plate_with_hole_at, with,
@@ -40,10 +41,6 @@ fn polar(axis: &str, kind: &str, angle: &str, count: u32, skip: &str) -> String 
     format!(
         r#"{{"id": "t0000002", "type": "polar_pattern", "v": 1, "name": "Ring", "base": "q0000002", "copies": {HOLE}, "axis": "{axis}", "reversed": false, "distribution": {{"type": "{kind}", "angle": {angle}}}, "count": {count}, "skip": {skip}}}"#
     )
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
 }
 
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {

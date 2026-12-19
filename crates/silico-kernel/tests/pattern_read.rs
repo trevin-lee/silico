@@ -9,28 +9,16 @@
 //! solver.
 
 use super::pattern_docs::{self, THROUGH, direction, down, linear_as, of, up};
+use super::rebuilt::{HANG, engine};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::command::pattern::{InstanceState, PatternRead, read};
 use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::document::{Checked, Length};
-use silico_core::fake::FakeSketches;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
+use silico_core::recompute::{FeatureOutcome, Model, RunOutcome};
 
 /// The design's text between the headings `from` and `to`.
 fn section(from: &str, to: &str) -> String {

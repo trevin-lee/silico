@@ -9,14 +9,13 @@
 //! back from disk, or the entry a miss where they break their promises. The real kernel's
 //! tangent chain and unchanged face, byte for byte, are silico-kernel's `draft_read.rs`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::command::draft::{DraftRead, FaceState, read};
 use silico_core::command::wire::draft::DraftRequest;
-use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{ModelChoice, Response, Revision, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::document::json;
@@ -30,18 +29,12 @@ use silico_protocol::{FaceOrientation, Reply};
 use super::cache::{Scratch, cache};
 use super::cache_format::{decode, encode, entry_path};
 use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
+use super::example::{contract, written};
+use super::fake_named::{engine, published};
 use super::pattern_docs::{document, map, with};
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 /// The 10 mm cube padded from a square, drafted by `d0000001` as the rest say.
@@ -89,11 +82,6 @@ fn faces(read: &DraftRead) -> Vec<(String, Option<FaceState>)> {
         .iter()
         .map(|face| (face.name.as_str().to_owned(), face.state))
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// Face `face`'s fate where a draft makes it anew: modified into the face of its own number.
@@ -655,12 +643,6 @@ fn a_non_draft_steps_entry_keeps_no_drafted_faces() {
 }
 
 // --- Through the session's own command -----------------------------------------------------
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
 
 /// The example `draft/name`, as committed.
 fn example(name: &str) -> String {

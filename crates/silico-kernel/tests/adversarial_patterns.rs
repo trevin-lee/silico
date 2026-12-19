@@ -7,31 +7,17 @@
 
 use super::close::assert_close;
 use super::pattern_docs::{
-    self, SOLID, THROUGH, direction, failure, linear_as, mirror, of, polar, summary, up, with,
+    SOLID, THROUGH, direction, failure, linear_as, mirror, of, polar, summary, up, with,
 };
+use super::rebuilt::built;
 use super::sweeps::{circles, id, pad, pocket, polygon, rectangle};
 
 use std::f64::consts::{PI, SQRT_2};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::ElementKind;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::{EdgeCurve, EdgeDescription, FaceDescription, Surface};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
 
 fn linear(id: &str, base: &str, copies: &str, directions: &[String]) -> String {
     linear_as(id, base, copies, directions, "[]")

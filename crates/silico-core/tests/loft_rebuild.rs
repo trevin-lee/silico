@@ -5,37 +5,15 @@
 //! sections' areas, exact for like sections square to their centres' line, so its volumes
 //! are worked by hand.
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use silico_core::ErrorCode;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::{ElementKind, Op};
-use silico_core::recompute::{Model, Recompute};
 use silico_protocol::LoftSection;
 
+use super::fake_named::{engine, published};
+use super::lofts::{offset, offset_from, square};
 use super::pattern_docs::{FIVE, direction, failure, linear_as, map, names, summary, with};
 use super::sweeps::{circles, pad, polygon, rectangle};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
-
-/// A construction plane `id` `distance` from xy.
-fn offset(id: &str, distance: f64) -> String {
-    offset_from(id, "xy", distance)
-}
-
-/// A construction plane `id` `distance` from origin plane `from`.
-fn offset_from(id: &str, from: &str, distance: f64) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": false}}"#
-    )
-}
 
 /// `sketch` (drawn on xy by the helpers) moved onto plane feature `plane`, its x along +x,
 /// its normal reversed where `reversed`.
@@ -44,11 +22,6 @@ fn on(sketch: String, plane: &str, reversed: bool) -> String {
         r#""plane": "xy""#,
         &format!(r#""plane": {{"feature": "{plane}", "x": "+x", "reversed": {reversed}}}"#),
     )
-}
-
-/// A square of side `side` centred on its sketch's origin.
-fn square(id: &str, side: f64) -> String {
-    rectangle(id, "xy", [-side / 2.0, -side / 2.0], side, side)
 }
 
 /// A loft's (or loft cut's) text.

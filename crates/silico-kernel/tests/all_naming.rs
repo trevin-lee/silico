@@ -14,12 +14,14 @@ mod drafts;
 mod fixture;
 #[path = "../../silico-core/tests/common/helices.rs"]
 mod helices;
-#[path = "common/helix_built.rs"]
-mod helix_built;
 #[path = "../../silico-core/tests/common/holes.rs"]
 mod holes;
 #[path = "common/imports.rs"]
 mod imports;
+#[path = "common/lofted.rs"]
+mod lofted;
+#[path = "../../silico-core/tests/common/lofts.rs"]
+mod lofts;
 #[path = "common/numbers.rs"]
 mod numbers;
 #[path = "common/oracle.rs"]
@@ -30,6 +32,8 @@ mod path_sweeps;
 mod pattern_docs;
 #[path = "common/planes.rs"]
 mod planes;
+#[path = "common/rebuilt.rs"]
+mod rebuilt;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
 #[path = "../../silico-core/tests/common/shells.rs"]

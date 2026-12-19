@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use super::close::assert_close;
+use super::close::{assert_close, assert_near};
 use super::kernel::kernel;
 use silico_core::ErrorCode;
 use silico_core::kernel::{
@@ -64,11 +64,6 @@ fn turned(degrees: f64) -> Placement {
         axis: Z,
         angle: radians(degrees),
     }
-}
-
-fn assert_near(what: &str, got: [f64; 3], want: [f64; 3]) {
-    let off = (0..3).map(|i| (got[i] - want[i]).abs()).fold(0.0, f64::max);
-    assert!(off <= NEAR, "{what}: got {got:?}, want {want:?}");
 }
 
 /// The result faces input `input`'s faces are, kept or modified one for one, by the input's

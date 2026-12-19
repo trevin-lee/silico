@@ -7,13 +7,14 @@
 //! examples): the fake places nothing, but a read's geometry is the core's alone. The real
 //! kernel's results, byte for byte, are silico-kernel's `pattern_read.rs`.
 
+use super::example::{contract, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::command::pattern::{InstanceState, PatternRead};
 use silico_core::command::wire::pattern::PatternRequest;
-use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{ModelChoice, Response, Revision, Running, SessionId, Sessions};
 use silico_core::document::json::read;
 use silico_core::document::{FeatureId, Length};
@@ -47,21 +48,10 @@ fn plate_text() -> String {
     format!("{}\n", plate[0])
 }
 
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
 /// The example `pattern/name`, as committed.
 fn example(name: &str) -> String {
     let path = contract(&format!("commands/examples/pattern/{name}.json"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// The committed snapshot's `part` (`request` or `result`).

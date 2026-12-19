@@ -8,7 +8,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::document::ElementId;
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::{
     Blob, BuiltData, Curve, FaceRegions, Kernel, KernelRequest, LoftSection, Primitive, Region,
@@ -19,17 +18,8 @@ use silico_core::pool::{KernelPool, Pending};
 use silico_kernel::{LoftPart, Shape, loft, make_faces, summarize};
 use silico_protocol::FaceFrame;
 
-fn id(prefix: char, n: usize) -> ElementId {
-    ElementId::new(&format!("{prefix}{n:07}")).unwrap()
-}
-
-fn level(z: f64) -> SketchPlane {
-    SketchPlane::Face(FaceFrame {
-        origin: [0.0, 0.0, z],
-        x: [1.0, 0.0, 0.0],
-        y: [0.0, 1.0, 0.0],
-    })
-}
+use super::loops::{id, level};
+use super::sweep_curves::regions;
 
 /// The square [−5, 5]² counter-clockwise, its right side bitten by a clockwise arc about
 /// (10, 0) of radius √50 (a quarter turn, from −135° to −225°): 100 − 25(π/2 − 1) mm².
@@ -132,13 +122,6 @@ fn circle_curves(c: [f64; 2], r: f64) -> Vec<Curve> {
         center: c,
         radius: r,
     }]
-}
-
-fn regions(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> FaceRegions {
-    FaceRegions {
-        plane,
-        regions: vec![Region { outer, holes }],
-    }
 }
 
 #[test]

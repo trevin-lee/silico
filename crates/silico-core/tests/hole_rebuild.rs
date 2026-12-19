@@ -6,34 +6,18 @@
 //! `hole_documents.rs`); the fake builds symbols, so only requests and outcomes are read.
 
 use std::f64::consts::PI;
-use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::{Op, Placement};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::FeatureOutcome;
 use silico_protocol::{CopiesOp, Curve, FaceFrame, Rigid, SketchPlane};
 
-use super::holes::{NONE, at, counterbore, flat, hole, pointed, points, through};
-use super::pattern_docs::{down, failure, map, names, of, polar, with};
+use super::fake_named::{engine, published};
+use super::holes::{NONE, at, counterbore, flat, hole, plate, pointed, points, through};
+use super::pattern_docs::{failure, map, names, of, polar, with};
 use super::sweeps::{box_at, pad, rectangle};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
-
-/// A 40 × 40 plate centred on the origin, 10 thick, its top the xy plane: `p0000001`.
-fn plate() -> Vec<String> {
-    vec![
-        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
-        pad("p0000001", None, "s0000001", &down("10")),
-    ]
-}
 
 /// The plate, and hole `h0000001` ⌀6 through it at `at`'s points on xy.
 fn plate_holes(points: &[[f64; 2]], extent: &str) -> Vec<String> {

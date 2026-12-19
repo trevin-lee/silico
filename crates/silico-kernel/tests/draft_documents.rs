@@ -12,36 +12,18 @@
 
 use super::close::assert_close;
 use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
-use super::pattern_docs::{self, failure, map, names, summary, up, with};
+use super::pattern_docs::{failure, map, names, summary, up, with};
+use super::rebuilt::built;
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::fake::FakeSketches;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
+use silico_core::recompute::{FeatureOutcome, Model};
 
 /// tan 5°.
 fn t() -> f64 {
     libm::tan(5.0_f64.to_radians())
-}
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    pattern_docs::published(&engine(), features, HANG)
 }
 
 fn refs(names: &[String]) -> Vec<&str> {

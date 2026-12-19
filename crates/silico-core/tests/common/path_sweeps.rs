@@ -95,3 +95,8 @@ pub fn tube_path(first: f64, radius: f64, last: f64) -> String {
         &[arc("aa000001", "pa000003", "pa000002", "pa000004")],
     )
 }
+
+/// The ID of the `n`th of a kind: `p0000012`, all digits, as Crockford's base32 allows.
+pub fn nth(prefix: char, n: usize) -> String {
+    format!("{prefix}{n:07}")
+}

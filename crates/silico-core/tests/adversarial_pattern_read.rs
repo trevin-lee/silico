@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use silico_core::command::pattern::{InstanceState, PatternRead, read};
 use silico_core::document::{FeatureId, Length};
-use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{ElementKind, Op};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::{FeatureOutcome, Model};
 use silico_core::{Error, ErrorCode};
 
+use super::fake_named::{engine, published};
 use super::pattern_docs::{
     HOLE, SOLID, THROUGH, direction, linear_as, map, mirror, plate_with_hole_at, polar, with,
 };
@@ -23,14 +23,6 @@ use super::within::within;
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 fn plate() -> Vec<String> {

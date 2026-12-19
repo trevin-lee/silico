@@ -4,13 +4,20 @@
 //! oracle (`pixi install -e oracle`) and the workers built, as loft_oracle.rs does.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/lofts.rs"]
+mod lofts;
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::path::Path;
+
+use lofts::loft_of;
+use shared::{case, differences};
 
 use serde_json::{Value, json};
 use silico_oracle::Outcome;
 use silico_oracle::features::{
-    self, Cases, FeatureCase, Loft, Ours, PartDesignFeature, SketchGeometry, against_expected,
-    compare,
+    self, Cases, FeatureCase, Ours, PartDesignFeature, SketchGeometry, against_expected, compare,
 };
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -140,31 +147,6 @@ fn loft(id: &str, name: &str, sections: &[&str], ruled: bool, expected: &str) ->
 
 fn report(found: &[String]) -> String {
     format!("{} differences:\n{}", found.len(), found.join("\n"))
-}
-
-/// Every difference the oracle finds in `cases`: Silico's rebuild against FreeCAD's and
-/// against the expected values.
-fn differences(cases: &Cases) -> Vec<String> {
-    features::run(cases)
-        .unwrap()
-        .iter()
-        .map(ToString::to_string)
-        .collect()
-}
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
-
-fn loft_of(case: &mut FeatureCase) -> &mut Loft {
-    match case.model.last_mut() {
-        Some(PartDesignFeature::Loft(loft)) => loft,
-        other => panic!("{}'s model ends with {other:?}", case.name),
-    }
 }
 
 /// The geometry the harness hands FreeCAD for the sketch `id` of `case`.

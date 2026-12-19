@@ -15,11 +15,14 @@
 
 #[path = "common/helices.rs"]
 mod helices;
+#[path = "common/cases.rs"]
+mod shared;
 
 use std::f64::consts::PI;
 use std::path::Path;
 
 use helices::helix_of;
+use shared::{case, report};
 
 use silico_oracle::Outcome;
 use silico_oracle::compare::Tolerance;
@@ -31,10 +34,6 @@ const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
 fn cases() -> Cases {
     features::load_helices(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
 }
 
 /// The helix and helix cut cases, by name, in the file's order.
@@ -61,14 +60,6 @@ const HELICES: [&str; 21] = [
     "fuse",
     "tnp_subhelix",
 ];
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
 
 /// The last feature of `case`'s model, a helix, changed by `spoil`.
 fn spoiled(mut case: FeatureCase, spoil: impl FnOnce(&mut Helix)) -> FeatureCase {

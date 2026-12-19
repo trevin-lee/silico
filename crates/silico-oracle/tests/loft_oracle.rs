@@ -15,8 +15,16 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/lofts.rs"]
+mod lofts;
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::f64::consts::PI;
 use std::path::Path;
+
+use lofts::loft_of;
+use shared::{case, report};
 
 use serde_json::{Value, json};
 use silico_oracle::Outcome;
@@ -42,26 +50,6 @@ const LOFTS: [&str; 9] = [
 
 fn cases() -> Cases {
     features::load_lofts(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
-}
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
-
-/// The loft in `case`'s model: the last feature FreeCAD builds.
-fn loft_of(case: &mut FeatureCase) -> &mut Loft {
-    match case.model.last_mut() {
-        Some(PartDesignFeature::Loft(loft)) => loft,
-        other => panic!("{}'s model ends with {other:?}", case.name),
-    }
 }
 
 /// The lines of the sketch `id` in `case`'s model, as the harness hands them to FreeCAD.

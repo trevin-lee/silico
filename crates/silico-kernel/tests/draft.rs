@@ -9,7 +9,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::time::Duration;
 
-use super::close::assert_close;
+use super::close::{NEAR, assert_close, assert_near};
 use super::cube_elements::cube;
 use super::drafting::{ALONG_X, ORIGIN, UP, block, integral, radians, t5};
 use super::face_where::face_where;
@@ -29,9 +29,6 @@ const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 
 /// The relative precision a summary's volume and area are integrated to.
 const PRECISE: f64 = 1e-9;
-
-/// How far a point worked out by hand may be from where OCCT puts it, in millimetres.
-const NEAR: f64 = 1e-9;
 
 /// `faces` of `shape` drafted by `degrees` about the plane through `point` square to
 /// `normal`, pulled along `normal`; its drafted faces holding to the protocol's promises
@@ -63,11 +60,6 @@ fn refusal(
         Ok(_) => panic!("{faces:?} at {degrees}° was built"),
         Err(e) => e.refusal().clone(),
     }
-}
-
-fn assert_near(what: &str, got: [f64; 3], want: [f64; 3]) {
-    let off = (0..3).map(|i| (got[i] - want[i]).abs()).fold(0.0, f64::max);
-    assert!(off <= NEAR, "{what}: got {got:?}, want {want:?}");
 }
 
 /// A valid result's volume, centre of mass, and face, edge, and vertex counts, one solid.

@@ -9,6 +9,7 @@
 //! Every expected value is a closed form, by hand, named where it's used.
 
 use super::cube_elements::cube;
+use super::geometry::cylinder;
 use super::kernel;
 use crate::wait::WAIT;
 
@@ -33,10 +34,6 @@ fn fixture(name: &str) -> Vec<u8> {
 
 fn sphere(radius: f64) -> Shape {
     make(&Primitive::Sphere { radius }).unwrap()
-}
-
-fn cylinder(radius: f64, height: f64) -> Shape {
-    make(&Primitive::Cylinder { radius, height }).unwrap()
 }
 
 fn torus() -> Shape {

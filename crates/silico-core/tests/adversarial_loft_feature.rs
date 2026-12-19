@@ -10,31 +10,18 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use silico_core::ErrorCode;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::{ElementKind, Op};
 use silico_core::naming::ElementMap;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 
+use super::fake_rebuild::engine;
+use super::lofts::{offset, offset_from, square, stadium};
 use super::pattern_docs::{direction, failure, linear_as, map, mirror, names, of, summary, with};
 use super::sweeps::{box_at, checked_document, circles, id, polygon, rectangle};
 
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
     super::pattern_docs::published(engine, features, Duration::from_secs(120))
-}
-
-/// A construction plane `id` `distance` from `from` (an origin plane or a plane's ID).
-fn offset_from(id: &str, from: &str, distance: f64) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": false}}"#
-    )
-}
-
-fn offset(id: &str, distance: f64) -> String {
-    offset_from(id, "xy", distance)
 }
 
 /// A construction plane `id` through the x axis at `angle` degrees to xy.
@@ -59,10 +46,6 @@ fn at(sketch: String, sketch_id: &str, z: f64) -> Vec<String> {
     }
     let plane = format!("w{}", &sketch_id[1..]);
     vec![offset(&plane, z), on(sketch, &plane)]
-}
-
-fn square(id: &str, side: f64) -> String {
-    rectangle(id, "xy", [-side / 2.0, -side / 2.0], side, side)
 }
 
 /// A sketch of `points` (each x, y, construction) and nothing else.
@@ -308,15 +291,6 @@ fn a_closed_loft_of_parallel_squares_along_one_line_is_refused_as_doubling_back(
         error.message()
     );
     assert_eq!(lofts_sent(engine.kernel()), 0);
-}
-
-/// A stadium on its sketch's origin: sides at x = ±10 from y = −3 to 3, a semicircle of
-/// r 10 on each end (about (0, ±3)), so its lowest and highest points, at y = ∓13, lie
-/// inside its arcs, not at any curve's end.
-fn stadium(id: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "Stadium", "plane": "xy", "points": [{{"id": "pa000001", "x": 10, "y": -3, "construction": false}}, {{"id": "pa000002", "x": 10, "y": 3, "construction": false}}, {{"id": "pa000003", "x": -10, "y": 3, "construction": false}}, {{"id": "pa000004", "x": -10, "y": -3, "construction": false}}, {{"id": "pc000001", "x": 0, "y": 3, "construction": false}}, {{"id": "pc000002", "x": 0, "y": -3, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}, {{"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false}}], "circles": [], "arcs": [{{"id": "aa000001", "center": "pc000001", "start": "pa000002", "end": "pa000003", "construction": false}}, {{"id": "aa000002", "center": "pc000002", "start": "pa000004", "end": "pa000001", "construction": false}}], "constraints": []}}"#
-    )
 }
 
 #[test]

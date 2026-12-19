@@ -5,38 +5,19 @@
 //! comment; one that passes stays as protection.
 
 use super::close::assert_close;
-use super::holes::{NONE, at, counterbore, countersink, flat, hole, pointed, points, through};
+use super::holes::{
+    NONE, at, counterbore, countersink, flat, hole, plate, pointed, points, through, warnings,
+};
 use super::pattern_docs::{self, down, map, summary, with};
+use super::rebuilt::built;
 use super::sweeps::{pad, pocket, rectangle};
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::document::{FeatureId, Operation};
-use silico_core::fake::FakeSketches;
 use silico_core::naming::{Maker, Name, OpCode};
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
-
-/// The 40 × 40 plate centred on the origin, 10 thick, its top the xy plane: `p0000001`.
-fn plate() -> Vec<String> {
-    vec![
-        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
-        pad("p0000001", None, "s0000001", &down("10")),
-    ]
-}
+use silico_core::recompute::{FeatureOutcome, Model};
 
 const PLATE: f64 = 16000.0;
 
@@ -364,16 +345,6 @@ fn a_counterbore_whose_floor_is_the_plates_bottom_is_through_with_a_wider_bore()
 // ---------------------------------------------------------------------------------------
 // The warning, by the cut's inputs.
 // ---------------------------------------------------------------------------------------
-
-fn warnings(model: &Model) -> Vec<silico_core::Warning> {
-    let spared = model
-        .document()
-        .features
-        .iter()
-        .map(|f| f.id.clone())
-        .collect();
-    silico_core::warnings::of(model, &spared).listed().to_vec()
-}
 
 #[test]
 fn the_first_point_off_the_base_is_the_one_the_warning_names() {

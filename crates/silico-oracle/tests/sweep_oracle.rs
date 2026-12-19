@@ -11,8 +11,13 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::f64::consts::PI;
 use std::path::Path;
+
+use shared::{case, report};
 
 use serde_json::{Value, json};
 use silico_core::recompute::FeatureOutcome;
@@ -59,18 +64,6 @@ const SWEEPS: [&str; 28] = [
 
 fn cases() -> Cases {
     features::load_sweeps(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
-}
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
 }
 
 /// The pipe in `case`'s model: the last feature FreeCAD builds.

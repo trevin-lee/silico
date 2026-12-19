@@ -7,26 +7,17 @@
 //! worked by hand.
 
 use std::f64::consts::PI;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::{ElementKind, Op};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::FeatureOutcome;
 use silico_protocol::{Reply, SketchPlane, Surface, SweepOrientation, SweepPath};
 
-use super::path_sweeps::{self, annulus, arc, line, path_sweep, point};
+use super::fake_named::{engine, published};
+use super::path_sweeps::{self, annulus, arc, line, nth, path_sweep, point};
 use super::pattern_docs::{map, names, summary};
 use super::sweeps::{box_at, id, sketch_of};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
 
 /// Every sweep request sent, in order.
 fn sweeps(kernel: &FakeKernel) -> Vec<(SweepPath, SweepOrientation, f64)> {
@@ -350,11 +341,6 @@ fn a_refused_path_mended_on_the_same_engine_sweeps_as_a_fresh_engine_does() {
 }
 
 // --- Paths that make no chain, many times over -------------------------------------------
-
-/// The ID of the `n`th of a kind: `p0000012`, all digits, as Crockford's base32 allows.
-fn nth(prefix: char, n: usize) -> String {
-    format!("{prefix}{n:07}")
-}
 
 /// The sweep's error, refused at `path` before any sweep is sent.
 #[track_caller]

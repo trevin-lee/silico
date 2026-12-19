@@ -1,6 +1,5 @@
-//! For the helix's document tests on the real kernel (docs/ports/helix.md, section 7.8):
-//! documents rebuilt on a pool of kernel workers, their sketches solved as stored by the fake
-//! sketch solver.
+//! For the document tests on the real kernel: documents rebuilt on a pool of kernel workers,
+//! their sketches solved as stored by the fake sketch solver.
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -35,4 +34,11 @@ pub fn built(features: &[String]) -> Arc<Model> {
 
 pub fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
+}
+
+/// The face, edge, and vertex counts of `feature`'s solid.
+#[track_caller]
+pub fn assert_counts(model: &Model, feature: &str, counts: [u32; 3]) {
+    let s = pattern_docs::summary(model, feature);
+    assert_eq!([s.faces, s.edges, s.vertices], counts, "{feature}");
 }

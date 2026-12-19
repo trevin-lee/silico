@@ -5,6 +5,7 @@
 //! proofs, then each path (fresh, warm in memory, the disk cache) for a sketch feature's
 //! no-op refusal: the same refusal, in the feature's own words, once.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use super::commands::engine;
 use super::model::WAIT;
 use super::sweeps;
 
@@ -14,10 +15,6 @@ use silico_core::cache::Cache;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use sweeps::*;
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
 
 fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
     let document = checked_document(features);

@@ -10,13 +10,21 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/patterns.rs"]
+mod patterns;
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use patterns::load;
+use shared::{case, report, spoiled};
+
 use silico_core::document::FeatureId;
 use silico_oracle::features::{
-    self, Cases, FeatureCase, LinearPattern, Mirrored, Originals, PartDesignFeature,
-    PatternDirection, PolarPattern, Reference, against_expected,
+    self, Cases, LinearPattern, Mirrored, Originals, PartDesignFeature, PatternDirection,
+    PolarPattern, Reference, against_expected,
 };
 use silico_oracle::measures::Element;
 
@@ -24,10 +32,6 @@ const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
 fn cases() -> Cases {
     features::load_patterns(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
 }
 
 /// The pattern cases, by name, in the file's order: each FreeCAD test M6.3 ports that 1.1.3
@@ -92,11 +96,6 @@ fn the_pattern_file_holds_every_case_of_the_step() {
     assert_eq!(names.len(), cases.cases.len());
 }
 
-/// The case named `name`.
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases.iter().find(|c| c.name == name).unwrap().clone()
-}
-
 #[test]
 fn freecad_builds_every_pattern_case_to_its_expected_values() {
     // Each case built by FreeCAD 1.1.3's PartDesign, unrefined, its references found by
@@ -125,12 +124,6 @@ fn every_pattern_case_matches_freecad() {
         .map(ToString::to_string)
         .collect();
     assert!(differ.is_empty(), "{}", report(&differ));
-}
-
-/// The last feature of `case`'s model, changed by `spoil`.
-fn spoiled(mut case: FeatureCase, spoil: impl FnOnce(&mut PartDesignFeature)) -> FeatureCase {
-    spoil(case.model.last_mut().unwrap());
-    case
 }
 
 fn linear(f: &mut PartDesignFeature) -> &mut LinearPattern {
@@ -266,24 +259,6 @@ fn uncorrected(reference: &mut Reference) {
         Reference::Element { corrected, .. } => *corrected = false,
         other => panic!("{other:?}"),
     }
-}
-
-/// A document of `features` (JSON, after the header), under scheme 11.
-fn document(features: &str) -> Vec<u8> {
-    format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 11, \"features\": [{features}]}}"
-    )
-    .into_bytes()
-}
-
-fn load(text: &str) -> Result<Option<Cases>, String> {
-    // A directory of each call's own (tests run at once), removed however the call ends.
-    let temp = tempfile::Builder::new()
-        .prefix("silico-pattern-cases-")
-        .tempdir()
-        .unwrap();
-    std::fs::write(temp.path().join(features::PATTERNS), document(text)).unwrap();
-    features::load_patterns(temp.path())
 }
 
 /// A square sketched on xy, `s0000001`, and its pad `p0000001`, 10 tall; then a hole,

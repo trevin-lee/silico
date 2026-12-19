@@ -3,25 +3,7 @@
 
 use silico_kernel::{Mesh, Primitive, Shape, make};
 
-pub fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub fn norm(v: [f64; 3]) -> f64 {
-    dot(v, v).sqrt()
-}
+pub use silico_protocol::vec3::{cross, dot, norm, sub};
 
 /// Rodrigues: the rotation by `degrees` about `axis` (not unit), as a matrix.
 pub fn rotation(axis: [f64; 3], degrees: f64) -> [[f64; 3]; 3] {

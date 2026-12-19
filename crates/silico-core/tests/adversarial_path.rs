@@ -9,43 +9,16 @@ use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
 use silico_core::ErrorCode;
-use silico_core::document::OriginPlane;
 use silico_core::path::{Placed, place};
-use silico_core::profile::{Chain, Region};
+use silico_core::profile::Region;
 use silico_protocol::vec3::{norm, sub};
-use silico_protocol::{Curve, FaceFrame, SketchPlane, SweepOrientation};
+use silico_protocol::{Curve, SketchPlane, SweepOrientation};
 
 use super::draw::{Draw, feature, messages, sweeping};
+use super::loops::frame;
+use super::paths::{chain, disc, on_xz, region, square};
 
 // --- Helpers ----------------------------------------------------------------------------
-
-fn on_xz(mut d: Draw) -> Draw {
-    d.sketch.plane = OriginPlane::Xz.into();
-    d
-}
-
-fn region(d: &Draw) -> Region {
-    let p = d.made();
-    assert_eq!(p.regions.len(), 1);
-    p.regions[0].clone()
-}
-
-fn disc(x: f64, y: f64, r: f64) -> Region {
-    let mut d = Draw::new();
-    d.circle(x, y, r);
-    region(&d)
-}
-
-fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Region {
-    let mut d = Draw::new();
-    d.rectangle(x0, y0, x1, y1);
-    region(&d)
-}
-
-fn chain(d: &Draw) -> Chain {
-    d.chain()
-        .unwrap_or_else(|r| panic!("refused: {:#?}", messages(&r)))
-}
 
 /// The chain's refusals, each checked for its code, feature, and suggestion.
 fn refused_chain(d: &Draw) -> Vec<(String, Vec<String>)> {
@@ -161,11 +134,6 @@ fn number_after(message: &str, before: &str) -> f64 {
         .and_then(|rest| rest.split(" mm").next())
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| panic!("no number after {before:?} in {message}"))
-}
-
-/// A face frame through `origin` with axes `x` and `y` (unit, square).
-fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> SketchPlane {
-    SketchPlane::Face(FaceFrame { origin, x, y })
 }
 
 // --- The chain --------------------------------------------------------------------------

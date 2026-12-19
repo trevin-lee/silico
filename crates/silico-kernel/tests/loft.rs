@@ -13,6 +13,7 @@ use std::f64::consts::{PI, SQRT_2};
 use silico_kernel::{
     Built, ElementKind, LoftPart, Refusal, Shape, describe, loft, make_box, make_faces, summarize,
 };
+use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{
     Curve, EdgeDescription, FaceFrame, FaceRegions, LoftStatus, Operation, Region, SketchPlane,
 };
@@ -867,22 +868,6 @@ fn near(a: [f64; 3], b: [f64; 3]) -> bool {
 /// Whether `edge` runs between `a` and `b`, either way.
 fn joins(edge: &EdgeDescription, a: [f64; 3], b: [f64; 3]) -> bool {
     (near(edge.start, a) && near(edge.end, b)) || (near(edge.start, b) && near(edge.end, a))
-}
-
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// The face of `shape` on the plane through `a`, `b`, and `c`.

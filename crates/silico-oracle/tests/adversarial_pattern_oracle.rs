@@ -5,24 +5,12 @@
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use silico_oracle::features::{self, Cases};
+#[path = "common/patterns.rs"]
+mod patterns;
 
-/// A document of `features` (JSON, after the header), under scheme 11.
-fn document(features: &str) -> Vec<u8> {
-    format!(
-        "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \"naming\": 11, \"features\": [{features}]}}"
-    )
-    .into_bytes()
-}
+use patterns::load;
 
-fn load(text: &str) -> Result<Option<Cases>, String> {
-    let temp = tempfile::Builder::new()
-        .prefix("silico-adversarial-patterns-")
-        .tempdir()
-        .unwrap();
-    std::fs::write(temp.path().join(features::PATTERNS), document(text)).unwrap();
-    features::load_patterns(temp.path())
-}
+use silico_oracle::features;
 
 /// A 40 x 20 block 10 tall, `p0000001`, sketched on xy as `s0000001`.
 const BLOCK: &str = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy",

@@ -5,26 +5,17 @@
 //! the real kernel's (silico-kernel's `helix_documents.rs`); the fake builds symbols, so only
 //! requests and outcomes are read.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::Op;
-use silico_core::recompute::{Model, Recompute};
 use silico_protocol::Hand;
 
+use super::fake_named::{engine, published};
 use super::helices::{Helix, spring};
 use super::pattern_docs::{failure, summary};
 use super::sweeps::{box_at, circles, rectangle, sketch_of};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
 
 /// What one helix request held: its axis's point and direction, pitch, whole turns, part
 /// turn, hand, and way.

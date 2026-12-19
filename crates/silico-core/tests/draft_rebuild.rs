@@ -10,7 +10,6 @@
 //! silico-kernel's draft_documents.rs.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
@@ -24,18 +23,12 @@ use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::{DraftStatus, FaceOrientation, Failure, ImageFault, Refusal, Reply};
 
 use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
+use super::fake_named::{engine, published};
+use super::fake_rebuild::built;
 use super::pattern_docs::{checked, map, names, with};
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 /// 5° in radians, as the kernel takes it: 5π/180.
@@ -108,13 +101,6 @@ fn failed(model: &Model, feature: &str) -> silico_core::Error {
         Some(FeatureOutcome::Failed(error)) => error.clone(),
         other => panic!("{feature}: {other:?}"),
     }
-}
-
-fn built(model: &Model, feature: &str) -> bool {
-    matches!(
-        model.outcome(&id(feature)),
-        Some(FeatureOutcome::Built { .. })
-    )
 }
 
 /// A kernel refusal, the face described for it (its number and description) if any, and

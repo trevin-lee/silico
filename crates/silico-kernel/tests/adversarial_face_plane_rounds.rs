@@ -11,6 +11,7 @@
 //! y = n × x), each volume as a prism's area times its length, each bound from the corners.
 //! Sketches are solved as stored (no constraints), by the fake sketch solver.
 
+use super::rebuilt::{WORKER, engine};
 use super::sweeps::*;
 
 use std::path::Path;
@@ -24,14 +25,7 @@ use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::FaceFrame;
 
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
 const HANG: Duration = Duration::from_secs(180);
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
 
 fn publish(engine: &Recompute<KernelPool>, features: &[String]) -> Arc<Model> {
     let features: Vec<&str> = features.iter().map(String::as_str).collect();

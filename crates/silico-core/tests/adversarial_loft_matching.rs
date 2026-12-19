@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use silico_core::ErrorCode;
-use silico_core::document::ElementId;
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::{
     Blob, BuiltData, Curve, FaceRegions, Kernel, KernelRequest, LoftSection, Primitive, Region,
@@ -21,42 +20,8 @@ use silico_core::loft::{LoopCurve, Matched, Problem, Refused, Section, match_sec
 use silico_core::pool::Outcome;
 use silico_protocol::{FaceFrame, loop_area};
 
+use super::loops::{circle, id, level, polygon};
 use super::within::within;
-
-fn id(prefix: char, n: usize) -> ElementId {
-    ElementId::new(&format!("{prefix}{n:07}")).unwrap()
-}
-
-fn level(z: f64) -> SketchPlane {
-    SketchPlane::Face(FaceFrame {
-        origin: [0.0, 0.0, z],
-        x: [1.0, 0.0, 0.0],
-        y: [0.0, 1.0, 0.0],
-    })
-}
-
-/// The loop of lines through `points` in order, its points and lines numbered from `first`.
-fn polygon(points: &[[f64; 2]], first: usize) -> Vec<LoopCurve> {
-    let m = points.len();
-    (0..m)
-        .map(|i| LoopCurve {
-            id: id('n', first + i),
-            ends: Some([id('p', first + i), id('p', first + (i + 1) % m)]),
-            sent: Curve::Line {
-                start: points[i],
-                end: points[(i + 1) % m],
-            },
-        })
-        .collect()
-}
-
-fn circle(center: [f64; 2], radius: f64, n: usize) -> Vec<LoopCurve> {
-    vec![LoopCurve {
-        id: id('c', n),
-        ends: None,
-        sent: Curve::Circle { center, radius },
-    }]
-}
 
 fn face(plane: SketchPlane, outer: Vec<LoopCurve>) -> Section {
     Section::Face {

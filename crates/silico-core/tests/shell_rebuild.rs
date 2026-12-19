@@ -7,29 +7,21 @@
 //! real kernel's are pinned on its recorded histories (naming_scheme.rs) and in
 //! silico-kernel's tests.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::document::FeatureId;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::{ElementKind, Op, ThickJoin};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::{FeatureOutcome, Model, RunOutcome};
 use silico_protocol::{FaceOffset, Failure, OffsetStatus, Refusal};
 
+use super::fake_named::{engine, published};
 use super::pattern_docs::{checked, map, names, with};
 use super::shells::{TOP, block, shell, side};
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 /// Every thick solid the kernel was sent, in order: its faces, thickness, and join.

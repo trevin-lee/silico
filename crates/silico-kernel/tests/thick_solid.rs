@@ -9,9 +9,10 @@
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use super::close::assert_close;
+use super::close::{assert_close, assert_near};
 use super::cube_elements::cube;
 use super::face_where::face_where;
+use super::geometry::cylinder;
 use super::kernel::kernel;
 use silico_core::ErrorCode;
 use silico_core::kernel::{
@@ -29,15 +30,8 @@ const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 /// The relative precision a summary's volume and area are integrated to.
 const PRECISE: f64 = 1e-9;
 
-/// How far a point worked out by hand may be from where OCCT puts it, in millimetres.
-const NEAR: f64 = 1e-9;
-
 /// OCCT's box's top face (z = side): Face6 (common/cube_elements.rs).
 const TOP: u32 = 6;
-
-fn cylinder(radius: f64, height: f64) -> Shape {
-    make(&Primitive::Cylinder { radius, height }).unwrap()
-}
 
 /// A box of `dx` × `dy` × `dz` at the origin.
 fn block(dx: f64, dy: f64, dz: f64) -> Shape {
@@ -53,11 +47,6 @@ fn refusal(shape: &Shape, faces: &[u32], thickness: f64, join: ThickJoin) -> Ref
         Ok(_) => panic!("{faces:?} at {thickness} was built"),
         Err(e) => e.refusal().clone(),
     }
-}
-
-fn assert_near(what: &str, got: [f64; 3], want: [f64; 3]) {
-    let off = (0..3).map(|i| (got[i] - want[i]).abs()).fold(0.0, f64::max);
-    assert!(off <= NEAR, "{what}: got {got:?}, want {want:?}");
 }
 
 /// The volume, area, and face, edge, and vertex counts of a valid result.

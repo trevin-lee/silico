@@ -13,35 +13,18 @@
 
 use super::close::assert_close;
 use super::numbers::relative_error;
-use super::pattern_docs::{self, SOLID, down, failure, map, names, polar, summary, up, with};
+use super::pattern_docs::{SOLID, down, failure, map, names, polar, summary, up, with};
+use super::rebuilt::{WORKER, assert_counts, built};
 use super::shells::{TOP, block, shell, side};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
 use std::f64::consts::PI;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::elements::{Geometry, elements};
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::{ElementKind, KernelWorker, Surface};
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    pattern_docs::published(&engine(), features, HANG)
-}
+use silico_core::recompute::{FeatureOutcome, Model};
 
 /// The 20 mm cube padded from a square, shelled by `h0000001` as `faces`, `thickness`,
 /// `direction`, and `join` say.
@@ -52,12 +35,6 @@ fn cube_shell(faces: &[&str], thickness: &str, direction: &str, join: &str) -> V
             "h0000001", "p0000001", faces, thickness, direction, join,
         )],
     )
-}
-
-#[track_caller]
-fn assert_counts(model: &Model, feature: &str, counts: [u32; 3]) {
-    let s = summary(model, feature);
-    assert_eq!([s.faces, s.edges, s.vertices], counts, "{feature}");
 }
 
 #[test]

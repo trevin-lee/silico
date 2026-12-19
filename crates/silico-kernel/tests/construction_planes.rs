@@ -9,6 +9,7 @@
 //! bottom side `na000001`, runs from (0, 0, 10) to (20, 0, 10). Sketches are solved as
 //! stored (no constraints), by the fake sketch solver.
 
+use super::rebuilt::{WORKER, engine};
 use super::sweeps::*;
 
 use std::path::Path;
@@ -21,8 +22,6 @@ use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::{EdgeCurve, SketchPlane};
 
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
 /// Long enough for any rebuild here, so one that hangs fails instead.
 const HANG: Duration = Duration::from_secs(120);
 
@@ -31,11 +30,6 @@ const TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
 const FRONT: &str = "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)";
 
 const SQRT3: f64 = 1.732_050_807_568_877_2;
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
 
 fn publish(engine: &Recompute<KernelPool>, features: &[String]) -> Arc<Model> {
     let features: Vec<&str> = features.iter().map(String::as_str).collect();

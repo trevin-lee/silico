@@ -22,6 +22,8 @@
 //! quotes the path, which the design's doesn't); and `commit`'s `io_failed`, a disk out of
 //! room, which no test can make happen.
 
+use super::example::{committed, contract, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -32,8 +34,8 @@ use silico_core::command::wire::edits::{
 };
 use silico_core::command::wire::reads::{CheckRequest, TextRequest};
 use silico_core::command::wire::session::CancelRequest;
+use silico_core::command::wire::snapshot_value;
 use silico_core::command::wire::transaction::{CommitRequest, FormatRequest, SessionRequest};
-use silico_core::command::wire::{Layout, ToWire, snapshot_value, write};
 use silico_core::command::{Problems, Response, Revision, SessionId, Sessions};
 use silico_core::document::json::{Node, Plain, Value, read};
 use silico_core::fake::{FakeKernel, FakeSketches};
@@ -41,18 +43,6 @@ use silico_core::sketch::SketchSolver;
 use tempfile::TempDir;
 
 use crate::sessions::{answer, id};
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-/// The committed file `name`, read and never written.
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 /// The example `name` (`begin/request`), as committed.
 fn example(name: &str) -> String {
@@ -70,11 +60,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 fn parsed(text: &str) -> Node {

@@ -2,6 +2,11 @@
 //! the fake kernel and the real one.
 #![allow(dead_code)]
 
+use silico_core::Warning;
+use silico_core::recompute::Model;
+
+use super::sweeps::{pad, rectangle};
+
 /// A number as a document writes it.
 fn number(v: f64) -> String {
     format!("{v}")
@@ -83,4 +88,29 @@ pub fn pointed(depth: &str, angle: &str, depth_to: &str, reversed: bool) -> Stri
 /// Through all of the base.
 pub fn through(reversed: bool) -> String {
     format!(r#"{{"type": "through_all", "reversed": {reversed}}}"#)
+}
+
+/// A 40 × 40 plate centred on the origin, 10 thick, its top the xy plane: `p0000001`.
+pub fn plate() -> Vec<String> {
+    vec![
+        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
+        // 10 mm down from xy.
+        pad(
+            "p0000001",
+            None,
+            "s0000001",
+            r#"{"type": "one_side", "length": 10, "reversed": true}"#,
+        ),
+    ]
+}
+
+/// The warnings `model`'s features give, none spared.
+pub fn warnings(model: &Model) -> Vec<Warning> {
+    let spared = model
+        .document()
+        .features
+        .iter()
+        .map(|f| f.id.clone())
+        .collect();
+    silico_core::warnings::of(model, &spared).listed().to_vec()
 }
