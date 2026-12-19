@@ -338,8 +338,19 @@ fn an_open_paths_end_just_within_the_length_tolerance_of_the_plane_starts_it() {
         d.line(&a, &b);
         d
     };
-    assert!(follow(&line(9e-8), &profile).is_ok());
-    assert!(follow(&line(-9e-8), &profile).is_ok());
+    // Started at that end, as drawn, the profile placed at the path's start.
+    for z0 in [9e-8, -9e-8] {
+        let placed = follow(&line(z0), &profile).unwrap();
+        assert_eq!(placed.path.plane, SketchPlane::Xz, "{z0}");
+        assert_eq!(
+            placed.path.curves,
+            vec![Curve::Line {
+                start: [0.0, z0],
+                end: [0.0, 20.0]
+            }],
+            "{z0}"
+        );
+    }
     let off = follow(&line(1.1e-7), &profile).unwrap_err();
     assert!(
         off.starts_with("the path doesn't start on the profile's plane"),

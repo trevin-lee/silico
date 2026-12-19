@@ -424,9 +424,7 @@ fn refused(error: Error) -> Stop {
 
 /// A bug's error, naming the plane.
 fn silico_bug(message: &str, id: &FeatureId) -> Error {
-    Error::new(ErrorCode::Internal, message)
-        .with_feature(id.as_str())
-        .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug(message).with_feature(id.as_str())
 }
 
 /// `degrees`, to a millionth of a degree, as a message says an angle.
@@ -1291,6 +1289,46 @@ mod tests {
             );
         }
         assert!((at.offset + 1.0).abs() <= 1e-12, "{at:?}");
+    }
+
+    #[test]
+    fn a_plane_square_to_a_circle_an_eighth_along_is_turned_by_its_sine_not_divided_by_it() {
+        // A whole circle of radius 3 centred c = (1, 2, 3) about a = (1, 2, 2)/3, from
+        // c + v, v = (2, 1, −2) (a · v = 0). An eighth along, turned π/4, where the sine is
+        // √2/2, not 1, so a product with it isn't a division by it (which the quarter turn
+        // above can't tell apart): a × v = (−2, 2, −1), the tangent
+        // (√2/2)(a × v − v) = (√2/2)(−4, 1, 1), so n = (−4, 1, 1)/(3√2); the point
+        // c + (√2/2)(v + a × v) = (1, 2 + 3√2/2, 3 − 3√2/2), so d = n · p = 1/(3√2) = √2/6.
+        let mut found = block();
+        found.edges.insert(
+            "ring".into(),
+            EdgeDescription {
+                curve: EdgeCurve::Circle {
+                    axis: Axis {
+                        origin: [1.0, 2.0, 3.0],
+                        direction: [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0],
+                    },
+                    radius: 3.0,
+                },
+                length: 6.0 * std::f64::consts::PI,
+                start: [3.0, 3.0, 1.0],
+                end: [3.0, 3.0, 1.0],
+                middle: [-1.0, 1.0, 5.0],
+            },
+        );
+        let at = place(
+            &id("w0000002"),
+            &square_to("ring", 125_000_000),
+            false,
+            &mut found,
+        )
+        .unwrap();
+        let root18 = 18f64.sqrt();
+        let normal = [-4.0 / root18, 1.0 / root18, 1.0 / root18];
+        for (got, want) in at.normal.iter().zip(normal) {
+            assert!((got - want).abs() <= 1e-12, "{at:?}");
+        }
+        assert!((at.offset - 2f64.sqrt() / 6.0).abs() <= 1e-12, "{at:?}");
     }
 
     #[test]

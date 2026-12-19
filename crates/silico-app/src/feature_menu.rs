@@ -6,14 +6,18 @@
 //! own place (the prototype's `renameSelected`); and what the status bar says a suppression
 //! or a deletion did (the prototype's toast).
 //!
-//! A feature built from a sketch (a pad, a pocket, a revolve, or a groove) has Edit Sketch
-//! after Edit feature, which opens sketch mode on that sketch as the sketch's own Edit Sketch
-//! does: SolidWorks' *Edit Sketch* "opens from the sketch, from a feature built on it, or
-//! from one of its entities" (docs/ux/solidworks.md, §5, *Editing upstream*; m5.0-app.md,
-//! *Editing a sketch*). The prototype's menu has no such item: its words and place are
-//! Silico's, the words its sketch's own Edit Sketch has, after Edit feature, with the sketch's
-//! icon. SEAM: "from one of its entities" waits for a shown sketch's curves to be picked
-//! outside sketch mode (`crate::sketch::lines`: picked by nothing).
+//! A feature built from one sketch (a pad, a pocket, a revolve, a groove, a helix, or a hole)
+//! has Edit Sketch after Edit feature, which opens sketch mode on that sketch as the sketch's
+//! own Edit Sketch does: SolidWorks' *Edit Sketch* "opens from the sketch, from a feature built
+//! on it, or from one of its entities" (docs/ux/solidworks.md, §5, *Editing upstream*;
+//! m5.0-app.md, *Editing a sketch*). The prototype's menu has no such item: its words and place
+//! are Silico's, the words its sketch's own Edit Sketch has, after Edit feature, with the
+//! sketch's icon. A feature built from several, a loft or loft cut (a sketch for each section)
+//! or a sweep or sweep cut (its profile and its path), has none: Fable's ruling on LO-18
+//! (2026-12-19). Each of its sketches keeps its own Edit Sketch, and What's Wrong's card opens
+//! the one an error's field names (`crate::properties::sketch_offer`). SEAM: "from one of its
+//! entities" waits for a shown sketch's curves to be picked outside sketch mode
+//! (`crate::sketch::lines`: picked by nothing).
 //!
 //! Every item goes through the core's commands (invariant 3): Edit feature opens the
 //! feature's dialog as a double-click does, Rename is `set_field` of `name`, Suppress and
@@ -130,8 +134,8 @@ pub enum Act {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Edit,
-    /// Edit Sketch, of a feature built from a sketch ([`Tab::sketch_of`]): in its menu only
-    /// for one, after Edit, and in none of [`ITEMS`].
+    /// Edit Sketch, of a feature built from one sketch ([`Tab::sketch_of`]): in its menu
+    /// only for one, after Edit, and in none of [`ITEMS`].
     EditSketch,
     Rename,
     Suppress,

@@ -894,8 +894,8 @@ pub enum HelixExtent {
     },
 }
 
-/// A turn's billionths, as a proportion counts them.
-const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
+/// A turn's billionths, as a proportion counts them (a helix's `turns`, read and checked).
+pub(crate) const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
 
 impl HelixExtent {
     /// Whether the helix advances against its axis's direction.
@@ -1752,7 +1752,7 @@ impl Operation {
     /// sketch it sweeps ([`sketch`](Self::sketch)) or the sections it lofts, in order
     /// ([`sections`](Self::sections)), then a sweep's path ([`path`](Self::path)), then, for a
     /// sketch on a face, the face's
-    /// own feature ([`FacePlane::feature`](super::FacePlane::feature)), whose edit moves the
+    /// own feature ([`FacePlane::owner`](super::FacePlane::owner)), whose edit moves the
     /// face and so the sketch, then the planes it names by ID ([`planes`](Self::planes)), then,
     /// for a plane, the features its names begin with, whose edits move it, then the
     /// originals a pattern copies, in the order held, whose edits move or change its copies.
@@ -1767,7 +1767,7 @@ impl Operation {
     /// planes it names, and a plane's names' features.
     pub fn uses_but_originals(&self) -> impl Iterator<Item = FeatureId> + '_ {
         let face = match self {
-            Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.feature()),
+            Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.owner()),
             _ => None,
         };
         // Each feature once, where its first name is: three corners of one pad are one input.
@@ -1787,9 +1787,7 @@ impl Operation {
         self.inputs()
             .into_iter()
             .map(|(_, id)| id.clone())
-            .chain(self.sketch().cloned())
-            .chain(self.sections().iter().cloned())
-            .chain(self.path().cloned())
+            .chain(self.sketches().into_iter().map(|(_, id)| id.clone()))
             .chain(face)
             .chain(self.planes().into_iter().map(|(_, id)| id.clone()))
             .chain(named)
@@ -1798,7 +1796,7 @@ impl Operation {
     /// The plane features this one names by ID, each with its field's path: a sketch's
     /// `plane.feature`, a plane's `method.from`, a mirror's `plane`, or a draft's `neutral`
     /// (docs/ports/construction-planes.md, section 7.2). It uses them without consuming them,
-    /// as a sweep uses its sketch.
+    /// as a sketch feature uses its sketch.
     pub fn planes(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
             Operation::Sketch(sketch) => sketch
@@ -2146,8 +2144,8 @@ impl Operation {
         }
     }
 
-    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, a
-    /// loft's `sections.N`, in its order, and a sweep's `path`.
+    /// Every sketch the feature uses, each with its field: a sketch feature's or hole's
+    /// `sketch`, a loft's `sections.N`, in its order, and a sweep's `path`.
     pub fn sketches(&self) -> Vec<(String, &FeatureId)> {
         self.sketch()
             .map(|sketch| ("sketch".to_owned(), sketch))

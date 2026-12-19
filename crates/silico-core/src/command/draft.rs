@@ -22,7 +22,7 @@ use crate::Error;
 use crate::document::{
     Angle, ElementName, FeatureId, NameField, NeutralPlane, Operation, PlaneReference,
 };
-use crate::draft::Plane;
+use crate::draft::PointNormal;
 use crate::kernel::{Clients, ElementKind, ElementRef};
 use crate::recompute::Model;
 
@@ -174,7 +174,7 @@ pub fn read(model: &Model, id: &FeatureId) -> Result<DraftRead, Problems> {
     };
     if let Some(found) = &found {
         match &found.neutral {
-            Some(Ok(Plane { point, normal })) => {
+            Some(Ok(PointNormal { point, normal })) => {
                 read.neutral = Some(NeutralRead {
                     point: rounded(*point, "draft")?,
                     normal: *normal,
@@ -259,7 +259,7 @@ enum Unfound {
 /// names its faces.
 struct Found<'m> {
     listed: BTreeSet<u32>,
-    neutral: Option<Result<Plane, Error>>,
+    neutral: Option<Result<PointNormal, Error>>,
     map: &'m crate::naming::ElementMap,
 }
 
@@ -331,7 +331,7 @@ fn neutral_face(
     base: &FeatureId,
     name: &ElementName,
     element: ElementRef,
-) -> Result<Result<Plane, Error>, Unfound> {
+) -> Result<Result<PointNormal, Error>, Unfound> {
     let Some(described) = model.description(base) else {
         // Why it wasn't described, as `elements` says it of that solid.
         let why = solid(model, base, false)

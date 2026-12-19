@@ -369,7 +369,7 @@ impl FacePlane {
     /// its name (`k7f2qx3m` of `k7f2qx3m.box.Face6`, and of a fuse's `k7f2qx3m.box.Face6`
     /// kept from its base), as `Name::parse` reads it of every name that parses. None for
     /// text that begins with no ID (which the gate refuses).
-    pub fn feature(&self) -> Option<FeatureId> {
+    pub fn owner(&self) -> Option<FeatureId> {
         super::model::leading_feature(&self.face)
     }
 }

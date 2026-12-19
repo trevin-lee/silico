@@ -71,7 +71,7 @@ pixi run occt      # build OCCT with the deterministic recipe (about 3 minutes w
 pixi run test      # OCCT, then the libm shim tests, the OCCT guard and cache tests, the PlaneGCS check, the CI lanes'
                    # decisions (test-ci-decisions), and cargo nextest
 pixi run lint      # fmt and clippy, including the libm shim crate
-pixi run stress    # 605-case stress test, 60 helices, 131 sweeps, 117 lofts, and 102 drafts, 10 runs, byte-identical
+pixi run stress    # 605-case stress test, 60 helices, 131 sweeps, 118 lofts, and 102 drafts, 10 runs, byte-identical
                    # to the committed reference, each helix, sweep, fixed loft, and probed draft worked by hand, each random loft valid
 pixi run gate      # every check on the committed tree: workspace lints, cargo-deny, lint, test, one stress run
                    # (CI runs its parts side by side: bash tests/gate.sh lint | test count:K/N | stress)

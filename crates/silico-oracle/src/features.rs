@@ -523,14 +523,8 @@ fn chain<'a>(
     while let Some(i) = at {
         wanted.insert(i);
         let feature = &features[i];
-        if let Some(sketch) = feature.operation.sketch() {
+        for (_, sketch) in feature.operation.sketches() {
             wanted.insert(place(sketch)?);
-        }
-        for section in feature.operation.sections() {
-            wanted.insert(place(section)?);
-        }
-        if let Some(path) = feature.operation.path() {
-            wanted.insert(place(path)?);
         }
         at = match &feature.operation {
             Operation::Pad { base, .. }

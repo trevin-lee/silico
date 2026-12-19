@@ -658,6 +658,7 @@ fn sketch_mode(ui: &mut Ui, tab: &Tab) -> Option<properties::CardAct> {
     if let Some(said) = read.and_then(|read| crate::sketch::problem_card(read, &name)) {
         let offer = properties::Offer {
             edit: None,
+            sketch: None,
             show: false,
         };
         let driven = tab.sketch_make_driven_offer();
@@ -781,6 +782,7 @@ fn feature<P: Clients + 'static>(
     if let Some(said) = tab.said.get(entry.id.as_str()).cloned() {
         let offer = properties::Offer {
             edit: Some(tab.can_edit(&entry.id)),
+            sketch: properties::sketch_offer(tab, &entry.id, &said),
             show: false,
         };
         let repair = tab.repair(&said);

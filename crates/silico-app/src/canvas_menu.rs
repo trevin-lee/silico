@@ -3,7 +3,7 @@
 //! (js/interact.js) builds it, drawn as every menu is (`crate::menu`). Over an element, what a
 //! click there would select (the selection's hover): headed by it and its kind ("Face6 ·
 //! Face"), then *Select Other…* with how many are under the pointer, Edit and the feature
-//! that made it, Edit Sketch for a feature built from a sketch, Sketch on this face and Look
+//! that made it, Edit Sketch for a feature built from one sketch, Sketch on this face and Look
 //! At for a planar face, Fillet for an edge, a separator, Copy name ("as agents write it"),
 //! and Hide and its body.
 //! Over nothing: Fit (F6), Home view (Home), *Select Other…*, a separator, Clear selection
@@ -15,9 +15,11 @@
 //! - Edit is the feature menus' Edit feature (`crate::feature_menu`, off with its reason
 //!   where that is);
 //! - Edit Sketch is the feature menus' Edit Sketch, of the sketch the feature that made the
-//!   element is built from (a pad's, a pocket's, a revolve's, or a groove's), there only for
-//!   one: SolidWorks' *Edit Sketch* opens "from a feature built on it", in the tree or the
-//!   graphics area (docs/ux/solidworks.md, §5, *Editing upstream*). The prototype's
+//!   element is built from (a pad's, a pocket's, a revolve's, a groove's, a helix's, or a
+//!   hole's), there only for a feature built from exactly one, never a loft's or a sweep's
+//!   (Fable's ruling on LO-18, 2026-12-19): SolidWorks' *Edit Sketch* opens "from a feature
+//!   built on it", in the tree or the graphics area (docs/ux/solidworks.md, §5, *Editing
+//!   upstream*). The prototype's
 //!   `onContext` has no such item; it goes after Edit, with the sketch's icon, and is off,
 //!   with sketch mode's reason, while sketch mode can't open (`crate::feature_menu::sketch_off`);
 //! - Sketch on this face is the selection view's button (`crate::panes`): Create Sketch on
@@ -188,7 +190,7 @@ pub struct Under {
     pub name: Arc<Name>,
     pub maker: FeatureId,
     pub maker_name: String,
-    /// Whether the maker is built from a sketch (`Tab::sketch_of`): Edit Sketch is there
+    /// Whether the maker is built from one sketch (`Tab::sketch_of`): Edit Sketch is there
     /// only then.
     pub sketched: bool,
     pub body: FeatureId,

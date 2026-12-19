@@ -23,7 +23,7 @@
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
 //! (docs/ports/loft.md, section 7) joins two to a thousand sketches before it, none twice,
-//! used as a sweep uses its sketch, and a closed one three or more, ruled.
+//! each used as a sketch feature uses its sketch, and a closed one three or more, ruled.
 //!
 //! Before the features, the parameters (docs/design/m7.0-parameters.md, section 4.2;
 //! `parameter_gate`): their names, their count, their expressions, and their values,
@@ -41,7 +41,7 @@ use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
     Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, HelixTurns, ID_LENGTH,
-    NameField, NamingScheme, Operation, PadExtent, PocketExtent,
+    NameField, NamingScheme, Operation, PadExtent, PocketExtent, TURN_BILLIONTHS,
 };
 use super::parameter_gate::Evaluated;
 use super::quantity::{Length, Proportion};
@@ -68,9 +68,6 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
 const HELIX_PARTS: i64 = 100_000;
-
-/// A turn's billionths, as a proportion counts them.
-const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
 
 /// The most turns a helix's `turns` may give, in billionths.
 const MAX_TURN_BILLIONTHS: i64 = MAX_DOCUMENT_HELIX_TURNS as i64 * TURN_BILLIONTHS;
@@ -655,9 +652,9 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             let kinds = field.kinds();
             let wanted: Vec<&str> = kinds.iter().map(|kind| kind.a_word()).collect();
             let wanted = wanted.join(" or ");
-            let pattern = PatternField::of(field);
-            let advice = match &pattern {
-                Some(pattern) => pattern.kind_advice,
+            let origin = OriginField::of(field);
+            let advice = match &origin {
+                Some(origin) => origin.kind_advice,
                 None if matches!(field, NameField::Face) => {
                     "write the face's name as Silico names it (feature.type.Face...), of a feature before this sketch"
                 }
@@ -677,10 +674,10 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
                     "write the edge's name as Silico names it (feature.type.Edge(...)), of a feature before this one"
                 }
             };
-            // An origin word of the wrong kind: a plane as a direction or an axis, an axis
-            // as a mirror plane.
-            if let Some(pattern) = &pattern
-                && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
+            // An origin word of the other kind: a plane for a direction, an axis, or a
+            // hinge, an axis for a plane.
+            if let Some(origin) = &origin
+                && let Some((message, suggestion)) = origin.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
                 continue;
@@ -726,17 +723,17 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             }
             match Name::parse(stored.as_str(), &makers) {
                 Err(error) => problems.add(|| {
-                    if let Some(pattern) = &pattern {
+                    if let Some(origin) = &origin {
                         return refuse(
                             &parameter,
                             format!(
                                 "{parameter}, {}, is neither {} nor an element's name: {}, at column {}",
                                 shown(stored.as_str()),
-                                pattern.origin_words,
+                                origin.origin_words,
                                 error.why,
                                 error.column
                             ),
-                            pattern.parse_advice.to_owned(),
+                            origin.parse_advice.to_owned(),
                         );
                     }
                     // Where an edge names a sketch's edge whole, what to write instead.
@@ -934,9 +931,60 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             });
         }
 
+        // A sketch a feature uses by `field` (a sketch feature's or hole's `sketch`, a loft's
+        // `sections.N`, a sweep's `path`): `id`, held at `held`, a sketch before it, or its one
+        // refusal added to `problems`, `after` the advice when it comes later. Each error is
+        // made only if it's listed, as every problem's is.
+        let used_sketch = |problems: &mut Problems,
+                           field: &str,
+                           id: &FeatureId,
+                           held: Option<usize>,
+                           after: &str| {
+            let advice = || "use the ID of a sketch before this feature".to_owned();
+            match held {
+                None => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field} {id} isn't the ID of any feature"),
+                        advice(),
+                    )
+                }),
+                Some(held) if held == index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field} {id} is this feature: a feature can't use itself"),
+                        advice(),
+                    )
+                }),
+                Some(held) if !matches!(features[held].operation, Operation::Sketch(_)) => {
+                    problems.add(|| {
+                        refuse(
+                            field,
+                            format!(
+                                "{field} {id} is {}, a {}, not a sketch",
+                                described(held),
+                                features[held].operation.type_name()
+                            ),
+                            advice(),
+                        )
+                    });
+                }
+                Some(held) if held > index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!(
+                            "{field} {id} is {}, which comes after this feature: a feature may use only features before it",
+                            described(held)
+                        ),
+                        after.to_owned(),
+                    )
+                }),
+                Some(_) => {}
+            }
+        };
         // A loft's sections: two or more sketches before it, at most the kernel's thousand,
-        // none twice, used as a sweep uses its sketch; and a closed loft of three or more,
-        // ruled (docs/ports/loft.md, section 7).
+        // none twice, each used as a sketch feature uses its sketch; and a closed loft of three
+        // or more, ruled (docs/ports/loft.md, section 7).
         if let Operation::Loft {
             sections,
             ruled,
@@ -979,7 +1027,6 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
                 std::collections::BTreeMap::new();
             for (k, target) in sections.iter().enumerate() {
                 let parameter = format!("sections.{k}");
-                let advice = || "use the ID of a sketch before this feature".to_owned();
                 if let Some(&earlier) = seen.get(target.as_str()) {
                     problems.add(|| {
                         refuse(
@@ -993,49 +1040,13 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
                     continue;
                 }
                 seen.insert(target.as_str(), k);
-                match holder(target) {
-                    None => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!("{parameter} {target} isn't the ID of any feature"),
-                            advice(),
-                        )
-                    }),
-                    Some(used) if used == index => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!(
-                                "{parameter} {target} is this feature: a feature can't use itself"
-                            ),
-                            advice(),
-                        )
-                    }),
-                    Some(used) if !matches!(features[used].operation, Operation::Sketch(_)) => {
-                        problems.add(|| {
-                            refuse(
-                                &parameter,
-                                format!(
-                                    "{parameter} {target} is {}, a {}, not a sketch",
-                                    described(used),
-                                    features[used].operation.type_name()
-                                ),
-                                advice(),
-                            )
-                        });
-                    }
-                    Some(used) if used > index => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!(
-                                "{parameter} {target} is {}, which comes after this feature: a feature may use only features before it",
-                                described(used)
-                            ),
-                            "move this feature after the sketches it lofts, or use a sketch before it"
-                                .to_owned(),
-                        )
-                    }),
-                    Some(_) => {}
-                }
+                used_sketch(
+                    &mut problems,
+                    &parameter,
+                    target,
+                    holder(target),
+                    "move this feature after the sketches it lofts, or use a sketch before it",
+                );
             }
             if *closed && count < 3 {
                 problems.add(|| {
@@ -1064,58 +1075,19 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             }
         }
 
-        // A sketch a feature uses by `field` (its `sketch`, a sweep's `path`): `id`, held at
-        // `held`, a sketch before it, or the one refusal of it, `after` the advice when it
-        // comes later.
-        let used_sketch = |field: &str, id: &FeatureId, held: Option<usize>, after: &str| {
-            let advice = || "use the ID of a sketch before this feature".to_owned();
-            match held {
-                None => Some(refuse(
-                    field,
-                    format!("{field} {id} isn't the ID of any feature"),
-                    advice(),
-                )),
-                Some(held) if held == index => Some(refuse(
-                    field,
-                    format!("{field} {id} is this feature: a feature can't use itself"),
-                    advice(),
-                )),
-                Some(held) if !matches!(features[held].operation, Operation::Sketch(_)) => {
-                    Some(refuse(
-                        field,
-                        format!(
-                            "{field} {id} is {}, a {}, not a sketch",
-                            described(held),
-                            features[held].operation.type_name()
-                        ),
-                        advice(),
-                    ))
-                }
-                Some(held) if held > index => Some(refuse(
-                    field,
-                    format!(
-                        "{field} {id} is {}, which comes after this feature: a feature may use only features before it",
-                        described(held)
-                    ),
-                    after.to_owned(),
-                )),
-                Some(_) => None,
-            }
-        };
-        // The sketch a sweep uses: a sketch before it. It isn't consumed, so any number of
-        // features may use it.
+        // The sketch a sketch feature or hole uses: a sketch before it. It isn't consumed, so
+        // any number of features may use it.
         let Some(target) = feature.operation.sketch() else {
             continue;
         };
         let used = holder(target);
-        if let Some(refusal) = used_sketch(
+        used_sketch(
+            &mut problems,
             "sketch",
             target,
             used,
             "move this feature after the sketch it uses, or use a sketch before it",
-        ) {
-            problems.add(|| refusal);
-        }
+        );
         // The line it turns about: one of that sketch's, construction or not. (An axis
         // naming an element of a sketch the feature can't use is still checked against it.)
         let swept =
@@ -1169,14 +1141,13 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
         // past a cap the gate's.
         if let Some(path) = feature.operation.path() {
             let along = holder(path);
-            if let Some(refusal) = used_sketch(
+            used_sketch(
+                &mut problems,
                 "path",
                 path,
                 along,
                 "move this feature after the sketch it sweeps along, or use a sketch before it",
-            ) {
-                problems.add(|| refusal);
-            }
+            );
             if let Some(along) = along.filter(|&along| along < index)
                 && matches!(features[along].operation, Operation::Sketch(_))
                 && path == target
@@ -1257,17 +1228,19 @@ fn made_of_sketch(
     }
 }
 
-/// What a pattern's reference field says of a stored name it can't take: the origin words it
-/// takes beside a name, and the advice for a name it can't read and for one of the wrong
-/// kind (docs/design/m6.0-patterns.md, section 4.1).
-struct PatternField {
+/// What a reference field that takes an origin word beside a name (a pattern's direction,
+/// axis, or mirror plane, a plane's `from` or hinge, a draft's neutral) says of a stored
+/// name it can't take: the origin words it takes, and the advice for a name it can't read
+/// and for one of the wrong kind (docs/design/m6.0-patterns.md, section 4.1;
+/// docs/ports/construction-planes.md; docs/ports/draft.md).
+struct OriginField {
     field: NameField,
     origin_words: &'static str,
     parse_advice: &'static str,
     kind_advice: &'static str,
 }
 
-impl PatternField {
+impl OriginField {
     fn of(field: NameField) -> Option<Self> {
         let (origin_words, parse_advice, kind_advice) = match field {
             NameField::Along(_) => (
@@ -1307,7 +1280,7 @@ impl PatternField {
             | NameField::Point(_)
             | NameField::SquareTo => return None,
         };
-        Some(PatternField {
+        Some(OriginField {
             field,
             origin_words,
             parse_advice,
@@ -1316,8 +1289,8 @@ impl PatternField {
     }
 
     /// What's said of `text`, stored at `parameter`, if it's an origin word of the other
-    /// kind: a plane as a direction or an axis (its normal, with its sense, is offered), an
-    /// axis as a mirror plane (the plane square to it is).
+    /// kind: a plane for a direction or an axis (its normal, with its sense, is offered) or
+    /// for a hinge, an axis for a plane (the plane square to it is).
     fn misplaced(&self, parameter: &str, text: &str) -> Option<(String, String)> {
         let shown = shown(text);
         match self.field {

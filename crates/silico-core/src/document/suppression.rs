@@ -767,9 +767,13 @@ fn unsuppressing(
                 continue;
             };
             let before = |id: &FeatureId| place(id).filter(|&p| p < w);
-            direct.extend(feature.operation.sketch().and_then(before));
-            direct.extend(feature.operation.sections().iter().filter_map(before));
-            direct.extend(feature.operation.path().and_then(before));
+            direct.extend(
+                feature
+                    .operation
+                    .sketches()
+                    .into_iter()
+                    .filter_map(|(_, sketch)| before(sketch)),
+            );
             direct.extend(
                 feature
                     .operation
@@ -1205,9 +1209,13 @@ mod tests {
                     continue;
                 };
                 let before = |id: &FeatureId| place(id).filter(|&p| p < w);
-                direct.extend(feature.operation.sketch().and_then(before));
-                direct.extend(feature.operation.sections().iter().filter_map(before));
-                direct.extend(feature.operation.path().and_then(before));
+                direct.extend(
+                    feature
+                        .operation
+                        .sketches()
+                        .into_iter()
+                        .filter_map(|(_, sketch)| before(sketch)),
+                );
                 direct.extend(
                     makers(features, feature, &before)
                         .into_iter()

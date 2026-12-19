@@ -179,7 +179,7 @@ impl Row {
 /// What the tab knows that the canvas's menus say ([`SelectOther::overlay`]): a feature's
 /// name by its ID; why Edit can't open a feature's dialog now, if it can't (the feature
 /// menus' reason, `crate::feature_menu::off`); why Fillet's dialog can't open now, if it
-/// can't (`crate::feature_menu::fillet_off`); whether a feature is built from a sketch
+/// can't (`crate::feature_menu::fillet_off`); whether a feature is built from one sketch
 /// (`Tab::sketch_of`, for its Edit Sketch); and why sketch mode can't open now, if it can't
 /// (`crate::feature_menu::sketch_off`).
 pub(crate) struct Facts<'a> {
