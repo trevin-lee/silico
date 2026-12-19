@@ -177,8 +177,9 @@ fn a_check_of_a_huge_export_is_linear_and_refuses_the_first_bad_field() {
         assembly: "a".to_owned(),
         file_name: "a.silico".to_owned(),
     };
-    let start = std::time::Instant::now();
-    let refused = export.check().unwrap_err();
+    // Bounded by the check's CPU time, which a loaded machine doesn't change.
+    let refused = crate::within::within(std::time::Duration::from_secs(5), move || {
+        export.check().unwrap_err()
+    });
     assert_eq!(refused.parameter, "name");
-    assert!(start.elapsed().as_secs_f64() < 5.0, "{:?}", start.elapsed());
 }

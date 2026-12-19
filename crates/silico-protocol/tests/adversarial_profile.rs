@@ -766,9 +766,12 @@ fn a_thousand_corners_check_quickly() {
             [x / r, y / r, 0.0]
         })
         .collect();
-    let start = std::time::Instant::now();
-    assert!(profile(&circle).check().is_ok());
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    // Bounded by the check's CPU time, which a loaded machine doesn't change.
+    let checked = profile(&circle);
+    assert!(crate::within::within(
+        std::time::Duration::from_secs(5),
+        move || checked.check().is_ok()
+    ));
     // The same with its last corner pulled across the circle: refused.
     let mut crossed = circle;
     crossed[n as usize - 1] = [-1.5, 0.0, 0.0];
