@@ -24,7 +24,7 @@
 
   The holes stay centred by expressions such as `=width / 2 - 8`, whose `8` takes `width`'s millimetres (decision 1). Variants are compared by fingerprint and volume, never by the document's bytes, since an under-defined sketch's stored coordinates can depend on the path of edits that reached them (*Decided*). The fillet's edge is found again by its name in every variant, and each variant's measures match FreeCAD 1.1.3's build of the same document, its parameters a VarSet and its expressions FreeCAD's (M7.7).
 - **The oracle:** every expression in `tests/oracle/expressions.silico` evaluates as FreeCAD 1.1.3's `App::Expression` does, exactly for `+ − × ÷`, `sqrt`, `floor`, and `round`, and within a stated tolerance for `libm`'s transcendental functions, except where M7.0 chose otherwise, each such row written down with both answers.
-- **Determinism:** a generated set of expressions evaluates byte for byte on both checked platforms, against a committed reference, as `cross_platform_determinism` holds the kernel's results. (The stress test is OCCT's alone; expressions are the core's, on `libm`.)
+- **Determinism:** a generated set of expressions evaluates byte for byte on both checked platforms, against a committed reference, as the stress test and the oracle's determinism sweep hold the kernel's results. (The stress test is OCCT's alone; expressions are the core's, on `libm`.)
 - **In the app:** the bracket's parameters changed in the Parameters dialog and in a dimension's Modify box rebuild to the same fingerprints as the MCP session's.
 - **By hand:** the maintainer builds a parametric part in the app, recorded in `docs/walkthrough/m7.md`.
 - **Review:** the council approves with `/adversarial-review --milestone`.
