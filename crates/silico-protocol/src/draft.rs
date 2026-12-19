@@ -836,6 +836,8 @@ mod tests {
             (vec![0], hasnt(0)),
             (vec![7], hasnt(7)),
             (vec![1, 7], hasnt(7)),
+            // Both: the order is checked first.
+            (vec![7, 1], order.to_owned()),
         ] {
             assert_eq!(drafted(bad.clone()).fault(), Some(words), "{bad:?}");
         }
