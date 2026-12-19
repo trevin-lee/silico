@@ -3621,10 +3621,10 @@ mod tests {
     #[test]
     fn two_circles_of_the_least_radius_are_one_column_too() {
         // Circles r 1.5e-7 (above the 1e-7 a radius must pass) about Z at z 0 and 10: each loop
-        // one curve, so one column at angle 0, as the circles r 5 of the test above. Their least
-        // reach, 1.5e-7, times sin(π/2) (the gap round the turn, clamped), is a bound no more
-        // than twice MERGE_DISTANCE, so the loop is asked and the last vertex found near the
-        // first round the turn too; the one column is still one, never joined to itself.
+        // one curve, so one column at angle 0, as the circles r 5 of the test above. The last
+        // vertex and the first lie at one angle, 0 apart, so the loops are asked and the last
+        // is found near the first round the turn too; the one column is still one, never
+        // joined to itself.
         let sections = vec![
             face(level(0.0), circle([0.0; 2], 1.5e-7, 1)),
             face(level(10.0), circle([0.0; 2], 1.5e-7, 2)),
