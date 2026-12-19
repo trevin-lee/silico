@@ -912,6 +912,23 @@ crates/silico-core/src/loft.rs | cut | replace * with / | #730
 crates/silico-core/src/loft.rs | cut | replace match guard column.vertices[at].1 != s with true | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
+# Equivalent (#747), for every input `match_sections` is given outside tests: its one caller,
+# the rebuild's `loft_sections::read`, sends each section as a profile's one region, every
+# loop at least one curve (a profile's loop is walked from a curve), on an origin plane or a
+# frame `FaceFrame::check` passed (x and y unit to 4ε, square to 3.6e-15).
+# `seg`'s `end_angle > start_angle` as `>=`: `match_sections` first refuses every section with
+# an arc whose |end_angle − start_angle| isn't above 0 and below a turn, NaN too, before any
+# call of `oriented`, `seg`'s one caller, so at `seg` an arc's two angles differ.
+# `sent`'s `span > 0.0` as `>=`: every span is `seg`'s, which loops an anticlockwise arc's up
+# past 0 and a clockwise one's down past 0, and gives a circle TAU: never ±0.
+# `sent`'s `hole && m > 1` as `>=`: at m = 1 the reversed branch builds what the forward one
+# returns: `reverse(curves[0])` of a circle is the circle, and of a line from the walk's one
+# point to itself the same line; `from[0]` and `start(0)` alike. `curves` holds its one curve:
+# each `along` is a curve of the loop a ray met, or 0, and the loop has a curve.
+# `least_rotation`'s `dot(u, v) < 0.0` as `<=`: they differ only where u · v is ±0, and the
+# branch also needs |u × v| ≤ 1e-9. u and v are `Frame::normal`s, x × y over its length, of
+# such frames (a frame's y negated where it runs against the loft), so unit to a few ε, and
+# |u × v|² = |u|²|v|² − (u · v)² is 1 to a few ε: the branch is skipped either way.
 crates/silico-core/src/loft.rs | seg | replace > with >= | #747
 crates/silico-core/src/loft.rs | sent | replace > with >= | #747
 crates/silico-core/src/loft.rs | sent | replace > with >= | #747
