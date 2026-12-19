@@ -309,15 +309,13 @@ pub fn check(
                 height: given_height,
                 ..
             } => {
-                let under = given_height.nm() as f64
-                    * crate::document::Proportion::ONE.billionths() as f64
-                    / past_nm;
+                let under =
+                    given_height.nm() as f64 * crate::document::TURN_BILLIONTHS as f64 / past_nm;
                 (
                     "extent.turns",
                     crate::document::takeable_turns(under.ceil() as i128 - 1, false)
                         .filter(|fewer| {
-                            given_height.nm() as f64
-                                * crate::document::Proportion::ONE.billionths() as f64
+                            given_height.nm() as f64 * crate::document::TURN_BILLIONTHS as f64
                                 <= fewer.billionths() as f64 * most
                         })
                         .map(|_| "make the turns fewer, so the pitch is"),
@@ -425,8 +423,7 @@ pub fn check(
                 // The fewest turns that keep the pitch that steep at most: the height over
                 // the steepest pitch, in billionths, rounded up to turns the gate takes.
                 match crate::document::takeable_turns(
-                    (i128::from(given_height.nm())
-                        * i128::from(crate::document::Proportion::ONE.billionths())
+                    (i128::from(given_height.nm()) * i128::from(crate::document::TURN_BILLIONTHS)
                         + i128::from(steepest)
                         - 1)
                         / i128::from(steepest),
