@@ -39,6 +39,7 @@ pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
 #[cfg(test)]
 pub(crate) use index::looked_up;
+pub(crate) use model::TURN_BILLIONTHS;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
     FeatureId, FeatureVersion, FormatVersion, HelixExtent, HelixHand, HelixTurns, ID_ALPHABET,

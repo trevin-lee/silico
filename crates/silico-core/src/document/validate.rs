@@ -38,7 +38,7 @@ use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
     Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, HelixTurns, ID_LENGTH,
-    NameField, NamingScheme, Operation, PadExtent, PocketExtent,
+    NameField, NamingScheme, Operation, PadExtent, PocketExtent, TURN_BILLIONTHS,
 };
 use super::parameter_gate::Evaluated;
 use super::quantity::{Length, Proportion};
@@ -65,9 +65,6 @@ pub const MAX_DOCUMENT_HELIX_TURNS: u32 = 100;
 /// ([`silico_protocol::MIN_HELIX_PART`], 1e-5), checked in the document's integers: under it,
 /// OCCT builds a part turn wrong (docs/ports/helix.md, section 7.3, *Slivers*).
 const HELIX_PARTS: i64 = 100_000;
-
-/// A turn's billionths, as a proportion counts them.
-const TURN_BILLIONTHS: i64 = Proportion::ONE.billionths();
 
 /// The most turns a helix's `turns` may give, in billionths.
 const MAX_TURN_BILLIONTHS: i64 = MAX_DOCUMENT_HELIX_TURNS as i64 * TURN_BILLIONTHS;
