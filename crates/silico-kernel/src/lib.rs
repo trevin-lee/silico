@@ -580,6 +580,7 @@ mod ffi {
         fn make_torus(major_radius: f64, minor_radius: f64) -> Result<UniquePtr<Shape>>;
         fn measure(shape: &Shape, precision: f64) -> Result<Measures>;
         fn tight_bounds(shape: &Shape) -> Result<Bounds>;
+        fn max_tolerance(shape: &Shape) -> Result<f64>;
         fn classify_point(shape: &Shape, point: &Point3) -> Result<PointState>;
         fn flat_normal(shape: &Shape) -> Result<Flat>;
         fn edge_facts(shape: &Shape) -> Result<EdgeFacts>;

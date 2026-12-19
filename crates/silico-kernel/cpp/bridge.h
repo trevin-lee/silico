@@ -110,6 +110,10 @@ Flat flat_normal(const Shape &shape);
 // False)), if it has any.
 Bounds tight_bounds(const Shape &shape);
 
+// The shape's largest tolerance: the most of its vertices', edges', and faces' (BRep_Tool::
+// MaxTolerance of each kind), and at least Precision::Confusion().
+double max_tolerance(const Shape &shape);
+
 // Where `point` is against the shape (inside, on its boundary, or outside), by OCCT's solid
 // classifier at the shape's largest tolerance (FreeCAD's `Shape.isInside(point, tolerance,
 // True)`). Throws if the classifier can't tell.

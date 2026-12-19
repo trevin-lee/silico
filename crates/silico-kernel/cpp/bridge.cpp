@@ -1625,17 +1625,21 @@ Bounds tight_bounds(const Shape &shape) {
   return Bounds{bounded, low, high};
 }
 
-PointState classify_point(const Shape &shape, const Point3 &point) {
-  // The shape's largest tolerance: a vertex's is at least its edges', an edge's at least
-  // its faces', but each is asked, as OCCT doesn't enforce it.
+double max_tolerance(const Shape &shape) {
+  // A vertex's is at least its edges', an edge's at least its faces', but each is asked, as
+  // OCCT doesn't enforce it.
   double tolerance = Precision::Confusion();
   for (const TopAbs_ShapeEnum kind : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
     if (TopExp_Explorer(shape.shape, kind).More()) {
       tolerance = std::max(tolerance, BRep_Tool::MaxTolerance(shape.shape, kind));
     }
   }
+  return tolerance;
+}
+
+PointState classify_point(const Shape &shape, const Point3 &point) {
   BRepClass3d_SolidClassifier classifier(shape.shape);
-  classifier.Perform(gp_Pnt(point.x, point.y, point.z), tolerance);
+  classifier.Perform(gp_Pnt(point.x, point.y, point.z), max_tolerance(shape));
   switch (classifier.State()) {
   case TopAbs_IN:
     return PointState::Inside;

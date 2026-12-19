@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
     LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
-    format_number, loop_name,
+    format_number, format_significant, loop_name,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -204,6 +204,11 @@ pub enum Refusal {
         offsets: Vec<FaceOffset>,
         thickness: f64,
     },
+    /// A thick solid offset inward whose result reaches `distance` mm outside its input's
+    /// tight bounding box on some side: OCCT carried a wall thicker than a floor or flange on
+    /// a removed face past that face, where an inward wall takes material away and adds none
+    /// (docs/ports/shell.md, §7, #735).
+    ReachesOutside { distance: f64 },
     /// OCCT's sweep of the profile's loop `profile_loop` (0 its outer, then its holes, as the
     /// face holds them) along the path isn't done: `status`, `GetStatus()` as it said it.
     SweepNotDone {
@@ -392,6 +397,9 @@ const FACES_FAILED: &str = "OCCT couldn't build the profile's curves as edges: m
 const FACES_INVALID: &str = "OCCT finds the profile's curves crossing or touching within its tolerance (1e-7 mm): move them further apart";
 /// What to try when an offset is refused.
 const OFFSET: &str = "move the shape by a finite offset, no more than a kilometre each way";
+/// What to do about a thick solid that reaches outside its input ([`Refusal::ReachesOutside`]).
+pub const REACHES_OUTSIDE: &str =
+    "make the wall thinner than the thinnest floor or flange the removed face bounds";
 /// What to try when OCCT couldn't build a thick solid.
 const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
 /// What to try when OCCT couldn't sweep a profile along its path.
@@ -438,9 +446,9 @@ impl Refusal {
             | Refusal::NotOneSolid { .. }
             | Refusal::EveryFaceRemoved { .. }
             | Refusal::LoopMisplaced { .. } => FailureKind::InvalidInput,
-            Refusal::ResultInvalid { .. } | Refusal::DescriptionImpossible { .. } => {
-                FailureKind::InvalidResult
-            }
+            Refusal::ResultInvalid { .. }
+            | Refusal::DescriptionImpossible { .. }
+            | Refusal::ReachesOutside { .. } => FailureKind::InvalidResult,
             Refusal::NoShape
             | Refusal::NothingReturned { .. }
             | Refusal::Occt { .. }
@@ -556,7 +564,9 @@ impl Refusal {
             | Refusal::DraftAddRefused { .. }
             | Refusal::DraftFaceComesToAPoint { .. } => Some("faces"),
             Refusal::DraftBuildRefused { .. } => Some("angle"),
-            Refusal::NothingOffset | Refusal::OffsetsOff { .. } => Some("thickness"),
+            Refusal::NothingOffset
+            | Refusal::OffsetsOff { .. }
+            | Refusal::ReachesOutside { .. } => Some("thickness"),
             Refusal::LoopMisplaced { .. } => Some("path"),
             _ => None,
         }
@@ -976,6 +986,13 @@ impl Refusal {
                     Some("make the wall thinner than the face's least radius of curvature on the side it's thickened to, or thicken it the other way".to_owned()),
                 )
             }
+            Refusal::ReachesOutside { distance } => (
+                format!(
+                    "the thick solid reaches {} mm outside its input: the wall is thicker than a floor or flange on a removed face",
+                    format_significant(*distance)
+                ),
+                Some(REACHES_OUTSIDE.to_owned()),
+            ),
             Refusal::DraftAddRefused {
                 face,
                 status,
@@ -1556,6 +1573,7 @@ mod tests {
                 }],
                 thickness: 6.0,
             },
+            Refusal::ReachesOutside { distance: 3.0 },
             Refusal::SweepNotDone {
                 profile_loop: 1,
                 status: PipeStatus::NotDone,
@@ -1698,6 +1716,30 @@ mod tests {
                 "the thick solid offset no face: OCCT gave the solid back unchanged".to_owned(),
                 "make the wall thinner than half the solid's least width".to_owned()
             )
+        );
+        // To six significant digits: OCCT's box's 1e-7 enlargement isn't worth saying
+        // (3.0000001 reads 3).
+        assert_eq!(
+            said(Refusal::ReachesOutside {
+                distance: 3.000_000_1
+            }),
+            (
+                "the thick solid reaches 3 mm outside its input: the wall is thicker than a floor or flange on a removed face".to_owned(),
+                "make the wall thinner than the thinnest floor or flange the removed face bounds".to_owned()
+            )
+        );
+        assert!(
+            said(Refusal::ReachesOutside {
+                distance: 0.123_456_789
+            })
+            .0
+            .starts_with("the thick solid reaches 0.123457 mm outside its input:")
+        );
+        // A small one to six significant digits, never 0.
+        assert!(
+            said(Refusal::ReachesOutside { distance: 2.3e-7 })
+                .0
+                .starts_with("the thick solid reaches 2.3e-7 mm outside its input:")
         );
         // Each status's advice: those OCCT says why for, and the rest.
         for (status, advice) in [
@@ -2195,6 +2237,7 @@ mod tests {
             KernelFailed,      // OffsetNotDone
             KernelFailed,      // NothingOffset
             KernelFailed,      // OffsetsOff
+            InvalidResult,     // ReachesOutside (new with #735: OCCT's result)
             KernelFailed,      // SweepNotDone
             InvalidInput,      // LoopMisplaced
             KernelFailed,      // LoftNotDone (new with M6.L2)
@@ -2264,6 +2307,7 @@ mod tests {
             None,               // OffsetNotDone
             Some("thickness"),  // NothingOffset
             Some("thickness"),  // OffsetsOff
+            Some("thickness"),  // ReachesOutside
             None,               // SweepNotDone
             Some("path"),       // LoopMisplaced
             None,               // LoftNotDone
