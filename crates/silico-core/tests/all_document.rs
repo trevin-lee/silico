@@ -78,6 +78,8 @@ mod adversarial_expr;
 mod adversarial_expr_words;
 #[path = "adversarial_face_plane.rs"]
 mod adversarial_face_plane;
+#[path = "adversarial_feature_expressions.rs"]
+mod adversarial_feature_expressions;
 #[path = "adversarial_fingerprint.rs"]
 mod adversarial_fingerprint;
 #[path = "adversarial_hole_sizes.rs"]
