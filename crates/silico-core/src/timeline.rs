@@ -273,9 +273,7 @@ fn marks(model: &Model, excepted: &Excepted) -> BTreeMap<FeatureId, Mark> {
             (
                 &f.id,
                 inputs
-                    .chain(f.operation.sketch())
-                    .chain(f.operation.sections())
-                    .chain(f.operation.path())
+                    .chain(f.operation.sketches().into_iter().map(|(_, sketch)| sketch))
                     .chain(f.operation.planes().into_iter().map(|(_, plane)| plane))
                     .chain(looked_in)
                     .collect(),

@@ -238,3 +238,27 @@ fn the_path_moved_after_its_sweep_is_refused_naming_the_sweep() {
     let moved = chain::move_feature(&checked, &id("e0000001"), None).unwrap();
     assert_eq!((moved.from, moved.to), (2, 3));
 }
+
+#[test]
+fn a_fuse_moved_past_a_fillet_naming_its_sweeps_edge_is_refused_by_the_lineage_rule() {
+    // A sweep's path is its users' lineage too, as a loft's sections are: a fillet naming the
+    // sweep's edge by its profile's vertex and its path's arc holds the fuse that brings the
+    // sweep in where it is (as naming-scheme-11.silico names the edge).
+    let block = r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [-50, -50, -10], "length": 100, "width": 100, "height": 10}"#;
+    let fuse = r#"{"id": "j0000001", "type": "fuse", "v": 1, "name": "Fuse", "base": "b0000001", "tool": "e0000001"}"#;
+    let fillet = r#"{"id": "r0000001", "type": "fillet", "v": 1, "name": "Round", "base": "j0000001", "edges": ["e0000001.sweep.Edge(G s0000001.sketch.Vertex.pa000003, G s0000002.sketch.Edge.ab000001)"], "radius": 0.25}"#;
+    let features = [
+        block.to_owned(),
+        empty_sketch("s0000001", "Profile", "xy"),
+        empty_sketch("s0000002", "Path", "xz"),
+        sweep("e0000001", "s0000002"),
+        fuse.to_owned(),
+        fillet.to_owned(),
+    ];
+    let texts: Vec<&str> = features.iter().map(String::as_str).collect();
+    let error = chain::move_feature(&checked_document(&texts), &id("j0000001"), None).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "r0000001 names elements of e0000001, which its base would no longer be built from once j0000001 moves there"
+    );
+}
