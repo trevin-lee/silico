@@ -23,8 +23,8 @@ use silico_core::kernel::{
 use silico_core::{Error, ErrorCode};
 use silico_kernel::{
     Built, Curve, FaceRegions, KernelError, MAX_LENGTH, Region, Shape, SketchPlane, boolean,
-    cone_distance, cone_face_distance, describe_whole, from_text_brep, make, summarize,
-    thick_solid, to_brep, translate,
+    cone_distance, cone_face_distance, describe_whole, from_text_brep, make, offset_distance,
+    summarize, thick_solid, to_brep, translate,
 };
 use silico_protocol::{LooseElements, Operation, Refusal};
 
@@ -334,6 +334,11 @@ fn a_point_without_a_foot_on_a_cones_nappe_is_measured_in_closed_form() {
             ));
         }
     }
+    // A point not a number reads not a number on the nappe: unmeasured, not past an end.
+    let unmeasured = cone_distance(f64::NAN, 1.0, sin, cos);
+    if !unmeasured.0.is_nan() || unmeasured.1 {
+        wrong.push(format!("a point not a number: {unmeasured:?}"));
+    }
     // The pointed cone's own half-angle, tan α = 0.5: its inward apex at 1, h = √5, reads 1;
     // its outward apex, h = −√5, reads √5 at the apex.
     let (sin, cos) = (libm::sin(libm::atan(0.5)), libm::cos(libm::atan(0.5)));
@@ -406,6 +411,24 @@ fn a_point_on_a_cones_axis_is_measured_from_the_apex_into_its_faces_own_nappe() 
             }
         }
     }
+    // Off the axis, in two directions about it, on the pointed cone (apex z = 10, the nappe
+    // below it): ρ 3, h 4, s = 11/√5, |3 · 2 − 4 · 1|/√5 = 2/√5 to the nappe; ρ 2, h −3,
+    // s = −4/√5, the apex √13 away.
+    let pointed = cone(5.0, 0.0, 10.0);
+    let face = the_cone(&pointed);
+    for (point, (distance, at_apex)) in [
+        ([3.0, 0.0, 6.0], (2.0 / root5, false)),
+        ([0.0, -3.0, 6.0], (2.0 / root5, false)),
+        ([0.0, 2.0, 13.0], (13f64.sqrt(), true)),
+        ([-2.0, 0.0, 13.0], (13f64.sqrt(), true)),
+    ] {
+        let got = cone_face_distance(&pointed, face, point).unwrap();
+        if (got.0 - distance).abs() > 1e-9 || got.1 != at_apex {
+            wrong.push(format!(
+                "the pointed cone at {point:?}: {got:?}, not ({distance}, {at_apex})"
+            ));
+        }
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
     // No such face, or a face that isn't a cone: refused, not read.
     let pointed = cone(5.0, 0.0, 10.0);
@@ -415,8 +438,42 @@ fn a_point_on_a_cones_axis_is_measured_from_the_apex_into_its_faces_own_nappe() 
     assert!(cone_face_distance(&pointed, plane, [0.0; 3]).is_err());
 }
 
+// The offset check reads a point without a foot on a cone in closed form, as an offset off its
+// face or past its end. Faces made by hand, taken as offsets of the pointed cone's side (apex
+// z = 10, the nappe below it, sin α = 1/√5): a disc r 3√5/2 at z = 10 − 2√5, whose centre,
+// the middle of its UV bounds, lies on the axis 2√5 into the nappe, 2√5 sin α = 2 from it, no
+// foot found; its edge's points 1 from it, s = 1.5 + 4 > 0, |3 − 2| = 1. Read at thickness 1:
+// off, 2, nothing past the end. And a disc r 4 at z = 13, 3 past the apex: its centre the
+// apex 3 away, its edge's points the apex 5 away (s = (4 − 6)/√5 < 0). Read at 4: every
+// point past the end, the nearest 3, nearer than the thickness, so off.
+#[test]
+fn a_point_without_a_foot_on_a_cone_is_read_in_closed_form_by_the_offset_check() {
+    let pointed = cone(5.0, 0.0, 10.0);
+    let side = the_cone(&pointed);
+    let root5 = 5f64.sqrt();
+    let height = 10.0 - 2.0 * root5;
+    let inside = cylinder(1.5 * root5, height);
+    let inside_top = face_where(&inside, |p| (p[2] - height).abs() <= 1e-9);
+    let (distance, nearest_past_end, samples, past_end) =
+        offset_distance(&pointed, side, &inside, inside_top, 1.0).unwrap();
+    assert!((distance - 2.0).abs() < 1e-9, "{distance}");
+    assert_eq!(nearest_past_end, f64::INFINITY);
+    assert!(samples >= 4, "{samples}");
+    assert_eq!(past_end, 0);
+    let above = cylinder(4.0, 13.0);
+    let above_top = face_where(&above, |p| (p[2] - 13.0).abs() <= 1e-9);
+    let (distance, nearest_past_end, samples, past_end) =
+        offset_distance(&pointed, side, &above, above_top, 4.0).unwrap();
+    assert_eq!(distance, 4.0, "none read on the nappe");
+    assert!((nearest_past_end - 3.0).abs() < 1e-9, "{nearest_past_end}");
+    assert_eq!(past_end, samples);
+    // No such face on either: refused.
+    assert!(offset_distance(&pointed, 3, &above, above_top, 4.0).is_err());
+    assert!(offset_distance(&pointed, side, &above, 0, 4.0).is_err());
+}
+
 // The same cone 5 inward, past 2√5 = 4.472136, where the cavity vanishes: by hand nothing is
-// hollowed. FreeCAD 1.1.3's makeThickness (talos, 2026-12-18) builds the arc join's valid, 3
+// hollowed (and so from 4.47215 on, its protrusion over 3e-5). FreeCAD 1.1.3's makeThickness (talos, 2026-12-18) builds the arc join's valid, 3
 // faces, 6 edges, 4 vertices, at 262.143801, more than the cone's 250π/3 = 261.799388 (OCCT's
 // wrong result), and gives the cone back unchanged, 261.799388, 2 faces, 3 edges, 2 vertices,
 // with the intersection join. Silico refuses the first as invalid, an inward wall holding no
@@ -432,18 +489,24 @@ fn a_pointed_cone_shelled_past_where_its_cavity_vanishes_is_refused() {
         cone_volume - PI * squared(5.0 - 2.0 * 5f64.sqrt()) * (10.0 - 4.0 * 5f64.sqrt()) / 3.0;
     assert!((four - 261.491335).abs() < 1e-6);
     let mut problems = Vec::new();
-    match thick_solid(&pointed, &[base], -5.0, ThickJoin::Arc) {
-        Err(e)
-            if *e.refusal()
-                == (Refusal::ResultInvalid {
-                    operation: Operation::ThickSolid,
-                    edges: Vec::new(),
-                }) => {}
-        Err(e) => problems.push(Some(format!("5 inward, arc: refused otherwise: {e:?}"))),
-        Ok(built) => problems.push(Some(format!(
-            "5 inward, arc: built, {}",
-            summarize(&built.shape).unwrap().volume
-        ))),
+    // The protrusion past 2√5, from FreeCAD's 1.500e-4 over the cone at 4.4722 (Silico's
+    // 3.289e-5 at 4.47215, far past the precise measure's 1e-9 of it) to 0.344 at 5: each
+    // measured precisely (the quick measure settles nothing within 0.052 of the cone, 1e-5 of
+    // its box's diagonal cubed) and refused.
+    for t in [4.47215, 4.4722, 4.5, 5.0] {
+        match thick_solid(&pointed, &[base], -t, ThickJoin::Arc) {
+            Err(e)
+                if *e.refusal()
+                    == (Refusal::ResultInvalid {
+                        operation: Operation::ThickSolid,
+                        edges: Vec::new(),
+                    }) => {}
+            Err(e) => problems.push(Some(format!("{t} inward, arc: refused otherwise: {e:?}"))),
+            Ok(built) => problems.push(Some(format!(
+                "{t} inward, arc: built, {}",
+                summarize(&built.shape).unwrap().volume
+            ))),
+        }
     }
     match thick_solid(&pointed, &[base], -5.0, ThickJoin::Intersection) {
         Err(e) if *e.refusal() == Refusal::NothingOffset => {}

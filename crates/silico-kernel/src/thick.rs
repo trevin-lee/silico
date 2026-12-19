@@ -9,7 +9,10 @@ use silico_protocol::{
     THICK_SOLID_TOLERANCE, ThickJoin,
 };
 
-use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, history_of};
+use crate::{
+    Amount, Built, KernelError, QUICK_VOLUME_SLACK, Shape, amount_of, checked_result, ffi,
+    history_of,
+};
 
 /// `shape`, one solid, hollowed: `faces` removed (numbered from 1 in OCCT's
 /// `TopExp::MapShapes` order, as a fillet's edges; a set, so their order changes nothing) and
@@ -131,9 +134,13 @@ pub fn thick_solid(
 /// cavity gone past 2√5: 262.143801, more than the cone's 250π/3 = 261.799388; FreeCAD 1.1.3
 /// builds it so; docs/ports/shell.md, section 7, #731). An inward wall takes material away, so
 /// its result holds less than its base. `quick` gives the base's and the result's quick
-/// volumes and the base's bounding diagonal: a result below its base by more than 1e-5 of
-/// the diagonal cubed (as `amount_of` clears a volume) passes; any other is measured
-/// precisely by `precise`, the base's volume and the result's, and passes only if it's less.
+/// volumes and the base's bounding diagonal: a result below its base by more than
+/// [`QUICK_VOLUME_SLACK`] of the diagonal cubed (as `amount_of` clears a volume) passes; any
+/// other is measured precisely by `precise`, the base's volume and the result's, and passes
+/// only if it's less. So a result that grew is refused where the quick measure's error is
+/// within that slack, as it is on the shapes it was set by; where it isn't (OCCT's default
+/// integration can be 1% off on a face trimmed by curves), a result that grew by less than
+/// the error can pass on the quick measure.
 /// An outward wall isn't judged: it can hold less than its base (a 1 × 2 × 3 box, a face
 /// removed, 0.25 outward: 4.9375).
 fn grew_inward(
@@ -145,10 +152,15 @@ fn grew_inward(
         return Ok(false);
     }
     let (base, result, diagonal) = quick()?;
-    if base - result > 1e-5 * diagonal * diagonal * diagonal {
+    if base - result > QUICK_VOLUME_SLACK * diagonal * diagonal * diagonal {
         return Ok(false);
     }
     let (base, result) = precise()?;
+    tracing::debug!(
+        base,
+        result,
+        "an inward wall's result measured precisely against its base"
+    );
     // Not less: equal, more, or either not a number.
     Ok(result.partial_cmp(&base) != Some(std::cmp::Ordering::Less))
 }
@@ -350,7 +362,7 @@ mod tests {
         );
         assert!(!grew_inward(-5.0, quick(261.8, 262.2, 11.18), precise(261.8, 261.7)).unwrap());
         // Exactly 1e-5 of the diagonal cubed below: not settled quickly, so measured.
-        let settled = 1e-5 * 10.0 * 10.0 * 10.0;
+        let settled = QUICK_VOLUME_SLACK * 10.0 * 10.0 * 10.0;
         assert!(grew_inward(-1.0, quick(0.0, -settled, 10.0), precise(0.0, 0.0)).unwrap());
         // Outward: never judged, whatever it holds (the box 0.25 outward holds 4.9375 < 6).
         assert!(!grew_inward(0.25, unasked_quick, unasked).unwrap());
@@ -359,15 +371,31 @@ mod tests {
 
     #[test]
     fn a_failed_measure_is_the_refusal_not_a_pass() {
+        // Either measure's failure comes back as it was, never as a pass.
+        let refused = |e: KernelError| e.refusal().clone();
+        let failed_quick = || -> Result<(f64, f64, f64), KernelError> {
+            Err(KernelError::new(Refusal::NothingOffset))
+        };
+        let unasked = || -> Result<(f64, f64), KernelError> {
+            panic!("measured precisely after the quick measure failed")
+        };
+        assert_eq!(
+            grew_inward(-1.0, failed_quick, unasked).map_err(refused),
+            Err(Refusal::NothingOffset)
+        );
+        let not_done = Refusal::OffsetNotDone {
+            status: OffsetStatus::from_code(1),
+        };
         let failed =
-            || -> Result<(f64, f64), KernelError> { Err(KernelError::new(Refusal::NothingOffset)) };
-        assert!(
+            || -> Result<(f64, f64), KernelError> { Err(KernelError::new(not_done.clone())) };
+        assert_eq!(
             grew_inward(
                 -1.0,
                 || -> Result<(f64, f64, f64), KernelError> { Ok((1.0, 1.0, 1.0)) },
                 failed
             )
-            .is_err()
+            .map_err(refused),
+            Err(not_done.clone())
         );
     }
 }

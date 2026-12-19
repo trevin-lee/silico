@@ -243,8 +243,9 @@ mod ffi {
     struct FaceDistance {
         face: u32,
         /// Of the points whose nearest point on the surface isn't on one of its ends, the
-        /// distance furthest from the thickness: NaN where OCCT's projection found no point,
-        /// the thickness where every point's nearest is on an end.
+        /// distance furthest from the thickness: NaN where OCCT's projection found no point
+        /// (on a cone, the distance worked in closed form, `cone_distance`), the thickness
+        /// where every point's nearest is on an end.
         distance: f64,
         /// Of the points whose nearest point is on an end (where OCCT carried the offset on
         /// past the surface), the least distance; infinite if none.
@@ -726,6 +727,15 @@ mod ffi {
         /// check reads a point without a foot on it (`cone_distance` of the point's ρ and h
         /// from the cone's apex into the nappe the face's middle lies on).
         fn cone_face_distance(shape: &Shape, face: u32, point: &Point3) -> Result<ConeDistance>;
+        /// What `thick_solid`'s offset check reads of `offset_shape`'s face `offset_face` as
+        /// an offset of `shape`'s face `face` by `thickness`.
+        fn offset_distance(
+            shape: &Shape,
+            face: u32,
+            offset_shape: &Shape,
+            offset_face: u32,
+            thickness: f64,
+        ) -> Result<FaceDistance>;
         fn thick_solid(
             shape: &Shape,
             faces: &[u32],
@@ -2489,6 +2499,41 @@ pub fn cone_face_distance(
     Ok((reading.distance, reading.at_apex))
 }
 
+/// What the shell's offset check reads of `offset_shape`'s face `offset_face` taken as an
+/// offset of `shape`'s face `face` by `thickness` (each numbered from 1), as `thick_solid`
+/// measures each offset face OCCT generates: of its sampled points whose nearest point isn't
+/// on its surface's end, the distance furthest from `thickness` (not a number if one has no
+/// nearest point); of those on an end, the least distance (infinite if none); how many
+/// points were sampled; and how many were past an end. Refused if either has no such face.
+/// Exposed so the check is tested on faces made by hand.
+pub fn offset_distance(
+    shape: &Shape,
+    face: u32,
+    offset_shape: &Shape,
+    offset_face: u32,
+    thickness: f64,
+) -> Result<(f64, f64, u32, u32), KernelError> {
+    let reading = ffi::offset_distance(
+        shape.get()?,
+        face,
+        offset_shape.get()?,
+        offset_face,
+        thickness,
+    )?;
+    Ok((
+        reading.distance,
+        reading.nearest_past_end,
+        reading.samples,
+        reading.past_end,
+    ))
+}
+
+/// What the quick measure (`rough_amounts`, OCCT's default integration) may be off by on the
+/// shapes `amount_of` and a thick solid's inward check judge, against the cube of the
+/// shape's bounding diagonal: a volume further from another than this times the cube is
+/// taken on the quick measure; nearer, it's measured precisely.
+const QUICK_VOLUME_SLACK: f64 = 1e-5;
+
 /// How much an operation's result holds (a boolean's, a thick solid's).
 enum Amount {
     /// A volume to speak of (or its inputs aren't solids, so it isn't judged).
@@ -2529,7 +2574,7 @@ fn amount_of(result: &ffi::Shape, inputs: &[&ffi::Shape]) -> Result<Amount, Kern
     // their box, too) is measured precisely, and judged by its mean thickness.
     let rough = ffi::rough_amounts(result)?;
     let diagonal = ffi::bounding_diagonal(result)?;
-    if rough.volume > 1e-5 * diagonal * diagonal * diagonal
+    if rough.volume > QUICK_VOLUME_SLACK * diagonal * diagonal * diagonal
         && rough.volume > LENGTH_TOLERANCE * rough.area
     {
         return Ok(Amount::Some);
