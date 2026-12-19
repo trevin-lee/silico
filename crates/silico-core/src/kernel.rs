@@ -415,8 +415,9 @@ impl KernelRequest<BuiltData> {
     /// S3): the core works out both from the document, and the worker builds exactly them.
     /// The history has the faces as its one input: each face's, edge's, and vertex's start
     /// counterpart its one `modified` element (never kept), its end `generated` of its own
-    /// kind, and its sides `generated` ([`History::sweep_fault`]); a reply that breaks that is
-    /// the worker's fault. Values a prism can't take are refused, naming the parameter.
+    /// kind, and its sides `generated`, as the worker reports it, raw; the core pairs it and
+    /// checks the pairs ([`History::checked_sweep`]), and a reply whose pairs break the rule
+    /// is the worker's fault. Values a prism can't take are refused, naming the parameter.
     pub fn prism(faces: &ShapeData, start: [f64; 3], vector: [f64; 3]) -> Result<Self, Error> {
         if let Err(invalid) = silico_protocol::check_prism(start, vector) {
             return Err(refused("prism", None, invalid));
@@ -451,9 +452,11 @@ impl KernelRequest<BuiltData> {
 
     /// `faces` turned `start` radians about `axis` (its direction a unit vector), then swept
     /// `angle` radians about it, right-handed: a solid for each face (design S3). The history
-    /// is as [`prism`](Self::prism)'s, but for an element on the axis, whose end is its start,
-    /// and a whole turn ([`silico_protocol::is_whole_turn`]), which has no ends. Values a
-    /// revolution can't take are refused, naming the parameter.
+    /// is raw, as [`prism`](Self::prism)'s: an element on the axis, and in a whole turn
+    /// ([`silico_protocol::is_whole_turn`]) its seams and vertices (its face reports nothing),
+    /// report their end, which is their start; the core's pairing reports it once, as the
+    /// start, so a whole turn's pairs have no ends ([`History::paired_sweep`], [`History::checked_sweep`]). Values a revolution
+    /// can't take are refused, naming the parameter.
     pub fn revolution(
         faces: &ShapeData,
         axis: Axis,
@@ -479,8 +482,10 @@ impl KernelRequest<BuiltData> {
     /// advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
     /// (docs/ports/helix.md, section 7.3). The core works out `whole` and `part` from the
     /// document's integers, and the worker builds exactly them. The history has the face as its
-    /// one input, numbered by turn ([`History::helix_fault`]); a reply that breaks that is the
-    /// worker's fault. Values a helix can't take are refused, naming the parameter.
+    /// one input, raw: OCCT's answers and each vertex's start, which the core pairs by turn
+    /// from the result's topology and checks ([`History::checked_helix`]); a reply it can't
+    /// pair, or whose pairs break the rule, is the worker's fault. Values a helix can't take
+    /// are refused, naming the parameter.
     pub fn helix(
         faces: &ShapeData,
         axis: Axis,
@@ -1361,16 +1366,18 @@ fn read_built(inputs: usize) -> impl FnOnce(&'static str, Reply) -> Result<Built
     }
 }
 
-/// Reads a sweep's result: its history checked as any one-input operation's
-/// ([`read_built`]), and by the sweep's own rule ([`History::sweep_fault`]).
+/// Reads a sweep's result: its history, the worker's raw form, checked as any one-input
+/// operation's ([`read_built`]), then paired and checked by the sweep's own rule
+/// ([`History::checked_sweep`]); the raw history is kept, the pairs the running core's.
 fn read_sweep(kind: SweepKind) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(1);
     move |name, reply| {
         let built = read(name, reply)?;
-        match built.history.sweep_fault(kind) {
-            None => Ok(built),
-            Some(problem) => Err(broken_rule(name, "a sweep's", problem)),
-        }
+        built
+            .history
+            .checked_sweep(kind)
+            .map_err(|problem| broken_rule(name, "a sweep's", problem))?;
+        Ok(built)
     }
 }
 
@@ -1422,21 +1429,19 @@ fn broken_rule(name: &str, rule: &str, problem: String) -> Error {
     .with_suggestion("start a new kernel worker")
 }
 
-/// Reads a helix's result: its history checked as any one-input operation's
-/// ([`read_built`]), and by the helix's own rule for `turns` turns ([`History::helix_fault`]).
+/// Reads a helix's result: its history, the worker's raw form, checked as any one-input
+/// operation's ([`read_built`]), then paired by turn and checked by the helix's own rule for
+/// `turns` turns ([`History::checked_helix`]); the raw history is kept, the pairs the running
+/// core's.
 fn read_helix(turns: u32) -> impl FnOnce(&'static str, Reply) -> Result<BuiltData, Error> {
     let read = read_built(1);
     move |name, reply| {
         let built = read(name, reply)?;
-        match built.history.helix_fault(turns) {
-            None => Ok(built),
-            Some(problem) => Err(Error::new(
-                ErrorCode::ProtocolError,
-                format!("the kernel worker sent a history that breaks the helix's rule for {name}"),
-            )
-            .with_cause(problem)
-            .with_suggestion("start a new kernel worker")),
-        }
+        built
+            .history
+            .checked_helix(turns)
+            .map_err(|problem| broken_rule(name, "the helix's", problem))?;
+        Ok(built)
     }
 }
 

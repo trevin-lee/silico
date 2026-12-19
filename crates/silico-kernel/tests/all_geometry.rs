@@ -89,6 +89,8 @@ mod adversarial_faces;
 mod adversarial_fillet;
 #[path = "adversarial_helix.rs"]
 mod adversarial_helix;
+#[path = "adversarial_helix_pairing.rs"]
+mod adversarial_helix_pairing;
 #[path = "adversarial_loft.rs"]
 mod adversarial_loft;
 #[path = "adversarial_measure_refine_u.rs"]

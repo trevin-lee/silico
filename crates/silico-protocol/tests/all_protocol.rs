@@ -22,6 +22,8 @@ mod adversarial_loft_history;
 mod adversarial_parts;
 #[path = "adversarial_profile.rs"]
 mod adversarial_profile;
+#[path = "adversarial_raw_history.rs"]
+mod adversarial_raw_history;
 #[path = "adversarial_render.rs"]
 mod adversarial_render;
 #[path = "adversarial_step.rs"]

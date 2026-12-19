@@ -68,8 +68,9 @@ impl ElementMap {
     }
 
     /// The map of a pad's, pocket's, revolve's, or groove's sweep of its profile's faces
-    /// (`faces`, the sketch's map: [`ElementMap::sketch`]), by `history`, which the core
-    /// has checked (`History::validate`, `History::sweep_fault`): every element the
+    /// (`faces`, the sketch's map: [`ElementMap::sketch`]), by `history`, the raw history the
+    /// worker reported, which the core's read has checked (`History::checked_sweep`), paired
+    /// here by the running core (`History::paired_sweep`): every element the
     /// feature's own, named from the sketch's elements in one level, the start counterparts
     /// `M` and never collapsed, since the sweep keeps neither side of its profile
     /// (docs/design/m3.6-sketch-features.md, S4: `p.pad.Face(G s.sketch.Edge.c)`, a side;
@@ -82,18 +83,26 @@ impl ElementMap {
         faces: &ElementMap,
         history: &History,
     ) -> Self {
-        Self::step(feature, operation, Stage::Sweep, &[faces], history)
+        Self::step(
+            feature,
+            operation,
+            Stage::Sweep,
+            &[faces],
+            &history.paired_sweep(),
+        )
     }
 
     /// The map of a helix's or helix cut's sweep of its profile's faces (`faces`, the
-    /// sketch's map), by `history`, which the core has checked (`History::helix_fault`): a
-    /// sweep's map ([`ElementMap::swept`]), but that what each sketch element swept in each
+    /// sketch's map), by `history`, the raw history the worker reported, which the core's read
+    /// has checked (`History::checked_helix`), paired here by the running core
+    /// (`History::paired_helix`): a sweep's map ([`ElementMap::swept`]), but that what each sketch element swept in each
     /// turn, and where each turn ends but the last, is named by its turn
     /// (docs/ports/helix.md, 7.5): `x.helix.Face(G turn4 s.sketch.Edge.c)`, a curve's side
     /// in turn 4; `x.helix.Edge(G turn4 s.sketch.Edge.c)`, where turn 4 meets turn 5 over
     /// it. The start (`M`) and the end (`G`, the last turn's) have no turn, so a reference
     /// to the end follows it when the turns change. The turns are the history's: the end
-    /// face's position.
+    /// face's position. A history that can't be paired, which the step's read refuses before
+    /// it's kept, names every element by its number.
     pub fn helix(
         feature: FeatureId,
         operation: OpCode,
@@ -101,12 +110,27 @@ impl ElementMap {
         history: &History,
     ) -> Self {
         let mut builder = Builder::new(feature, operation, Stage::Sweep);
-        builder.turned(faces, history);
-        builder.kept(&[faces], history);
-        builder.derived(&[faces], history);
-        builder.named_from_above(history);
-        builder.named_from_below(history);
-        builder.by_number(history);
+        let turns = history
+            .inputs
+            .first()
+            .and_then(|input| input.faces.first())
+            .and_then(|face| {
+                face.generated
+                    .iter()
+                    .find(|r| r.element.kind == ElementKind::Face)
+            })
+            .map(|end| end.position);
+        let Some(paired) = turns.and_then(|turns| history.paired_helix(turns).ok()) else {
+            builder.by_number(history);
+            builder.settle(&[faces]);
+            return builder.map;
+        };
+        builder.turned(faces, &paired);
+        builder.kept(&[faces], &paired);
+        builder.derived(&[faces], &paired);
+        builder.named_from_above(&paired);
+        builder.named_from_below(&paired);
+        builder.by_number(&paired);
         builder.settle(&[faces]);
         builder.map
     }

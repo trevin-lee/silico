@@ -1857,9 +1857,10 @@ pub fn prism_through_all(
 /// `faces` (a profile's, [`make_faces`]) turned `start` radians about `axis` (its direction a
 /// unit vector, in their plane: [`silico_protocol::check_axis_in_plane`]), then swept `angle`
 /// radians about it, right-handed: a solid for each face (design S3). The faces are left as
-/// they were. The history is as [`prism`]'s, but for an element on the axis, whose end is
-/// its start (reported once, modified), and a whole turn, which has no ends
-/// (`History::sweep_fault`).
+/// they were. The history is as [`prism`]'s, its raw form: an element on the axis reports
+/// its end too, which is its start, as do a whole turn's seams and vertices (its face reports
+/// nothing), and the core reports it once
+/// (`History::paired_sweep`), so a whole turn has no ends (`History::sweep_fault`).
 pub fn revolution(
     faces: &Shape,
     axis: &Axis,
@@ -1974,8 +1975,9 @@ fn face_curve(
 /// each advancing `pitch` along the axis, against it when `reversed`, turning by `hand`
 /// about the direction it advances in (docs/ports/helix.md, section 7.3). FreeCAD 1.1.3's
 /// angle-0 helix, the axis's point moved along the axis to the face's centre. The face is
-/// left as it was. The history has the face as its one input, numbered by turn
-/// (`History::helix_fault`).
+/// left as it was. The history has the face as its one input, its raw form: OCCT's answers
+/// and each vertex's start, which the core pairs by turn (`History::paired_helix`) and
+/// checks (`History::helix_fault`).
 ///
 /// Refused before OCCT: values [`silico_protocol::check_helix`] refuses, a shape that isn't
 /// one face, a profile of more edges, or more side faces, than the kernel builds
@@ -1984,8 +1986,8 @@ fn face_curve(
 /// ([`silico_protocol::check_helix_steepness`]: OCCT's pipe crashes or hangs on one).
 /// Refused after: OCCT's failure; a result that's empty, inside out, or invalid, as every
 /// operation's is checked (OCCT builds a helix whose turns nearly meet as an invalid solid);
-/// and one whose history isn't a helix's (`History::helix_fault`), as OCCT's failure, its
-/// cause the rule it breaks. Whether the profile is off the axis and its turns apart is the
+/// and one whose history, paired, isn't a helix's (`History::checked_helix`), as OCCT's
+/// failure, its cause the rule it breaks. Whether the profile is off the axis and its turns apart is the
 /// core's to check, from the sketch.
 pub fn helix(
     faces: &Shape,
@@ -2036,8 +2038,10 @@ pub fn helix(
     let built = swept(faces, solid, Operation::Helix, &entries)?;
     // A result whose elements aren't a helix's, turn by turn, isn't the helix: OCCT's failure
     // to sweep it, its cause the rule it breaks, not an invalid solid. (One whose elements
-    // ShapeFix_Solid's reshape dropped, 990 m from the axis, the bridge refuses alike.)
-    if let Some(fault) = built.history.helix_fault(turns) {
+    // ShapeFix_Solid's reshape dropped, 990 m from the axis, the bridge refuses alike.) The
+    // history is paired as the core pairs it, to be checked; the reply is the raw history,
+    // which the core pairs itself.
+    if let Err(fault) = built.history.checked_helix(turns) {
         tracing::warn!(%fault, "the helix's result isn't a helix turn by turn");
         return Err(helix_fault_refusal(&fault));
     }

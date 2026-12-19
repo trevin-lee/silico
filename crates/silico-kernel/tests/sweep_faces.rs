@@ -118,10 +118,11 @@ fn assert_box(what: &str, got: Option<[[f64; 3]; 2]>, want: [[f64; 3]; 2], toler
     }
 }
 
-/// A sweep's history, checked by the core's rule and the protocol's.
+/// A sweep's history, the worker's raw form, checked as the core's reader checks it:
+/// paired, by the protocol's checks and the sweep's rule.
 fn assert_history(built: &Built, kind: SweepKind) {
     assert_eq!(built.history.validate(1), Ok(()));
-    assert_eq!(built.history.sweep_fault(kind), None);
+    assert_eq!(built.history.checked_sweep(kind).map(|_| ()), Ok(()));
     assert!(built.history.ends.start.is_empty() && built.history.ends.end.is_empty());
 }
 
@@ -650,10 +651,19 @@ fn a_turn_reports_an_axis_side_once_and_a_whole_turn_no_ends() {
         origin: [0.0; 3],
         direction: [0.0, 0.0, 1.0],
     };
+    // Each element's fate as the core pairs it (`History::paired_sweep`): the worker reports
+    // its raw form.
     let edge = |built: &Built, n: usize| {
-        built.history.inputs[0].edges[curve_edge(&made, n) as usize - 1].clone()
+        built.history.paired_sweep().inputs[0].edges[curve_edge(&made, n) as usize - 1].clone()
     };
     let vertex = |built: &Built, k: usize| {
+        let v = made.history.inputs[0].vertices[k - 1].kept.unwrap();
+        built.history.paired_sweep().inputs[0].vertices[v as usize - 1].clone()
+    };
+    let raw_edge = |built: &Built, n: usize| {
+        built.history.inputs[0].edges[curve_edge(&made, n) as usize - 1].clone()
+    };
+    let raw_vertex = |built: &Built, k: usize| {
         let v = made.history.inputs[0].vertices[k - 1].kept.unwrap();
         built.history.inputs[0].vertices[v as usize - 1].clone()
     };
@@ -661,15 +671,21 @@ fn a_turn_reports_an_axis_side_once_and_a_whole_turn_no_ends() {
     let r = quarter.history.result;
     // Two flat ends, the cylinder's side, the two quarter discs: 5 faces.
     assert_eq!((r.faces, r.edges, r.vertices), (5, 9, 6));
-    // The side on the axis: its start, which is its end, only; it sweeps nothing.
+    // The side on the axis: its start, which is its end, only; it sweeps nothing. The worker
+    // reports its end, as OCCT's LastShape gives it, which is its start; the core reports
+    // it once.
     let axis_side = edge(&quarter, 4);
     assert_eq!(
         (axis_side.modified.len(), axis_side.generated.len()),
         (1, 0)
     );
+    let raw = raw_edge(&quarter, 4);
+    assert_eq!(raw.generated, raw.modified, "the axis side's raw end");
     for k in [1, 4] {
         let on = vertex(&quarter, k);
         assert_eq!((on.modified.len(), on.generated.len()), (1, 0), "point {k}");
+        let raw = raw_vertex(&quarter, k);
+        assert_eq!(raw.generated, raw.modified, "point {k}'s raw end");
     }
     // The others: a start, an end, a side.
     for n in 1..=3 {
@@ -711,6 +727,26 @@ fn a_turn_reports_an_axis_side_once_and_a_whole_turn_no_ends() {
         the(&fate.modified, ElementKind::Vertex);
         the(&fate.generated, ElementKind::Edge);
         assert_eq!(fate.generated.len(), 1);
+    }
+    // Raw, a whole turn's ends, where OCCT gives one in the result, are their starts: the
+    // seam, and each vertex off the axis.
+    let raw = raw_edge(&whole, 2);
+    let ends: Vec<_> = raw
+        .generated
+        .iter()
+        .filter(|r| r.element.kind == ElementKind::Edge)
+        .copied()
+        .collect();
+    assert_eq!(ends, raw.modified, "the seam's raw end");
+    for k in [2, 3] {
+        let raw = raw_vertex(&whole, k);
+        let ends: Vec<_> = raw
+            .generated
+            .iter()
+            .filter(|r| r.element.kind == ElementKind::Vertex)
+            .copied()
+            .collect();
+        assert_eq!(ends, raw.modified, "point {k}'s raw end");
     }
     assert_history(&whole, SweepKind::WholeTurn);
     // Off the axis, a whole turn's slanted side sweeps a cone and starts at its seam too.

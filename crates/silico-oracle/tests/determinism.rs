@@ -28,7 +28,7 @@ use silico_core::recompute::{FeatureOutcome, Recompute};
 use silico_core::views::NAMED_VIEWS;
 use silico_oracle::measures::{self, Answer};
 use silico_oracle::{Case, features, generate, load, silico::build_with_history};
-use silico_protocol::Projection;
+use silico_protocol::{Projection, SweepKind};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 const REFERENCE: &str = concat!(
@@ -396,4 +396,184 @@ fn each_baseless_lofts_paired_history_is_the_one_the_bridge_reported_before() {
         });
         assert_eq!(digest, want, "{name}");
     }
+}
+
+/// How a case's raw history is paired, for the proof below: a helix of so many turns, or a
+/// revolution of a profile's faces.
+enum Paired {
+    Helix(u32),
+    Revolution(SweepKind),
+}
+
+// #707: the helix's worker and the revolution's report facts only, and the core pairs them
+// (`History::paired_helix`, `History::paired_sweep`): a helix's edges' starts and ends and its
+// vertices' sides by turn, read off the result's topology, and an end that is its start
+// reported once. The pairs must be the history the bridge derived before: each baseless helix
+// and revolution case's history, as the core pairs and checks it, digests to the value the
+// committed reference held for it then, on every platform (the reference was recorded on the
+// Mac). Each helix's turns are its document's (whole turns, and one more for a part turn).
+#[test]
+fn each_baseless_helixs_and_revolutions_paired_history_is_the_one_the_bridge_reported_before() {
+    use Paired::{Helix, Revolution};
+    use SweepKind::{Turn, WholeTurn};
+    let dir = Path::new(CASES);
+    // Each case: its name, how it's paired, and the history digest the reference held before
+    // the core paired its history.
+    let before: [(&str, Paired, &str); 38] = [
+        (
+            "barrel_across_angle_0",
+            Revolution(WholeTurn),
+            "08c686e96c9577b7",
+        ),
+        ("draft_cone_seed", Revolution(WholeTurn), "1a9427e18624c2cb"),
+        (
+            "groove_360_one_side_xy_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_360_one_side_xz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_360_one_side_yz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_reversed_xy_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_reversed_xz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_reversed_yz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_xy_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_xz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_one_side_yz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_symmetric_xy_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_symmetric_xz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "groove_90_symmetric_yz_cylinder",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        ("hand_left", Helix(3), "d35c6a377136604b"),
+        ("hand_right", Helix(3), "d35c6a377136604b"),
+        ("hand_right_reversed", Helix(3), "d35c6a377136604b"),
+        ("quarter_turn", Helix(1), "45f282c9a06f4bc7"),
+        (
+            "rectangle_about_its_side_360_xy",
+            Revolution(WholeTurn),
+            "b548aa10b1629529",
+        ),
+        (
+            "rectangle_about_its_side_90_yz",
+            Revolution(Turn),
+            "7b7a10dfa86174a1",
+        ),
+        ("sphere", Revolution(WholeTurn), "f556752b9125bf9c"),
+        ("spring", Helix(4), "43119a47bcf201bd"),
+        ("spring_height_turns", Helix(4), "43119a47bcf201bd"),
+        ("spring_pitch_turns", Helix(4), "43119a47bcf201bd"),
+        ("square", Helix(4), "fc54a69e528ec6c6"),
+        ("testhelix_circle_q1", Helix(2), "39f669a7ca9b520f"),
+        ("testhelix_giant_0", Helix(2), "1cc1f2df3d415fbc"),
+        ("testhelix_giant_1", Helix(2), "1cc1f2df3d415fbc"),
+        ("testhelix_giant_2", Helix(2), "1cc1f2df3d415fbc"),
+        ("testhelix_helical_tube", Helix(3), "948e281a3f8c719f"),
+        ("testhelix_rectangle", Helix(3), "5709a16bd306dadb"),
+        ("thirty_turns", Helix(30), "32cde1943e28387b"),
+        (
+            "torus_360_one_side_xy",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+        (
+            "torus_360_one_side_xy_about_a_line",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+        (
+            "torus_360_one_side_xz",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+        (
+            "torus_360_one_side_xz_about_a_line",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+        (
+            "torus_360_one_side_yz",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+        (
+            "torus_360_one_side_yz_about_a_line",
+            Revolution(WholeTurn),
+            "673499aefde5371c",
+        ),
+    ];
+    let mut found = 0;
+    for cases in [
+        features::load(dir),
+        features::load_helices(dir),
+        features::load_drafts(dir),
+    ] {
+        let cases = cases.unwrap().unwrap();
+        let engine = Recompute::new(KernelPool::start());
+        let model = rebuild(&engine, cases.document.clone()).unwrap().unwrap();
+        for (name, paired, want) in &before {
+            let Some(case) = cases.cases.iter().find(|c| c.name == *name) else {
+                continue;
+            };
+            found += 1;
+            let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&case.feature) else {
+                panic!("{name} wasn't built");
+            };
+            let raw = built.history.as_ref().unwrap();
+            let paired = match paired {
+                Helix(turns) => raw.checked_helix(*turns),
+                Revolution(kind) => raw.checked_sweep(*kind),
+            }
+            .unwrap_or_else(|fault| panic!("{name}: {fault}"));
+            assert_ne!(&paired, raw, "{name}: its raw history is its pairs");
+            let digest = digest_json(&Fates {
+                inputs: &paired.inputs,
+                result: &paired.result,
+                ends: &paired.ends,
+            });
+            assert_eq!(digest, *want, "{name}");
+        }
+    }
+    assert_eq!(found, before.len(), "a case named isn't in the suites");
 }
