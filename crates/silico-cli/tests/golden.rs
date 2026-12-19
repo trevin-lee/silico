@@ -19,6 +19,11 @@ mod run;
 
 use std::process::{Command, Output, Stdio};
 
+use silico_core::document::FeatureId;
+use silico_core::pool::KernelPool;
+use silico_core::recompute::{Recompute, RunOutcome};
+use silico_core::sketch::SketchWorker;
+
 /// The golden models, by file name.
 const MODELS: [&str; 6] = [
     "chamfered-box.silico",
@@ -1164,6 +1169,60 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
     //   point, flat triangles with no degenerate edge), 12 edges (four sides and eight to
     //   the points), and 6 vertices. A sketch on its lower wall by the wall's name, both its
     //   ends (Fable, 2026-12-13, N14).
+    // The loft's other name forms (LO-22), each held by a feature that stores it, so it's
+    // read, found, and rebuilt:
+    // - the cube, a square of side 10 about (0, -40) on XY lofted ruled to itself 10 above:
+    //   1000, area 600, centre (0, -40, 5), 6 faces, 12 edges, 8 vertices. A sketch on its
+    //   front wall by the wall's name between two face sections, its two curves; and a
+    //   chamfer, 2 each way, of its side edge at (-5, -45) by its two corners, which takes
+    //   off the prism of the triangle (-5, -45), (-3, -45), (-5, -43), 2 x 10 = 20, centred
+    //   (-13/3, -133/3, 5): 980, centre ((0 + 20 13/3) / 980, (-40000 + 20 133/3) / 980, 5)
+    //   = (13/147, -5867/147, 5), area 600 less 2 x 20 from its sides and 2 x 2 from its
+    //   ends, plus the chamfer's 10 x 2 sqrt 2: 556 + 20 sqrt 2; 7 faces, 15 edges, 10
+    //   vertices;
+    // - the box, a square of side 10 about (-40, 0) at 0, 10, and 20, ruled, the top's side
+    //   at x -35 split at (-35, 0) by a fifth point: the ray through that point cuts the
+    //   lower squares' side there too, so the lower span's two walls on that side join the
+    //   same two curves and are alike, each named by the causes of the columns it lies
+    //   between, walked counter-clockwise about +Z (the corner at (-35, -5), its cause the
+    //   first square's; the split, the top's fifth point, the first section with a point in
+    //   that column; the corner at (-35, 5)); a sketch on each half. 2000, area 1000, centre
+    //   (-40, 0, 10); 5 walls a span and two ends, 12 faces; 5 section edges a section and 5
+    //   side edges a span, 25 edges; 15 vertices. Its two side edges at the split, below
+    //   from cut point to cut point (its cause and the two cut curves) and above from the
+    //   cut curve to the top's point (the corner first, its role), lie between coplanar
+    //   walls, so no fillet or chamfer takes them (OCCT's corner too shallow), and a plane
+    //   square to one or about one wants a line or a circle, where a loft's side edge is a
+    //   Bezier: those two forms are pinned in the box's element map, below;
+    // - a chamfer, 0.5 each way, of the double pyramid's side edge from its lower point to
+    //   the corner at (35, -5, 10), the apex first. Its two walls there, 2y + z = 0 and
+    //   2x + z = 0 about (40, 0, 0), and the edge along (-1, -1, 2): the lines in them 0.5
+    //   from the edge lie in the plane s = (x - 40) + y + z = k, the edge's points at s = 0
+    //   and the rest of the solid above, with k = 0.5 (5, -1, 2) . (1, 1, 1) / sqrt 30 =
+    //   3/sqrt 30. The cap s <= k is cut off, its vertices the edge's ends and the hexagon
+    //   where s = k meets the edges from them: from the lower point, k/10 of the way to
+    //   (45, -5, 10) and (35, 5, 10) and k/20 to (45, 5, 10); from the corner, k along
+    //   +x and +y and k/20 of the way to the upper point. From the lower point, the cap is
+    //   the pyramids over the hexagon (in u = -x' - y' + 2z, v = x' - y', x' = x - 40, from
+    //   (k/2, 0) to (30 + k/2, 0), its sides at v = +-k from u = 2k to 30 - k: area
+    //   (60 - 3k) k / sqrt 12, k/sqrt 3 away) and over the two upper walls' triangles at the
+    //   corner (each k^2 sqrt 5 / 8, 4 sqrt 5 away): (1/3)((10 - k/2) k^2 + 5 k^2) =
+    //   5 k^2 - k^3/6, so the volume is 2000/3 - 3/2 + sqrt 30/200 = 665.194052795. Each
+    //   pyramid's centroid is 3/4 of the way to its base's: the hexagon's at u =
+    //   (450 - 7.5k - 0.75k^2) / (30 - 1.5k), v = 0, the triangles' at the corner plus
+    //   k (5/12, 1/12, 1/6) and k (1/12, 5/12, 1/6); so the centre, by moments, is
+    //   (40.005332905, 0.005332905, 10.010665810). Its area: 200 sqrt 5 less the cap's
+    //   walls (two quadrilaterals, 25 sqrt 5 (1 - (1 - k/10)^2) each, and four triangles,
+    //   k^2 sqrt 5 / 8 each: 10 sqrt 5 k in all) plus the hexagon: 444.193172145. Its box
+    //   rises to the hexagon's lowest point, z = k/2; 9 faces, 17 edges, 10 vertices
+    //   (silico-kernel's loft_documents.rs, by half-spaces, has the same);
+    // - the cone, a circle r 5 about (-40, -40) lofted ruled to a point 12 above: 100 pi,
+    //   area 25 pi + 5 pi sqrt(5^2 + 12^2) = 90 pi, centre a quarter of the way up, z 3;
+    //   2 faces, 3 edges (the circle, the seam, and the degenerate edge at the apex), 2
+    //   vertices. No feature that builds can hold its degenerate edge (it has no length:
+    //   OCCT fillets and chamfers none, Silico refusing them as degenerate, and a plane
+    //   wants a line or a circle), so that form is pinned in the cone's element map, below,
+    //   with every other name it has.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../silico-core/tests/contract/naming-scheme-10.silico");
     let committed = std::fs::read_to_string(&fixture).unwrap();
@@ -1258,6 +1317,128 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
             .count(),
         1
     );
+    // The new solids' fingerprints, each by hand (above).
+    let measured = |id: &str,
+                    volume: f64,
+                    area: f64,
+                    center: [f64; 3],
+                    bbox: [f64; 6],
+                    counts: (u64, u64, u64)| {
+        let held = fingerprint(id);
+        near(&held["volume"], volume, &format!("{id}'s volume"));
+        near(&held["area"], area, &format!("{id}'s area"));
+        for (axis, hand) in center.into_iter().enumerate() {
+            near(&held["center"][axis], hand, &format!("{id}'s centre"));
+        }
+        for (place, hand) in bbox.into_iter().enumerate() {
+            near(&held["bbox"][place], hand, &format!("{id}'s box"));
+        }
+        assert_eq!(
+            (
+                held["faces"].as_u64(),
+                held["edges"].as_u64(),
+                held["vertices"].as_u64()
+            ),
+            (Some(counts.0), Some(counts.1), Some(counts.2)),
+            "{id}"
+        );
+    };
+    let cube_box = [-5.0, -45.0, 0.0, 5.0, -35.0, 10.0];
+    measured(
+        "k0000004",
+        1000.0,
+        600.0,
+        [0.0, -40.0, 5.0],
+        cube_box,
+        (6, 12, 8),
+    );
+    measured(
+        "c0000001",
+        980.0,
+        556.0 + 20.0 * 2f64.sqrt(),
+        [13.0 / 147.0, -5867.0 / 147.0, 5.0],
+        cube_box,
+        (7, 15, 10),
+    );
+    measured(
+        "k0000005",
+        2000.0,
+        1000.0,
+        [-40.0, 0.0, 10.0],
+        [-45.0, -5.0, 0.0, -35.0, 5.0, 20.0],
+        (12, 25, 15),
+    );
+    // The double pyramid's chamfer: k = 3/sqrt 30, the cap 5 k^2 - k^3/6 off, its centre by
+    // the moments of the three pyramids from the lower point (above).
+    let k = 3.0 / 30f64.sqrt();
+    let cap = 5.0 * k * k - k * k * k / 6.0;
+    let over_hexagon = (10.0 - k / 2.0) * k * k / 3.0;
+    let over_triangles = 2.0 * 2.5 * k * k / 3.0;
+    let along = (450.0 - 7.5 * k - 0.75 * k * k) / (30.0 - 1.5 * k);
+    let hexagon = [(2.0 * k - along) / 6.0, (k + along) / 3.0];
+    let triangles = [-5.0 + k / 4.0, 10.0 + k / 6.0];
+    let moment =
+        |axis: usize| 0.75 * (over_hexagon * hexagon[axis] + over_triangles * triangles[axis]);
+    let left = 2000.0 / 3.0 - cap;
+    assert!((left - (2000.0 / 3.0 - 1.5 + 30f64.sqrt() / 200.0)).abs() < 1e-12);
+    let across = -moment(0) / left;
+    measured(
+        "c0000002",
+        left,
+        200.0 * 5f64.sqrt() - 10.0 * 5f64.sqrt() * k + (60.0 - 3.0 * k) * k / 12f64.sqrt(),
+        [
+            40.0 + across,
+            across,
+            (2000.0 / 3.0 * 10.0 - moment(1)) / left,
+        ],
+        [35.0, -5.0, k / 2.0, 45.0, 5.0, 20.0],
+        (9, 17, 10),
+    );
+    let pi = std::f64::consts::PI;
+    measured(
+        "k0000006",
+        100.0 * pi,
+        90.0 * pi,
+        [-40.0, -40.0, 3.0],
+        [-45.0, -45.0, 0.0, -35.0, -35.0, 12.0],
+        (2, 3, 2),
+    );
+    // Each form held where it's stored, once: a wall between two face sections, its two
+    // curves; the alike walls, each by its two causes in the walk's order and its curves; a
+    // side edge from corner to corner, and one from an apex to a corner, the apex first.
+    let cube_wall =
+        "k0000004.loft.Face(G s0000010.sketch.Edge.na000001, G s0000011.sketch.Edge.na000001)";
+    let lower_half = "k0000005.loft.Face(G s0000013.sketch.Vertex.pa000002, G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)";
+    let upper_half = "k0000005.loft.Face(G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Vertex.pa000003, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)";
+    for face in [cube_wall, lower_half, upper_half] {
+        assert_eq!(
+            committed
+                .matches(&format!("\"plane\": {{\"face\": \"{face}\""))
+                .count(),
+            1,
+            "{face}"
+        );
+    }
+    for (base, edge) in [
+        (
+            "k0000004",
+            "k0000004.loft.Edge(G s0000010.sketch.Vertex.pa000001, G s0000011.sketch.Vertex.pa000001)",
+        ),
+        (
+            "k0000003",
+            "k0000003.loft.Edge(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Vertex.pa000001)",
+        ),
+    ] {
+        assert_eq!(
+            committed
+                .matches(&format!(
+                    "\"base\": \"{base}\",\n      \"edges\": [\n        \"{edge}\"\n      ]"
+                ))
+                .count(),
+            1,
+            "{edge}"
+        );
+    }
 
     // The plane through three of the circle's cut points names each by its column's cause, the
     // earlier square's corner (its point ID ties with the later square's, so the least
@@ -1358,6 +1539,87 @@ fn the_document_saved_under_naming_scheme_10_rebuilds_with_every_name_finding_it
             && out.contains(r#""feature":"s0000009""#)
             && out.contains(r#""total":1"#),
         "{out}"
+    );
+    // An alike wall's causes are written in the walk's order, not the builder's (by
+    // section): the upper half's, the split's point on the top then the corner on the first
+    // square, written the builder's way names nothing, a `reference_broken` of the sketch on
+    // it.
+    let builders = committed.replacen(
+        upper_half,
+        "k0000005.loft.Face(G s0000013.sketch.Vertex.pa000003, G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)",
+        1,
+    );
+    assert_ne!(builders, committed);
+    std::fs::write(&file, &builders).unwrap();
+    let broken = silico(&scratch, &["check", "--json"], &file);
+    let out = String::from_utf8_lossy(&broken.stdout);
+    assert_eq!(broken.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(r#""code":"reference_broken""#)
+            && out.contains(r#""feature":"s0000017""#)
+            && out.contains(r#""total":1"#),
+        "{out}"
+    );
+
+    // The forms no feature can hold, in the element maps of the model rebuilt on the real
+    // kernel and sketch workers: the box's two side edges at the split, and the degenerate
+    // edge at the cone's apex, by the apex and its one wall, the wall's whole name a source,
+    // with every other name the cone has, by hand (N14).
+    let exe = Path::new(env!("CARGO_BIN_EXE_silico"));
+    let kernel = KernelPool::start_workers(&exe.with_file_name("silico-kernel-worker"), 1).unwrap();
+    let sketches = SketchWorker::start_worker(&exe.with_file_name("silico-sketch-worker")).unwrap();
+    let engine = Recompute::new(kernel).with_sketches(sketches);
+    let checked = silico_core::command::gate(committed.as_bytes()).unwrap();
+    let model = match engine.start(checked).wait_timeout(run::left()) {
+        Ok(Ok(RunOutcome::Published(model))) => model,
+        Ok(other) => panic!("not published: {other:?}"),
+        Err(_) => panic!("the rebuild didn't finish"),
+    };
+    let names_of = |id: &str| {
+        let mut named: Vec<String> = model
+            .element_map(&FeatureId::new(id).unwrap())
+            .unwrap()
+            .iter()
+            .flat_map(|(_, names)| names.iter().map(|name| name.to_string()))
+            .collect();
+        named.sort();
+        named
+    };
+    let boxed = names_of("k0000005");
+    assert_eq!(boxed.len(), 12 + 25 + 15);
+    for edge in [
+        // Below the split, from cut point to cut point: its cause, the top's point, then the
+        // two curves it cuts, by section.
+        "k0000005.loft.Edge(G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)",
+        // Above it, from the middle square's cut curve to the top's point, the corner first.
+        "k0000005.loft.Edge(G s0000015.sketch.Vertex.pa000005, G s0000014.sketch.Edge.na000002)",
+    ] {
+        assert_eq!(
+            boxed.iter().filter(|name| *name == edge).count(),
+            1,
+            "{edge}: {boxed:#?}"
+        );
+    }
+    let named = names_of("k0000006");
+    let apex = "G s0000019.sketch.Vertex.pp000001";
+    let circle = "G s0000018.sketch.Edge.ca000001";
+    let vertex = "G s0000018.sketch.Vertex(U s0000018.sketch.Edge.ca000001)";
+    let wall = format!("k0000006.loft.Face({apex}, {circle})");
+    let degenerate = format!("k0000006.loft.Edge({apex}, G {wall})");
+    let mut hand = vec![
+        "k0000006.loft.Face(M s0000018.sketch.Face1)".to_owned(),
+        wall.clone(),
+        format!("k0000006.loft.Edge({circle})"),
+        format!("k0000006.loft.Edge({apex}, {vertex})"),
+        degenerate.clone(),
+        format!("k0000006.loft.Vertex({apex})"),
+        format!("k0000006.loft.Vertex({vertex})"),
+    ];
+    hand.sort();
+    assert_eq!(named, hand);
+    assert_eq!(
+        degenerate,
+        "k0000006.loft.Edge(G s0000019.sketch.Vertex.pp000001, G k0000006.loft.Face(G s0000019.sketch.Vertex.pp000001, G s0000018.sketch.Edge.ca000001))"
     );
 }
 
