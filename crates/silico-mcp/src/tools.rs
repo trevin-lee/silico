@@ -5,10 +5,10 @@
 //! since MCP checks `structuredContent`, the whole envelope, against it.
 
 use serde_json::{Map, Value, json};
+use silico_core::Error;
 use silico_core::command::Command;
 use silico_core::command::wire::{self, COMMANDS};
 use silico_core::worker::SILICO_BUG;
-use silico_core::Error;
 
 /// The JSON Schema dialect of every schema here, as the core's snapshots are.
 pub const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
