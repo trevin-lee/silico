@@ -106,7 +106,7 @@ fn a_unit_after_a_name_pi_or_a_unit_is_refused_at_its_column() {
     );
     assert_eq!(
         unread("=pi mm"),
-        "\"=pi mm\" can't be read at column 4: a unit after pi: write (pi) mm"
+        "\"=pi mm\" can't be read at column 4: a unit after pi: write pi * 1 mm"
     );
     assert_eq!(
         unread("=1 mm mm"),
@@ -117,55 +117,80 @@ fn a_unit_after_a_name_pi_or_a_unit_is_refused_at_its_column() {
 }
 
 /// The grammar's words are matched exactly, in lower case; a reserved word anywhere else,
-/// or in any other case, is refused saying what it is.
+/// or in any other case, is refused saying what it is, or by its place (section 4.1, Fable,
+/// 2026-12-19): a kept word or a word in another case anywhere, the reserved row, its
+/// suggestion its own or its lower case; a lower-case unit word where a value should be,
+/// the reserved row with none; a lower-case function's name with no `(`, its arguments
+/// missing; anything else by its place.
 #[test]
 fn reserved_words_are_refused_saying_what_they_are() {
-    for (source, message) in [
+    for (source, message, suggestion) in [
         (
             "=SIN(30 deg)",
-            "\"=SIN(30 deg)\" reads SIN at column 1, which is reserved (the function sin, \
-             written in lower case)",
+            "\"=SIN(30 deg)\" reads SIN at column 1, which is reserved (a function)",
+            Some("write sin"),
         ),
         (
             "=PI",
-            "\"=PI\" reads PI at column 1, which is reserved (the constant pi, written in \
-             lower case)",
+            "\"=PI\" reads PI at column 1, which is reserved (the constant pi)",
+            Some("write pi"),
         ),
         (
             "=2 MM",
-            "\"=2 MM\" reads MM at column 3, which is reserved (the unit mm, written in lower \
-             case)",
+            "\"=2 MM\" reads MM at column 3, which is reserved (a unit)",
+            Some("write mm"),
         ),
         (
             "=e",
-            "\"=e\" reads e at column 1, which is reserved (not a constant: write exp(1))",
+            "\"=e\" reads e at column 1, which is reserved (not a constant)",
+            Some("write exp(1)"),
         ),
         (
             "=2 * tau",
-            "\"=2 * tau\" reads tau at column 5, which is reserved (not a constant: write 2 * \
-             pi)",
+            "\"=2 * tau\" reads tau at column 5, which is reserved (not a constant)",
+            Some("write 2 * pi"),
         ),
         (
             "=2 * mm",
-            "\"=2 * mm\" reads mm at column 5, which is reserved (the unit mm, which follows a \
-             number or a closing parenthesis)",
+            "\"=2 * mm\" reads mm at column 5, which is reserved (a unit)",
+            None,
         ),
         (
             "=sin + 1",
-            "\"=sin + 1\" reads sin at column 1, which is reserved (the function sin, which \
-             takes its arguments in parentheses: sin(…))",
+            "\"=sin + 1\" can't be read at column 1: sin without its arguments: write sin(…)",
+            None,
         ),
         (
             "=a mod 2",
-            "\"=a mod 2\" reads mod at column 3, which is reserved (kept for a remainder, \
-             which the language hasn't)",
+            "\"=a mod 2\" reads mod at column 3, which is reserved (kept for later)",
+            None,
         ),
         (
             "=2e",
-            "\"=2e\" reads e at column 2, which is reserved (not a constant: write exp(1))",
+            "\"=2e\" reads e at column 2, which is reserved (not a constant)",
+            Some("write exp(1)"),
+        ),
+        // A kept word in another case is the kept word, its suggestion its own.
+        (
+            "=TAU",
+            "\"=TAU\" reads TAU at column 1, which is reserved (not a constant)",
+            Some("write 2 * pi"),
+        ),
+        // By its place: pi and a function's name where an operator should be.
+        (
+            "=(1) pi",
+            "\"=(1) pi\" can't be read at column 5: pi where an operator should be",
+            None,
+        ),
+        (
+            "=2 sin(30 deg)",
+            "\"=2 sin(30 deg)\" can't be read at column 3: sin where an operator should be",
+            None,
         ),
     ] {
-        assert_eq!(unread(source), message, "{source}");
+        let error = Expression::parse(source).unwrap_err();
+        assert_eq!(error.message(), message, "{source}");
+        assert_eq!(error.suggestion(), suggestion, "{source}");
     }
 }
 
@@ -203,46 +228,43 @@ fn reading_refusals_are_section_4_1s() {
     );
     assert_eq!(
         unread("=1 +"),
-        "\"=1 +\" can't be read at column 4: a value missing at the end"
+        "\"=1 +\" can't be read at column 4: nothing after +"
     );
     assert_eq!(
         unread("=1)"),
-        "\"=1)\" can't be read at column 2: a closing parenthesis with none open"
+        "\"=1)\" can't be read at column 2: a ) with nothing open"
     );
     assert_eq!(
         unread("=* 2"),
-        "\"=* 2\" can't be read at column 1: * where a value must be"
+        "\"=* 2\" can't be read at column 1: * where a value should be"
     );
     assert_eq!(
         unread("=+2"),
-        "\"=+2\" can't be read at column 1: + where a value must be"
+        "\"=+2\" can't be read at column 1: + where a value should be"
     );
     assert_eq!(
         unread("=2 width"),
-        "\"=2 width\" can't be read at column 3: width after a value, with no operator \
-         between them"
+        "\"=2 width\" can't be read at column 3: width where an operator should be"
     );
     assert_eq!(
         unread("=1.5.3"),
-        "\"=1.5.3\" can't be read at column 4: the number .3 after a value, with no \
-         operator between them"
+        "\"=1.5.3\" can't be read at column 4: the number .3 where an operator should be"
     );
     assert_eq!(
         unread("=a.b"),
-        "\"=a.b\" can't be read at column 2: a point that starts no number: write 0.5 for \
-         a half"
+        "\"=a.b\" can't be read at column 2: a point that starts no number"
     );
     assert_eq!(
         unread("=atan2(1)"),
-        "\"=atan2(1)\" can't be read at column 1: atan2 takes 2 arguments, not 1"
+        "\"=atan2(1)\" can't be read at column 1: atan2 takes 2 arguments, and has 1"
     );
     assert_eq!(
         unread("=min(1)"),
-        "\"=min(1)\" can't be read at column 1: min takes 2 or more arguments, not 1"
+        "\"=min(1)\" can't be read at column 1: min takes 2 or more arguments, and has 1"
     );
     assert_eq!(
         unread("=sin()"),
-        "\"=sin()\" can't be read at column 1: sin takes 1 argument, not 0"
+        "\"=sin()\" can't be read at column 1: sin takes 1 argument, and has 0"
     );
     assert_eq!(
         unread("width"),
@@ -453,7 +475,7 @@ fn a_bare_literal_takes_a_plain_length_or_angle_beside_it() {
     );
     assert_eq!(
         refused("=sqrt(width^2 + 9)").message(),
-        "\"=sqrt(width^2 + 9)\" adds a number with no unit to an area at column 14"
+        "\"=sqrt(width^2 + 9)\" adds a number with no unit to a quantity in mm^2 at column 14"
     );
     assert_eq!(
         refused("=width - 2 * 4").message(),
@@ -469,8 +491,8 @@ fn a_bare_literal_takes_a_plain_length_or_angle_beside_it() {
     );
     assert_eq!(
         refused("=atan2(width * width, 1)").message(),
-        "\"=atan2(width * width, 1)\" takes the atan2 of an area and a number with no unit \
-         at column 1"
+        "\"=atan2(width * width, 1)\" takes the atan2 of a quantity in mm^2 and a number \
+         with no unit at column 1"
     );
 }
 
@@ -792,7 +814,7 @@ fn a_result_has_exactly_its_fields_kind() {
 
     assert_eq!(
         unsettled("=width * d", Field::Length, "extent.length").message(),
-        "\"=width * d\" is an area, and extent.length is a length"
+        "\"=width * d\" is a quantity in mm^2, and extent.length is a length"
     );
     assert_eq!(
         unsettled("=theta", Field::Length, "extent.length").message(),
@@ -966,12 +988,13 @@ fn a_unit_power_reaches_i32s_largest_exponent() {
     );
 }
 
-/// A result of length cubed is a volume, and a name no parameter has suggests adding one.
+/// A result of length cubed is a quantity in mm^3, never "a volume" (section 4), and a name
+/// no parameter has suggests adding one.
 #[test]
-fn a_volume_and_an_unknown_names_suggestion_are_worded() {
+fn a_length_cubed_and_an_unknown_names_suggestion_are_worded() {
     assert_eq!(
         unsettled("=d * d * d", Field::Length, "x").message(),
-        "\"=d * d * d\" is a volume, and x is a length"
+        "\"=d * d * d\" is a quantity in mm^3, and x is a length"
     );
     assert_eq!(
         refused("=v").suggestion(),
@@ -1031,13 +1054,18 @@ fn a_unit_word_before_a_power_is_refused_as_reading_two_ways() {
 fn log_is_reserved_pointing_to_ln_and_log10() {
     for (source, word) in [("=log(3)", "log"), ("=LOG(3)", "LOG"), ("=2 * Log", "Log")] {
         let column = source.find(word).unwrap();
+        let error = Expression::parse(source).unwrap_err();
         assert_eq!(
-            unread(source),
+            error.message(),
             format!(
-                "{} reads {word} at column {column}, which is reserved (not a function: write \
-                 ln for the natural log, or log10 for base 10)",
+                "{} reads {word} at column {column}, which is reserved (not a function)",
                 serde_json::to_string(source).unwrap()
             )
+        );
+        assert_eq!(
+            error.suggestion(),
+            Some("write ln for the natural log, or log10 for base 10"),
+            "{source}"
         );
     }
     assert!(silico_core::expr::is_reserved("log"));
@@ -1046,7 +1074,7 @@ fn log_is_reserved_pointing_to_ln_and_log10() {
 
 /// A name before `(` is a call of no function, or a product missing its `*` (Fable,
 /// 2026-12-17), refused at the name with every function's name; `pi`, a number, a unit, or
-/// a `)` before `(` is still a value with no operator.
+/// a `)` before `(` is `( where an operator should be` (section 4.1).
 #[test]
 fn a_name_called_as_a_function_is_refused_with_the_functions() {
     let functions = "sin, cos, tan, asin, acos, atan, atan2, sqrt, abs, min, max, floor, ceil, \
@@ -1081,8 +1109,85 @@ fn a_name_called_as_a_function_is_refused_with_the_functions() {
         assert_eq!(
             unread(source),
             format!(
-                "{} can't be read at column {column}: ( after a value, with no operator \
-                 between them",
+                "{} can't be read at column {column}: ( where an operator should be",
+                serde_json::to_string(source).unwrap()
+            ),
+            "{source}"
+        );
+    }
+}
+
+/// Section 4's `{value}`, by hand: a length as the document writes a length, then ` mm`;
+/// an angle likewise, then `°`; a number as its shortest round trip; anything else as its
+/// shortest round trip, then its unit; a length or an angle past what the document holds
+/// as its shortest round trip, then ` mm` or `°`.
+#[test]
+fn values_in_refusals_are_written_as_section_4_spells_them() {
+    // 10 / 3 mm is 3.3333333333333335 as an f64; the document writes it to 6 decimals.
+    let third = [("w", Quantity::length(10.0 / 3.0))];
+    let error = Expression::parse("=w")
+        .unwrap()
+        .settle(&third[..], Field::Angle, "x")
+        .unwrap_err();
+    assert_eq!(error.message(), "\"=w\" is a length, and x is an angle");
+    assert_eq!(
+        error.cause(),
+        Some("\"=w\" is 3.333333 mm, from w = 3.333333 mm")
+    );
+
+    // An angle with `°` and no space: theta is 30, so theta * 2 is 60.
+    let error = unsettled("=theta * 2", Field::Length, "x");
+    assert_eq!(
+        error.message(),
+        "\"=theta * 2\" is an angle, and x is a length"
+    );
+    assert_eq!(
+        error.cause(),
+        Some("\"=theta * 2\" is 60°, from theta = 30°")
+    );
+
+    // 40 mm by 40 mm is 1600 mm^2.
+    let error = unsettled("=width * d", Field::Count, "x");
+    assert_eq!(
+        error.message(),
+        "\"=width * d\" is a quantity in mm^2, and x is a number with no unit"
+    );
+    assert_eq!(
+        error.cause(),
+        Some("\"=width * d\" is 1600 mm^2, from width = 40 mm, d = 40 mm")
+    );
+
+    // i64::MAX nanodegrees is about 9.2e9 degrees, so 1e20 degrees is past it.
+    assert_eq!(
+        unsettled("=1e20 deg", Field::Angle, "x").message(),
+        "\"=1e20 deg\" is 1e20°, beyond what x can hold"
+    );
+
+    // A base of 0 mm to -1 is outside `^`'s domain, the base written with its unit; the `^`
+    // is at column 8.
+    assert_eq!(
+        refused("=(0 mm) ^ -1").message(),
+        "\"=(0 mm) ^ -1\" raises 0 mm to -1 at column 8, outside its domain"
+    );
+}
+
+/// `nothing after {token}`, the token before the end (section 4.1): an operator, an opening
+/// parenthesis, a comma, a `^`, or a unary minus.
+#[test]
+fn a_text_ending_where_a_value_should_be_names_the_token_before_it() {
+    for (source, column, token) in [
+        ("=1 -", 4, "-"),
+        ("=2 *  ", 6, "*"),
+        ("=(", 2, "("),
+        ("=max(1,", 7, ","),
+        ("=2 ^", 4, "^"),
+        ("=-", 2, "-"),
+        ("=1 / -", 6, "-"),
+    ] {
+        assert_eq!(
+            unread(source),
+            format!(
+                "{} can't be read at column {column}: nothing after {token}",
                 serde_json::to_string(source).unwrap()
             ),
             "{source}"

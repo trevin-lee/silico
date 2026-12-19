@@ -6,7 +6,7 @@ use crate::document::json::unseen;
 use crate::{Error, ErrorCode};
 
 use super::lex::{PLAIN_CHARACTERS, SIGNIFICANT_DIGITS};
-use super::words::Function;
+use super::words::{Function, Reserved};
 use super::{MAX_BYTES, MAX_DEPTH};
 
 /// A refusal of the text, before any value: what [`super::Expression::parse`] returns,
@@ -19,11 +19,11 @@ pub(crate) enum Refusal {
     Token { column: usize, what: String },
     /// A parenthesis opened at `column` and never closed.
     Unclosed { column: usize },
-    /// A reserved word where it can't be, as written, and what it is.
+    /// A reserved word where it can't be, as written, and which it is.
     Reserved {
         word: String,
         column: usize,
-        what: String,
+        reserved: Reserved,
     },
     /// A name read as a function's, before `(`, that no function has.
     NoFunction { name: String, column: usize },
@@ -80,9 +80,16 @@ impl Refusal {
                 format!("{quoted} can't be read at column {column}: an unclosed parenthesis"),
                 Some(format!("close the parenthesis at column {column}")),
             ),
-            Refusal::Reserved { word, column, what } => (
-                format!("{quoted} reads {word} at column {column}, which is reserved ({what})"),
-                None,
+            Refusal::Reserved {
+                word,
+                column,
+                reserved,
+            } => (
+                format!(
+                    "{quoted} reads {word} at column {column}, which is reserved ({})",
+                    reserved.what()
+                ),
+                reserved.suggestion(&word),
             ),
             Refusal::NoFunction { name, column } => {
                 let functions = crate::listed(&Function::ALL.map(|f| f.name().to_owned()));
