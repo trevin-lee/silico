@@ -570,6 +570,13 @@ fn a_hole_whose_diameter_has_no_value_says_its_heads_own_refusals_but_not_its_wi
     );
     assert_eq!(errors.len(), 1, "{errors:#?}");
     r_refused(&errors[0]);
+    // So is a countersink 0 across (the tests review's proof, #749, round 2).
+    let errors = refused(
+        &[R_REFUSED],
+        &drilled("\"=r\"", &crate::holes::countersink("0", "90"), &through),
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    r_refused(&errors[0]);
 }
 
 #[test]

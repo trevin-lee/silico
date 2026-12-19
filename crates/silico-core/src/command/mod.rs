@@ -533,8 +533,8 @@ fn formatted(
 /// none, section 6.4), and its fingerprint, if stored; its note, if any, on the line after;
 /// for a sketch, its points, curves, and constraints after that, a line each as the file
 /// writes them, and for a fillet or chamfer, its edges, a line each; and the bodies the
-/// timeline ends with. Nothing is aligned in columns, so an edit to one feature, one of a sketch's
-/// elements, or one edge, changes its lines alone.
+/// timeline ends with. Nothing is aligned in columns, so an edit to one feature, one of a
+/// sketch's elements, or one edge, changes its lines alone.
 pub fn outline(document: &Document) -> String {
     // Every field taken apart, so one added to a document or a feature is a compile error
     // here until the outline says it or says why not: what it leaves out, `git diff`

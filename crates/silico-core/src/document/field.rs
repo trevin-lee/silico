@@ -415,6 +415,17 @@ pub(crate) enum Outcome {
     Unread,
 }
 
+impl Outcome {
+    /// Whether the field holds a value: only a settled expression gives one; every other
+    /// leaves the reader's 0, which no check may judge (section 5.1).
+    pub(crate) fn has_value(&self) -> bool {
+        match self {
+            Self::Settled { .. } => true,
+            Self::Refused(_) | Self::Broken { .. } | Self::Unread => false,
+        }
+    }
+}
+
 /// The document's parameters as the expressions of its features read them: every name, and
 /// the values the gate worked out, by name ([`Known`], the parameters' own), and the names
 /// as a set, to find one no parameter has.
@@ -461,9 +472,10 @@ pub(crate) fn broken(text: &str, name: &str, scope: &(impl Scope + ?Sized)) -> E
     }
 }
 
-/// The cause a refusal of a field `text`'s expression gave is told ([`Outcome::Settled`]):
-/// the expression, its value `quantity` before rounding, and the parameters it read over
-/// `scope`, with theirs (section 4.3's last row); none if it read none.
+/// The cause told with a refusal at a field whose expression `text` evaluated to
+/// `quantity` before rounding ([`Outcome::Settled`]): the expression, that value, and each
+/// parameter it read over `scope` with its value (section 4.3's last row); none if it read
+/// none.
 pub(crate) fn cause(
     text: &str,
     quantity: Quantity,

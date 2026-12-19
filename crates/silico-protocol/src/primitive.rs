@@ -150,8 +150,9 @@ impl Primitive {
     /// [`faults`](Self::faults), but a fault that one value's check finds by reading
     /// another (a cone's radius1 refused where radius2 is zero too) only where
     /// `has_value(other)`: a document's field whose expression gave no value holds a 0 that
-    /// is no value at all (docs/design/m7.0-parameters.md, section 5.1). Each value's own
-    /// check runs whatever `has_value` says.
+    /// is no value at all (docs/design/m7.0-parameters.md, section 5.1). `has_value` is
+    /// asked by the protocol's name for the value (`"radius2"`), as `name` is given it.
+    /// Each value's own check runs whatever `has_value` says.
     pub fn faults_where(
         &self,
         name: impl Fn(&'static str) -> &'static str,

@@ -247,7 +247,7 @@ fn gate(document: &Document) -> Result<Passed, Invalid> {
             .get(index)
             .into_iter()
             .flatten()
-            .filter(|(_, outcome)| !matches!(outcome, field::Outcome::Settled { .. }))
+            .filter(|(_, outcome)| !outcome.has_value())
             .map(|(path, _)| path.as_str())
             .collect();
         let has_value = |path: &str| !valueless.contains(&path);
@@ -1514,7 +1514,7 @@ pub(super) struct Problems {
     /// Each feature that holds an expression, by the label its refusals name it by, and what
     /// its expressions came to ([`judge_by`](Self::judge_by)).
     fields: BTreeMap<String, Judged>,
-    /// The parameters the features' expressions read, for the causes [`judged`](Self::judged)
+    /// The parameters the features' expressions read, for the causes [`told`](Self::told)
     /// tells: set once a feature holds an expression.
     scope: field::Owned,
     /// Whether a feature has a field whose expression gave no value: so each refusal is
@@ -1535,20 +1535,24 @@ struct Judged {
 impl Problems {
     pub(super) fn add(&mut self, error: impl FnOnce() -> Error) {
         if self.valueless {
-            if let Some(error) = self.judged(error()) {
-                self.total += 1;
-                if self.errors.len() < PROBLEMS_LISTED {
-                    self.errors.push(error);
-                }
+            // A field holds the reader's 0: each refusal is built to learn whether it's said,
+            // but only those listed are told their causes.
+            let error = error();
+            if self.dropped(&error) {
+                return;
+            }
+            self.total += 1;
+            if self.errors.len() < PROBLEMS_LISTED {
+                let error = self.told(error);
+                self.errors.push(error);
             }
             return;
         }
-        // No field holds the reader's 0, so every refusal is said: only those listed need
-        // their causes.
+        // No field holds the reader's 0, so every refusal is said: only those listed are
+        // built.
         self.total += 1;
-        if self.errors.len() < PROBLEMS_LISTED
-            && let Some(error) = self.judged(error())
-        {
+        if self.errors.len() < PROBLEMS_LISTED {
+            let error = self.told(error());
             self.errors.push(error);
         }
     }
@@ -1585,19 +1589,14 @@ impl Problems {
                 causes: BTreeMap::new(),
             };
             for (path, outcome) in outcomes {
-                match outcome {
-                    field::Outcome::Settled { quantity, .. } => {
-                        if let Some(text) = feature.expressions.get(path) {
-                            judged
-                                .causes
-                                .insert(path.clone(), (text.clone(), *quantity));
-                        }
-                    }
-                    field::Outcome::Refused(_)
-                    | field::Outcome::Broken { .. }
-                    | field::Outcome::Unread => {
-                        judged.valueless.push(path.clone());
-                    }
+                if !outcome.has_value() {
+                    judged.valueless.push(path.clone());
+                } else if let field::Outcome::Settled { quantity, .. } = outcome
+                    && let Some(text) = feature.expressions.get(path)
+                {
+                    judged
+                        .causes
+                        .insert(path.clone(), (text.clone(), *quantity));
                 }
             }
             self.valueless |= !judged.valueless.is_empty();
@@ -1605,34 +1604,41 @@ impl Problems {
         }
     }
 
-    /// `error` as it's said, if it is: none for a refusal at a field whose expression gave
-    /// no value, whose check read the reader's 0 where a value should be (that expression's
-    /// own refusal, or its parameter's, says why); every other refusal of the feature said,
-    /// so a refusal lists each at once (section 4); and one at a field an expression gave
-    /// with the expression's cause (section 4.3's last row), after the refusal's own cause
-    /// and `; ` where it has one (Fable, 2026-12-19). The join isn't idempotent, so each
-    /// refusal is judged once.
-    fn judged(&self, error: Error) -> Option<Error> {
+    /// Whether `error` goes unsaid: a refusal at a field whose expression gave no value,
+    /// whose check read the reader's 0 where a value should be (that expression's own
+    /// refusal, or its parameter's, says why). Every other refusal of the feature is said,
+    /// so a refusal lists each at once (section 4).
+    fn dropped(&self, error: &Error) -> bool {
         let (Some(feature), Some(parameter)) = (error.feature(), error.parameter()) else {
-            return Some(error);
+            return false;
         };
-        let Some(judged) = self.fields.get(feature) else {
-            return Some(error);
+        self.fields
+            .get(feature)
+            .is_some_and(|judged| judged.valueless.iter().any(|path| path == parameter))
+    }
+
+    /// `error` as it's told: at a field an expression gave, with the expression's cause
+    /// (section 4.3's last row), after the refusal's own cause and `; ` where it has one
+    /// (Fable, 2026-12-19). The join isn't idempotent, so each refusal is told once.
+    fn told(&self, error: Error) -> Error {
+        let (Some(feature), Some(parameter)) = (error.feature(), error.parameter()) else {
+            return error;
         };
-        if judged.valueless.iter().any(|path| path == parameter) {
-            return None;
-        }
-        let Some((text, quantity)) = judged.causes.get(parameter) else {
-            return Some(error);
+        let Some((text, quantity)) = self
+            .fields
+            .get(feature)
+            .and_then(|judged| judged.causes.get(parameter))
+        else {
+            return error;
         };
         let Some(cause) = field::cause(text, *quantity, &self.scope) else {
-            return Some(error);
+            return error;
         };
         let cause = match error.cause() {
             Some(own) => format!("{own}; {cause}"),
             None => cause,
         };
-        Some(error.with_cause(cause))
+        error.with_cause(cause)
     }
 
     fn into_result(self) -> Result<(), Invalid> {
