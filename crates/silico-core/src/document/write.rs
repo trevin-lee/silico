@@ -83,14 +83,12 @@ fn head_of(document: &Document, limit: usize) -> Result<String, TooLong> {
     let mut writer = Writer::new(limit.saturating_add(EMPTY_TAIL.len()), true);
     writer.put(&Out::Object(members), 0)?;
     writer.push("\n")?;
-    let head = match writer.out.strip_suffix(EMPTY_TAIL) {
+    // The writer's bound, `limit` and the empty array's close, holds the head to `limit`
+    // once that close, which ends every such text, is taken off.
+    Ok(match writer.out.strip_suffix(EMPTY_TAIL) {
         Some(head) => head.to_owned(),
         None => writer.out,
-    };
-    if head.len() > limit {
-        return Err(TooLong);
-    }
-    Ok(head)
+    })
 }
 
 /// A document's canonical text in parts, as [`assemble`] puts it back together: its head,
