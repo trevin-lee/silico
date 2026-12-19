@@ -50,15 +50,14 @@ impl Unit {
             .join(" ")
     }
 
-    /// The unit in words, as the refusals name it: `a length`, `an angle`, `an area`, `a
-    /// volume`, `a number with no unit`, or `a quantity in mm^-1`.
+    /// The unit in words, as the refusals name it (section 4's `{unit}`): `a length`, `an
+    /// angle`, `a number with no unit`, or `a quantity in mm^2`, `a quantity in mm^-1 deg`;
+    /// never an area or a volume.
     pub fn phrase(self) -> String {
         match (self.length, self.angle) {
             (0, 0) => "a number with no unit".to_owned(),
             (1, 0) => "a length".to_owned(),
             (0, 1) => "an angle".to_owned(),
-            (2, 0) => "an area".to_owned(),
-            (3, 0) => "a volume".to_owned(),
             _ => format!("a quantity in {}", self.symbol()),
         }
     }
@@ -241,22 +240,28 @@ impl Function {
     }
 }
 
-/// The words reserved for nothing yet (section 2.5), each with what it is.
-const KEPT: [(&str, &str); 10] = [
-    ("e", "not a constant: write exp(1)"),
+/// The words reserved for nothing yet (section 2.5), each with what it is and what to write
+/// instead, if anything (section 4.1).
+const KEPT: [Kept; 10] = [
+    ("e", "not a constant", Some("write exp(1)")),
     (
         "log",
-        "not a function: write ln for the natural log, or log10 for base 10",
+        "not a function",
+        Some("write ln for the natural log, or log10 for base 10"),
     ),
-    ("tau", "not a constant: write 2 * pi"),
-    ("true", "kept for truth values, which the language hasn't"),
-    ("false", "kept for truth values, which the language hasn't"),
-    ("if", "kept for conditions, which the language hasn't"),
-    ("and", "kept for conditions, which the language hasn't"),
-    ("or", "kept for conditions, which the language hasn't"),
-    ("not", "kept for conditions, which the language hasn't"),
-    ("mod", "kept for a remainder, which the language hasn't"),
+    ("tau", "not a constant", Some("write 2 * pi")),
+    ("true", "kept for later", None),
+    ("false", "kept for later", None),
+    ("if", "kept for later", None),
+    ("and", "kept for later", None),
+    ("or", "kept for later", None),
+    ("not", "kept for later", None),
+    ("mod", "kept for later", None),
 ];
+
+/// A word kept for nothing yet: the word in lower case, what it is, and what to write
+/// instead.
+type Kept = (&'static str, &'static str, Option<&'static str>);
 
 /// A reserved word, as `word` writes it in any case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,8 +269,9 @@ pub enum Reserved {
     Unit(UnitWord),
     Function(Function),
     Pi,
-    /// One of the words kept for nothing yet, with what it is.
-    Kept(&'static str, &'static str),
+    /// One of the words kept for nothing yet: in lower case, what it is, and what to write
+    /// instead.
+    Kept(&'static str, &'static str, Option<&'static str>),
 }
 
 impl Reserved {
@@ -282,8 +288,8 @@ impl Reserved {
             return Some(Reserved::Pi);
         }
         KEPT.into_iter()
-            .find(|(kept, _)| *kept == lower)
-            .map(|(kept, what)| Reserved::Kept(kept, what))
+            .find(|(kept, ..)| *kept == lower)
+            .map(|(kept, what, instead)| Reserved::Kept(kept, what, instead))
     }
 
     /// The word as the grammar writes it, in lower case.
@@ -292,21 +298,41 @@ impl Reserved {
             Reserved::Unit(unit) => unit.word(),
             Reserved::Function(function) => function.name(),
             Reserved::Pi => "pi",
-            Reserved::Kept(word, _) => word,
+            Reserved::Kept(word, ..) => word,
         }
     }
 
-    /// What it is, as a parameter's name refusal says: `the unit mm`, `the function sin`,
-    /// `the constant pi`, `not a constant: write exp(1)`.
-    pub fn what(self) -> String {
+    /// What it is (section 4's `{what it is}`): `a unit`, `a function`, `the constant pi`,
+    /// `not a constant` (`e`, `tau`), `not a function` (`log`), or `kept for later`.
+    pub fn what(self) -> &'static str {
         match self {
-            Reserved::Unit(unit) => format!("the unit {}", unit.word()),
-            Reserved::Function(function) => format!("the function {}", function.name()),
-            Reserved::Pi => "the constant pi".to_owned(),
-            Reserved::Kept(_, what) => what.to_owned(),
+            Reserved::Unit(_) => "a unit",
+            Reserved::Function(_) => "a function",
+            Reserved::Pi => "the constant pi",
+            Reserved::Kept(_, what, _) => what,
+        }
+    }
+
+    /// What to write instead of the word as `written` (section 4.1): a kept word's own, in
+    /// any case (`write exp(1)` for `e`); `write {its lower case}` for a word the grammar
+    /// takes, written in another case, but for `M`, FreeCAD 1.1.3's arc minute, which may be
+    /// either (Fable, 2026-12-19); and none otherwise.
+    pub fn suggestion(self, written: &str) -> Option<String> {
+        match self {
+            Reserved::Kept(.., instead) => instead.map(str::to_owned),
+            Reserved::Unit(UnitWord::M) if written == ARC_MINUTE => {
+                Some("write m for metres, or (… / 60) deg for arc minutes".to_owned())
+            }
+            _ if written != self.word() => Some(format!("write {}", self.word())),
+            _ => None,
         }
     }
 }
+
+/// A grammar word in another case that FreeCAD 1.1.3's lexer reads as a unit of its own:
+/// `M`, an arc minute (`src/App/Expression.l`, line 327), the one such spelling among
+/// Silico's reserved words (Fable, 2026-12-19).
+const ARC_MINUTE: &str = "M";
 
 /// Whether `word` is reserved in any case, so no parameter may be named it (section 2.5).
 pub fn is_reserved(word: &str) -> bool {

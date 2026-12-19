@@ -368,8 +368,7 @@ impl Expression {
                 exponent,
                 column,
             } => format!(
-                "{q} raises {} to {} at column {column}, outside its domain",
-                eval::number(base),
+                "{q} raises {base} to {} at column {column}, outside its domain",
                 eval::number(exponent)
             ),
             Failure::Zero { column } => format!("{q} divides by 0 at column {column}"),

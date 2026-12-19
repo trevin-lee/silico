@@ -102,7 +102,7 @@ pub(crate) fn tokens(text: &str) -> Result<Vec<Token<'_>>, Refusal> {
             if b == b'.' && !bytes.get(at + 1).is_some_and(u8::is_ascii_digit) {
                 return Err(Refusal::Token {
                     column,
-                    what: "a point that starts no number: write 0.5 for a half".to_owned(),
+                    what: "a point that starts no number".to_owned(),
                 });
             }
             let spelled = text.get(at..end).unwrap_or("");

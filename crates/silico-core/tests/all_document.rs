@@ -74,6 +74,8 @@ mod adversarial_disk;
 mod adversarial_document;
 #[path = "adversarial_expr.rs"]
 mod adversarial_expr;
+#[path = "adversarial_expr_words.rs"]
+mod adversarial_expr_words;
 #[path = "adversarial_face_plane.rs"]
 mod adversarial_face_plane;
 #[path = "adversarial_fingerprint.rs"]
