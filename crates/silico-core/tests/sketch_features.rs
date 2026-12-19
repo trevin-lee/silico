@@ -935,6 +935,7 @@ fn a_document_built_in_memory_round_trips() {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features: vec![feature(
             "g0000001",
             "Groove",

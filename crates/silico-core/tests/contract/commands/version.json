@@ -60,6 +60,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "expression_bytes": {
+            "description": "The most bytes an expression may be after its `=`, both as given and as the document\nwrites it.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expression_depth": {
+            "description": "How deeply an expression may nest: each parenthesis, each function's arguments, each\nunary minus, and each `^`'s right side a level.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "highlight": {
             "description": "The most elements one `render` highlights.",
             "minimum": 0,
@@ -92,6 +102,11 @@
           },
           "log_read_events": {
             "description": "The most events one `read_logs` returns: its `limit` at most.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parameters": {
+            "description": "The most parameters a document may have.",
             "minimum": 0,
             "type": "integer"
           },
@@ -160,6 +175,8 @@
           "export_bytes",
           "export_tolerance",
           "export_triangles",
+          "expression_bytes",
+          "expression_depth",
           "highlight",
           "kernel_seconds",
           "listed",
@@ -167,6 +184,7 @@
           "log_events",
           "log_read_bytes",
           "log_read_events",
+          "parameters",
           "published_reads",
           "query",
           "query_measures",

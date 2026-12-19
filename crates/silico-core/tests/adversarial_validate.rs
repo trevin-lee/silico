@@ -48,6 +48,7 @@ fn document(features: Vec<Feature>) -> Document {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features,
     }
 }

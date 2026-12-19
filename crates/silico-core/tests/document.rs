@@ -51,6 +51,7 @@ fn the_example_reads_as_its_values_and_writes_back_byte_for_byte() {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features: vec![
             feature(
                 "k7f2qx3m",
@@ -836,6 +837,7 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             silico: FormatVersion,
             units: Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: vec![feature("22222222", "F", operation)],
         };
         let text = write(&document).unwrap();
@@ -1366,6 +1368,7 @@ fn any_document() -> impl Strategy<Value = Document> {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features,
     })
 }

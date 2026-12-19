@@ -91,6 +91,45 @@
         ],
         "type": "object"
       },
+      "DiffParameterChange": {
+        "additionalProperties": false,
+        "description": "One change to a document's parameters: a parameter's place in the list, or one of its\nfields.",
+        "properties": {
+          "after": {
+            "$ref": "#/$defs/DiffParameterValue"
+          },
+          "before": {
+            "$ref": "#/$defs/DiffParameterValue"
+          },
+          "field": {
+            "description": "The field that changed: kind, value, or note (a note added or removed too). Null for\na change of the parameter's place in the list: added, removed, or moved (its order\namong the parameters both revisions hold changed: one removed or added moves none of\nthe others).",
+            "enum": [
+              "kind",
+              "value",
+              "note",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parameter": {
+            "description": "The parameter, by name. A parameter's name is what it's known by, so one renamed is\none removed and another added; where two share a name (in a document the gate\nrefuses), the first on one side is the first on the other, and so on.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "after",
+          "before",
+          "field",
+          "parameter"
+        ],
+        "type": "object"
+      },
+      "DiffParameterValue": {
+        "description": "With a field, its value on that side, as the document writes it: kind a word, value a number or an expression's string, and note a string, or null where the parameter has none. With field null, the parameter's place in that side's list, from 0: null where it isn't there."
+      },
       "DiffValue": {
         "description": "With a field, its value on that side, as the document writes that field: a number, a string, true or false, a list, an object, or null where the feature hasn't the field (or isn't there). With field null, the feature's place in that side's timeline, from 0, as remove_feature gives a place: null where it isn't there."
       },
@@ -126,6 +165,13 @@
         ],
         "description": "The revision compared from: the request's, or, for null, the session's then; or\n\"disk\", the session's file as the command read it."
       },
+      "parameters": {
+        "description": "Each change to the document's parameters from `from` to `to`, in `to`'s list order (a\nparameter's change of place first, then its fields in the order the document writes\nthem: kind, value, note), then each parameter removed, in `from`'s order, as `changes`\norders the features. Empty if their parameters are the same.",
+        "items": {
+          "$ref": "#/$defs/DiffParameterChange"
+        },
+        "type": "array"
+      },
       "to": {
         "anyOf": [
           {
@@ -145,6 +191,7 @@
     "required": [
       "changes",
       "from",
+      "parameters",
       "to"
     ],
     "title": "DiffResult",

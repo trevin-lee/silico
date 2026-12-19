@@ -16,6 +16,7 @@ use super::model::{
     Axis, Document, ElementName, Extent, ExtentValue, Feature, FeatureId, FeatureVersion,
     FormatVersion, NamingScheme, Operation, Position, SweepOrientation, Units,
 };
+use super::parameter::{Parameter, ParameterValue};
 use super::pattern::{
     Copies, LinearDirection, PolarDistribution, Skipped, sorted_features, sorted_skip,
 };
@@ -55,37 +56,66 @@ const FEATURE_DEPTH: usize = 2;
 const EMPTY_TAIL: &str = "[]\n}\n";
 const TAIL: &str = "\n  ]\n}\n";
 
-/// The canonical form's text before a document's features' array: the same for every
-/// document, whose header holds no value that varies (its format version, units, and
-/// naming scheme), so written once.
-pub(crate) fn head() -> &'static str {
+/// The head of a document of no parameters: the same for every such document, whose header
+/// then holds no value that varies (its format version, units, and naming scheme), so
+/// written once.
+fn bare_head() -> &'static str {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
         let empty = Document {
             silico: FormatVersion,
             units: Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: Vec::new(),
         };
-        let mut writer = Writer::new(usize::MAX, true);
         // Unbounded, it can't run out.
-        let _ = writer.put(&tree(&empty), 0);
-        let _ = writer.push("\n");
-        match writer.out.strip_suffix(EMPTY_TAIL) {
-            Some(head) => head.to_owned(),
-            None => writer.out,
-        }
+        head_of(&empty, usize::MAX).unwrap_or_default()
     })
 }
 
-/// Each of `document`'s features' texts as its canonical form places them (indented, with
-/// neither the line break before it nor the comma after it), so a state of it can be kept
-/// a feature at a time (`super::undo`), if the whole text, which [`assemble`] puts back
-/// together from them as [`write`] writes it, is at most `limit` bytes.
-pub(crate) fn placed(document: &Document, limit: usize) -> Result<Vec<String>, TooLong> {
+/// The canonical form's text before `document`'s features' array: its format version,
+/// units, naming scheme, and parameters (docs/design/m7.0-parameters.md, section 5.5), if
+/// it's at most `limit` bytes.
+fn head_of(document: &Document, limit: usize) -> Result<String, TooLong> {
+    let mut members = header(document);
+    members.push(("features", Out::Array(Vec::new())));
+    let mut writer = Writer::new(limit.saturating_add(EMPTY_TAIL.len()), true);
+    writer.put(&Out::Object(members), 0)?;
+    writer.push("\n")?;
+    // The writer's bound, `limit` and the empty array's close, holds the head to `limit`
+    // once that close is taken off. Every text that gets here ends with it: a writer past
+    // its bound returned `TooLong` above, and the header always holds `units`, so it's
+    // written on lines, its last member `features` as `[]`, then `}` and the line break.
+    // So the `None` arm is never taken; were it, `placed` would still refuse a whole text
+    // past `limit` by its own total.
+    Ok(match writer.out.strip_suffix(EMPTY_TAIL) {
+        Some(head) => head.to_owned(),
+        None => writer.out,
+    })
+}
+
+/// A document's canonical text in parts, as [`assemble`] puts it back together: its head,
+/// none where it has no parameters ([`bare_head`]'s), and each feature's text as the
+/// canonical form places it (indented, with neither the line break before it nor the comma
+/// after it), so a state of it can be kept a part at a time (`super::undo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub head: Option<String>,
+    pub features: Vec<String>,
+}
+
+/// `document`'s canonical text in parts ([`Placed`]), if the whole text, which [`assemble`]
+/// puts back together from them as [`write`] writes it, is at most `limit` bytes.
+pub(crate) fn placed(document: &Document, limit: usize) -> Result<Placed, TooLong> {
     // The head, each feature with the line break or comma and line break before it, and
     // the array's and the document's close: what `assemble` writes.
-    let mut total = head().len();
+    let head = if document.parameters.is_empty() {
+        None
+    } else {
+        Some(head_of(document, limit)?)
+    };
+    let mut total = head.as_deref().unwrap_or(bare_head()).len();
     let mut features = Vec::with_capacity(document.features.len());
     for each in &document.features {
         let mut writer = Writer::new(limit.saturating_sub(total), true);
@@ -102,14 +132,17 @@ pub(crate) fn placed(document: &Document, limit: usize) -> Result<Vec<String>, T
     if total > limit {
         return Err(TooLong);
     }
-    Ok(features)
+    Ok(Placed { head, features })
 }
 
-/// The canonical text of a document whose features [`placed`] gives, as [`write`] writes
-/// it.
-pub(crate) fn assemble<'a>(features: impl ExactSizeIterator<Item = &'a str>) -> String {
+/// The canonical text of a document whose head and features [`placed`] gives, as [`write`]
+/// writes it: `head` none for [`bare_head`].
+pub(crate) fn assemble<'a>(
+    head: Option<&str>,
+    features: impl ExactSizeIterator<Item = &'a str>,
+) -> String {
     let n = features.len();
-    let mut out = String::from(head());
+    let mut out = String::from(head.unwrap_or(bare_head()));
     if n == 0 {
         out.push_str(EMPTY_TAIL);
         return out;
@@ -193,13 +226,24 @@ impl Out<'_> {
 }
 
 fn tree(document: &Document) -> Out<'_> {
+    let mut members = header(document);
+    members.push((
+        "features",
+        Out::Array(document.features.iter().map(feature).collect()),
+    ));
+    Out::Object(members)
+}
+
+/// The document's members before its features, as the canonical form writes them.
+fn header(document: &Document) -> Vec<(&'static str, Out<'_>)> {
     let Document {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
-        features,
+        parameters,
+        features: _,
     } = document;
-    Out::Object(vec![
+    let mut members = vec![
         ("silico", Out::Raw(FormatVersion::NUMBER.to_string())),
         (
             "units",
@@ -210,11 +254,44 @@ fn tree(document: &Document) -> Out<'_> {
         ),
         // Always written, so a document read without it (saved before M4.0) is saved with it.
         ("naming", Out::Raw(NamingScheme::NUMBER.to_string())),
+    ];
+    // Left out when there are none (section 3.1), so a document without them keeps its
+    // bytes.
+    if !parameters.is_empty() {
+        members.push((
+            "parameters",
+            Out::Array(parameters.iter().map(parameter).collect()),
+        ));
+    }
+    members
+}
+
+/// `parameter` as the canonical form writes it: one line, its keys in the order section 3.1
+/// gives, its note only when it has one.
+fn parameter(parameter: &Parameter) -> Out<'_> {
+    let Parameter {
+        name,
+        kind,
+        value,
+        note,
+    } = parameter;
+    let mut members = vec![
+        ("name", Out::Str(name)),
+        ("kind", Out::Str(kind.as_str())),
         (
-            "features",
-            Out::Array(features.iter().map(feature).collect()),
+            "value",
+            match value {
+                ParameterValue::Length(length) => number(*length),
+                ParameterValue::Angle(angle) => self::angle(*angle),
+                ParameterValue::Number(decimal) => Out::Raw(decimal.plain().to_owned()),
+                ParameterValue::Expression(text) => Out::Str(text),
+            },
         ),
-    ])
+    ];
+    if let Some(note) = note {
+        members.push(("note", Out::Str(note)));
+    }
+    Out::Object(members)
 }
 
 /// `feature` as the canonical form writes it, inside a document or alone (the command

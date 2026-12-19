@@ -535,6 +535,7 @@ proptest! {
             silico: FormatVersion,
             units: Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: vec![Feature {
                 id: id("x0000001"),
                 operation,

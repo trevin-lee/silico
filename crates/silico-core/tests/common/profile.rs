@@ -175,6 +175,7 @@ impl Draw {
             silico: FormatVersion,
             units: Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: vec![Feature {
                 id: feature(),
                 operation: Operation::Sketch(self.sketch.clone()),

@@ -2,6 +2,7 @@
 //! text after `=`, counted from 1.
 
 use super::refuse::Refusal;
+use crate::document::number_exponent;
 
 /// A token, and the column it starts at.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,10 +165,6 @@ fn number_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-/// The largest exponent read as written: past it, every literal's plain decimal is longer
-/// than [`PLAIN_CHARACTERS`] whatever its digits, so it's held there.
-const EXPONENT_CAP: i64 = 1 << 20;
-
 /// A literal's plain decimal and value, or why it can't be one.
 fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
     let (mantissa, exponent) = match spelled.find(['e', 'E']) {
@@ -178,15 +175,9 @@ fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
         None => (spelled, ""),
     };
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let exponent = {
-        let (sign, magnitude) = match exponent.strip_prefix('-') {
-            Some(rest) => (-1, rest),
-            None => (1, exponent.strip_prefix('+').unwrap_or(exponent)),
-        };
-        sign * magnitude.bytes().fold(0i64, |m, b| {
-            (m * 10 + i64::from(b - b'0')).min(EXPONENT_CAP)
-        })
-    };
+    // Held at the document's numbers' cap, past which every literal's plain decimal is longer than
+    // [`PLAIN_CHARACTERS`] whatever its digits; none when there's no exponent.
+    let exponent = number_exponent(exponent).unwrap_or(0);
     // The digits with the point after `point` of them; leading zeros dropped (each moving
     // the point), trailing zeros dropped (which don't).
     let all: String = whole.chars().chain(fraction.chars()).collect();
@@ -236,4 +227,25 @@ fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
         plain,
         value,
     })
+}
+
+/// Why a decimal can't be a literal (section 2.1): [`literal`]'s refusal, for a caller that
+/// words it for its own place (a `number` parameter's value, section 4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bound {
+    /// More than [`SIGNIFICANT_DIGITS`] significant digits.
+    Digits,
+    /// A plain decimal longer than [`PLAIN_CHARACTERS`].
+    Plain,
+}
+
+/// `spelled`, an unsigned decimal in a literal's grammar (`digits [ "." [ digits ] ]
+/// [ exponent ]`, as JSON writes a number without its sign), read as a literal is: its plain
+/// decimal, from its digits, and the nearest f64 to it; or the bound it passes.
+pub(crate) fn literal(spelled: &str) -> Result<(String, f64), Bound> {
+    match number(spelled, 1) {
+        Ok(number) => Ok((number.plain, number.value)),
+        Err(Refusal::Digits { .. }) => Err(Bound::Digits),
+        Err(_) => Err(Bound::Plain),
+    }
 }
