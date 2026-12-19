@@ -33,8 +33,24 @@ fn moved(p: [f64; 3], b: u32, pitch: f64, whole: u32, half: bool, reversed: bool
     }
 }
 
-fn near(a: [f64; 3], b: [f64; 3], scale: f64) -> bool {
-    (0..3).all(|k| (a[k] - b[k]).abs() <= 1e-5 * scale)
+/// Whether `a` and `b` agree to `tolerance` in each coordinate.
+fn near(a: [f64; 3], b: [f64; 3], tolerance: f64) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() <= tolerance)
+}
+
+/// The least distance between two of `points`, infinite for fewer than two.
+fn least_gap(points: &[[f64; 3]]) -> f64 {
+    let mut least = f64::INFINITY;
+    for (n, a) in points.iter().enumerate() {
+        for b in &points[n + 1..] {
+            let d = (0..3)
+                .map(|k| (a[k] - b[k]) * (a[k] - b[k]))
+                .sum::<f64>()
+                .sqrt();
+            least = least.min(d);
+        }
+    }
+    least
 }
 
 /// The elements of `of` an input element's paired fate generates, by turn.
@@ -91,6 +107,13 @@ fn pairs_by_hand(
         .map(|k| (high[k] - low[k]) * (high[k] - low[k]))
         .sum::<f64>()
         .sqrt();
+    // 1e-5 of the result's size, but never more than a tenth of the least gap between two
+    // of the profile's vertices or two of its edges' middles, so an element taken for its
+    // neighbour (a far, short chord's two ends) is off by ten times the tolerance at least.
+    let middles: Vec<[f64; 3]> = profile.edges.iter().map(|e| e.middle).collect();
+    let tolerance = (1e-5 * scale)
+        .min(least_gap(&profile.vertices) / 10.0)
+        .min(least_gap(&middles) / 10.0);
     let at = |p, b| moved(p, b, pitch, whole, half, reversed);
     // Each edge: its start the profile's edge, its end where each turn ends the profile's
     // moved there; its middle tells them apart.
@@ -100,7 +123,7 @@ fn pairs_by_hand(
         let edge = |n: u32| &result.edges[n as usize - 1];
         let got = edge(start(&paired, e)).middle;
         assert!(
-            near(got, middle, scale),
+            near(got, middle, tolerance),
             "{what}: Edge{i}'s start at {got:?}, not {middle:?}"
         );
         let ends = by_turn(&paired, e, ElementKind::Edge);
@@ -112,7 +135,7 @@ fn pairs_by_hand(
         for (b, n) in ends {
             let (got, want) = (edge(n).middle, at(middle, b));
             assert!(
-                near(got, want, scale),
+                near(got, want, tolerance),
                 "{what}: Edge{i} where turn {b} ends at {got:?}, not {want:?}"
             );
         }
@@ -127,7 +150,7 @@ fn pairs_by_hand(
         let vertex = |n: u32| result.vertices[n as usize - 1];
         let got = vertex(start(&paired, v));
         assert!(
-            near(got, point, scale),
+            near(got, point, tolerance),
             "{what}: Vertex{j}'s start at {got:?}, not {point:?}"
         );
         let ends = by_turn(&paired, v, ElementKind::Vertex);
@@ -135,7 +158,7 @@ fn pairs_by_hand(
         for (b, n) in ends {
             let (got, want) = (vertex(n), at(point, b));
             assert!(
-                near(got, want, scale),
+                near(got, want, tolerance),
                 "{what}: Vertex{j} where turn {b} ends at {got:?}, not {want:?}"
             );
         }
@@ -145,8 +168,8 @@ fn pairs_by_hand(
             let side = &result.edges[n as usize - 1];
             let (from, to) = (at(point, t - 1), at(point, t));
             assert!(
-                near(side.start, from, scale) && near(side.end, to, scale)
-                    || near(side.start, to, scale) && near(side.end, from, scale),
+                near(side.start, from, tolerance) && near(side.end, to, tolerance)
+                    || near(side.start, to, tolerance) && near(side.end, from, tolerance),
                 "{what}: Vertex{j}'s side in turn {t} runs {:?} to {:?}, not {from:?} to {to:?}",
                 side.start,
                 side.end

@@ -120,12 +120,14 @@ impl ElementMap {
                     .find(|r| r.element.kind == ElementKind::Face)
             })
             .map(|end| end.position);
-        let Some(paired) = turns.and_then(|turns| history.paired_helix(turns).ok()) else {
+        let Some((paired, turns)) =
+            turns.and_then(|turns| Some((history.paired_helix(turns).ok()?, turns)))
+        else {
             builder.by_number(history);
             builder.settle(&[faces]);
             return builder.map;
         };
-        builder.turned(faces, &paired);
+        builder.turned(faces, &paired, turns);
         builder.kept(&[faces], &paired);
         builder.derived(&[faces], &paired);
         builder.named_from_above(&paired);
@@ -819,20 +821,13 @@ impl Builder {
     /// A helix's first step ([`ElementMap::helix`]): each element a sketch element (of the
     /// one input, `faces`) generated in a turn, named by the turn, its position: a curve's
     /// side face, a point's side edge, and each one's counterpart where a turn ends, but
-    /// the last turn's, which is the end's. The profile face's end, and every start, are
-    /// left to [`derived`](Self::derived), which names them as a sweep's.
-    fn turned(&mut self, faces: &ElementMap, history: &History) {
+    /// the last turn's, `last`, the turns the history was paired by, which is the end's. The
+    /// profile face's end, and every start, are left to [`derived`](Self::derived), which
+    /// names them as a sweep's.
+    fn turned(&mut self, faces: &ElementMap, history: &History, last: u32) {
         let Some(input) = history.inputs.first() else {
             return;
         };
-        let last = input
-            .faces
-            .iter()
-            .flat_map(|fate| &fate.generated)
-            .filter(|r| r.element.kind == ElementKind::Face)
-            .map(|r| r.position)
-            .max()
-            .unwrap_or(0);
         for kind in [ElementKind::Edge, ElementKind::Vertex] {
             for (n, fate) in fates(input, kind).iter().enumerate() {
                 let source = element(kind, n);
