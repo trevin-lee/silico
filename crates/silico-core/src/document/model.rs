@@ -2035,8 +2035,9 @@ impl Operation {
         }
     }
 
-    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, a
-    /// loft's `sections.N`, in its order, and a sweep's `path`.
+    /// Every sketch the feature uses, each with its field: a sketch feature's `sketch` (a
+    /// pad's, pocket's, revolve's, groove's, helix's, hole's, or sweep's), a loft's
+    /// `sections.N`, in its order, and a sweep's `path`.
     pub fn sketches(&self) -> Vec<(String, &FeatureId)> {
         self.sketch()
             .map(|sketch| ("sketch".to_owned(), sketch))
