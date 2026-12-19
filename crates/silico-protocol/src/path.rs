@@ -220,7 +220,7 @@ pub fn check_sweep_sides(edges: u32, curves: usize) -> Result<(), InvalidParamet
 }
 
 /// A loop of a profile, for messages: its outer loop (0) or a hole, as the face holds them.
-pub fn loop_name(index: u32) -> String {
+pub(crate) fn loop_name(index: u32) -> String {
     match index {
         0 => "the profile's outer loop".to_owned(),
         hole => format!("the profile's hole {hole}"),
@@ -234,7 +234,10 @@ pub enum PipeStatus {
     NotDone,
     PlaneNotIntersectGuide,
     ImpossibleContact,
-    Unknown { code: u32 },
+    /// A status Silico's bridge doesn't know (one a later OCCT added): OCCT's own number.
+    Other {
+        code: u32,
+    },
 }
 
 impl PipeStatus {
@@ -246,7 +249,7 @@ impl PipeStatus {
             1 => PipeStatus::NotDone,
             2 => PipeStatus::PlaneNotIntersectGuide,
             3 => PipeStatus::ImpossibleContact,
-            code => PipeStatus::Unknown {
+            code => PipeStatus::Other {
                 code: code.checked_sub(1000).unwrap_or(code),
             },
         }
@@ -258,7 +261,7 @@ impl PipeStatus {
             PipeStatus::NotDone => "PipeNotDone".to_owned(),
             PipeStatus::PlaneNotIntersectGuide => "PlaneNotIntersectGuide".to_owned(),
             PipeStatus::ImpossibleContact => "ImpossibleContact".to_owned(),
-            PipeStatus::Unknown { code } => format!("status {code}, unknown to Silico"),
+            PipeStatus::Other { code } => format!("status {code}, unknown to Silico"),
         }
     }
 }
@@ -1186,23 +1189,16 @@ mod tests {
         );
     }
 
+    /// A loop by its name, and a status Silico doesn't know by OCCT's number (each known
+    /// status's code and name are checked in refusal.rs's
+    /// `a_sweeps_refusals_name_the_loop_and_say_what_to_try`).
     #[test]
-    fn a_loop_and_a_pipe_status_are_named() {
+    fn a_loop_and_an_unknown_pipe_status_are_named() {
         assert_eq!(loop_name(0), "the profile's outer loop");
         assert_eq!(loop_name(2), "the profile's hole 2");
-        assert_eq!(PipeStatus::from_code(1), PipeStatus::NotDone);
-        assert_eq!(PipeStatus::from_code(2), PipeStatus::PlaneNotIntersectGuide);
-        assert_eq!(PipeStatus::from_code(3), PipeStatus::ImpossibleContact);
-        assert_eq!(PipeStatus::from_code(1004), PipeStatus::Unknown { code: 4 });
-        assert_eq!(PipeStatus::from_code(7), PipeStatus::Unknown { code: 7 });
-        assert_eq!(PipeStatus::NotDone.name(), "PipeNotDone");
+        assert_eq!(PipeStatus::from_code(7), PipeStatus::Other { code: 7 });
         assert_eq!(
-            PipeStatus::PlaneNotIntersectGuide.name(),
-            "PlaneNotIntersectGuide"
-        );
-        assert_eq!(PipeStatus::ImpossibleContact.name(), "ImpossibleContact");
-        assert_eq!(
-            PipeStatus::Unknown { code: 4 }.name(),
+            PipeStatus::Other { code: 4 }.name(),
             "status 4, unknown to Silico"
         );
     }

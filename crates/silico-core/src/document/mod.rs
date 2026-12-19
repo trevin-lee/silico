@@ -12,6 +12,8 @@ mod hole;
 mod index;
 pub mod json;
 mod model;
+mod parameter;
+mod parameter_gate;
 mod pattern;
 mod pattern_gate;
 mod plane;
@@ -30,7 +32,7 @@ pub(crate) use decode::{
 };
 
 pub(crate) use decode::optional_members;
-pub use diff::{Change, diff, diff_until};
+pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
@@ -46,6 +48,11 @@ pub use model::{
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
+pub use parameter::{
+    Decimal, DecimalError, MAX_NAME_BYTES, MAX_PARAMETERS, Parameter, ParameterKind,
+    ParameterValue, parameter_keys, well_formed_name,
+};
+pub use parameter_gate::evaluate as evaluate_parameters;
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,
     MirrorPlane, OriginAxis, OriginOrName, PatternFeature, PolarDistribution, Skipped,
@@ -54,6 +61,7 @@ pub use pattern::{
 pub(crate) use pattern::{sorted_features, sorted_skip};
 pub(crate) use pattern_gate::TURN_NDEG;
 pub use plane::{PlaneMethod, PlaneReference};
+pub(crate) use quantity::number_exponent;
 pub use quantity::{
     ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
 };

@@ -1,6 +1,7 @@
 {
   "from": 1,
   "to": 2,
+  "parameters": [],
   "changes": [
     {"feature": "a91cw0de", "name": "Pin", "field": "radius", "before": 2.5, "after": 3},
     {"feature": "m3tq8v0z", "name": "Bolt hole", "field": "name", "before": "Hole", "after": "Bolt hole"},

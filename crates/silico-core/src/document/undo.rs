@@ -8,7 +8,11 @@
 //!
 //! A state is held as its features' canonical texts, in chunks of [`CHUNK`] features, each
 //! chunk shared with the state before while none of its features changes: a state costs
-//! its list of chunks and the chunks its edit changed. A text that isn't a document's
+//! its list of chunks and the chunks its edit changed. A document with parameters has a
+//! head of its own (its header, which holds them: docs/design/m7.0-parameters.md, section
+//! 5.5), held as a chunk of one text is, shared with the state before while it's the same,
+//! and one more entry in its list; a document without them has the one head every such
+//! document has, which no state holds or counts. A text that isn't a document's
 //! canonical form (one `replace_text` wrote, say) is held whole, sharing nothing, so an
 //! undo gives it back as it was. The state `begin` saw is the file's bytes, held whole,
 //! and never dropped (it's `rollback`'s). Past the bound, the oldest state after it is
@@ -46,10 +50,12 @@ pub const CHUNK_BYTES: usize = 16;
 /// What a state held whole counts for beyond its text's bytes, as a list of no chunks does.
 pub const WHOLE_BYTES: usize = LIST_BYTES;
 
-/// A document's features' canonical texts, as its canonical form places them: an edit's
-/// state, made before the stack is touched, and the edit's text.
+/// A document's head, if it has parameters, and its features' canonical texts, as its
+/// canonical form places them: an edit's state, made before the stack is touched, and the
+/// edit's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
+    head: Option<String>,
     features: Vec<String>,
 }
 
@@ -60,13 +66,19 @@ impl Prepared {
         let _span =
             tracing::debug_span!("document_prepare", features = document.features.len()).entered();
         write::placed(document, MAX_DOCUMENT_LEN)
-            .map(|features| Prepared { features })
+            .map(|placed| Prepared {
+                head: placed.head,
+                features: placed.features,
+            })
             .map_err(|write::TooLong| too_long(document, "the document is too large to write"))
     }
 
     /// The document's canonical text: what `write` writes for it, byte for byte.
     pub fn text(&self) -> String {
-        write::assemble(self.features.iter().map(String::as_str))
+        write::assemble(
+            self.head.as_deref(),
+            self.features.iter().map(String::as_str),
+        )
     }
 }
 
@@ -132,8 +144,12 @@ enum Text {
     /// Its bytes, as they were: `begin`'s, and any text that isn't a document's canonical
     /// form, shared with whoever else holds them.
     Whole(Arc<Vec<u8>>),
-    /// A document's canonical text, its features in chunks.
-    Chunked(Vec<Arc<Chunk>>),
+    /// A document's canonical text: its head, if it has parameters, as a chunk of one text,
+    /// and its features in chunks.
+    Chunked {
+        head: Option<Arc<Chunk>>,
+        chunks: Vec<Arc<Chunk>>,
+    },
 }
 
 /// What a state holds beside its text (a session's: what `format` had put into its
@@ -338,7 +354,7 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
         let extra = self.extra();
         let text = match after {
             After::Whole(bytes) => Text::Whole(bytes),
-            After::Canonical(prepared) => Text::Chunked(self.chunked(&prepared)),
+            After::Canonical(prepared) => self.chunked(&prepared),
         };
         // The state before this edit is held from now: counted.
         self.hold_at(self.at);
@@ -468,10 +484,10 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
     }
 
     /// What the stack holds, as its bound counts it: `begin`'s bytes; and for each state but
-    /// the session's, its list of chunks ([`LIST_BYTES`] and [`ENTRY_BYTES`] a chunk), and
-    /// each chunk no other such state already counted ([`CHUNK_BYTES`] and its texts'
-    /// bytes), or its bytes and [`WHOLE_BYTES`] if it's held whole; and each extra no other
-    /// such state already counted ([`Extra::cost`]).
+    /// the session's, its list of chunks ([`LIST_BYTES`] and [`ENTRY_BYTES`] a chunk, its
+    /// head's among them if it has one), and each chunk no other such state already counted
+    /// ([`CHUNK_BYTES`] and its texts' bytes), or its bytes and [`WHOLE_BYTES`] if it's held
+    /// whole; and each extra no other such state already counted ([`Extra::cost`]).
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -552,14 +568,21 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
         dropped
     }
 
-    /// `prepared`'s features in chunks, each shared with the session's state now where its
-    /// features' texts are the same, compared before any is copied.
-    fn chunked(&self, prepared: &Prepared) -> Vec<Arc<Chunk>> {
-        let before = match self.states.get(self.at).map(|s| &s.text) {
-            Some(Text::Chunked(chunks)) => chunks.as_slice(),
-            _ => &[],
+    /// `prepared`'s head and features in chunks, each shared with the session's state now
+    /// where its texts are the same, compared before any is copied.
+    fn chunked(&self, prepared: &Prepared) -> Text {
+        let (head_before, before) = match self.states.get(self.at).map(|s| &s.text) {
+            Some(Text::Chunked { head, chunks }) => (head.as_ref(), chunks.as_slice()),
+            _ => (None, &[][..]),
         };
-        prepared
+        let head = prepared.head.as_ref().map(|head| {
+            let head = std::slice::from_ref(head);
+            match head_before {
+                Some(same) if same.holds(head) => Arc::clone(same),
+                _ => Arc::new(Chunk::of(head)),
+            }
+        });
+        let chunks = prepared
             .features
             .chunks(CHUNK)
             .enumerate()
@@ -567,7 +590,8 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
                 Some(same) if same.holds(features) => Arc::clone(same),
                 _ => Arc::new(Chunk::of(features)),
             })
-            .collect()
+            .collect();
+        Text::Chunked { head, chunks }
     }
 
     /// The state at `at` counted as held, unless it's `begin`'s, counted always.
@@ -593,9 +617,9 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
         }
         match text {
             Text::Whole(bytes) => self.bytes += bytes.len() + WHOLE_BYTES,
-            Text::Chunked(chunks) => {
-                self.bytes += LIST_BYTES + ENTRY_BYTES * chunks.len();
-                for chunk in chunks {
+            Text::Chunked { head, chunks } => {
+                self.bytes += LIST_BYTES + ENTRY_BYTES * entries(head, chunks);
+                for chunk in head.iter().chain(chunks) {
                     let (refs, cost) = self
                         .held
                         .entry(Arc::as_ptr(chunk) as usize)
@@ -624,11 +648,11 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
             Text::Whole(bytes) => {
                 self.bytes = self.bytes.saturating_sub(bytes.len() + WHOLE_BYTES);
             }
-            Text::Chunked(chunks) => {
+            Text::Chunked { head, chunks } => {
                 self.bytes = self
                     .bytes
-                    .saturating_sub(LIST_BYTES + ENTRY_BYTES * chunks.len());
-                for chunk in chunks {
+                    .saturating_sub(LIST_BYTES + ENTRY_BYTES * entries(head, chunks));
+                for chunk in head.iter().chain(chunks) {
                     let key = Arc::as_ptr(chunk) as usize;
                     if let Some((refs, cost)) = self.held.get_mut(&key) {
                         *refs = refs.saturating_sub(1);
@@ -643,13 +667,20 @@ impl<K: Copy + Ord, X: Extra> UndoStack<K, X> {
     }
 }
 
+/// How many entries a chunked state's list has: one for its head, if it has one, and one
+/// for each chunk of its features.
+fn entries(head: &Option<Arc<Chunk>>, chunks: &[Arc<Chunk>]) -> usize {
+    usize::from(head.is_some()) + chunks.len()
+}
+
 /// A state's text, as the session held it.
 fn written(text: &Text) -> Arc<Vec<u8>> {
     match text {
         Text::Whole(bytes) => Arc::clone(bytes),
-        Text::Chunked(chunks) => {
+        Text::Chunked { head, chunks } => {
+            let head = head.as_ref().and_then(|head| head.features().next());
             let features: Vec<&str> = chunks.iter().flat_map(|c| c.features()).collect();
-            Arc::new(write::assemble(features.into_iter()).into_bytes())
+            Arc::new(write::assemble(head, features.into_iter()).into_bytes())
         }
     }
 }

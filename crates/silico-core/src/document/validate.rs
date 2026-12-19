@@ -24,6 +24,10 @@
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
 //! (docs/ports/loft.md, section 7) joins two to a thousand sketches before it, none twice,
 //! each used as a sketch feature uses its sketch, and a closed one three or more, ruled.
+//!
+//! Before the features, the parameters (docs/design/m7.0-parameters.md, section 4.2;
+//! `parameter_gate`): their names, their count, their expressions, and their values,
+//! evaluated, which a document the gate passes carries ([`Checked::parameters`]).
 
 use silico_protocol::{
     ChamferSize, MAX_LENGTH, MAX_LOFT_SECTIONS, check_fillet_radius, check_offset, format_number,
@@ -36,8 +40,10 @@ use super::model::{
     Axis, Document, Extent, ExtentValue, Feature, FeatureId, HelixExtent, HelixTurns, ID_LENGTH,
     NameField, NamingScheme, Operation, PadExtent, PocketExtent,
 };
+use super::parameter_gate::Evaluated;
 use super::quantity::{Length, Proportion};
 use super::sketch::ElementKind as SketchElement;
+use crate::expr::Quantity;
 use crate::naming::{Maker, Name, OpCode, TypeWord};
 use crate::{Error, ErrorCode};
 
@@ -87,10 +93,16 @@ impl Invalid {
     }
 }
 
-/// Whether the document's features fit together and the kernel can make each, or every
-/// problem with them. Within a feature, problems come in the order of its fields: its ID,
-/// its values, its references.
+/// Whether the document's parameters and features fit together and the kernel can make
+/// each, or every problem with them: the parameters' first, in list order (each one's name,
+/// then its value: `parameter_gate`), then the features', in timeline order. Within a
+/// feature, problems come in the order of its fields: its ID, its values, its references.
 pub fn validate(document: &Document) -> Result<(), Invalid> {
+    gate(document).map(|_| ())
+}
+
+/// [`validate`], and the parameters' values it evaluated, for a document it passes.
+fn gate(document: &Document) -> Result<Evaluated, Invalid> {
     // The names below are read under the scheme Silico names by (`Name::parse`), the only
     // one a document can record (`NamingScheme`: the reader refuses every other), so no
     // name is read under a scheme other than the one it was written under. A scheme added
@@ -98,6 +110,11 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
     let NamingScheme = document.naming;
     let features = &document.features;
     let _span = tracing::debug_span!("document_validate", features = features.len()).entered();
+
+    // The parameters first: they come before the features in the file, and the features'
+    // expressions read them.
+    let mut problems = Problems::default();
+    let evaluated = super::parameter_gate::check(&document.parameters, &mut problems);
 
     // Every feature by ID, then by place: each ID's first feature heads its run.
     let mut by_id: Vec<(u64, usize)> = features
@@ -181,7 +198,6 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
     );
     let mut dependents = dependents.into_iter().peekable();
 
-    let mut problems = Problems::default();
     // The feature that consumed each feature's solid, if one has.
     let mut consumer: Vec<Option<usize>> = vec![None; features.len()];
     for (index, feature) in features.iter().enumerate() {
@@ -583,9 +599,9 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             let kinds = field.kinds();
             let wanted: Vec<&str> = kinds.iter().map(|kind| kind.a_word()).collect();
             let wanted = wanted.join(" or ");
-            let pattern = PatternField::of(field);
-            let advice = match &pattern {
-                Some(pattern) => pattern.kind_advice,
+            let origin = OriginField::of(field);
+            let advice = match &origin {
+                Some(origin) => origin.kind_advice,
                 None if matches!(field, NameField::Face) => {
                     "write the face's name as Silico names it (feature.type.Face...), of a feature before this sketch"
                 }
@@ -605,10 +621,10 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                     "write the edge's name as Silico names it (feature.type.Edge(...)), of a feature before this one"
                 }
             };
-            // An origin word of the wrong kind: a plane as a direction or an axis, an axis
-            // as a mirror plane.
-            if let Some(pattern) = &pattern
-                && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
+            // An origin word of the other kind: a plane for a direction, an axis, or a
+            // hinge, an axis for a plane.
+            if let Some(origin) = &origin
+                && let Some((message, suggestion)) = origin.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
                 continue;
@@ -654,17 +670,17 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             match Name::parse(stored.as_str(), &makers) {
                 Err(error) => problems.add(|| {
-                    if let Some(pattern) = &pattern {
+                    if let Some(origin) = &origin {
                         return refuse(
                             &parameter,
                             format!(
                                 "{parameter}, {}, is neither {} nor an element's name: {}, at column {}",
                                 shown(stored.as_str()),
-                                pattern.origin_words,
+                                origin.origin_words,
                                 error.why,
                                 error.column
                             ),
-                            pattern.parse_advice.to_owned(),
+                            origin.parse_advice.to_owned(),
                         );
                     }
                     // Where an edge names a sketch's edge whole, what to write instead.
@@ -1095,7 +1111,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         }
     }
-    problems.into_result()
+    problems.into_result().map(|()| evaluated)
 }
 
 /// Where `text` names a sketch's edge whole (`s.sketch.Edge.<id>`, which the parser
@@ -1159,17 +1175,19 @@ fn made_of_sketch(
     }
 }
 
-/// What a pattern's reference field says of a stored name it can't take: the origin words it
-/// takes beside a name, and the advice for a name it can't read and for one of the wrong
-/// kind (docs/design/m6.0-patterns.md, section 4.1).
-struct PatternField {
+/// What a reference field that takes an origin word beside a name (a pattern's direction,
+/// axis, or mirror plane, a plane's `from` or hinge, a draft's neutral) says of a stored
+/// name it can't take: the origin words it takes, and the advice for a name it can't read
+/// and for one of the wrong kind (docs/design/m6.0-patterns.md, section 4.1;
+/// docs/ports/construction-planes.md; docs/ports/draft.md).
+struct OriginField {
     field: NameField,
     origin_words: &'static str,
     parse_advice: &'static str,
     kind_advice: &'static str,
 }
 
-impl PatternField {
+impl OriginField {
     fn of(field: NameField) -> Option<Self> {
         let (origin_words, parse_advice, kind_advice) = match field {
             NameField::Along(_) => (
@@ -1209,7 +1227,7 @@ impl PatternField {
             | NameField::Point(_)
             | NameField::SquareTo => return None,
         };
-        Some(PatternField {
+        Some(OriginField {
             field,
             origin_words,
             parse_advice,
@@ -1218,8 +1236,8 @@ impl PatternField {
     }
 
     /// What's said of `text`, stored at `parameter`, if it's an origin word of the other
-    /// kind: a plane as a direction or an axis (its normal, with its sense, is offered), an
-    /// axis as a mirror plane (the plane square to it is).
+    /// kind: a plane for a direction or an axis (its normal, with its sense, is offered) or
+    /// for a hinge, an axis for a plane (the plane square to it is).
     fn misplaced(&self, parameter: &str, text: &str) -> Option<(String, String)> {
         let shown = shown(text);
         match self.field {
@@ -1330,6 +1348,8 @@ pub struct Checked {
     /// function of the document's IDs alone, so two checked documents are equal exactly
     /// when their documents are.
     index: FeatureIndex,
+    /// Its parameters' values, as the gate evaluated them: a function of the document too.
+    parameters: Evaluated,
 }
 
 impl Checked {
@@ -1342,8 +1362,8 @@ impl Checked {
     /// it, for a client that keeps a document the gate refuses (a session holds one, so it
     /// can be mended).
     pub fn try_new(document: Document) -> Result<Self, (Document, Invalid)> {
-        match validate(&document) {
-            Ok(()) => {
+        match gate(&document) {
+            Ok(parameters) => {
                 // A pattern's `copies.features` and `skip` are sets, held as the file writes
                 // them once the gate takes them, so `skip.N` names the same instance in the
                 // model as in the text (docs/design/m6.0-patterns.md, section 2.1).
@@ -1356,6 +1376,7 @@ impl Checked {
                 Ok(Checked {
                     index: FeatureIndex::new(document.features.iter().map(|f| &f.id)),
                     document,
+                    parameters,
                 })
             }
             Err(invalid) => Err((document, invalid)),
@@ -1368,6 +1389,15 @@ impl Checked {
 
     pub fn into_document(self) -> Document {
         self.document
+    }
+
+    /// Each parameter's name and value, in list order, as the gate evaluated them: never
+    /// rounded (docs/design/m7.0-parameters.md, section 2.7), and a [`Scope`] for the
+    /// expressions that read them.
+    ///
+    /// [`Scope`]: crate::expr::Scope
+    pub fn parameters(&self) -> &[(String, Quantity)] {
+        self.parameters.as_slice()
     }
 
     /// The feature whose ID is `id`, found by its index, not a scan of the timeline; or, as
@@ -1393,13 +1423,13 @@ impl Checked {
 /// only counted, so a document with a problem in every feature costs no more to refuse
 /// than to read.
 #[derive(Default)]
-struct Problems {
+pub(super) struct Problems {
     errors: Vec<Error>,
     total: u64,
 }
 
 impl Problems {
-    fn add(&mut self, error: impl FnOnce() -> Error) {
+    pub(super) fn add(&mut self, error: impl FnOnce() -> Error) {
         self.total += 1;
         if self.errors.len() < PROBLEMS_LISTED {
             self.errors.push(error());

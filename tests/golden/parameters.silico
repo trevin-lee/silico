@@ -1,0 +1,26 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "parameters": [
+    {"name": "thickness", "kind": "length", "value": 5},
+    {"name": "width", "kind": "length", "value": 40, "note": "Along y"},
+    {"name": "pitch", "kind": "length", "value": 16},
+    {"name": "hole_d", "kind": "length", "value": 5.5, "note": "M5 clearance, ISO 273 medium"},
+    {"name": "hole_y", "kind": "length", "value": "=(width - pitch) / 2"},
+    {"name": "holes", "kind": "number", "value": 2}
+  ],
+  "features": [
+    {
+      "id": "p0000001",
+      "type": "box",
+      "v": 1,
+      "name": "Plate",
+      "position": [0, 0, 0],
+      "length": 60,
+      "width": 40,
+      "height": 5,
+      "fingerprint": {"volume": 12000, "area": 5800, "center": [30, 20, 2.5], "bbox": [0, 0, 0, 60, 40, 5], "faces": 6, "edges": 12, "vertices": 8}
+    }
+  ]
+}

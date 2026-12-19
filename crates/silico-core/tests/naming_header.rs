@@ -86,7 +86,11 @@ fn fixture_9() -> String {
 /// fmt` on the real kernel, fingerprints and all: a square lofted to a point; a closed ruled
 /// ring of a circle and two squares drawn with the same point IDs, with a plane through three
 /// of the circle's cut points, each named by its column's cause, the earlier square's corner;
-/// and a ruled point, square, point, with a sketch on a lower wall by both the wall's ends.
+/// and a ruled point, square, point, with a sketch on a lower wall by both the wall's ends;
+/// then (LO-22) a cube with a sketch on a wall between two face sections and a chamfer of a
+/// side edge by its two corners; a box of three squares, the top's side split, with a sketch
+/// on each of the two alike walls below the split; a chamfer of the double pyramid's side
+/// edge from its lower point, the apex first; and a cone, its degenerate edge at the apex.
 /// That every name finds its element, in either ring order, and every feature rebuilds to
 /// its fingerprint, is silico-cli's tests/golden.rs, on the real kernel.
 fn fixture_10() -> String {
@@ -629,7 +633,7 @@ fn the_scheme_10_fixture_reads_and_writes_back_differing_in_its_naming_line_alon
         .count(),
         1
     );
-    for (kind, count) in [("loft", 3), ("sketch", 9), ("plane", 7)] {
+    for (kind, count) in [("loft", 6), ("sketch", 19), ("plane", 11), ("chamfer", 2)] {
         assert_eq!(
             document
                 .features
@@ -640,7 +644,7 @@ fn the_scheme_10_fixture_reads_and_writes_back_differing_in_its_naming_line_alon
             "{kind}"
         );
     }
-    assert_eq!(document.features.len(), 19);
+    assert_eq!(document.features.len(), 38);
     // The pyramid, open, to a point section; the ring, closed and ruled, its two squares
     // drawn alike.
     assert!(text.contains("\"sections\": [\"s0000001\", \"s0000002\"],\n      \"ruled\": true,\n      \"closed\": false"));

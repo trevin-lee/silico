@@ -82,7 +82,7 @@ pub use loft::{
 pub use loft_history::loft_built_ruled;
 pub use path::{
     MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES, PipeStatus, SweepOrientation,
-    SweepPath, check_sweep, check_sweep_sides, loop_name,
+    SweepPath, check_sweep, check_sweep_sides,
 };
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
