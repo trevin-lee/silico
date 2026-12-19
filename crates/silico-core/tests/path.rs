@@ -494,6 +494,75 @@ fn a_closed_path_crossing_the_plane_at_a_joint_is_placed_there_whatever_its_roun
     }
 }
 
+/// SW-10's path (docs/ports/sweep.md, section 7, *A crossing at a joint can be lost or
+/// counted twice*): with s the sine of its slope, c = √(1 − s²), u = (c, −s) and n = (s, c)
+/// on XZ (height the sketch's y), J = (0, `h_j`) and K = J + 20u, a line J to K; an arc
+/// about C1 = K + 5n from K to M = K + 10n; a line from M to S = C2 + (5 + `rho`)n,
+/// C2 = J + 5n; and an arc about C2 from S back to J. The last arc's radius is its start's,
+/// 5 + ρ, so its drawn end, J, lies ρ inside its circle, a solve's residue: its height there
+/// is J's less ρc, where the line's is J's. The path crosses the plane at J, falling at the
+/// slope s, and again near K, outside the disc.
+fn sw10(rho: f64, h_j: f64, s: f64) -> Draw {
+    let c = (1.0 - s * s).sqrt();
+    let (u, n) = ([c, -s], [s, c]);
+    let at = |p: [f64; 2], k: f64, d: [f64; 2]| [p[0] + k * d[0], p[1] + k * d[1]];
+    let j = [0.0, h_j];
+    let k = at(j, 20.0, u);
+    let (c1, m) = (at(k, 5.0, n), at(k, 10.0, n));
+    let c2 = at(j, 5.0, n);
+    let s_ = at(c2, 5.0 + rho, n);
+    let mut d = on_xz(Draw::new());
+    let [pj, pk, pc1, pm, pc2, ps] = [j, k, c1, m, c2, s_].map(|q| d.point(q[0], q[1]));
+    d.line(&pj, &pk);
+    d.arc(&pc1, &pk, &pm);
+    d.line(&pm, &ps);
+    d.arc(&pc2, &ps, &pj);
+    d
+}
+
+#[test]
+fn a_crossing_at_a_joint_is_lost_or_counted_twice_known_wrong_reason_refusals_sw10() {
+    // Known wrong-reason refusals, kept as the code has them (Fable's ruling, 2026-12-19:
+    // recorded, not mended). Each curve takes a crossing up to 1e-7 along it past its ends,
+    // and two finds within 2e-7 are one. At J the line's height is h_J, the arc's drawn
+    // end's h_J − ρ (to 1e-14): a height e on a curve's far side moves its crossing e/s
+    // past its end; on its near side, e/s inside it.
+    let profile = disc(0.0, 0.0, 1.0);
+    // ρ −1e-10, h_J −5e-11: the line starts 5e-11 below and falls, the arc ends 5e-11
+    // above, each crossing 5e-11/s past its own end. At s 4e-4 that's 1.25e-7, past the
+    // slack: neither finds it, and the path is refused as meeting the plane nowhere inside.
+    assert_eq!(
+        follow(&sw10(-1e-10, -5e-11, 4e-4), &profile).unwrap_err(),
+        "the closed path doesn't meet the profile's plane inside the profile"
+    );
+    // At s 6e-4, 8.3e-8, within it: found once. The rules after the placement then judge
+    // the path as placed: the profile, nearly edge on to a path this shallow, reaches past
+    // an arc's axis, which only a placed path is judged by (`clear_of_axes` follows
+    // `closed_placement`). That refusal isn't worked by hand here; what's held is that the
+    // crossing was found once: never the two refusals of the meeting.
+    let found = |rho: f64, h_j: f64, s: f64| {
+        let why = format!("ρ {rho}, h_J {h_j}, s {s}");
+        if let Err(e) = follow(&sw10(rho, h_j, s), &profile) {
+            assert!(!e.contains("inside the profile"), "{why}: {e}");
+            assert!(e.contains("past the arc's axis"), "{why}: {e}");
+        }
+    };
+    found(-1e-10, -5e-11, 6e-4);
+    // ρ +1e-10, h_J +5e-11: the line starts 5e-11 above and the arc ends 5e-11 below, each
+    // crossing 5e-11/s inside itself: both find it, 1e-10/s apart. At s 4e-4 that's 2.5e-7,
+    // past the 2e-7 that makes two finds one: refused as meeting the plane twice.
+    let twice = follow(&sw10(1e-10, 5e-11, 4e-4), &profile).unwrap_err();
+    assert!(twice.contains("at 2 points inside the profile"), "{twice}");
+    // At s 6e-4, 1.67e-7 apart: one find.
+    found(1e-10, 5e-11, 6e-4);
+    // J exactly on the plane: the line finds it at its start, the arc 1e-10/s before its end,
+    // 2.5e-7 at s 4e-4: twice.
+    let twice = follow(&sw10(1e-10, 0.0, 4e-4), &profile).unwrap_err();
+    assert!(twice.contains("at 2 points inside the profile"), "{twice}");
+    // The control, no residue: found once, at J.
+    found(0.0, 0.0, 4e-4);
+}
+
 #[test]
 fn a_chain_of_no_curves_is_an_internal_error_not_a_panic() {
     let empty = Chain {
