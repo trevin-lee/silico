@@ -1690,9 +1690,7 @@ impl Operation {
         self.inputs()
             .into_iter()
             .map(|(_, id)| id.clone())
-            .chain(self.sketch().cloned())
-            .chain(self.sections().iter().cloned())
-            .chain(self.path().cloned())
+            .chain(self.sketches().into_iter().map(|(_, id)| id.clone()))
             .chain(face)
             .chain(self.planes().into_iter().map(|(_, id)| id.clone()))
             .chain(named)
@@ -1701,7 +1699,7 @@ impl Operation {
     /// The plane features this one names by ID, each with its field's path: a sketch's
     /// `plane.feature`, a plane's `method.from`, a mirror's `plane`, or a draft's `neutral`
     /// (docs/ports/construction-planes.md, section 7.2). It uses them without consuming them,
-    /// as a sweep uses its sketch.
+    /// as a sketch feature uses its sketch.
     pub fn planes(&self) -> Vec<(&'static str, &FeatureId)> {
         match self {
             Operation::Sketch(sketch) => sketch
@@ -2049,8 +2047,8 @@ impl Operation {
         }
     }
 
-    /// Every sketch the feature uses, each with its field: a sweep's or hole's `sketch`, a
-    /// loft's `sections.N`, in its order, and a sweep's `path`.
+    /// Every sketch the feature uses, each with its field: a sketch feature's or hole's
+    /// `sketch`, a loft's `sections.N`, in its order, and a sweep's `path`.
     pub fn sketches(&self) -> Vec<(String, &FeatureId)> {
         self.sketch()
             .map(|sketch| ("sketch".to_owned(), sketch))

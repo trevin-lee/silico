@@ -23,7 +23,7 @@
 //! the feature naming it; a plane has no elements, so no name may name one of its. A feature
 //! that depends on a suppressed one is suppressed too (`suppression`). A loft or loft cut
 //! (docs/ports/loft.md, section 7) joins two to a thousand sketches before it, none twice,
-//! used as a sweep uses its sketch, and a closed one three or more, ruled.
+//! each used as a sketch feature uses its sketch, and a closed one three or more, ruled.
 //!
 //! Before the features, the parameters (docs/design/m7.0-parameters.md, section 4.2;
 //! `parameter_gate`): their names, their count, their expressions, and their values,
@@ -875,9 +875,60 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             });
         }
 
+        // A sketch a feature uses by `field` (a sketch feature's or hole's `sketch`, a loft's
+        // `sections.N`, a sweep's `path`): `id`, held at `held`, a sketch before it, or its one
+        // refusal added to `problems`, `after` the advice when it comes later. Each error is
+        // made only if it's listed, as every problem's is.
+        let used_sketch = |problems: &mut Problems,
+                           field: &str,
+                           id: &FeatureId,
+                           held: Option<usize>,
+                           after: &str| {
+            let advice = || "use the ID of a sketch before this feature".to_owned();
+            match held {
+                None => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field} {id} isn't the ID of any feature"),
+                        advice(),
+                    )
+                }),
+                Some(held) if held == index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!("{field} {id} is this feature: a feature can't use itself"),
+                        advice(),
+                    )
+                }),
+                Some(held) if !matches!(features[held].operation, Operation::Sketch(_)) => {
+                    problems.add(|| {
+                        refuse(
+                            field,
+                            format!(
+                                "{field} {id} is {}, a {}, not a sketch",
+                                described(held),
+                                features[held].operation.type_name()
+                            ),
+                            advice(),
+                        )
+                    });
+                }
+                Some(held) if held > index => problems.add(|| {
+                    refuse(
+                        field,
+                        format!(
+                            "{field} {id} is {}, which comes after this feature: a feature may use only features before it",
+                            described(held)
+                        ),
+                        after.to_owned(),
+                    )
+                }),
+                Some(_) => {}
+            }
+        };
         // A loft's sections: two or more sketches before it, at most the kernel's thousand,
-        // none twice, used as a sweep uses its sketch; and a closed loft of three or more,
-        // ruled (docs/ports/loft.md, section 7).
+        // none twice, each used as a sketch feature uses its sketch; and a closed loft of three
+        // or more, ruled (docs/ports/loft.md, section 7).
         if let Operation::Loft {
             sections,
             ruled,
@@ -920,7 +971,6 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
                 std::collections::BTreeMap::new();
             for (k, target) in sections.iter().enumerate() {
                 let parameter = format!("sections.{k}");
-                let advice = || "use the ID of a sketch before this feature".to_owned();
                 if let Some(&earlier) = seen.get(target.as_str()) {
                     problems.add(|| {
                         refuse(
@@ -934,49 +984,13 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
                     continue;
                 }
                 seen.insert(target.as_str(), k);
-                match holder(target) {
-                    None => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!("{parameter} {target} isn't the ID of any feature"),
-                            advice(),
-                        )
-                    }),
-                    Some(used) if used == index => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!(
-                                "{parameter} {target} is this feature: a feature can't use itself"
-                            ),
-                            advice(),
-                        )
-                    }),
-                    Some(used) if !matches!(features[used].operation, Operation::Sketch(_)) => {
-                        problems.add(|| {
-                            refuse(
-                                &parameter,
-                                format!(
-                                    "{parameter} {target} is {}, a {}, not a sketch",
-                                    described(used),
-                                    features[used].operation.type_name()
-                                ),
-                                advice(),
-                            )
-                        });
-                    }
-                    Some(used) if used > index => problems.add(|| {
-                        refuse(
-                            &parameter,
-                            format!(
-                                "{parameter} {target} is {}, which comes after this feature: a feature may use only features before it",
-                                described(used)
-                            ),
-                            "move this feature after the sketches it lofts, or use a sketch before it"
-                                .to_owned(),
-                        )
-                    }),
-                    Some(_) => {}
-                }
+                used_sketch(
+                    &mut problems,
+                    &parameter,
+                    target,
+                    holder(target),
+                    "move this feature after the sketches it lofts, or use a sketch before it",
+                );
             }
             if *closed && count < 3 {
                 problems.add(|| {
@@ -1005,58 +1019,19 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             }
         }
 
-        // A sketch a feature uses by `field` (its `sketch`, a sweep's `path`): `id`, held at
-        // `held`, a sketch before it, or the one refusal of it, `after` the advice when it
-        // comes later.
-        let used_sketch = |field: &str, id: &FeatureId, held: Option<usize>, after: &str| {
-            let advice = || "use the ID of a sketch before this feature".to_owned();
-            match held {
-                None => Some(refuse(
-                    field,
-                    format!("{field} {id} isn't the ID of any feature"),
-                    advice(),
-                )),
-                Some(held) if held == index => Some(refuse(
-                    field,
-                    format!("{field} {id} is this feature: a feature can't use itself"),
-                    advice(),
-                )),
-                Some(held) if !matches!(features[held].operation, Operation::Sketch(_)) => {
-                    Some(refuse(
-                        field,
-                        format!(
-                            "{field} {id} is {}, a {}, not a sketch",
-                            described(held),
-                            features[held].operation.type_name()
-                        ),
-                        advice(),
-                    ))
-                }
-                Some(held) if held > index => Some(refuse(
-                    field,
-                    format!(
-                        "{field} {id} is {}, which comes after this feature: a feature may use only features before it",
-                        described(held)
-                    ),
-                    after.to_owned(),
-                )),
-                Some(_) => None,
-            }
-        };
-        // The sketch a sweep uses: a sketch before it. It isn't consumed, so any number of
-        // features may use it.
+        // The sketch a sketch feature or hole uses: a sketch before it. It isn't consumed, so
+        // any number of features may use it.
         let Some(target) = feature.operation.sketch() else {
             continue;
         };
         let used = holder(target);
-        if let Some(refusal) = used_sketch(
+        used_sketch(
+            &mut problems,
             "sketch",
             target,
             used,
             "move this feature after the sketch it uses, or use a sketch before it",
-        ) {
-            problems.add(|| refusal);
-        }
+        );
         // The line it turns about: one of that sketch's, construction or not. (An axis
         // naming an element of a sketch the feature can't use is still checked against it.)
         let swept =
@@ -1110,14 +1085,13 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
         // past a cap the gate's.
         if let Some(path) = feature.operation.path() {
             let along = holder(path);
-            if let Some(refusal) = used_sketch(
+            used_sketch(
+                &mut problems,
                 "path",
                 path,
                 along,
                 "move this feature after the sketch it sweeps along, or use a sketch before it",
-            ) {
-                problems.add(|| refusal);
-            }
+            );
             if let Some(along) = along.filter(|&along| along < index)
                 && matches!(features[along].operation, Operation::Sketch(_))
                 && path == target

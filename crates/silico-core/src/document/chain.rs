@@ -809,12 +809,7 @@ impl<'a> Lineage<'a> {
         let mut users: BTreeMap<&'a FeatureId, BTreeSet<usize>> = BTreeMap::new();
         for (at, feature) in features.iter().enumerate() {
             if let Some(Some((walk, _))) = spans.get(at) {
-                for sketch in feature
-                    .operation
-                    .sketch()
-                    .into_iter()
-                    .chain(feature.operation.sections())
-                {
+                for (_, sketch) in feature.operation.sketches() {
                     users.entry(sketch).or_default().insert(*walk);
                 }
             }
