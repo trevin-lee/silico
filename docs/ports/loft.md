@@ -175,7 +175,7 @@ These verdicts are the referee for the core's cheap rules and are run again when
     - a hole bigger than its outer loop, outside it, crossing it, or equal to it;
     - two sections 1e-9 apart.
   - The profile's reader and the core's rules keep each of these from the kernel in the first place.
-- **Failures inside OCCT's loft:** a point on a section's corner and the same square drawn twice each leave OCCT not done with status `Done`. A square of zero size throws `StdFail_NotDone`.
+- **Failures inside OCCT's loft:** a point on a section's corner, the same square drawn twice, and a hole whose edge lies on the line where the two section planes meet, so its wall has no width (chain 1 alone, its outer loops built; the stress test's D3), each leave OCCT not done with status `Done`. A square of zero size throws `StdFail_NotDone`.
 - **Large inputs:** 200 ruled sections, 20 smoothed sections, a 300-edge polygon, and squares of side 2e-6 and 2e7 all build valid.
 
 ## 3. Topological naming

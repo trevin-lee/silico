@@ -5,7 +5,7 @@ Silico builds OpenCascade Technology from source: the release pinned in [VERSION
 ```bash
 pixi run occt          # build (cached), then run every check below
 pixi run test-guards   # prove each check rejects bad input
-pixi run stress        # 605-case stress test, 60 helices, 131 sweeps, 117 lofts, and 102 drafts, byte-identical to the reference
+pixi run stress        # 605-case stress test, 60 helices, 131 sweeps, 118 lofts, and 102 drafts, byte-identical to the reference
 ```
 
 - [build.sh](build.sh): fetch, verify, patch, build, check, and write `target/occt/recipe.env` for other worker C++. Builds are shared between checkouts through a cache keyed by the build's inputs (`~/.cache/silico/occt`, or under `$XDG_CACHE_HOME` or `$SILICO_OCCT_CACHE`); delete it to start fresh. [scripts/cache.sh](scripts/cache.sh) describes how entries are kept.
