@@ -8,7 +8,7 @@
 //! and the writer writes each expression back in place of its field's number.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
@@ -414,7 +414,8 @@ pub(crate) enum Outcome {
 /// the values worked out, by name.
 struct Values<'a> {
     names: Vec<&'a str>,
-    values: &'a [(String, Quantity)],
+    known: BTreeSet<&'a str>,
+    values: BTreeMap<&'a str, Quantity>,
 }
 
 impl Scope for Values<'_> {
@@ -423,10 +424,7 @@ impl Scope for Values<'_> {
     }
 
     fn value(&self, name: &str) -> Option<Quantity> {
-        self.values
-            .iter()
-            .find(|(held, _)| held == name)
-            .map(|(_, value)| *value)
+        self.values.get(name).copied()
     }
 }
 
@@ -437,9 +435,14 @@ pub(crate) fn settle(
     document: &Document,
     values: &[(String, Quantity)],
 ) -> Vec<Vec<(String, Outcome)>> {
+    let names = names(&document.parameters);
     let scope = Values {
-        names: names(&document.parameters),
-        values,
+        known: names.iter().copied().collect(),
+        names,
+        values: values
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect(),
     };
     document
         .features
@@ -529,7 +532,7 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
         Err(error) => return Outcome::Refused(error),
     };
     let read = expression.names();
-    if let Some(name) = read.iter().find(|name| !scope.names.contains(name)) {
+    if let Some(name) = read.iter().find(|name| !scope.known.contains(*name)) {
         return Outcome::Refused(expression.broken(name, scope));
     }
     if read.iter().any(|name| scope.value(name).is_none()) {
