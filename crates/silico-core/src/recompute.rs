@@ -2960,7 +2960,7 @@ enum Step {
     /// the step runs. `names` is the digest of what decides which edges those are: the base
     /// feature's naming key and the names as written.
     Dress {
-        dressing: Dressing,
+        dressing: EdgeDress,
         base: Key,
         names: [u8; 32],
     },
@@ -3105,15 +3105,12 @@ struct DraftJob<'a> {
     sources: &'a BTreeMap<usize, MapSource>,
 }
 
-/// Where a fillet, chamfer, or shell stores each name it stores, by the name's place
-/// (`edges.N`, `faces.N`), and the kind of element each names.
-type Stores = (fn(usize) -> crate::document::NameField, ElementKind);
-
-/// What a fillet, chamfer, or shell feature plans ([`Plan::dress`]): a fillet's or chamfer's
-/// step of the edges it names, or a shell's of the faces it removes.
+/// The step a fillet, chamfer, shell, or draft feature plans ([`Plan::dress`]): a fillet's
+/// or chamfer's of the edges it names, a shell's of the faces it removes, or a draft's of the
+/// faces it tapers.
 #[derive(Debug, Clone, Copy)]
-enum Dressed {
-    Edges(Dressing),
+enum DressStep {
+    Edges(EdgeDress),
     Shell {
         thickness: f64,
         join: ShellJoin,
@@ -3126,23 +3123,22 @@ enum Dressed {
 
 /// What a fillet or chamfer does to each edge.
 #[derive(Debug, Clone, Copy)]
-enum Dressing {
+enum EdgeDress {
     Fillet { radius: f64 },
     Chamfer { distance: f64 },
 }
 
-/// A fillet's or chamfer's edges, or a shell's faces removed, as its feature names them,
-/// and the feature whose solid's elements they name.
+/// A fillet's or chamfer's edges, a shell's faces removed, or a draft's faces, as its
+/// feature names them, and the feature whose solid's elements they name.
 #[derive(Debug, Clone)]
 struct Dress {
-    /// The fillet's, chamfer's, or shell's own feature, by index.
+    /// The fillet's, chamfer's, shell's, or draft's own feature, by index.
     feature: usize,
     /// Its base feature, by index.
     base: usize,
     /// Where it stores each name (`edges.N`, `faces.N`), by its place, and the kind of
     /// element each names.
-    field: fn(usize) -> crate::document::NameField,
-    kind: ElementKind,
+    stores: crate::references::Stores,
     /// The names it stores: a fillet's or chamfer's edges, a shell's or draft's faces.
     names: Vec<ElementName>,
     /// A draft's neutral plane, as its step was planned: none for any other feature.
@@ -3299,10 +3295,10 @@ impl Step {
                 base,
                 names,
             } => match *dressing {
-                Dressing::Fillet { radius } => {
+                EdgeDress::Fillet { radius } => {
                     format!("fillet {base} {}{}", crate::hex(names), bits(&[radius]))
                 }
-                Dressing::Chamfer { distance } => {
+                EdgeDress::Chamfer { distance } => {
                     format!("chamfer {base} {}{}", crate::hex(names), bits(&[distance]))
                 }
             },
@@ -4454,32 +4450,32 @@ impl Plan {
                     }
                 }
                 Made::Fillet { radius } => {
-                    let dressing = Dressing::Fillet { radius };
+                    let dressing = EdgeDress::Fillet { radius };
                     (own, uses) = plan.dress(
                         document,
                         feature,
                         base_of(&stands),
-                        Dressed::Edges(dressing),
+                        DressStep::Edges(dressing),
                     );
                     Some(Naming::Operation(OpCode::Fillet))
                 }
                 Made::Chamfer { distance } => {
-                    let dressing = Dressing::Chamfer { distance };
+                    let dressing = EdgeDress::Chamfer { distance };
                     (own, uses) = plan.dress(
                         document,
                         feature,
                         base_of(&stands),
-                        Dressed::Edges(dressing),
+                        DressStep::Edges(dressing),
                     );
                     Some(Naming::Operation(OpCode::Chamfer))
                 }
                 Made::Shell { thickness, join } => {
-                    let shell = Dressed::Shell { thickness, join };
+                    let shell = DressStep::Shell { thickness, join };
                     (own, uses) = plan.dress(document, feature, base_of(&stands), shell);
                     Some(Naming::Operation(OpCode::Shell))
                 }
                 Made::Draft { angle } => {
-                    let draft = Dressed::Draft { angle };
+                    let draft = DressStep::Draft { angle };
                     (own, uses) = plan.dress(document, feature, base_of(&stands), draft);
                     Some(Naming::Operation(OpCode::Draft))
                 }
@@ -5869,7 +5865,7 @@ impl Plan {
         document: &Checked,
         feature: &crate::document::Feature,
         base: Option<usize>,
-        dressed: Dressed,
+        dress_step: DressStep,
     ) -> (Vec<Key>, Vec<usize>) {
         // The gate has checked that the base is an earlier feature, with something
         // unsuppressed up its chain, so it's planned.
@@ -5905,8 +5901,8 @@ impl Plan {
             _ => None,
         };
         let digest = dress_digest(naming, &names, neutral.as_ref());
-        let (step, (field, kind)): (Step, Stores) = match dressed {
-            Dressed::Edges(dressing) => (
+        let (step, stores): (Step, crate::references::Stores) = match dress_step {
+            DressStep::Edges(dressing) => (
                 Step::Dress {
                     dressing,
                     base,
@@ -5914,7 +5910,7 @@ impl Plan {
                 },
                 (crate::document::NameField::Edge, ElementKind::Edge),
             ),
-            Dressed::Shell { thickness, join } => (
+            DressStep::Shell { thickness, join } => (
                 Step::Shell {
                     base,
                     names: digest,
@@ -5923,7 +5919,7 @@ impl Plan {
                 },
                 (crate::document::NameField::Removed, ElementKind::Face),
             ),
-            Dressed::Draft { angle } => (
+            DressStep::Draft { angle } => (
                 Step::Draft {
                     base,
                     names: digest,
@@ -5938,8 +5934,7 @@ impl Plan {
             Dress {
                 feature: self.features.len(),
                 base: b,
-                field,
-                kind,
+                stores,
                 names,
                 neutral,
             },
@@ -8129,7 +8124,7 @@ impl<K: Kernel + 'static> Engine<K> {
     /// naming them as `names` says, so the kernel's errors name them so), for `generation`.
     fn dressed(
         &self,
-        dressing: Dressing,
+        dressing: EdgeDress,
         inputs: &[Arc<Built>],
         edges: &[u32],
         names: ListedNames,
@@ -8141,8 +8136,8 @@ impl<K: Kernel + 'static> Engine<K> {
             )));
         };
         let request = match dressing {
-            Dressing::Fillet { radius } => KernelRequest::fillet(&base.shape, edges, radius),
-            Dressing::Chamfer { distance } => KernelRequest::chamfer(
+            EdgeDress::Fillet { radius } => KernelRequest::fillet(&base.shape, edges, radius),
+            EdgeDress::Chamfer { distance } => KernelRequest::chamfer(
                 &base.shape,
                 edges,
                 crate::kernel::ChamferSize::Equal { distance },
@@ -8196,14 +8191,10 @@ impl<K: Kernel + 'static> Engine<K> {
             }
             _ => None,
         };
-        let (elements, names, neutral) = crate::references::resolve(
-            feature,
-            &dress.names,
-            (dress.field, dress.kind),
-            neutral,
-            &map,
-            &|f| plan.maker(f),
-        )?;
+        let (elements, names, neutral) =
+            crate::references::resolve(feature, &dress.names, dress.stores, neutral, &map, &|f| {
+                plan.maker(f)
+            })?;
         Ok(Resolved {
             elements,
             names,

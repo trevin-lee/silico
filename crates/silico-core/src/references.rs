@@ -148,6 +148,10 @@ pub(crate) fn look_up(
     Lookup::Missing { name, retyped }
 }
 
+/// Where a fillet, chamfer, shell, or draft stores each name it stores, by the name's place
+/// (`edges.N`, `faces.N`), and the kind of element each names.
+pub(crate) type Stores = (fn(usize) -> NameField, ElementKind);
+
 /// The element numbers `names` (feature `feature`'s, in order, each stored at `field` of its
 /// place and naming an element of `kind`: a fillet's `edges.N` edges, a shell's `faces.N`
 /// faces) name in `map`, each once, with the names that find them (for the kernel's errors
@@ -160,7 +164,7 @@ pub(crate) fn look_up(
 pub(crate) fn resolve(
     feature: &FeatureId,
     names: &[ElementName],
-    (field, kind): (fn(usize) -> NameField, ElementKind),
+    (field, kind): Stores,
     also: Option<(NameField, &ElementName, ElementKind)>,
     map: &ElementMap,
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
@@ -490,7 +494,7 @@ mod tests {
     use crate::naming::{OpCode, PrimitiveKind};
 
     /// A fillet's names: each an edge, at `edges.N`.
-    const EDGES: (fn(usize) -> NameField, ElementKind) = (NameField::Edge, ElementKind::Edge);
+    const EDGES: Stores = (NameField::Edge, ElementKind::Edge);
 
     fn id(text: &str) -> FeatureId {
         FeatureId::new(text).unwrap()
