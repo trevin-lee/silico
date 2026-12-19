@@ -1663,10 +1663,12 @@ TopoDS_Shape placed(const TopoDS_Shape &shape, const gp_Trsf &move) {
 // Reports what a sweep (`maker`) of `moved`, which is `source` moved to where the sweep
 // starts, did to each of `source`'s faces, edges, and vertices: its start counterpart
 // (OCCT's FirstShape of its moved copy) as Modified, never Kept, even where it's the element
-// itself; its end counterpart (LastShape) as Generated, unless it's the start (an element on
-// a revolution's axis); and what OCCT says it Generated (its sides). Each numbered in the
-// result, 0 where the result doesn't have it, with its position in OCCT's Generated list
-// (1 for the start and the end, which aren't in one). Facts only: Rust checks the rules.
+// itself; its end counterpart (LastShape) as Generated, even where it's the start (an
+// element on a revolution's axis, and a whole turn's seams and vertices), which the core
+// reports once (History::paired_sweep);
+// and what OCCT says it Generated (its sides). Each numbered in the result, 0 where the
+// result doesn't have it, with its position in OCCT's Generated list (1 for the start and
+// the end, which aren't in one). Facts only: Rust pairs and checks them.
 template <class Maker>
 void capture_sweep(Maker &maker, const TopoDS_Shape &source, const TopoDS_Shape &moved,
                    const TopoDS_Shape &result, rust::Vec<HistoryEntry> &history) {
@@ -1698,12 +1700,8 @@ void capture_sweep(Maker &maker, const TopoDS_Shape &source, const TopoDS_Shape 
         history.push_back(HistoryEntry{0, input_kind, static_cast<uint32_t>(i), relation, kind,
                                        static_cast<uint32_t>(index), position});
       };
-      const TopoDS_Shape first = maker.FirstShape(copy);
-      const TopoDS_Shape last = maker.LastShape(copy);
-      record(Relation::Modified, first, 1);
-      if (!last.IsNull() && !(!first.IsNull() && first.IsSame(last))) {
-        record(Relation::Generated, last, 1);
-      }
+      record(Relation::Modified, maker.FirstShape(copy), 1);
+      record(Relation::Generated, maker.LastShape(copy), 1);
       uint32_t position = 0;
       for (const TopoDS_Shape &output : maker.Generated(copy)) {
         record(Relation::Generated, output, ++position);
@@ -1752,38 +1750,6 @@ std::unique_ptr<Shape> sweep_revolution(const Shape &faces, Point3 origin, Point
 }
 
 namespace {
-// The elements of `type` that `a` and the shape mapped as `of_b` share.
-std::vector<TopoDS_Shape> common(const TopoDS_Shape &a, const ShapeMap &of_b,
-                                 TopAbs_ShapeEnum type) {
-  ShapeMap of_a;
-  TopExp::MapShapes(a, type, of_a);
-  std::vector<TopoDS_Shape> found;
-  for (int i = 1; i <= of_a.Extent(); ++i) {
-    if (of_b.Contains(of_a(i))) {
-      found.push_back(of_a(i));
-    }
-  }
-  return found;
-}
-
-// The one element of `type` that `a` and the shape mapped as `of_b` share: where a helix's
-// sides of two turns meet, or a side meets the first or the last face. Throws if they share
-// none, or several.
-TopoDS_Shape shared(const TopoDS_Shape &a, const ShapeMap &of_b, TopAbs_ShapeEnum type) {
-  const std::vector<TopoDS_Shape> found = common(a, of_b, type);
-  if (found.size() != 1) {
-    throw Standard_Failure(found.empty() ? "the helix's turns don't meet"
-                                         : "the helix's turns meet in more than one element");
-  }
-  return found.front();
-}
-
-TopoDS_Shape shared(const TopoDS_Shape &a, const TopoDS_Shape &b, TopAbs_ShapeEnum type) {
-  ShapeMap of_b;
-  TopExp::MapShapes(b, type, of_b);
-  return shared(a, of_b, type);
-}
-
 // The one face of `faces`, which a helix sweeps; throws if it has none, or several.
 TopoDS_Face the_one_face(const TopoDS_Shape &faces) {
   TopoDS_Face face;
@@ -1799,8 +1765,36 @@ TopoDS_Face the_one_face(const TopoDS_Shape &faces) {
   return face;
 }
 
-// The history of a helix swept from `profile` (the face given the pipe), as sweep_helix
-// says.
+// Of the vertices mapped in `among`, the one nearest `point`; throws where there's none, or
+// two are as near.
+TopoDS_Shape nearest_vertex(const ShapeMap &among, const gp_Pnt &point) {
+  TopoDS_Shape chosen;
+  double least = 0.0;
+  bool tied = false;
+  for (int k = 1; k <= among.Extent(); ++k) {
+    const double distance = BRep_Tool::Pnt(TopoDS::Vertex(among(k))).Distance(point);
+    if (chosen.IsNull() || distance < least) {
+      chosen = among(k);
+      least = distance;
+      tied = false;
+    } else if (distance == least) {
+      tied = true;
+    }
+  }
+  if (chosen.IsNull() || tied) {
+    throw Standard_Failure("a profile vertex has no one nearest vertex on the helix's first face");
+  }
+  return chosen;
+}
+
+// The history of a helix swept from `profile` (the face given the pipe): OCCT's answers, and
+// what only geometry can tell, each element as the fixed solid has it. The face is Modified
+// into the pipe's first face (position 1), and Generates its last face (position: the turns)
+// and the solid; each profile edge Generates its side face in each turn, as the pipe says of
+// it and the path's edge for the turn (position: the turn's number); and each profile vertex
+// is Modified into its start, the first face's vertex nearest its point (position 1). Facts
+// only: the core pairs the rest from the result's topology (History::paired_helix) and
+// checks the pairs.
 void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
                    rust::Vec<HistoryEntry> &history) {
   const ResultMaps results(build.solid);
@@ -1832,146 +1826,26 @@ void capture_helix(silico_helix::HelixBuild &build, const TopoDS_Face &profile,
     throw Standard_Failure("the helix's path has no edge");
   }
   const TopoDS_Shape first = build.pipe->FirstShape();
-  const TopoDS_Shape last = build.pipe->LastShape();
   record(Kind::Face, 1, Relation::Modified, first, 1);
-  record(Kind::Face, 1, Relation::Generated, last, turns);
+  record(Kind::Face, 1, Relation::Generated, build.pipe->LastShape(), turns);
   record(Kind::Face, 1, Relation::Generated, build.solid, 1);
-  // The first and last faces' edges and vertices, mapped once: every element's start and
-  // end is looked up in them. Indexed by these.
-  constexpr int edges_at = 0, vertices_at = 1;
-  ShapeMap first_of[2], last_of[2];
-  const TopAbs_ShapeEnum types[2] = {TopAbs_EDGE, TopAbs_VERTEX};
-  static_assert(edges_at == 0 && vertices_at == 1, "types[] is edges, then vertices");
-  for (int k = 0; k < 2; ++k) {
-    TopExp::MapShapes(first, types[k], first_of[k]);
-    TopExp::MapShapes(last, types[k], last_of[k]);
-  }
-  // Each profile edge's side face in each turn, from the pipe.
   ShapeMap edges;
   TopExp::MapShapes(profile, TopAbs_EDGE, edges);
-  std::vector<std::vector<TopoDS_Shape>> faces(edges.Extent() + 1);
   for (int i = 1; i <= edges.Extent(); ++i) {
+    uint32_t turn = 0;
     for (const TopoDS_Edge &edge : spine) {
-      faces[i].push_back(build.pipe->Generated(edge, edges(i)));
+      record(Kind::Edge, i, Relation::Generated, build.pipe->Generated(edge, edges(i)), ++turn);
     }
   }
-  // Each profile vertex's side edge in each turn, found from the faces, not from the pipe:
-  // BRepFill_Pipe::Edge finds no vertex of a profile's second wire (its FindVertex numbers a
-  // hole's vertices across both wires but looks each up in the hole's own), so a profile
-  // with a hole would have none. In each turn, an edge the side faces of the vertex's two
-  // edges share there, or, where one closed edge is its only one (a circle's), that face's
-  // seam. A loop of two edges (a half disc's arc and line) has two such edges a turn, one
-  // for each of its vertices: the vertex's is the one that starts where it does, at its
-  // point on the first face in the first turn, and where its side in the turn before ends
-  // after.
-  TopTools_IndexedDataMapOfShapeListOfShape vertex_edges;
-  TopExp::MapShapesAndUniqueAncestors(profile, TopAbs_VERTEX, TopAbs_EDGE, vertex_edges);
-  auto candidates = [&](const TopoDS_Shape &vertex, uint32_t turn) -> std::vector<TopoDS_Shape> {
-    const TopTools_ListOfShape &around = vertex_edges.FindFromKey(vertex);
-    std::vector<int> numbers;
-    for (const TopoDS_Shape &edge : around) {
-      numbers.push_back(edges.FindIndex(edge));
-    }
-    if (numbers.size() == 2 && numbers[0] != 0 && numbers[1] != 0) {
-      ShapeMap of_b;
-      TopExp::MapShapes(faces[numbers[1]][turn - 1], TopAbs_EDGE, of_b);
-      return common(faces[numbers[0]][turn - 1], of_b, TopAbs_EDGE);
-    }
-    if (numbers.size() != 1 || numbers[0] == 0) {
-      throw Standard_Failure("a profile vertex isn't where one or two of its edges meet");
-    }
-    const TopoDS_Face side = TopoDS::Face(faces[numbers[0]][turn - 1]);
-    std::vector<TopoDS_Shape> seams;
-    ShapeMap side_edges;
-    TopExp::MapShapes(side, TopAbs_EDGE, side_edges);
-    for (int k = 1; k <= side_edges.Extent(); ++k) {
-      if (BRep_Tool::IsClosed(TopoDS::Edge(side_edges(k)), side)) {
-        seams.push_back(side_edges(k));
-      }
-    }
-    return seams;
-  };
-  // Of `found`, the one edge with a vertex in `at` (a map of vertices).
-  auto the_one = [](const std::vector<TopoDS_Shape> &found, const ShapeMap &at) {
-    TopoDS_Shape chosen;
-    for (const TopoDS_Shape &edge : found) {
-      for (TopExp_Explorer ends(edge, TopAbs_VERTEX); ends.More(); ends.Next()) {
-        if (at.Contains(ends.Current())) {
-          if (!chosen.IsNull() && !chosen.IsSame(edge)) {
-            throw Standard_Failure("a profile vertex's side in a turn isn't one edge");
-          }
-          chosen = edge;
-        }
-      }
-    }
-    if (chosen.IsNull()) {
-      throw Standard_Failure("a profile vertex has no side in a turn");
-    }
-    return chosen;
-  };
-  // Of `found`, the edge with a vertex in `at` nearest `point`; throws where two are as near.
-  auto the_nearest = [](const std::vector<TopoDS_Shape> &found, const ShapeMap &at,
-                        const gp_Pnt &point) {
-    TopoDS_Shape chosen;
-    double least = 0.0;
-    bool tied = false;
-    for (const TopoDS_Shape &edge : found) {
-      for (TopExp_Explorer ends(edge, TopAbs_VERTEX); ends.More(); ends.Next()) {
-        if (!at.Contains(ends.Current())) {
-          continue;
-        }
-        const double distance = BRep_Tool::Pnt(TopoDS::Vertex(ends.Current())).Distance(point);
-        if (chosen.IsNull() || distance < least) {
-          chosen = edge;
-          least = distance;
-          tied = false;
-        } else if (distance == least && !chosen.IsSame(edge)) {
-          tied = true;
-        }
-      }
-    }
-    if (chosen.IsNull() || tied) {
-      throw Standard_Failure("a profile vertex's side in a turn isn't one edge");
-    }
-    return chosen;
-  };
-  auto vertex_sides = [&](const TopoDS_Shape &vertex) -> std::vector<TopoDS_Shape> {
-    std::vector<TopoDS_Shape> sides;
-    const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(vertex));
-    for (uint32_t turn = 1; turn <= turns; ++turn) {
-      const std::vector<TopoDS_Shape> found = candidates(vertex, turn);
-      if (found.size() == 1) {
-        sides.push_back(found.front());
-      } else if (turn == 1) {
-        // The first face is the profile where the path starts, its own elements but not
-        // the profile's: the vertex's counterpart is the one at its point, the nearest (a
-        // tolerance raised far from the axis can hold both of a short chord's ends).
-        sides.push_back(the_nearest(found, first_of[vertices_at], point));
-      } else {
-        ShapeMap before;
-        TopExp::MapShapes(sides.back(), TopAbs_VERTEX, before);
-        sides.push_back(the_one(found, before));
-      }
-    }
-    return sides;
-  };
-  for (int k = 0; k < 2; ++k) {
-    const TopAbs_ShapeEnum type = types[k];
-    const Kind input_kind = kind_of(type);
-    ShapeMap elements;
-    TopExp::MapShapes(profile, type, elements);
-    for (int i = 1; i <= elements.Extent(); ++i) {
-      const std::vector<TopoDS_Shape> sides =
-          type == TopAbs_EDGE ? faces[i] : vertex_sides(elements(i));
-      record(input_kind, i, Relation::Modified, shared(sides.front(), first_of[k], type), 1);
-      for (uint32_t turn = 1; turn <= turns; ++turn) {
-        const TopoDS_Shape &side = sides[turn - 1];
-        record(input_kind, i, Relation::Generated, side, turn);
-        record(input_kind, i, Relation::Generated,
-               turn < turns ? shared(side, sides[turn], type) : shared(side, last_of[k], type),
-               turn);
-      }
-    }
+  // Each vertex's start: the first face is the profile where the path starts, its own
+  // elements but not the profile's, so the vertex's counterpart is the one at its point,
+  // the nearest (a tolerance raised far from the axis can hold two of its vertices).
+  ShapeMap at_first, vertices;
+  TopExp::MapShapes(first, TopAbs_VERTEX, at_first);
+  TopExp::MapShapes(profile, TopAbs_VERTEX, vertices);
+  for (int j = 1; j <= vertices.Extent(); ++j) {
+    record(Kind::Vertex, j, Relation::Modified,
+           nearest_vertex(at_first, BRep_Tool::Pnt(TopoDS::Vertex(vertices(j)))), 1);
   }
 }
 } // namespace

@@ -265,8 +265,8 @@ pub enum Op {
     /// `faces` (a profile's, as [`Op::MakeFaces`] makes them) moved by `start`, then swept
     /// along `vector` into a solid for each face: one solid, or a compound of them. Replies
     /// with [`Reply::Built`], whose history has the faces as its one input, each element's
-    /// start counterpart `modified`, and its end and sides `generated`
-    /// ([`History::sweep_fault`], docs/ports/history.md).
+    /// start counterpart `modified`, and its end and sides `generated`, its raw form, which the
+    /// core pairs and checks ([`History::checked_sweep`], docs/ports/history.md).
     Prism {
         faces: ShapeData,
         start: [f64; 3],
@@ -284,8 +284,8 @@ pub enum Op {
     /// `faces` turned `start` radians about `axis` (whose direction is a unit vector), then
     /// swept `angle` radians about it, right-handed: a whole turn when `angle` is one
     /// ([`is_whole_turn`]). Replies with [`Reply::Built`], whose history is as
-    /// [`Op::Prism`]'s, but for an element on the axis, whose end is its start, and a whole
-    /// turn, which has no ends.
+    /// [`Op::Prism`]'s: an element whose end is its start (on the axis, or a whole turn's
+    /// seam) reports both, and the core reports it once ([`History::paired_sweep`]).
     Revolution {
         faces: ShapeData,
         axis: Axis,
@@ -423,10 +423,11 @@ pub enum Op {
     /// against its direction when `reversed`, turning by `hand` about the direction it
     /// advances in. The axis's point is moved along the axis to the face's centre, which
     /// changes no point of the solid. The values are checked by [`check_helix`]. Replies with
-    /// [`Reply::Built`], whose history has the face as its one input, numbered by turn
-    /// ([`History::helix_fault`]): each element's start `modified`; where each turn ends, its
-    /// counterpart `generated` at the turn's number; and its side in each turn `generated` at
-    /// the turn's number.
+    /// [`Reply::Built`], whose history has the face as its one input, its raw form: the face
+    /// modified into the first face and generating the last (at the turns' number) and the
+    /// solid; each edge generating its side face in each turn, at the turn's number; and each
+    /// vertex modified into its start. The core pairs it by turn ([`History::paired_helix`])
+    /// and checks the pairs ([`History::checked_helix`]).
     HelixSweep {
         faces: ShapeData,
         axis: Axis,

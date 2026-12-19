@@ -18,7 +18,7 @@ use silico_core::ErrorCode;
 use silico_core::kernel::{KernelRequest, KernelWorker};
 use silico_core::pool::{KernelPool, Outcome};
 use silico_kernel::{
-    Axis, BooleanOp, Built, Curve, ElementKind, ElementRef, FaceRegions, KernelErrorKind,
+    Axis, BooleanOp, Built, Curve, ElementKind, ElementRef, FaceRegions, History, KernelErrorKind,
     Primitive, Refusal, Region, Shape, SketchPlane, boolean, describe_whole, helix, make,
     make_faces, summarize,
 };
@@ -84,9 +84,12 @@ fn square() -> FaceRegions {
     rectangle(9.5, -0.5, 10.5, 0.5)
 }
 
+/// A helix and its faces, and its history paired as the core pairs the worker's raw form
+/// (`History::checked_helix`), checked by the helix's rule.
 struct Swept {
     faces: Built,
     built: Built,
+    history: History,
 }
 
 fn sweep_about(
@@ -100,7 +103,15 @@ fn sweep_about(
     let faces = make_faces(regions).unwrap();
     let built = helix(&faces.shape, &axis, pitch, turns.0, turns.1, hand, reversed)
         .unwrap_or_else(|e| panic!("the helix wasn't built: {}", e.message()));
-    Swept { faces, built }
+    let history = built
+        .history
+        .checked_helix(helix_turns(turns.0, turns.1))
+        .unwrap_or_else(|fault| panic!("the helix's history, paired, breaks its rule: {fault}"));
+    Swept {
+        faces,
+        built,
+        history,
+    }
 }
 
 fn sweep(regions: &FaceRegions, pitch: f64, turns: (u32, f64)) -> Swept {
@@ -168,7 +179,7 @@ fn the_plans_spring_by_hand() {
     let scale = diagonal([low, high]);
     assert_near("spring's box low", low, [-11.0, -11.0, -1.0], scale);
     assert_near("spring's box high", high, [11.0, 11.0, 21.0], scale);
-    assert_eq!(s.built.history.helix_fault(4), None);
+    assert_eq!(s.history.helix_fault(4), None);
 }
 
 #[test]
@@ -366,7 +377,7 @@ fn loops_of_two_edges_short_of_whole_turns_by_hand() {
             let name = format!("{what}, {whole} and {part} turns, {hand:?}, reversed {reversed}");
             let swept = sweep_about(&regions, Z, 5.0, (whole, part), hand, reversed);
             let turns = helix_turns(whole, part);
-            assert_eq!(swept.built.history.helix_fault(turns), None, "{name}");
+            assert_eq!(swept.history.helix_fault(turns), None, "{name}");
             let s = summarize(&swept.built.shape).unwrap();
             assert!(s.valid, "{name}");
             if what == "the half disc" && (whole, hand) == (0, Hand::Left) {
@@ -526,7 +537,7 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// The result's elements of `kind` that input element `element` became at each turn
 /// (position), by relation: its one start (`modified`), and its `generated` of `of`.
 fn by_turn(swept: &Swept, element: ElementRef, of: ElementKind) -> Vec<(u32, u32)> {
-    let fate = swept.built.history.fate(0, element).unwrap();
+    let fate = swept.history.fate(0, element).unwrap();
     let mut list: Vec<(u32, u32)> = fate
         .generated
         .iter()
@@ -538,7 +549,7 @@ fn by_turn(swept: &Swept, element: ElementRef, of: ElementKind) -> Vec<(u32, u32
 }
 
 fn start(swept: &Swept, element: ElementRef) -> u32 {
-    let fate = swept.built.history.fate(0, element).unwrap();
+    let fate = swept.history.fate(0, element).unwrap();
     assert_eq!(fate.kept, None, "{element} kept");
     assert_eq!(fate.modified.len(), 1, "{element}'s starts");
     assert_eq!(fate.modified[0].position, 1);
@@ -552,7 +563,7 @@ fn start(swept: &Swept, element: ElementRef) -> u32 {
 /// (t − ½) pitches; and each vertex's side in turn t an edge from the vertex t − 1 pitches up
 /// to t.
 fn assert_history_by_hand(what: &str, swept: &Swept, pitch: f64, turns: u32) {
-    assert_eq!(swept.built.history.helix_fault(turns), None, "{what}");
+    assert_eq!(swept.history.helix_fault(turns), None, "{what}");
     let profile = describe_whole(&swept.faces.shape).unwrap();
     let result = describe_whole(&swept.built.shape).unwrap();
     let scale = diagonal(summarize(&swept.built.shape).unwrap().bounds.unwrap());
@@ -660,6 +671,64 @@ fn the_history_by_turn_on_the_spring_and_the_square() {
     );
 }
 
+/// That `swept`'s history, as the worker reports it, is its raw form (#707): the face's
+/// first face, last face, and solid, as the pipe gives them; each edge its side face in each
+/// turn and nothing else; each vertex its start alone; the rest the core's to pair.
+fn assert_raw(what: &str, swept: &Swept, turns: u32) {
+    let [input] = swept.built.history.inputs.as_slice() else {
+        panic!("{what}: not one input");
+    };
+    assert_eq!(input.faces[0], swept.history.inputs[0].faces[0], "{what}");
+    for (i, fate) in (1u32..).zip(&input.edges) {
+        assert_eq!(
+            (fate.kept, fate.modified.len()),
+            (None, 0),
+            "{what}: Edge{i}"
+        );
+        let mut turned: Vec<u32> = fate
+            .generated
+            .iter()
+            .inspect(|r| assert_eq!(r.element.kind, ElementKind::Face, "{what}: Edge{i}"))
+            .map(|r| r.position)
+            .collect();
+        turned.sort_unstable();
+        assert_eq!(turned, (1..=turns).collect::<Vec<_>>(), "{what}: Edge{i}");
+        let paired = &swept.history.inputs[0].edges[i as usize - 1];
+        let sides: Vec<_> = paired
+            .generated
+            .iter()
+            .filter(|r| r.element.kind == ElementKind::Face)
+            .copied()
+            .collect();
+        assert_eq!(fate.generated, sides, "{what}: Edge{i}'s sides");
+    }
+    for (j, fate) in (1u32..).zip(&input.vertices) {
+        assert_eq!(fate.kept, None, "{what}: Vertex{j}");
+        assert!(fate.generated.is_empty(), "{what}: Vertex{j}");
+        assert_eq!(
+            fate.modified,
+            swept.history.inputs[0].vertices[j as usize - 1].modified,
+            "{what}: Vertex{j}'s start"
+        );
+    }
+}
+
+#[test]
+fn the_worker_reports_the_raw_history_and_the_core_pairs_it_by_turn() {
+    for (what, regions, turns) in [
+        ("the spring", spring(), (4, 0.0)),
+        ("the square", square(), (4, 0.5)),
+        ("the half disc", xz(half_disc_loop()), (2, 0.0)),
+    ] {
+        let swept = sweep(&regions, 5.0, turns);
+        assert_raw(what, &swept, helix_turns(turns.0, turns.1));
+        assert_ne!(
+            swept.built.history, swept.history,
+            "{what}: raw is its pairs"
+        );
+    }
+}
+
 #[test]
 fn a_part_turn_is_the_last_turns_edge() {
     // 4.5 turns: five path edges, the fifth's sides the half turn's, its end 4.5 pitches up
@@ -667,7 +736,7 @@ fn a_part_turn_is_the_last_turns_edge() {
     let swept = sweep(&spring(), 5.0, (4, 0.5));
     let turns = helix_turns(4, 0.5);
     assert_eq!(turns, 5);
-    assert_eq!(swept.built.history.helix_fault(turns), None);
+    assert_eq!(swept.history.helix_fault(turns), None);
     let profile = describe_whole(&swept.faces.shape).unwrap();
     let result = describe_whole(&swept.built.shape).unwrap();
     let ends = by_turn(&swept, ElementRef::face(1), ElementKind::Face);
@@ -849,7 +918,7 @@ fn the_least_part_turn_builds_right_and_a_sliver_is_refused() {
             // be 2.5e-6 off.
             1e-6,
         );
-        assert_eq!(swept.built.history.helix_fault(5), None, "{what}");
+        assert_eq!(swept.history.helix_fault(5), None, "{what}");
     }
     for part in [5e-7, 1e-7] {
         assert_eq!(
@@ -866,7 +935,7 @@ fn the_most_side_faces_build_and_one_more_turn_is_refused() {
     // A 40-gon: 50 turns build, 50 and a part are refused before OCCT.
     let forty = polygon(40, 10.0, 0.4);
     let swept = sweep(&forty, 5.0, (50, 0.0));
-    assert_eq!(swept.built.history.helix_fault(50), None);
+    assert_eq!(swept.history.helix_fault(50), None);
     let s = summarize(&swept.built.shape).unwrap();
     assert!(s.valid);
     assert_eq!((s.faces, s.edges, s.vertices), counts(40, 40, 50));
@@ -893,7 +962,7 @@ fn the_most_profile_edges_build_at_the_most_side_faces_within_the_workers_minute
     let built = k
         .run(KernelRequest::helix(&faces.shape, Z, 5.0, 4, 0.0, Hand::Right, false).unwrap())
         .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
-    assert_eq!(built.history.helix_fault(4), None);
+    assert_eq!(built.history.checked_helix(4).map(|_| ()), Ok(()));
     let s = k.summarize(&built.shape).unwrap();
     assert!(s.valid);
     assert_eq!((s.faces, s.edges, s.vertices), counts(500, 500, 4));
@@ -987,8 +1056,10 @@ fn values_the_core_can_judge_are_refused_before_sending() {
 fn the_rule_refuses_a_history_read_as_another_number_of_turns() {
     // The square's history read as a helix of a turn more, or less: its counts don't match.
     let swept = sweep(&square(), 5.0, (4, 0.0));
-    assert!(swept.built.history.helix_fault(5).is_some());
-    assert!(swept.built.history.helix_fault(3).is_some());
+    assert!(swept.history.helix_fault(5).is_some());
+    assert!(swept.history.helix_fault(3).is_some());
+    assert!(swept.built.history.checked_helix(5).is_err());
+    assert!(swept.built.history.checked_helix(3).is_err());
 }
 
 #[test]
