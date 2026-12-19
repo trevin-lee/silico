@@ -165,8 +165,11 @@ fn number_end(bytes: &[u8], start: usize) -> usize {
 }
 
 /// The largest exponent read as written: past it, every literal's plain decimal is longer
-/// than [`PLAIN_CHARACTERS`] whatever its digits, so it's held there.
-const EXPONENT_CAP: i64 = 1 << 20;
+/// than [`PLAIN_CHARACTERS`] whatever its digits, so it's held there. That holds while the
+/// digits before the exponent are fewer than it less [`PLAIN_CHARACTERS`], which a text
+/// shorter than a terabyte keeps, though a document's number may be megabytes long; and
+/// the point's place, the cap and those digits, stays far inside an `i64`.
+const EXPONENT_CAP: i64 = 1 << 40;
 
 /// A literal's plain decimal and value, or why it can't be one.
 fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {

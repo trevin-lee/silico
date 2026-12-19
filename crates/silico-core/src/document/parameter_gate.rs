@@ -163,8 +163,10 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
     let mut misnamed = vec![false; count];
 
     // Names: spelling, reserved words, and each once. Each well-formed name that isn't
-    // reserved, with its holders in list order.
+    // reserved, with its holders in list order; and each name refused for its spelling,
+    // which an expression may still read (a word longer than a name may be).
     let mut holders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut misspelt: BTreeSet<&str> = BTreeSet::new();
     for (index, parameter) in parameters.iter().enumerate() {
         let name = parameter.name.as_str();
         if !well_formed_name(name) {
@@ -180,6 +182,7 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
                 )),
             ));
             misnamed[index] = true;
+            misspelt.insert(name);
             continue;
         }
         if let Some(reserved) = Reserved::of(name) {
@@ -273,9 +276,10 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
         .collect();
 
     // What each reads: the parameter holding each name it reads, where one alone holds it,
-    // once each, in the order it reads them; and whether it reads a name two hold.
+    // once each, in the order it reads them; and whether it reads a name two hold, or one
+    // refused for its spelling.
     let mut reads: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut reads_repeated = vec![false; count];
+    let mut reads_refused = vec![false; count];
     for (index, value) in values.iter().enumerate() {
         let Value::Expression(expression) = value else {
             continue;
@@ -283,7 +287,8 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
         for name in expression.names() {
             match holders.get(name).map(Vec::as_slice) {
                 Some(&[holder]) if !reads[index].contains(&holder) => reads[index].push(holder),
-                Some([_, _, ..]) => reads_repeated[index] = true,
+                Some([_, _, ..]) => reads_refused[index] = true,
+                None if misspelt.contains(name) => reads_refused[index] = true,
                 _ => {}
             }
         }
@@ -365,7 +370,7 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
         expression
             .names()
             .into_iter()
-            .find(|name| !holders.contains_key(name))
+            .find(|name| !holders.contains_key(name) && !misspelt.contains(name))
             .map(str::to_owned)
     };
     let mut waiting: Vec<usize> = reads.iter().map(Vec::len).collect();
@@ -388,7 +393,7 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
                 if let Some(name) = unknown(expression) {
                     faults.push((index, Fault::Unknown(name)));
                     None
-                } else if reads_repeated[index]
+                } else if reads_refused[index]
                     || reads[index]
                         .iter()
                         .any(|&holder| known.value(&parameters[holder].name).is_none())

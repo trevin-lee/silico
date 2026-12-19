@@ -79,10 +79,10 @@ fn a_parameter_reading_one_whose_name_is_one_byte_too_long_is_not_refused_again(
     // of a parameter that was refused, or whose name is, isn't refused again, so one cause
     // is reported once, parameter_gate.rs) says h is left alone, as it is for a reserved,
     // repeated, or case-twinned name.
-    // BREAKS: h is refused as reference_broken, "reads www…w, which no parameter is
-    // named", though parameter 0 is named exactly that: the gate keeps only well-formed
-    // names in its holders, so a too-long name reads as one no parameter has. An agent told
-    // so adds a second parameter of that name, refused for the same reason.
+    // Fixed: the gate keeps each name refused for its spelling, and a reader of one is left
+    // alone; was: h refused as reference_broken, "reads www…w, which no parameter is
+    // named", though parameter 0 is named exactly that, so an agent told so added a second
+    // parameter of that name, refused for the same reason.
     let long = "w".repeat(65);
     let errors = refusals(&[
         p(&long, "length", "40"),
@@ -121,11 +121,11 @@ fn a_numbers_long_mantissa_and_large_negative_exponent_are_read_to_its_own_value
     // characters, well inside a literal's bounds (section 2.1). The file allows it: 1 MB of
     // a 16 MB document. An expression's 1,000 bytes can't reach the cap; a `number`
     // parameter's JSON number can.
-    // BREAKS: Decimal::parse caps the exponent's magnitude at 2^20 (lex.rs EXPONENT_CAP,
-    // "past it, every literal's plain decimal is longer than 32 characters whatever its
-    // digits", which is false once the mantissa itself is longer than the cap), so it reads
-    // 10^1,048,581 * 10^-1,048,576: 100000, ten billion times the value written, and the
-    // document is taken and saved as 100000.
+    // Fixed: the exponent's cap (lex.rs EXPONENT_CAP) is 2^40, past any text's length; was:
+    // 2^20, and "past it, every literal's plain decimal is longer than 32 characters
+    // whatever its digits" is false once the mantissa itself is longer than the cap, so it
+    // read 10^1,048,581 * 10^-1,048,576: 100000, ten billion times the value written, and
+    // the document was taken and saved as 100000.
     let text = format!("1{}e-1048586", "0".repeat(1_048_581));
     assert_eq!(
         Decimal::parse(&text).map(|d| d.plain().to_owned()),
@@ -136,7 +136,7 @@ fn a_numbers_long_mantissa_and_large_negative_exponent_are_read_to_its_own_value
 #[test]
 fn a_numbers_long_fraction_and_large_exponent_are_read_to_its_own_value() {
     // 0.(1,048,580 zeros)1 times 10^1,048,582: 10, by hand.
-    // BREAKS: the same cap reads it as 0.(…)1 times 10^1,048,576, 0.00001.
+    // Fixed with the cap above; was: read as 0.(…)1 times 10^1,048,576, 0.00001.
     let text = format!("0.{}1e1048582", "0".repeat(1_048_580));
     assert_eq!(
         Decimal::parse(&text).map(|d| d.plain().to_owned()),
@@ -148,7 +148,7 @@ fn a_numbers_long_fraction_and_large_exponent_are_read_to_its_own_value() {
 fn a_number_parameter_written_with_a_megabyte_mantissa_is_read_by_the_document_to_its_value() {
     // The same through the reader: the document must hold 0.00001, or refuse it; never
     // 100000.
-    // BREAKS: read takes it and holds 100000 (the cap above), so `silico fmt` writes
+    // Fixed with the cap above; was: read took it and held 100000, so `silico fmt` wrote
     // "value": 100000.
     let text = format!("1{}e-1048586", "0".repeat(1_048_581));
     let document = doc(&[p("n", "number", &text)]);
