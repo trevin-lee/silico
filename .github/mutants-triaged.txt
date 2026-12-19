@@ -905,7 +905,7 @@ crates/silico-core/src/expr/lex.rs | number | replace + with * | #730
 crates/silico-core/src/expr/lex.rs | number | replace + with - | #730
 crates/silico-core/src/loft.rs | match_sections | replace < with <= | #730
 crates/silico-core/src/loft.rs | match_sections | replace < with <= | #730
-# Equivalent (#FIXPR): `cut`'s `near` asks only the loops nearest first whose least reach r
+# Equivalent (#743): `cut`'s `near` asks only the loops nearest first whose least reach r
 # times sin(min(θ, π/2)) is within twice MERGE_DISTANCE, θ the two rays' angle apart the
 # lesser way round. Two points of a loop at least r from its centre, on rays from it θ apart
 # (0 ≤ θ ≤ π), lie at least r sin θ apart for θ ≤ π/2 and at least r past it, so on a loop it
@@ -915,9 +915,9 @@ crates/silico-core/src/loft.rs | match_sections | replace < with <= | #730
 # only raises the threshold, so asks more loops, never fewer: `near`'s answer, and all after
 # it, is the same bit for bit. `gap > PI` as `>=` differs only at gap = π, where TAU − PI is
 # PI exactly (TAU is 2π rounded, twice π rounded).
-crates/silico-core/src/loft.rs | cut | replace * with + | #FIXPR
-crates/silico-core/src/loft.rs | cut | replace * with / | #FIXPR
-crates/silico-core/src/loft.rs | cut | replace > with >= | #FIXPR
+crates/silico-core/src/loft.rs | cut | replace * with + | #743
+crates/silico-core/src/loft.rs | cut | replace * with / | #743
+crates/silico-core/src/loft.rs | cut | replace > with >= | #743
 crates/silico-core/src/loft.rs | cut | replace match guard column.vertices[at].1 != s with true | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
