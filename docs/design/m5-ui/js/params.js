@@ -680,7 +680,8 @@
   function readBox(d, text, o) {
     const s = text.trim(); const params = d.params || [];
     const vals = (d.paramGate || gate(params, d.fx, d)).vals;
-    if (s === '') return { kind: 'error', errs: [{ code: 'invalid_input', message: `${o.path} needs a value`, parameter: o.path }] };
+    // The box's text is text, never JSON: empty text, spaces alone, and `true` (reserved) fall through
+    // to the string refusal below; `null` is a name like any other (M7.0 section 7).
     // "6 mm": read as the plain number it is, then as a number typed (section 7).
     const un = unitNumber(s, o.kind, o.path, o.feature);
     if (un && un.err) return { kind: 'error', errs: [un.err] };
@@ -816,7 +817,9 @@
     modifyInput(K, K.modify.text);
   }
   function modifyOpts(K, M) {
-    // Smart Dimension's new dimension on a line (the over-define prompt's ka00000d) has no expression yet.
+    // Smart Dimension's new dimension on a line (the over-define prompt's ka00000d) has no expression yet;
+    // its path is the ID drawn for its sketch_add when the box opens, kept while it's open, and the add
+    // carries it (M7.0 section 7).
     if (M.target === 'line') return { key: null, feature: 's0000001', path: 'constraints.ka00000d.value', kind: 'length', current: null, dimension: true };
     const f = FIELD[DIMKEY[M.dim || 'tu']];
     return { key: f.key, feature: 's0000001', path: f.path, kind: 'length', current: M.replaced ? null : M.expr, dimension: true };
