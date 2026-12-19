@@ -8402,7 +8402,7 @@ impl<K: Kernel + 'static> Engine<K> {
                 }
             }
         };
-        let crate::draft::Plane { point, normal } = neutral;
+        let crate::draft::PointNormal { point, normal } = neutral;
         let request = match KernelRequest::draft(&on.shape, &faces, angle, point, normal, normal) {
             Ok(request) => request,
             Err(error) => return Ran::Made(Outcome::Done(Err(words.refused(error, None)))),
@@ -8448,7 +8448,7 @@ impl<K: Kernel + 'static> Engine<K> {
                     match described {
                         Some(Ok(description)) => match description.surface {
                             silico_protocol::Surface::Plane { normal, location } => {
-                                Some(crate::draft::Plane {
+                                Some(crate::draft::PointNormal {
                                     point: location,
                                     normal: silico_protocol::vec3::normalize(normal),
                                 })

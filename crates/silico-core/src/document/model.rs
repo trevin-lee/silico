@@ -1658,7 +1658,7 @@ impl Operation {
     /// planes it names, and a plane's names' features.
     pub fn uses_but_originals(&self) -> impl Iterator<Item = FeatureId> + '_ {
         let face = match self {
-            Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.feature()),
+            Operation::Sketch(sketch) => sketch.plane.face().and_then(|face| face.owner()),
             _ => None,
         };
         // Each feature once, where its first name is: three corners of one pad are one input.

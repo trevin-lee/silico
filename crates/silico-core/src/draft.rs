@@ -97,15 +97,15 @@ pub(crate) struct Seam {
 /// A plane: a point on it and its unit normal. A draft's neutral plane, as its step sends it
 /// the kernel (the normal its pull) and its read gives it; or a face's, for a seam.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Plane {
+pub(crate) struct PointNormal {
     pub point: [f64; 3],
     pub normal: [f64; 3],
 }
 
 /// An origin plane as a draft's neutral plane: through the origin, its normal the plane's
 /// (+Z, −Y, +X), exact.
-pub(crate) fn origin_neutral(plane: OriginPlane) -> Plane {
-    Plane {
+pub(crate) fn origin_neutral(plane: OriginPlane) -> PointNormal {
+    PointNormal {
         point: [0.0; 3],
         normal: silico_protocol::SketchPlane::from(plane).normal(),
     }
@@ -117,7 +117,7 @@ pub(crate) fn origin_neutral(plane: OriginPlane) -> Plane {
 /// up to a sketch plane's reach out, past where `check_draft` takes a point (within a
 /// kilometre of the origin on each axis): one whose point is past that is refused,
 /// `invalid_input` naming `neutral`, as a far neutral face is.
-pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Error> {
+pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<PointNormal, Error> {
     let point = at.origin();
     // A placed plane's point is finite (`crate::plane` refuses one past the reach); the
     // comparison is false for a NaN all the same.
@@ -141,7 +141,7 @@ pub(crate) fn plane_neutral(plane: &FeatureId, at: &PlaneAt) -> Result<Plane, Er
     // sent, so a normal sent otherwise for the same placed one would be another request under
     // the same key, and a cache entry made by an earlier Silico would answer it. Its zeros
     // are +0 already (`crate::plane::place`), and +0 over a length stays +0.
-    Ok(Plane {
+    Ok(PointNormal {
         point,
         normal: vec3::normalize(at.normal),
     })
@@ -158,7 +158,7 @@ pub(crate) fn neutral_face(
     name: &ElementName,
     base: &FeatureId,
     face: &FaceDescription,
-) -> Result<Plane, Error> {
+) -> Result<PointNormal, Error> {
     match (&face.surface, face.orientation.has_outside()) {
         (Surface::Plane { normal, location }, true) => {
             if !location
@@ -167,7 +167,7 @@ pub(crate) fn neutral_face(
             {
                 return Err(neutral_far(name, *location));
             }
-            Ok(Plane {
+            Ok(PointNormal {
                 point: *location,
                 normal: vec3::normalize(*normal).map(|c| c + 0.0),
             })
@@ -205,7 +205,7 @@ pub(crate) fn find_seam(
     error: &Error,
     faces: &[u32],
     topology: &Topology,
-    plane: &mut dyn FnMut(u32) -> Option<Plane>,
+    plane: &mut dyn FnMut(u32) -> Option<PointNormal>,
 ) -> Option<Seam> {
     let Some(("Draft", failure)) = error.worker_failure() else {
         return None;
@@ -962,7 +962,7 @@ mod tests {
     /// A box-like topology: face 1 (the listed one) holding edges 1, 2, 3; face 2 holding
     /// edges 1 and 4; face 3 holding edges 2 and 5; face 4 holding edge 3; and each face's
     /// plane as `planes` gives it (none where it isn't a plane).
-    fn seam_of(refusal: Refusal, planes: &[Option<Plane>; 4]) -> Option<Seam> {
+    fn seam_of(refusal: Refusal, planes: &[Option<PointNormal>; 4]) -> Option<Seam> {
         let topology = Topology {
             face_edges: vec![vec![1, 2, 3], vec![1, 4], vec![2, 5], vec![3]],
             ..Topology::default()
@@ -991,7 +991,7 @@ mod tests {
 
     #[test]
     fn a_seam_is_two_faces_of_one_plane_and_side_sharing_an_edge() {
-        let plane = |normal: [f64; 3], point: [f64; 3]| Some(Plane { point, normal });
+        let plane = |normal: [f64; 3], point: [f64; 3]| Some(PointNormal { point, normal });
         let front = plane([0.0, -1.0, 0.0], [0.0, 0.0, 0.0]);
         let build = |edge: u32| Refusal::DraftBuildRefused {
             status: DraftStatus::EdgeRecomputation,
