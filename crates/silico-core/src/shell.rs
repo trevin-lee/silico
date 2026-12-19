@@ -167,6 +167,18 @@ impl Shell<'_> {
                     other.as_str()
                 ))
             }
+            Refusal::ReachesOutside { distance } => Error::new(
+                ErrorCode::InvalidResult,
+                format!(
+                    "the shell of {base}'s solid reaches {} mm outside it: the wall is thicker than a floor or flange on a removed face",
+                    // To the nanometre, the document's resolution.
+                    format_number((distance * 1e6).round() / 1e6)
+                ),
+            )
+            .with_parameter("thickness")
+            .with_suggestion(
+                "make the wall thinner than the thinnest floor or flange the removed face bounds",
+            ),
             Refusal::ResultInvalid { .. } => Error::new(
                 ErrorCode::InvalidResult,
                 format!("the kernel's shell of {base}'s solid isn't a valid solid"),
@@ -246,6 +258,39 @@ mod tests {
         assert_eq!(error.elements(), elements, "{error:?}");
         assert_eq!(error.elements_total(), elements.len() as u64);
         assert_eq!(error.suggestion(), Some(suggestion));
+    }
+
+    #[test]
+    fn a_wall_reaching_outside_its_base_is_the_shells_invalid_result() {
+        // docs/ports/shell.md, §7, #735: a cup's 1 mm floor shelled 4 inward, 3 below it.
+        said(
+            &worded(
+                Refusal::ReachesOutside {
+                    distance: 3.000_000_1,
+                },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 3 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
+        said(
+            &worded(
+                Refusal::ReachesOutside {
+                    distance: 0.123_456_789,
+                },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 0.123457 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
     }
 
     #[test]
