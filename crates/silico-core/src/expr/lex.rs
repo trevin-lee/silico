@@ -237,3 +237,24 @@ fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
         value,
     })
 }
+
+/// Why a decimal can't be a literal (section 2.1): [`literal`]'s refusal, for a caller that
+/// words it for its own place (a `number` parameter's value, section 4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bound {
+    /// More than [`SIGNIFICANT_DIGITS`] significant digits.
+    Digits,
+    /// A plain decimal longer than [`PLAIN_CHARACTERS`].
+    Plain,
+}
+
+/// `spelled`, an unsigned decimal in a literal's grammar (`digits [ "." [ digits ] ]
+/// [ exponent ]`, as JSON writes a number without its sign), read as a literal is: its plain
+/// decimal, from its digits, and the nearest f64 to it; or the bound it passes.
+pub(crate) fn literal(spelled: &str) -> Result<(String, f64), Bound> {
+    match number(spelled, 1) {
+        Ok(number) => Ok((number.plain, number.value)),
+        Err(Refusal::Digits { .. }) => Err(Bound::Digits),
+        Err(_) => Err(Bound::Plain),
+    }
+}

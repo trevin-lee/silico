@@ -532,6 +532,9 @@ pub fn outline(document: &Document) -> String {
         silico: _,
         units: _,
         naming: NamingScheme,
+        // Not outlined yet: the block's lines (docs/design/m7.0-parameters.md, section 6.4)
+        // come with M7.2's `outline`.
+        parameters: _,
         features,
     } = document;
     let mut out = String::new();

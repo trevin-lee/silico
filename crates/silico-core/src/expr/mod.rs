@@ -26,6 +26,8 @@ use crate::{Error, ErrorCode};
 pub use eval::Quantity;
 pub use words::{Arity, Function, Reserved, Unit, UnitWord, is_reserved};
 
+pub(crate) use lex::{Bound, PLAIN_CHARACTERS, SIGNIFICANT_DIGITS, literal};
+
 use eval::{Failure, Verb};
 use parse::{Form, Node};
 use refuse::Refusal;

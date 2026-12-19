@@ -244,6 +244,7 @@ fn with_fingerprint(fingerprint: Option<Fingerprint>) -> Document {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features: vec![Feature {
             id: FeatureId::new("k7f2qx3m").unwrap(),
             operation: Operation::Sphere {

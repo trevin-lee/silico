@@ -125,6 +125,7 @@ pub fn diff_until(
 /// Each of `document`'s features' canonical texts, as an edit writes them.
 fn placed(document: &Document) -> Result<Vec<String>, Error> {
     write::placed(document, MAX_DOCUMENT_LEN)
+        .map(|placed| placed.features)
         .map_err(|write::TooLong| super::too_long(document, "the document is too large to compare"))
 }
 

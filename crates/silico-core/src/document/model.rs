@@ -11,6 +11,7 @@ use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 use super::draft::{NeutralPlane, NeutralPlaneSchema};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
+use super::parameter::Parameter;
 use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
     PatternFeature, PolarDistribution, Skipped, sorted_features, sorted_skip,
@@ -30,6 +31,10 @@ pub struct Document {
     pub units: Units,
     /// The naming scheme the document's element names were written under.
     pub naming: NamingScheme,
+    /// The parameters, named values the document's expressions read, in the user's order
+    /// (left out when there are none).
+    #[serde(default)]
+    pub parameters: Vec<Parameter>,
     /// The features, in timeline order: each may use only features before it.
     pub features: Vec<Feature>,
 }
@@ -45,11 +50,13 @@ impl Document {
             silico,
             units,
             naming,
+            parameters,
             features,
         } = self;
         *silico == other.silico
             && *units == other.units
             && *naming == other.naming
+            && *parameters == other.parameters
             && features.len() == other.features.len()
             && features
                 .iter()

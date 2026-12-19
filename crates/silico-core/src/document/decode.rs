@@ -14,6 +14,9 @@ use super::model::{
     Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature,
     SweepOrientation, TurnExtent, Units,
 };
+use super::parameter::{
+    Decimal, DecimalError, Parameter, ParameterKeys, ParameterKind, ParameterValue,
+};
 use super::pattern::{
     Copies, LinearDirection, LinearDistribution, MOST_INSTANCES, OriginAxis, OriginOrName,
     PolarDistribution, Skipped, origin_plane,
@@ -27,6 +30,7 @@ use super::sketch::{
     FeaturePlane, Form, LineSide, MemberPaths, Plane, Reference, Sketch, SketchArc, SketchCircle,
     SketchConstraint, SketchLine, SketchPoint, TangentSide, member_id,
 };
+use crate::expr::{PLAIN_CHARACTERS, SIGNIFICANT_DIGITS};
 use crate::naming::{NAMING_SCHEME_NUMBER, NAMING_SCHEMES_READ, UNRECORDED_NAMING_SCHEME};
 use crate::{Error, ErrorCode};
 
@@ -59,6 +63,7 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
     }
     units(top.take("units")?)?;
     let naming = naming(top.optional("naming"), top.at)?;
+    let parameters = top.optional("parameters");
     let features = top.take("features")?;
     let Value::Array(items) = features.value else {
         return Err(wrong_kind(
@@ -69,6 +74,11 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
         ));
     };
     top.finish()?;
+    // Absent, there are none (section 3.1: an empty block is left out).
+    let parameters = match parameters {
+        Some(node) => self::parameters(node)?,
+        None => Vec::new(),
+    };
     let features = items
         .into_iter()
         .enumerate()
@@ -78,8 +88,140 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
         silico: FormatVersion,
         units: Units,
         naming,
+        parameters,
         features,
     })
+}
+
+/// The document's parameters (docs/design/m7.0-parameters.md, section 3.1), each named in
+/// its refusals' paths by its key ([`ParameterKeys`]): `parameters.width.value`, or
+/// `parameters.3.value` for one whose name is malformed or an earlier one's.
+fn parameters(node: Node) -> Result<Vec<Parameter>, Error> {
+    let Value::Array(items) = node.value else {
+        return Err(wrong_kind(
+            None,
+            "parameters",
+            &node,
+            "an array of parameters",
+        ));
+    };
+    let mut keys = ParameterKeys::default();
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| parameter(index, node, &mut keys))
+        .collect()
+}
+
+/// The parameter at `index`: its name first, which names the rest in their paths.
+fn parameter(index: usize, node: Node, keys: &mut ParameterKeys) -> Result<Parameter, Error> {
+    let placed = format!("parameters.{index}");
+    let mut fields =
+        Fields::of(node, None, Some(&placed), &format!("parameter {index}"))?.under(&placed);
+    // A name that isn't a string, or none, can't be the path: the index is.
+    let name = string(fields.take("name")?, None, &fields.name("name"))?;
+    let key = keys.key(index, &name);
+    if key != index.to_string() {
+        fields.what = format!("parameter {key}");
+        fields = fields.under(&format!("parameters.{key}"));
+    }
+    let kind = word(
+        &mut fields,
+        "kind",
+        &ParameterKind::ALL.map(|kind| (kind.as_str(), kind)),
+    )?;
+    let value = parameter_value(fields.take("value")?, kind, &fields.name("value"))?;
+    let note = match fields.optional("note") {
+        Some(node) => Some(string(node, None, &fields.name("note"))?),
+        None => None,
+    };
+    fields.finish()?;
+    Ok(Parameter {
+        name,
+        kind,
+        value,
+        note,
+    })
+}
+
+/// A parameter's value at `path`, of `kind`: a number spelled as the kind is, or an
+/// expression, a string starting with `=` (section 3.1); any other string refused in the
+/// kind's words (section 4.1), and a `number` past a literal's bounds in a literal's
+/// (section 4.2).
+fn parameter_value(node: Node, kind: ParameterKind, path: &str) -> Result<ParameterValue, Error> {
+    let (what, such) = match kind {
+        ParameterKind::Length => (
+            "a length in millimetres",
+            "a number, such as 10.5, or an expression starting with =, such as \"=width / 2\"",
+        ),
+        ParameterKind::Angle => (
+            "an angle in degrees",
+            "a number, such as 45, or an expression starting with =, such as \"=360 deg / n\"",
+        ),
+        ParameterKind::Number => (
+            "a number",
+            "a number, such as 2.5, or an expression starting with =, such as \"=n * 2\"",
+        ),
+    };
+    let text = match &node.value {
+        Value::String(text) if text.starts_with('=') => {
+            return Ok(ParameterValue::expression(text));
+        }
+        Value::String(_) => {
+            return Err(refuse(
+                None,
+                path,
+                node.at,
+                format!("{path} is a string, not {what} or an expression"),
+                format!("write {such}"),
+            ));
+        }
+        Value::Number(text) => text,
+        _ => {
+            return Err(wrong_kind(
+                None,
+                path,
+                &node,
+                &format!("{what} or an expression"),
+            ));
+        }
+    };
+    match kind {
+        ParameterKind::Length => length_value(&node, None, path).map(ParameterValue::Length),
+        ParameterKind::Angle => angle_value(&node, None, path).map(ParameterValue::Angle),
+        ParameterKind::Number => Decimal::parse(text).map(ParameterValue::Number).map_err(|e| {
+            let number = shown_number(text);
+            let bounded = |message: String| {
+                Error::new(
+                    ErrorCode::InvalidInput,
+                    format!("{message}{}", place(node.at)),
+                )
+                .with_parameter(path)
+            };
+            match e {
+                DecimalError::Digits => bounded(format!(
+                    "{path} writes {number}, with more than the {SIGNIFICANT_DIGITS} significant digits a number may have"
+                )),
+                DecimalError::Plain => bounded(format!(
+                    "{path} writes {number}, whose plain decimal is longer than the {PLAIN_CHARACTERS} characters a number may be"
+                )),
+                DecimalError::NegativeZero => refuse(
+                    None,
+                    path,
+                    node.at,
+                    format!("{path} {number} {}", NumberError::NegativeZero),
+                    "write 0",
+                ),
+                DecimalError::Malformed => refuse(
+                    None,
+                    path,
+                    node.at,
+                    format!("{path} {number} {}", NumberError::Malformed),
+                    "write a number, such as 2.5",
+                ),
+            }
+        }),
+    }
 }
 
 /// The reader's refusal, as an error.
@@ -2005,13 +2147,15 @@ fn sketch_length(fields: &mut Fields, key: &str) -> Result<Length, Error> {
 
 fn angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
     let node = fields.take(key)?;
-    let name = fields.name(key);
-    let feature = fields.feature();
+    angle_value(&node, fields.feature(), &fields.name(key))
+}
+
+fn angle_value(node: &Node, feature: Option<&str>, name: &str) -> Result<Angle, Error> {
     let Value::Number(text) = &node.value else {
         if let Value::String(_) = &node.value {
             return Err(refuse(
                 feature,
-                &name,
+                name,
                 node.at,
                 format!("{name} is a string, not an angle in degrees"),
                 format!(
@@ -2019,10 +2163,9 @@ fn angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
                 ),
             ));
         }
-        return Err(wrong_kind(feature, &name, &node, "an angle in degrees"));
+        return Err(wrong_kind(feature, name, node, "an angle in degrees"));
     };
-    Angle::parse(text)
-        .map_err(|e| number_refused(feature, &name, &node, text, &e, &angle_refused()))
+    Angle::parse(text).map_err(|e| number_refused(feature, name, node, text, &e, &angle_refused()))
 }
 
 /// A proportion, named by its dotted field (`method.at`): a number, to at most 9 decimals.

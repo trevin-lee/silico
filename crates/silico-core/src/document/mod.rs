@@ -12,6 +12,7 @@ mod hole;
 mod index;
 pub mod json;
 mod model;
+mod parameter;
 mod pattern;
 mod pattern_gate;
 mod plane;
@@ -46,6 +47,10 @@ pub use model::{
 };
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
+pub use parameter::{
+    Decimal, DecimalError, MAX_NAME_BYTES, Parameter, ParameterKind, ParameterValue,
+    parameter_keys, well_formed_name,
+};
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,
     MirrorPlane, OriginAxis, OriginOrName, PatternFeature, PolarDistribution, Skipped,
