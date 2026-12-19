@@ -1609,7 +1609,9 @@ impl Problems {
     /// no value, whose check read the reader's 0 where a value should be (that expression's
     /// own refusal, or its parameter's, says why); every other refusal of the feature said,
     /// so a refusal lists each at once (section 4); and one at a field an expression gave
-    /// with the expression's cause if it has none of its own (section 4.3's last row).
+    /// with the expression's cause (section 4.3's last row), after the refusal's own cause
+    /// and `; ` where it has one (Fable, 2026-12-19). The join isn't idempotent, so each
+    /// refusal is judged once.
     fn judged(&self, error: Error) -> Option<Error> {
         let (Some(feature), Some(parameter)) = (error.feature(), error.parameter()) else {
             return Some(error);
@@ -1620,15 +1622,17 @@ impl Problems {
         if judged.valueless.iter().any(|path| path == parameter) {
             return None;
         }
-        match judged.causes.get(parameter) {
-            Some((text, quantity)) if error.cause().is_none() => {
-                match field::cause(text, *quantity, &self.scope) {
-                    Some(cause) => Some(error.with_cause(cause)),
-                    None => Some(error),
-                }
-            }
-            _ => Some(error),
-        }
+        let Some((text, quantity)) = judged.causes.get(parameter) else {
+            return Some(error);
+        };
+        let Some(cause) = field::cause(text, *quantity, &self.scope) else {
+            return Some(error);
+        };
+        let cause = match error.cause() {
+            Some(own) => format!("{own}; {cause}"),
+            None => cause,
+        };
+        Some(error.with_cause(cause))
     }
 
     fn into_result(self) -> Result<(), Invalid> {

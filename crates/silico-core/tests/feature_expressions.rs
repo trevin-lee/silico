@@ -1138,3 +1138,127 @@ fn a_parameters_edit_saved_writes_its_readers_fingerprint_and_check_finds_no_dri
     );
     assert!(check.result.unwrap().problems.is_empty());
 }
+
+/// The tests review's proof (#749, round 1): `replace_text` compares the session's checked
+/// document, its fields holding their values, with the same text read again, its fields
+/// holding 0, so every kind of field is compared as written, not by its value. The same
+/// text holding an angle, a count, and a proportion as expressions is no change: no new
+/// revision and nothing committed.
+#[test]
+fn replace_text_of_the_same_text_holding_an_angle_a_count_and_a_proportion_changes_nothing() {
+    let mut features = ring(r#""=360 deg / n""#, r#""=n + 1""#);
+    features.push(r#"{"id": "e0000001", "type": "plane", "v": 1, "name": "Plane", "method": {"type": "normal_to_edge", "edge": "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)", "at": "=1 / 2"}, "reversed": false}"#.to_owned());
+    let original = text(&[N], &features);
+    let f = opened(&original);
+    let before = f.revision().number();
+    let same = answer(
+        f.sessions
+            .replace_text(&f.id, f.revision(), original.clone()),
+    );
+    assert_eq!(same.session.unwrap().revision.number(), before);
+    let same = same.result.unwrap();
+    assert!(!same.changed);
+    assert_eq!(same.commit, None);
+}
+
+/// The tests review's proof (#749, round 1): a field with no value silences only the
+/// refusals at that field, never one at a field that takes no expression. A pad whose
+/// length reads no parameter and whose sketch is no feature is refused at both.
+#[test]
+fn a_pads_other_refusal_is_said_beside_its_length_of_no_value() {
+    let mut features = padded("\"=zz\"");
+    features[1] = features[1].replace(r#""sketch": "s0000001""#, r#""sketch": "s9999999""#);
+    let errors = refused(&[], &features);
+    let at: Vec<_> = errors
+        .iter()
+        .map(|e| (e.feature().unwrap_or(""), e.parameter().unwrap_or("")))
+        .collect();
+    assert_eq!(at, [("p0000001", "extent.length"), ("p0000001", "sketch")]);
+}
+
+// A refusal with a cause of its own keeps it, the expression's after it and `; ` (section
+// 4.3, Fable's ruling of 2026-12-19). The words are Fable's, worked by hand from the format
+// strings.
+
+#[test]
+fn a_counts_cap_keeps_its_own_cause_and_the_expressions_follows_it_as_the_designs_example() {
+    let one = r#"{"name": "one", "kind": "number", "value": 1}"#;
+    let row = |count: &str| -> Vec<String> {
+        lined(&spaced("x", "15", count))
+            .into_iter()
+            .map(|f| f.replace("e0000001", "t0000001"))
+            .collect()
+    };
+    let error = the_refusal(&[one], &row("\"=1000 + one\""));
+    let example = design_example("### 4.3 Evaluation", "## 5. Rebuild", 2);
+    assert_eq!(wired(&error), example);
+    assert_eq!(
+        said(&error),
+        (
+            ErrorCode::InvalidInput,
+            "t0000001",
+            "directions.0.count",
+            "linear_pattern t0000001 has 1001 instances in all, more than the 1000 a pattern may have",
+            Some(
+                "the cap is fixed in the format, counting the original and every instance skipped, so a document means the same on every machine; \"=1000 + one\" is 1001, from one = 1"
+            ),
+            Some("lower a count so the counts multiply to 1000 or fewer"),
+        )
+    );
+    // An expression that reads no parameter has no cause of its own: the cap's stands alone.
+    let error = the_refusal(&[], &row("\"=1000 + 1\""));
+    assert_eq!(
+        error.cause(),
+        Some(
+            "the cap is fixed in the format, counting the original and every instance skipped, so a document means the same on every machine"
+        )
+    );
+}
+
+#[test]
+fn a_countersinks_own_cause_is_kept_and_its_diameters_expression_follows_it() {
+    // The numbers of hole/tests.rs's countersink meeting the wall: ⌀9 1 deep, ⌀12 × 90°.
+    let d = r#"{"name": "d", "kind": "length", "value": 9}"#;
+    let features: Vec<String> = drilled(
+        "9",
+        &crate::holes::countersink("\"=d + 3 mm\"", "90"),
+        &crate::holes::flat("1", false),
+    )
+    .into_iter()
+    .map(|f| f.replace("h0000001", "h0000002"))
+    .collect();
+    let error = the_refusal(&[d], &features);
+    assert_eq!(error.parameter(), Some("head.diameter"));
+    assert_eq!(
+        error.message(),
+        "hole h0000002's countersink, 12 mm across at 90°, meets the hole's wall 1.5 mm down, below the hole's 1 mm depth"
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "a countersink's cone runs from its diameter down to the hole's at its angle, so its depth is (12 − 9) / 2 / tan 45° = 1.5 mm; \"=d + 3 mm\" is 12 mm, from d = 9 mm"
+        )
+    );
+}
+
+#[test]
+fn a_drill_points_own_cause_is_kept_and_its_depths_expression_follows_it() {
+    // ⌀6, 118°, to the tip 1.8 down: the cone is 1.802582 tall (hole/tests.rs).
+    let plate = r#"{"name": "plate", "kind": "length", "value": 9}"#;
+    let features = drilled(
+        "6",
+        crate::holes::NONE,
+        &crate::holes::pointed("\"=plate / 5\"", "118", "tip", false),
+    );
+    let error = the_refusal(&[plate], &features);
+    assert_eq!(
+        (error.feature(), error.parameter()),
+        (Some("h0000001"), Some("extent.depth"))
+    );
+    assert_eq!(
+        error.cause(),
+        Some(
+            "a drill point's height is the hole's radius over tan of half its angle: 3 / tan 59° = 1.802582 mm; \"=plate / 5\" is 1.8 mm, from plate = 9 mm"
+        )
+    );
+}

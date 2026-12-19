@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use silico_core::cache::Cache;
 use silico_core::command::{Revision, SessionId, Sessions, outline};
@@ -29,6 +29,7 @@ use tempfile::TempDir;
 use crate::holes::{at as points_at, counterbore, countersink, flat, hole, pointed};
 use crate::sessions::{answer, id};
 use crate::sweeps::{PROFILE, TEN, block, empty_sketch, pad, rectangle, turned};
+use crate::within::within;
 
 /// A document of `parameters` and `features`, on one line, its naming the current scheme.
 fn text(parameters: &[&str], features: &[String]) -> String {
@@ -730,30 +731,27 @@ fn an_unreadable_expression_of_hostile_characters_is_kept_written_and_outlined_e
 
 /// An expression of a megabyte of parentheses: read, refused by its length, and neither
 /// overflowing a stack nor taking long, at the reader, the gate, the writer, or the
-/// outline.
+/// outline, on a thread of a quarter of a megabyte's stack. (It took 0.2 s of the thread's
+/// CPU in a debug build.)
 #[test]
-fn a_megabyte_of_open_parentheses_is_refused_by_its_length_quickly() {
+fn a_megabyte_of_open_parentheses_is_refused_by_its_length_promptly() {
     let huge = format!("\"={}1 mm\"", "(".repeat(1 << 20));
     let features = vec![format!(
         r#"{{{T}, "type": "box", "position": [0, 0, 0], "length": {huge}, "width": 1, "height": 1}}"#
     )];
-    let start = Instant::now();
     let thread = std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(move || {
+            let start = cpu_time::ThreadTime::now();
             let document = doc(&[], &features);
             let errors = refusals(&[], &features);
             let written = write(&document).unwrap();
             let outlined = outline(&document);
-            (errors, written.len(), outlined.len())
+            (errors, written.len(), outlined.len(), start.elapsed())
         })
         .unwrap();
-    let (errors, written, outlined) = thread.join().unwrap();
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    let (errors, written, outlined, spent) = thread.join().unwrap();
+    assert!(spent <= Duration::from_secs(1), "took {spent:?} of CPU");
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert_eq!(errors[0].parameter(), Some("length"));
     assert!(
@@ -767,12 +765,12 @@ fn a_megabyte_of_open_parentheses_is_refused_by_its_length_quickly() {
 }
 
 /// Thousands of features each reading the parameters through every field: the gate, the
-/// outline, and an edit's reach each take a moment, not quadratic time. (Each name an
-/// expression reads is looked up among the parameters one by one, so the time grows with
-/// the parameters as well as the expressions: 5,000 boxes over 1,000 parameters took 2.2 s
-/// to gate in a debug build, against 0.44 s over 10.)
+/// outline, and an edit's reach each take a moment, not quadratic time. Each name an
+/// expression reads is found among the parameters by its name, not by a walk of the list
+/// (which made 5,000 boxes over 1,000 parameters take 2.2 s to gate in a debug build,
+/// against 0.44 s over 10); this took 0.5 s of the thread's CPU in a debug build.
 #[test]
-fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reached_quickly() {
+fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reached_promptly() {
     let parameters: Vec<String> = (0..1000)
         .map(|i| {
             format!(
@@ -800,12 +798,12 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
     let mut edited = parameters.clone();
     edited[3] = r#"{"name": "p3", "kind": "length", "value": 44}"#;
     let after = doc(&edited, &features);
-    let start = Instant::now();
-    let checked = Checked::new(before.clone()).unwrap_or_else(|e| panic!("{:#?}", e.errors()));
-    let outlined = outline(&before);
-    let reached = net_reach(Before::Read(&before), &Default::default(), &after);
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(30), "{took:?}");
+    let (checked, outlined, reached) = within(Duration::from_millis(1500), move || {
+        let checked = Checked::new(before.clone()).unwrap_or_else(|e| panic!("{:#?}", e.errors()));
+        let outlined = outline(&before);
+        let reached = net_reach(Before::Read(&before), &Default::default(), &after);
+        (checked, outlined, reached)
+    });
     // Box i reads p3 at field j where (7i + j) % 1000 == 3, j from 0 to 5.
     let want = (0..2000usize)
         .filter(|i| (0..6).any(|j| (i * 7 + j) % 1000 == 3))
@@ -820,9 +818,10 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
 /// candidates are found among every name only where it's listed, and reach and the
 /// outline, which list none, never find them: before, every such name was measured
 /// against every parameter's on each gate, outline, and reach (8.8 s to gate 18,000 of
-/// them in a release build, against 0.11 s for known names).
+/// them in a release build, against 0.11 s for known names); this took 1.7 s of the
+/// thread's CPU in a debug build.
 #[test]
-fn two_thousand_boxes_reading_names_no_parameter_has_are_gated_outlined_and_reached_quickly() {
+fn two_thousand_boxes_reading_names_no_parameter_has_are_gated_outlined_and_reached_promptly() {
     let pad = "x".repeat(56);
     let parameters: Vec<String> = (0..1000)
         .map(|i| {
@@ -852,12 +851,12 @@ fn two_thousand_boxes_reading_names_no_parameter_has_are_gated_outlined_and_reac
     let renamed = format!(r#"{{"name": "q{pad}0000003", "kind": "length", "value": 44}}"#);
     edited[3] = &renamed;
     let after = doc(&edited, &features);
-    let start = Instant::now();
-    let refused = validate(&before).unwrap_err();
-    let outlined = outline(&before);
-    let reached = net_reach(Before::Read(&before), &Default::default(), &after);
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(10), "{took:?}");
+    let (refused, outlined, reached) = within(Duration::from_secs(4), move || {
+        let refused = validate(&before).unwrap_err();
+        let outlined = outline(&before);
+        let reached = net_reach(Before::Read(&before), &Default::default(), &after);
+        (refused, outlined, reached)
+    });
     // Every field refused, the first listed with its candidates; nothing has a value, so
     // nothing is reached and every value is unknown.
     assert_eq!(refused.total(), 12_000);
@@ -906,15 +905,26 @@ fn a_count_a_hair_off_whole_is_refused_and_one_exactly_whole_taken() {
 }
 
 /// A count past the pattern's cap, and one past what a count holds, each refused once at
-/// the count with the expression's cause; and the count 2^32 - 1 exactly, at the cap's.
+/// the count with the expression's cause, after the cap's own where the cap refuses it
+/// (section 4.3, Fable's ruling of 2026-12-19); and the count 2^32 - 1 exactly, at the
+/// cap's.
 #[test]
 fn a_count_past_the_cap_or_the_integer_is_refused_once_with_its_cause() {
     let one = r#"{"name": "one", "kind": "number", "value": 1}"#;
-    for count in [
-        "\"=1000 + one\"",
-        "\"=2 ^ 32 - one\"",
-        "\"=2 ^ 32 * one\"",
-        "\"=2 ^ 70 * one\"",
+    let cap = "the cap is fixed in the format, counting the original and every instance skipped, so a document means the same on every machine";
+    for (count, cause) in [
+        (
+            "\"=1000 + one\"",
+            Some(format!("{cap}; \"=1000 + one\" is 1001, from one = 1")),
+        ),
+        (
+            "\"=2 ^ 32 - one\"",
+            Some(format!(
+                "{cap}; \"=2 ^ 32 - one\" is 4294967295, from one = 1"
+            )),
+        ),
+        ("\"=2 ^ 32 * one\"", None),
+        ("\"=2 ^ 70 * one\"", None),
     ] {
         let errors = refusals(&[one], &ring("360", count));
         assert_eq!(errors.len(), 1, "{count}: {errors:#?}");
@@ -923,7 +933,16 @@ fn a_count_past_the_cap_or_the_integer_is_refused_once_with_its_cause() {
             (Some("t0000001"), Some("count")),
             "{count}"
         );
-        assert!(errors[0].cause().is_some(), "{count}: {:?}", errors[0]);
+        let said = errors[0].cause().unwrap_or_default();
+        match cause {
+            Some(cause) => assert_eq!(said, cause, "{count}"),
+            // Past what a count holds: the expression's refusal, its cause the expression's
+            // alone.
+            None => assert!(
+                said.starts_with(&format!("{count} is ")) && said.ends_with(", from one = 1"),
+                "{count}: {said}"
+            ),
+        }
     }
 }
 
