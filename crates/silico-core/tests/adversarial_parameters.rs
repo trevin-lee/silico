@@ -145,6 +145,23 @@ fn a_numbers_long_fraction_and_large_exponent_are_read_to_its_own_value() {
 }
 
 #[test]
+fn a_number_near_the_documents_own_size_is_read_to_its_own_value() {
+    // 1 and sixteen million zeros, times 10^-16,000,005: 10^-5, by hand. A document may be
+    // 16,777,216 bytes, so its number may be this long: the exponent's cap must lie past
+    // every mantissa a document holds, not only past a megabyte's.
+    let text = format!("1{}e-16000005", "0".repeat(16_000_000));
+    assert_eq!(
+        Decimal::parse(&text).map(|d| d.plain().to_owned()),
+        Ok("0.00001".to_owned())
+    );
+    let document = doc(&[p("n", "number", &text)]);
+    assert_eq!(
+        document.parameters[0].value.written(),
+        Plain::Number("0.00001".to_owned())
+    );
+}
+
+#[test]
 fn a_number_parameter_written_with_a_megabyte_mantissa_is_read_by_the_document_to_its_value() {
     // The same through the reader: the document must hold 0.00001, or refuse it; never
     // 100000.

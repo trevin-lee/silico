@@ -791,6 +791,54 @@ fn a_parameters_edit_is_a_state_of_its_own_its_head_shared_while_its_the_same_an
 }
 
 #[test]
+fn a_head_released_by_undo_redo_and_a_new_edit_is_counted_back_out() {
+    let w40 = r#"{"name": "width", "kind": "length", "value": 40}"#;
+    let w50 = r#"{"name": "width", "kind": "length", "value": 50}"#;
+    let w60 = r#"{"name": "width", "kind": "length", "value": 60}"#;
+    let texts = [
+        canonical(&[w40], 40),
+        canonical(&[w40], 41),
+        canonical(&[w40], 42),
+        canonical(&[w50], 42),
+        canonical(&[w50], 43),
+    ];
+    let mut stack = begun(&texts[0]);
+    let begin = texts[0].len();
+    for (revision, text) in (11..).zip(&texts[1..]) {
+        stack.edit(prepared(text), revision);
+    }
+    let list = LIST_BYTES + 2 * ENTRY_BYTES;
+    let head40 = head(&[w40]).len() + CHUNK_BYTES;
+    let head50 = head(&[w50]).len() + CHUNK_BYTES;
+    let line = |width: u32| block(width).len() + CHUNK_BYTES;
+    // States 11 to 13 held, by hand: three lists, both heads, lines 41 and 42.
+    let top = begin + 3 * list + head40 + head50 + line(41) + line(42);
+    assert_eq!(stack.bytes(), top);
+    // Back to the beginning: states 11 to 14 held, four lists, both heads, lines 41 to 43.
+    for revision in 15..19 {
+        stack.undo(None, revision).unwrap();
+    }
+    assert_eq!(
+        stack.bytes(),
+        begin + 4 * list + head40 + head50 + line(41) + line(42) + line(43)
+    );
+    // Forward again, as it was.
+    for revision in 19..23 {
+        stack.redo(None, revision).unwrap();
+    }
+    assert_eq!(stack.bytes(), top);
+    // Back two, to state 12, then a new edit: 13 and 14, which alone held w50's head and
+    // line 43, are dropped, and 12 held again: two lists, w40's head, lines 41 and 42.
+    stack.undo(None, 23).unwrap();
+    stack.undo(None, 24).unwrap();
+    stack.edit(prepared(&canonical(&[w60], 42)), 25);
+    assert_eq!(
+        stack.bytes(),
+        begin + 2 * list + head40 + line(41) + line(42)
+    );
+}
+
+#[test]
 fn a_document_without_parameters_holds_no_head_of_its_own() {
     // As before the block: a state's list counts its chunks alone.
     let texts = [canonical(&[], 40), canonical(&[], 41), canonical(&[], 42)];
@@ -865,6 +913,8 @@ impl Fixture {
 
 #[test]
 fn a_parameter_changed_through_replace_text_is_undone_and_redone_byte_for_byte_at_new_revisions() {
+    // FreeCAD's testIssue4649, a binding kept through undo and redo (src/Mod/Test/
+    // Document.py:1765).
     let w40 = r#"{"name": "width", "kind": "length", "value": 40}"#;
     let begin = canonical(&[w40], 40);
     let f = opened(&begin);

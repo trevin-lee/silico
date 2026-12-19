@@ -20,7 +20,9 @@ mod reference;
 #[cfg(test)]
 mod tests;
 
-use crate::document::{ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion};
+use crate::document::{
+    ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion, well_formed_name,
+};
 use crate::{Error, ErrorCode};
 
 pub use eval::Quantity;
@@ -358,9 +360,15 @@ impl Expression {
             Failure::Unknown(name) => {
                 code = ErrorCode::ReferenceBroken;
                 candidates = nearest(&name, &scope.names());
-                suggestion = Some(format!(
-                    "write the name of one of the document's parameters, or add one named {name}"
-                ));
+                // Adding one is offered only where the name could be a parameter's: a word
+                // longer than a name may be is read, but a parameter can't take it.
+                suggestion = Some(if well_formed_name(&name) {
+                    format!(
+                        "write the name of one of the document's parameters, or add one named {name}"
+                    )
+                } else {
+                    "write the name of one of the document's parameters".to_owned()
+                });
                 format!("{q} reads {name}, which no parameter is named")
             }
             Failure::Mismatch {

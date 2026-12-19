@@ -114,6 +114,9 @@ fn design_cycle_example() -> String {
 
 #[test]
 fn a_and_b_reading_each_other_are_one_cycle_refused_as_the_designs_example_byte_for_byte() {
+    // FreeCAD's testCyclicDependencyOnPlacement (src/Mod/Test/Document.py:1808) and
+    // TestSketchExpression.testConstraintWithExpression's two-cycle (src/Mod/Sketcher/
+    // SketcherTests/TestSketchExpression.py:38), as parameters.
     let errors = refused(&[
         p("a", "length", r#""=b + 1 mm""#),
         p("b", "length", r#""=a""#),
@@ -189,6 +192,8 @@ fn a_cycle_of_three_is_named_whole_round_it_once_from_its_member_first_in_list_o
 
 #[test]
 fn a_parameter_reading_itself_is_refused_on_its_own() {
+    // FreeCAD's TestSketchExpression.testConstraintWithExpression's self-cycle
+    // (src/Mod/Sketcher/SketcherTests/TestSketchExpression.py:38), as a parameter.
     assert_eq!(
         the_one(&[p("a", "length", r#""=a + 1 mm""#)]),
         invalid(
@@ -214,6 +219,8 @@ fn a_parameter_reading_itself_is_refused_on_its_own() {
 
 #[test]
 fn a_reserved_name_in_any_case_is_refused_saying_what_it_is() {
+    // FreeCAD's testSetInvalidAlias2, a unit as an alias (src/Mod/Spreadsheet/
+    // TestSpreadsheet.py:1160).
     for (name, what) in [
         ("mm", "a unit"),
         ("PI", "the constant pi"),
@@ -254,6 +261,8 @@ fn a_reserved_name_in_any_case_is_refused_saying_what_it_is() {
 
 #[test]
 fn a_malformed_name_is_refused_by_its_index() {
+    // The empty name is FreeCAD's testClearAlias, an empty alias that once crashed
+    // (src/Mod/Spreadsheet/TestSpreadsheet.py:1143).
     for (name, shown) in [
         ("2x", "\"2x\""),
         ("", "\"\""),
@@ -284,7 +293,27 @@ fn a_malformed_name_is_refused_by_its_index() {
 }
 
 #[test]
+fn a_long_malformed_name_is_cut_short_in_its_refusal() {
+    // A megabyte of name is shown by its first 40 characters and `…`, as the reader shows a
+    // document's strings; never repeated whole.
+    let name = "w".repeat(1 << 20);
+    assert_eq!(
+        the_one(&[p(&name, "number", "1")]),
+        invalid(
+            "parameters.0.name",
+            &format!(
+                "parameter 0's name \"{}\"… isn't a name: a letter or _, then letters, digits, or _, at most 64 bytes",
+                "w".repeat(40)
+            ),
+            None,
+            Some("give it another name"),
+        )
+    );
+}
+
+#[test]
 fn two_named_width_refuse_the_later_by_its_index_and_width_beside_width_refuses_each_by_name() {
+    // FreeCAD's testAmbiguousAlias, bug #2402 (src/Mod/Spreadsheet/TestSpreadsheet.py:1133).
     assert_eq!(
         the_one(&[p("width", "length", "40"), p("width", "length", "50")]),
         invalid(
@@ -579,6 +608,32 @@ fn a_name_no_parameter_has_is_reference_broken_with_the_nearest_five_ties_in_lis
         )
     );
     assert_eq!(errors[1].candidates(), five);
+}
+
+#[test]
+fn a_name_too_long_for_a_parameter_is_not_suggested_as_one_to_add() {
+    // 64 bytes could name a parameter, so adding one is offered; 65 can't, so it isn't: an
+    // agent told to add it would be refused for its length.
+    for (bytes, suggestion) in [
+        (
+            64,
+            "write the name of one of the document's parameters, or add one named ",
+        ),
+        (65, "write the name of one of the document's parameters"),
+    ] {
+        let name = "w".repeat(bytes);
+        let error = &refused(&[p("h", "length", &format!("\"={name} * 2\""))])[0];
+        let expected = if bytes == 64 {
+            format!("{suggestion}{name}")
+        } else {
+            suggestion.to_owned()
+        };
+        assert_eq!(
+            (error.code(), error.suggestion()),
+            (ErrorCode::ReferenceBroken, Some(expected.as_str())),
+            "{bytes}"
+        );
+    }
 }
 
 #[test]

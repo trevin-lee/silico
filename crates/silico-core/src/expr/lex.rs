@@ -2,6 +2,7 @@
 //! text after `=`, counted from 1.
 
 use super::refuse::Refusal;
+use crate::document::number_exponent;
 
 /// A token, and the column it starts at.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,13 +165,6 @@ fn number_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-/// The largest exponent read as written: past it, every literal's plain decimal is longer
-/// than [`PLAIN_CHARACTERS`] whatever its digits, so it's held there. That holds while the
-/// digits before the exponent are fewer than it less [`PLAIN_CHARACTERS`], which a text
-/// shorter than a terabyte keeps, though a document's number may be megabytes long; and
-/// the point's place, the cap and those digits, stays far inside an `i64`.
-const EXPONENT_CAP: i64 = 1 << 40;
-
 /// A literal's plain decimal and value, or why it can't be one.
 fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
     let (mantissa, exponent) = match spelled.find(['e', 'E']) {
@@ -181,15 +175,9 @@ fn number<'a>(spelled: &'a str, column: usize) -> Result<Number<'a>, Refusal> {
         None => (spelled, ""),
     };
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let exponent = {
-        let (sign, magnitude) = match exponent.strip_prefix('-') {
-            Some(rest) => (-1, rest),
-            None => (1, exponent.strip_prefix('+').unwrap_or(exponent)),
-        };
-        sign * magnitude.bytes().fold(0i64, |m, b| {
-            (m * 10 + i64::from(b - b'0')).min(EXPONENT_CAP)
-        })
-    };
+    // Held at the document's numbers' cap, past which every literal's plain decimal is longer than
+    // [`PLAIN_CHARACTERS`] whatever its digits; none when there's no exponent.
+    let exponent = number_exponent(exponent).unwrap_or(0);
     // The digits with the point after `point` of them; leading zeros dropped (each moving
     // the point), trailing zeros dropped (which don't).
     let all: String = whole.chars().chain(fraction.chars()).collect();

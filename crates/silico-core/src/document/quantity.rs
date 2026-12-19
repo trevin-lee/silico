@@ -36,9 +36,30 @@ impl fmt::Display for NumberError {
     }
 }
 
-/// The largest exponent read as written; past it, the value is out of range (or more
-/// precise than any quantity) whatever its digits, so it's held there.
-const EXPONENT_CAP: i128 = 1 << 40;
+/// The largest exponent's magnitude read as written; past it, a number is out of range (or
+/// more precise than any quantity, or longer than any literal's plain decimal) whatever its
+/// digits, so it's held there. That holds while the digits before the exponent are fewer
+/// than it less a quantity's or a literal's own reach, which a text shorter than a terabyte
+/// keeps, though a document's number may be megabytes long; and the point's place, the cap
+/// and those digits, stays far inside an `i64`.
+const EXPONENT_CAP: i64 = 1 << 40;
+
+/// A number's exponent, its text after the `e` (`-5`, `+12`, `3`), held to
+/// [`EXPONENT_CAP`] either way; `None` unless it's an optional sign and one or more digits.
+/// The one reader of an exponent, for a document's numbers and an expression's literals.
+pub(crate) fn exponent(text: &str) -> Option<i64> {
+    let (sign, magnitude) = match text.strip_prefix('-') {
+        Some(rest) => (-1, rest),
+        None => (1, text.strip_prefix('+').unwrap_or(text)),
+    };
+    if magnitude.is_empty() || !magnitude.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let held = magnitude.bytes().fold(0i64, |m, b| {
+        (m * 10 + i64::from(b - b'0')).min(EXPONENT_CAP)
+    });
+    Some(sign * held)
+}
 
 /// The value of `text`, a JSON number (a decimal, with or without an exponent: `0.1`,
 /// `1e-05`, `1.05E1`), in units of 10^-`decimals`: `0.1` with 6 decimals is 100,000. Read
@@ -78,19 +99,7 @@ pub fn parse_wide(text: &str, decimals: u32) -> Result<i128, NumberError> {
     }
     let exponent = match exponent {
         None => 0,
-        Some(e) => {
-            let (sign, magnitude) = match e.strip_prefix('-') {
-                Some(rest) => (-1, rest),
-                None => (1, e.strip_prefix('+').unwrap_or(e)),
-            };
-            if !digits(magnitude) {
-                return Err(NumberError::Malformed);
-            }
-            let held = magnitude.bytes().fold(0i128, |m, b| {
-                (m * 10 + i128::from(b - b'0')).min(EXPONENT_CAP)
-            });
-            sign * held
-        }
+        Some(e) => i128::from(self::exponent(e).ok_or(NumberError::Malformed)?),
     };
     // The value is the mantissa's digits times 10^(exponent - fraction digits); in units of
     // 10^-decimals, the digits times 10^shift.

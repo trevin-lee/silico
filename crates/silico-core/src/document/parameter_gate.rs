@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::json::shown;
 use super::parameter::{
     MAX_NAME_BYTES, MAX_PARAMETERS, Parameter, ParameterKind, ParameterValue, parameter_keys,
     well_formed_name,
@@ -176,7 +177,9 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
                     path(index, "name"),
                     format!(
                         "parameter {index}'s name {} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
-                        quoted(name)
+                        // Cut short, as the reader shows a document's strings: a name refused
+                        // for its length is never repeated whole.
+                        shown(name)
                     ),
                     "give it another name",
                 )),
