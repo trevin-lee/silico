@@ -903,3 +903,12 @@ crates/silico-core/src/expr/lex.rs | number | replace > with == | #730
 crates/silico-core/src/expr/lex.rs | number | replace > with >= | #730
 crates/silico-core/src/expr/lex.rs | number | replace + with * | #730
 crates/silico-core/src/expr/lex.rs | number | replace + with - | #730
+crates/silico-core/src/loft.rs | match_sections | replace < with <= | #730
+crates/silico-core/src/loft.rs | match_sections | replace < with <= | #730
+crates/silico-core/src/loft.rs | cut | replace + with * | #730
+crates/silico-core/src/loft.rs | cut | replace + with - | #730
+crates/silico-core/src/loft.rs | cut | replace * with + | #730
+crates/silico-core/src/loft.rs | cut | replace * with / | #730
+crates/silico-core/src/loft.rs | cut | replace match guard column.vertices[at].1 != s with true | #730
+crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
+crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730

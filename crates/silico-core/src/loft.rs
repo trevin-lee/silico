@@ -73,7 +73,8 @@ const ONE_RAY: f64 = 1e-9;
 /// (TopoShapeExpansion.cpp 1.1.3:4376-4384).
 const SAME_CENTRE: f64 = 1e-7;
 
-/// Two hits of one ray this close are one (a ray through a vertex meets both its curves).
+/// Two hits of one ray closer than this are one (a ray through a vertex meets both its
+/// curves); two this far apart are two.
 const SAME_HIT: f64 = 1e-9;
 
 /// A curve's ends may be this far outside it and still be hit: rounding at a vertex.
@@ -832,15 +833,8 @@ fn cut(
             points.push(column_point_on(column, i).unwrap_or_default());
             // The curve from this column's point to the next: the one the ray halfway
             // between them meets.
-            let a0 = column.angle;
-            let mut a1 = order[(c + 1) % count].angle;
-            if a1 <= a0 {
-                a1 += std::f64::consts::TAU;
-            }
-            if count == 1 {
-                a1 = a0 + std::f64::consts::TAU;
-            }
-            along.push(first_on(i, (a0 + a1) / 2.0).map_or(0, |h| h.1));
+            let middle = halfway(column.angle, order[(c + 1) % count].angle, count);
+            along.push(first_on(i, middle).map_or(0, |h| h.1));
         }
         let vertex = order.iter().map(|column| column.vertex(i)).collect();
         walks.push(Walk {
@@ -850,6 +844,20 @@ fn cut(
         });
     }
     Ok(walks)
+}
+
+/// The angle halfway from a column at `a0` to the next at `a1`, counter-clockwise: past a
+/// turn where the next lies at or before it (the last column to the first), and a whole turn
+/// round where `count`, the columns, is one.
+fn halfway(a0: f64, a1: f64, count: usize) -> f64 {
+    let mut a1 = a1;
+    if a1 <= a0 {
+        a1 += std::f64::consts::TAU;
+    }
+    if count == 1 {
+        a1 = a0 + std::f64::consts::TAU;
+    }
+    (a0 + a1) / 2.0
 }
 
 /// Where the ray from `o` along the unit `d` meets `segs`: each hit and its curve, a hit at a
@@ -3558,6 +3566,146 @@ mod tests {
             }
             .message(),
             "section 1's hole has an arc whose angles don't turn more than 0 and less than a turn, as an arc's must"
+        );
+    }
+
+    #[test]
+    fn a_frame_places_a_zero_of_either_sign_as_plus_zero() {
+        // The origin's −0s and the point's: (−0) + (−0)(1) + (−0)(0) is −0 by IEEE 754's sums
+        // of zeros, and + 0 makes it +0, as `SketchPlane::place` gives a zero of either sign
+        // (silico_protocol's faces.rs), so a point's bits never hang on its zeros' signs.
+        let frame = Frame {
+            origin: [-0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            flipped: false,
+        };
+        assert_eq!(
+            frame.place([-0.0, -0.0]).map(f64::to_bits),
+            [0.0f64; 3].map(f64::to_bits)
+        );
+    }
+
+    #[test]
+    fn two_hits_of_a_ray_same_hit_apart_are_two() {
+        // Lines x = 0 and x = 1e-9 from y −1 to 1, crossed by the ray from (−1, 0) along +x: at
+        // (0, 0) and (1e-9, 0), 1e-9 apart, no closer than SAME_HIT, so two hits, each its line's.
+        let line = |x: f64, n: usize| Seg {
+            start: [x, -1.0],
+            start_id: id('p', n),
+            from: n,
+            whole_circle: false,
+            shape: Shape::Line {
+                from: [x, -1.0],
+                to: [x, 1.0],
+            },
+        };
+        let segs = [line(0.0, 0), line(1e-9, 1)];
+        assert_eq!(
+            hits(&segs, [-1.0, 0.0], [1.0, 0.0]),
+            vec![([0.0, 0.0], 0), ([1e-9, 0.0], 1)]
+        );
+        // Closer than SAME_HIT, one: the first.
+        let segs = [line(0.0, 0), line(0.9e-9, 1)];
+        assert_eq!(hits(&segs, [-1.0, 0.0], [1.0, 0.0]), vec![([0.0, 0.0], 0)]);
+    }
+
+    #[test]
+    fn two_circles_of_the_least_radius_are_one_column_too() {
+        // Circles r 1.5e-7 (above the 1e-7 a radius must pass) about Z at z 0 and 10: each loop
+        // one curve, so one column at angle 0, as the circles r 5 of the test above. Their least
+        // reach, 1.5e-7, keeps no two points a quarter turn apart farther than twice
+        // MERGE_DISTANCE, so the last vertex is near the first round the turn too; the one
+        // column is still one, never joined to itself.
+        let sections = vec![
+            face(level(0.0), circle([0.0; 2], 1.5e-7, 1)),
+            face(level(10.0), circle([0.0; 2], 1.5e-7, 2)),
+        ];
+        let matched = match_sections(&sections).unwrap();
+        assert_eq!(
+            outers(&matched),
+            vec![
+                vec![Curve::Circle {
+                    center: [0.0; 2],
+                    radius: 1.5e-7
+                }];
+                2
+            ]
+        );
+        for (m, own) in matched.iter().zip([id('c', 1), id('c', 2)]) {
+            let Matched::Face { outer_starts, .. } = m else {
+                panic!("{m:?}")
+            };
+            assert_eq!(
+                outer_starts,
+                &vec![Start {
+                    column: 0,
+                    corner: Some(Corner::Circle(own)),
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_cuts_a_circle_on_it_though_the_first_frames_x_misses_unit() {
+        // The diamond (5, 0), (0, 5), (−5, 0), (0, −5) at z 0 on a frame whose x is (1 + 4ε, 0,
+        // 0), the most past unit `FaceFrame::check` allows; then circles r 5 about Z at z 10 and
+        // 20, on frames turned a quarter and a half turn (x (0, 1, 0) and (−1, 0, 0)), so their
+        // vertices fall in the diamond's columns at 90° and 180°. The column at 0° cuts each
+        // circle where the first frame's x, carried onto its frame, meets it: (0, −5) on the
+        // first circle's sketch and (−5, 0) on the second's, exactly, the ray's direction
+        // (0, −(1 + 4ε)) or (−(1 + 4ε), 0) divided by its length.
+        let long = 1.0 + 4.0 * f64::EPSILON;
+        let frame = |z: f64, x: Xyz, y: Xyz| {
+            SketchPlane::Face(FaceFrame {
+                origin: [0.0, 0.0, z],
+                x,
+                y,
+            })
+        };
+        let first = frame(0.0, [long, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        if let SketchPlane::Face(f) = first {
+            f.check().unwrap();
+        }
+        let diamond = [[5.0, 0.0], [0.0, 5.0], [-5.0, 0.0], [0.0, -5.0]];
+        let sections = vec![
+            face(first, polygon(&diamond, 1)),
+            face(
+                frame(10.0, [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]),
+                circle([0.0; 2], 5.0, 11),
+            ),
+            face(
+                frame(20.0, [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+                circle([0.0; 2], 5.0, 21),
+            ),
+        ];
+        let matched = match_sections(&sections).unwrap();
+        let starts: Vec<Vec<Xy>> = outers(&matched)
+            .iter()
+            .map(|curves| curves.iter().map(start).collect())
+            .collect();
+        assert_eq!(starts[0].len(), 4, "{starts:?}");
+        assert!(starts[1].contains(&[0.0, -5.0]), "{starts:?}");
+        assert!(starts[2].contains(&[-5.0, 0.0]), "{starts:?}");
+    }
+
+    #[test]
+    fn the_ray_between_two_columns_runs_halfway_round_from_the_first_to_the_next() {
+        // By hand: from 1 rad to 3 rad, halfway is 2; from 3 rad round to 1 rad (the last
+        // column to the first), the next lies a turn on, at 1 + 2π, so halfway is 2 + π; from
+        // 1 rad to itself (one column) a whole turn round, 1 + π. Each to rounding (a few ε of
+        // the angle), the mutants a turn or more away.
+        let near = |got: f64, want: f64| (got - want).abs() <= 8.0 * f64::EPSILON * want.abs();
+        assert_eq!(halfway(1.0, 3.0, 2), 2.0);
+        assert!(
+            near(halfway(3.0, 1.0, 2), 2.0 + PI),
+            "{}",
+            halfway(3.0, 1.0, 2)
+        );
+        assert!(
+            near(halfway(1.0, 1.0, 1), 1.0 + PI),
+            "{}",
+            halfway(1.0, 1.0, 1)
         );
     }
 }
