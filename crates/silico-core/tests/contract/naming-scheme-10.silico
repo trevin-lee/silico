@@ -246,6 +246,275 @@
       "circles": [],
       "arcs": [],
       "constraints": []
+    },
+    {
+      "id": "s0000010",
+      "type": "sketch",
+      "v": 1,
+      "name": "Cube base",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -5, "y": -45, "construction": false},
+        {"id": "pa000002", "x": 5, "y": -45, "construction": false},
+        {"id": "pa000003", "x": 5, "y": -35, "construction": false},
+        {"id": "pa000004", "x": -5, "y": -35, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000009",
+      "type": "plane",
+      "v": 1,
+      "name": "Cube top plane",
+      "method": {"type": "offset", "from": "xy", "distance": 10},
+      "reversed": false
+    },
+    {
+      "id": "s0000011",
+      "type": "sketch",
+      "v": 1,
+      "name": "Cube top",
+      "plane": {"feature": "w0000009", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -5, "y": -45, "construction": false},
+        {"id": "pa000002", "x": 5, "y": -45, "construction": false},
+        {"id": "pa000003", "x": 5, "y": -35, "construction": false},
+        {"id": "pa000004", "x": -5, "y": -35, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000004",
+      "type": "loft",
+      "v": 1,
+      "name": "Cube",
+      "sections": ["s0000010", "s0000011"],
+      "ruled": true,
+      "closed": false,
+      "note": "A square of side 10 about (0, -40) lofted ruled to itself 10 above: 1000, area 600, centred (0, -40, 5)",
+      "fingerprint": {"volume": 1000, "area": 600, "center": [0, -40, 5], "bbox": [-5, -45, 0, 5, -35, 10], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "s0000012",
+      "type": "sketch",
+      "v": 1,
+      "name": "On the cube's front wall",
+      "plane": {"face": "k0000004.loft.Face(G s0000010.sketch.Edge.na000001, G s0000011.sketch.Edge.na000001)", "x": "+x", "reversed": false},
+      "points": [],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "c0000001",
+      "type": "chamfer",
+      "v": 1,
+      "name": "Side edge chamfer",
+      "base": "k0000004",
+      "edges": [
+        "k0000004.loft.Edge(G s0000010.sketch.Vertex.pa000001, G s0000011.sketch.Vertex.pa000001)"
+      ],
+      "size": {"distance": 2},
+      "note": "The side edge at (-5, -45) by its two corners, 2 each way: the prism of the triangle (-5, -45), (-3, -45), (-5, -43), 2 x 10 = 20, off: 980, area 600 - 40 - 4 + 20 sqrt 2, centred (13/147, -5867/147, 5)",
+      "fingerprint": {"volume": 980, "area": 584.284271, "center": [0.088435, -39.911565, 5], "bbox": [-5, -45, 0, 5, -35, 10], "faces": 7, "edges": 15, "vertices": 10}
+    },
+    {
+      "id": "s0000013",
+      "type": "sketch",
+      "v": 1,
+      "name": "Box base",
+      "plane": "xy",
+      "points": [
+        {"id": "pa000001", "x": -45, "y": -5, "construction": false},
+        {"id": "pa000002", "x": -35, "y": -5, "construction": false},
+        {"id": "pa000003", "x": -35, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -45, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000010",
+      "type": "plane",
+      "v": 1,
+      "name": "Box middle plane",
+      "method": {"type": "offset", "from": "xy", "distance": 10},
+      "reversed": false
+    },
+    {
+      "id": "s0000014",
+      "type": "sketch",
+      "v": 1,
+      "name": "Box middle",
+      "plane": {"feature": "w0000010", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -45, "y": -5, "construction": false},
+        {"id": "pa000002", "x": -35, "y": -5, "construction": false},
+        {"id": "pa000003", "x": -35, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -45, "y": 5, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000003", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000011",
+      "type": "plane",
+      "v": 1,
+      "name": "Box top plane",
+      "method": {"type": "offset", "from": "xy", "distance": 20},
+      "reversed": false
+    },
+    {
+      "id": "s0000015",
+      "type": "sketch",
+      "v": 1,
+      "name": "Box top, its side split at its midpoint",
+      "plane": {"feature": "w0000011", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pa000001", "x": -45, "y": -5, "construction": false},
+        {"id": "pa000002", "x": -35, "y": -5, "construction": false},
+        {"id": "pa000003", "x": -35, "y": 5, "construction": false},
+        {"id": "pa000004", "x": -45, "y": 5, "construction": false},
+        {"id": "pa000005", "x": -35, "y": 0, "construction": false}
+      ],
+      "lines": [
+        {"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false},
+        {"id": "na000002", "from": "pa000002", "to": "pa000005", "construction": false},
+        {"id": "na000003", "from": "pa000003", "to": "pa000004", "construction": false},
+        {"id": "na000004", "from": "pa000004", "to": "pa000001", "construction": false},
+        {"id": "na000005", "from": "pa000005", "to": "pa000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000005",
+      "type": "loft",
+      "v": 1,
+      "name": "Box",
+      "sections": ["s0000013", "s0000014", "s0000015"],
+      "ruled": true,
+      "closed": false,
+      "note": "A square of side 10 about (-40, 0) at 0, 10, and 20, the top's side at x -35 split at (-35, 0): 2000, area 1000, centred (-40, 0, 10)",
+      "fingerprint": {"volume": 2000, "area": 1000, "center": [-40, 0, 10], "bbox": [-45, -5, 0, -35, 5, 20], "faces": 12, "edges": 25, "vertices": 15}
+    },
+    {
+      "id": "s0000016",
+      "type": "sketch",
+      "v": 1,
+      "name": "On the lower half of the box's split side",
+      "plane": {"face": "k0000005.loft.Face(G s0000013.sketch.Vertex.pa000002, G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)", "x": "+y", "reversed": false},
+      "points": [],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "s0000017",
+      "type": "sketch",
+      "v": 1,
+      "name": "On the upper half of the box's split side",
+      "plane": {"face": "k0000005.loft.Face(G s0000015.sketch.Vertex.pa000005, G s0000013.sketch.Vertex.pa000003, G s0000013.sketch.Edge.na000002, G s0000014.sketch.Edge.na000002)", "x": "+y", "reversed": false},
+      "points": [],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "c0000002",
+      "type": "chamfer",
+      "v": 1,
+      "name": "Double pyramid's side edge chamfer",
+      "base": "k0000003",
+      "edges": [
+        "k0000003.loft.Edge(G s0000006.sketch.Vertex.pp000001, G s0000007.sketch.Vertex.pa000001)"
+      ],
+      "size": {"distance": 0.5},
+      "note": "The side edge from the lower point to the corner at (35, -5, 10), apex first, 0.5 each way: the plane x - 40 + y + z = k = 3/sqrt 30, through the lines 0.5 from the edge in its two walls, cuts off 5 k^2 - k^3/6: 2000/3 - 3/2 + sqrt 30/200 = 665.194053",
+      "fingerprint": {"volume": 665.194053, "area": 444.193172, "center": [40.005333, 0.005333, 10.010666], "bbox": [35, -5, 0.273861, 45, 5, 20], "faces": 9, "edges": 17, "vertices": 10}
+    },
+    {
+      "id": "s0000018",
+      "type": "sketch",
+      "v": 1,
+      "name": "Cone base",
+      "plane": "xy",
+      "points": [
+        {"id": "pc000001", "x": -40, "y": -40, "construction": false}
+      ],
+      "lines": [],
+      "circles": [
+        {"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}
+      ],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "w0000015",
+      "type": "plane",
+      "v": 1,
+      "name": "Cone apex plane",
+      "method": {"type": "offset", "from": "xy", "distance": 12},
+      "reversed": false
+    },
+    {
+      "id": "s0000019",
+      "type": "sketch",
+      "v": 1,
+      "name": "Cone apex",
+      "plane": {"feature": "w0000015", "x": "+x", "reversed": false},
+      "points": [
+        {"id": "pp000001", "x": -40, "y": -40, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": []
+    },
+    {
+      "id": "k0000006",
+      "type": "loft",
+      "v": 1,
+      "name": "Cone",
+      "sections": ["s0000018", "s0000019"],
+      "ruled": true,
+      "closed": false,
+      "note": "A circle r 5 about (-40, -40) lofted to a point 12 above: 100 pi, area 25 pi + 5 pi 13 = 90 pi, centred (-40, -40, 3)",
+      "fingerprint": {"volume": 314.159265, "area": 282.743339, "center": [-40, -40, 3], "bbox": [-45, -45, 0, -35, -35, 12], "faces": 2, "edges": 3, "vertices": 2}
     }
   ]
 }
