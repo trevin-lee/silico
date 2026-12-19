@@ -750,3 +750,142 @@ fn freecads_simple_subtractive_pipe_bores_a_unit_cylinder_through_a_plate() {
     assert_close("subtractive pipe", s.volume, 100.0 - PI, VOLUME);
     assert_eq!([s.faces, s.edges, s.vertices], [7, 15, 10]);
 }
+
+/// A profile on XY about the origin: a disc of its radius, or the 2 × 2 square.
+#[derive(Clone, Copy)]
+enum Shallow {
+    Disc(f64),
+    Square,
+}
+
+impl Shallow {
+    fn sketch(self) -> String {
+        match self {
+            Shallow::Disc(r) => circles("s0000001", "xy", &[([0.0, 0.0], r)]),
+            Shallow::Square => square(),
+        }
+    }
+
+    fn area(self) -> f64 {
+        match self {
+            Shallow::Disc(r) => PI * r * r,
+            Shallow::Square => 4.0,
+        }
+    }
+
+    fn faces(self) -> u32 {
+        match self {
+            Shallow::Disc(_) => 3,
+            Shallow::Square => 6,
+        }
+    }
+
+    fn name(self) -> String {
+        match self {
+            Shallow::Disc(r) => format!("disc r {r}"),
+            Shallow::Square => "square".to_owned(),
+        }
+    }
+}
+
+/// The path's far end: a line from the origin, `l` long, at `theta` to XY, on XZ.
+fn far_end(theta: f64, l: f64) -> [f64; 2] {
+    [l * libm::cos(theta), l * libm::sin(theta)]
+}
+
+/// `profile` swept `orientation` along the line to [`far_end`].
+fn shallow_start(profile: Shallow, orientation: &str, theta: f64, l: f64) -> std::sync::Arc<Model> {
+    let [x, z] = far_end(theta, l);
+    let path = sketch_of(
+        "s0000002",
+        "xz",
+        &[point("pa000001", 0.0, 0.0), point("pa000002", x, z)],
+        &[line("na000001", "pa000001", "pa000002")],
+        &[],
+        &[],
+    );
+    built(&[
+        profile.sketch(),
+        path,
+        path_sweep(
+            "e0000001",
+            "sweep",
+            None,
+            "s0000001",
+            "s0000002",
+            orientation,
+        ),
+    ])
+}
+
+/// That `profile` along the line at `theta`, `l` long, swept `orientation`, is the oblique
+/// prism: valid, its faces the profile's sides and two ends, its volume the profile's area
+/// times the rise (the far end's height, as the sketch's point stores it) to 1e-12, and
+/// its centre the path's midpoint, where a straight extrusion by the rise would have it
+/// over the origin.
+#[track_caller]
+fn assert_oblique_prism(profile: Shallow, orientation: &str, theta: f64, l: f64) {
+    let what = format!(
+        "the {} along a line {l} long at {theta:e} rad, {orientation}",
+        profile.name()
+    );
+    let s = summary(&shallow_start(profile, orientation, theta, l), "e0000001");
+    assert!(s.valid, "{what}");
+    assert_eq!(s.faces, profile.faces(), "{what}");
+    let [run, rise] = far_end(theta, l);
+    assert_close(&what, s.volume, profile.area() * rise, 1e-12);
+    // Within 1e-6 of the length: the r 100 disc at 1e-8 rad, rising 1e-6, has its centre's x
+    // 1.5e-5 short of 50 by OCCT's measure, where a straight extrusion's would be 0.
+    let want = [run / 2.0, 0.0, rise / 2.0];
+    for k in 0..3 {
+        assert!(
+            (s.center[k] - want[k]).abs() <= 1e-6 * l,
+            "{what}: its centre {:?}, by hand {want:?}",
+            s.center
+        );
+    }
+}
+
+#[test]
+fn a_path_leaving_the_profiles_plane_shallowly_sweeps_the_oblique_prism_or_is_refused() {
+    // SW-15(a) (section 7, *Shallow starts, probed*): a line leaving the profile's plane at
+    // θ sweeps the oblique prism, the profile's area A times the line's rise L sin θ (the
+    // profile is carried without turning along a line, in either orientation). The core's
+    // rules take every θ here (`leaves` and the fixed rule hold above 1e-9). OCCT builds
+    // each exact to a few units in the last place; the kernel then refuses a solid whose
+    // volume is at most 1e-7 of its area (`amount_of`: its mean thickness within OCCT's
+    // tolerance) as an invalid result, never a wrong solid. That bounds the angle by the
+    // profile's size, not alone: the mean thickness is about π r sin θ / 4 for a disc of
+    // radius r along a long path, so the r 1 disc at 1e-8 rad (about 8e-9) is refused, and
+    // the r 100 disc 100 long there (about 3e-7 with its end faces, a margin of 3) is built.
+    for profile in [Shallow::Disc(1.0), Shallow::Square] {
+        for orientation in ["follow", "fixed"] {
+            for l in [10.0, 100.0] {
+                for theta in [1e-6, 1e-4, 1e-2] {
+                    assert_oblique_prism(profile, orientation, theta, l);
+                }
+                let what = format!(
+                    "the {} along a line {l} long at 1e-8 rad, {orientation}",
+                    profile.name()
+                );
+                let refused = failure(&shallow_start(profile, orientation, 1e-8, l), "e0000001");
+                assert_eq!(
+                    refused.code(),
+                    silico_core::ErrorCode::InvalidResult,
+                    "{what}"
+                );
+                assert_eq!(
+                    refused.message(),
+                    "Sweep gave an invalid result, which was refused",
+                    "{what}"
+                );
+                assert_eq!(
+                    refused.cause(),
+                    Some("the sweep's result isn't a valid solid"),
+                    "{what}"
+                );
+            }
+        }
+    }
+    assert_oblique_prism(Shallow::Disc(100.0), "follow", 1e-8, 100.0);
+}

@@ -930,6 +930,24 @@ fn the_least_part_turn_builds_right_and_a_sliver_is_refused() {
 }
 
 #[test]
+fn the_least_part_turn_alone_errs_from_pappus_by_under_1e_4() {
+    // The half disc swept 1e-5 of a turn and no whole turn, pitch 5: its area π/2 times the
+    // path of its centroid, 10 + 4/(3π) from the axis, through 2π · 1e-5, is
+    // π² (10 + 4/(3π)) · 1e-5 = (10π² + 4π/3) · 1e-5 = 1.0288483421567998e-3. OCCT's thin
+    // sliver errs from it by about 7.5e-5, and FreeCAD 1.1.3's PartDesign Helix alike
+    // (section 7.3, *Slivers*: accepted, Fable's ruling of 2026-12-19); a sliver built as
+    // twice itself would be far past 1e-4.
+    let swept = sweep(&xz(half_disc_loop()), 5.0, (0, MIN_HELIX_PART));
+    let s = summarize(&swept.built.shape).unwrap();
+    assert!(s.valid, "the half disc's sliver");
+    assert_eq!(swept.history.helix_fault(1), None, "the half disc's sliver");
+    let x_half = 10.0 + 4.0 / (3.0 * PI);
+    let pappus = PI / 2.0 * 2.0 * PI * x_half * MIN_HELIX_PART;
+    assert_close("the hand value", pappus, 1.028_848_342_156_799_8e-3, 1e-15);
+    assert_close("the half disc's sliver", s.volume, pappus, 1e-4);
+}
+
+#[test]
 fn the_most_side_faces_build_and_one_more_turn_is_refused() {
     assert_eq!(MAX_HELIX_SIDES, 2000);
     // A 40-gon: 50 turns build, 50 and a part are refused before OCCT.
