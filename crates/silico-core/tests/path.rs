@@ -536,16 +536,15 @@ fn a_crossing_at_a_joint_is_lost_or_counted_twice_known_wrong_reason_refusals_sw
         "the closed path doesn't meet the profile's plane inside the profile"
     );
     // At s 6e-4, 8.3e-8, within it: found once. The rules after the placement then judge
-    // the path as placed: the profile, nearly edge on to a path this shallow, reaches past
-    // an arc's axis, which only a placed path is judged by (`clear_of_axes` follows
-    // `closed_placement`). That refusal isn't worked by hand here; what's held is that the
-    // crossing was found once: never the two refusals of the meeting.
+    // the path as placed (`clear_of_axes` follows `closed_placement`), and refuse it: the
+    // arc about C2 has its axis at x = 5s, through C2, square to XZ, and the disc reaches
+    // x = 1 toward it, so the profile reaches 1 − 5s past the axis, worked by hand. That
+    // refusal, never either of the meeting's, says the crossing was found once.
     let found = |rho: f64, h_j: f64, s: f64| {
         let why = format!("ρ {rho}, h_J {h_j}, s {s}");
-        if let Err(e) = follow(&sw10(rho, h_j, s), &profile) {
-            assert!(!e.contains("inside the profile"), "{why}: {e}");
-            assert!(e.contains("past the arc's axis"), "{why}: {e}");
-        }
+        let e = follow(&sw10(rho, h_j, s), &profile).unwrap_err();
+        let past = format!("reaches {:.3} mm past the arc's axis", 1.0 - 5.0 * s);
+        assert!(e.contains(&past), "{why}: {e}, not {past}");
     };
     found(-1e-10, -5e-11, 6e-4);
     // ρ +1e-10, h_J +5e-11: the line starts 5e-11 above and the arc ends 5e-11 below, each
