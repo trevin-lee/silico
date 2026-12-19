@@ -422,8 +422,6 @@ pub(crate) fn found_element<'a>(
     Ok(Found::Plane { normal, location })
 }
 
-/// Whether `normal` is a unit vector to [`NORMAL_LENGTH_TOLERANCE`], as `describe` gives a
-/// plane's.
 /// A sketch's face found as an edge or a vertex: Silico's own bug, as a face is found as a
 /// plane or not at all.
 fn found_otherwise(sketch: &FeatureId) -> Placed {
@@ -433,6 +431,8 @@ fn found_otherwise(sketch: &FeatureId) -> Placed {
     )
 }
 
+/// Whether `normal` is a unit vector to [`NORMAL_LENGTH_TOLERANCE`], as `describe` gives a
+/// plane's.
 fn is_unit(normal: [f64; 3]) -> bool {
     (silico_protocol::vec3::norm(normal) - 1.0).abs() <= NORMAL_LENGTH_TOLERANCE
 }

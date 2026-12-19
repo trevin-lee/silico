@@ -633,8 +633,9 @@ fn highlighted(model: &Model, bodies: &[Body], highlight: &[String]) -> Result<V
             }),
             None => lookup.refuse(
                 Error::bug(format!(
-                        "highlight.{i} was found in {feature}'s solid, which isn't among the bodies drawn"
-                    ))
+                    "highlight.{i} was found in {feature}'s solid, which isn't among the \
+                     bodies drawn"
+                ))
                 .with_parameter(format!("highlight.{i}")),
             ),
         }

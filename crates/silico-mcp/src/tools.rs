@@ -17,11 +17,11 @@ pub const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 /// `COMMANDS`' order, each object's keys sorted.
 pub fn list() -> Result<Value, Error> {
     let envelope = wire::snapshot_value("envelope")
-        .ok_or_else(|| bug("the core has no envelope snapshot".to_owned()))?;
+        .ok_or_else(|| Error::bug("the core has no envelope snapshot"))?;
     let mut tools = Vec::with_capacity(COMMANDS.len());
     for (name, snapshot) in COMMANDS {
-        let command =
-            Command::named(name).ok_or_else(|| bug(format!("{name} is listed, not a command")))?;
+        let command = Command::named(name)
+            .ok_or_else(|| Error::bug(format!("{name} is listed, not a command")))?;
         tools.push(tool(command, &envelope, &snapshot())?);
     }
     Ok(silico_core::document::sorted(&json!({ "tools": tools })))
@@ -33,10 +33,10 @@ pub fn tool(command: Command, envelope: &Value, snapshot: &Value) -> Result<Valu
     let name = command.as_str();
     let request = snapshot
         .get("request")
-        .ok_or_else(|| bug(format!("{name}'s snapshot has no request")))?;
+        .ok_or_else(|| Error::bug(format!("{name}'s snapshot has no request")))?;
     let result = snapshot
         .get("result")
-        .ok_or_else(|| bug(format!("{name}'s snapshot has no result")))?;
+        .ok_or_else(|| Error::bug(format!("{name}'s snapshot has no result")))?;
     let output = output_schema(envelope, result).map_err(|e| {
         Error::new(
             e.code(),
@@ -80,29 +80,29 @@ pub fn output_schema(envelope: &Value, result: &Value) -> Result<Value, Error> {
         .get("$defs")
         .and_then(Value::as_object)
         .cloned()
-        .ok_or_else(|| bug("the envelope's schema has no $defs".to_owned()))?;
+        .ok_or_else(|| Error::bug("the envelope's schema has no $defs"))?;
     let mut ran = defs
         .remove("Ran")
-        .ok_or_else(|| bug("the envelope's schema defines no Ran".to_owned()))?;
+        .ok_or_else(|| Error::bug("the envelope's schema defines no Ran"))?;
     if !defs.contains_key("Refused") {
-        return Err(bug("the envelope's schema defines no Refused".to_owned()));
+        return Err(Error::bug("the envelope's schema defines no Refused"));
     }
     let mut result = result
         .as_object()
         .cloned()
-        .ok_or_else(|| bug("the result's schema isn't an object".to_owned()))?;
+        .ok_or_else(|| Error::bug("the result's schema isn't an object"))?;
     result.remove("$schema");
     result.remove("title");
     let lifted = match result.remove("$defs") {
         None => Map::new(),
         Some(Value::Object(lifted)) => lifted,
-        Some(_) => return Err(bug("the result's $defs isn't an object".to_owned())),
+        Some(_) => return Err(Error::bug("the result's $defs isn't an object")),
     };
     for (name, def) in lifted {
         match defs.get(&name) {
             Some(same) if *same == def => {}
             Some(_) => {
-                return Err(bug(format!(
+                return Err(Error::bug(format!(
                     "the result's definition {name} differs from the envelope's"
                 )));
             }
@@ -115,7 +115,7 @@ pub fn output_schema(envelope: &Value, result: &Value) -> Result<Value, Error> {
         .get_mut("properties")
         .and_then(Value::as_object_mut)
         .and_then(|properties| properties.get_mut("result"))
-        .ok_or_else(|| bug("the envelope's Ran has no result".to_owned()))?;
+        .ok_or_else(|| Error::bug("the envelope's Ran has no result"))?;
     *slot = Value::Object(result);
     Ok(json!({
         "$schema": DIALECT,
@@ -129,10 +129,6 @@ pub fn output_schema(envelope: &Value, result: &Value) -> Result<Value, Error> {
 /// every object's keys sorted, pretty, with a trailing newline.
 pub fn canonical(value: &Value) -> Result<String, Error> {
     silico_core::document::contract_text(value, "the tool list")
-}
-
-fn bug(message: String) -> Error {
-    Error::bug(message)
 }
 
 /// What a tool does to what's outside the server, as MCP's annotations say it.

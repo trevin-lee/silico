@@ -431,7 +431,7 @@ fn failed_at(parameter: &str, text: &str, feature: &FeatureId, problems: &Proble
 fn unnamed(parameter: &str, text: &str, feature: &FeatureId) -> Error {
     Error::bug(format!(
         "{parameter}, {}, is of {feature}'s solid, which built, but whose elements couldn't \
-             be named",
+         be named",
         crate::document::json::shown(text)
     ))
     .with_feature(feature.as_str())

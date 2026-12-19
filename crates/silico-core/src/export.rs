@@ -93,7 +93,7 @@ pub(crate) fn face_names(
     {
         return Err(Error::bug(format!(
             "the element map given for the export names no Face{missing}: it isn't the map \
-                 of the shape exported"
+             of the shape exported"
         )));
     }
     let namer = FaceNamer { names };
@@ -235,7 +235,7 @@ fn checked(
     {
         return Err(Error::bug(format!(
             "the element map given for the export names no Face{missing}: it isn't the map \
-                 of the shape exported"
+             of the shape exported"
         )));
     }
     if mesh.solids == 0 {
