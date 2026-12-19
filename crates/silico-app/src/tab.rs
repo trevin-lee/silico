@@ -14209,7 +14209,7 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_taken_after_its_polls_status_is_not_yet_undone_and_read() {
+    fn renamed_and_undone_waits_past_an_undo_taken_after_its_polls_status() {
         // #727's gate: the undo applied and answered between a poll's `status` and its
         // answers, so Redo is on and nothing is under way, but the status is of the rename's
         // revision: unsaved still, so `renamed_and_undone` waits on. The next poll's status
