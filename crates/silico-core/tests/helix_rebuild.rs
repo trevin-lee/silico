@@ -1291,3 +1291,54 @@ fn a_helix_that_moves_nothing_or_a_sliver_of_a_last_turn_is_refused() {
         "x0000001",
     );
 }
+
+#[test]
+fn a_helix_whose_sweep_hangs_is_kept_for_the_session_until_check_with_fresh() {
+    // Section 7.3, *A hang kept*: a helix's sweep that hangs is kept for the session, as a
+    // pattern's copies step and a shell's are, rather than wait on the kernel's time limit
+    // at every rebuild; `check` with `fresh` asks again.
+    let engine = engine();
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::HelixSweep { .. }).then(|| {
+            silico_core::Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out")
+        })
+    });
+    let features = [disc_at([10.0, 0.0]), spring("5", "20")];
+    for _ in 0..2 {
+        let error = failure(&published(&engine, &features), "x0000001");
+        assert_eq!(error.code(), ErrorCode::WorkerTimeout);
+        assert_eq!(
+            error.suggestion(),
+            Some(
+                "check with fresh (silico check --fresh) to ask the kernel again; if the helix hangs again, give it fewer turns or a smaller pitch"
+            )
+        );
+    }
+    // Asked once: the second rebuild took the hang kept.
+    assert_eq!(helices(engine.kernel()).len(), 1);
+    let fresh = match engine
+        .start_fresh(super::pattern_docs::checked(&features))
+        .wait_timeout(Duration::from_secs(60))
+    {
+        Ok(Ok(silico_core::recompute::RunOutcome::Published(model))) => model,
+        _ => panic!("not published"),
+    };
+    assert_eq!(failure(&fresh, "x0000001").code(), ErrorCode::WorkerTimeout);
+    assert_eq!(helices(engine.kernel()).len(), 2);
+}
+
+#[test]
+fn a_helix_whose_sweep_fails_otherwise_isnt_kept_as_a_hang() {
+    // A crash is asked again at the next rebuild: only a hang is kept for the session.
+    let engine = engine();
+    engine.kernel().refuse(|op| {
+        matches!(op, Op::HelixSweep { .. })
+            .then(|| silico_core::Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"))
+    });
+    let features = [disc_at([10.0, 0.0]), spring("5", "20")];
+    for _ in 0..2 {
+        let error = failure(&published(&engine, &features), "x0000001");
+        assert_eq!(error.code(), ErrorCode::WorkerCrashed);
+    }
+    assert_eq!(helices(engine.kernel()).len(), 2);
+}
