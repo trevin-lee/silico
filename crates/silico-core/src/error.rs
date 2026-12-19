@@ -456,6 +456,12 @@ impl Error {
         Self(Box::new(Fields::new(code, message.into())))
     }
 
+    /// A bug in Silico's, not in the request: the code `internal`, `message` what went
+    /// wrong, and the advice to report it ([`SILICO_BUG`](crate::worker::SILICO_BUG)).
+    pub fn bug(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Internal, message).with_suggestion(crate::worker::SILICO_BUG)
+    }
+
     /// Its message said in other words, all else kept: a refusal a caller passes on as its
     /// own (a sketch edit refused by its solve, "after the split, the sketch's constraints
     /// conflict: ...").

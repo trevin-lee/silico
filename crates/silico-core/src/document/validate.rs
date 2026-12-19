@@ -583,9 +583,9 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             let kinds = field.kinds();
             let wanted: Vec<&str> = kinds.iter().map(|kind| kind.a_word()).collect();
             let wanted = wanted.join(" or ");
-            let pattern = PatternField::of(field);
-            let advice = match &pattern {
-                Some(pattern) => pattern.kind_advice,
+            let origin = OriginField::of(field);
+            let advice = match &origin {
+                Some(origin) => origin.kind_advice,
                 None if matches!(field, NameField::Face) => {
                     "write the face's name as Silico names it (feature.type.Face...), of a feature before this sketch"
                 }
@@ -607,8 +607,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             };
             // An origin word of the wrong kind: a plane as a direction or an axis, an axis
             // as a mirror plane.
-            if let Some(pattern) = &pattern
-                && let Some((message, suggestion)) = pattern.misplaced(&parameter, stored.as_str())
+            if let Some(origin) = &origin
+                && let Some((message, suggestion)) = origin.misplaced(&parameter, stored.as_str())
             {
                 problems.add(|| refuse(&parameter, message, suggestion));
                 continue;
@@ -654,17 +654,17 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
             match Name::parse(stored.as_str(), &makers) {
                 Err(error) => problems.add(|| {
-                    if let Some(pattern) = &pattern {
+                    if let Some(origin) = &origin {
                         return refuse(
                             &parameter,
                             format!(
                                 "{parameter}, {}, is neither {} nor an element's name: {}, at column {}",
                                 shown(stored.as_str()),
-                                pattern.origin_words,
+                                origin.origin_words,
                                 error.why,
                                 error.column
                             ),
-                            pattern.parse_advice.to_owned(),
+                            origin.parse_advice.to_owned(),
                         );
                     }
                     // Where an edge names a sketch's edge whole, what to write instead.
@@ -1185,17 +1185,18 @@ fn made_of_sketch(
     }
 }
 
-/// What a pattern's reference field says of a stored name it can't take: the origin words it
-/// takes beside a name, and the advice for a name it can't read and for one of the wrong
-/// kind (docs/design/m6.0-patterns.md, section 4.1).
-struct PatternField {
+/// What a reference field that takes an origin word beside a name (a pattern's direction,
+/// axis, or mirror plane, a plane's `from` or hinge, a draft's neutral) says of a stored
+/// name it can't take: the origin words it takes, and the advice for a name it can't read
+/// and for one of the wrong kind (docs/design/m6.0-patterns.md, section 4.1).
+struct OriginField {
     field: NameField,
     origin_words: &'static str,
     parse_advice: &'static str,
     kind_advice: &'static str,
 }
 
-impl PatternField {
+impl OriginField {
     fn of(field: NameField) -> Option<Self> {
         let (origin_words, parse_advice, kind_advice) = match field {
             NameField::Along(_) => (
@@ -1235,7 +1236,7 @@ impl PatternField {
             | NameField::Point(_)
             | NameField::SquareTo => return None,
         };
-        Some(PatternField {
+        Some(OriginField {
             field,
             origin_words,
             parse_advice,

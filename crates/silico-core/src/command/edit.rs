@@ -1046,7 +1046,9 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
         ..
     } = inserted;
     let Gated::Checked(checked) = trial.gated() else {
-        return Err(bug("a feature added through the gate isn't in a checked document").into());
+        return Err(
+            Error::bug("a feature added through the gate isn't in a checked document").into(),
+        );
     };
     let on = match checked.document().features.get(index).map(|f| &f.operation) {
         Some(Operation::Sketch(sketch)) => sketch.plane.feature().map(|on| on.feature.clone()),
@@ -1061,9 +1063,10 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
         _ => None,
     };
     let Some(face) = face else {
-        return Err(
-            bug("the sketch added for its face's default x isn't a sketch on a face").into(),
-        );
+        return Err(Error::bug(
+            "the sketch added for its face's default x isn't a sketch on a face",
+        )
+        .into());
     };
     let token = match crate::recompute::default_x(checked, model, index) {
         Some(Defaulted::X(token)) => token,
@@ -1078,13 +1081,15 @@ pub(super) fn with_default_x(inserted: Inserted, model: &Model) -> Result<Insert
             return Err(worded_of(&error, &sketch).into());
         }
         Some(Defaulted::Waits(on)) => {
-            return Err(bug(&format!(
+            return Err(Error::bug(format!(
                 "the face's default x waits for {on}'s solid in a model already published"
             ))
             .into());
         }
         None => {
-            return Err(bug("the sketch added for its face's default x wasn't looked at").into());
+            return Err(
+                Error::bug("the sketch added for its face's default x wasn't looked at").into(),
+            );
         }
     };
     defaulted(checked, index, rewired, token)
@@ -1117,7 +1122,7 @@ fn defaulted(
         .ok()
         .and_then(|document| document.features.get(index))
         .cloned()
-        .ok_or_else(|| Problems::from(bug("the feature added isn't in the document")))?;
+        .ok_or_else(|| Problems::from(Error::bug("the feature added isn't in the document")))?;
     Ok(Inserted {
         feature,
         index,
@@ -1179,7 +1184,7 @@ fn sketch_id(checked: &Checked, index: usize) -> Result<FeatureId, Problems> {
         .features
         .get(index)
         .map(|f| f.id.clone())
-        .ok_or_else(|| Problems::from(bug("the sketch added isn't in the document")))
+        .ok_or_else(|| Problems::from(Error::bug("the sketch added isn't in the document")))
 }
 
 /// The refusal of the sketch `sketch`'s face's default `x` where a rebuild would place the
@@ -1216,14 +1221,9 @@ fn no_default(placed: Placed, model: &Model, sketch: &FeatureId, face: &str) -> 
             ))
             .into()
         }
-        Placed::Frame(_) => bug("a face's default x was refused with a frame").into(),
-        Placed::Plane(_) => bug("a face's default x was refused with a plane").into(),
+        Placed::Frame(_) => Error::bug("a face's default x was refused with a frame").into(),
+        Placed::Plane(_) => Error::bug("a face's default x was refused with a plane").into(),
     }
-}
-
-/// An error that's a bug in Silico's.
-fn bug(message: &str) -> Error {
-    Error::new(ErrorCode::Internal, message).with_suggestion(crate::worker::SILICO_BUG)
 }
 
 /// `added`, carrying the fingerprint the document a transaction began from (`begun`) stored

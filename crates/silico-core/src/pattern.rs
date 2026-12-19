@@ -459,23 +459,19 @@ pub(crate) fn resolve(
                 PlaneReference::Feature(feature) => match placed {
                     Some(at) => (at.origin(), at.normal),
                     None => {
-                        return Err(Error::new(
-                            ErrorCode::Internal,
-                            format!("a mirror about plane {feature} was resolved before the plane was placed"),
-                        )
-                        .with_feature(id.as_str())
-                        .with_suggestion(crate::worker::SILICO_BUG));
+                        return Err(Error::bug(format!(
+                            "a mirror about plane {feature} was resolved before the plane was placed"
+                        ))
+                        .with_feature(id.as_str()));
                     }
                 },
             };
             Ok(Resolved::Mirror { origin, normal })
         }
-        _ => Err(Error::new(
-            ErrorCode::Internal,
-            "a feature that isn't a pattern was resolved as one",
-        )
-        .with_feature(id.as_str())
-        .with_suggestion(crate::worker::SILICO_BUG)),
+        _ => Err(
+            Error::bug("a feature that isn't a pattern was resolved as one")
+                .with_feature(id.as_str()),
+        ),
     }
 }
 
@@ -545,12 +541,8 @@ pub(crate) fn placements(
         .iter()
         .map(|instance| {
             let placement = placement(operation, resolved, instance).ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Internal,
-                    "a pattern's references were resolved as another type's",
-                )
-                .with_feature(id.as_str())
-                .with_suggestion(crate::worker::SILICO_BUG)
+                Error::bug("a pattern's references were resolved as another type's")
+                    .with_feature(id.as_str())
             })?;
             match Placement::from(placement).check() {
                 Ok(()) => Ok(placement),
