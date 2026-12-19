@@ -183,6 +183,9 @@ REFUSED = {name: "loft: malformed: " + words for name, words in MALFORMED.items(
 REFUSED.update({
     "D1": "loft: not done, chain 0, status 0",
     "D2": "loft: not done, chain 0, status 0",
+    # The hole's chain not done on its own, its outer loops' built: OCCT's failure is the
+    # hole's, and the refusal names its chain.
+    "D3": "loft: not done, chain 1, status 0",
     "E1": "loft: an end without its face, chain 0",
     "E2": "loft: an end without its face, chain 0",
     "E3": "loft: an end without its face, chain 1",

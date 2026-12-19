@@ -1567,6 +1567,21 @@ const LoftRow kLoftRows[] = {
      }},
 };
 
+// Written after the random lofts, so every earlier line stays byte for byte as it was: a
+// hole's loft that OCCT leaves not done on its own, its outer loops' built (#670's review).
+// Two faces with holes, on z = 0 and on the plane through the x axis tilted to (0, 3, 4),
+// the hole's last edge, from (-2, 0, 0) to (2, 0, 0), on that axis in both, so its ruled
+// wall between the two has no width: not done, status Done (OCCT caught its own throw), as
+// D2's same square twice. The outer loops, a square 10 and a 12 by 20 rectangle, cross the
+// axis apart and build.
+const LoftRow kLateLoftRows[] = {
+    {"D3", [] {
+       return loftOf({holedSection(polyWire(square(5, 0)), polyWire({gp_Pnt(2, 0, 0), gp_Pnt(2, 4, 0), gp_Pnt(-2, 4, 0), gp_Pnt(-2, 0, 0)})),
+                      holedSection(polyWire({gp_Pnt(6, -6, -8), gp_Pnt(6, 6, 8), gp_Pnt(-6, 6, 8), gp_Pnt(-6, -6, -8)}),
+                                   polyWire({gp_Pnt(2, 0, 0), gp_Pnt(2, 3, 4), gp_Pnt(-2, 3, 4), gp_Pnt(-2, 0, 0)}))}, true);
+     }},
+};
+
 // A randomized loft in a random frame: variant 0, two to four sections on parallel planes;
 // 1, on planes tilted up to 0.25 rad; 2, as 0 or 1 with a point first, last, or both; 3,
 // closed and ruled, three or four sections round an axis; 4, as 0 or 1 with a hole in every section.
@@ -2353,6 +2368,10 @@ int main(int argc, char** argv) {
   for (int k = 0; k < kRandomLofts; ++k) {
     Rng r{kLoftSeed + 1000000 * static_cast<uint64_t>(k)};
     std::fprintf(out, "  ,\"loft%03d\": %s\n", k, loftEntry(randomLoft(k, r)).c_str());
+  }
+  // Then the fixed lofts added after the random ones, each leading with its comma too.
+  for (const LoftRow& row : kLateLoftRows) {
+    std::fprintf(out, "  ,\"loft_%s\": %s\n", row.name, loftEntry(row.make()).c_str());
   }
   // The drafts, after the lofts, each leading with its comma as they do: the port note's
   // probes, each by its row; OCCT's own draft tests that its suite marks as differing
