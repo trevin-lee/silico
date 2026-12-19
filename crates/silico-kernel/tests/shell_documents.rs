@@ -1362,9 +1362,9 @@ fn a_wall_thicker_than_a_floor_on_its_removed_face_is_refused_as_reaching_outsid
     // #735: the cup's bottom removed and shelled inward thicker than its floor. OCCT carries
     // the floor's offset down past the open bottom, t − 1 below it, and calls the solid valid:
     // at 4 with the arc join 18,704π + 160π² + 128π/3 = 60,473.53, where by hand nothing of
-    // the floor is hollowed and the shell is 55,537.03 (17,680π = 55,543.36 with the
+    // the floor is hollowed and the shell is 55,537.02 (17,680π = 55,543.36 with the
     // intersection join, its wall's offset at r 24 down to the bottom; the arc join's, a
-    // circle r 4 about the floor's edge at r 20, y 1, takes 6.32 more below y = 1), FreeCAD
+    // circle r 4 about the floor's edge at r 20, y 1, takes 6.33 more below y = 1), FreeCAD
     // 1.1.3's makeThickness building OCCT's (docs/ports/shell.md, section 7). Refused at 4, 4.6, 5,
     // and 6, either join, reaching 3, 3.6, 4, and 5 outside.
     let (base, bottom) = revolved_with_bottom(&CUP);
@@ -1458,7 +1458,9 @@ fn a_wall_thinner_than_the_floor_is_built_inside_its_base() {
                 if low[1].abs() < 1e-6
                     && (high[1] - 30.0).abs() < 1e-6
                     && low[0] >= -40.0 - 1e-6
-                    && high[0] <= 40.0 + 1e-6 => {}
+                    && high[0] <= 40.0 + 1e-6
+                    && low[2] >= -40.0 - 1e-6
+                    && high[2] <= 40.0 + 1e-6 => {}
             other => wrong.push(format!("{join}: its box {other:?}")),
         }
     }

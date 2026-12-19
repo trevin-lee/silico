@@ -498,6 +498,13 @@ mod tests {
         // Exactly the slack past (a corner at 0, so the subtraction is exact): passes.
         let at_zero = ([0.0; 3], [80.0, 30.0, 80.0]);
         assert_eq!(judged(-4.0, at_zero, ([-slack, 0.0, 0.0], at_zero.1)), None);
+        // The slack is of the largest side, whichever axis it's on: a base 60 × 30 × 80,
+        // 7.2e-4 past in x, under 1e-5 of 80 though over 1e-5 of 60.
+        let longest_last = ([0.0; 3], [60.0, 30.0, 80.0]);
+        assert_eq!(
+            judged(-4.0, longest_last, ([-7.2e-4, 0.0, 0.0], longest_last.1)),
+            None
+        );
         // The cup at 4 inward: 3 below its bottom, the furthest of its sides.
         assert_eq!(
             reaching([-40.0, -3.0, -40.0], [40.0, 30.5, 40.0]),
@@ -510,9 +517,10 @@ mod tests {
         assert_eq!(reaches_outside(4.0, unasked).unwrap(), None);
         // Nor a pair either of which is empty.
         let outward = boxed([-44.0, -4.0, -44.0], [44.0, 30.0, 44.0]);
+        // Empty, with corners that would be refused if they were judged.
         let empty = || ffi::Bounds {
             bounded: false,
-            ..boxed([0.0; 3], [0.0; 3])
+            ..boxed([-100.0; 3], [100.0; 3])
         };
         assert_eq!(
             reaches_outside(-4.0, || Ok((boxed(base_low, base_high), empty()))).unwrap(),
