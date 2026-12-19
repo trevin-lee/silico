@@ -569,9 +569,9 @@ impl JsonSchema for FieldValueSchema {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         schemars::json_schema!({
             "description": "A field's value, as the document writes that field: a number, a \
-                            string (an expression, starting with =, where the field takes \
-                            one), true or false, a list, an object, or null (for a field the \
-                            feature hasn't, or a note removed)."
+                            string, true or false, a list, an object, or null (for a field the \
+                            feature hasn't, or a note removed). Where the field takes an \
+                            expression, a string starting with = is one."
         })
     }
 }

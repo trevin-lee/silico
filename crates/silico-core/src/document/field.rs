@@ -641,7 +641,7 @@ impl JsonSchema for ProportionField {
             generator.subschema_for::<ExpressionText>(),
         );
         json_schema!({
-            "description": "A proportion, or an expression giving one, with no unit.",
+            "description": "A proportion, or an expression giving a number with no unit.",
             "oneOf": [number, expression]
         })
     }

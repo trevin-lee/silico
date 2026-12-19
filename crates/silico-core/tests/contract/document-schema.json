@@ -1,8 +1,19 @@
 {
   "$defs": {
     "Angle": {
-      "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+      "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals.",
       "type": "number"
+    },
+    "AngleField": {
+      "description": "An angle in degrees, or an expression giving one.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Angle"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
     },
     "Axis": {
       "description": "What a revolve or groove turns about: x_axis (the sketch's, from its origin along +x), y_axis (along +y), or the ID of a line of the sketch, construction or not, from its `from` point to its `to`. It is also what a helix or helix cut turns about and advances along.",
@@ -37,7 +48,7 @@
       "description": "How far a chamfer cuts each edge back: along both its faces alike. (The uneven forms,\nmeasured from one of each edge's faces, are left for later: which face is the document's\nto name, not OCCT's order to pick.)",
       "properties": {
         "distance": {
-          "$ref": "#/$defs/Length"
+          "$ref": "#/$defs/LengthField"
         }
       },
       "required": [
@@ -90,6 +101,19 @@
         }
       ]
     },
+    "CountField": {
+      "description": "A count, or an expression giving a whole number with no unit.",
+      "oneOf": [
+        {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "DepthTo": {
       "description": "Where a drill point's hole is measured to: its shoulder, where the wall ends and the\ncone begins (SolidWorks' Depth to Shoulder; FreeCAD's default), or its tip, the cone's\napex (Depth to Tip; FreeCAD's `DrillForDepth`).",
       "enum": [
@@ -124,7 +148,7 @@
           "additionalProperties": false,
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "depth_to": {
               "$ref": "#/$defs/DepthTo"
@@ -203,14 +227,14 @@
           "description": "A box from `position` (its lowest corner), `length` along x, `width` along y, and\n`height` along z.",
           "properties": {
             "height": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "position": {
               "items": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               },
               "maxItems": 3,
               "minItems": 3,
@@ -221,7 +245,7 @@
               "type": "string"
             },
             "width": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             }
           },
           "required": [
@@ -237,18 +261,18 @@
           "description": "A cylinder along z, its base centred on `position`.",
           "properties": {
             "height": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "position": {
               "items": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               },
               "maxItems": 3,
               "minItems": 3,
               "type": "array"
             },
             "radius": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "cylinder",
@@ -268,14 +292,14 @@
           "properties": {
             "position": {
               "items": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               },
               "maxItems": 3,
               "minItems": 3,
               "type": "array"
             },
             "radius": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "sphere",
@@ -293,21 +317,21 @@
           "description": "A cone along z, its base (`radius1`) centred on `position`, `radius2` at `height`.\nEither radius may be zero, not both.",
           "properties": {
             "height": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "position": {
               "items": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               },
               "maxItems": 3,
               "minItems": 3,
               "type": "array"
             },
             "radius1": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "radius2": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "cone",
@@ -328,17 +352,17 @@
           "properties": {
             "position": {
               "items": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               },
               "maxItems": 3,
               "minItems": 3,
               "type": "array"
             },
             "radius1": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "radius2": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "torus",
@@ -483,7 +507,7 @@
               "type": "array"
             },
             "radius": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "fillet",
@@ -683,9 +707,7 @@
               "$ref": "#/$defs/Copies"
             },
             "count": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
+              "$ref": "#/$defs/CountField"
             },
             "distribution": {
               "$ref": "#/$defs/PolarDistribution"
@@ -761,7 +783,7 @@
               "$ref": "#/$defs/ShellJoin"
             },
             "thickness": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "shell",
@@ -782,7 +804,7 @@
           "description": "`base`'s solid with `faces` tapered by `angle` about the `neutral` plane: each turned\nabout its line on the plane until it makes `angle` with the plane's normal, the pull,\nleaning away from the pull's side, or toward it where `reversed`; every face tangent to\none listed drafted with it (docs/ports/draft.md, section 7.2).",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "base": {
               "$ref": "#/$defs/FeatureId"
@@ -822,7 +844,7 @@
               "$ref": "#/$defs/FeatureId"
             },
             "diameter": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "extent": {
               "$ref": "#/$defs/HoleExtent"
@@ -1187,10 +1209,10 @@
           "additionalProperties": false,
           "properties": {
             "height": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "pitch": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "reversed": {
               "type": "boolean"
@@ -1212,13 +1234,13 @@
           "additionalProperties": false,
           "properties": {
             "pitch": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "reversed": {
               "type": "boolean"
             },
             "turns": {
-              "$ref": "#/$defs/Proportion"
+              "$ref": "#/$defs/ProportionField"
             },
             "type": {
               "const": "pitch_turns",
@@ -1237,13 +1259,13 @@
           "additionalProperties": false,
           "properties": {
             "height": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "reversed": {
               "type": "boolean"
             },
             "turns": {
-              "$ref": "#/$defs/Proportion"
+              "$ref": "#/$defs/ProportionField"
             },
             "type": {
               "const": "height_turns",
@@ -1287,7 +1309,7 @@
           "description": "`depth` (above 0, at most a kilometre) from the sketch's plane, to the drill point's\nshoulder or tip as `drill_point` says, or to a flat floor.",
           "properties": {
             "depth": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "drill_point": {
               "$ref": "#/$defs/DrillPoint"
@@ -1350,10 +1372,10 @@
           "description": "A wider bore at the top, `diameter` across (above the hole's) and `depth` deep\n(above 0), its floor square to the hole.",
           "properties": {
             "depth": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "diameter": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "counterbore",
@@ -1372,10 +1394,10 @@
           "description": "A cone at the top, `diameter` across at the sketch's plane (above the hole's), its\nincluded `angle` above 0° and below 180°, down to where it meets the hole's wall: its\ndepth follows from them, and isn't stored.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "diameter": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "countersink",
@@ -1402,8 +1424,19 @@
       "type": "array"
     },
     "Length": {
-      "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+      "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals.",
       "type": "number"
+    },
+    "LengthField": {
+      "description": "A length in millimetres, or an expression giving one.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Length"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
     },
     "LineSide": {
       "description": "Which side of a line, facing from its start (`from`) to its end (`to`); for an axis,\nfacing along it (+x, +y).",
@@ -1421,10 +1454,8 @@
           "$ref": "#/$defs/DirectionReference"
         },
         "count": {
-          "description": "The instances along it, the original included: 1 to 1,000, the directions' counts\nmultiplied at most 1,000.",
-          "maximum": 1000,
-          "minimum": 1,
-          "type": "integer"
+          "$ref": "#/$defs/CountField",
+          "description": "The instances along it, the original included: 1 to 1,000, the directions' counts\nmultiplied at most 1,000."
         },
         "distribution": {
           "$ref": "#/$defs/LinearDistribution"
@@ -1450,7 +1481,7 @@
           "description": "`length` from the first instance to the last.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "extent",
@@ -1468,7 +1499,7 @@
           "description": "`length` between neighbours.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "spacing",
@@ -1558,7 +1589,7 @@
           "description": "`length` along the feature's direction, or against it when `reversed`.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "reversed": {
               "type": "boolean"
@@ -1580,7 +1611,7 @@
           "description": "`length / 2` each way from the plane.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "symmetric",
@@ -1598,10 +1629,10 @@
           "description": "`length` along the feature's direction and `length2` against it.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "length2": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "two_sides",
@@ -1697,7 +1728,7 @@
           "description": "Parallel to `from`, `distance` along `from`'s normal (against it when negative): 0 is a\nplane on `from`. The distance runs along `from`'s normal whatever this plane's\n`reversed`.",
           "properties": {
             "distance": {
-              "$ref": "#/$defs/Length",
+              "$ref": "#/$defs/LengthField",
               "description": "From −1,000,000 to 1,000,000 mm."
             },
             "from": {
@@ -1720,7 +1751,7 @@
           "description": "Through the hinge's line, at `angle` to `from`, `from`'s normal turned right-handed\nabout the hinge's direction: SolidWorks' At angle. A hinge parallel to `from` moves the\nplane onto its line.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle",
+              "$ref": "#/$defs/AngleField",
               "description": "Above −180° and below 180°."
             },
             "from": {
@@ -1770,7 +1801,7 @@
           "description": "Square to a straight or circular edge, by its stable name, at `at`, a proportion of\nthe edge's length from its start, from 0 to 1; its normal along the edge, from its\nstart to its end.",
           "properties": {
             "at": {
-              "$ref": "#/$defs/Proportion"
+              "$ref": "#/$defs/ProportionField"
             },
             "edge": {
               "$ref": "#/$defs/ElementName"
@@ -1811,7 +1842,7 @@
           "description": "`length` along the feature's direction, or against it when `reversed`.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "reversed": {
               "type": "boolean"
@@ -1833,7 +1864,7 @@
           "description": "`length / 2` each way from the plane.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "symmetric",
@@ -1851,10 +1882,10 @@
           "description": "`length` along the feature's direction and `length2` against it.",
           "properties": {
             "length": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "length2": {
-              "$ref": "#/$defs/Length"
+              "$ref": "#/$defs/LengthField"
             },
             "type": {
               "const": "two_sides",
@@ -1896,7 +1927,7 @@
           "description": "`angle` from the first instance to the last; 360 spreads them over a whole turn.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "type": {
               "const": "extent",
@@ -1914,7 +1945,7 @@
           "description": "`angle` between neighbours.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "type": {
               "const": "spacing",
@@ -1930,8 +1961,19 @@
       ]
     },
     "Proportion": {
-      "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+      "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals.",
       "type": "number"
+    },
+    "ProportionField": {
+      "description": "A proportion, or an expression giving a number with no unit.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Proportion"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
     },
     "ShellDirection": {
       "description": "Which side of its faces a shell's wall is made on: `inside` the solid (its faces the\nwall's outside), or `outside` it (its faces the wall's inside: SolidWorks' *Shell\noutward*).",
@@ -2616,7 +2658,7 @@
           "description": "`angle` right-handed about the axis, or left-handed when `reversed`.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "reversed": {
               "type": "boolean"
@@ -2638,7 +2680,7 @@
           "description": "`angle / 2` each way from the sketch.",
           "properties": {
             "angle": {
-              "$ref": "#/$defs/Angle"
+              "$ref": "#/$defs/AngleField"
             },
             "type": {
               "const": "symmetric",
