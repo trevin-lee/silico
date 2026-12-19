@@ -121,13 +121,10 @@ pub fn thick_solid(
             edges: Vec::new(),
         }));
     }
-    if thickness < 0.0
-        && let Some(distance) = reaches_outside(
-            thickness,
-            &ffi::tight_bounds(inner)?,
-            &ffi::tight_bounds(result)?,
-        )
-    {
+    let boxes = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
+        Ok((ffi::tight_bounds(inner)?, ffi::tight_bounds(result)?))
+    };
+    if let Some(distance) = reaches_outside(thickness, boxes)? {
         return Err(KernelError::new(Refusal::ReachesOutside { distance }));
     }
     let result = checked_result(&[shape], built, operation)?;
@@ -182,24 +179,35 @@ fn grew_inward(
 /// flange on a removed face past that face (a cup with a floor 1 thick, its bottom removed,
 /// 4 inward: its floor's offset 3 below the bottom; docs/ports/shell.md, section 7, #735).
 /// The boxes' own slack (OCCT's tolerances, 1e-7 a side) is far inside the margin. What
-/// such a wall does inside the box, a flange cut through, isn't seen. Not judged for a wall
-/// offset outward (`thickness` at least 0), which reaches outside its base by design, nor if
-/// either box is empty (an empty result is refused before).
-fn reaches_outside(thickness: f64, base: &ffi::Bounds, result: &ffi::Bounds) -> Option<f64> {
-    if thickness >= 0.0 || !base.bounded || !result.bounded {
-        return None;
+/// such a wall does inside the box, a flange cut through, isn't seen; nor is a removed face
+/// that doesn't lie on its base's box (a floor recessed in a foot ring, or a part turned off
+/// the axes), nor an overshoot within the slack (a cup 80 across with a 1 mm floor, shelled
+/// 1.0005 inward, its floor's offset 5e-4 past the open bottom, under the slack's 8e-4).
+/// `boxes` gives the base's tight box and the result's, asked only for a wall offset inward:
+/// one offset outward (`thickness` at least 0) reaches outside its base by design and isn't
+/// judged, nor is a pair either of which is empty (an empty result is refused before).
+fn reaches_outside(
+    thickness: f64,
+    boxes: impl FnOnce() -> Result<(ffi::Bounds, ffi::Bounds), KernelError>,
+) -> Result<Option<f64>, KernelError> {
+    if thickness >= 0.0 {
+        return Ok(None);
+    }
+    let (base, result) = boxes()?;
+    if !base.bounded || !result.bounded {
+        return Ok(None);
     }
     let low = |b: &ffi::Bounds| [b.low.x, b.low.y, b.low.z];
     let high = |b: &ffi::Bounds| [b.high.x, b.high.y, b.high.z];
-    let (base_low, base_high) = (low(base), high(base));
-    let (result_low, result_high) = (low(result), high(result));
+    let (base_low, base_high) = (low(&base), high(&base));
+    let (result_low, result_high) = (low(&result), high(&result));
     let largest = (0..3)
         .map(|i| base_high[i] - base_low[i])
         .fold(0.0, f64::max);
     let beyond = (0..3)
         .map(|i| (base_low[i] - result_low[i]).max(result_high[i] - base_high[i]))
         .fold(f64::NEG_INFINITY, f64::max);
-    (beyond > OUTSIDE_SLACK * largest).then_some(beyond)
+    Ok((beyond > OUTSIDE_SLACK * largest).then_some(beyond))
 }
 
 /// How far, against its base's largest side, an inward wall's result may reach past its
@@ -456,44 +464,71 @@ mod tests {
     #[test]
     fn an_inward_wall_reaching_past_its_bases_box_by_more_than_the_slack_is_refused() {
         // The base 80 × 30 × 80 (the cup): the slack 1e-5 of 80, 8e-4, on any side.
-        let base = boxed([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]);
+        let (base_low, base_high) = ([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]);
         let slack = OUTSIDE_SLACK * 80.0;
+        let judged = |thickness: f64, base: ([f64; 3], [f64; 3]), result: ([f64; 3], [f64; 3])| {
+            reaches_outside(thickness, move || {
+                Ok((boxed(base.0, base.1), boxed(result.0, result.1)))
+            })
+            .unwrap()
+        };
         let reaching =
-            |low: [f64; 3], high: [f64; 3]| reaches_outside(-4.0, &base, &boxed(low, high));
+            |low: [f64; 3], high: [f64; 3]| judged(-4.0, (base_low, base_high), (low, high));
         // Inside, or on it: passes.
-        assert_eq!(reaching([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]), None);
+        assert_eq!(reaching(base_low, base_high), None);
         assert_eq!(reaching([-30.0, 5.0, -30.0], [30.0, 20.0, 30.0]), None);
         // Just under the slack past each side, either end: passes.
         for axis in 0..3 {
-            let (mut low, mut high) = ([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]);
+            let (mut low, mut high) = (base_low, base_high);
             low[axis] -= 0.9 * slack;
-            assert_eq!(reaching(low, [40.0, 30.0, 40.0]), None, "low {axis}");
+            assert_eq!(reaching(low, base_high), None, "low {axis}");
             high[axis] += 0.9 * slack;
-            assert_eq!(reaching([-40.0, 0.0, -40.0], high), None, "high {axis}");
+            assert_eq!(reaching(base_low, high), None, "high {axis}");
         }
         // Just over: refused, by how far.
         for axis in 0..3 {
-            let (mut low, mut high) = ([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]);
+            let (mut low, mut high) = (base_low, base_high);
             low[axis] -= 1.1 * slack;
-            let past = reaching(low, [40.0, 30.0, 40.0]).unwrap();
+            let past = reaching(low, base_high).unwrap();
             assert!((past - 1.1 * slack).abs() < 1e-12, "low {axis}: {past}");
             high[axis] += 1.1 * slack;
-            let past = reaching([-40.0, 0.0, -40.0], high).unwrap();
+            let past = reaching(base_low, high).unwrap();
             assert!((past - 1.1 * slack).abs() < 1e-12, "high {axis}: {past}");
         }
+        // Exactly the slack past (a corner at 0, so the subtraction is exact): passes.
+        let at_zero = ([0.0; 3], [80.0, 30.0, 80.0]);
+        assert_eq!(judged(-4.0, at_zero, ([-slack, 0.0, 0.0], at_zero.1)), None);
         // The cup at 4 inward: 3 below its bottom, the furthest of its sides.
         assert_eq!(
             reaching([-40.0, -3.0, -40.0], [40.0, 30.5, 40.0]),
             Some(3.0)
         );
-        // An outward wall isn't judged, however far it reaches; nor an empty box.
+        // An outward wall isn't judged, however far it reaches, nor its boxes asked for.
+        let unasked = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
+            panic!("an outward wall's boxes asked for")
+        };
+        assert_eq!(reaches_outside(4.0, unasked).unwrap(), None);
+        // Nor a pair either of which is empty.
         let outward = boxed([-44.0, -4.0, -44.0], [44.0, 30.0, 44.0]);
-        assert_eq!(reaches_outside(4.0, &base, &outward), None);
-        let empty = ffi::Bounds {
+        let empty = || ffi::Bounds {
             bounded: false,
             ..boxed([0.0; 3], [0.0; 3])
         };
-        assert_eq!(reaches_outside(-4.0, &base, &empty), None);
-        assert_eq!(reaches_outside(-4.0, &empty, &outward), None);
+        assert_eq!(
+            reaches_outside(-4.0, || Ok((boxed(base_low, base_high), empty()))).unwrap(),
+            None
+        );
+        assert_eq!(
+            reaches_outside(-4.0, move || Ok((empty(), outward))).unwrap(),
+            None
+        );
+        // The boxes' failure comes back as it was.
+        let failed = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
+            Err(KernelError::new(Refusal::NothingOffset))
+        };
+        assert_eq!(
+            reaches_outside(-4.0, failed).map_err(|e| e.refusal().clone()),
+            Err(Refusal::NothingOffset)
+        );
     }
 }

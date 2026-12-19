@@ -398,7 +398,7 @@ const FACES_INVALID: &str = "OCCT finds the profile's curves crossing or touchin
 /// What to try when an offset is refused.
 const OFFSET: &str = "move the shape by a finite offset, no more than a kilometre each way";
 /// What to do about a thick solid that reaches outside its input ([`Refusal::ReachesOutside`]).
-const REACHES_OUTSIDE: &str =
+pub const REACHES_OUTSIDE: &str =
     "make the wall thinner than the thinnest floor or flange the removed face bounds";
 /// What to try when OCCT couldn't build a thick solid.
 const THICK_SOLID: &str = "try a thinner wall, or remove fewer faces: OCCT can't offset a face by more than its radius, a fillet's included, or a wall thicker than the solid is wide";
@@ -1727,6 +1727,13 @@ mod tests {
                 "the thick solid reaches 3 mm outside its input: the wall is thicker than a floor or flange on a removed face".to_owned(),
                 "make the wall thinner than the thinnest floor or flange the removed face bounds".to_owned()
             )
+        );
+        assert!(
+            said(Refusal::ReachesOutside {
+                distance: 0.123_456_789
+            })
+            .0
+            .starts_with("the thick solid reaches 0.123457 mm outside its input:")
         );
         // Each status's advice: those OCCT says why for, and the rest.
         for (status, advice) in [

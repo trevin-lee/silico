@@ -1215,33 +1215,7 @@ fn a_slanted_wall_revolved_is_shelled_against_its_cones_own_nappe() {
 /// A triangle (0, 0), (5, 0), (0, 10) on xy revolved a whole turn about y, a cone r 5 and
 /// 10 tall to a point on the axis, and the name of its base, its one planar face.
 fn revolved_cone() -> (Vec<String>, String) {
-    let base = vec![
-        super::sweeps::polygon("s0000001", "xy", &[[0.0, 0.0], [5.0, 0.0], [0.0, 10.0]]),
-        super::sweeps::turned(
-            "r0000001",
-            "revolve",
-            None,
-            "s0000001",
-            "y_axis",
-            &super::sweeps::angle("360"),
-        ),
-    ];
-    let revolved = built(&base);
-    let r = id("r0000001");
-    let listed = elements(
-        revolved.element_map(&r).unwrap(),
-        revolved.description(&r).unwrap().clone(),
-    )
-    .unwrap();
-    let planes: Vec<String> = listed
-        .iter()
-        .filter(|e| {
-            matches!(&e.geometry, Geometry::Face(face) if matches!(face.surface, Surface::Plane { .. }))
-        })
-        .map(|e| e.name.to_string())
-        .collect();
-    assert_eq!(planes.len(), 1, "{planes:?}");
-    (base, planes[0].clone())
+    revolved_with_bottom(&[[0.0, 0.0], [5.0, 0.0], [0.0, 10.0]])
 }
 
 #[test]
@@ -1388,8 +1362,10 @@ fn a_wall_thicker_than_a_floor_on_its_removed_face_is_refused_as_reaching_outsid
     // #735: the cup's bottom removed and shelled inward thicker than its floor. OCCT carries
     // the floor's offset down past the open bottom, t − 1 below it, and calls the solid valid:
     // at 4 with the arc join 18,704π + 160π² + 128π/3 = 60,473.53, where by hand nothing of
-    // the floor is hollowed and the shell is 17,680π = 55,543.36 (FreeCAD 1.1.3's
-    // makeThickness builds OCCT's, docs/ports/shell.md, section 7). Refused at 4, 4.6, 5,
+    // the floor is hollowed and the shell is 55,537.03 (17,680π = 55,543.36 with the
+    // intersection join, its wall's offset at r 24 down to the bottom; the arc join's, a
+    // circle r 4 about the floor's edge at r 20, y 1, takes 6.32 more below y = 1), FreeCAD
+    // 1.1.3's makeThickness building OCCT's (docs/ports/shell.md, section 7). Refused at 4, 4.6, 5,
     // and 6, either join, reaching 3, 3.6, 4, and 5 outside.
     let (base, bottom) = revolved_with_bottom(&CUP);
     let mut wrong = Vec::new();
@@ -1437,9 +1413,13 @@ fn a_wall_thinner_than_the_floor_is_built_inside_its_base() {
     let (base, bottom) = revolved_with_bottom(&CUP);
     let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
     let mut wrong = Vec::new();
-    for (join, expected) in [
-        ("arc", 2_549.75 * PI + 2.5 * PI * PI + PI / 12.0),
-        ("intersection", 2_559.875 * PI),
+    for (join, expected, counts) in [
+        (
+            "arc",
+            2_549.75 * PI + 2.5 * PI * PI + PI / 12.0,
+            [10, 14, 9],
+        ),
+        ("intersection", 2_559.875 * PI, [9, 12, 8]),
     ] {
         let model = built(&with(
             base.clone(),
@@ -1459,9 +1439,27 @@ fn a_wall_thinner_than_the_floor_is_built_inside_its_base() {
                 continue;
             }
         };
-        let volume = kernel.measure_as_freecad(&built.shape).unwrap().volume;
-        if relative_error(volume, expected) > 1e-8 || !built.summary().unwrap().valid {
-            wrong.push(format!("{join}: {volume}, not {expected}"));
+        let measured = kernel.measure_as_freecad(&built.shape).unwrap();
+        if relative_error(measured.volume, expected) > 1e-8 {
+            wrong.push(format!("{join}: {}, not {expected}", measured.volume));
+        }
+        // FreeCAD 1.1.3's counts (talos, 2026-12-18), and its box inside the cup's, its
+        // least y the open bottom's 0.
+        let s = built.summary().unwrap();
+        if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+            wrong.push(format!(
+                "{join}: {:?}, valid {}",
+                [s.faces, s.edges, s.vertices],
+                s.valid
+            ));
+        }
+        match measured.bounds {
+            Some([low, high])
+                if low[1].abs() < 1e-6
+                    && (high[1] - 30.0).abs() < 1e-6
+                    && low[0] >= -40.0 - 1e-6
+                    && high[0] <= 40.0 + 1e-6 => {}
+            other => wrong.push(format!("{join}: its box {other:?}")),
         }
     }
     assert!((2_549.75 * PI + 2.5 * PI * PI + PI / 12.0 - 8_035.211679).abs() < 1e-6);
@@ -1506,4 +1504,43 @@ fn a_cone_on_a_floor_thinner_than_the_wall_is_refused_as_the_cup_is() {
             "{join}"
         );
     }
+}
+
+#[test]
+fn a_flange_cut_through_inside_its_bases_box_is_built_as_freecad_builds_it() {
+    // #735, what the box doesn't see: a post r 4.75, 10 tall, on a flange r 15, 0.5 thick, its
+    // bottom removed and shelled 4 inward with the arc join. OCCT cuts the flange through
+    // inside the base's box and calls the solid valid, 634.798066, as FreeCAD 1.1.3's
+    // makeThickness builds it (talos, 2026-12-18: valid, 6 faces, 8 edges, 6 vertices, its
+    // least y 0), where by hand the post's cavity is under π · 0.75² · 6 ≈ 11 of its
+    // 1,026.809924. OCCT's wrong result, accepted (docs/ports/shell.md, section 7).
+    let (base, bottom) = revolved_with_bottom(&[
+        [0.0, 0.0],
+        [15.0, 0.0],
+        [15.0, 0.5],
+        [4.75, 0.5],
+        [4.75, 10.0],
+        [0.0, 10.0],
+    ]);
+    let model = built(&with(
+        base,
+        &[shell(
+            "h0000001",
+            "r0000001",
+            &[&bottom],
+            "4",
+            "inside",
+            "arc",
+        )],
+    ));
+    let built = match model.outcome(&id("h0000001")) {
+        Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let volume = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+    assert!(relative_error(volume, 634.798066) < 1e-8, "{volume}");
+    let s = built.summary().unwrap();
+    assert_eq!([s.faces, s.edges, s.vertices], [6, 8, 6]);
+    assert!(s.valid);
 }

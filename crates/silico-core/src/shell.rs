@@ -9,7 +9,7 @@
 //! say "the shell", never its ID: the error's `feature` names it when it's reported (a shell
 //! removed and added again under another ID takes the kept words, which must still be true).
 
-use silico_protocol::{ElementRef, Failure, OffsetStatus, Refusal, format_number};
+use silico_protocol::{ElementRef, Failure, OffsetStatus, REACHES_OUTSIDE, Refusal, format_number};
 
 use crate::document::{FeatureId, ShellDirection};
 use crate::naming::ElementMap;
@@ -176,9 +176,7 @@ impl Shell<'_> {
                 ),
             )
             .with_parameter("thickness")
-            .with_suggestion(
-                "make the wall thinner than the thinnest floor or flange the removed face bounds",
-            ),
+            .with_suggestion(REACHES_OUTSIDE),
             Refusal::ResultInvalid { .. } => Error::new(
                 ErrorCode::InvalidResult,
                 format!("the kernel's shell of {base}'s solid isn't a valid solid"),

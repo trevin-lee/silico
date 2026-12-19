@@ -94,7 +94,7 @@ pub use profile::{
 };
 pub use refusal::{
     BrepDefect, ChamferKind, Described, DressingKind, EdgeTrouble, FACES_NAMED, HistoryDefect,
-    OUT_OF_MEMORY, Operation, Refusal, Returned, Role, Trouble,
+    OUT_OF_MEMORY, Operation, REACHES_OUTSIDE, Refusal, Returned, Role, Trouble,
 };
 pub use render::{
     Camera, Class, EDGE_BIT, F32_ROUNDING, Frame, HalfSpace, InView, InViewBody,
