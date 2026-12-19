@@ -18,7 +18,8 @@ pub const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 /// Long enough for any rebuild here, so one that hangs fails instead.
 pub const HANG: Duration = Duration::from_secs(300);
 
-/// A helix's volume against Pappus's, at scale 1 (section 7.8).
+/// A helix's volume against Pappus's, at scale 1 (section 7.8): only the helix tests
+/// (helix_documents, adversarial_helix_documents) use it.
 pub const VOLUME: f64 = 1e-5;
 
 /// A rebuild on two kernel workers.

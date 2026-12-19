@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use silico_core::Error;
 use silico_core::fake::{FakeKernel, FakeSketches};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 
-use super::model::WAIT;
 use super::sweeps::{checked_document, id};
 
 pub fn engine() -> Recompute<FakeKernel> {
@@ -16,11 +15,7 @@ pub fn engine() -> Recompute<FakeKernel> {
 }
 
 pub fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    match engine.start(checked_document(features)).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
+    super::model::published(engine, checked_document(features))
 }
 
 /// Whether `feature` was built.
