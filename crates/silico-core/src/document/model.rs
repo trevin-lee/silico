@@ -1643,7 +1643,7 @@ impl Operation {
     /// sketch it sweeps ([`sketch`](Self::sketch)) or the sections it lofts, in order
     /// ([`sections`](Self::sections)), then a sweep's path ([`path`](Self::path)), then, for a
     /// sketch on a face, the face's
-    /// own feature ([`FacePlane::feature`](super::FacePlane::feature)), whose edit moves the
+    /// own feature ([`FacePlane::owner`](super::FacePlane::owner)), whose edit moves the
     /// face and so the sketch, then the planes it names by ID ([`planes`](Self::planes)), then,
     /// for a plane, the features its names begin with, whose edits move it, then the
     /// originals a pattern copies, in the order held, whose edits move or change its copies.
