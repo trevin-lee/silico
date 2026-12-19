@@ -1717,7 +1717,8 @@ mod tests {
                 "make the wall thinner than half the solid's least width".to_owned()
             )
         );
-        // To the nanometre: OCCT's box's 1e-7 enlargement isn't worth saying.
+        // To six significant digits: OCCT's box's 1e-7 enlargement isn't worth saying
+        // (3.0000001 reads 3).
         assert_eq!(
             said(Refusal::ReachesOutside {
                 distance: 3.000_000_1

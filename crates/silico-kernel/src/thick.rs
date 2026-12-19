@@ -464,6 +464,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shapes_largest_tolerance_is_its_elements_own() {
+        // A box OCCT makes holds every element at Precision::Confusion(), 1e-7.
+        let block = crate::make(&silico_protocol::Primitive::Box {
+            dx: 20.0,
+            dy: 20.0,
+            dz: 20.0,
+        })
+        .unwrap();
+        assert_eq!(ffi::max_tolerance(block.get().unwrap()).unwrap(), 1e-7);
+        // NIST CTC 01: its largest vertex, edge, or face tolerance 0.00335, by FreeCAD 1.1.3
+        // (tests/adversarial_classify.rs, a_real_part_is_classified_as_freecad_classifies_it).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/brep/nist_ctc_01_asme1_ap242-e1.brep");
+        let mut text = std::fs::read(path).unwrap();
+        text.extend_from_slice(&crc32fast::hash(&text).to_le_bytes());
+        let part = crate::from_text_brep(&text).unwrap();
+        let tolerance = ffi::max_tolerance(part.get().unwrap()).unwrap();
+        assert!((tolerance - 0.00335).abs() < 5e-6, "{tolerance}");
+    }
+
+    #[test]
     fn an_inward_wall_reaching_past_its_bases_box_further_than_occt_can_tell_is_refused() {
         // The base 80 × 30 × 80 (the cup), the result's largest tolerance 1e-4: it may pass
         // the base's box by 1e-7 + 1e-4 on any side.
