@@ -13,6 +13,7 @@ mod index;
 pub mod json;
 mod model;
 mod parameter;
+mod parameter_gate;
 mod pattern;
 mod pattern_gate;
 mod plane;
@@ -48,8 +49,8 @@ pub use model::{
 #[cfg(test)]
 pub(crate) use model::{cloned, compared};
 pub use parameter::{
-    Decimal, DecimalError, MAX_NAME_BYTES, Parameter, ParameterKind, ParameterValue,
-    parameter_keys, well_formed_name,
+    Decimal, DecimalError, MAX_NAME_BYTES, MAX_PARAMETERS, Parameter, ParameterKind,
+    ParameterValue, parameter_keys, well_formed_name,
 };
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,

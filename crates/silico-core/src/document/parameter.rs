@@ -17,6 +17,9 @@ use crate::expr::{self, Bound, Expression};
 /// The most bytes a parameter's name may be (section 2.5).
 pub const MAX_NAME_BYTES: usize = 64;
 
+/// The most parameters a document may have (section 2.6).
+pub const MAX_PARAMETERS: usize = 1000;
+
 /// A parameter: a named, typed value the document's expressions read (section 3.1).
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(deny_unknown_fields)]
