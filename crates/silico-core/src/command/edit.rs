@@ -2040,6 +2040,7 @@ mod tests {
             silico: document::FormatVersion,
             units: document::Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: ids
                 .iter()
                 .map(|id| {

@@ -20,11 +20,15 @@ mod reference;
 #[cfg(test)]
 mod tests;
 
-use crate::document::{ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion};
+use crate::document::{
+    ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion, well_formed_name,
+};
 use crate::{Error, ErrorCode};
 
 pub use eval::Quantity;
 pub use words::{Arity, Function, Reserved, Unit, UnitWord, is_reserved};
+
+pub(crate) use lex::{Bound, PLAIN_CHARACTERS, SIGNIFICANT_DIGITS, literal};
 
 use eval::{Failure, Verb};
 use parse::{Form, Node};
@@ -170,69 +174,104 @@ impl Expression {
         eval::evaluate(&self.tree, &lookup).map_err(|failure| self.failure(failure, scope))
     }
 
+    /// The refusal of `name`, a name the expression reads that no parameter in `scope` has:
+    /// `reference_broken`, its candidates the parameters nearest it, its cause each
+    /// parameter it read that has a value (section 4.3), as [`evaluate`](Self::evaluate)
+    /// refuses it. For a caller that finds the name itself, by every parameter's name, before
+    /// the parameters it reads have values.
+    pub fn broken<S: Scope + ?Sized>(&self, name: &str, scope: &S) -> Error {
+        self.failure(Failure::Unknown(name.to_owned()), scope)
+    }
+
+    /// The expression's value over `scope` for a field named `field` (its path, as the
+    /// refusals name it), of `kind`, its unit exactly the field's, and **never rounded**: a
+    /// parameter's value (section 2.7). A field takes it rounded once
+    /// ([`settle`](Self::settle)).
+    pub fn evaluate_as<S: Scope + ?Sized>(
+        &self,
+        scope: &S,
+        kind: Field,
+        field: &str,
+    ) -> Result<Quantity, Error> {
+        let value = self.evaluate(scope)?;
+        let want = match kind {
+            Field::Length => Unit::LENGTH,
+            Field::Angle => Unit::ANGLE,
+            Field::Proportion | Field::Count | Field::Number => Unit::NONE,
+        };
+        if value.unit == want {
+            return Ok(value);
+        }
+        let quoted = self.quoted();
+        Err(match kind {
+            Field::Length | Field::Angle if value.unit == Unit::NONE => {
+                let (what, word, held) = if kind == Field::Length {
+                    ("a length", "mm", "millimetres")
+                } else {
+                    ("an angle", "deg", "degrees")
+                };
+                // The expression the suggestion writes, if it reads: one parenthesis more can
+                // pass the depth or the length a text may have.
+                let canonical = self.canonical.get(1..).unwrap_or("");
+                let suggested = format!("=({canonical}) {word}");
+                let how = if Expression::read(&suggested).is_ok() {
+                    format!("as in \"{suggested}\"")
+                } else {
+                    format!("multiplying it by 1 {word}")
+                };
+                self.refused(
+                    value,
+                    scope,
+                    format!("{quoted} has no unit, and {field} is {what}"),
+                )
+                .with_suggestion(format!(
+                    "give it a unit, {how}; a fixed value can be the number alone, which is \
+                     {held}"
+                ))
+            }
+            Field::Length => self.refused(
+                value,
+                scope,
+                format!(
+                    "{quoted} is {}, and {field} is a length",
+                    value.unit.phrase()
+                ),
+            ),
+            Field::Angle => self.refused(
+                value,
+                scope,
+                format!(
+                    "{quoted} is {}, and {field} is an angle",
+                    value.unit.phrase()
+                ),
+            ),
+            Field::Proportion | Field::Count | Field::Number => self.refused(
+                value,
+                scope,
+                format!(
+                    "{quoted} is {}, and {field} is a number with no unit",
+                    value.unit.phrase()
+                ),
+            ),
+        })
+    }
+
     /// The expression's value for a field named `field` (its path, as the refusals name it),
-    /// of `kind`: its unit exactly the field's, then rounded once, a length to whole
-    /// nanometres and an angle to whole nanodegrees, a proportion to billionths (each from
-    /// the f64's exact value, ties to even), a count whole exactly and a number as it is
-    /// (section 2.7). The field's own range is its caller's to check.
+    /// of `kind`: its unit exactly the field's ([`evaluate_as`](Self::evaluate_as)), then
+    /// rounded once, a length to whole nanometres and an angle to whole nanodegrees, a
+    /// proportion to billionths (each from the f64's exact value, ties to even), a count
+    /// whole exactly and a number as it is (section 2.7). The field's own range is its
+    /// caller's to check.
     pub fn settle<S: Scope + ?Sized>(
         &self,
         scope: &S,
         kind: Field,
         field: &str,
     ) -> Result<Settled, Error> {
-        let value = self.evaluate(scope)?;
+        let value = self.evaluate_as(scope, kind, field)?;
         let quoted = self.quoted();
         let canonical = self.canonical.get(1..).unwrap_or("");
-        let refused = |message: String| {
-            let error = Error::new(ErrorCode::InvalidInput, message);
-            match self.cause_after(value, scope) {
-                Some(cause) => error.with_cause(cause),
-                None => error,
-            }
-        };
-        let want = match kind {
-            Field::Length => Unit::LENGTH,
-            Field::Angle => Unit::ANGLE,
-            Field::Proportion | Field::Count | Field::Number => Unit::NONE,
-        };
-        if value.unit != want {
-            return Err(match kind {
-                Field::Length | Field::Angle if value.unit == Unit::NONE => {
-                    let (what, word, held) = if kind == Field::Length {
-                        ("a length", "mm", "millimetres")
-                    } else {
-                        ("an angle", "deg", "degrees")
-                    };
-                    // The expression the suggestion writes, if it reads: one parenthesis more
-                    // can pass the depth or the length a text may have.
-                    let suggested = format!("=({canonical}) {word}");
-                    let how = if Expression::read(&suggested).is_ok() {
-                        format!("as in \"{suggested}\"")
-                    } else {
-                        format!("multiplying it by 1 {word}")
-                    };
-                    refused(format!("{quoted} has no unit, and {field} is {what}")).with_suggestion(
-                        format!(
-                            "give it a unit, {how}; a fixed value can be the number alone, which \
-                             is {held}"
-                        ),
-                    )
-                }
-                Field::Length => refused(format!(
-                    "{quoted} is {}, and {field} is a length",
-                    value.unit.phrase()
-                )),
-                Field::Angle => refused(format!(
-                    "{quoted} is {}, and {field} is an angle",
-                    value.unit.phrase()
-                )),
-                _ => refused(format!(
-                    "{quoted} is {}, and {field} is a number with no unit",
-                    value.unit.phrase()
-                )),
-            });
-        }
+        let refused = |message: String| self.refused(value, scope, message);
         let beyond = || refused(format!("{quoted} is {value}, beyond what {field} can hold"));
         Ok(match kind {
             Field::Length => Settled::Length(Length::rounded(value.value).ok_or_else(beyond)?),
@@ -274,6 +313,16 @@ impl Expression {
         crate::command::quoted(&self.source)
     }
 
+    /// A refusal of the expression's `value`, saying `message`, its cause the parameters it
+    /// read (section 4.3).
+    fn refused<S: Scope + ?Sized>(&self, value: Quantity, scope: &S, message: String) -> Error {
+        let error = Error::new(ErrorCode::InvalidInput, message);
+        match self.cause_after(value, scope) {
+            Some(cause) => error.with_cause(cause),
+            None => error,
+        }
+    }
+
     /// Each parameter the expression reads that `scope` has, `name = value`, in the
     /// document's order.
     fn readings<S: Scope + ?Sized>(&self, scope: &S) -> Vec<String> {
@@ -311,9 +360,20 @@ impl Expression {
             Failure::Unknown(name) => {
                 code = ErrorCode::ReferenceBroken;
                 candidates = nearest(&name, &scope.names());
-                suggestion = Some(format!(
-                    "write the name of one of the document's parameters, or add one named {name}"
-                ));
+                // Adding one is offered only where the name could be a parameter's: a word
+                // longer than a name may be is read, but a parameter can't take it, nor one
+                // a parameter's name matches but for case (its twin would be refused).
+                let twin = scope
+                    .names()
+                    .iter()
+                    .any(|held| held.eq_ignore_ascii_case(&name));
+                suggestion = Some(if well_formed_name(&name) && !twin {
+                    format!(
+                        "write the name of one of the document's parameters, or add one named {name}"
+                    )
+                } else {
+                    "write the name of one of the document's parameters".to_owned()
+                });
                 format!("{q} reads {name}, which no parameter is named")
             }
             Failure::Mismatch {
@@ -413,24 +473,52 @@ fn nearest(name: &str, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The edits from `a` to `b`, by bytes, or none past [`EDITS`].
+/// The edits from `a` to `b`, by bytes, or none past [`EDITS`]. Only the cells within
+/// [`EDITS`] of the table's diagonal are worked out, every other being past it, so a pair of
+/// names costs their length times five, not their lengths multiplied: a thousand parameters'
+/// unknown names each against every name (the gate's worst) stay quick.
 fn edits(a: &str, b: &str) -> Option<usize> {
+    /// Any count past [`EDITS`]: every cell outside the band, and every cell past it.
+    const FAR: usize = EDITS + 1;
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len().abs_diff(b.len()) > EDITS {
         return None;
     }
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.iter().enumerate() {
-        let mut diagonal = i;
-        let mut next = vec![i + 1];
-        for (j, y) in b.iter().enumerate() {
-            let left = next.last().copied().unwrap_or(0);
-            let up = row.get(j + 1).copied().unwrap_or(usize::MAX);
-            let cost = diagonal + usize::from(x != y);
-            next.push(cost.min(left + 1).min(up.saturating_add(1)));
-            diagonal = up;
+    // The row before, and the row being worked out: `a`'s first i bytes to `b`'s first j.
+    let mut row: Vec<usize> = (0..=b.len()).map(|j| j.min(FAR)).collect();
+    let mut next = vec![FAR; b.len() + 1];
+    for (i, x) in (1usize..).zip(a) {
+        let low = i.saturating_sub(EDITS);
+        let high = (i + EDITS).min(b.len());
+        // The band's neighbours, outside it, are FAR: the cell left of it in this row, and
+        // the cell above its last, which the row before's band ended short of.
+        if let Some(cell) = low.checked_sub(1).and_then(|j| next.get_mut(j)) {
+            *cell = FAR;
         }
-        row = next;
+        if let Some(cell) = row.get_mut(i + EDITS) {
+            *cell = FAR;
+        }
+        let mut least = FAR;
+        for j in low..=high {
+            let cell = match j.checked_sub(1) {
+                None => i.min(FAR),
+                Some(before) => {
+                    let at = |row: &[usize], j: usize| row.get(j).copied().unwrap_or(FAR);
+                    let diagonal = at(&row, before) + usize::from(b.get(before) != Some(x));
+                    let up = at(&row, j) + 1;
+                    let left = at(&next, before) + 1;
+                    diagonal.min(up).min(left).min(FAR)
+                }
+            };
+            if let Some(slot) = next.get_mut(j) {
+                *slot = cell;
+            }
+            least = least.min(cell);
+        }
+        if least == FAR {
+            return None;
+        }
+        std::mem::swap(&mut row, &mut next);
     }
     row.last().copied().filter(|&d| d <= EDITS)
 }

@@ -183,6 +183,16 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "expression_bytes": {
+                "description": "The most bytes an expression may be after its `=`, both as given and as the document\nwrites it.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "expression_depth": {
+                "description": "How deeply an expression may nest: each parenthesis, each function's arguments, each\nunary minus, and each `^`'s right side a level.",
+                "minimum": 0,
+                "type": "integer"
+              },
               "highlight": {
                 "description": "The most elements one `render` highlights.",
                 "minimum": 0,
@@ -215,6 +225,11 @@
               },
               "log_read_events": {
                 "description": "The most events one `read_logs` returns: its `limit` at most.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "parameters": {
+                "description": "The most parameters a document may have.",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -283,6 +298,8 @@
               "export_bytes",
               "export_tolerance",
               "export_triangles",
+              "expression_bytes",
+              "expression_depth",
               "highlight",
               "kernel_seconds",
               "listed",
@@ -290,6 +307,7 @@
               "log_events",
               "log_read_bytes",
               "log_read_events",
+              "parameters",
               "published_reads",
               "query",
               "query_measures",
@@ -14766,11 +14784,11 @@
         "readOnlyHint": true,
         "title": "Outline"
       },
-      "description": "The document's outline, one line a feature with its values, as `silico show` prints it.",
+      "description": "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters come first, a line each.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`outline`'s request: the document's outline, one line a feature, as `silico show`\nprints it.",
+        "description": "`outline`'s request: the document's outline, one line a feature, as `silico show`\nprints it. The document's parameters come first, a line each.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -15120,7 +15138,7 @@
                 "description": "`outline`'s result.",
                 "properties": {
                   "outline": {
-                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies.",
+                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after.",
                     "type": "string"
                   }
                 },
@@ -33332,6 +33350,45 @@
             ],
             "type": "object"
           },
+          "DiffParameterChange": {
+            "additionalProperties": false,
+            "description": "One change to a document's parameters: a parameter's place in the list, or one of its\nfields.",
+            "properties": {
+              "after": {
+                "$ref": "#/$defs/DiffParameterValue"
+              },
+              "before": {
+                "$ref": "#/$defs/DiffParameterValue"
+              },
+              "field": {
+                "description": "The field that changed: kind, value, or note (a note added or removed too). Null for\na change of the parameter's place in the list: added, removed, or moved (its order\namong the parameters both revisions hold changed: one removed or added moves none of\nthe others).",
+                "enum": [
+                  "kind",
+                  "value",
+                  "note",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parameter": {
+                "description": "The parameter, by name. A parameter's name is what it's known by, so one renamed is\none removed and another added; where two share a name (in a document the gate\nrefuses), the first on one side is the first on the other, and so on.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "after",
+              "before",
+              "field",
+              "parameter"
+            ],
+            "type": "object"
+          },
+          "DiffParameterValue": {
+            "description": "With a field, its value on that side, as the document writes it: kind a word, value a number or an expression's string, and note a string, or null where the parameter has none. With field null, the parameter's place in that side's list, from 0: null where it isn't there."
+          },
           "DiffValue": {
             "description": "With a field, its value on that side, as the document writes that field: a number, a string, true or false, a list, an object, or null where the feature hasn't the field (or isn't there). With field null, the feature's place in that side's timeline, from 0, as remove_feature gives a place: null where it isn't there."
           },
@@ -33694,6 +33751,13 @@
                     ],
                     "description": "The revision compared from: the request's, or, for null, the session's then; or\n\"disk\", the session's file as the command read it."
                   },
+                  "parameters": {
+                    "description": "Each change to the document's parameters from `from` to `to`, in `to`'s list order (a\nparameter's change of place first, then its fields in the order the document writes\nthem: kind, value, note), then each parameter removed, in `from`'s order, as `changes`\norders the features. Empty if their parameters are the same.",
+                    "items": {
+                      "$ref": "#/$defs/DiffParameterChange"
+                    },
+                    "type": "array"
+                  },
                   "to": {
                     "anyOf": [
                       {
@@ -33713,6 +33777,7 @@
                 "required": [
                   "changes",
                   "from",
+                  "parameters",
                   "to"
                 ],
                 "type": "object"

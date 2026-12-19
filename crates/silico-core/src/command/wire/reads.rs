@@ -29,7 +29,7 @@ use crate::command::{
 };
 use crate::document::json::Node;
 use crate::document::write::{Out, length};
-use crate::document::{Change, FeatureId, PROBLEMS_LISTED};
+use crate::document::{Change, FeatureId, PROBLEMS_LISTED, ParameterChange, ParameterField};
 use crate::timeline::{Entry, Health};
 use crate::{Error, ErrorCode};
 
@@ -282,8 +282,30 @@ fn change<'a>(change: &'a Change, name: &'a str) -> Json<'a> {
     ])
 }
 
+impl ToWire for ParameterChange {
+    /// A change to a parameter: its name, the field (`null` for its place), and the values
+    /// before and after, as the document writes the field, or its places.
+    fn to_wire(&self) -> Json<'_> {
+        parameter_change(self)
+    }
+}
+
+/// `change`, a change to a parameter, written.
+fn parameter_change(change: &ParameterChange) -> Json<'_> {
+    Json::object([
+        ("parameter", Json::str(&change.parameter)),
+        (
+            "field",
+            Json::or_null(change.field, |field| Json::str(field.as_str())),
+        ),
+        ("before", Json::plain(&change.before)),
+        ("after", Json::plain(&change.after)),
+    ])
+}
+
 impl ToWire for DiffAnswer {
-    /// The revisions compared, and each change, in order.
+    /// The revisions compared, each change to the parameters, and each to the features, in
+    /// order.
     fn to_wire(&self) -> Json<'_> {
         diff_answer(self, false)
     }
@@ -294,6 +316,10 @@ fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
     Json::object([
         ("from", answer.from.to_wire()),
         ("to", answer.to.to_wire()),
+        (
+            "parameters",
+            Json::array(answer.parameters.iter().map(parameter_change)),
+        ),
         (
             "changes",
             Json::array(
@@ -436,7 +462,7 @@ pub struct TextResultSchema {
 }
 
 /// `outline`'s request: the document's outline, one line a feature, as `silico show`
-/// prints it.
+/// prints it. The document's parameters come first, a line each.
 #[derive(JsonSchema)]
 #[schemars(rename = "OutlineRequest", transform = wire_shape)]
 pub struct OutlineRequestSchema {
@@ -450,7 +476,11 @@ pub struct OutlineRequestSchema {
 #[schemars(rename = "OutlineResult", transform = wire_shape)]
 pub struct OutlineResultSchema {
     /// The outline: each feature's ID, name, type, and values, with its stored fingerprint,
-    /// a line each, its note on the line after; then the bodies.
+    /// a line each, its note on the line after; then the bodies. Before the features, if the
+    /// document has any parameters, a line `parameters`, then each one's name, kind, and value
+    /// as the document writes it, an expression followed by its value in parentheses (a
+    /// length's or an angle's rounded as the document writes one), or (?) where it doesn't
+    /// evaluate, a line each, its note on the line after.
     pub outline: String,
 }
 
@@ -583,6 +613,11 @@ pub struct DiffResultSchema {
     /// The revision compared to, or "disk", likewise.
     #[schemars(schema_with = "named_schema")]
     pub to: u64,
+    /// Each change to the document's parameters from `from` to `to`, in `to`'s list order (a
+    /// parameter's change of place first, then its fields in the order the document writes
+    /// them: kind, value, note), then each parameter removed, in `from`'s order, as `changes`
+    /// orders the features. Empty if their parameters are the same.
+    pub parameters: Vec<DiffParameterChangeSchema>,
     /// Each change from `from` to `to`, in `to`'s timeline order (a feature's change of
     /// place first, then its fields in the order the document writes them), then each
     /// feature removed, in `from`'s order. Empty if the two documents are the same.
@@ -612,6 +647,57 @@ pub struct DiffChangeSchema {
     pub field: Option<String>,
     pub before: DiffValueSchema,
     pub after: DiffValueSchema,
+}
+
+/// One change to a document's parameters: a parameter's place in the list, or one of its
+/// fields.
+#[derive(JsonSchema)]
+#[schemars(rename = "DiffParameterChange", transform = wire_shape)]
+pub struct DiffParameterChangeSchema {
+    /// The parameter, by name. A parameter's name is what it's known by, so one renamed is
+    /// one removed and another added; where two share a name (in a document the gate
+    /// refuses), the first on one side is the first on the other, and so on.
+    pub parameter: String,
+    /// The field that changed: kind, value, or note (a note added or removed too). Null for
+    /// a change of the parameter's place in the list: added, removed, or moved (its order
+    /// among the parameters both revisions hold changed: one removed or added moves none of
+    /// the others).
+    #[schemars(schema_with = "parameter_field_schema")]
+    pub field: Option<String>,
+    pub before: DiffParameterValueSchema,
+    pub after: DiffParameterValueSchema,
+}
+
+/// A parameter's field a change names, or null.
+fn parameter_field_schema(_: &mut SchemaGenerator) -> Schema {
+    let mut words: Vec<serde_json::Value> = ParameterField::ALL
+        .iter()
+        .map(|field| serde_json::Value::from(field.as_str()))
+        .collect();
+    words.push(serde_json::Value::Null);
+    schemars::json_schema!({
+        "enum": words,
+        "type": ["string", "null"],
+    })
+}
+
+/// A parameter's change's value on one side.
+pub struct DiffParameterValueSchema;
+
+impl JsonSchema for DiffParameterValueSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "DiffParameterValue".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        schemars::json_schema!({
+            "description": "With a field, its value on that side, as the document writes \
+                            it: kind a word, value a number or an expression's string, and \
+                            note a string, or null where the parameter has none. With field \
+                            null, the parameter's place in that side's list, from 0: null \
+                            where it isn't there."
+        })
+    }
 }
 
 /// A side a read names, as its result says it: a revision, from 1, or the word `"disk"`.
@@ -685,7 +771,7 @@ mod tests {
     use crate::command::{DiffAnswer, Response, Revision, SessionId, SessionInfo};
     use crate::document::json::Plain;
     use crate::document::write::text;
-    use crate::document::{Change, FeatureId};
+    use crate::document::{Change, FeatureId, ParameterChange, ParameterField};
 
     /// Two features' changes: one name shared by three changes (a place, a scalar, and a
     /// whole object, which the canonical layout writes over lines), one with characters
@@ -731,6 +817,22 @@ mod tests {
                 number("41"),
             ),
         ];
+        // Two changes to a parameter whose name is written with escapes: a place, and its
+        // note, a string with a quote and a newline.
+        let parameters = vec![
+            ParameterChange {
+                parameter: "w\"\n".to_owned(),
+                field: None,
+                before: Plain::Null,
+                after: number("0"),
+            },
+            ParameterChange {
+                parameter: "w\"\n".to_owned(),
+                field: Some(ParameterField::Note),
+                before: Plain::Null,
+                after: Plain::String("a \"b\"\n".to_owned()),
+            },
+        ];
         let two = Revision::OPENED.next().unwrap();
         Response {
             session: Some(SessionInfo {
@@ -741,7 +843,12 @@ mod tests {
                 reloaded: true,
             }),
             model: None,
-            result: Ok(DiffAnswer { from, to, changes }),
+            result: Ok(DiffAnswer {
+                from,
+                to,
+                parameters,
+                changes,
+            }),
         }
     }
 

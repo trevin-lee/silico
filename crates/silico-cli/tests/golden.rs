@@ -20,10 +20,11 @@ mod run;
 use std::process::{Command, Output, Stdio};
 
 /// The golden models, by file name.
-const MODELS: [&str; 6] = [
+const MODELS: [&str; 7] = [
     "chamfered-box.silico",
     "example.silico",
     "fused-boxes.silico",
+    "parameters.silico",
     "plate-with-boss.silico",
     "plate-with-holes.silico",
     "pointed-cone.silico",
@@ -531,7 +532,7 @@ fn the_plate_with_a_boss_measures_what_its_features_make_by_hand() {
 
 #[test]
 fn the_golden_models_centres_are_where_their_material_is_by_hand() {
-    // Every fingerprint's centre of mass in the six goldens, all 26, worked by hand from each
+    // Every fingerprint's centre of mass in the seven goldens, all 27, worked by hand from each
     // model's construction and held to the nanometre the file writes (Fable's derivation, M5's
     // milestone review, 2026-11-27). A part is its volume and its centroid; a feature's
     // centre is the volume-weighted mean of what it adds and takes away (`comb`). A fillet of
@@ -663,7 +664,7 @@ fn the_golden_models_centres_are_where_their_material_is_by_hand() {
             .unwrap_or_else(|| panic!("{model}: {feature} has no centre"))
     };
     let nm = |mm: f64| (mm * 1e6).round() as i64;
-    let rows: [(&str, &str, Part); 26] = [
+    let rows: [(&str, &str, Part); 27] = [
         ("example.silico", "k7f2qx3m", block),
         ("example.silico", "a91cw0de", pin),
         ("example.silico", "m3tq8v0z", pinned),
@@ -702,6 +703,12 @@ fn the_golden_models_centres_are_where_their_material_is_by_hand() {
         ("plate-with-boss.silico", "q0000001", pocketed),
         ("plate-with-boss.silico", "r0000001", bossed),
         ("plate-with-boss.silico", "f0000001", edged),
+        // parameters: a plate 60 × 40 × 5 from the origin.
+        (
+            "parameters.silico",
+            "p0000001",
+            (12000.0, [30.0, 20.0, 2.5]),
+        ),
     ];
     for (model, feature, (_, want)) in rows {
         assert_eq!(centre(model, feature), want.map(nm), "{model}: {feature}");

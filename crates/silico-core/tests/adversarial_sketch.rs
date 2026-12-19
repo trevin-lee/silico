@@ -1534,6 +1534,7 @@ mod constructed {
             silico: FormatVersion,
             units: Units,
             naming: NamingScheme,
+            parameters: Vec::new(),
             features: vec![Feature {
                 id: FeatureId::new(FEATURE).unwrap(),
                 operation: Operation::Sketch(sketch),

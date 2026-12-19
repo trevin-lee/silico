@@ -84,6 +84,7 @@ fn one_feature(feature: Feature) -> Document {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features: vec![feature],
     }
 }
@@ -944,6 +945,7 @@ fn any_document() -> impl Strategy<Value = Document> {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features,
     })
 }

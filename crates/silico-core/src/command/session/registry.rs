@@ -581,6 +581,7 @@ fn empty_document() -> Result<Vec<u8>, Error> {
         silico: FormatVersion,
         units: Units,
         naming: NamingScheme,
+        parameters: Vec::new(),
         features: Vec::new(),
     };
     Ok(document::write(&empty)?.into_bytes())

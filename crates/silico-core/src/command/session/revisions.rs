@@ -13,7 +13,7 @@ use super::cancel::{Ticket, cancelled};
 use super::transaction::{Held, Outside, Reload, part_written, too_long};
 use super::{Gated, Problems, Revision, Session, SessionId};
 use crate::command::wire::Named;
-use crate::document::{self, Change, Document, FeatureId};
+use crate::document::{self, Change, Document, FeatureId, ParameterChange};
 use crate::file::shown_path;
 use crate::kernel::Kernel;
 use crate::{Error, ErrorCode};
@@ -31,12 +31,14 @@ pub(super) struct HeldText {
 }
 
 /// What `diff` answers: the two sides compared, as the session resolved them (the request's
-/// `null` as its revision then; `"disk"` as itself), and each change from the first to the
-/// second ([`document::diff`]).
+/// `null` as its revision then; `"disk"` as itself), each change to the parameters from the
+/// first to the second ([`document::diff_parameters`]), and each change to the features
+/// ([`document::diff`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffAnswer {
     pub from: Named,
     pub to: Named,
+    pub parameters: Vec<ParameterChange>,
     pub changes: Vec<Change>,
 }
 
@@ -428,6 +430,7 @@ impl<C: Kernel + 'static> Session<C> {
                 Ok(DiffAnswer {
                     from,
                     to,
+                    parameters: document::diff_parameters(a, b),
                     changes: document::diff_until(a, b, go)?,
                 })
             }
