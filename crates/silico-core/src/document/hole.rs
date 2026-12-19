@@ -5,6 +5,7 @@
 
 use schemars::JsonSchema;
 
+use super::field::{AngleField, LengthField};
 use super::{Angle, Length};
 
 /// What a hole's top is cut as, for a fastener's head to sit in (FreeCAD's `HoleCutType`;
@@ -16,11 +17,21 @@ pub enum HoleHead {
     None,
     /// A wider bore at the top, `diameter` across (above the hole's) and `depth` deep
     /// (above 0), its floor square to the hole.
-    Counterbore { diameter: Length, depth: Length },
+    Counterbore {
+        #[schemars(with = "LengthField")]
+        diameter: Length,
+        #[schemars(with = "LengthField")]
+        depth: Length,
+    },
     /// A cone at the top, `diameter` across at the sketch's plane (above the hole's), its
     /// included `angle` above 0° and below 180°, down to where it meets the hole's wall: its
     /// depth follows from them, and isn't stored.
-    Countersink { diameter: Length, angle: Angle },
+    Countersink {
+        #[schemars(with = "LengthField")]
+        diameter: Length,
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+    },
 }
 
 impl HoleHead {
@@ -46,6 +57,7 @@ pub enum HoleExtent {
     /// `depth` (above 0, at most a kilometre) from the sketch's plane, to the drill point's
     /// shoulder or tip as `drill_point` says, or to a flat floor.
     Blind {
+        #[schemars(with = "LengthField")]
         depth: Length,
         drill_point: DrillPoint,
         reversed: bool,
@@ -80,7 +92,11 @@ impl HoleExtent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DrillPoint {
-    Angle { angle: Angle, depth_to: DepthTo },
+    Angle {
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+        depth_to: DepthTo,
+    },
     Flat,
 }
 

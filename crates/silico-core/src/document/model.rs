@@ -3,12 +3,14 @@
 //! `write`), so the `serde` attributes here only shape the schema.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use silico_protocol::{BooleanOp, ElementKind, ElementRef, Primitive};
 
 use super::draft::{NeutralPlane, NeutralPlaneSchema};
+use super::field::{AngleField, CountField, LengthField, ProportionField};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
 use super::parameter::Parameter;
@@ -381,6 +383,7 @@ impl JsonSchema for ElementName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChamferSize {
+    #[schemars(with = "LengthField")]
     pub distance: Length,
 }
 
@@ -408,6 +411,12 @@ pub struct Feature {
     #[serde(default)]
     #[schemars(with = "Fingerprint")]
     pub fingerprint: Option<Fingerprint>,
+    /// Each of its fields that holds an expression (docs/design/m7.0-parameters.md, section
+    /// 3.2), by path (`extent.length`, `directions.0.count`): the expression as the file
+    /// writes it, in place of the field's number. The field holds 0 until the gate works
+    /// the expression out, and then its value; the schema gives each field's own type.
+    #[schemars(skip)]
+    pub expressions: BTreeMap<String, String>,
 }
 
 impl Feature {
@@ -424,14 +433,31 @@ impl Feature {
             suppressed,
             note,
             fingerprint,
+            expressions,
         } = self;
         *id == other.id
-            && operation.canonically_eq(&other.operation)
+            && *expressions == other.expressions
+            && as_written(operation, expressions)
+                .canonically_eq(&as_written(&other.operation, &other.expressions))
             && *version == other.version
             && *name == other.name
             && *suppressed == other.suppressed
             && *note == other.note
             && *fingerprint == other.fingerprint
+    }
+}
+
+/// `operation` as its text writes it: each field `expressions` holds an expression for at
+/// 0, as the reader leaves it, whether the gate has worked it out or not
+/// ([`field::unset`](super::field::unset)); borrowed as it is where there's none.
+pub(crate) fn as_written<'a>(
+    operation: &'a Operation,
+    expressions: &BTreeMap<String, String>,
+) -> Cow<'a, Operation> {
+    if expressions.is_empty() {
+        Cow::Borrowed(operation)
+    } else {
+        Cow::Owned(super::field::unset(operation, expressions.keys()))
     }
 }
 
@@ -580,32 +606,51 @@ pub enum Operation {
     /// A box from `position` (its lowest corner), `length` along x, `width` along y, and
     /// `height` along z.
     Box {
+        #[schemars(with = "[LengthField; 3]")]
         position: Position,
+        #[schemars(with = "LengthField")]
         length: Length,
+        #[schemars(with = "LengthField")]
         width: Length,
+        #[schemars(with = "LengthField")]
         height: Length,
     },
     /// A cylinder along z, its base centred on `position`.
     Cylinder {
+        #[schemars(with = "[LengthField; 3]")]
         position: Position,
+        #[schemars(with = "LengthField")]
         radius: Length,
+        #[schemars(with = "LengthField")]
         height: Length,
     },
     /// A sphere centred on `position`.
-    Sphere { position: Position, radius: Length },
+    Sphere {
+        #[schemars(with = "[LengthField; 3]")]
+        position: Position,
+        #[schemars(with = "LengthField")]
+        radius: Length,
+    },
     /// A cone along z, its base (`radius1`) centred on `position`, `radius2` at `height`.
     /// Either radius may be zero, not both.
     Cone {
+        #[schemars(with = "[LengthField; 3]")]
         position: Position,
+        #[schemars(with = "LengthField")]
         radius1: Length,
+        #[schemars(with = "LengthField")]
         radius2: Length,
+        #[schemars(with = "LengthField")]
         height: Length,
     },
     /// A torus around z, centred on `position`: `radius1` from the axis to the tube's
     /// centre, `radius2` the tube's.
     Torus {
+        #[schemars(with = "[LengthField; 3]")]
         position: Position,
+        #[schemars(with = "LengthField")]
         radius1: Length,
+        #[schemars(with = "LengthField")]
         radius2: Length,
     },
     /// Everything in either of two features' solids.
@@ -621,6 +666,7 @@ pub enum Operation {
         base: FeatureId,
         #[schemars(length(min = 1))]
         edges: Vec<ElementName>,
+        #[schemars(with = "LengthField")]
         radius: Length,
     },
     /// `base`'s solid with `edges` cut back by `size`.
@@ -684,7 +730,7 @@ pub enum Operation {
         axis: AxisReference,
         reversed: bool,
         distribution: PolarDistribution,
-        #[schemars(range(min = 1, max = 1000))]
+        #[schemars(with = "CountField")]
         count: u32,
         skip: Vec<Skipped>,
     },
@@ -703,6 +749,7 @@ pub enum Operation {
         base: FeatureId,
         #[schemars(length(min = 1))]
         faces: Vec<ElementName>,
+        #[schemars(with = "LengthField")]
         thickness: Length,
         direction: ShellDirection,
         join: ShellJoin,
@@ -715,6 +762,7 @@ pub enum Operation {
         base: FeatureId,
         #[schemars(length(min = 1))]
         faces: Vec<ElementName>,
+        #[schemars(with = "AngleField")]
         angle: Angle,
         #[schemars(with = "NeutralPlaneSchema")]
         neutral: NeutralPlane,
@@ -726,6 +774,7 @@ pub enum Operation {
     Hole {
         base: FeatureId,
         sketch: FeatureId,
+        #[schemars(with = "LengthField")]
         diameter: Length,
         head: HoleHead,
         extent: HoleExtent,
@@ -812,17 +861,23 @@ pub enum Operation {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HelixExtent {
     PitchHeight {
+        #[schemars(with = "LengthField")]
         pitch: Length,
+        #[schemars(with = "LengthField")]
         height: Length,
         reversed: bool,
     },
     PitchTurns {
+        #[schemars(with = "LengthField")]
         pitch: Length,
+        #[schemars(with = "ProportionField")]
         turns: Proportion,
         reversed: bool,
     },
     HeightTurns {
+        #[schemars(with = "LengthField")]
         height: Length,
+        #[schemars(with = "ProportionField")]
         turns: Proportion,
         reversed: bool,
     },
@@ -1093,11 +1148,23 @@ impl ShellJoin {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PadExtent {
     /// `length` along the feature's direction, or against it when `reversed`.
-    OneSide { length: Length, reversed: bool },
+    OneSide {
+        #[schemars(with = "LengthField")]
+        length: Length,
+        reversed: bool,
+    },
     /// `length / 2` each way from the plane.
-    Symmetric { length: Length },
+    Symmetric {
+        #[schemars(with = "LengthField")]
+        length: Length,
+    },
     /// `length` along the feature's direction and `length2` against it.
-    TwoSides { length: Length, length2: Length },
+    TwoSides {
+        #[schemars(with = "LengthField")]
+        length: Length,
+        #[schemars(with = "LengthField")]
+        length2: Length,
+    },
 }
 
 /// How far a pocket goes from its sketch's plane: a pad's forms, or through everything of
@@ -1106,11 +1173,23 @@ pub enum PadExtent {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PocketExtent {
     /// `length` along the feature's direction, or against it when `reversed`.
-    OneSide { length: Length, reversed: bool },
+    OneSide {
+        #[schemars(with = "LengthField")]
+        length: Length,
+        reversed: bool,
+    },
     /// `length / 2` each way from the plane.
-    Symmetric { length: Length },
+    Symmetric {
+        #[schemars(with = "LengthField")]
+        length: Length,
+    },
     /// `length` along the feature's direction and `length2` against it.
-    TwoSides { length: Length, length2: Length },
+    TwoSides {
+        #[schemars(with = "LengthField")]
+        length: Length,
+        #[schemars(with = "LengthField")]
+        length2: Length,
+    },
     /// Through everything of its base along the feature's direction, or against it when
     /// `reversed`.
     ThroughAll { reversed: bool },
@@ -1121,9 +1200,16 @@ pub enum PocketExtent {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TurnExtent {
     /// `angle` right-handed about the axis, or left-handed when `reversed`.
-    OneSide { angle: Angle, reversed: bool },
+    OneSide {
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+        reversed: bool,
+    },
     /// `angle / 2` each way from the sketch.
-    Symmetric { angle: Angle },
+    Symmetric {
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+    },
 }
 
 /// A pad's, pocket's, revolve's, or groove's extent, for what reads every form alike: the

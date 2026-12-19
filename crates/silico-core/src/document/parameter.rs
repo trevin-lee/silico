@@ -132,7 +132,7 @@ impl JsonSchema for ParameterValue {
 
 /// An expression's schema: what [`ParameterValue::Expression`] holds, described as section 2
 /// gives the language.
-struct ExpressionText;
+pub(crate) struct ExpressionText;
 
 impl JsonSchema for ExpressionText {
     fn schema_name() -> Cow<'static, str> {

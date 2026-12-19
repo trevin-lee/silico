@@ -305,6 +305,7 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
         suppressed,
         note,
         fingerprint,
+        expressions,
     } = feature;
     let mut members = vec![
         ("id", reference(id)),
@@ -324,7 +325,38 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
     if let Some(fingerprint) = fingerprint {
         members.push(("fingerprint", self::fingerprint(fingerprint)));
     }
-    Out::Object(members)
+    let mut out = Out::Object(members);
+    // Each expression in place of its field's number (docs/design/m7.0-parameters.md,
+    // section 3.2).
+    for (path, text) in expressions {
+        if let Some(slot) = at_path(&mut out, path) {
+            *slot = Out::Str(text);
+        }
+    }
+    out
+}
+
+/// The value at `path` (`extent.length`, `directions.0.count`) in `out`, if it has one: an
+/// object's member by its key, an array's item by its place.
+fn at_path<'o, 'a>(out: &'o mut Out<'a>, path: &str) -> Option<&'o mut Out<'a>> {
+    let mut here = out;
+    for segment in path.split('.') {
+        here = match here {
+            Out::Object(members) => members
+                .iter_mut()
+                .find(|(key, _)| *key == segment)
+                .map(|(_, value)| value)?,
+            Out::Keyed(members) => members
+                .iter_mut()
+                .find(|(key, _)| key == segment)
+                .map(|(_, value)| value)?,
+            Out::Array(items) | Out::Lines(items) => {
+                items.get_mut(segment.parse::<usize>().ok()?)?
+            }
+            Out::Raw(_) | Out::Str(_) | Out::Owned(_) | Out::Each(_) => return None,
+        };
+    }
+    Some(here)
 }
 
 /// The keys of `feature`'s members, in the order canonical form writes them ([`feature`]):

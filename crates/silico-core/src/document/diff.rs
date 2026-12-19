@@ -374,6 +374,8 @@ fn union(before: &Feature, after: &Feature) -> Option<Feature> {
         suppressed,
         note,
         fingerprint,
+        // An expression is written in its field's place, and adds no member.
+        expressions: _,
     } = before;
     if operation.type_name() != after.operation.type_name() {
         return None;

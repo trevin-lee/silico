@@ -1,12 +1,15 @@
 //! What an edit reaches (docs/design/m4.1-command-api.md, section 5; decision 28): the
-//! features whose own values it changed, compared by ID, and every feature that uses one of
-//! them. A commit writes new fingerprints and solves for those only, and a check doesn't
+//! features whose own values it changed, compared by ID (their text, or a value one of their
+//! expressions works out to, so a parameter's edit reaches its readers: docs/design/
+//! m7.0-parameters.md, section 5.2), and every feature that uses one of them. A commit writes new fingerprints and solves for those only, and a check doesn't
 //! hold them to the fingerprints stored with them, which were measured from other inputs;
 //! every other feature keeps its stored record, and a rebuild that differs from it is drift.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::field;
 use super::json::{self, Value};
+use super::model::as_written;
 use super::{Document, Feature, FeatureId};
 
 /// The document an edit was made from: read, or text that didn't read as one (a merge's
@@ -181,20 +184,27 @@ fn not_held<'a>(
 /// used it either changed what it uses, and is one, or is refused by the gate. What uses
 /// them is reached too ([`with_users`]), as [`net_reach`] adds.
 pub(crate) fn changed(before: &Document, after: &Document) -> BTreeSet<FeatureId> {
-    let mut was: BTreeMap<&FeatureId, &Feature> = BTreeMap::new();
-    for feature in &before.features {
+    // What each expression in a field comes to (docs/design/m7.0-parameters.md, section
+    // 5.2): a feature whose text is the same, but one of whose fields' values isn't (a
+    // parameter it reads was edited), changed too.
+    let (values_before, values_after) = (field::values(before), field::values(after));
+    let mut was: BTreeMap<&FeatureId, (&Feature, usize)> = BTreeMap::new();
+    for (index, feature) in before.features.iter().enumerate() {
         // A document the gate refused may hold an ID twice: the first is the one compared.
-        was.entry(&feature.id).or_insert(feature);
+        was.entry(&feature.id).or_insert((feature, index));
     }
     after
         .features
         .iter()
-        .filter(|feature| {
-            was.get(&feature.id).is_none_or(|before| {
-                !same_values(before, feature) || before.suppressed != feature.suppressed
+        .enumerate()
+        .filter(|(index, feature)| {
+            was.get(&feature.id).is_none_or(|&(before, was_at)| {
+                !same_values(before, feature)
+                    || before.suppressed != feature.suppressed
+                    || values_before.get(was_at) != values_after.get(*index)
             })
         })
-        .map(|feature| feature.id.clone())
+        .map(|(_, feature)| feature.id.clone())
         .collect()
 }
 
@@ -214,8 +224,12 @@ fn same_values(before: &Feature, after: &Feature) -> bool {
         suppressed: _,
         note: _,
         fingerprint: _,
+        expressions,
     } = before;
-    operation.canonically_eq(&after.operation) && *version == after.version
+    *expressions == after.expressions
+        && as_written(operation, expressions)
+            .canonically_eq(&as_written(&after.operation, &after.expressions))
+        && *version == after.version
 }
 
 /// The features of `features` that `document` has, and every feature of `document` that

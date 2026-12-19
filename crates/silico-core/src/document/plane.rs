@@ -8,6 +8,7 @@ use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
+use super::field::{AngleField, LengthField, ProportionField};
 use super::pattern::{AxisReference, origin_plane};
 use super::quantity::{Angle, Length, Proportion};
 use super::{ElementName, FeatureId, OriginAxis, OriginPlane};
@@ -140,6 +141,7 @@ pub enum PlaneMethod {
         #[schemars(with = "PlaneReferenceSchema")]
         from: PlaneReference,
         /// From −1,000,000 to 1,000,000 mm.
+        #[schemars(with = "LengthField")]
         distance: Length,
     },
     /// Through the hinge's line, at `angle` to `from`, `from`'s normal turned right-handed
@@ -151,6 +153,7 @@ pub enum PlaneMethod {
         #[schemars(with = "HingeSchema")]
         hinge: AxisReference,
         /// Above −180° and below 180°.
+        #[schemars(with = "AngleField")]
         angle: Angle,
     },
     /// Through three vertices by their stable names, each once, its normal by the right-hand
@@ -162,7 +165,11 @@ pub enum PlaneMethod {
     /// Square to a straight or circular edge, by its stable name, at `at`, a proportion of
     /// the edge's length from its start, from 0 to 1; its normal along the edge, from its
     /// start to its end.
-    NormalToEdge { edge: ElementName, at: Proportion },
+    NormalToEdge {
+        edge: ElementName,
+        #[schemars(with = "ProportionField")]
+        at: Proportion,
+    },
 }
 
 impl PlaneMethod {

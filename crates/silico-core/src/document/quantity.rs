@@ -234,7 +234,7 @@ impl JsonSchema for Length {
     /// authority on decimals.
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals.",
             "type": "number"
         })
     }
@@ -291,7 +291,7 @@ impl JsonSchema for Angle {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals.",
             "type": "number"
         })
     }
@@ -348,7 +348,7 @@ impl JsonSchema for Proportion {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+            "description": "A proportion: a number, to at most 9 decimals (billionths). An exponent is read exactly; Silico writes plain decimals.",
             "type": "number"
         })
     }

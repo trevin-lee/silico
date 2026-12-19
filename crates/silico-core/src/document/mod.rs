@@ -7,6 +7,7 @@ pub mod chain;
 mod decode;
 mod diff;
 mod draft;
+pub(crate) mod field;
 mod fingerprint;
 mod hole;
 mod index;

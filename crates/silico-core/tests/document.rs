@@ -32,6 +32,7 @@ fn feature(id_text: &str, name: &str, operation: Operation) -> Feature {
         suppressed: false,
         note: None,
         fingerprint: None,
+        expressions: Default::default(),
     }
 }
 
@@ -153,17 +154,19 @@ fn a_length_written_with_an_exponent_is_written_back_plain() {
         written,
         EXAMPLE.replacen("[20, 10, -1]", "[20, 0.00001, -1]", 1)
     );
-    // A string is reserved for expressions, which aren't read yet: refused, saying so.
+    // A string that isn't an expression is refused, naming the expression it could be
+    // (docs/design/m7.0-parameters.md, section 4.1).
     let err = read(
         EXAMPLE
             .replacen("\"length\": 40", "\"length\": \"40\"", 1)
             .as_bytes(),
     )
     .unwrap_err();
-    assert!(
-        err.suggestion()
-            .unwrap()
-            .contains("reserved for expressions"),
+    assert_eq!(
+        err.suggestion(),
+        Some(
+            "write a number, such as 10.5, or an expression starting with =, such as \"=width / 2\""
+        ),
         "{err}"
     );
 }
@@ -1360,6 +1363,7 @@ fn any_feature() -> impl Strategy<Value = Feature> {
             suppressed,
             note,
             fingerprint: None,
+            expressions: Default::default(),
         })
 }
 

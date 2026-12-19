@@ -28,7 +28,8 @@ use crate::{Error, ErrorCode};
 pub use eval::Quantity;
 pub use words::{Arity, Function, Reserved, Unit, UnitWord, is_reserved};
 
-pub(crate) use lex::{Bound, PLAIN_CHARACTERS, SIGNIFICANT_DIGITS, literal};
+pub(crate) use lex::{Bound, literal};
+pub(crate) use refuse::{too_long_plain, too_many_digits};
 
 use eval::{Failure, Verb};
 use parse::{Form, Node};
@@ -269,6 +270,20 @@ impl Expression {
         field: &str,
     ) -> Result<Settled, Error> {
         let value = self.evaluate_as(scope, kind, field)?;
+        self.round(value, scope, kind, field)
+    }
+
+    /// `value`, the expression's value over `scope` of `kind`'s unit
+    /// ([`evaluate_as`](Self::evaluate_as)), rounded for a field named `field` as
+    /// [`settle`](Self::settle) rounds it: for a caller that keeps the value before rounding
+    /// too, for the cause of a refusal of the field's own (section 4.3).
+    pub(crate) fn round<S: Scope + ?Sized>(
+        &self,
+        value: Quantity,
+        scope: &S,
+        kind: Field,
+        field: &str,
+    ) -> Result<Settled, Error> {
         let quoted = self.quoted();
         let canonical = self.canonical.get(1..).unwrap_or("");
         let refused = |message: String| self.refused(value, scope, message);
@@ -309,7 +324,7 @@ impl Expression {
 
     /// The expression as the refusals quote it: as given, in double quotes, a control or
     /// invisible character escaped (`command::quoted`).
-    fn quoted(&self) -> String {
+    pub(crate) fn quoted(&self) -> String {
         crate::command::quoted(&self.source)
     }
 
@@ -343,8 +358,13 @@ impl Expression {
     }
 
     /// Where it evaluated: `"={t}" is {value}, from {name} = {value}, …`; none if it reads
-    /// none.
-    fn cause_after<S: Scope + ?Sized>(&self, value: Quantity, scope: &S) -> Option<String> {
+    /// none. The cause of a refusal of a field's own, of the value its expression gave
+    /// (section 4.3's last row).
+    pub(crate) fn cause_after<S: Scope + ?Sized>(
+        &self,
+        value: Quantity,
+        scope: &S,
+    ) -> Option<String> {
         let read = self.readings(scope);
         (!read.is_empty())
             .then(|| format!("{} is {value}, from {}", self.quoted(), read.join(", ")))

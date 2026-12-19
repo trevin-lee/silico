@@ -701,7 +701,7 @@ fn every_character_outside_the_language_is_named_at_its_column() {
     assert_eq!(
         error.message(),
         format!(
-            "\"={}…\" is 1200 bytes, more than the 1000 an expression may be",
+            "\"={}\"… is 1200 bytes, more than the 1000 an expression may be",
             "\u{e9}".repeat(39)
         )
     );
@@ -760,7 +760,7 @@ fn a_two_megabyte_text_is_refused_quoting_forty_characters() {
     assert_eq!(
         error.message(),
         format!(
-            "\"={}…\" is 2097152 bytes, more than the 1000 an expression may be",
+            "\"={}\"… is 2097152 bytes, more than the 1000 an expression may be",
             &source[1..40]
         )
     );
@@ -1539,7 +1539,7 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
     let Some(text) = source.strip_prefix('=') else {
         assert_eq!(message, {
             let shown = match source.char_indices().nth(40) {
-                Some((at, _)) => q(&format!("{}…", &source[..at])),
+                Some((at, _)) => format!("{}…", q(&source[..at])),
                 None => q(source),
             };
             format!("{shown} isn't an expression, which starts with =")

@@ -158,6 +158,10 @@ mod face_sketch;
 mod face_sketch_add;
 #[path = "face_sketch_read.rs"]
 mod face_sketch_read;
+#[path = "feature_expressions.rs"]
+mod feature_expressions;
+#[path = "feature_expressions_rebuild.rs"]
+mod feature_expressions_rebuild;
 #[path = "fingerprint.rs"]
 mod fingerprint;
 #[path = "helix_gate.rs"]

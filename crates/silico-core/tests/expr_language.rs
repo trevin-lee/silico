@@ -950,7 +950,7 @@ fn an_expression_is_at_most_1000_bytes_as_given_and_as_printed() {
     assert_eq!(
         error.message(),
         format!(
-            "\"=1{}…\" is 1001 bytes, more than the 1000 an expression may be",
+            "\"=1{}\"… is 1001 bytes, more than the 1000 an expression may be",
             " ".repeat(38)
         )
     );

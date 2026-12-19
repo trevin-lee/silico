@@ -101,20 +101,8 @@ impl Refusal {
                     )),
                 )
             }
-            Refusal::Digits { spelled, .. } => (
-                format!(
-                    "{quoted} writes {spelled}, with more than the {SIGNIFICANT_DIGITS} \
-                      significant digits a number may have"
-                ),
-                None,
-            ),
-            Refusal::Plain { spelled, .. } => (
-                format!(
-                    "{quoted} writes {spelled}, whose plain decimal is longer than the \
-                     {PLAIN_CHARACTERS} characters a number may be"
-                ),
-                None,
-            ),
+            Refusal::Digits { spelled, .. } => (too_many_digits(&quoted, &spelled), None),
+            Refusal::Plain { spelled, .. } => (too_long_plain(&quoted, &spelled), None),
             Refusal::Bytes { bytes } => (
                 format!(
                     "{} is {bytes} bytes, more than the {MAX_BYTES} an expression may be",
@@ -146,13 +134,32 @@ impl Refusal {
     }
 }
 
-/// `source` quoted, cut to its first [`QUOTED`] characters and an ellipsis if it's longer:
+/// The refusal of `spelled`, a number with more significant digits than any may have, written
+/// where `what` says: an expression's number or a parameter's value, alike.
+pub(crate) fn too_many_digits(what: &str, spelled: &str) -> String {
+    format!(
+        "{what} writes {spelled}, with more than the {SIGNIFICANT_DIGITS} significant digits a \
+         number may have"
+    )
+}
+
+/// The refusal of `spelled`, a number whose plain decimal is longer than any may be, written
+/// where `what` says: an expression's number or a parameter's value, alike.
+pub(crate) fn too_long_plain(what: &str, spelled: &str) -> String {
+    format!(
+        "{what} writes {spelled}, whose plain decimal is longer than the {PLAIN_CHARACTERS} \
+         characters a number may be"
+    )
+}
+
+/// `source` quoted, cut to its first [`QUOTED`] characters and an ellipsis after the closing
+/// quote if it's longer, as the reader shows a document's strings (`json::shown`):
 /// a refusal of a text before its length is known, which may be as long as a request,
 /// doesn't give the whole of it back (Fable, 2026-12-17). Every other refusal quotes the text
 /// whole, at most [`MAX_BYTES`] as given.
 fn cut(source: &str) -> String {
     match source.char_indices().nth(QUOTED) {
-        Some((at, _)) => command::quoted(&format!("{}…", source.get(..at).unwrap_or(source))),
+        Some((at, _)) => format!("{}…", command::quoted(source.get(..at).unwrap_or(source))),
         None => command::quoted(source),
     }
 }

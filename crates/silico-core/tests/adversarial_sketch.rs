@@ -1543,6 +1543,7 @@ mod constructed {
                 suppressed: false,
                 note: None,
                 fingerprint: None,
+                expressions: Default::default(),
             }],
         }
     }

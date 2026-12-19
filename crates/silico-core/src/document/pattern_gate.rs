@@ -169,17 +169,26 @@ pub(super) fn check<'a>(
     }
 }
 
+/// The refusal of a count below 1, `count`, at `parameter` of a pattern of type `what`:
+/// its message and suggestion. A count an expression gives may be below 0 too.
+pub(super) fn too_few_words(
+    what: &str,
+    parameter: &str,
+    count: impl std::fmt::Display,
+) -> (String, String) {
+    (
+        format!("{what} {parameter} must be at least 1, got {count}"),
+        format!(
+            "give the {what} a count of 1 or more: the count includes the original, so 1 places no copy"
+        ),
+    )
+}
+
 impl<'a> Gate<'a, '_> {
     /// A count below 1.
     fn too_few(&mut self, parameter: &str, count: u32) {
-        let what = self.what();
-        self.add(
-            parameter.to_owned(),
-            format!("{what} {parameter} must be at least 1, got {count}"),
-            format!(
-                "give the {what} a count of 1 or more: the count includes the original, so 1 places no copy"
-            ),
-        );
+        let (message, suggestion) = too_few_words(self.what(), parameter, count);
+        self.add(parameter.to_owned(), message, suggestion);
     }
 
     /// More than [`MOST_INSTANCES`] in all: named at the one count that passes it alone, or

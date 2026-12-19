@@ -8,6 +8,7 @@ use std::fmt;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
+use super::field::{AngleField, CountField, LengthField};
 use super::{Angle, ElementName, FeatureId, Length, OriginPlane};
 
 /// The most instances a pattern may have, the original and every instance skipped counted
@@ -222,9 +223,15 @@ impl Copies {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LinearDistribution {
     /// `length` from the first instance to the last.
-    Extent { length: Length },
+    Extent {
+        #[schemars(with = "LengthField")]
+        length: Length,
+    },
     /// `length` between neighbours.
-    Spacing { length: Length },
+    Spacing {
+        #[schemars(with = "LengthField")]
+        length: Length,
+    },
 }
 
 impl LinearDistribution {
@@ -252,9 +259,15 @@ impl LinearDistribution {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PolarDistribution {
     /// `angle` from the first instance to the last; 360 spreads them over a whole turn.
-    Extent { angle: Angle },
+    Extent {
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+    },
     /// `angle` between neighbours.
-    Spacing { angle: Angle },
+    Spacing {
+        #[schemars(with = "AngleField")]
+        angle: Angle,
+    },
 }
 
 impl PolarDistribution {
@@ -286,7 +299,7 @@ pub struct LinearDirection {
     pub distribution: LinearDistribution,
     /// The instances along it, the original included: 1 to 1,000, the directions' counts
     /// multiplied at most 1,000.
-    #[schemars(range(min = 1, max = 1000))]
+    #[schemars(with = "CountField")]
     pub count: u32,
 }
 
