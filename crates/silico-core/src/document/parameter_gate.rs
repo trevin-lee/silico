@@ -279,20 +279,20 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
         .collect();
 
     // What each reads: the parameter holding each name it reads, where one alone holds it,
-    // once each, in the order it reads them; and whether it reads a name two hold, or one
-    // refused for its spelling.
+    // once each, in the order it reads them (`names` gives each name once, and each holder
+    // holds one); and whether it reads a name no one parameter holds: two hold it, or none,
+    // a name refused for its spelling or one no parameter has, which `unknown` tells on its
+    // own before this is asked.
     let mut reads: Vec<Vec<usize>> = vec![Vec::new(); count];
-    let mut reads_refused = vec![false; count];
+    let mut reads_unheld = vec![false; count];
     for (index, value) in values.iter().enumerate() {
         let Value::Expression(expression) = value else {
             continue;
         };
         for name in expression.names() {
             match holders.get(name).map(Vec::as_slice) {
-                Some(&[holder]) if !reads[index].contains(&holder) => reads[index].push(holder),
-                Some([_, _, ..]) => reads_refused[index] = true,
-                None if misspelt.contains(name) => reads_refused[index] = true,
-                _ => {}
+                Some(&[holder]) => reads[index].push(holder),
+                _ => reads_unheld[index] = true,
             }
         }
     }
@@ -396,7 +396,7 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
                 if let Some(name) = unknown(expression) {
                     faults.push((index, Fault::Unknown(name)));
                     None
-                } else if reads_refused[index]
+                } else if reads_unheld[index]
                     || reads[index]
                         .iter()
                         .any(|&holder| known.value(&parameters[holder].name).is_none())
