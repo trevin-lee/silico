@@ -834,7 +834,7 @@ fn assert_oblique_prism(profile: Shallow, orientation: &str, theta: f64, l: f64)
     assert_eq!(s.faces, profile.faces(), "{what}");
     let [run, rise] = far_end(theta, l);
     assert_close(&what, s.volume, profile.area() * rise, 1e-12);
-    // Within 1e-6 of the length: the r 100 disc at 1e-8 rad, 1e-6 thick, has its centre's x
+    // Within 1e-6 of the length: the r 100 disc at 1e-8 rad, rising 1e-6, has its centre's x
     // 1.5e-5 short of 50 by OCCT's measure, where a straight extrusion's would be 0.
     let want = [run / 2.0, 0.0, rise / 2.0];
     for k in 0..3 {
@@ -856,8 +856,8 @@ fn a_path_leaving_the_profiles_plane_shallowly_sweeps_the_oblique_prism_or_is_re
     // volume is at most 1e-7 of its area (`amount_of`: its mean thickness within OCCT's
     // tolerance) as an invalid result, never a wrong solid. That bounds the angle by the
     // profile's size, not alone: the mean thickness is about π r sin θ / 4 for a disc of
-    // radius r, so the r 1 disc at 1e-8 rad (about 8e-9) is refused, and the r 100 disc
-    // there (about 8e-7) is built.
+    // radius r along a long path, so the r 1 disc at 1e-8 rad (about 8e-9) is refused, and
+    // the r 100 disc 100 long there (about 3e-7 with its end faces, a margin of 3) is built.
     for profile in [Shallow::Disc(1.0), Shallow::Square] {
         for orientation in ["follow", "fixed"] {
             for l in [10.0, 100.0] {
