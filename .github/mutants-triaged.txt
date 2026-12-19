@@ -912,3 +912,7 @@ crates/silico-core/src/loft.rs | cut | replace * with / | #730
 crates/silico-core/src/loft.rs | cut | replace match guard column.vertices[at].1 != s with true | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
 crates/silico-core/src/loft.rs | each_hit | replace < with <= | #730
+crates/silico-core/src/loft.rs | seg | replace > with >= | #M05PR
+crates/silico-core/src/loft.rs | sent | replace > with >= | #M05PR
+crates/silico-core/src/loft.rs | sent | replace > with >= | #M05PR
+crates/silico-core/src/loft.rs | least_rotation | replace < with <= | #M05PR
