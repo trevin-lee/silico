@@ -229,14 +229,23 @@ mod ffi {
         off_plane: f64,
     }
 
+    /// A point's distance from a cone's nappe in closed form, where OCCT's projection finds
+    /// no foot on it (#731, the bridge's `cone_distance`), and whether its foot is the
+    /// apex, the nappe's end.
+    struct ConeDistance {
+        distance: f64,
+        at_apex: bool,
+    }
+
     /// An offset face of a thick solid, and what was measured of its points sampled against
     /// the surface of the face it was offset from (`face`, numbered from 1 in the input), as
     /// OCCT extends that surface past the face (the bridge's `measured_surface`).
     struct FaceDistance {
         face: u32,
         /// Of the points whose nearest point on the surface isn't on one of its ends, the
-        /// distance furthest from the thickness: NaN where OCCT's projection found no point,
-        /// the thickness where every point's nearest is on an end.
+        /// distance furthest from the thickness: NaN where OCCT's projection found no point
+        /// (on a cone, the distance worked in closed form, `cone_distance`), the thickness
+        /// where every point's nearest is on an end.
         distance: f64,
         /// Of the points whose nearest point is on an end (where OCCT carried the offset on
         /// past the surface), the least distance; infinite if none.
@@ -708,6 +717,25 @@ mod ffi {
             skipped: &mut Vec<SkippedElement>,
             cells: &mut Vec<CellHolder>,
         ) -> Result<UniquePtr<Shape>>;
+        /// A point's distance from a cone's nappe, its half-angle's sine and cosine
+        /// `sin_half` and `cos_half` (each at least 0), the point `rho` from the axis and
+        /// `h` along it from the apex into the nappe: for s = ρ sin α + h cos α > 0 the foot
+        /// lies on the nappe, |ρ cos α − h sin α| away; otherwise it's the apex, √(ρ² + h²)
+        /// away. Pure arithmetic, exposed so its rule is tested from Rust.
+        fn cone_distance(rho: f64, h: f64, sin_half: f64, cos_half: f64) -> ConeDistance;
+        /// `point`'s distance from the nappe of `shape`'s face `face`, a cone, as the offset
+        /// check reads a point without a foot on it (`cone_distance` of the point's ρ and h
+        /// from the cone's apex into the nappe the face's middle lies on).
+        fn cone_face_distance(shape: &Shape, face: u32, point: &Point3) -> Result<ConeDistance>;
+        /// What `thick_solid`'s offset check reads of `offset_shape`'s face `offset_face` as
+        /// an offset of `shape`'s face `face` by `thickness`.
+        fn offset_distance(
+            shape: &Shape,
+            face: u32,
+            offset_shape: &Shape,
+            offset_face: u32,
+            thickness: f64,
+        ) -> Result<FaceDistance>;
         fn thick_solid(
             shape: &Shape,
             faces: &[u32],
@@ -2446,6 +2474,66 @@ fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
     }
 }
 
+/// A point's distance from a cone's nappe where OCCT's projection finds no foot on it, and
+/// whether its foot is the apex, the nappe's end: the bridge's closed form (#731,
+/// docs/ports/shell.md, section 7), which the shell's offset check reads. The point lies `rho`
+/// from the axis and `h` along it from the apex into the nappe; `sin_half` and `cos_half` are
+/// the half-angle's sine and cosine, each at least 0. Exposed so its rule is tested by hand.
+pub fn cone_distance(rho: f64, h: f64, sin_half: f64, cos_half: f64) -> (f64, bool) {
+    let reading = ffi::cone_distance(rho, h, sin_half, cos_half);
+    (reading.distance, reading.at_apex)
+}
+
+/// `point`'s distance from the nappe of `shape`'s face `face` (numbered from 1), a cone, in
+/// the closed form the shell's offset check reads where OCCT's projection finds no foot
+/// ([`cone_distance`]), measured from the cone's apex into the nappe the face lies on, and
+/// whether its foot is the apex. Refused if `shape` has no such face or it isn't a cone.
+/// Exposed so which nappe is the face's is tested by hand.
+pub fn cone_face_distance(
+    shape: &Shape,
+    face: u32,
+    point: [f64; 3],
+) -> Result<(f64, bool), KernelError> {
+    let [x, y, z] = point;
+    let reading = ffi::cone_face_distance(shape.get()?, face, &ffi::Point3 { x, y, z })?;
+    Ok((reading.distance, reading.at_apex))
+}
+
+/// What the shell's offset check reads of `offset_shape`'s face `offset_face` taken as an
+/// offset of `shape`'s face `face` by `thickness` (each numbered from 1), as `thick_solid`
+/// measures each offset face OCCT generates: of its sampled points whose nearest point isn't
+/// on its surface's end, the distance furthest from `thickness` (not a number if one has no
+/// nearest point); of those on an end, the least distance (infinite if none); how many
+/// points were sampled; and how many were past an end. Refused if either has no such face.
+/// Exposed so the check is tested on faces made by hand.
+pub fn offset_distance(
+    shape: &Shape,
+    face: u32,
+    offset_shape: &Shape,
+    offset_face: u32,
+    thickness: f64,
+) -> Result<(f64, f64, u32, u32), KernelError> {
+    let reading = ffi::offset_distance(
+        shape.get()?,
+        face,
+        offset_shape.get()?,
+        offset_face,
+        thickness,
+    )?;
+    Ok((
+        reading.distance,
+        reading.nearest_past_end,
+        reading.samples,
+        reading.past_end,
+    ))
+}
+
+/// What the quick measure (`rough_amounts`, OCCT's default integration) may be off by on the
+/// shapes `amount_of` and a thick solid's inward check judge, against the cube of the
+/// shape's bounding diagonal: a volume further from another than this times the cube is
+/// taken on the quick measure; nearer, it's measured precisely.
+const QUICK_VOLUME_SLACK: f64 = 1e-5;
+
 /// How much an operation's result holds (a boolean's, a thick solid's).
 enum Amount {
     /// A volume to speak of (or its inputs aren't solids, so it isn't judged).
@@ -2486,7 +2574,7 @@ fn amount_of(result: &ffi::Shape, inputs: &[&ffi::Shape]) -> Result<Amount, Kern
     // their box, too) is measured precisely, and judged by its mean thickness.
     let rough = ffi::rough_amounts(result)?;
     let diagonal = ffi::bounding_diagonal(result)?;
-    if rough.volume > 1e-5 * diagonal * diagonal * diagonal
+    if rough.volume > QUICK_VOLUME_SLACK * diagonal * diagonal * diagonal
         && rough.volume > LENGTH_TOLERANCE * rough.area
     {
         return Ok(Amount::Some);

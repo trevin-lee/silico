@@ -72,6 +72,7 @@ struct CopyPlacement;
 enum class ThickJoinKind : uint8_t;
 struct ThickHow;
 struct FaceDistance;
+struct ConeDistance;
 struct DraftHow;
 struct DraftReport;
 struct HelixHow;
@@ -463,6 +464,26 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
                                       rust::Vec<SkippedElement> &skipped,
                                       rust::Vec<CellHolder> &cells);
 
+// A point's distance from a cone's nappe in closed form, where OCCT's projection finds no
+// foot on it: the point `rho` from the axis and `h` along it from the apex into the nappe,
+// the half-angle's sine and cosine `sin_half` and `cos_half`. For s = ρ sin α + h cos α > 0
+// the foot lies on the nappe, |ρ cos α − h sin α| away; otherwise it's the apex, the
+// nappe's end, √(ρ² + h²) away (#731). A point not a number reads not a number, on the nappe.
+ConeDistance cone_distance(double rho, double h, double sin_half, double cos_half);
+
+// `point`'s distance from the nappe of `shape`'s face `face` (numbered from 1), a cone, in
+// closed form, as the offset check reads a point without a foot on it: the nappe the face's
+// middle lies on, its ρ and h measured from the cone's apex. Throws if it has no such face, or
+// the face isn't a cone.
+ConeDistance cone_face_distance(const Shape &shape, uint32_t face, const Point3 &point);
+
+// What thick_solid's offset check reads of `offset_shape`'s face `offset_face` as an offset
+// of `shape`'s face `face` by `thickness` (each numbered from 1): its sampled points measured
+// against the face's surface as thick_solid measures them, as a FaceDistance numbered `face`.
+// Throws if either has no such face.
+FaceDistance offset_distance(const Shape &shape, uint32_t face, const Shape &offset_shape,
+                             uint32_t offset_face, double thickness);
+
 // `shape` (a solid, or a compound of one, which is taken out of it, as FreeCAD's
 // c3a8348861 takes it) hollowed by OCCT's BRepOffsetAPI_MakeThickSolid by join: `faces`
 // removed (numbered from 1 in TopExp::MapShapes order, given in that order), every other face
@@ -475,7 +496,7 @@ std::unique_ptr<Shape> copies_boolean(BooleanOp op, const Shape &base, const Sha
 // generated in the result, appends the face's number; of the offset face's points sampled
 // (its surface at the middle of its UV bounds, and at each edge's ends and middle on it),
 // the distance to the face's surface furthest from the thickness, NaN where OCCT's
-// projection finds no point; and the offset face's area and the diagonal of its box. OCCT
+// projection finds no point (but on a cone, worked in closed form: cone_distance); and the offset face's area and the diagonal of its box. OCCT
 // is given a copy of the topology of `shape`, which it would otherwise change. Throws if a
 // face number isn't the shape's.
 std::unique_ptr<Shape> thick_solid(const Shape &shape, rust::Slice<const uint32_t> faces,
