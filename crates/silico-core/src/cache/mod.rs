@@ -235,7 +235,7 @@ enum Measure {
 /// and the operation it was for (`Describe`; `worker::MEASURES`): the core reading it back
 /// words it, so its words are always that core's (the entry's key holds the worker's
 /// identity, not the core's). Only a worker's refusal of a measure is kept so
-/// (`worker::failure_error_with_listed_names` keeps no other's).
+/// (`worker::failure_error_with_edge_names` keeps no other's).
 #[derive(Serialize, Deserialize)]
 enum KeptDescription {
     Unknown,

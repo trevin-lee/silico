@@ -225,7 +225,7 @@ impl<T> KernelRequest<T> {
     /// document's fillet or chamfer, whose edges are names) rather than by their numbers.
     /// A fake kernel's errors are its own, and name none.
     #[must_use]
-    pub(crate) fn with_listed_names(mut self, names: ListedNames) -> Self {
+    pub(crate) fn with_edge_names(mut self, names: ListedNames) -> Self {
         self.names = Some(names);
         self
     }
@@ -256,7 +256,7 @@ impl<T> KernelRequest<T> {
     /// reply out of turn.
     pub(crate) fn run_on(self, worker: &mut Worker, generation: Generation) -> Result<T, Error> {
         let name = self.op.name();
-        let reply = worker.call_with_listed_names(
+        let reply = worker.call_with_edge_names(
             generation,
             self.op,
             self.timeout.unwrap_or(DEFAULT_TIMEOUT),

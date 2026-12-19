@@ -6247,9 +6247,9 @@ impl Hang {
 /// `error`, a step's request's, kept for the session if it's a hang ([`hung`]): `what`, one
 /// of [`Hang`]'s steps (a pattern's copies request or a reference's description, section
 /// 4.2, *A hang kept*; a hole's cut; a shell's thick solid; a draft's; a helix's sweep), so
-/// an edit
-/// downstream of it doesn't hold a worker for the kernel's timeout at every rebuild. Its advice says so, and to check with fresh to ask
-/// again. The one rule every step that keeps a hang keeps it by.
+/// an edit downstream of it doesn't hold a worker for the kernel's timeout at every
+/// rebuild. Its advice says so, and to check with fresh to ask again. The one rule every
+/// step that keeps a hang keeps it by.
 fn kept_if_hung(error: Error, what: Hang) -> Error {
     if !hung(&error) {
         return error;
@@ -8164,7 +8164,7 @@ impl<K: Kernel + 'static> Engine<K> {
         match request {
             Ok(request) => map(
                 self.kernel
-                    .submit(generation, request.with_listed_names(names))
+                    .submit(generation, request.with_edge_names(names))
                     .wait(),
                 |data| Built::new(data.shape, Some(data.history), None),
             ),
@@ -14384,6 +14384,24 @@ mod tests {
         // isn't kept.
         let words: std::collections::BTreeSet<&str> = Hang::ALL.iter().map(|h| h.why()).collect();
         assert_eq!(words.len(), Hang::ALL.len());
+        // Each says what hung, in its own words.
+        let busy = "which a busy machine can cause as well as the shapes; the session keeps that \
+             rather than wait on it at every rebuild";
+        for (what, hung) in [
+            (
+                Hang::Copies,
+                "making this pattern's copies, or describing what it references, hung",
+            ),
+            (Hang::Hole, "cutting this hole's holes hung"),
+            (Hang::Shell, "shelling this solid hung"),
+            (
+                Hang::Draft,
+                "drafting this solid, or describing its neutral face, hung",
+            ),
+            (Hang::Helix, "sweeping this helix hung"),
+        ] {
+            assert_eq!(what.why(), format!("{hung}, {busy}"), "{what:?}");
+        }
         let said = timeout().with_advice(Advice::TryAgain {
             once_more: false,
             why: "something else hung".to_owned(),

@@ -184,6 +184,10 @@ fn the_plane(shape: &Shape) -> u32 {
 // Pinned (the M6 review's low): FreeCAD 1.1.3's makeThickness builds the wrong solid,
 // 264.169781 with either join (talos, 2026-12-18), so Silico's outcome is the refusal, its
 // side's offset found 1.342516 from the side, not 2: never a built solid, never the wrong one.
+// By hand: the side's line is r = 5 − 0.4 z, the cone's apex at z = 12.5; offset 2 inward,
+// its apex at 12.5 − 5 √1.16 = 7.114835, and its other nappe meets the top's offset, z = 8,
+// in a circle r 0.4 (8 − 7.114835) = 0.354066, which lies (5 − 3.2 − 0.354066) / √1.16 =
+// 1.342516 from the side's line: the check measures the offset's top edge there.
 #[test]
 fn a_frustum_offset_past_its_apex_toward_its_small_end_is_refused_naming_its_side() {
     let frustum = cone(5.0, 1.0, 10.0);

@@ -17,6 +17,7 @@ use silico_kernel::{
     Curve, ElementKind, ElementRef, FaceRegions, History, SketchPlane, describe_whole, helix,
     make_faces, summarize,
 };
+use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{Hand, helix_turns};
 
 /// Where the screw motion takes `p` at the end of `b` of a helix's `turns` turns, whole turns
@@ -43,11 +44,7 @@ fn least_gap(points: &[[f64; 3]]) -> f64 {
     let mut least = f64::INFINITY;
     for (n, a) in points.iter().enumerate() {
         for b in &points[n + 1..] {
-            let d = (0..3)
-                .map(|k| (a[k] - b[k]) * (a[k] - b[k]))
-                .sum::<f64>()
-                .sqrt();
-            least = least.min(d);
+            least = least.min(norm(sub(*a, *b)));
         }
     }
     least

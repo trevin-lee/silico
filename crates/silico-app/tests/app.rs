@@ -42698,7 +42698,7 @@ fn a_fillet_too_large_shows_the_kernels_refusal_naming_its_edge_and_the_rest_sti
     // gives it, its message, its cause naming the edge, the edge among its elements, and
     // its suggestion (refusal.rs's and worker.rs's words, by hand). The fake kernel's
     // errors name an edge by its number in the base (`Edge3`), as FreeCAD does; a worker's
-    // name it as the document does (`KernelRequest::with_listed_names`).
+    // name it as the document does (`KernelRequest::with_edge_names`).
     type_in(&mut h, In::Dialog, "Radius", "3");
     let lines = [
         "Fillet failed",

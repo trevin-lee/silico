@@ -574,12 +574,12 @@ impl Worker {
         op: Op,
         timeout: Duration,
     ) -> Result<Reply, Error> {
-        self.call_with_listed_names(generation, op, timeout, None)
+        self.call_with_edge_names(generation, op, timeout, None)
     }
 
     /// [`call`](Self::call), a refusal's edges named in its error as `names` says, when it
     /// says (a document's fillet or chamfer, whose edges are its names).
-    pub(crate) fn call_with_listed_names(
+    pub(crate) fn call_with_edge_names(
         &mut self,
         generation: Generation,
         op: Op,
@@ -700,7 +700,7 @@ impl Worker {
                     Err(failure) => match refusal_fits(&failure.refusal, listed.as_deref()) {
                         Ok(()) => {
                             let error =
-                                failure_error_with_listed_names(self.kind, name, failure, names);
+                                failure_error_with_edge_names(self.kind, name, failure, names);
                             // In the call's span, so a session's logs hold the request
                             // refused, of its feature, its elements by their names.
                             error.log(&format!("the {} refused {name}", self.kind.noun()));
@@ -1678,17 +1678,19 @@ fn edges_fit(named: &[u32], listed: Option<&[u32]>) -> Result<(), String> {
 const MEASURES: [&str; 2] = ["Summarize", "Describe"];
 
 /// A worker's refusal or failure, as a structured error. The core names the elements at
-/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::ListedNames`) and has
-/// the refusal described with those names (`Refusal::describe`). A kernel failure always
-/// suggests something.
+/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::ListedNames`)
+/// and has the refusal described with those names (`Refusal::describe`). A kernel failure
+/// always suggests something.
 pub(crate) fn failure_error(op: &str, failure: Failure) -> Error {
-    failure_error_with_listed_names(WorkerKind::Kernel, op, failure, None)
+    failure_error_with_edge_names(WorkerKind::Kernel, op, failure, None)
 }
 
 /// [`failure_error`] for a worker of the given kind, the edges `names` names (if it's
 /// given) named as the document does: each by its place in `edges` in the words, by its
 /// name among the elements, and the parameter that place, if every edge at fault has one.
-fn failure_error_with_listed_names(
+/// Edges alone: a shell's and a draft's faces, which fill [`ListedNames`] too, are worded by
+/// their own modules (`shell::Shell::refused`, `draft::Draft::refused`).
+fn failure_error_with_edge_names(
     kind: WorkerKind,
     op: &str,
     failure: Failure,
@@ -2033,7 +2035,7 @@ mod tests {
 
     use super::{
         FAULTS, KillOnDrop, MAX_LOG_LINE, STDERR_TAIL_LINES, WorkerKind, crash_advice,
-        describe_exit, failure_error, failure_error_with_listed_names, forward_logs, lock,
+        describe_exit, failure_error, failure_error_with_edge_names, forward_logs, lock,
         signal_name,
     };
     use crate::ErrorCode;
@@ -2293,7 +2295,7 @@ mod tests {
                 .is_none()
         );
         let names = ListedNames::default();
-        let named = failure_error_with_listed_names(
+        let named = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Summarize",
             failure.clone(),
@@ -2301,8 +2303,7 @@ mod tests {
         );
         assert!(named.worker_failure().is_none());
         let measure = failure_error("Summarize", failure.clone());
-        let sketch =
-            failure_error_with_listed_names(WorkerKind::Sketch, "Summarize", failure, None);
+        let sketch = failure_error_with_edge_names(WorkerKind::Sketch, "Summarize", failure, None);
         assert!(sketch.worker_failure().is_none());
         // Keeping it is no part of what the error is: the same fields, built by hand, are
         // equal to it.
@@ -2612,7 +2613,7 @@ mod tests {
             },
             cause: None,
         };
-        let e = failure_error_with_listed_names(
+        let e = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3, 7]),
@@ -2631,7 +2632,7 @@ mod tests {
         );
         assert_eq!(e.cause(), Some("OCCT couldn't fillet edges.0 and edges.2"));
         // One edge at fault: the parameter is its place.
-        let e = failure_error_with_listed_names(
+        let e = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![7]),
@@ -2643,7 +2644,7 @@ mod tests {
         );
         // An edge the document doesn't name (no request lists one, but a refusal is only
         // checked to fit the request) keeps its number, and the parameter is the refusal's.
-        let e = failure_error_with_listed_names(
+        let e = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3, 9]),
@@ -2659,7 +2660,7 @@ mod tests {
         assert_eq!(e.cause(), Some("OCCT couldn't fillet edges.0 and Edge9"));
         // Without names, numbers, as before a document's names.
         let e =
-            failure_error_with_listed_names(WorkerKind::Kernel, "Fillet", failed(vec![3, 7]), None);
+            failure_error_with_edge_names(WorkerKind::Kernel, "Fillet", failed(vec![3, 7]), None);
         assert_eq!(
             (e.elements(), e.parameter()),
             (&["Edge3".to_owned(), "Edge7".to_owned()][..], None)
@@ -2672,7 +2673,7 @@ mod tests {
         );
         let mut names = ListedNames::default();
         names.insert(3, 1, &long);
-        let e = failure_error_with_listed_names(
+        let e = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3]),
@@ -3590,7 +3591,7 @@ mod tests {
         let failure = Failure::new(silico_protocol::Refusal::NoAdapter {
             cause: "no CPU adapter; found [\"Apple M4 Pro\"]".to_owned(),
         });
-        let e = failure_error_with_listed_names(WorkerKind::Render, "Render", failure, None);
+        let e = failure_error_with_edge_names(WorkerKind::Render, "Render", failure, None);
         assert_eq!(e.code(), ErrorCode::WorkerUnavailable, "{e:?}");
         assert_eq!(
             e.message(),
