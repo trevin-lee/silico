@@ -564,13 +564,9 @@ pub(super) fn judged<C: Kernel + 'static, T>(
 fn checked_of(candidate: &Candidate) -> Result<&Checked, Problems> {
     match candidate.gated() {
         Gated::Checked(checked) => Ok(checked),
-        Gated::Unread(_) | Gated::Refused(..) => Err(Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                "a sketch edit's candidate wasn't one the gate took",
-            )
-            .with_suggestion(crate::worker::SILICO_BUG),
-        )),
+        Gated::Unread(_) | Gated::Refused(..) => Err(Problems::from(Error::bug(
+            "a sketch edit's candidate wasn't one the gate took",
+        ))),
     }
 }
 

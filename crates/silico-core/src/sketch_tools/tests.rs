@@ -7,6 +7,7 @@
 //! the newest `sketch` read would show it.
 
 use super::*;
+use crate::ErrorCode;
 use crate::command::Revision;
 
 mod dimension;

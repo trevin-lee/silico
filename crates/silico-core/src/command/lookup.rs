@@ -158,13 +158,9 @@ impl<'m> Lookup<'m> {
                 self.undescribed.push(id);
                 match super::elements::solid(model, id, self.asked) {
                     Err(problems) => self.refused.absorb(problems),
-                    Ok(_) => self.refused.push(
-                        Error::new(
-                            ErrorCode::Internal,
-                            format!("{id}'s solid has entries but no description"),
-                        )
-                        .with_suggestion(crate::worker::SILICO_BUG),
-                    ),
+                    Ok(_) => self.refused.push(Error::bug(format!(
+                        "{id}'s solid has entries but no description"
+                    ))),
                 }
             }
             return None;
@@ -433,18 +429,14 @@ fn failed_at(parameter: &str, text: &str, feature: &FeatureId, problems: &Proble
 /// A selection's refusal of `text`, at `parameter`, a name whose body, `feature`, built but
 /// whose elements couldn't be named: a fault in Silico, not the name's.
 fn unnamed(parameter: &str, text: &str, feature: &FeatureId) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!(
-            "{parameter}, {}, is of {feature}'s solid, which built, but whose elements couldn't \
-             be named",
-            crate::document::json::shown(text)
-        ),
-    )
+    Error::bug(format!(
+        "{parameter}, {}, is of {feature}'s solid, which built, but whose elements couldn't \
+         be named",
+        crate::document::json::shown(text)
+    ))
     .with_feature(feature.as_str())
     .with_parameter(parameter)
     .with_element(crate::references::cut_short(text))
-    .with_suggestion(crate::worker::SILICO_BUG)
 }
 
 #[cfg(test)]

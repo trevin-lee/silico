@@ -20,6 +20,7 @@ use super::elements::{built, solid, summarized, worded};
 use super::feature_read::{self, Gathered, bug};
 use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
+use crate::Error;
 use crate::document::{
     Angle, Copies, ElementName, FeatureId, Length, Made, Operation, PatternFeature,
 };
@@ -28,8 +29,6 @@ use crate::naming::Instance;
 use crate::pattern::{Geometry, Resolved, StepVerdict};
 use crate::profile;
 use crate::recompute::Model;
-use crate::worker::SILICO_BUG;
-use crate::{Error, ErrorCode};
 
 impl<P: Clients + 'static> Sessions<P> {
     /// `pattern` (M6.5): the pattern `pattern` of the model `model` names, as its rebuild
@@ -655,11 +654,9 @@ fn length(mm: f64) -> Result<Length, Problems> {
 
 fn angle(degrees: f64) -> Result<Angle, Problems> {
     Angle::rounded(degrees).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("a pattern's read worked out an angle of {degrees}°, which isn't one"),
-        )
-        .with_suggestion(SILICO_BUG)
+        Error::bug(format!(
+            "a pattern's read worked out an angle of {degrees}°, which isn't one"
+        ))
         .into()
     })
 }
@@ -667,6 +664,7 @@ fn angle(degrees: f64) -> Result<Angle, Problems> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorCode;
     use silico_protocol::CopiesOp;
 
     fn instance(offsets: &[u32]) -> Instance {

@@ -1322,12 +1322,8 @@ impl<C: Kernel + 'static> Session<C> {
             if write && changed {
                 let candidate = crate::command::edit::as_text(&saved).map_err(|refused| {
                     Problems::from(
-                        Error::new(
-                            ErrorCode::Internal,
-                            "the formatted document doesn't read back as the transaction's",
-                        )
-                        .with_cause(format!("{:?}", refused.errors()))
-                        .with_suggestion(crate::worker::SILICO_BUG),
+                        Error::bug("the formatted document doesn't read back as the transaction's")
+                            .with_cause(format!("{:?}", refused.errors())),
                     )
                 })?;
                 // What it wrote other values for, as it wrote them: reaching nothing.

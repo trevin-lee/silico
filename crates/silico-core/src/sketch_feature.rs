@@ -583,11 +583,9 @@ pub fn check_axis_turn(
 
 /// A document or solution the caller should have checked, and didn't: a bug in Silico.
 fn unchecked(what: String) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("a revolve's axis was checked against a document or solution that {what}"),
-    )
-    .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug(format!(
+        "a revolve's axis was checked against a document or solution that {what}"
+    ))
 }
 
 /// Design S3: pad, pocket, revolve, or groove `feature`, of type `kind`, sweeps `sketch`,

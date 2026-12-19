@@ -89,12 +89,10 @@ impl MeshesRequest {
 
 /// A list `held` can't be too long for: it's bounded by the request's own size alone.
 fn never_too_many(count: usize) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("{count} meshes held, refused, though held has no bound"),
-    )
+    Error::bug(format!(
+        "{count} meshes held, refused, though held has no bound"
+    ))
     .with_parameter("held")
-    .with_suggestion(crate::worker::SILICO_BUG)
 }
 
 /// A mesh the client holds: its `key`, 64 lowercase hex digits, and its `deflection`, a

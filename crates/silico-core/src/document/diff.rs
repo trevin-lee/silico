@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use super::json::{self, MAX_DOCUMENT_LEN, Node, Plain, Value};
 use super::{Document, Feature, FeatureId, Operation, Parameter, write};
-use crate::{Error, ErrorCode};
+use crate::Error;
 
 /// One change between two documents: a feature's place in the timeline, or one of its fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -398,16 +398,12 @@ fn union(before: &Feature, after: &Feature) -> Option<Feature> {
 
 /// A feature's canonical text that the reader doesn't read: Silico's bug.
 fn unreadable(feature: &Feature, error: &Error) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!(
-            "feature {}'s canonical text didn't read back: {}",
-            feature.id,
-            error.message()
-        ),
-    )
+    Error::bug(format!(
+        "feature {}'s canonical text didn't read back: {}",
+        feature.id,
+        error.message()
+    ))
     .with_feature(feature.id.as_str())
-    .with_suggestion(crate::worker::SILICO_BUG)
 }
 
 /// Where a walk is: at a feature's root (`sketch` saying whether either side is a sketch,

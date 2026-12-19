@@ -174,11 +174,7 @@ pub struct DragStarted {
 
 /// A solver that can't drag refusing a drag's request.
 fn no_drags() -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        "this sketch solver can't drag a sketch",
-    )
-    .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug("this sketch solver can't drag a sketch")
 }
 
 /// Stops a solve from another thread ([`SketchSolver::stopper`]).

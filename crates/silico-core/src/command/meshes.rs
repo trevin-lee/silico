@@ -27,7 +27,6 @@ use crate::meshes::{MeshCache, mesh_level};
 use crate::naming::{ElementMap, Name};
 use crate::recompute::{FeatureOutcome, Key, Model};
 use crate::views::NamedView;
-use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
 /// A display mesh read asked for (the design's request, its session and model aside).
@@ -232,12 +231,11 @@ pub fn meshes<K: Kernel>(
                 } else {
                     let Some(made) = made.next() else {
                         return Err(Problems::from(
-                            Error::new(
-                                ErrorCode::Internal,
-                                format!("{} was asked to be meshed, and no mesh came", solid.id),
-                            )
-                            .with_feature(solid.id.as_str())
-                            .with_suggestion(SILICO_BUG),
+                            Error::bug(format!(
+                                "{} was asked to be meshed, and no mesh came",
+                                solid.id
+                            ))
+                            .with_feature(solid.id.as_str()),
                         ));
                     };
                     consistent(solid, map, &made.mesh, on.meshes, made.deflection)?;
@@ -267,17 +265,13 @@ pub fn meshes<K: Kernel>(
                 && mesh.vertex_points.len() != vertices.len()
             {
                 return Err(Problems::from(
-                    Error::new(
-                        ErrorCode::Internal,
-                        format!(
-                            "{}'s element map names {} vertices, and its mesh, checked, {}",
-                            solid.id,
-                            vertices.len(),
-                            mesh.vertex_points.len()
-                        ),
-                    )
-                    .with_feature(solid.id.as_str())
-                    .with_suggestion(SILICO_BUG),
+                    Error::bug(format!(
+                        "{}'s element map names {} vertices, and its mesh, checked, {}",
+                        solid.id,
+                        vertices.len(),
+                        mesh.vertex_points.len()
+                    ))
+                    .with_feature(solid.id.as_str()),
                 ));
             }
             // At its floor when the kernel used more than was asked: a function of the read
@@ -400,12 +394,8 @@ fn chosen<'m>(
             )),
             (Err(failed), _) => refused.absorb(failed),
             (Ok(_), _) => refused.push(
-                Error::new(
-                    ErrorCode::Internal,
-                    format!("{id} built, but the model holds no step for it"),
-                )
-                .with_feature(id.as_str())
-                .with_suggestion(SILICO_BUG),
+                Error::bug(format!("{id} built, but the model holds no step for it"))
+                    .with_feature(id.as_str()),
             ),
         }
     }
@@ -429,15 +419,11 @@ fn named(
         && counts.len() != total
     {
         return Err(Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                format!(
-                    "{feature}'s element map names {total} {kind:?}s, and its mesh, checked, {}",
-                    counts.len()
-                ),
-            )
-            .with_feature(feature.as_str())
-            .with_suggestion(SILICO_BUG),
+            Error::bug(format!(
+                "{feature}'s element map names {total} {kind:?}s, and its mesh, checked, {}",
+                counts.len()
+            ))
+            .with_feature(feature.as_str()),
         ));
     }
     // The map numbers elements from 1, in the mesh's (OCCT's) order.
@@ -447,12 +433,10 @@ fn named(
         .map(|(place, index)| {
             let Some(name) = map.name(ElementRef { kind, index }) else {
                 return Err(Problems::from(
-                    Error::new(
-                        ErrorCode::Internal,
-                        format!("{feature}'s element map has no name for its {kind:?} {index}"),
-                    )
-                    .with_feature(feature.as_str())
-                    .with_suggestion(SILICO_BUG),
+                    Error::bug(format!(
+                        "{feature}'s element map has no name for its {kind:?} {index}"
+                    ))
+                    .with_feature(feature.as_str()),
                 ));
             };
             Ok(MeshElement {
@@ -518,11 +502,9 @@ fn session_closed() -> Error {
 /// A built solid with no element map: the core's bug, since every built solid is named.
 fn unnamed(feature: &FeatureId) -> Problems {
     Problems::from(
-        Error::new(
-            ErrorCode::Internal,
-            format!("{feature}'s solid built, but its elements weren't named"),
-        )
-        .with_feature(feature.as_str())
-        .with_suggestion(SILICO_BUG),
+        Error::bug(format!(
+            "{feature}'s solid built, but its elements weren't named"
+        ))
+        .with_feature(feature.as_str()),
     )
 }

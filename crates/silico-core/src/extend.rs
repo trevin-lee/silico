@@ -476,11 +476,9 @@ fn extend_line(
     }
     let translation = Translation::new(sketch)?;
     let Some(geometry) = translation.point_geometry(moving) else {
-        return Err(Error::new(
-            ErrorCode::Internal,
-            format!("the sketch's translation has no geometry for point {moving}"),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG));
+        return Err(Error::bug(format!(
+            "the sketch's translation has no geometry for point {moving}"
+        )));
     };
     let begin = DragBegin::point(translation.system.clone(), PointOf::Point(geometry));
     // One move, held to a solve's limits, not a drag's: an extend isn't a drag.

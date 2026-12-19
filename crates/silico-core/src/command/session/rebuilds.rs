@@ -541,17 +541,11 @@ impl<C: Kernel + 'static> Session<C> {
                 }
                 waited = Some(started);
             } else {
-                return Err(Problems::from(
-                    Error::new(
-                        ErrorCode::Internal,
-                        format!(
-                            "session {} was asked for revision {}'s model after a newer revision's rebuild",
-                            self.id,
-                            revision.number()
-                        ),
-                    )
-                    .with_suggestion(crate::worker::SILICO_BUG),
-                ));
+                return Err(Problems::from(Error::bug(format!(
+                    "session {} was asked for revision {}'s model after a newer revision's rebuild",
+                    self.id,
+                    revision.number()
+                ))));
             }
         }
     }

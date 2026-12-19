@@ -203,12 +203,8 @@ pub(super) fn as_committed<U>(
     };
     found.ok_or_else(|| {
         Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                "the edit was saved, but the document saved doesn't hold what it made",
-            )
-            .with_cause("the file was written: the session's text is what it holds")
-            .with_suggestion(crate::worker::SILICO_BUG),
+            Error::bug("the edit was saved, but the document saved doesn't hold what it made")
+                .with_cause("the file was written: the session's text is what it holds"),
         )
     })
 }
