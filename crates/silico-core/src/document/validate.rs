@@ -862,7 +862,7 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             });
         }
 
-        // A sketch a feature uses by `field` (a sketch feature's `sketch`, a loft's
+        // A sketch a feature uses by `field` (a sketch feature's or hole's `sketch`, a loft's
         // `sections.N`, a sweep's `path`): `id`, held at `held`, a sketch before it, or its one
         // refusal added to `problems`, `after` the advice when it comes later. Each error is
         // made only if it's listed, as every problem's is.
@@ -914,8 +914,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         };
         // A loft's sections: two or more sketches before it, at most the kernel's thousand,
-        // none twice, each used as a sketch feature uses its sketch; and a closed loft of three or more,
-        // ruled (docs/ports/loft.md, section 7).
+        // none twice, each used as a sketch feature uses its sketch; and a closed loft of three
+        // or more, ruled (docs/ports/loft.md, section 7).
         if let Operation::Loft {
             sections,
             ruled,
@@ -1006,8 +1006,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
             }
         }
 
-        // The sketch a sketch feature uses: a sketch before it. It isn't consumed, so any
-        // number of features may use it.
+        // The sketch a sketch feature or hole uses: a sketch before it. It isn't consumed, so
+        // any number of features may use it.
         let Some(target) = feature.operation.sketch() else {
             continue;
         };

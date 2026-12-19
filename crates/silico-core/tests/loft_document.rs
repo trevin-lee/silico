@@ -292,6 +292,26 @@ fn fewer_than_two_sections_or_more_than_a_thousand_are_refused() {
 }
 
 #[test]
+fn a_loft_of_150_sections_none_a_feature_lists_100_and_counts_them_all() {
+    // Each section's refusal goes through the gate's list, which makes the first 100 errors
+    // and counts the rest: 150 IDs of no feature, so 100 listed, from sections.0 in order,
+    // and 150 counted.
+    let ids: Vec<String> = (0..150).map(|k| format!("s{k:07}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let features = vec![loft("loft", "k0000001", None, &refs, true, false)];
+    let invalid = validate(&read(doc(&features).as_bytes()).unwrap()).unwrap_err();
+    assert_eq!(invalid.total(), 150);
+    assert_eq!(invalid.errors().len(), 100);
+    for (k, error) in invalid.errors().iter().enumerate() {
+        assert_eq!(error.parameter(), Some(format!("sections.{k}").as_str()));
+        assert_eq!(
+            error.message(),
+            format!("sections.{k} s{k:07} isn't the ID of any feature")
+        );
+    }
+}
+
+#[test]
 fn each_section_that_isnt_a_sketch_before_the_loft_once_is_refused_at_its_place() {
     let advice = "use the ID of a sketch before this feature";
     // Not any feature's ID.
