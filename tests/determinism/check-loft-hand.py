@@ -2,8 +2,8 @@
 
 Usage: python3 -I check-loft-hand.py <run.json>
 
-Each fixed loft (`loft_<row>`, tests/determinism/stress.cpp's kLoftRows) is built by the
-kernel's recipe (crates/silico-kernel/cpp/loft.h); its volume is checked here against a
+Each fixed loft (`loft_<row>`, tests/determinism/stress.cpp's kLoftRows and kLateLoftRows) is
+built by the kernel's recipe (crates/silico-kernel/cpp/loft.h); its volume is checked here against a
 value worked out without OCCT: a closed form, or for a ruled loft between parallel
 sections the mixed-area rule below, integrated in this file. A smoothed loft of two
 sections is the ruled one (OCCT rules a two-section loft), so it is held to the same value.
