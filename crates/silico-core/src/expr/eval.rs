@@ -5,6 +5,8 @@
 use std::f64::consts::PI;
 use std::fmt;
 
+use crate::document::{Angle, Length};
+
 use super::parse::{Form, Node, Op, Suffix};
 use super::print::print;
 use super::words::{DEGREES_PER_RADIAN, Function, Unit};
@@ -37,15 +39,25 @@ impl Quantity {
     }
 }
 
-/// As the refusals write it: `40 mm`, `3`, `0.49999999999999994`, `1e300 mm^2`.
+/// As the refusals write it (section 4's `{value}`): a length as the document writes a
+/// length, then ` mm` (`40 mm`); an angle likewise, then `°` (`30°`); a number with no
+/// unit as its shortest round trip (`0.49999999999999994`); anything else as its shortest
+/// round trip, then its unit (`1600 mm^2`). A length or an angle past what the document
+/// holds is its shortest round trip, then ` mm` or `°` (`1e31 mm`).
 impl fmt::Display for Quantity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&number(self.value))?;
-        let symbol = self.unit.symbol();
-        if !symbol.is_empty() {
-            write!(f, " {symbol}")?;
+        match self.unit {
+            Unit::LENGTH => match Length::rounded(self.value) {
+                Some(length) => write!(f, "{length} mm"),
+                None => write!(f, "{} mm", number(self.value)),
+            },
+            Unit::ANGLE => match Angle::rounded(self.value) {
+                Some(angle) => write!(f, "{angle}°"),
+                None => write!(f, "{}°", number(self.value)),
+            },
+            Unit::NONE => f.write_str(&number(self.value)),
+            unit => write!(f, "{} {}", number(self.value), unit.symbol()),
         }
-        Ok(())
     }
 }
 
@@ -101,7 +113,7 @@ pub(crate) enum Failure {
     },
     /// A negative base to an exponent that isn't whole, or zero to a negative one.
     PowerDomain {
-        base: f64,
+        base: Quantity,
         exponent: f64,
         column: usize,
     },
@@ -275,7 +287,7 @@ fn power(a: Quantity, b: Quantity, column: usize) -> Result<Quantity, Failure> {
     };
     if a.value < 0.0 && !whole(b.value) {
         return Err(Failure::PowerDomain {
-            base: a.value,
+            base: a,
             exponent: b.value,
             column,
         });
@@ -284,7 +296,7 @@ fn power(a: Quantity, b: Quantity, column: usize) -> Result<Quantity, Failure> {
     // which the column doesn't hold (Fable, 2026-12-17).
     if a.value == 0.0 && b.value < 0.0 {
         return Err(Failure::PowerDomain {
-            base: a.value,
+            base: a,
             exponent: b.value,
             column,
         });
