@@ -144,6 +144,19 @@ impl Primitive {
     /// a box's `dx` its `length`. A torus's tube wider than its ring is a fault only where
     /// each radius alone is valid.
     pub fn faults(&self, name: impl Fn(&'static str) -> &'static str) -> Vec<InvalidParameter> {
+        self.faults_where(name, |_| true)
+    }
+
+    /// [`faults`](Self::faults), but a fault that one value's check finds by reading
+    /// another (a cone's radius1 refused where radius2 is zero too) only where
+    /// `has_value(other)`: a document's field whose expression gave no value holds a 0 that
+    /// is no value at all (docs/design/m7.0-parameters.md, section 5.1). Each value's own
+    /// check runs whatever `has_value` says.
+    pub fn faults_where(
+        &self,
+        name: impl Fn(&'static str) -> &'static str,
+        has_value: impl Fn(&'static str) -> bool,
+    ) -> Vec<InvalidParameter> {
         let what = self.name();
         let mut faults = Vec::new();
         let length = |parameter: &'static str, value: f64| {
@@ -184,7 +197,7 @@ impl Primitive {
                         });
                     }
                 }
-                if radius1 == 0.0 && radius2 == 0.0 {
+                if radius1 == 0.0 && radius2 == 0.0 && has_value("radius2") {
                     let (radius1, radius2) = (name("radius1"), name("radius2"));
                     faults.push(InvalidParameter {
                         parameter: radius1,

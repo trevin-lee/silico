@@ -18,7 +18,7 @@ use super::model::{
     Document, Feature, HelixExtent, Operation, PadExtent, PocketExtent, TurnExtent,
 };
 use super::parameter::{ExpressionText, Parameter};
-use super::parameter_gate;
+use super::parameter_gate::{self, Known};
 use super::pattern::{LinearDistribution, PolarDistribution};
 use super::plane::PlaneMethod;
 use super::quantity::{Angle, Length, Proportion};
@@ -397,30 +397,113 @@ fn slot<'a>(operation: &'a mut Operation, path: &str) -> Option<Slot<'a>> {
     })
 }
 
-/// What a field's expression came to (section 4.3).
+/// What a field's expression came to (section 4.3). A refusal that would be costly to word
+/// (a name no parameter has, its candidates found among every parameter's name) or a cause
+/// (every parameter the expression read, found among every name) is kept as what makes it,
+/// so only those said are worded ([`broken`], [`cause`]): reach and the outline, which say
+/// none, and a gate that lists only so many, never pay for the rest.
 #[derive(Debug, Clone)]
 pub(crate) enum Outcome {
     /// Its value, rounded into the field, and its value before rounding, which a refusal of
-    /// the field's own range quotes, with the parameters it read: its cause, none if it read
-    /// none.
-    Settled { value: Held, cause: Option<String> },
+    /// the field's own range quotes, with the parameters it read ([`cause`]).
+    Settled { value: Held, quantity: Quantity },
     /// Refused, naming neither the feature nor the field: their caller's to add.
     Refused(Error),
+    /// It reads `name`, which no parameter has: refused as [`broken`] words it.
+    Broken { name: String },
     /// It reads a parameter that has no value, whose own refusal says why.
     Unread,
 }
 
 /// The document's parameters as the expressions of its features read them: every name, and
-/// the values worked out, by name.
-struct Values<'a> {
-    names: Vec<&'a str>,
-    known: BTreeSet<&'a str>,
-    values: BTreeMap<&'a str, Quantity>,
+/// the values the gate worked out, by name ([`Known`], the parameters' own), and the names
+/// as a set, to find one no parameter has.
+pub(crate) struct Values<'a> {
+    known: Known<'a>,
+    named: BTreeSet<&'a str>,
 }
 
 impl Scope for Values<'_> {
     fn names(&self) -> Vec<&str> {
-        self.names.clone()
+        self.known.names()
+    }
+
+    fn value(&self, name: &str) -> Option<Quantity> {
+        self.known.value(name)
+    }
+}
+
+/// `parameters` as features' expressions read them, `values` those worked out (those with
+/// none left out).
+pub(crate) fn scope<'a>(
+    parameters: &'a [Parameter],
+    values: &'a [(String, Quantity)],
+) -> Values<'a> {
+    let names = names(parameters);
+    Values {
+        named: names.iter().copied().collect(),
+        known: Known {
+            names,
+            values: values
+                .iter()
+                .map(|(name, value)| (name.as_str(), *value))
+                .collect(),
+        },
+    }
+}
+
+/// The refusal of `text`, an expression that reads `name`, which no parameter of `scope` has
+/// ([`Outcome::Broken`]): `reference_broken`, with the nearest names as candidates.
+pub(crate) fn broken(text: &str, name: &str, scope: &(impl Scope + ?Sized)) -> Error {
+    match Expression::parse(text) {
+        Ok(expression) => expression.broken(name, scope),
+        Err(error) => error,
+    }
+}
+
+/// The cause a refusal of a field `text`'s expression gave is told ([`Outcome::Settled`]):
+/// the expression, its value `quantity` before rounding, and the parameters it read over
+/// `scope`, with theirs (section 4.3's last row); none if it read none.
+pub(crate) fn cause(
+    text: &str,
+    quantity: Quantity,
+    scope: &(impl Scope + ?Sized),
+) -> Option<String> {
+    Expression::parse(text)
+        .ok()
+        .and_then(|expression| expression.cause_after(quantity, scope))
+}
+
+/// The parameters of `scope`, owned, for refusals worded after the document they came from
+/// is out of reach.
+#[derive(Debug, Default)]
+pub(crate) struct Owned {
+    names: Vec<String>,
+    values: BTreeMap<String, Quantity>,
+}
+
+impl Values<'_> {
+    pub(crate) fn owned(&self) -> Owned {
+        Owned {
+            names: self
+                .known
+                .names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+            values: self
+                .known
+                .values
+                .iter()
+                .map(|(&name, &value)| (name.to_owned(), value))
+                .collect(),
+        }
+    }
+}
+
+impl Scope for Owned {
+    fn names(&self) -> Vec<&str> {
+        self.names.iter().map(String::as_str).collect()
     }
 
     fn value(&self, name: &str) -> Option<Quantity> {
@@ -428,22 +511,9 @@ impl Scope for Values<'_> {
     }
 }
 
-/// What each expression of each of `document`'s features came to, over `values`, the
-/// parameters' values as the gate worked them out (those with none left out): a list for
+/// What each expression of each of `document`'s features came to, over `scope`: a list for
 /// each feature, in timeline order, each expression by its path, in the order of its paths.
-pub(crate) fn settle(
-    document: &Document,
-    values: &[(String, Quantity)],
-) -> Vec<Vec<(String, Outcome)>> {
-    let names = names(&document.parameters);
-    let scope = Values {
-        known: names.iter().copied().collect(),
-        names,
-        values: values
-            .iter()
-            .map(|(name, value)| (name.as_str(), *value))
-            .collect(),
-    };
+pub(crate) fn settle(document: &Document, scope: &Values<'_>) -> Vec<Vec<(String, Outcome)>> {
     document
         .features
         .iter()
@@ -451,7 +521,7 @@ pub(crate) fn settle(
             feature
                 .expressions
                 .iter()
-                .map(|(path, text)| (path.clone(), outcome(feature, path, text, &scope)))
+                .map(|(path, text)| (path.clone(), outcome(feature, path, text, scope)))
                 .collect()
         })
         .collect()
@@ -470,7 +540,7 @@ pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
         .zip(parameter_gate::evaluate(&document.parameters))
         .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
         .collect();
-    settle(document, &evaluated)
+    settle(document, &scope(&document.parameters, &evaluated))
         .into_iter()
         .map(|outcomes| {
             outcomes
@@ -478,7 +548,7 @@ pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
                 .map(|(path, outcome)| {
                     let value = match outcome {
                         Outcome::Settled { value, .. } => Some(value),
-                        Outcome::Refused(_) | Outcome::Unread => None,
+                        Outcome::Refused(_) | Outcome::Broken { .. } | Outcome::Unread => None,
                     };
                     (path, value)
                 })
@@ -489,19 +559,33 @@ pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
 
 /// `features` with each value `outcomes` gives (as [`settle`] gives them, in timeline order)
 /// in its field; none if no feature holds an expression. A field whose expression gave no
-/// value keeps the reader's 0, which the gate says nothing of.
+/// value keeps the reader's 0, which the gate neither refuses nor reads with another field
+/// (docs/design/m7.0-parameters.md, section 5.1); a value with no field to take it
+/// ([`FIELDS`] and the operation's fields out of step) is Silico's bug, its outcome made
+/// that refusal, never a 0 built silently.
 pub(crate) fn substituted(
     features: &[Feature],
-    outcomes: &[Vec<(String, Outcome)>],
+    outcomes: &mut [Vec<(String, Outcome)>],
 ) -> Option<Vec<Feature>> {
     if outcomes.iter().all(Vec::is_empty) {
         return None;
     }
     let mut features = features.to_vec();
-    for (feature, outcomes) in features.iter_mut().zip(outcomes) {
-        for (path, outcome) in outcomes {
-            if let Outcome::Settled { value, .. } = outcome {
-                set(&mut feature.operation, path, *value);
+    for (feature, outcomes) in features.iter_mut().zip(outcomes.iter_mut()) {
+        for (path, outcome) in outcomes.iter_mut() {
+            if let Outcome::Settled { value, .. } = outcome
+                && !set(&mut feature.operation, path, *value)
+            {
+                let type_name = feature.operation.type_name();
+                *outcome = Outcome::Refused(
+                    Error::new(
+                        ErrorCode::Internal,
+                        format!(
+                            "{path} of a {type_name} took an expression but has no field to hold its value"
+                        ),
+                    )
+                    .with_suggestion(crate::worker::SILICO_BUG),
+                );
             }
         }
     }
@@ -532,8 +616,10 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
         Err(error) => return Outcome::Refused(error),
     };
     let read = expression.names();
-    if let Some(name) = read.iter().find(|name| !scope.known.contains(*name)) {
-        return Outcome::Refused(expression.broken(name, scope));
+    if let Some(name) = read.iter().find(|name| !scope.named.contains(*name)) {
+        return Outcome::Broken {
+            name: (*name).to_owned(),
+        };
     }
     if read.iter().any(|name| scope.value(name).is_none()) {
         return Outcome::Unread;
@@ -546,7 +632,6 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
         Ok(settled) => settled,
         Err(error) => return Outcome::Refused(error),
     };
-    let cause = expression.cause_after(quantity, scope);
     let value = match settled {
         Settled::Length(length) => Held::Length(length),
         Settled::Angle(angle) => Held::Angle(angle),
@@ -568,7 +653,7 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
                         ),
                     )
                 };
-                return Outcome::Refused(match cause {
+                return Outcome::Refused(match expression.cause_after(quantity, scope) {
                     Some(cause) => error.with_cause(cause),
                     None => error,
                 });
@@ -585,7 +670,7 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
             );
         }
     };
-    Outcome::Settled { value, cause }
+    Outcome::Settled { value, quantity }
 }
 
 /// A length field's schema (docs/design/m7.0-parameters.md, section 11): a length, or an
@@ -665,5 +750,106 @@ impl JsonSchema for CountField {
             "description": "A count, or an expression giving a whole number with no unit.",
             "oneOf": [{"maximum": 1000, "minimum": 1, "type": "integer"}, expression]
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::Value as Json;
+
+    use super::super::{Document, schema_value_of};
+    use super::{FIELDS, Field};
+
+    /// Each place the document's schema offers an expression, as (feature type, path, kind):
+    /// each operation's form walked from the feature's own properties through the
+    /// definitions they name, an array's items at `*`.
+    fn offered() -> BTreeSet<(String, String, String)> {
+        fn walk(
+            node: &Json,
+            defs: &serde_json::Map<String, Json>,
+            of: &str,
+            path: &str,
+            depth: usize,
+            found: &mut BTreeSet<(String, String, String)>,
+        ) {
+            assert!(
+                depth < 32,
+                "{of} {path}: the schema nests past what a field does"
+            );
+            let at = |key: &str| {
+                if path.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{path}.{key}")
+                }
+            };
+            if let Some(reference) = node.get("$ref").and_then(Json::as_str) {
+                let name = reference.trim_start_matches("#/$defs/");
+                if name.ends_with("Field") {
+                    found.insert((of.to_owned(), path.to_owned(), name.to_owned()));
+                } else if let Some(def) = defs.get(name) {
+                    walk(def, defs, of, path, depth + 1, found);
+                }
+                return;
+            }
+            for key in ["oneOf", "anyOf", "allOf"] {
+                for branch in node.get(key).and_then(Json::as_array).into_iter().flatten() {
+                    walk(branch, defs, of, path, depth + 1, found);
+                }
+            }
+            if let Some(items) = node.get("items") {
+                walk(items, defs, of, &at("*"), depth + 1, found);
+            }
+            for (key, property) in node
+                .get("properties")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+            {
+                walk(property, defs, of, &at(key), depth + 1, found);
+            }
+        }
+        let schema = schema_value_of::<Document>();
+        let defs = schema["$defs"].as_object().unwrap();
+        let mut found = BTreeSet::new();
+        for form in defs["Feature"]["oneOf"].as_array().unwrap() {
+            let of = form["properties"]["type"]["const"].as_str().unwrap();
+            for (key, property) in form["properties"].as_object().unwrap() {
+                walk(property, defs, of, key, 0, &mut found);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_schema_offers_an_expression_exactly_where_the_reader_takes_one() {
+        // Two lists say which fields take an expression, the schema's attributes and
+        // `FIELDS`, the reader's: they must say the same, field for field and kind for kind.
+        let table: BTreeSet<(String, String, String)> = FIELDS
+            .iter()
+            .map(|&(of, path, kind)| {
+                let name = match kind {
+                    Field::Length => "LengthField",
+                    Field::Angle => "AngleField",
+                    Field::Proportion => "ProportionField",
+                    Field::Count => "CountField",
+                    Field::Number => "NumberField",
+                };
+                (of.to_owned(), path.to_owned(), name.to_owned())
+            })
+            .collect();
+        let offered = offered();
+        assert_eq!(
+            offered.difference(&table).collect::<Vec<_>>(),
+            Vec::<&(String, String, String)>::new(),
+            "offered by the schema, not taken by the reader"
+        );
+        assert_eq!(
+            table.difference(&offered).collect::<Vec<_>>(),
+            Vec::<&(String, String, String)>::new(),
+            "taken by the reader, not offered by the schema"
+        );
     }
 }

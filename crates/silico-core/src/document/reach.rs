@@ -1,15 +1,16 @@
 //! What an edit reaches (docs/design/m4.1-command-api.md, section 5; decision 28): the
 //! features whose own values it changed, compared by ID (their text, or a value one of their
 //! expressions works out to, so a parameter's edit reaches its readers: docs/design/
-//! m7.0-parameters.md, section 5.2), and every feature that uses one of them. A commit writes new fingerprints and solves for those only, and a check doesn't
-//! hold them to the fingerprints stored with them, which were measured from other inputs;
-//! every other feature keeps its stored record, and a rebuild that differs from it is drift.
+//! m7.0-parameters.md, section 5.2), and every feature that uses one of them. A commit
+//! writes new fingerprints and solves for those only, and a check doesn't hold them to the
+//! fingerprints stored with them, which were measured from other inputs; every other
+//! feature keeps its stored record, and a rebuild that differs from it is drift.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::field;
 use super::json::{self, Value};
-use super::model::as_written;
+use super::model::written_alike;
 use super::{Document, Feature, FeatureId};
 
 /// The document an edit was made from: read, or text that didn't read as one (a merge's
@@ -226,9 +227,7 @@ fn same_values(before: &Feature, after: &Feature) -> bool {
         fingerprint: _,
         expressions,
     } = before;
-    *expressions == after.expressions
-        && as_written(operation, expressions)
-            .canonically_eq(&as_written(&after.operation, &after.expressions))
+    written_alike(operation, expressions, &after.operation, &after.expressions)
         && *version == after.version
 }
 

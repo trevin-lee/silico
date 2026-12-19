@@ -1,6 +1,6 @@
 # M7 – Parameters and expressions
 
-**Status: a plan, its decisions taken (Fable, 2026-12-14, under the maintainer's standing brief; *Decisions* and *Decided* below).** Fable chose parameters and expressions as the milestone after M6. M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, after them. The first step after this plan is M7.0, `docs/design/m7.0-parameters.md`, which settles the expression language and the format from the decisions below as taken. Its sources:
+**Status: a plan, its decisions taken (Fable, 2026-12-14, under the maintainer's standing brief; *Decisions* and *Decided* below).** Fable chose parameters and expressions as the milestone after M6. M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, after them (2026-12-19); M7.4 onward waits on it, as ROADMAP.md requires. The first step after this plan is M7.0, `docs/design/m7.0-parameters.md`, which settles the expression language and the format from the decisions below as taken. Its sources:
 
 - **docs/ports/expressions.md,** this plan's port note: FreeCAD 1.1.3's `App::Expression`, its units, VarSet and the spreadsheet's aliases, sketch constraints bound to expressions, their fixes by hash, the tests to port, and edge cases probed in FreeCAD 1.1.3.
 - **docs/ux/solidworks.md §8** (*Equations and global variables*) and **docs/ux/fusion.md** (*Parameters*), written from SOLIDWORKS 2027's and Fusion's help in this plan's PR, each line with its page.
@@ -49,7 +49,7 @@ The core before the app, as every milestone since M4: the language alone first, 
 
 ## Steps
 
-Each step is one branch and one PR. A capability lands as a command, with its contract snapshot (and so on MCP), before the UI that uses it. Every step waits for M7.0 (merged, #695). M7.1, the language alone, M7.2, parameters in the document, and M7.3, expressions in feature fields, are built ahead of M6's milestone review (Fable, 2026-12-17).
+Each step is one branch and one PR. A capability lands as a command, with its contract snapshot (and so on MCP), before the UI that uses it. Every step waits for M7.0 (merged, #695). M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, after them (2026-12-19); M7.4 onward waits on it (this plan's decisions are taken).
 
 | Step | Needs | Builds | Done when |
 |---|---|---|---|
@@ -67,7 +67,7 @@ Each step is one branch and one PR. A capability lands as a command, with its co
 
 ## What earlier milestones leave
 
-- **The format reserves strings for expressions** (m2.1, decided 2026-10-14). Lengths, angles, and proportions refuse a string, saying "strings are reserved for expressions, which this Silico doesn't read yet" (`document/decode.rs`, `length_value`, `angle`, `proportion`), and the schema says the same (`quantity.rs`). Counts and sketch coordinates refuse a string as a wrong kind, with no such words. M7.3 turns the reservation into the reading for features' fields (built); sketch dimensions keep it until M7.4.
+- **The format reserves strings for expressions** (m2.1, decided 2026-10-14). Lengths, angles, and proportions refused a string, saying "strings are reserved for expressions, which this Silico doesn't read yet", and the schema said the same (`quantity.rs`). M7.3 turned the reservation into the reading for features' fields (built: a string that isn't an expression is refused in section 4.1's words by kind, and the schema's words are gone); a sketch dimension keeps the reservation's refusal until M7.4 (`document/decode.rs`, `sketch_length`, `sketch_angle`, `StringsReserved::Yes`), and sketch coordinates refuse a string as a wrong kind.
 - **Values are fixed-point.** A length is whole nanometres (`Length(i64)`), an angle whole nanodegrees, a proportion billionths, each read from its text without a float. A sketch's stored coordinates are f64, compared bit for bit (M3.4). An expression's f64 result needs one rounding to reach a field, which FreeCAD never needed (expressions.md, observation 5).
 - **Undo assumes a fixed header.** `write.rs`'s `head()` writes the header once (`OnceLock`), and the undo stack assembles each state from it and the features' texts (`undo.rs`). A `parameters` block in the header breaks that: M7.2 fixes it.
 - **The sketch solve's key hashes text** (`recompute.rs`, `sketch_key`: the sketch's canonical text). A dimension written `"=w / 2"` would keep its key when `w` changes, and an old solve would be taken. M7.4 hashes the evaluated values.

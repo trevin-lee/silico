@@ -436,9 +436,7 @@ impl Feature {
             expressions,
         } = self;
         *id == other.id
-            && *expressions == other.expressions
-            && as_written(operation, expressions)
-                .canonically_eq(&as_written(&other.operation, &other.expressions))
+            && written_alike(operation, expressions, &other.operation, &other.expressions)
             && *version == other.version
             && *name == other.name
             && *suppressed == other.suppressed
@@ -447,10 +445,23 @@ impl Feature {
     }
 }
 
+/// Whether two operations, each with the expressions its feature keeps, are written alike:
+/// the same expressions at the same fields, and every other value equal
+/// ([`Operation::canonically_eq`]), whatever the gate worked the expressions out to.
+pub(crate) fn written_alike(
+    operation: &Operation,
+    expressions: &BTreeMap<String, String>,
+    other: &Operation,
+    other_expressions: &BTreeMap<String, String>,
+) -> bool {
+    expressions == other_expressions
+        && as_written(operation, expressions).canonically_eq(&as_written(other, other_expressions))
+}
+
 /// `operation` as its text writes it: each field `expressions` holds an expression for at
 /// 0, as the reader leaves it, whether the gate has worked it out or not
 /// ([`field::unset`](super::field::unset)); borrowed as it is where there's none.
-pub(crate) fn as_written<'a>(
+fn as_written<'a>(
     operation: &'a Operation,
     expressions: &BTreeMap<String, String>,
 ) -> Cow<'a, Operation> {

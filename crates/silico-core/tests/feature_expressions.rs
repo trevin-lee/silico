@@ -397,6 +397,277 @@ fn a_field_reading_a_refused_parameter_says_nothing_of_its_own_nor_of_its_featur
     assert_eq!(at, [("p0000001", "extent.length"), ("k7f2qx3m", "length")]);
 }
 
+// A feature with an expression that gave no value still says every refusal that doesn't
+// read that field (Fable's ruling of 2026-12-19, section 5.1): only the field's own, and
+// the two joint checks that would read its 0 with another field, are left unsaid.
+
+/// `width`, a length of 40.
+const WIDTH: &str = r#"{"name": "width", "kind": "length", "value": 40}"#;
+/// `r`, a length whose expression reads a name no parameter has: refused, with no value.
+const R_REFUSED: &str = r#"{"name": "r", "kind": "length", "value": "=zz"}"#;
+/// `n`, a number of 5.
+const N5: &str = r#"{"name": "n", "kind": "number", "value": 5}"#;
+
+/// Each refusal as (code, feature, parameter, message, cause).
+fn listed(errors: &[Error]) -> Vec<(ErrorCode, String, String, String, Option<String>)> {
+    errors
+        .iter()
+        .map(|e| {
+            (
+                e.code(),
+                e.feature().unwrap_or("").to_owned(),
+                e.parameter().unwrap_or("").to_owned(),
+                e.message().to_owned(),
+                e.cause().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+/// The parameter `r`'s refusal, as the gate gives it.
+fn r_refused(error: &Error) {
+    assert_eq!(
+        (error.code(), error.feature(), error.parameter()),
+        (ErrorCode::ReferenceBroken, None, Some("parameters.r.value")),
+        "{error:#?}"
+    );
+}
+
+/// A box `b0000001` of the fields given (as written).
+fn a_box(position: &str, length: &str, width: &str, height: &str) -> String {
+    format!(
+        r#"{{"id": "b0000001", "type": "box", "v": 1, "name": "B", "position": {position}, "length": {length}, "width": {width}, "height": {height}}}"#
+    )
+}
+
+#[test]
+fn a_box_whose_length_reads_no_parameter_still_says_its_widths_and_positions_refusals() {
+    let errors = refused(&[WIDTH], &[a_box("[0, 0, 0]", "\"=widht\"", "0", "1")]);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    assert_eq!(
+        (errors[0].code(), errors[0].feature(), errors[0].parameter()),
+        (ErrorCode::ReferenceBroken, Some("b0000001"), Some("length"))
+    );
+    assert_eq!(errors[0].candidates(), ["width"]);
+    assert_eq!(
+        listed(&errors[1..]),
+        [(
+            ErrorCode::InvalidInput,
+            "b0000001".to_owned(),
+            "width".to_owned(),
+            "box width must be a length above 1e-7 mm and at most 1e6 mm (a kilometre), got 0"
+                .to_owned(),
+            None
+        )]
+    );
+    // Placed past a kilometre too: a third refusal, at position.0.
+    let errors = refused(
+        &[WIDTH],
+        &[a_box("[2000000, 0, 0]", "\"=widht\"", "0", "1")],
+    );
+    let at: Vec<_> = errors.iter().map(|e| e.parameter().unwrap_or("")).collect();
+    assert_eq!(at, ["length", "position.0", "width"], "{errors:#?}");
+}
+
+#[test]
+fn a_two_sided_pad_whose_length_reads_no_parameter_still_says_length2s_refusal_with_its_cause() {
+    let features = vec![
+        rectangle("s0000001", "xy", [0.0, 0.0], 10.0, 10.0),
+        pad(
+            "p0000001",
+            None,
+            "s0000001",
+            r#"{"type": "two_sides", "length": "=widht", "length2": "=width - 40"}"#,
+        ),
+    ];
+    let errors = refused(&[WIDTH], &features);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    assert_eq!(
+        (errors[0].code(), errors[0].parameter()),
+        (ErrorCode::ReferenceBroken, Some("extent.length"))
+    );
+    assert_eq!(
+        (errors[1].code(), errors[1].parameter(), errors[1].cause()),
+        (
+            ErrorCode::InvalidInput,
+            Some("extent.length2"),
+            Some("\"=width - 40\" is 0 mm, from width = 40 mm")
+        )
+    );
+    assert!(
+        errors[1].message().ends_with("got 0"),
+        "{}",
+        errors[1].message()
+    );
+}
+
+/// A cone `c0000001` of the fields given (as written).
+fn a_cone(radius1: &str, radius2: &str, height: &str) -> String {
+    format!(
+        r#"{{"id": "c0000001", "type": "cone", "v": 1, "name": "C", "position": [0, 0, 0], "radius1": {radius1}, "radius2": {radius2}, "height": {height}}}"#
+    )
+}
+
+#[test]
+fn a_cone_with_a_radius_of_no_value_isnt_refused_for_both_radii_zero_but_its_height_is() {
+    // radius2 has no value: the both-zero fault, named at radius1, reads it, so isn't run.
+    let errors = refused(&[R_REFUSED], &[a_cone("0", "\"=r\"", "10")]);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    r_refused(&errors[0]);
+    let errors = refused(&[R_REFUSED], &[a_cone("0", "\"=r\"", "0")]);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    r_refused(&errors[0]);
+    assert_eq!(
+        listed(&errors[1..]),
+        [(
+            ErrorCode::InvalidInput,
+            "c0000001".to_owned(),
+            "height".to_owned(),
+            "cone height must be a length above 1e-7 mm and at most 1e6 mm (a kilometre), got 0"
+                .to_owned(),
+            None
+        )]
+    );
+    // Mirrored: the fault is at radius1, which has no value itself.
+    let errors = refused(&[R_REFUSED], &[a_cone("\"=r\"", "0", "10")]);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    r_refused(&errors[0]);
+}
+
+/// A 10 × 10 square padded 10, a sketch of one point at (5, 5), and a hole there through
+/// all, `diameter` and `head` as written.
+fn drilled(diameter: &str, head: &str, extent: &str) -> Vec<String> {
+    let mut features = padded("10");
+    features.push(crate::holes::at("s0000002", "xy", &[[5.0, 5.0]]));
+    features.push(crate::holes::hole(
+        "h0000001", "p0000001", "s0000002", diameter, head, extent,
+    ));
+    features
+}
+
+#[test]
+fn a_hole_whose_diameter_has_no_value_says_its_heads_own_refusals_but_not_its_width() {
+    let through = crate::holes::through(false);
+    let errors = refused(
+        &[R_REFUSED],
+        &drilled("\"=r\"", &crate::holes::counterbore("8", "0"), &through),
+    );
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    r_refused(&errors[0]);
+    assert_eq!(
+        (errors[1].feature(), errors[1].parameter()),
+        (Some("h0000001"), Some("head.depth"))
+    );
+    assert!(
+        errors[1].message().ends_with("got 0"),
+        "{}",
+        errors[1].message()
+    );
+    // A counterbore 0 across is held to the hole's diameter, which has no value: unsaid.
+    let errors = refused(
+        &[R_REFUSED],
+        &drilled("\"=r\"", &crate::holes::counterbore("0", "3"), &through),
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    r_refused(&errors[0]);
+}
+
+#[test]
+fn a_polar_patterns_count_not_whole_still_says_its_angles_refusal() {
+    let errors = refused(&[N5], &ring("400", "\"=n / 2\""));
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    assert_eq!(errors[0].parameter(), Some("count"));
+    assert!(
+        errors[0]
+            .message()
+            .contains("is 2.5, and count is a count: a whole number"),
+        "{}",
+        errors[0].message()
+    );
+    assert_eq!(errors[1].parameter(), Some("distribution.angle"));
+    assert!(
+        errors[1].message().ends_with("got 400°"),
+        "{}",
+        errors[1].message()
+    );
+}
+
+/// A linear pattern `l0000001` of the pad, its directions as written.
+fn lined(directions: &str) -> Vec<String> {
+    let mut features = padded("10");
+    features.push(format!(
+        r#"{{"id": "e0000001", "type": "linear_pattern", "v": 1, "name": "Row", "base": "p0000001", "copies": {{"type": "solid"}}, "directions": [{directions}], "skip": []}}"#
+    ));
+    features
+}
+
+/// One direction along `along`, spaced `length`, `count` instances (each as written).
+fn spaced(along: &str, length: &str, count: &str) -> String {
+    format!(
+        r#"{{"along": "{along}", "reversed": false, "distribution": {{"type": "spacing", "length": {length}}}, "count": {count}}}"#
+    )
+}
+
+#[test]
+fn a_linear_patterns_count_not_whole_still_says_its_lengths_refusal_and_nothing_of_its_reach() {
+    let errors = refused(&[N5], &lined(&spaced("x", "-5", "\"=n / 2\"")));
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    assert_eq!(errors[0].parameter(), Some("directions.0.count"));
+    assert_eq!(
+        errors[1].parameter(),
+        Some("directions.0.distribution.length")
+    );
+    assert!(
+        errors[1].message().ends_with("got -5"),
+        "{}",
+        errors[1].message()
+    );
+}
+
+#[test]
+fn checks_that_read_a_field_of_no_value_with_another_say_nothing() {
+    // Each joint check whose fields are each valid but the one with no value: only the
+    // parameter's refusal is said.
+    let alone = |features: Vec<String>| {
+        let errors = refused(&[R_REFUSED, N5], &features);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        r_refused(&errors[0]);
+    };
+    // A torus's tube against its ring.
+    alone(vec![format!(
+        r#"{{"id": "t0000001", "type": "torus", "v": 1, "name": "T", "position": [0, 0, 0], "radius1": "=r", "radius2": 5}}"#
+    )]);
+    // A two-sided pad's whole length.
+    alone(vec![
+        rectangle("s0000001", "xy", [0.0, 0.0], 10.0, 10.0),
+        pad(
+            "p0000001",
+            None,
+            "s0000001",
+            r#"{"type": "two_sides", "length": "=r", "length2": 999999}"#,
+        ),
+    ]);
+    // A linear pattern's instances, counts multiplied.
+    alone(lined(&format!(
+        "{}, {}",
+        spaced("x", "1", "\"=r / 1 mm\""),
+        spaced("y", "1", "2000")
+    )));
+    // A polar pattern's angle against its count.
+    alone(ring("\"=r / 1 mm * 1 deg\"", "500"));
+    // A helix's turns, from its pitch.
+    alone(vec![
+        crate::sweeps::empty_sketch("s0000001", "S", "xz"),
+        r#"{"id": "x0000001", "type": "helix", "v": 1, "name": "X", "sketch": "s0000001", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": "=r", "height": 20, "reversed": false}, "hand": "right"}"#.to_owned(),
+    ]);
+    // A blind hole's section, with a counterbore.
+    alone(drilled(
+        "2",
+        &crate::holes::counterbore("4", "1"),
+        &crate::holes::flat("\"=r\"", false),
+    ));
+}
+
 // The reader's refusals of strings (section 4.1).
 
 /// The reader's refusal of `text`.
@@ -767,6 +1038,77 @@ fn set_field_takes_an_expression_and_a_number_each_given_back_as_written() {
             "length is a string, not a length in millimetres or an expression"
         )
     );
+}
+
+#[test]
+fn a_fields_expression_is_undone_and_redone_byte_for_byte_and_worked_out_at_each_state() {
+    // FreeCAD's testIssue4649, a binding kept through undo and redo (src/Mod/Test/
+    // Document.py:1765), at a feature's field: an expression set, then replaced by a
+    // number, each state given back exactly, and `=w` worked out to w's 40 mm again.
+    let f = opened(BLOCK_W);
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    let text = |f: &Opened| {
+        let response = answer(f.sessions.text(&f.id, None));
+        (
+            response.result.unwrap().text,
+            response.session.unwrap().revision,
+        )
+    };
+    let (first, _) = text(&f);
+    let mut after_each = Vec::new();
+    for (field, value) in [("width", r#""=w / 2""#), ("length", "41")] {
+        answer(f.sessions.set_field(
+            &f.id,
+            f.revision(),
+            id("k7f2qx3m"),
+            field.to_owned(),
+            node(value),
+        ))
+        .result
+        .unwrap();
+        after_each.push(text(&f).0);
+    }
+    let (middle, last) = (after_each[0].clone(), after_each[1].clone());
+    assert!(middle.contains(r#""length": "=w","#), "{middle}");
+    assert!(middle.contains(r#""width": "=w / 2","#), "{middle}");
+    assert!(last.contains(r#""length": 41,"#), "{last}");
+    assert!(last.contains(r#""width": "=w / 2","#), "{last}");
+    let (_, mut revision) = text(&f);
+    // The box's length and width as the gate works them out.
+    let sizes = |text: &str| match &taken_text(text).document().features[0].operation {
+        Operation::Box { length, width, .. } => (length.to_string(), width.to_string()),
+        other => panic!("{other:?}"),
+    };
+    let states = [
+        (first.clone(), ("40".to_owned(), "20".to_owned())),
+        (middle.clone(), ("40".to_owned(), "20".to_owned())),
+        (last.clone(), ("41".to_owned(), "20".to_owned())),
+    ];
+    for back in [1, 0] {
+        answer(f.sessions.undo(&f.id, revision, None))
+            .result
+            .unwrap();
+        let (now, after) = text(&f);
+        assert_eq!(now, states[back].0, "undone to {back}");
+        assert_eq!(sizes(&now), states[back].1, "undone to {back}");
+        assert!(after > revision);
+        revision = after;
+    }
+    for forward in [1, 2] {
+        answer(f.sessions.redo(&f.id, revision, None))
+            .result
+            .unwrap();
+        let (now, after) = text(&f);
+        assert_eq!(now, states[forward].0, "redone to {forward}");
+        assert_eq!(sizes(&now), states[forward].1, "redone to {forward}");
+        assert!(after > revision);
+        revision = after;
+    }
+}
+
+/// `text`, as the gate passes it.
+fn taken_text(text: &str) -> Checked {
+    Checked::new(read(text.as_bytes()).unwrap()).unwrap_or_else(|e| panic!("{:#?}", e.errors()))
 }
 
 #[test]

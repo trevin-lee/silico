@@ -188,10 +188,10 @@ fn parameter_value(node: Node, kind: ParameterKind, path: &str) -> Result<Parame
     };
     match kind {
         ParameterKind::Length => {
-            length_value(&node, None, path, Reserved::No).map(ParameterValue::Length)
+            length_value(&node, None, path, StringsReserved::No).map(ParameterValue::Length)
         }
         ParameterKind::Angle => {
-            angle_value(&node, None, path, Reserved::No).map(ParameterValue::Angle)
+            angle_value(&node, None, path, StringsReserved::No).map(ParameterValue::Angle)
         }
         ParameterKind::Number => Decimal::parse(text)
             .map(ParameterValue::Number)
@@ -730,7 +730,7 @@ fn lengths<const N: usize>(
     for (i, (length, item)) in lengths.iter_mut().zip(items).enumerate() {
         let path = format!("{name}.{i}");
         no_expression(feature, &path, item, MEASURED)?;
-        *length = length_value(item, feature, &path, Reserved::No)?;
+        *length = length_value(item, feature, &path, StringsReserved::No)?;
     }
     Ok(lengths)
 }
@@ -1575,25 +1575,25 @@ fn length(fields: &mut Fields, key: &str) -> Result<Length, Error> {
 /// [`length`] of `node`, named `parameter`.
 fn feature_length(node: &Node, feature: Option<&str>, parameter: &str) -> Result<Length, Error> {
     expression_string(feature, parameter, node, Field::Length)?;
-    length_value(node, feature, parameter, Reserved::No)
+    length_value(node, feature, parameter, StringsReserved::No)
 }
 
 /// Whether a field's refusal of a string says strings are reserved for expressions: a
 /// sketch's dimension's, until it takes one (M7.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reserved {
+enum StringsReserved {
     Yes,
     No,
 }
 
-impl Reserved {
+impl StringsReserved {
     /// What its refusal of a string suggests, `write` and its example first.
     fn suggestion(self, write: String) -> String {
         match self {
-            Reserved::Yes => format!(
+            StringsReserved::Yes => format!(
                 "{write}: strings are reserved for expressions, which this Silico doesn't read yet"
             ),
-            Reserved::No => write,
+            StringsReserved::No => write,
         }
     }
 }
@@ -1673,7 +1673,7 @@ fn length_value(
     node: &Node,
     feature: Option<&str>,
     parameter: &str,
-    reserved: Reserved,
+    reserved: StringsReserved,
 ) -> Result<Length, Error> {
     let Value::Number(text) = &node.value else {
         if let Value::String(_) = &node.value {
@@ -2261,13 +2261,23 @@ fn coordinate(fields: &mut Fields, key: &str) -> Result<Coordinate, Error> {
 /// A length inside a sketch, named by its dotted field (`constraints.g4h5j6k7.value`).
 fn sketch_length(fields: &mut Fields, key: &str) -> Result<Length, Error> {
     let node = fields.take(key)?;
-    length_value(&node, fields.feature(), &fields.name(key), Reserved::Yes)
+    length_value(
+        &node,
+        fields.feature(),
+        &fields.name(key),
+        StringsReserved::Yes,
+    )
 }
 
 /// An angle inside a sketch, named by its dotted field (`constraints.g4h5j6k7.value`).
 fn sketch_angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
     let node = fields.take(key)?;
-    angle_value(&node, fields.feature(), &fields.name(key), Reserved::Yes)
+    angle_value(
+        &node,
+        fields.feature(),
+        &fields.name(key),
+        StringsReserved::Yes,
+    )
 }
 
 /// A feature's angle that takes an expression, as [`length`] reads a length.
@@ -2275,14 +2285,14 @@ fn angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
     let node = fields.take(key)?;
     let (feature, name) = (fields.feature(), fields.name(key));
     expression_string(feature, &name, &node, Field::Angle)?;
-    angle_value(&node, feature, &name, Reserved::No)
+    angle_value(&node, feature, &name, StringsReserved::No)
 }
 
 fn angle_value(
     node: &Node,
     feature: Option<&str>,
     name: &str,
-    reserved: Reserved,
+    reserved: StringsReserved,
 ) -> Result<Angle, Error> {
     let Value::Number(text) = &node.value else {
         if let Value::String(_) = &node.value {

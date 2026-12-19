@@ -528,12 +528,12 @@ fn formatted(
 /// The document's outline, for reading and for `git diff` (`silico show`): its parameters
 /// first, if it has any, after a line `parameters`, one to a line, each with its note on the
 /// line after (docs/design/m7.0-parameters.md, section 6.4, [`parameter_lines`]); then one
-/// line per feature, in timeline order, saying what it is, its values as the file writes them
-/// (an expression quoted, with its value after it in parentheses, or `?` if it has none,
-/// section 6.4), and its fingerprint, if stored; its note, if any, on the line after; for a sketch, its
-/// points, curves, and constraints after that, a line each as the file writes them, and
-/// for a fillet or chamfer, its edges, a line each; and the bodies the timeline ends
-/// with. Nothing is aligned in columns, so an edit to one feature, one of a sketch's
+/// line per feature, in timeline order, saying what it is, its values as the file writes
+/// them (an expression quoted, with its value after it in parentheses, or `?` if it has
+/// none, section 6.4), and its fingerprint, if stored; its note, if any, on the line after;
+/// for a sketch, its points, curves, and constraints after that, a line each as the file
+/// writes them, and for a fillet or chamfer, its edges, a line each; and the bodies the
+/// timeline ends with. Nothing is aligned in columns, so an edit to one feature, one of a sketch's
 /// elements, or one edge, changes its lines alone.
 pub fn outline(document: &Document) -> String {
     // Every field taken apart, so one added to a document or a feature is a compile error
@@ -567,7 +567,7 @@ pub fn outline(document: &Document) -> String {
         // A field's value as the file writes it, or its expression, quoted, and its value
         // in parentheses, `(?)` if it has none (docs/design/m7.0-parameters.md, section
         // 6.4).
-        let v = |path: &str, plain: String| match expressions.get(path) {
+        let shown = |path: &str, plain: String| match expressions.get(path) {
             None => plain,
             Some(text) => {
                 let value = settled
@@ -586,9 +586,9 @@ pub fn outline(document: &Document) -> String {
             if *suppressed { "suppressed " } else { "" },
             operation.type_name()
         );
-        let values = values(operation, &v);
-        if !values.is_empty() {
-            let _ = write!(out, " {values}");
+        let written = values(operation, &shown);
+        if !written.is_empty() {
+            let _ = write!(out, " {written}");
         }
         if let Some(fingerprint) = fingerprint {
             let _ = write!(out, " | {}", measures(fingerprint));
@@ -637,14 +637,14 @@ pub fn outline(document: &Document) -> String {
                 ));
                 values.push(format!(
                     "distribution.length {}",
-                    v(
+                    shown(
                         &format!("directions.{i}.distribution.length"),
                         direction.distribution.length().to_string()
                     )
                 ));
                 values.push(format!(
                     "count {}",
-                    v(
+                    shown(
                         &format!("directions.{i}.count"),
                         direction.count.to_string()
                     )
@@ -726,17 +726,17 @@ fn parameter_lines(out: &mut String, parameters: &[document::Parameter]) {
 }
 
 /// A feature's values, as the file names and writes them, each that takes an expression as
-/// `v` gives it, by its path and its number as the file writes it.
-fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
+/// `shown` gives it, by its path and its number as the file writes it.
+fn values(operation: &Operation, shown: &dyn Fn(&str, String) -> String) -> String {
     let at = |p: &document::Position| {
         format!(
             "at ({}, {}, {})",
-            v("position.0", p[0].to_string()),
-            v("position.1", p[1].to_string()),
-            v("position.2", p[2].to_string())
+            shown("position.0", p[0].to_string()),
+            shown("position.1", p[1].to_string()),
+            shown("position.2", p[2].to_string())
         )
     };
-    let l = |path: &str, length: &document::Length| v(path, length.to_string());
+    let length_shown = |path: &str, length: &document::Length| shown(path, length.to_string());
     match operation {
         Operation::Box {
             position,
@@ -745,9 +745,9 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             height,
         } => format!(
             "length {}, width {}, height {}, {}",
-            l("length", length),
-            l("width", width),
-            l("height", height),
+            length_shown("length", length),
+            length_shown("width", width),
+            length_shown("height", height),
             at(position)
         ),
         Operation::Cylinder {
@@ -756,12 +756,16 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             height,
         } => format!(
             "radius {}, height {}, {}",
-            l("radius", radius),
-            l("height", height),
+            length_shown("radius", radius),
+            length_shown("height", height),
             at(position)
         ),
         Operation::Sphere { position, radius } => {
-            format!("radius {}, {}", l("radius", radius), at(position))
+            format!(
+                "radius {}, {}",
+                length_shown("radius", radius),
+                at(position)
+            )
         }
         Operation::Cone {
             position,
@@ -770,9 +774,9 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             height,
         } => format!(
             "radius1 {}, radius2 {}, height {}, {}",
-            l("radius1", radius1),
-            l("radius2", radius2),
-            l("height", height),
+            length_shown("radius1", radius1),
+            length_shown("radius2", radius2),
+            length_shown("height", height),
             at(position)
         ),
         Operation::Torus {
@@ -781,8 +785,8 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             radius2,
         } => format!(
             "radius1 {}, radius2 {}, {}",
-            l("radius1", radius1),
-            l("radius2", radius2),
+            length_shown("radius1", radius1),
+            length_shown("radius2", radius2),
             at(position)
         ),
         Operation::Fuse { base, tool }
@@ -802,12 +806,12 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
         },
         // Its edges follow, a line each.
         Operation::Fillet { base, radius, .. } => {
-            format!("base {base}, radius {}", l("radius", radius))
+            format!("base {base}, radius {}", length_shown("radius", radius))
         }
         Operation::Chamfer { base, size, .. } => {
             format!(
                 "base {base}, size.distance {}",
-                l("size.distance", &size.distance)
+                length_shown("size.distance", &size.distance)
             )
         }
         // Its faces follow, a line each.
@@ -819,7 +823,7 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             ..
         } => format!(
             "base {base}, thickness {}, direction {}, join {}",
-            l("thickness", thickness),
+            length_shown("thickness", thickness),
             direction.as_str(),
             join.as_str()
         ),
@@ -833,7 +837,7 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
         } => {
             let mut values = vec![
                 format!("base {base}"),
-                format!("angle {}", v("angle", angle.to_string())),
+                format!("angle {}", shown("angle", angle.to_string())),
             ];
             if neutral.name().is_none() {
                 values.push(format!("neutral {}", neutral.as_str()));
@@ -869,7 +873,7 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
                         document::ExtentValue::Reversed(reversed) => reversed.to_string(),
                         document::ExtentValue::Turns(turns) => turns.to_string(),
                     };
-                    values.push(format!("{path} {}", v(&path, plain)));
+                    values.push(format!("{path} {}", shown(&path, plain)));
                 }
             }
             if let Operation::Helix { hand, .. } | Operation::HelixCut { hand, .. } = operation {
@@ -933,9 +937,9 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             values.push(format!("distribution {}", distribution.type_name()));
             values.push(format!(
                 "distribution.angle {}",
-                v("distribution.angle", distribution.angle().to_string())
+                shown("distribution.angle", distribution.angle().to_string())
             ));
-            values.push(format!("count {}", v("count", count.to_string())));
+            values.push(format!("count {}", shown("count", count.to_string())));
             values.join(", ")
         }
         Operation::Mirror {
@@ -962,7 +966,7 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
                     }
                     values.push(format!(
                         "method.distance {}",
-                        l("method.distance", distance)
+                        length_shown("method.distance", distance)
                     ));
                 }
                 document::PlaneMethod::Angle { from, hinge, angle } => {
@@ -974,12 +978,12 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
                     }
                     values.push(format!(
                         "method.angle {}",
-                        v("method.angle", angle.to_string())
+                        shown("method.angle", angle.to_string())
                     ));
                 }
                 document::PlaneMethod::ThreePoints { .. } => {}
                 document::PlaneMethod::NormalToEdge { at, .. } => {
-                    values.push(format!("method.at {}", v("method.at", at.to_string())));
+                    values.push(format!("method.at {}", shown("method.at", at.to_string())));
                 }
             }
             values.push(format!("reversed {reversed}"));
@@ -996,18 +1000,27 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
             let mut values = vec![
                 format!("base {base}"),
                 format!("sketch {sketch}"),
-                format!("diameter {}", l("diameter", diameter)),
+                format!("diameter {}", length_shown("diameter", diameter)),
                 format!("head {}", head.type_name()),
             ];
             match *head {
                 document::HoleHead::None => {}
                 document::HoleHead::Counterbore { diameter, depth } => {
-                    values.push(format!("head.diameter {}", l("head.diameter", &diameter)));
-                    values.push(format!("head.depth {}", l("head.depth", &depth)));
+                    values.push(format!(
+                        "head.diameter {}",
+                        length_shown("head.diameter", &diameter)
+                    ));
+                    values.push(format!("head.depth {}", length_shown("head.depth", &depth)));
                 }
                 document::HoleHead::Countersink { diameter, angle } => {
-                    values.push(format!("head.diameter {}", l("head.diameter", &diameter)));
-                    values.push(format!("head.angle {}", v("head.angle", angle.to_string())));
+                    values.push(format!(
+                        "head.diameter {}",
+                        length_shown("head.diameter", &diameter)
+                    ));
+                    values.push(format!(
+                        "head.angle {}",
+                        shown("head.angle", angle.to_string())
+                    ));
                 }
             }
             values.push(format!("extent {}", extent.type_name()));
@@ -1015,12 +1028,15 @@ fn values(operation: &Operation, v: &dyn Fn(&str, String) -> String) -> String {
                 depth, drill_point, ..
             } = *extent
             {
-                values.push(format!("extent.depth {}", l("extent.depth", &depth)));
+                values.push(format!(
+                    "extent.depth {}",
+                    length_shown("extent.depth", &depth)
+                ));
                 values.push(format!("extent.drill_point {}", drill_point.type_name()));
                 if let document::DrillPoint::Angle { angle, depth_to } = drill_point {
                     values.push(format!(
                         "extent.drill_point.angle {}",
-                        v("extent.drill_point.angle", angle.to_string())
+                        shown("extent.drill_point.angle", angle.to_string())
                     ));
                     values.push(format!("extent.drill_point.depth_to {}", depth_to.as_str()));
                 }

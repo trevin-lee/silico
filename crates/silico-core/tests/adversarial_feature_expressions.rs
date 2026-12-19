@@ -815,6 +815,57 @@ fn two_thousand_boxes_reading_a_thousand_parameters_are_gated_outlined_and_reach
     assert!(!outlined.contains("(?)"));
 }
 
+/// The robustness review's proof (#749, round 1): 2,000 boxes whose every field reads a
+/// name none of a thousand parameters has, each name as long as theirs. Each refusal's
+/// candidates are found among every name only where it's listed, and reach and the
+/// outline, which list none, never find them: before, every such name was measured
+/// against every parameter's on each gate, outline, and reach (8.8 s to gate 18,000 of
+/// them in a release build, against 0.11 s for known names).
+#[test]
+fn two_thousand_boxes_reading_names_no_parameter_has_are_gated_outlined_and_reached_quickly() {
+    let pad = "x".repeat(56);
+    let parameters: Vec<String> = (0..1000)
+        .map(|i| {
+            format!(
+                r#"{{"name": "q{pad}{i:07}", "kind": "length", "value": {}}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    let parameters: Vec<&str> = parameters.iter().map(String::as_str).collect();
+    let features: Vec<String> = (0..2000)
+        .map(|i| {
+            let z = |j: usize| format!("\"=z{pad}{:07}\"", (i * 7 + j) % 1000);
+            format!(
+                r#"{{"id": "b{i:07}", "type": "box", "v": 1, "name": "B", "position": [{}, {}, {}], "length": {}, "width": {}, "height": {}}}"#,
+                z(0),
+                z(1),
+                z(2),
+                z(3),
+                z(4),
+                z(5)
+            )
+        })
+        .collect();
+    let before = doc(&parameters, &features);
+    let mut edited = parameters.clone();
+    let renamed = format!(r#"{{"name": "q{pad}0000003", "kind": "length", "value": 44}}"#);
+    edited[3] = &renamed;
+    let after = doc(&edited, &features);
+    let start = Instant::now();
+    let refused = validate(&before).unwrap_err();
+    let outlined = outline(&before);
+    let reached = net_reach(Before::Read(&before), &Default::default(), &after);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    // Every field refused, the first listed with its candidates; nothing has a value, so
+    // nothing is reached and every value is unknown.
+    assert_eq!(refused.total(), 12_000);
+    assert_eq!(refused.errors()[0].code(), ErrorCode::ReferenceBroken);
+    assert!(reached.is_empty(), "{reached:?}");
+    assert_eq!(outlined.matches("(?)").count(), 12_000);
+}
+
 // Counts, units, and angles at their edges.
 
 fn ring(angle: &str, count: &str) -> Vec<String> {

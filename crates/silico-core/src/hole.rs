@@ -91,6 +91,21 @@ pub fn values_refused(
     head: HoleHead,
     extent: HoleExtent,
 ) -> Vec<Refusal> {
+    values_refused_where(id, diameter, true, head, extent)
+}
+
+/// [`values_refused`], but a head's width held to the hole's `diameter` only where
+/// `diameter_has_value`: a document's diameter whose expression gave no value holds a 0
+/// that is no value at all (docs/design/m7.0-parameters.md, section 5.1). Every value's own
+/// check runs, the head's kilometre among them.
+pub(crate) fn values_refused_where(
+    id: &str,
+    diameter: Length,
+    diameter_has_value: bool,
+    head: HoleHead,
+    extent: HoleExtent,
+) -> Vec<Refusal> {
+    let known = diameter_has_value.then_some(diameter);
     let mut refused = Vec::new();
     let length = |parameter: &'static str, value: Length, what: &str| {
         (!(1..=MOST_NM).contains(&value.nm())).then(|| {
@@ -120,7 +135,7 @@ pub fn values_refused(
             diameter: across,
             depth,
         } => {
-            refused.extend(wider(id, "counterbore", across, diameter));
+            refused.extend(wider(id, "counterbore", across, known));
             refused.extend(length(
                 "head.depth",
                 depth,
@@ -131,7 +146,7 @@ pub fn values_refused(
             diameter: across,
             angle,
         } => {
-            refused.extend(wider(id, "countersink", across, diameter));
+            refused.extend(wider(id, "countersink", across, known));
             refused.extend(cone(
                 "head.angle",
                 angle,
@@ -161,8 +176,9 @@ pub fn values_refused(
 
 /// A head's `across` refused unless it's above the hole's `diameter` and at most a
 /// kilometre: one equal draws a curve of no length, which OCCT refuses (FreeCAD's "Hole cut
-/// diameter too small", FH:1830, for one below).
-fn wider(id: &str, what: &str, across: Length, diameter: Length) -> Option<Refusal> {
+/// diameter too small", FH:1830, for one below). Held to the kilometre alone where the
+/// diameter has no value (`None`).
+fn wider(id: &str, what: &str, across: Length, diameter: Option<Length>) -> Option<Refusal> {
     if across.nm() > MOST_NM {
         return Some(Refusal::new(
             "head.diameter",
@@ -173,6 +189,7 @@ fn wider(id: &str, what: &str, across: Length, diameter: Length) -> Option<Refus
             &format!("give the {what} a smaller diameter"),
         ));
     }
+    let diameter = diameter?;
     (across.nm() <= diameter.nm()).then(|| {
         Refusal::new(
             "head.diameter",
