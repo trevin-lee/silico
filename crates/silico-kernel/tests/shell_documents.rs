@@ -1215,33 +1215,7 @@ fn a_slanted_wall_revolved_is_shelled_against_its_cones_own_nappe() {
 /// A triangle (0, 0), (5, 0), (0, 10) on xy revolved a whole turn about y, a cone r 5 and
 /// 10 tall to a point on the axis, and the name of its base, its one planar face.
 fn revolved_cone() -> (Vec<String>, String) {
-    let base = vec![
-        super::sweeps::polygon("s0000001", "xy", &[[0.0, 0.0], [5.0, 0.0], [0.0, 10.0]]),
-        super::sweeps::turned(
-            "r0000001",
-            "revolve",
-            None,
-            "s0000001",
-            "y_axis",
-            &super::sweeps::angle("360"),
-        ),
-    ];
-    let revolved = built(&base);
-    let r = id("r0000001");
-    let listed = elements(
-        revolved.element_map(&r).unwrap(),
-        revolved.description(&r).unwrap().clone(),
-    )
-    .unwrap();
-    let planes: Vec<String> = listed
-        .iter()
-        .filter(|e| {
-            matches!(&e.geometry, Geometry::Face(face) if matches!(face.surface, Surface::Plane { .. }))
-        })
-        .map(|e| e.name.to_string())
-        .collect();
-    assert_eq!(planes.len(), 1, "{planes:?}");
-    (base, planes[0].clone())
+    revolved_with_bottom(&[[0.0, 0.0], [5.0, 0.0], [0.0, 10.0]])
 }
 
 #[test]
@@ -1334,4 +1308,250 @@ fn a_pointed_cone_shelled_inward_past_where_its_cavity_vanishes_is_an_invalid_re
             "try another thickness or join: a wall as thick as half the solid's width, or thinner than the kernel's precision, isn't a solid"
         )
     );
+}
+
+/// A profile on xy revolved a whole turn about y, and the name of its one planar face at
+/// y = 0, its bottom.
+fn revolved_with_bottom(points: &[[f64; 2]]) -> (Vec<String>, String) {
+    let base = vec![
+        super::sweeps::polygon("s0000001", "xy", points),
+        super::sweeps::turned(
+            "r0000001",
+            "revolve",
+            None,
+            "s0000001",
+            "y_axis",
+            &super::sweeps::angle("360"),
+        ),
+    ];
+    let revolved = built(&base);
+    let r = id("r0000001");
+    let listed = elements(
+        revolved.element_map(&r).unwrap(),
+        revolved.description(&r).unwrap().clone(),
+    )
+    .unwrap();
+    let bottoms: Vec<String> = listed
+        .iter()
+        .filter(|e| match &e.geometry {
+            Geometry::Face(face) => matches!(
+                face.surface,
+                Surface::Plane { normal, location } if normal[1].abs() > 1.0 - 1e-9 && location[1].abs() < 1e-9
+            ),
+            _ => false,
+        })
+        .map(|e| e.name.to_string())
+        .collect();
+    assert_eq!(bottoms.len(), 1, "{bottoms:?}");
+    (base, bottoms[0].clone())
+}
+
+/// A cup r 40, 30 tall, its floor 1 thick across r 20, its wall 20 thick: the profile
+/// (0, 0), (40, 0), (40, 30), (20, 30), (20, 1), (0, 1) revolved about y.
+const CUP: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [40.0, 0.0],
+    [40.0, 30.0],
+    [20.0, 30.0],
+    [20.0, 1.0],
+    [0.0, 1.0],
+];
+
+#[test]
+fn a_wall_thicker_than_a_floor_on_its_removed_face_is_refused_as_reaching_outside() {
+    // #735: the cup's bottom removed and shelled inward thicker than its floor. OCCT carries
+    // the floor's offset down past the open bottom, t − 1 below it, and calls the solid valid:
+    // at 4 with the arc join 18,704π + 160π² + 128π/3 = 60,473.53, where by hand nothing of
+    // the floor is hollowed and the shell is 55,537.02 (17,680π = 55,543.36 with the
+    // intersection join, its wall's offset at r 24 down to the bottom; the arc join's, a
+    // circle r 4 about the floor's edge at r 20, y 1, takes 6.33 more below y = 1), FreeCAD
+    // 1.1.3's makeThickness building OCCT's (docs/ports/shell.md, section 7). Refused at 4, 4.6, 5,
+    // and 6, either join, reaching 3, 3.6, 4, and 5 outside; and at 1.0005, its floor's offset
+    // 5e-4 past the bottom (the arc join's 5.001e-4, OCCT's box of it 1e-7 further, as at 4,
+    // 3.0000001), further than OCCT can tell (1e-7 and the result's tolerance, 1e-6 with the
+    // arc join, 2e-7 with the intersection join).
+    let (base, bottom) = revolved_with_bottom(&CUP);
+    let mut wrong = Vec::new();
+    for (t, arc, intersection) in [
+        ("4", "3", "3"),
+        ("4.6", "3.6", "3.6"),
+        ("5", "4", "4"),
+        ("6", "5", "5"),
+        ("1.0005", "5.001e-4", "5e-4"),
+    ] {
+        for (join, reach) in [("arc", arc), ("intersection", intersection)] {
+            let model = built(&with(
+                base.clone(),
+                &[shell("h0000001", "r0000001", &[&bottom], t, "inside", join)],
+            ));
+            let error = match model.outcome(&id("h0000001")) {
+                Some(FeatureOutcome::Built { .. }) => {
+                    wrong.push(format!("{t} {join}: built"));
+                    continue;
+                }
+                _ => failure(&model, "h0000001"),
+            };
+            let message = format!(
+                "the shell of r0000001's solid reaches {reach} mm outside it: the wall is thicker than a floor or flange on a removed face"
+            );
+            if error.code() != ErrorCode::InvalidResult
+                || error.message() != message
+                || error.parameter() != Some("thickness")
+                || error.suggestion()
+                    != Some(
+                        "make the wall thinner than the thinnest floor or flange the removed face bounds",
+                    )
+            {
+                wrong.push(format!("{t} {join}: {error:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_wall_thinner_than_the_floor_is_built_inside_its_base() {
+    // The cup above 0.5 inward: the floor's offset 0.5 above the open bottom, inside it. By
+    // hand, the base 36,400π less the cavity. With the intersection join the floor's and the
+    // wall's offsets meet at r 20.5, y 0.5, so the cavity is r < 20.5 below y = 0.5 and
+    // 20.5 ≤ r ≤ 39.5 below 29.5: 210.125π + 33,630π, the shell 2,559.875π = 8,042.084494.
+    // With the arc join the concave edge at r 20, y 1 keeps only a quarter disc r 0.5 of the
+    // square [20, 20.5] × [0.5, 1] the intersection keeps: less the square revolved, 10.125π,
+    // plus the quarter disc revolved, (π²/8)(20 + 2/(3π)) = 2.5π² + π/12: 2,549.75π + 2.5π²
+    // + π/12 = 8,035.211679.
+    let (base, bottom) = revolved_with_bottom(&CUP);
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let mut wrong = Vec::new();
+    for (join, expected, counts) in [
+        (
+            "arc",
+            2_549.75 * PI + 2.5 * PI * PI + PI / 12.0,
+            [10, 14, 9],
+        ),
+        ("intersection", 2_559.875 * PI, [9, 12, 8]),
+    ] {
+        let model = built(&with(
+            base.clone(),
+            &[shell(
+                "h0000001",
+                "r0000001",
+                &[&bottom],
+                "0.5",
+                "inside",
+                join,
+            )],
+        ));
+        let built = match model.outcome(&id("h0000001")) {
+            Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+            other => {
+                wrong.push(format!("{join}: {other:?}"));
+                continue;
+            }
+        };
+        let measured = kernel.measure_as_freecad(&built.shape).unwrap();
+        if relative_error(measured.volume, expected) > 1e-8 {
+            wrong.push(format!("{join}: {}, not {expected}", measured.volume));
+        }
+        // FreeCAD 1.1.3's counts (talos, 2026-12-18), and its box inside the cup's, its
+        // least y the open bottom's 0.
+        let s = built.summary().unwrap();
+        if [s.faces, s.edges, s.vertices] != counts || !s.valid {
+            wrong.push(format!(
+                "{join}: {:?}, valid {}",
+                [s.faces, s.edges, s.vertices],
+                s.valid
+            ));
+        }
+        match measured.bounds {
+            Some([low, high])
+                if low[1].abs() < 1e-6
+                    && (high[1] - 30.0).abs() < 1e-6
+                    && low[0] >= -40.0 - 1e-6
+                    && high[0] <= 40.0 + 1e-6
+                    && low[2] >= -40.0 - 1e-6
+                    && high[2] <= 40.0 + 1e-6 => {}
+            other => wrong.push(format!("{join}: its box {other:?}")),
+        }
+    }
+    assert!((2_549.75 * PI + 2.5 * PI * PI + PI / 12.0 - 8_035.211679).abs() < 1e-6);
+    assert!((2_559.875 * PI - 8_042.084494).abs() < 1e-6);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_cone_on_a_floor_thinner_than_the_wall_is_refused_as_the_cup_is() {
+    // #735: a cone standing on the cup's floor, r 5 at y = 1 to its point at y = 11, in a
+    // cup whose wall is 20 thick: 4 inward, its offset apex measured in closed form (#731),
+    // the floor's offset 3 below the open bottom, refused as the plain cup is. A cone on a
+    // 0.5 flange (r 15) is built: OCCT cuts its flange through inside the base's box, as it
+    // does a post's, which the box doesn't see (OCCT's wrong result, FreeCAD's too:
+    // docs/ports/shell.md, section 7).
+    let (base, bottom) = revolved_with_bottom(&[
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 30.0],
+        [20.0, 30.0],
+        [20.0, 1.0],
+        [5.0, 1.0],
+        [0.0, 11.0],
+    ]);
+    for join in ["arc", "intersection"] {
+        let model = built(&with(
+            base.clone(),
+            &[shell(
+                "h0000001",
+                "r0000001",
+                &[&bottom],
+                "4",
+                "inside",
+                join,
+            )],
+        ));
+        let error = failure(&model, "h0000001");
+        assert_eq!(error.code(), ErrorCode::InvalidResult, "{join}: {error:?}");
+        assert_eq!(
+            error.message(),
+            "the shell of r0000001's solid reaches 3 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            "{join}"
+        );
+    }
+}
+
+#[test]
+fn a_flange_cut_through_inside_its_bases_box_is_built_as_freecad_builds_it() {
+    // #735, what the box doesn't see: a post r 4.75, 10 tall, on a flange r 15, 0.5 thick, its
+    // bottom removed and shelled 4 inward with the arc join. OCCT cuts the flange through
+    // inside the base's box and calls the solid valid, 634.798066, as FreeCAD 1.1.3's
+    // makeThickness builds it (talos, 2026-12-18: valid, 6 faces, 8 edges, 6 vertices, its
+    // least y 0), where by hand the post's cavity is under π · 0.75² · 6 ≈ 11 of its
+    // 1,026.809924. OCCT's wrong result, accepted (docs/ports/shell.md, section 7).
+    let (base, bottom) = revolved_with_bottom(&[
+        [0.0, 0.0],
+        [15.0, 0.0],
+        [15.0, 0.5],
+        [4.75, 0.5],
+        [4.75, 10.0],
+        [0.0, 10.0],
+    ]);
+    let model = built(&with(
+        base,
+        &[shell(
+            "h0000001",
+            "r0000001",
+            &[&bottom],
+            "4",
+            "inside",
+            "arc",
+        )],
+    ));
+    let built = match model.outcome(&id("h0000001")) {
+        Some(FeatureOutcome::Built { built, .. }) => built.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut kernel = KernelWorker::start_worker(Path::new(WORKER)).unwrap();
+    let volume = kernel.measure_as_freecad(&built.shape).unwrap().volume;
+    assert!(relative_error(volume, 634.798066) < 1e-8, "{volume}");
+    let s = built.summary().unwrap();
+    assert_eq!([s.faces, s.edges, s.vertices], [6, 8, 6]);
+    assert!(s.valid);
 }

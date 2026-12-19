@@ -9,7 +9,9 @@
 //! say "the shell", never its ID: the error's `feature` names it when it's reported (a shell
 //! removed and added again under another ID takes the kept words, which must still be true).
 
-use silico_protocol::{ElementRef, Failure, OffsetStatus, Refusal, format_number};
+use silico_protocol::{
+    ElementRef, Failure, OffsetStatus, REACHES_OUTSIDE, Refusal, format_number, format_significant,
+};
 
 use crate::document::{FeatureId, ShellDirection};
 use crate::naming::ElementMap;
@@ -167,6 +169,15 @@ impl Shell<'_> {
                     other.as_str()
                 ))
             }
+            Refusal::ReachesOutside { distance } => Error::new(
+                ErrorCode::InvalidResult,
+                format!(
+                    "the shell of {base}'s solid reaches {} mm outside it: the wall is thicker than a floor or flange on a removed face",
+                    format_significant(*distance)
+                ),
+            )
+            .with_parameter("thickness")
+            .with_suggestion(REACHES_OUTSIDE),
             Refusal::ResultInvalid { .. } => Error::new(
                 ErrorCode::InvalidResult,
                 format!("the kernel's shell of {base}'s solid isn't a valid solid"),
@@ -246,6 +257,51 @@ mod tests {
         assert_eq!(error.elements(), elements, "{error:?}");
         assert_eq!(error.elements_total(), elements.len() as u64);
         assert_eq!(error.suggestion(), Some(suggestion));
+    }
+
+    #[test]
+    fn a_wall_reaching_outside_its_base_is_the_shells_invalid_result() {
+        // docs/ports/shell.md, §7, #735: a cup's 1 mm floor shelled 4 inward, 3 below it.
+        said(
+            &worded(
+                Refusal::ReachesOutside {
+                    distance: 3.000_000_1,
+                },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 3 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
+        said(
+            &worded(
+                Refusal::ReachesOutside {
+                    distance: 0.123_456_789,
+                },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 0.123457 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
+        said(
+            &worded(
+                Refusal::ReachesOutside { distance: 2.3e-7 },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 2.3e-7 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
     }
 
     #[test]

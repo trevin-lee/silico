@@ -232,6 +232,14 @@ pub fn format_number(value: f64) -> String {
     }
 }
 
+/// A measured number for a message, to six significant digits and then as
+/// [`format_number`] writes it: `3` for 3.0000001, `0.123457` for 0.123456789, `2.3e-7` for
+/// 2.3e-7, never `0` for a small one. Rounded by Rust's exponent form, which rounds correctly,
+/// and read back exactly.
+pub fn format_significant(value: f64) -> String {
+    format_number(format!("{value:.5e}").parse().unwrap_or(value))
+}
+
 /// Whether a move by `offset` (x, y, z) is allowed: each component finite and at most
 /// [`MAX_LENGTH`] either way, as far as a primitive may reach. The rule lives here, as
 /// [`Primitive::check`] does, so the core refuses an offset before sending it and a worker
@@ -250,4 +258,27 @@ pub fn check_offset(offset: [f64; 3]) -> Result<(), InvalidParameter> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_significant;
+
+    #[test]
+    fn a_measured_number_is_written_to_six_significant_digits() {
+        for (value, said) in [
+            (3.000_000_1, "3"),
+            (0.123_456_789, "0.123457"),
+            (2.3e-7, "2.3e-7"),
+            (0.000_500_000_01, "5e-4"),
+            (-1.234_567_8, "-1.23457"),
+            (123_456_789.0, "1.23457e8"),
+            (999_999.5, "1000000"),
+            (0.0, "0"),
+            (f64::INFINITY, "inf"),
+        ] {
+            assert_eq!(format_significant(value), said, "{value}");
+        }
+        assert_eq!(format_significant(f64::NAN), "NaN");
+    }
 }
