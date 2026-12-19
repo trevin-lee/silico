@@ -738,11 +738,14 @@ pub(crate) fn outside_card(ui: &mut Ui, text: &str) -> bool {
 }
 
 /// What an error card offers beside Copy as JSON (app.js's `errCard` and its `noEdit` and
-/// `noShow`): Edit, if it's offered, and whether the feature's dialog can open now; and
-/// Show in timeline.
+/// `noShow`): Edit, if it's offered, and whether the feature's dialog can open now; Edit
+/// Sketch, if it's offered (an error at a field naming one of its feature's sketches, a
+/// loft's `sections.N`, a sweep's `path`: Fable's ruling on LO-18, 2026-12-19), and whether
+/// sketch mode can open now; and Show in timeline.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Offer {
     pub edit: Option<bool>,
+    pub sketch: Option<bool>,
     pub show: bool,
 }
 
@@ -755,6 +758,9 @@ pub(crate) enum CardAct {
     /// Sketch mode's card's Make it driven, for the dimension named.
     MakeDriven(silico_core::document::ElementId),
     Edit(FeatureId),
+    /// Edit Sketch of the sketch the field (the second) of the feature (the first) names:
+    /// an error's feature and parameter ([`Tab::sketch_named`](crate::tab::Tab::sketch_named)).
+    EditSketch(FeatureId, String),
     Show(FeatureId),
     Use {
         broken: Broken,
@@ -924,12 +930,24 @@ fn card_with(
     asked
 }
 
+/// An error card's Edit Sketch, for what `said` says of the feature `id`: offered where
+/// the error's field names one of the feature's sketches
+/// ([`Tab::sketch_named`](crate::tab::Tab::sketch_named): a loft's `sections.N`, a sweep's
+/// `sketch` or `path`, a pad's `sketch`), on if sketch mode can open now.
+pub(crate) fn sketch_offer(tab: &crate::tab::Tab, id: &FeatureId, said: &Said) -> Option<bool> {
+    said.parameter()
+        .and_then(|parameter| tab.sketch_named(id, parameter))
+        .map(|_| tab.can_sketch())
+}
+
 /// A card for each of `listed`, of `tab`'s document (`errCard(p)`, as `docProps` and the
 /// `whatswrong` modal list them): each by the name of the feature it names, with Edit
-/// (enabled where its dialog can open now) and Show in timeline where the timeline lists
-/// that feature, a broken reference's candidates and Remove the edge
-/// ([`Tab::repair`](crate::tab::Tab::repair)), and Copy as JSON; each card's widgets under
-/// `salt` and its place. What a card's button asked, if one was, and the candidate hovered.
+/// (enabled where its dialog can open now), Edit Sketch where the error's field names one
+/// of that feature's sketches (enabled where sketch mode can open now), and Show in
+/// timeline where the timeline lists that feature, a broken reference's candidates and
+/// Remove the edge ([`Tab::repair`](crate::tab::Tab::repair)), and Copy as JSON; each
+/// card's widgets under `salt` and its place. What a card's button asked, if one was, and
+/// the candidate hovered.
 pub(crate) fn document_cards(
     ui: &mut Ui,
     tab: &crate::tab::Tab,
@@ -941,6 +959,7 @@ pub(crate) fn document_cards(
         let entry = said.feature().and_then(|id| tab.entry(id));
         let offer = Offer {
             edit: Some(entry.is_some_and(|entry| tab.can_edit(&entry.id))),
+            sketch: entry.and_then(|entry| sketch_offer(tab, &entry.id, said)),
             show: entry.is_some(),
         };
         let name = entry.map(|entry| entry.name.as_str());
@@ -1524,6 +1543,7 @@ pub(crate) const REMOVE_THE_EDGE: &str = "Remove the edge";
 enum Which {
     Driven,
     Edit,
+    EditSketch,
     Remove,
     Show,
     Copy,
@@ -1551,9 +1571,11 @@ fn driven_tip(id: &silico_core::document::ElementId, value: Option<&str>) -> Str
 
 /// The card's buttons (`.ec-actions`, wrapped, 6 apart each way): Edit (the edit icon and
 /// `name`, as `.btn-secondary`) if offered and the card names a feature, off if its dialog
-/// can't open now; Show in timeline (`.btn-ghost`) if offered and it names one; and Copy as
-/// JSON (`.btn-ghost`) if the core said it, which puts its JSON on the clipboard. What
-/// Edit or Show asked, if either was clicked.
+/// can't open now; Edit Sketch (the sketch's icon, as `.btn-secondary`) if offered and the
+/// card names a feature and a field, off if sketch mode can't open now; Show in timeline
+/// (`.btn-ghost`) if offered and it names one; and Copy as JSON (`.btn-ghost`) if the core
+/// said it, which puts its JSON on the clipboard. What Edit, Edit Sketch, or Show asked,
+/// if one was clicked.
 fn card_buttons(
     ui: &mut Ui,
     said: &Said,
@@ -1586,6 +1608,19 @@ fn card_buttons(
             Which::Edit,
             modal::Button::new(&edit_words, Kind::Secondary)
                 .icon(Icon::Edit)
+                .enabled(on),
+        ));
+    }
+    // After Edit, as the feature menus place Edit Sketch after Edit feature.
+    let parameter = said.parameter();
+    if feature.is_some()
+        && parameter.is_some()
+        && let Some(on) = offer.sketch
+    {
+        buttons.push((
+            Which::EditSketch,
+            modal::Button::new(crate::feature_menu::EDIT_SKETCH, Kind::Secondary)
+                .icon(Icon::Sketch)
                 .enabled(on),
         ));
     }
@@ -1652,7 +1687,7 @@ fn card_buttons(
                 // Never: it's pushed only with an offer.
                 None => false,
             },
-            Which::Edit | Which::Show => response.clicked(),
+            Which::Edit | Which::EditSketch | Which::Show => response.clicked(),
         };
         if !clicked {
             continue;
@@ -1664,6 +1699,10 @@ fn card_buttons(
                     .map(CardAct::MakeDriven);
             }
             (Which::Edit, Some(id), _) => asked = Some(CardAct::Edit(id.clone())),
+            (Which::EditSketch, Some(id), _) => {
+                asked = parameter
+                    .map(|parameter| CardAct::EditSketch(id.clone(), parameter.to_owned()));
+            }
             (Which::Show, Some(id), _) => asked = Some(CardAct::Show(id.clone())),
             (Which::Remove, _, _) => {
                 asked = repair.map(|repair| CardAct::Remove(repair.broken.clone()));
@@ -3242,6 +3281,7 @@ mod tests {
         let place = panel_place(400.0);
         let offer = Offer {
             edit: None,
+            sketch: None,
             show: false,
         };
         let h = card_in(place, said, Some("Hole"), offer);
@@ -3418,6 +3458,7 @@ mod tests {
             let place = panel_place(400.0);
             let offer = Offer {
                 edit: Some(false),
+                sketch: None,
                 show: true,
             };
             let h = card_in(place, said, Some(name), offer);
@@ -3521,6 +3562,7 @@ mod tests {
         };
         let offer = Offer {
             edit: Some(false),
+            sketch: None,
             show: true,
         };
         let labels = ["Edit Hole", "Show in timeline", "Copy as JSON"];

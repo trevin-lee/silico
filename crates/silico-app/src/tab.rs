@@ -633,26 +633,67 @@ pub const SENT_KEPT: usize = 256;
 /// Why a boolean's command is off in a part of fewer than two bodies ([`Tab::why_closed`]).
 pub const NEEDS_TWO_BODIES: &str = "Needs two bodies";
 
-/// The sketch `entry` is built from, as the timeline lists its inputs, each input's kind
-/// as `kind_of` gives it: the input that's a sketch, a pad's, a pocket's, a revolve's, or a
-/// groove's. None for a sketch: a sketch on a face names its face's feature, which a file
-/// may make another sketch (`s0000001.sketch.Face1`, refused only as the rebuild finds no
-/// such face), and a sketch's menu has its own Edit Sketch. None for a feature built from
-/// solids alone.
-///
-/// SEAM (M6.L4): a loft or loft cut has a sketch for each section, so this is its first
-/// section's; the loft's dialog decides what Edit Sketch means on it.
-fn built_from(
+/// The sketches `entry` is built from, as the timeline lists its inputs, each input's kind
+/// as `kind_of` gives it: those of its inputs that are sketches, in their order, which is
+/// [`Operation::sketches`](silico_core::document::Operation::sketches)'s (the timeline lists
+/// a feature's `sketch`, then its `sections`, then its `path`, after its `base` and `tool`,
+/// which are solids, and the gate admits no section twice and no path that's its profile):
+/// a pad's, a pocket's, a revolve's, a groove's, a helix's, or a hole's one sketch; a loft's
+/// sections; a sweep's profile, then its path. None for a sketch (a sketch on a face names
+/// its face's feature, which a file may make another sketch, `s0000001.sketch.Face1`,
+/// refused only as the rebuild finds no such face; a sketch's menu has its own Edit Sketch)
+/// or a plane (whose references name elements, not a sketch it's built from), and none for
+/// a feature built from solids alone.
+fn sketches_of(
     entry: &Entry,
     kind_of: impl Fn(&FeatureId) -> Option<&'static str>,
-) -> Option<&FeatureId> {
-    if entry.kind == "sketch" {
-        return None;
+) -> Vec<&FeatureId> {
+    if matches!(entry.kind, "sketch" | "plane") {
+        return Vec::new();
     }
     entry
         .inputs
         .iter()
-        .find(|input| kind_of(input) == Some("sketch"))
+        .filter(|input| kind_of(input) == Some("sketch"))
+        .collect()
+}
+
+/// The one sketch `entry` is built from ([`sketches_of`]): what its menus' Edit Sketch
+/// opens. None for a feature built from several (a loft's sections, a sweep's profile and
+/// path: Fable's ruling on LO-18, 2026-12-19, Edit Sketch off their menus, each sketch
+/// keeping its own), and none for one built from none.
+fn built_from(
+    entry: &Entry,
+    kind_of: impl Fn(&FeatureId) -> Option<&'static str>,
+) -> Option<&FeatureId> {
+    match sketches_of(entry, kind_of).as_slice() {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// Which of `sketches` (a feature's, [`sketches_of`]) the field `parameter` names, as
+/// [`Operation::sketches`](silico_core::document::Operation::sketches) names them: `sketch`
+/// the first (no feature has both a `sketch` and `sections`), `sections.N` the Nth, and
+/// `path` the last (a sweep's, after its profile). None for any other field, or one past
+/// the sketches the feature has.
+fn sketch_at<'a>(sketches: &[&'a FeatureId], parameter: &str) -> Option<&'a FeatureId> {
+    let at = match parameter {
+        "sketch" => 0,
+        "path" if sketches.len() >= 2 => sketches.len() - 1,
+        _ => {
+            let n = parameter.strip_prefix("sections.")?;
+            // Only `N` in the document's own digits: no sign, no leading zero but `0`'s.
+            if n.is_empty()
+                || !n.bytes().all(|b| b.is_ascii_digit())
+                || (n.len() > 1 && n.starts_with('0'))
+            {
+                return None;
+            }
+            n.parse().ok()?
+        }
+    };
+    sketches.get(at).copied()
 }
 
 /// Why nothing of a feature's changes while a sketch is open (its Cancel undoes to where it
@@ -2129,7 +2170,7 @@ impl Tab {
         // Other, the selection's, never opens in a sketch (one open, or waiting, as a sketch
         // opens is closed there).
         // Why Edit can't open each feature's dialog, as the feature menus say it, and which
-        // features are built from a sketch (Edit Sketch's): worked out only in a frame a
+        // features are built from one sketch (Edit Sketch's): worked out only in a frame a
         // right click may open the menu in.
         let (edit_off, sketched): (
             BTreeMap<FeatureId, Option<String>>,
@@ -7516,15 +7557,34 @@ impl Tab {
             .find(|entry| entry.id.as_str() == id)
     }
 
-    /// The sketch the feature `id` is built from, as the timeline lists its inputs: the one
-    /// that's a sketch, a pad's, a pocket's, a revolve's, or a groove's; none for a sketch
-    /// (a sketch on a face names the face's feature, a solid's) or a feature built from
-    /// solids alone. What its menus' Edit Sketch opens (docs/ux/solidworks.md, §5, *Editing
-    /// upstream*: "from a feature built on it").
+    /// The sketch the feature `id` is built from, as the timeline lists its inputs, if it's
+    /// built from exactly one ([`built_from`]): a pad's, a pocket's, a revolve's, a groove's,
+    /// a helix's, or a hole's; none for a sketch (a sketch on a face names the face's
+    /// feature, a solid's), a feature built from solids alone, or one built from several, a
+    /// loft or a sweep (Fable's ruling on LO-18, 2026-12-19: each of their sketches keeps its
+    /// own Edit Sketch, and What's Wrong opens the one an error names, [`sketch_named`]).
+    /// What its menus' Edit Sketch opens (docs/ux/solidworks.md, §5, *Editing upstream*:
+    /// "from a feature built on it").
+    ///
+    /// [`sketch_named`]: Self::sketch_named
     pub fn sketch_of(&self, id: &FeatureId) -> Option<&Entry> {
         let sketch = built_from(self.entry(id.as_str())?, |input| {
             self.entry(input.as_str()).map(|entry| entry.kind)
         })?;
+        self.entry(sketch.as_str())
+    }
+
+    /// The sketch the field `parameter` of the feature `id` names, of those it's built from
+    /// ([`sketches_of`]): a loft's `sections.N`, a sweep's `sketch` or `path`, or the one
+    /// sketch of a pad, pocket, revolve, groove, helix, or hole, its `sketch`. What an error
+    /// card's Edit Sketch opens for an error at that field (Fable's ruling on LO-18,
+    /// 2026-12-19). None for any other field, a sketch, or a feature the timeline doesn't
+    /// list.
+    pub fn sketch_named(&self, id: &FeatureId, parameter: &str) -> Option<&Entry> {
+        let sketches = sketches_of(self.entry(id.as_str())?, |input| {
+            self.entry(input.as_str()).map(|entry| entry.kind)
+        });
+        let sketch = sketch_at(&sketches, parameter)?;
         self.entry(sketch.as_str())
     }
 
@@ -7605,6 +7665,20 @@ impl Tab {
                 // Edit Sketch for a sketch, as the timeline's double-click.
                 self.edit_sketch_or_feature(sessions, &id);
                 true
+            }
+            crate::properties::CardAct::EditSketch(id, parameter) => {
+                // The sketch the error's field names, as that sketch's own Edit Sketch opens
+                // it; nothing if the timeline no longer lists it so.
+                match self
+                    .sketch_named(&id, &parameter)
+                    .map(|sketch| sketch.id.clone())
+                {
+                    Some(sketch) => {
+                        self.edit_sketch(sessions, &sketch);
+                        true
+                    }
+                    None => false,
+                }
             }
             crate::properties::CardAct::Show(id) => {
                 self.show_in_timeline(id);
@@ -10556,6 +10630,90 @@ mod tests {
             problems: 0,
             warnings: 0,
         }
+    }
+
+    #[test]
+    fn edit_sketch_is_a_features_only_where_it_is_built_from_exactly_one_sketch() {
+        // Fable's ruling on LO-18 (2026-12-19), each input's kind as the timeline gives it:
+        // a pad, a pocket (after its base), a hole, and a helix cut each of one sketch; a
+        // loft and a loft cut of several sections, a sweep and a sweep cut of a profile and a
+        // path: none. A sketch on a sketch's face, a plane naming a sketch's point, a box,
+        // and a boolean: none.
+        let kinds: BTreeMap<FeatureId, &'static str> = [
+            ("s0000001", "sketch"),
+            ("s0000002", "sketch"),
+            ("s0000003", "sketch"),
+            ("b0000001", "box"),
+            ("b0000002", "box"),
+        ]
+        .into_iter()
+        .map(|(id, kind)| (FeatureId::new(id).unwrap(), kind))
+        .collect();
+        let kind_of = |input: &FeatureId| kinds.get(input).copied();
+        let from = |kind: &'static str, inputs: &[&str]| {
+            built_from(&feature("f0000001", kind, false, inputs), kind_of).map(ToString::to_string)
+        };
+        let one = Some("s0000002".to_owned());
+        assert_eq!(from("pad", &["s0000002"]), one);
+        assert_eq!(from("pocket", &["b0000001", "s0000002"]), one);
+        assert_eq!(from("hole", &["b0000001", "s0000002"]), one);
+        assert_eq!(from("helix_cut", &["b0000001", "s0000002"]), one);
+        for (kind, inputs) in [
+            ("loft", &["s0000001", "s0000002", "s0000003"][..]),
+            ("loft", &["s0000001", "s0000002"]),
+            ("loft_cut", &["b0000001", "s0000001", "s0000002"]),
+            ("sweep", &["s0000001", "s0000002"]),
+            ("sweep_cut", &["b0000001", "s0000001", "s0000002"]),
+            ("sketch", &["s0000001"]),
+            ("plane", &["s0000001"]),
+            ("box", &[]),
+            ("fuse", &["b0000001", "b0000002"]),
+        ] {
+            assert_eq!(from(kind, inputs), None, "{kind} of {inputs:?}");
+        }
+        // An input the timeline doesn't list is no sketch: a pad of an unknown feature.
+        assert_eq!(from("pad", &["z0000001"]), None);
+    }
+
+    #[test]
+    fn an_errors_field_names_the_sketch_operation_sketches_names_by_it() {
+        // `Operation::sketches`' names: `sketch` the first, `sections.N` the Nth, `path` the
+        // last of a sweep's two; nothing for another field, a section past the last, or
+        // `N` the document never writes.
+        let ids: Vec<FeatureId> = ["s0000001", "s0000002", "s0000003"]
+            .iter()
+            .map(|id| FeatureId::new(id).unwrap())
+            .collect();
+        let at = |sketches: &[FeatureId], parameter: &str| {
+            let sketches: Vec<&FeatureId> = sketches.iter().collect();
+            sketch_at(&sketches, parameter).map(ToString::to_string)
+        };
+        let loft = &ids[..];
+        for (n, id) in ["s0000001", "s0000002", "s0000003"].iter().enumerate() {
+            assert_eq!(at(loft, &format!("sections.{n}")).as_deref(), Some(*id));
+        }
+        for parameter in [
+            "sections.3",
+            "sections.01",
+            "sections.+1",
+            "sections.-1",
+            "sections.",
+            "sections",
+            "sections.1.x",
+            "ruled",
+            "",
+        ] {
+            assert_eq!(at(loft, parameter), None, "{parameter:?}");
+        }
+        let sweep = &ids[..2];
+        assert_eq!(at(sweep, "sketch").as_deref(), Some("s0000001"));
+        assert_eq!(at(sweep, "path").as_deref(), Some("s0000002"));
+        assert_eq!(at(sweep, "base"), None);
+        let pad = &ids[1..2];
+        assert_eq!(at(pad, "sketch").as_deref(), Some("s0000002"));
+        assert_eq!(at(pad, "path"), None);
+        assert_eq!(at(pad, "length"), None);
+        assert_eq!(at(&[], "sketch"), None);
     }
 
     #[test]
