@@ -307,26 +307,25 @@ fn every_unit_word_after_a_number_a_group_and_a_call() {
         }
         // A bare literal beside it takes its unit.
         is(&format!("=1 {word} + 2"), factor + 2.0, unit);
-        // A unit word where none can be, at its column.
+        // A unit word where a value should be, at its column: the reserved row, with no
+        // suggestion (Fable, 2026-12-19).
         let error = unread(&format!("={word}"));
         assert!(
-            error.message().contains(&format!(
-                "reads {word} at column 1, which is reserved (the unit {word}, which follows a \
-                 number or a closing parenthesis)"
+            error.message().ends_with(&format!(
+                "reads {word} at column 1, which is reserved (a unit)"
             )),
             "{}",
             error.message()
         );
+        assert_eq!(error.suggestion(), None, "{word}");
         assert!(
             unread(&format!("=width {word}"))
                 .message()
                 .contains("at column 7: a unit after a name")
         );
-        assert!(
-            unread(&format!("=pi {word}"))
-                .message()
-                .contains(&format!("at column 4: a unit after pi: write (pi) {word}"))
-        );
+        assert!(unread(&format!("=pi {word}")).message().contains(&format!(
+            "at column 4: a unit after pi: write pi * 1 {word}"
+        )));
         for other in UnitWord::ALL {
             let source = format!("=2 {word} {}", other.word());
             let column = 4 + word.len();
@@ -370,7 +369,7 @@ fn the_bare_literal_rules_edges() {
         ),
         (
             "=(2 mm) mm + 8",
-            "\"=(2 mm) mm + 8\" adds a number with no unit to an area at column 11",
+            "\"=(2 mm) mm + 8\" adds a number with no unit to a quantity in mm^2 at column 11",
         ),
         (
             "=n + 8 mm",
@@ -433,7 +432,34 @@ const FUNCTIONS: [(&str, usize); 19] = [
     ("pow", 2),
     ("hypot", 2),
 ];
-const KEPT: [&str; 9] = ["e", "tau", "true", "false", "if", "and", "or", "not", "mod"];
+const KEPT: [&str; 10] = [
+    "e", "tau", "log", "true", "false", "if", "and", "or", "not", "mod",
+];
+
+/// What a reserved word is (section 4's `{what it is}`), and what a refusal of it suggests
+/// written as `spelled` (section 4.1).
+fn reserved_words(word: &str, spelled: &str) -> (&'static str, Option<String>) {
+    let what = match word {
+        "e" | "tau" => "not a constant",
+        "log" => "not a function",
+        "pi" => "the constant pi",
+        _ if KEPT.contains(&word) => "kept for later",
+        _ if UNITS.contains(&word) => "a unit",
+        _ => "a function",
+    };
+    let suggestion = match word {
+        "e" => Some("write exp(1)".to_owned()),
+        "tau" => Some("write 2 * pi".to_owned()),
+        "log" => Some("write ln for the natural log, or log10 for base 10".to_owned()),
+        _ if KEPT.contains(&word) || spelled == word => None,
+        // FreeCAD's arc minute, the one exception (Fable, 2026-12-19).
+        _ if spelled == "M" => {
+            Some("write m for metres, or (… / 60) deg for arc minutes".to_owned())
+        }
+        _ => Some(format!("write {word}")),
+    };
+    (what, suggestion)
+}
 
 /// Every reserved word, in every case but its own, is refused wherever it stands, naming it
 /// at its column; in its own case it reads only where the grammar takes it (section 2.5).
@@ -455,22 +481,31 @@ fn every_reserved_word_in_every_case_is_refused_where_it_stands() {
             // case: `None` that it reads, else the words of its refusal.
             let reserved =
                 |column: usize| format!("reads {spelled} at column {column}, which is reserved (");
-            let after = |column: usize| format!("at column {column}: {spelled} after a value");
+            let after = |column: usize| {
+                format!("at column {column}: {spelled} where an operator should be")
+            };
+            // A function's name where a value should be, with no `(` after it.
+            let bare = |column: usize| {
+                format!("at column {column}: {spelled} without its arguments: write {spelled}(…)")
+            };
+            let value = |column: usize| {
+                if pi {
+                    None
+                } else if arity.is_some() {
+                    Some(bare(column))
+                } else {
+                    Some(reserved(column))
+                }
+            };
             let placed = [
-                (
-                    format!("={spelled}"),
-                    if pi { None } else { Some(reserved(1)) },
-                ),
-                (
-                    format!("=1 + {spelled}"),
-                    if pi { None } else { Some(reserved(5)) },
-                ),
+                (format!("={spelled}"), value(1)),
+                (format!("=1 + {spelled}"), value(5)),
                 (
                     format!("={spelled}(1)"),
                     match arity {
                         Some(1) => None,
                         Some(_) => Some(format!("at column 1: {spelled} takes")),
-                        None if pi => Some("at column 3: ( after a value".to_owned()),
+                        None if pi => Some("at column 3: ( where an operator should be".to_owned()),
                         None => Some(reserved(1)),
                     },
                 ),
@@ -509,11 +544,22 @@ fn every_reserved_word_in_every_case_is_refused_where_it_stands() {
                     (Some(words), Err(error)) => {
                         let message = error.message();
                         assert!(message.contains(&words), "{source}: {message}");
-                        if !lower {
+                        // The reserved row says what the word is, and suggests its own or its
+                        // lower case (section 4.1); a place's refusal suggests nothing.
+                        let (what, suggestion) = reserved_words(word, &spelled);
+                        if message.contains(", which is reserved (") {
                             assert!(
-                                message.ends_with("written in lower case)") || KEPT.contains(&word),
+                                message.ends_with(&format!(", which is reserved ({what})")),
                                 "{source}: {message}"
                             );
+                            assert_eq!(
+                                error.suggestion(),
+                                suggestion.as_deref(),
+                                "{source}: {message}"
+                            );
+                        } else {
+                            assert!(lower, "{source}: {message}");
+                            assert_eq!(error.suggestion(), None, "{source}: {message}");
                         }
                     }
                 }
@@ -569,7 +615,7 @@ fn every_function_takes_exactly_its_arguments() {
                 assert_eq!(
                     unread(&source).message(),
                     format!(
-                        "{} can't be read at column {column}: {name} takes {wanted}, not {count}",
+                        "{} can't be read at column {column}: {name} takes {wanted}, and has {count}",
                         q(&source)
                     )
                 );
@@ -582,16 +628,15 @@ fn every_function_takes_exactly_its_arguments() {
     for (source, message) in [
         (
             "=max(1, 2,)",
-            "\"=max(1, 2,)\" can't be read at column 10: ) where a value must be",
+            "\"=max(1, 2,)\" can't be read at column 10: ) where a value should be",
         ),
         (
             "=max(,1)",
-            "\"=max(,1)\" can't be read at column 5: , where a value must be",
+            "\"=max(,1)\" can't be read at column 5: , where a value should be",
         ),
         (
             "=sin(1 deg)(2)",
-            "\"=sin(1 deg)(2)\" can't be read at column 11: ( after a value, with no \
-             operator between them",
+            "\"=sin(1 deg)(2)\" can't be read at column 11: ( where an operator should be",
         ),
     ] {
         assert_eq!(unread(source).message(), message);
@@ -994,20 +1039,20 @@ fn an_unknown_names_candidates_at_the_rules_edges() {
 #[test]
 fn each_refusal_is_at_the_column_of_what_it_names() {
     for (source, column, what) in [
-        ("=1 + 2 3", 7, "the number 3 after a value"),
-        ("=  )", 3, ") where a value must be"),
+        ("=1 + 2 3", 7, "the number 3 where an operator should be"),
+        ("=  )", 3, ") where a value should be"),
         ("=max(1, 2 mm mm)", 13, "a unit after a unit"),
         ("=(1 + 2", 1, "an unclosed parenthesis"),
         ("=1 + (2 * (3", 10, "an unclosed parenthesis"),
         ("=    ", 1, "nothing after ="),
-        ("=1 *   ", 7, "a value missing at the end"),
+        ("=1 *   ", 7, "nothing after *"),
         ("=  width mm", 9, "a unit after a name"),
-        ("=2^3^", 5, "a value missing at the end"),
-        ("=a b", 3, "b after a value"),
-        ("=(1)(2)", 4, "( after a value"),
-        ("=1 +* 2", 4, "* where a value must be"),
-        ("=1 + 2 ) * 3", 7, "a closing parenthesis with none open"),
-        ("=max(1 2)", 7, "the number 2 after a value"),
+        ("=2^3^", 5, "nothing after ^"),
+        ("=a b", 3, "b where an operator should be"),
+        ("=(1)(2)", 4, "( where an operator should be"),
+        ("=1 +* 2", 4, "* where a value should be"),
+        ("=1 + 2 ) * 3", 7, "a ) with nothing open"),
+        ("=max(1 2)", 7, "the number 2 where an operator should be"),
         ("=1 + .", 5, "a point that starts no number"),
     ] {
         let message = unread(source).message().to_owned();
@@ -1039,7 +1084,7 @@ fn each_refusal_is_at_the_column_of_what_it_names() {
         ),
         (
             "=sin 30 deg",
-            "\"=sin 30 deg\" reads sin at column 1, which is reserved (the function sin, which takes its arguments in parentheses: sin(…))",
+            "\"=sin 30 deg\" can't be read at column 1: sin without its arguments: write sin(…)",
         ),
     ] {
         let got = match Expression::parse(source) {
@@ -1560,15 +1605,17 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
                 column == 1 && text.trim_matches(' ').is_empty(),
                 "{message:?}"
             );
-        } else if what == "a value missing at the end" {
+        } else if let Some(token) = what.strip_prefix("nothing after ") {
+            // At the end, the last token before it the one named.
             assert_eq!(column, text.len() + 1, "{message:?}");
+            assert!(text.trim_end_matches(' ').ends_with(token), "{message:?}");
         } else if what == "an unclosed parenthesis" {
             starts("(");
-        } else if what == "a closing parenthesis with none open" {
+        } else if what == "a ) with nothing open" {
             starts(")");
         } else if what == "a comma outside a function's arguments" {
             starts(",");
-        } else if what.starts_with("a point that starts no number") {
+        } else if what == "a point that starts no number" {
             starts(".");
         } else if let Some(after) = what.strip_prefix("^ after the unit ") {
             starts("^");
@@ -1578,15 +1625,21 @@ fn refusal_points_at_what_it_names(source: &str, error: &Error) {
                 before.ends_with(unit) && starts_a_word(text, before.len() - unit.len() + 1),
                 "{message:?}"
             );
-        } else if what.starts_with("a unit after") || what.ends_with("where no unit can be") {
+        } else if what.starts_with("a unit after") {
             assert!(
                 UNITS.iter().any(|u| here.starts_with(u)
                     && !here.as_bytes().get(u.len()).is_some_and(|b| is_word(*b))),
                 "{message:?}"
             );
+        } else if let Some(function) = what
+            .split_once(" without its arguments: write ")
+            .map(|(function, _)| function)
+        {
+            starts(function);
+            assert!(FUNCTIONS.iter().any(|(f, _)| *f == function), "{message:?}");
         } else if let Some(token) = what
-            .strip_suffix(" after a value, with no operator between them")
-            .or_else(|| what.strip_suffix(" where a value must be"))
+            .strip_suffix(" where an operator should be")
+            .or_else(|| what.strip_suffix(" where a value should be"))
         {
             starts(token.strip_prefix("the number ").unwrap_or(token));
         } else if let Some((function, _)) = what.split_once(" takes ") {
