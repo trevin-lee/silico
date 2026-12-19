@@ -361,8 +361,13 @@ impl Expression {
                 code = ErrorCode::ReferenceBroken;
                 candidates = nearest(&name, &scope.names());
                 // Adding one is offered only where the name could be a parameter's: a word
-                // longer than a name may be is read, but a parameter can't take it.
-                suggestion = Some(if well_formed_name(&name) {
+                // longer than a name may be is read, but a parameter can't take it, nor one
+                // a parameter's name matches but for case (its twin would be refused).
+                let twin = scope
+                    .names()
+                    .iter()
+                    .any(|held| held.eq_ignore_ascii_case(&name));
+                suggestion = Some(if well_formed_name(&name) && !twin {
                     format!(
                         "write the name of one of the document's parameters, or add one named {name}"
                     )

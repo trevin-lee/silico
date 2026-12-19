@@ -792,15 +792,16 @@ fn a_parameters_edit_is_a_state_of_its_own_its_head_shared_while_its_the_same_an
 
 #[test]
 fn a_head_released_by_undo_redo_and_a_new_edit_is_counted_back_out() {
+    // Each head and line a length of its own, so the count tells which are held.
     let w40 = r#"{"name": "width", "kind": "length", "value": 40}"#;
-    let w50 = r#"{"name": "width", "kind": "length", "value": 50}"#;
+    let w50 = r#"{"name": "width", "kind": "length", "value": 500}"#;
     let w60 = r#"{"name": "width", "kind": "length", "value": 60}"#;
     let texts = [
         canonical(&[w40], 40),
         canonical(&[w40], 41),
         canonical(&[w40], 42),
         canonical(&[w50], 42),
-        canonical(&[w50], 43),
+        canonical(&[w50], 1043),
     ];
     let mut stack = begun(&texts[0]);
     let begin = texts[0].len();
@@ -814,13 +815,16 @@ fn a_head_released_by_undo_redo_and_a_new_edit_is_counted_back_out() {
     // States 11 to 13 held, by hand: three lists, both heads, lines 41 and 42.
     let top = begin + 3 * list + head40 + head50 + line(41) + line(42);
     assert_eq!(stack.bytes(), top);
-    // Back to the beginning: states 11 to 14 held, four lists, both heads, lines 41 to 43.
+    assert_ne!(head40, head50);
+    assert_ne!(line(42), line(1043));
+    // Back to the beginning: states 11 to 14 held, four lists, both heads, lines 41, 42,
+    // and 1043.
     for revision in 15..19 {
         stack.undo(None, revision).unwrap();
     }
     assert_eq!(
         stack.bytes(),
-        begin + 4 * list + head40 + head50 + line(41) + line(42) + line(43)
+        begin + 4 * list + head40 + head50 + line(41) + line(42) + line(1043)
     );
     // Forward again, as it was.
     for revision in 19..23 {
@@ -828,7 +832,7 @@ fn a_head_released_by_undo_redo_and_a_new_edit_is_counted_back_out() {
     }
     assert_eq!(stack.bytes(), top);
     // Back two, to state 12, then a new edit: 13 and 14, which alone held w50's head and
-    // line 43, are dropped, and 12 held again: two lists, w40's head, lines 41 and 42.
+    // line 1043, are dropped, and 12 held again: two lists, w40's head, lines 41 and 42.
     stack.undo(None, 23).unwrap();
     stack.undo(None, 24).unwrap();
     stack.edit(prepared(&canonical(&[w60], 42)), 25);

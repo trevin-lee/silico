@@ -47,7 +47,7 @@ const EXPONENT_CAP: i64 = 1 << 40;
 /// A number's exponent, its text after the `e` (`-5`, `+12`, `3`), held to
 /// [`EXPONENT_CAP`] either way; `None` unless it's an optional sign and one or more digits.
 /// The one reader of an exponent, for a document's numbers and an expression's literals.
-pub(crate) fn exponent(text: &str) -> Option<i64> {
+pub(crate) fn number_exponent(text: &str) -> Option<i64> {
     let (sign, magnitude) = match text.strip_prefix('-') {
         Some(rest) => (-1, rest),
         None => (1, text.strip_prefix('+').unwrap_or(text)),
@@ -99,7 +99,7 @@ pub fn parse_wide(text: &str, decimals: u32) -> Result<i128, NumberError> {
     }
     let exponent = match exponent {
         None => 0,
-        Some(e) => i128::from(self::exponent(e).ok_or(NumberError::Malformed)?),
+        Some(e) => i128::from(number_exponent(e).ok_or(NumberError::Malformed)?),
     };
     // The value is the mantissa's digits times 10^(exponent - fraction digits); in units of
     // 10^-decimals, the digits times 10^shift.

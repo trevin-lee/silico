@@ -146,10 +146,11 @@ fn a_numbers_long_fraction_and_large_exponent_are_read_to_its_own_value() {
 
 #[test]
 fn a_number_near_the_documents_own_size_is_read_to_its_own_value() {
-    // 1 and sixteen million zeros, times 10^-16,000,005: 10^-5, by hand. A document may be
-    // 16,777,216 bytes, so its number may be this long: the exponent's cap must lie past
-    // every mantissa a document holds, not only past a megabyte's.
-    let text = format!("1{}e-16000005", "0".repeat(16_000_000));
+    // 1 and 16,700,000 zeros, times 10^-16,700,005: 10^-5, by hand. A document may be
+    // 16,777,216 bytes, and this one, its number with the few hundred bytes about it, is
+    // within them: the exponent's cap must lie past every mantissa a document holds, not
+    // only past a megabyte's.
+    let text = format!("1{}e-16700005", "0".repeat(16_700_000));
     assert_eq!(
         Decimal::parse(&text).map(|d| d.plain().to_owned()),
         Ok("0.00001".to_owned())

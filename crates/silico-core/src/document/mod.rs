@@ -61,7 +61,7 @@ pub use pattern::{
 pub(crate) use pattern::{sorted_features, sorted_skip};
 pub(crate) use pattern_gate::TURN_NDEG;
 pub use plane::{PlaneMethod, PlaneReference};
-pub(crate) use quantity::exponent as number_exponent;
+pub(crate) use quantity::number_exponent;
 pub use quantity::{
     ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
 };

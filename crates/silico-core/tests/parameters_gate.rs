@@ -614,26 +614,46 @@ fn a_name_no_parameter_has_is_reference_broken_with_the_nearest_five_ties_in_lis
 fn a_name_too_long_for_a_parameter_is_not_suggested_as_one_to_add() {
     // 64 bytes could name a parameter, so adding one is offered; 65 can't, so it isn't: an
     // agent told to add it would be refused for its length.
-    for (bytes, suggestion) in [
+    for (bytes, expected) in [
         (
             64,
-            "write the name of one of the document's parameters, or add one named ",
+            format!(
+                "write the name of one of the document's parameters, or add one named {}",
+                "w".repeat(64)
+            ),
         ),
-        (65, "write the name of one of the document's parameters"),
+        (
+            65,
+            "write the name of one of the document's parameters".to_owned(),
+        ),
     ] {
         let name = "w".repeat(bytes);
         let error = &refused(&[p("h", "length", &format!("\"={name} * 2\""))])[0];
-        let expected = if bytes == 64 {
-            format!("{suggestion}{name}")
-        } else {
-            suggestion.to_owned()
-        };
         assert_eq!(
             (error.code(), error.suggestion()),
             (ErrorCode::ReferenceBroken, Some(expected.as_str())),
             "{bytes}"
         );
     }
+}
+
+#[test]
+fn a_name_a_parameters_matches_but_for_case_is_not_suggested_as_one_to_add() {
+    // `width` beside `Width` would be refused as its case twin, so the suggestion is to write
+    // a parameter's name alone, `Width` its candidate.
+    let errors = refused(&[
+        p("Width", "length", "40"),
+        p("h", "length", r#""=width * 2""#),
+    ]);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(
+        (errors[0].code(), errors[0].suggestion()),
+        (
+            ErrorCode::ReferenceBroken,
+            Some("write the name of one of the document's parameters")
+        )
+    );
+    assert_eq!(errors[0].candidates(), ["Width"]);
 }
 
 #[test]
