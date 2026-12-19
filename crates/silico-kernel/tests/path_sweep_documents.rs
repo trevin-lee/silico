@@ -750,3 +750,83 @@ fn freecads_simple_subtractive_pipe_bores_a_unit_cylinder_through_a_plate() {
     assert_close("subtractive pipe", s.volume, 100.0 - PI, VOLUME);
     assert_eq!([s.faces, s.edges, s.vertices], [7, 15, 10]);
 }
+
+/// The disc r 1 about the origin on XY, or the 2 × 2 square about it, swept `orientation`
+/// along a line from the origin, at `theta` to the profile's plane, `l` long.
+fn shallow_start(
+    square_profile: bool,
+    orientation: &str,
+    theta: f64,
+    l: f64,
+) -> std::sync::Arc<Model> {
+    let path = sketch_of(
+        "s0000002",
+        "xz",
+        &[
+            point("pa000001", 0.0, 0.0),
+            point("pa000002", l * libm::cos(theta), l * libm::sin(theta)),
+        ],
+        &[line("na000001", "pa000001", "pa000002")],
+        &[],
+        &[],
+    );
+    let profile = if square_profile {
+        square()
+    } else {
+        circles("s0000001", "xy", &[([0.0, 0.0], 1.0)])
+    };
+    built(&[
+        profile,
+        path,
+        path_sweep(
+            "e0000001",
+            "sweep",
+            None,
+            "s0000001",
+            "s0000002",
+            orientation,
+        ),
+    ])
+}
+
+#[test]
+fn a_path_leaving_the_profiles_plane_shallowly_sweeps_the_oblique_prism_or_is_refused() {
+    // SW-15(a) (section 7, *Shallow starts, probed*): a line leaving the profile's plane at
+    // θ sweeps the oblique prism, the profile's area A times the line's rise L sin θ (the
+    // profile is carried without turning along a line, in either orientation). The core's
+    // rules take every θ here (`leaves` and the fixed rule hold above 1e-9); OCCT builds
+    // 1e-6 rad up exact to a few units in the last place, and 1e-8 rad invalid, refused as
+    // an invalid result, never a wrong solid.
+    for square_profile in [false, true] {
+        let (area, faces) = if square_profile { (4.0, 6) } else { (PI, 3) };
+        for orientation in ["follow", "fixed"] {
+            for l in [10.0, 100.0] {
+                let what = |theta: f64| {
+                    format!(
+                        "the {} along a line {l} long at {theta:e} rad, {orientation}",
+                        if square_profile { "square" } else { "disc" }
+                    )
+                };
+                for theta in [1e-6, 1e-4, 1e-2] {
+                    let model = shallow_start(square_profile, orientation, theta, l);
+                    let s = summary(&model, "e0000001");
+                    assert!(s.valid, "{}", what(theta));
+                    assert_eq!(s.faces, faces, "{}", what(theta));
+                    // The rise as the sketch's point stores it.
+                    let rise = l * libm::sin(theta);
+                    assert_close(&what(theta), s.volume, area * rise, 1e-12);
+                }
+                let refused = failure(
+                    &shallow_start(square_profile, orientation, 1e-8, l),
+                    "e0000001",
+                );
+                assert_eq!(
+                    refused.code(),
+                    silico_core::ErrorCode::InvalidResult,
+                    "{}",
+                    what(1e-8)
+                );
+            }
+        }
+    }
+}
