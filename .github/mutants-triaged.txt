@@ -16,6 +16,9 @@ crates/silico-core/src/document/chain.rs | move_feature | replace > with >= | #2
 crates/silico-core/src/document/validate.rs | bytes_key | replace | with ^ | #84
 crates/silico-core/src/document/validate.rs | validate | replace > with >= | #84
 crates/silico-core/src/document/validate.rs | validate | replace > with >= | #84
+crates/silico-core/src/document/validate.rs | validate | replace > with >= | #721
+crates/silico-core/src/document/validate.rs | validate | replace > with >= | #721
+crates/silico-core/src/document/validate.rs | validate | replace < with <= | #721
 crates/silico-core/src/export.rs | checked | delete ! | #123
 crates/silico-core/src/export.rs | checked | replace < with <= | #123
 crates/silico-core/src/export.rs | checked | replace < with > | #123
@@ -764,9 +767,7 @@ crates/silico-core/src/pattern.rs | unplaceable | replace < with <= | #576
 crates/silico-app/src/properties.rs | segments | replace * with / | #605
 crates/silico-core/src/profile.rs | area_centre | replace * with / | #603
 crates/silico-core/src/profile.rs | area_centre | replace > with >= | #603
-crates/silico-core/src/command/pattern.rs | read | replace || with && | #603
 crates/silico-core/src/command/pattern.rs | anchor | replace > with >= | #603
-crates/silico-core/src/command/pattern.rs | anchor | replace && with || | #603
 crates/silico-oracle/src/features.rs | part_design | replace < with <= | #600
 crates/silico-render/src/render.rs | edges | replace > with >= | #613
 # Unreachable (#618). `not_held`'s `[] => "none"` arm: its one caller, `Held::text_at`,
@@ -898,3 +899,7 @@ crates/silico-core/src/document/validate.rs | part_of_turn | replace > with >= |
 crates/silico-oracle/src/features.rs | arc_box | replace > with >= | #684
 crates/silico-oracle/src/features.rs | arc_box | replace > with >= | #684
 crates/silico-oracle/src/features.rs | loop_ranks | replace * with + | #684
+crates/silico-core/src/expr/lex.rs | number | replace > with == | #730
+crates/silico-core/src/expr/lex.rs | number | replace > with >= | #730
+crates/silico-core/src/expr/lex.rs | number | replace + with * | #730
+crates/silico-core/src/expr/lex.rs | number | replace + with - | #730
