@@ -260,6 +260,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A file classified by a `stat` then read by an `open` (gone, or its bytes): a file deleted between the two reads as unreadable, not gone; churn remove-and-write on another thread while polling, which hits it within milliseconds
 - Number lexers that refuse a lone `.` only when nothing follows it: `.e5` (a point, an exponent, no digit either side) is taken as one literal with no digits and read as 0; feed `.e5`, `.E+5`, and `1 + .e1` to every number grammar
 - Suggestions that wrap the refused text (`"=({t}) mm"`, `"=round({t})"`) given a text at the reader's own limits (64 deep, 997 bytes): the offered fix nests one deeper or runs 7 bytes longer, and the same reader refuses it
+- A refusal's `write {lower case}` for a word in another case, followed in every place the word can stand (`=MM`, `=2 MM`, `=width MM`, `=2 Pi`): the lower case can be refused where it stands too (a unit word where a value should be, `pi` after a value), so the suggestion leads to a second refusal with no suggestion of its own
 
 ## Command line
 
