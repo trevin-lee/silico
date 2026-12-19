@@ -1597,11 +1597,14 @@ impl<P: Clients + 'static> App<P> {
                 crate::whats_wrong::Asked::None => {}
                 crate::whats_wrong::Asked::Close => tab.whats_wrong = false,
                 crate::whats_wrong::Asked::Card(asked) => {
-                    // Edit and Show in timeline each close it, as the prototype's do; Use and
-                    // Remove the edge leave it open (`useCand` and `removeRef` close nothing).
+                    // Edit, Edit Sketch, and Show in timeline each close it, as the
+                    // prototype's Edit and Show do; Use and Remove the edge leave it open
+                    // (`useCand` and `removeRef` close nothing).
                     if matches!(
                         asked,
-                        crate::properties::CardAct::Edit(_) | crate::properties::CardAct::Show(_)
+                        crate::properties::CardAct::Edit(_)
+                            | crate::properties::CardAct::EditSketch(..)
+                            | crate::properties::CardAct::Show(_)
                     ) {
                         tab.whats_wrong = false;
                     }
