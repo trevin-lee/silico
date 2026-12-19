@@ -14195,9 +14195,36 @@ mod tests {
         tab.rename(sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
         polled_until(tab, sessions, |tab| tab.quiet() && tab.undoable());
         tab.step(sessions, true);
-        polled_until(tab, sessions, |tab| tab.quiet() && tab.redoable());
+        polled_until(tab, sessions, undone_and_read);
         assert!(tab.transaction && !tab.unsaved());
         tab.take_toasts();
+    }
+
+    /// Whether an undo sent has answered and a `status` of its revision has been read: only
+    /// then does the tab know the document is back to the file's (until then, a transaction
+    /// open, it counts as unsaved, [`Tab::changed`]). Redo is on before that, from the tab's
+    /// own answers, when the undo's answer is taken in the poll after that poll's `status`.
+    fn undone_and_read(tab: &Tab) -> bool {
+        tab.quiet() && tab.redoable() && tab.synced()
+    }
+
+    #[test]
+    fn renamed_and_undone_waits_past_an_undo_taken_after_its_polls_status() {
+        // #727's gate: the undo applied and answered between a poll's `status` and its
+        // answers, so Redo is on and nothing is under way, but the status is of the rename's
+        // revision: unsaved still, so `renamed_and_undone` waits on. The next poll's status
+        // is of the undo's revision: nothing unsaved.
+        let (_dir, sessions, _path, mut tab) = opened_watching(BLOCK);
+        tab.rename(&sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
+        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        status_now(&mut tab, &sessions);
+        tab.step(&sessions, true);
+        taken_until(&mut tab, &sessions, Tab::quiet);
+        assert!(tab.transaction && tab.redoable() && tab.unsaved());
+        assert!(!undone_and_read(&tab));
+        tab.poll(&sessions);
+        assert!(undone_and_read(&tab));
+        assert!(tab.transaction && !tab.unsaved());
     }
 
     #[test]
