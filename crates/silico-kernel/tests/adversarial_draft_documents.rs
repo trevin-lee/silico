@@ -8,35 +8,20 @@
 use super::close::assert_close;
 use super::drafts::{block, draft, sides};
 use super::holes::{NONE, at, hole, through};
-use super::pattern_docs::{self, down, map, summary, with};
+use super::pattern_docs::{down, map, summary, with};
+use super::rebuilt::built;
 use super::sweeps::{pad, rectangle};
 
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::command::draft::{FaceState, read};
 use silico_core::document::FeatureId;
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::{ElementKind, Surface};
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
+use silico_core::recompute::{FeatureOutcome, Model};
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
 }
 
 fn tan(degrees: f64) -> f64 {

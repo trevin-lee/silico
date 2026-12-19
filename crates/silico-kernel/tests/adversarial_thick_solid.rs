@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::close::assert_close;
 use super::cube_elements::cube;
 use super::face_where::face_where;
+use super::geometry::cylinder;
 use super::kernel::kernel;
 use super::numbers::relative_error;
 use silico_core::fake::FakeKernel;
@@ -49,10 +50,6 @@ fn cone(radius1: f64, radius2: f64, height: f64) -> Shape {
         height,
     })
     .unwrap()
-}
-
-fn cylinder(radius: f64, height: f64) -> Shape {
-    make(&Primitive::Cylinder { radius, height }).unwrap()
 }
 
 /// What's wrong with a thick solid that should be `volume` by hand (valid, one solid, its

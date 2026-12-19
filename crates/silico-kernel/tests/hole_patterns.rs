@@ -5,31 +5,16 @@
 //! and the `pattern` read's anchor by Fable's rule. Every volume and place by hand.
 
 use super::close::assert_close;
-use super::holes::{NONE, at, hole, through};
+use super::holes::{NONE, at, hole, through, warnings};
 use super::pattern_docs::{self, down, map, of, polar, summary, with};
+use super::rebuilt::built;
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::command::pattern::read;
 use silico_core::document::Length;
-use silico_core::fake::FakeSketches;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
+use silico_core::recompute::{FeatureOutcome, Model};
 
 /// A disc r 30, 10 thick, its top the xy plane, centred on the origin: `p0000001`.
 fn disc() -> Vec<String> {
@@ -273,17 +258,6 @@ fn a_pocket_and_a_hole_copied_together_are_anchored_by_their_areas() {
     let x = 40.0 * 18.0 * PI / (100.0 + 18.0 * PI);
     assert!((x - 14.448840).abs() < 1e-6, "{x}");
     assert_eq!(read.anchor, Some(point([x, 0.0, 0.0])));
-}
-
-/// The warnings `model`'s features give, none spared.
-fn warnings(model: &Model) -> Vec<silico_core::Warning> {
-    let spared = model
-        .document()
-        .features
-        .iter()
-        .map(|f| f.id.clone())
-        .collect();
-    silico_core::warnings::of(model, &spared).listed().to_vec()
 }
 
 #[test]

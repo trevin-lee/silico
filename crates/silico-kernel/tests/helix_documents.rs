@@ -5,8 +5,8 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, chamfer, fillet, rod, spring};
-use super::helix_built::{VOLUME, built, id};
 use super::pattern_docs::{failure, map, names, of, polar, summary};
+use super::rebuilt::{VOLUME, assert_counts, built, id};
 use super::sweeps::{circles, rectangle};
 
 use std::collections::BTreeSet;
@@ -26,12 +26,6 @@ fn disc_at(at: [f64; 2]) -> String {
 /// The spring of section 7.8: the disc at 10, swept `height` at `pitch`.
 fn the_spring(pitch: &str, height: &str) -> Vec<String> {
     vec![disc_at([10.0, 0.0]), spring(pitch, height)]
-}
-
-#[track_caller]
-fn assert_counts(model: &Model, feature: &str, counts: [u32; 3]) {
-    let s = summary(model, feature);
-    assert_eq!([s.faces, s.edges, s.vertices], counts, "{feature}");
 }
 
 /// Each of `got` within `within` of `want`, absolutely (section 7.8: a centre on the axis is

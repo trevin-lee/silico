@@ -19,6 +19,7 @@ use silico_core::sketch::SketchSolver;
 use silico_core::{Error, ErrorCode};
 use tempfile::TempDir;
 
+use super::fake_rebuild::engine;
 use super::pattern_docs::{checked, document as doc, with};
 use super::shells::{TOP, block, shell, side};
 use super::sweeps::{circles, pocket};
@@ -27,10 +28,6 @@ const HANG: Duration = Duration::from_secs(60);
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
 }
 
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {

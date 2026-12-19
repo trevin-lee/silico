@@ -11,6 +11,8 @@
 //! design hasn't, written by hand. A published `check` answers at once from the newest model
 //! published, while the current revision's rebuild is held.
 
+use super::example::{committed, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,26 +43,9 @@ use tempfile::TempDir;
 
 use crate::sessions::{HANG, answer, id};
 
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-/// The committed file `name`, read and never written.
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
 /// The example `name` (`open/request`), as committed.
 fn example(name: &str) -> String {
     committed(&format!("commands/examples/{name}.json"))
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// `value` as the API writes it on one line.

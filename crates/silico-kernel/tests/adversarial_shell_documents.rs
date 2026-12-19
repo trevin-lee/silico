@@ -8,27 +8,13 @@
 //! each test). Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
-use super::pattern_docs::{self, direction, failure, linear_as, of, summary, up, with};
+use super::pattern_docs::{direction, failure, linear_as, of, summary, up, with};
+use super::rebuilt::built;
 use super::shells::{TOP, block, shell};
 use super::sweeps::{id, pad, rectangle};
 
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
-
 use silico_core::ErrorCode;
-use silico_core::fake::FakeSketches;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
+use silico_core::recompute::FeatureOutcome;
 
 fn cube_shell(thickness: &str, direction: &str, join: &str) -> Vec<String> {
     with(

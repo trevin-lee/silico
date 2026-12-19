@@ -12,11 +12,12 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::close::assert_close;
 use super::kernel::kernel;
+use super::sweep_curves::{arc, circle, face, line, path, quarter, rectangle, regions, reversed};
 use silico_core::ErrorCode;
 use silico_core::kernel::{BuiltData, KernelWorker, ShapeData};
 use silico_kernel::{
-    Built, Curve, FaceFrame, FaceRegions, Refusal, Region, Shape, SketchPlane, make_faces,
-    summarize, sweep_along, to_brep, translate,
+    Built, FaceFrame, FaceRegions, Refusal, SketchPlane, make_faces, summarize, sweep_along,
+    to_brep, translate,
 };
 use silico_protocol::{
     MAX_SWEEP_PATH_CURVES, Operation, ShapeSummary, SweepOrientation, SweepPath, check_sweep,
@@ -27,76 +28,8 @@ use SweepOrientation::{Fixed, Follow};
 /// The relative precision a summary's volume and area are integrated to.
 const PRECISE: f64 = 1e-7;
 
-fn line(start: [f64; 2], end: [f64; 2]) -> Curve {
-    Curve::Line { start, end }
-}
-
-fn circle(center: [f64; 2], radius: f64) -> Curve {
-    Curve::Circle { center, radius }
-}
-
-fn arc(center: [f64; 2], radius: f64, from: f64, to: f64, start: [f64; 2], end: [f64; 2]) -> Curve {
-    Curve::Arc {
-        center,
-        start,
-        end,
-        radius,
-        start_angle: from,
-        end_angle: to,
-    }
-}
-
-fn rectangle(x: f64, y: f64, w: f64, h: f64) -> Vec<Curve> {
-    let p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-    (0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect()
-}
-
-/// A loop run the other way round: a hole's.
-fn reversed(curves: Vec<Curve>) -> Vec<Curve> {
-    curves
-        .into_iter()
-        .rev()
-        .map(|c| match c {
-            Curve::Line { start, end } => line(end, start),
-            Curve::Circle { center, radius } => circle(center, radius),
-            Curve::Arc {
-                center,
-                start,
-                end,
-                radius,
-                start_angle,
-                end_angle,
-            } => arc(center, radius, end_angle, start_angle, end, start),
-        })
-        .collect()
-}
-
-fn regions(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> FaceRegions {
-    FaceRegions {
-        plane,
-        regions: vec![Region { outer, holes }],
-    }
-}
-
-fn face(plane: SketchPlane, outer: Vec<Curve>, holes: Vec<Vec<Curve>>) -> Shape {
-    make_faces(&regions(plane, outer, holes)).unwrap().shape
-}
-
 fn disc_regions(r: f64) -> FaceRegions {
     regions(SketchPlane::Xy, vec![circle([0.0, 0.0], r)], Vec::new())
-}
-
-fn path(plane: SketchPlane, curves: Vec<Curve>) -> SweepPath {
-    SweepPath { plane, curves }
-}
-
-/// The quarter arc of radius `r` on XZ from the origin, rising and turning toward +x about
-/// `(r, 0, 0)`, to `(r, 0, r)`.
-fn quarter(r: f64) -> SweepPath {
-    path(
-        SketchPlane::Xz,
-        vec![arc([r, 0.0], r, PI, FRAC_PI_2, [0.0, 0.0], [r, r])],
-    )
 }
 
 fn up(h: f64) -> SweepPath {

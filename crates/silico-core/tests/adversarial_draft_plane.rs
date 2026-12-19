@@ -26,6 +26,7 @@ use silico_core::timeline::{Excepted, Health, timeline};
 use silico_protocol::{FaceOrientation, Placement, Reply};
 
 use super::drafts::{TOP, block, draft, plane, sides};
+use super::fake_rebuild::{built, engine};
 use super::pattern_docs::{document, with};
 use super::sweeps::box_at;
 
@@ -35,19 +36,8 @@ fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
 }
 
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
     super::pattern_docs::published(engine, features, WAIT)
-}
-
-fn built(model: &Model, feature: &str) -> bool {
-    matches!(
-        model.outcome(&id(feature)),
-        Some(FeatureOutcome::Built { .. })
-    )
 }
 
 /// Every draft the fake was sent: its point, normal, and pull.

@@ -9,7 +9,12 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::path::Path;
+
+use shared::{case, report};
 
 use silico_oracle::features::{
     self, Cases, Expected, FeatureCase, PartDesignFeature, Reference, Thickness, against_expected,
@@ -21,10 +26,6 @@ fn cases() -> Cases {
     features::load_shells(Path::new(CASES)).unwrap().unwrap()
 }
 
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
-}
-
 /// The shell cases, by name, in the file's order.
 const SHELLS: [&str; 5] = [
     "thickness_reversed",
@@ -33,10 +34,6 @@ const SHELLS: [&str; 5] = [
     "thickness_box1",
     "thickness_cube_20",
 ];
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases.iter().find(|c| c.name == name).unwrap().clone()
-}
 
 fn thickness(f: &mut PartDesignFeature) -> &mut Thickness {
     match f {

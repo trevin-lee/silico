@@ -6,8 +6,8 @@
 
 use super::close::assert_close;
 use super::helices::{Helix, spring};
-use super::helix_built::{VOLUME, built, id};
 use super::pattern_docs::{map, names};
+use super::rebuilt::{VOLUME, built, id};
 use super::sweeps::{box_at, circles, polygon, rectangle, sketch_of};
 
 use std::f64::consts::PI;

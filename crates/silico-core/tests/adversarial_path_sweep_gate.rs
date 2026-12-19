@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use silico_core::ErrorCode;
 use silico_core::document::{chain, read, validate};
 
-use super::path_sweeps::{arc, line_as, path_sweep, point};
+use super::path_sweeps::{arc, line_as, nth, path_sweep, point};
 use super::sweeps::{checked_document, document, empty_sketch, id, sketch_of};
 use super::within::spending;
 
@@ -36,11 +36,6 @@ fn problems(features: &[String]) -> Vec<silico_core::Error> {
         Ok(()) => Vec::new(),
         Err(invalid) => invalid.errors().to_vec(),
     }
-}
-
-/// The ID of the `n`th of a kind: `p0000012`, all digits, as Crockford's base32 allows.
-fn nth(prefix: char, n: usize) -> String {
-    format!("{prefix}{n:07}")
 }
 
 // --- Degenerate curves the sketch's text allows ----------------------------------------

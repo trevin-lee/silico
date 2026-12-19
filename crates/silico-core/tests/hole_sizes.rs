@@ -5,7 +5,7 @@
 //! transcribed here on its own; and the command's answer, its example as the code writes it,
 //! and its shape as its schema has it.
 
-use std::path::PathBuf;
+use super::example::contract;
 
 use silico_core::command::wire::hole_sizes::HoleSizes;
 use silico_core::command::wire::{Layout, ToWire, write};
@@ -231,13 +231,6 @@ const ISO_10642_DK_THEORETICAL_MAX: [(&str, i64); 12] = [
     ("M16", 3360),
     ("M20", 4032),
 ];
-
-/// The protected contract file `name`.
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
 
 /// The committed example `name` of `hole_sizes`, or, with `SILICO_CONTRACT_RECORD` set,
 /// `text`, what the code gives, written to it first (the maintainer approved the file, by

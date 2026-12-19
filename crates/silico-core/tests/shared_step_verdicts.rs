@@ -8,6 +8,7 @@
 //! from either is blocked.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::fake_rebuild::{engine, published};
 use super::model::WAIT;
 use super::sweeps;
 
@@ -17,10 +18,6 @@ use std::time::Duration;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use sweeps::*;
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
 
 /// An engine whose kernel can't measure a cut of a base that isn't itself a cut (the shared
 /// cut of the cube by the prism), saying so, as a kernel refuses a measure for its values:
@@ -93,15 +90,6 @@ fn a_valid_m2_cut_and_its_fillet_build_with_the_cut_first() {
         pocket_unmeasured(&model);
         built(&model, "kkkkkkkk");
         built(&model, "ffffffff");
-    }
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    let document = checked_document(features);
-    match engine.start(document).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
     }
 }
 

@@ -4,6 +4,7 @@
 //! and the format's rules (docs/design/m2.1-document-format.md, D7); the real kernel's
 //! frames and solids are silico-kernel's tests/face_sketches.rs.
 
+use super::commands::engine;
 use super::model::WAIT;
 use super::sweeps;
 
@@ -12,7 +13,7 @@ use silico_core::command::outline;
 use silico_core::document::{
     AxisToken, ElementName, FacePlane, Operation, Plane, chain, read, suppression, validate, write,
 };
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::Op;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::timeline::{Excepted, timeline};
@@ -456,10 +457,6 @@ fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> std::sync::Ar
         Ok(other) => panic!("not published: {other:?}"),
         Err(_) => panic!("the recompute didn't finish"),
     }
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
 }
 
 #[test]

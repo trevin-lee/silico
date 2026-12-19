@@ -42,16 +42,22 @@ mod kernel;
 mod lateness;
 #[path = "common/logs.rs"]
 mod logs;
+#[path = "../../silico-core/tests/common/loops.rs"]
+mod loops;
 #[path = "common/numbers.rs"]
 mod numbers;
 #[path = "common/oracle.rs"]
 mod oracle;
+#[path = "../../silico-core/tests/common/paths.rs"]
+mod paths;
 #[path = "common/planes.rs"]
 mod planes;
 #[path = "common/quadrature.rs"]
 mod quadrature;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
+#[path = "common/sweep_curves.rs"]
+mod sweep_curves;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
 mod sweeps;
 #[path = "common/wait.rs"]

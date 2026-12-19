@@ -13,12 +13,18 @@ mod echo;
 mod example;
 #[path = "common/export_report.rs"]
 mod export_report;
+#[path = "common/fake_rebuild.rs"]
+mod fake_rebuild;
 #[path = "common/sketch.rs"]
 mod fixture;
 #[path = "common/hostile_profiles.rs"]
 mod hostile;
+#[path = "common/loops.rs"]
+mod loops;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/paths.rs"]
+mod paths;
 #[path = "common/sweeps.rs"]
 mod sweeps;
 #[path = "common/within.rs"]

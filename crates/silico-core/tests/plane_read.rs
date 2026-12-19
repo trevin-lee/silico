@@ -11,11 +11,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::example::{contract, written};
 use super::sweeps::*;
 
 use silico_core::command::plane::PlaneRead;
 use silico_core::command::wire::plane::PlaneRequest;
-use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{ModelChoice, Response, Running, SessionId, Sessions};
 use silico_core::document::json::read;
 use silico_core::fake::{FakeKernel, FakeSketches};
@@ -39,21 +39,10 @@ fn blocks(section: &str) -> Vec<String> {
         .collect()
 }
 
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
 /// The example `plane/name`, as committed.
 fn example(name: &str) -> String {
     let path = contract(&format!("commands/examples/plane/{name}.json"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// The committed snapshot's `part` (`request` or `result`).

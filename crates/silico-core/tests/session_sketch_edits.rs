@@ -8,6 +8,8 @@
 //! on PlaneGCS, in silico-sketch's tests/session_sketch_edits.rs; here, that the edit itself
 //! asks the solver nothing.
 
+use super::example::{contract, written};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,7 +17,6 @@ use serde_json::{Value, json};
 use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::wire::sketch_edits::{SketchAddRequest, SketchRemoveRequest};
-use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{
     Answered, Call, NewMembers, Revision, SessionId, Sessions, SketchEdited,
 };
@@ -27,12 +28,6 @@ use tempfile::TempDir;
 
 use crate::bracket::{H0000001, P0000001, S0000001, S0000002, S0000003};
 use crate::sessions::{HANG, answer};
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
 
 /// The committed example `name` (`sketch_add/request`), read and never written.
 fn example(name: &str) -> String {
@@ -50,11 +45,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 fn parsed(text: &str) -> Node {

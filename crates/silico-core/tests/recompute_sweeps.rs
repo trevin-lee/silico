@@ -9,10 +9,10 @@
 use super::model::WAIT;
 use super::sweeps;
 
+use super::fake_rebuild::{built, engine, failed, published};
 use super::fixture;
 
 use std::f64::consts::PI;
-use std::sync::Arc;
 
 use silico_core::cache::Cache;
 use silico_core::document::{Checked, read};
@@ -66,19 +66,6 @@ fn polygon_of(letter: char, corners: &[[f64; 2]]) -> [Vec<String>; 2] {
     ]
 }
 
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    let document = checked_document(features);
-    match engine.start(document).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
-
 /// The ops the kernel was asked for that made shapes (every one but the summaries).
 fn shape_ops(engine: &Recompute<FakeKernel>) -> Vec<Op> {
     engine
@@ -94,20 +81,6 @@ fn names(engine: &Recompute<FakeKernel>) -> Vec<&'static str> {
     let mut names: Vec<&'static str> = shape_ops(engine).iter().map(Op::name).collect();
     names.sort_unstable();
     names
-}
-
-fn built(model: &Model, feature: &str) -> bool {
-    matches!(
-        model.outcome(&id(feature)),
-        Some(FeatureOutcome::Built { .. })
-    )
-}
-
-fn failed(model: &Model, feature: &str) -> Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }
 
 /// The 10 mm cube from (−1, −1, −10): its top is the XY plane, and a sketch on it from the

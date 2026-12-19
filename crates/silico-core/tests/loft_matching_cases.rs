@@ -3,44 +3,10 @@
 //! or a turned construction plane to sketch on, so these hand the matching the frames
 //! themselves. Every angle is about the loop's own centre, in its own sketch's frame.
 
-use silico_core::document::ElementId;
+use super::loops::{circle, frame, id, level, polygon};
+
 use silico_core::loft::{Corner, LoopCurve, Matched, Problem, Refused, Section, match_sections};
-use silico_protocol::{Curve, FaceFrame, SketchPlane};
-
-fn id(prefix: char, n: usize) -> ElementId {
-    ElementId::new(&format!("{prefix}{n:07}")).unwrap()
-}
-
-fn frame(origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> SketchPlane {
-    SketchPlane::Face(FaceFrame { origin, x, y })
-}
-
-fn level(z: f64) -> SketchPlane {
-    frame([0.0, 0.0, z], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-}
-
-/// The loop of lines through `points` in order, its points and lines numbered from `first`.
-fn polygon(points: &[[f64; 2]], first: usize) -> Vec<LoopCurve> {
-    let m = points.len();
-    (0..m)
-        .map(|i| LoopCurve {
-            id: id('n', first + i),
-            ends: Some([id('p', first + i), id('p', first + (i + 1) % m)]),
-            sent: Curve::Line {
-                start: points[i],
-                end: points[(i + 1) % m],
-            },
-        })
-        .collect()
-}
-
-fn circle(center: [f64; 2], radius: f64, n: usize) -> Vec<LoopCurve> {
-    vec![LoopCurve {
-        id: id('c', n),
-        ends: None,
-        sent: Curve::Circle { center, radius },
-    }]
-}
+use silico_protocol::Curve;
 
 /// The square of side `side` centred at `c`, counter-clockwise from its lower left corner.
 fn square(c: [f64; 2], side: f64, first: usize) -> Vec<LoopCurve> {

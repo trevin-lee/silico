@@ -7,6 +7,8 @@
 //! change applied through `set_field` to `from` giving `to` back. The design's examples
 //! (docs/design/m4.1-command-api.md, `diff`) are its own blocks and the session's answers.
 
+use super::example::{contract, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -848,12 +850,6 @@ fn each_change_set_field_doesnt_accept_is_refused_by_it_and_nothing_is_written()
 
 // --- The session: the revisions it holds, and the design's examples. ---
 
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
 fn example(name: &str) -> String {
     let path = contract(&format!("commands/examples/{name}.json"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -870,11 +866,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// The design's bracket's first three features (a block, a pin, the cut between them), in

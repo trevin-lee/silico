@@ -6,7 +6,6 @@
 
 use super::sweeps::*;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,9 +17,10 @@ use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::vec3::{cross, dot, sub};
 
-use super::pattern_docs::names;
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
+use super::lofted::{built, near};
+use super::lofts::{offset, stadium};
+use super::pattern_docs::{failure, names};
+use super::rebuilt::engine;
 
 /// Long enough for any rebuild here, so one that hangs fails instead.
 const HANG: Duration = Duration::from_secs(120);
@@ -29,11 +29,6 @@ const PI: f64 = std::f64::consts::PI;
 const SQRT2: f64 = std::f64::consts::SQRT_2;
 const SQRT3: f64 = 1.732_050_807_568_877_2;
 
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
 fn publish<K: Kernel + 'static>(engine: &Recompute<K>, features: &[String]) -> Arc<Model> {
     let features: Vec<&str> = features.iter().map(String::as_str).collect();
     match engine.start(checked_document(&features)).wait_timeout(HANG) {
@@ -41,46 +36,6 @@ fn publish<K: Kernel + 'static>(engine: &Recompute<K>, features: &[String]) -> A
         Ok(other) => panic!("not published: {other:?}"),
         Err(_) => panic!("the rebuild didn't finish"),
     }
-}
-
-/// A built feature's volume, faces, edges, and vertices, and whether its solid is valid.
-fn built(model: &Model, feature: &str) -> (f64, u32, u32, u32, bool) {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Built { built, .. }) => {
-            let summary = built.summary().unwrap();
-            (
-                summary.volume,
-                summary.faces,
-                summary.edges,
-                summary.vertices,
-                summary.valid,
-            )
-        }
-        other => panic!("{feature}: {other:?}"),
-    }
-}
-
-fn failure(model: &Model, feature: &str) -> silico_core::Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
-}
-
-/// `actual` within `relative` of `expected`.
-fn near(what: &str, actual: f64, expected: f64, relative: f64) {
-    assert!(
-        (actual - expected).abs() <= relative * expected.abs(),
-        "{what}: {actual} against {expected}"
-    );
-}
-
-/// A construction plane `id` `distance` from xy.
-fn offset(id: &str, distance: f64) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "xy", "distance": {}}}, "reversed": false}}"#,
-        distance
-    )
 }
 
 /// `sketch`, drawn on xy, moved onto plane feature `plane`, its x along +x.
@@ -1726,15 +1681,6 @@ fn a_square_and_a_circle_lofted_to_a_point_name_the_apex_its_edges_and_the_cones
         all.sort();
         assert_eq!(all, expected, "the cone on the {kernel} kernel");
     }
-}
-
-/// A stadium on xy: its lines na000001 at x = 10 (pa000001 (10, −3) to pa000002 (10, 3))
-/// and na000002 at x = −10 (pa000003 to pa000004), and its arcs of radius 10, aa000001 over
-/// the top about (0, 3) and aa000002 under the bottom about (0, −3).
-fn stadium(id: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "sketch", "v": 1, "name": "Stadium", "plane": "xy", "points": [{{"id": "pa000001", "x": 10, "y": -3, "construction": false}}, {{"id": "pa000002", "x": 10, "y": 3, "construction": false}}, {{"id": "pa000003", "x": -10, "y": 3, "construction": false}}, {{"id": "pa000004", "x": -10, "y": -3, "construction": false}}, {{"id": "pc000001", "x": 0, "y": 3, "construction": false}}, {{"id": "pc000002", "x": 0, "y": -3, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}, {{"id": "na000002", "from": "pa000003", "to": "pa000004", "construction": false}}], "circles": [], "arcs": [{{"id": "aa000001", "center": "pc000001", "start": "pa000002", "end": "pa000003", "construction": false}}, {{"id": "aa000002", "center": "pc000002", "start": "pa000004", "end": "pa000001", "construction": false}}], "constraints": []}}"#
-    )
 }
 
 /// A point section `id`'s point at `centre`, on xy (moved up by [`at`]).

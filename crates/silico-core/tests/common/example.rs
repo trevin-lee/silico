@@ -1,4 +1,11 @@
-//! The design's example document (docs/design/m2.1-document-format.md), in canonical form.
+//! The design's example document (docs/design/m2.1-document-format.md), in canonical form;
+//! and silico-core's contract files (tests/contract, protected), which the commands' tests
+//! compare what goes on the wire with.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+
+use silico_core::command::wire::{Layout, ToWire, write};
 
 pub const EXAMPLE: &str = r#"{
   "silico": 1,
@@ -11,3 +18,21 @@ pub const EXAMPLE: &str = r#"{
   ]
 }
 "#;
+
+/// silico-core's contract file `name`.
+pub fn contract(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/contract")
+        .join(name)
+}
+
+/// The committed contract file `name`'s text.
+pub fn committed(name: &str) -> String {
+    let path = contract(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// `value` as the wire writes it, in canonical form, and a newline.
+pub fn written<T: ToWire>(value: &T) -> String {
+    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
+}

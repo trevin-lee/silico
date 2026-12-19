@@ -7,42 +7,12 @@
 //! than its length along it. Sketches are solved as stored, by the fake sketch solver.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::fake_rebuild::{built, engine, failed, published};
 use super::fixture;
-use super::model::WAIT;
 use super::sweeps;
 
-use std::sync::Arc;
-
-use silico_core::fake::{FakeKernel, FakeSketches};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
-use silico_core::{Error, ErrorCode};
+use silico_core::ErrorCode;
 use sweeps::*;
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    match engine.start(checked_document(features)).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
-
-fn built(model: &Model, feature: &str) -> bool {
-    matches!(
-        model.outcome(&id(feature)),
-        Some(FeatureOutcome::Built { .. })
-    )
-}
-
-fn failed(model: &Model, feature: &str) -> Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
-}
 
 /// The points and sides of a closed polygon through `corners`: points p<letter>00000N,
 /// sides n<letter>00000N from the N-th corner to the next.

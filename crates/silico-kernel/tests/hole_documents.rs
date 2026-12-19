@@ -3,36 +3,23 @@
 //! named beside it. Sketches are solved as stored, by the fake sketch solver.
 
 use super::close::assert_close;
-use super::holes::{NONE, at, counterbore, countersink, flat, hole, pointed, points, through};
+use super::holes::{
+    NONE, at, counterbore, countersink, flat, hole, plate, pointed, points, through,
+};
 use super::pattern_docs::{self, down, map, summary, up, with};
+use super::rebuilt::{HANG, WORKER, assert_counts, built};
 use super::sweeps::{pad, rectangle};
 
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::command::wire::{Layout, ToWire, write as wire};
 use silico_core::fake::FakeSketches;
 use silico_core::naming::{ElementMap, Name, Role};
 use silico_core::pool::KernelPool;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    pattern_docs::published(&engine(), features, HANG)
-}
+use silico_core::recompute::{FeatureOutcome, Model};
 
 /// A block `size` across and `height` high from a square at the origin's corner, padded
 /// down from xy, so its top is the xy plane: `p0000001`.
@@ -40,14 +27,6 @@ fn block_down(size: f64, height: &str) -> Vec<String> {
     vec![
         rectangle("s0000001", "xy", [0.0, 0.0], size, size),
         pad("p0000001", None, "s0000001", &down(height)),
-    ]
-}
-
-/// A 40 × 40 plate centred on the origin, 10 thick, its top the xy plane: `p0000001`.
-fn plate() -> Vec<String> {
-    vec![
-        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
-        pad("p0000001", None, "s0000001", &down("10")),
     ]
 }
 
@@ -61,12 +40,6 @@ fn test_hole(head: &str, extent: &str) -> Vec<String> {
         at("s0000002", "xy", &[[5.0, 5.0]]),
         hole("h0000001", "p0000001", "s0000002", "6", head, extent),
     ]
-}
-
-#[track_caller]
-fn assert_counts(model: &Model, feature: &str, counts: [u32; 3]) {
-    let s = summary(model, feature);
-    assert_eq!([s.faces, s.edges, s.vertices], counts, "{feature}");
 }
 
 #[test]

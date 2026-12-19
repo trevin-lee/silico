@@ -15,6 +15,7 @@ use silico_core::naming::ElementMap;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::{ErrorCode, document::FeatureId};
 
+use super::fake_named::{engine, published};
 use super::pattern_docs::{
     FIVE, HOLE, THROUGH, checked, direction, linear_as, map, names, plate_with_hole_at, with,
 };
@@ -34,14 +35,6 @@ fn plate() -> Vec<String> {
 /// (their JSON) and `skip`.
 fn linear(base: &str, copies: &str, directions: &[String], skip: &str) -> String {
     linear_as("t0000001", base, copies, directions, skip)
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 /// Every copies request the kernel was sent, in order: its op and its placements.

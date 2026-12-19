@@ -10,32 +10,18 @@
 
 use super::close::assert_close;
 use super::drafts::{BOTTOM, TOP, block, draft, side, sides};
-use super::pattern_docs::{self, map, summary, up, with};
+use super::pattern_docs::{map, summary, up, with};
+use super::rebuilt::built;
 use super::sweeps::{pad, sketch_of};
 
 use std::f64::consts::PI;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::path::PathBuf;
 
 use silico_core::command::draft::{DraftRead, FaceState, read};
 use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::document::FeatureId;
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::ElementKind;
-use silico_core::pool::KernelPool;
-use silico_core::recompute::{Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
+use silico_core::recompute::Model;
 
 fn read_of(model: &Model, draft: &str) -> DraftRead {
     read(model, &FeatureId::new(draft).unwrap())

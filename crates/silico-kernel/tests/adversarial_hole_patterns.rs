@@ -7,27 +7,15 @@
 
 use super::cached::{Counted, Scratch};
 use super::close::assert_close;
-use super::holes::{NONE, at, flat, hole, through};
+use super::holes::{NONE, at, flat, hole, plate, through, warnings};
 use super::pattern_docs::{self, down, of, polar, summary, with};
+use super::rebuilt::{HANG, WORKER, built};
 use super::sweeps::{circles, id, pad, pocket, rectangle};
 
 use std::f64::consts::PI;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::fake::FakeSketches;
-use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-const HANG: Duration = Duration::from_secs(300);
-
-fn built(features: &[String]) -> Arc<Model> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    let engine = Recompute::new(pool).with_sketches(FakeSketches::new());
-    pattern_docs::published(&engine, features, HANG)
-}
 
 /// A disc r 30, 10 thick, its top the xy plane, centred on the origin, with hole
 /// `h0000001`, ⌀`diameter` through it at `points`, then `pattern`.
@@ -173,25 +161,6 @@ fn copies_that_overlap_their_original_cut_the_union_of_the_two() {
         1e-9,
     );
     assert!(changed_nothing(&model, "t0000001").is_empty());
-}
-
-/// The warnings `model`'s features give, none spared.
-fn warnings(model: &Model) -> Vec<silico_core::Warning> {
-    let spared = model
-        .document()
-        .features
-        .iter()
-        .map(|f| f.id.clone())
-        .collect();
-    silico_core::warnings::of(model, &spared).listed().to_vec()
-}
-
-/// The 40 × 40 plate centred on the origin, 10 thick, its top the xy plane: `p0000001`.
-fn plate() -> Vec<String> {
-    vec![
-        rectangle("s0000001", "xy", [-20.0, -20.0], 40.0, 40.0),
-        pad("p0000001", None, "s0000001", &down("10")),
-    ]
 }
 
 const PLATE: f64 = 16000.0;

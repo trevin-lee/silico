@@ -6,6 +6,7 @@
 //! sketch names where they don't belong.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::fake_rebuild::{built, engine, failed, published};
 use super::model::WAIT;
 use super::sweeps;
 
@@ -15,33 +16,6 @@ use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::{Error, ErrorCode};
 use sweeps::*;
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    let document = checked_document(features);
-    match engine.start(document).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
-
-fn built(model: &Model, feature: &str) -> bool {
-    matches!(
-        model.outcome(&id(feature)),
-        Some(FeatureOutcome::Built { .. })
-    )
-}
-
-fn failed(model: &Model, feature: &str) -> Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
-}
 
 /// The rectangle 4 by 2 from the origin on `plane`, as sketch `id`.
 fn sketch_as(id: &str, plane: &str) -> String {
