@@ -31,9 +31,14 @@ pub struct Document {
     pub units: Units,
     /// The naming scheme the document's element names were written under.
     pub naming: NamingScheme,
-    /// The parameters, named values the document's expressions read, in the user's order
-    /// (left out when there are none).
+    /// The parameters, named values the document's expressions read, at most 1,000
+    /// (`MAX_PARAMETERS`), in the user's order, which is presentation only: a value may read
+    /// a parameter listed after it (left out when there are none).
     #[serde(default)]
+    #[schemars(
+        description = "The parameters, named values the document's expressions read, at most 1,000, in the user's order, which is presentation only: a value may read a parameter listed after it (left out when there are none).",
+        length(max = 1000)
+    )]
     pub parameters: Vec<Parameter>,
     /// The features, in timeline order: each may use only features before it.
     pub features: Vec<Feature>,

@@ -114,7 +114,8 @@ fn design_block() -> (String, String) {
 /// at today's naming scheme.
 fn design_document() -> String {
     let (block_lines, naming) = design_block();
-    assert_eq!(naming, "  \"naming\": 10,");
+    // The design's example writes today's naming scheme (Fable, 2026-12-19).
+    assert_eq!(naming, format!("  \"naming\": {},", NamingScheme::NUMBER));
     format!(
         "{{\n  \"silico\": 1,\n  \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}},\n  \"naming\": {},\n{block_lines}  \"features\": [\n{}\n  ]\n}}\n",
         NamingScheme::NUMBER,

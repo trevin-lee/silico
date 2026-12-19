@@ -166,6 +166,12 @@
       "minLength": 1,
       "type": "string"
     },
+    "Expression": {
+      "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
+      "maxLength": 1001,
+      "pattern": "^=",
+      "type": "string"
+    },
     "FacePlane": {
       "additionalProperties": false,
       "description": "A sketch on a planar face (docs/ports/attacher.md, *What Silico does*): the face, by its\nname in Silico's form, found in the solids live at the sketch's place at each rebuild;\nthe global axis the sketch's x follows, projected onto the face; and whether the sketch\nis flipped, its normal and x negated and its y kept. Where it then sits is the\nrebuild's to say: nothing of the frame is stored.",
@@ -1611,6 +1617,56 @@
         }
       ]
     },
+    "Parameter": {
+      "additionalProperties": false,
+      "description": "A parameter: a named value of one kind, which the document's expressions read by its name.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ParameterKind",
+          "description": "What it holds."
+        },
+        "name": {
+          "description": "Its name: a letter or _, then letters, digits, or _, at most 64 bytes, and no reserved\nword in any case (a unit, a function, pi, e, tau, log, true, false, if, and, or, not,\nmod). Case-sensitive, and each the document's once: two that differ only in case are\nrefused.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "note": {
+          "description": "A note about it, kept with it (left out when there's none).",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ParameterValue",
+          "description": "Its value: a number spelled as its kind is, or an expression."
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ParameterKind": {
+      "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+      "enum": [
+        "length",
+        "angle",
+        "number"
+      ],
+      "type": "string"
+    },
+    "ParameterValue": {
+      "description": "A parameter's value: a number, spelled as its kind is (a length in millimetres to at most 6 decimals, an angle in degrees to at most 9, or a number of at most 17 significant digits whose plain decimal is at most 32 characters), or an expression, whose result is exactly the kind's (a length, an angle, or a number with no unit).",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/Expression"
+        }
+      ]
+    },
     "Plane": {
       "anyOf": [
         {
@@ -2629,6 +2685,14 @@
     "naming": {
       "$ref": "#/$defs/NamingScheme",
       "description": "The naming scheme the document's element names were written under."
+    },
+    "parameters": {
+      "description": "The parameters, named values the document's expressions read, at most 1,000, in the user's order, which is presentation only: a value may read a parameter listed after it (left out when there are none).",
+      "items": {
+        "$ref": "#/$defs/Parameter"
+      },
+      "maxItems": 1000,
+      "type": "array"
     },
     "silico": {
       "$ref": "#/$defs/FormatVersion",
