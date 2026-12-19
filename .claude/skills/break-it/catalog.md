@@ -258,6 +258,8 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - Writers quadratic in a string's length (OCCT's STEP writer copies the rest of a long string at each 72-column wrap): a 4 MiB name takes 36 s, an 8 MiB one runs past the worker's 60 s
 - A size limit summed from parts that leave a separator or closing out (each feature's `[\n` or `,\n`, not the `\n  ]\n}\n` after the last): a whole 1 to 7 bytes past the limit passes; build a document exactly 1 and 7 bytes past it
 - A file classified by a `stat` then read by an `open` (gone, or its bytes): a file deleted between the two reads as unreadable, not gone; churn remove-and-write on another thread while polling, which hits it within milliseconds
+- Number lexers that refuse a lone `.` only when nothing follows it: `.e5` (a point, an exponent, no digit either side) is taken as one literal with no digits and read as 0; feed `.e5`, `.E+5`, and `1 + .e1` to every number grammar
+- Suggestions that wrap the refused text (`"=({t}) mm"`, `"=round({t})"`) given a text at the reader's own limits (64 deep, 997 bytes): the offered fix nests one deeper or runs 7 bytes longer, and the same reader refuses it
 
 ## Command line
 

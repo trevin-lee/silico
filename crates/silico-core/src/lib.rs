@@ -26,6 +26,7 @@ pub mod drag;
 pub mod elements;
 mod error;
 pub mod export;
+pub mod expr;
 pub mod extend;
 mod face_plane;
 #[cfg(feature = "fake")]
