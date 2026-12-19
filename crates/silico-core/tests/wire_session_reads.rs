@@ -742,16 +742,10 @@ fn checks_fresh_is_refused_with_the_published_model_and_taken_with_the_current()
 
 #[test]
 fn version_is_answered_with_every_limit_as_the_design_gives_them_and_no_session() {
-    // The design's own result, byte for byte, every limit at its value (section 6), and
-    // after them the three M7.0 adds, at theirs (docs/design/m7.0-parameters.md, section 2.6).
+    // The design's own result, byte for byte, every limit at its value (section 6; the
+    // expressions' and parameters' three from docs/design/m7.0-parameters.md, section 2.6).
     let text = written(&VERSION);
     let designed = &design("### `version` (M4.2)", "### `open` (M4.2)")[1];
-    let m4 = r#""drag_unknowns": 256}"#;
-    assert_eq!(designed.matches(m4).count(), 1);
-    let designed = designed.replace(
-        m4,
-        r#""drag_unknowns": 256, "expression_bytes": 1000, "expression_depth": 64, "parameters": 1000}"#,
-    );
     assert_eq!(text, format!("{designed}\n"));
     assert_eq!(text, example("version/result"));
     holds(&schema_of("version", "result"), &text, "version");

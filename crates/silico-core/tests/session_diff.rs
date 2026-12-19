@@ -909,15 +909,6 @@ fn the_examples_are_the_designs_text_and_the_sessions_answers() {
     ];
     assert_eq!(blocks.len(), names.len());
     for (block, name) in blocks.iter().zip(names) {
-        // A result's `parameters`, before its `changes` (docs/design/m7.0-parameters.md,
-        // section 6.4): empty, the design's documents having none.
-        let block = if name.starts_with("result") {
-            let changes = "\n  \"changes\": [";
-            assert_eq!(block.matches(changes).count(), 1, "{name}");
-            block.replace(changes, &format!("\n  \"parameters\": [],{changes}"))
-        } else {
-            block.clone()
-        };
         assert_eq!(
             format!("{block}\n"),
             example(&format!("diff/{name}")),

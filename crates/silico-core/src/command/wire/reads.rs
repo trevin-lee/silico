@@ -461,8 +461,8 @@ pub struct TextResultSchema {
     pub text: String,
 }
 
-/// `outline`'s request: the document's outline, its parameters a line each, then one line a
-/// feature, as `silico show` prints it.
+/// `outline`'s request: the document's outline, one line a feature, as `silico show`
+/// prints it. The document's parameters come first, a line each.
 #[derive(JsonSchema)]
 #[schemars(rename = "OutlineRequest", transform = wire_shape)]
 pub struct OutlineRequestSchema {
@@ -475,12 +475,12 @@ pub struct OutlineRequestSchema {
 #[derive(JsonSchema)]
 #[schemars(rename = "OutlineResult", transform = wire_shape)]
 pub struct OutlineResultSchema {
-    /// The outline: the document's parameters first, if it has any, after a line
-    /// `parameters`, each one's name, kind, and value as the document writes it, an
-    /// expression followed by its value in parentheses (a length's or an angle's rounded as
-    /// the document writes one), or (?) where it doesn't evaluate, a line each, its note on
-    /// the line after. Then each feature's ID, name, type, and values, with its stored
-    /// fingerprint, a line each, its note on the line after; then the bodies.
+    /// The outline: each feature's ID, name, type, and values, with its stored fingerprint,
+    /// a line each, its note on the line after; then the bodies. Before the features, if the
+    /// document has any parameters, a line `parameters`, then each one's name, kind, and value
+    /// as the document writes it, an expression followed by its value in parentheses (a
+    /// length's or an angle's rounded as the document writes one), or (?) where it doesn't
+    /// evaluate, a line each, its note on the line after.
     pub outline: String,
 }
 

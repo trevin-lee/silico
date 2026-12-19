@@ -216,21 +216,6 @@ impl Fixture {
     }
 }
 
-/// `block`, the design's example `dir/name`, with what M7.0 adds to it: `version`'s result
-/// gains the three limits of expressions and parameters after the rest
-/// (docs/design/m7.0-parameters.md, section 2.6).
-fn with_m7(dir: &str, name: &str, block: &str) -> String {
-    if (dir, name) != ("version", "result") {
-        return block.to_owned();
-    }
-    let m4 = r#""drag_unknowns": 256}"#;
-    assert_eq!(block.matches(m4).count(), 1);
-    block.replace(
-        m4,
-        r#""drag_unknowns": 256, "expression_bytes": 1000, "expression_depth": 64, "parameters": 1000}"#,
-    )
-}
-
 #[test]
 fn the_examples_are_the_designs_own_text() {
     // Each section's blocks, in order, each file the block and a newline; a block not yet in
@@ -414,7 +399,7 @@ fn the_examples_are_the_designs_own_text() {
         for (block, name) in blocks.iter().zip(names) {
             match name {
                 Some(name) => assert_eq!(
-                    format!("{}\n", with_m7(dir, name, block)),
+                    format!("{block}\n"),
                     example(&format!("{dir}/{name}")),
                     "{dir}/{name}"
                 ),
