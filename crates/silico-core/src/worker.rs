@@ -31,7 +31,7 @@ use silico_protocol::{
     write_message,
 };
 
-use crate::references::EdgeNames;
+use crate::references::ListedNames;
 use crate::{Error, ErrorCode};
 
 /// How many of a worker's last log lines a crash report carries.
@@ -574,17 +574,17 @@ impl Worker {
         op: Op,
         timeout: Duration,
     ) -> Result<Reply, Error> {
-        self.call_with_edge_names(generation, op, timeout, None)
+        self.call_with_listed_names(generation, op, timeout, None)
     }
 
     /// [`call`](Self::call), a refusal's edges named in its error as `names` says, when it
     /// says (a document's fillet or chamfer, whose edges are its names).
-    pub(crate) fn call_with_edge_names(
+    pub(crate) fn call_with_listed_names(
         &mut self,
         generation: Generation,
         op: Op,
         timeout: Duration,
-        names: Option<&EdgeNames>,
+        names: Option<&ListedNames>,
     ) -> Result<Reply, Error> {
         let name = op.name();
         // The edges a refusal may name: those the request lists.
@@ -700,7 +700,7 @@ impl Worker {
                     Err(failure) => match refusal_fits(&failure.refusal, listed.as_deref()) {
                         Ok(()) => {
                             let error =
-                                failure_error_with_edge_names(self.kind, name, failure, names);
+                                failure_error_with_listed_names(self.kind, name, failure, names);
                             // In the call's span, so a session's logs hold the request
                             // refused, of its feature, its elements by their names.
                             error.log(&format!("the {} refused {name}", self.kind.noun()));
@@ -1678,21 +1678,21 @@ fn edges_fit(named: &[u32], listed: Option<&[u32]>) -> Result<(), String> {
 const MEASURES: [&str; 2] = ["Summarize", "Describe"];
 
 /// A worker's refusal or failure, as a structured error. The core names the elements at
-/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::EdgeNames`) and has
+/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::ListedNames`) and has
 /// the refusal described with those names (`Refusal::describe`). A kernel failure always
 /// suggests something.
 pub(crate) fn failure_error(op: &str, failure: Failure) -> Error {
-    failure_error_with_edge_names(WorkerKind::Kernel, op, failure, None)
+    failure_error_with_listed_names(WorkerKind::Kernel, op, failure, None)
 }
 
 /// [`failure_error`] for a worker of the given kind, the edges `names` names (if it's
 /// given) named as the document does: each by its place in `edges` in the words, by its
 /// name among the elements, and the parameter that place, if every edge at fault has one.
-fn failure_error_with_edge_names(
+fn failure_error_with_listed_names(
     kind: WorkerKind,
     op: &str,
     failure: Failure,
-    names: Option<&EdgeNames>,
+    names: Option<&ListedNames>,
 ) -> Error {
     let named = |element: ElementRef| match (element.kind, names) {
         (silico_protocol::ElementKind::Edge, Some(names)) => names.get(element.index),
@@ -2033,11 +2033,11 @@ mod tests {
 
     use super::{
         FAULTS, KillOnDrop, MAX_LOG_LINE, STDERR_TAIL_LINES, WorkerKind, crash_advice,
-        describe_exit, failure_error, failure_error_with_edge_names, forward_logs, lock,
+        describe_exit, failure_error, failure_error_with_listed_names, forward_logs, lock,
         signal_name,
     };
     use crate::ErrorCode;
-    use crate::references::EdgeNames;
+    use crate::references::ListedNames;
     use tracing_subscriber::layer::SubscriberExt;
 
     /// A directory of its own for one test, `silico-<name>-…`, removed when it's dropped,
@@ -2292,8 +2292,8 @@ mod tests {
                 .worker_failure()
                 .is_none()
         );
-        let names = EdgeNames::default();
-        let named = failure_error_with_edge_names(
+        let names = ListedNames::default();
+        let named = failure_error_with_listed_names(
             WorkerKind::Kernel,
             "Summarize",
             failure.clone(),
@@ -2301,7 +2301,8 @@ mod tests {
         );
         assert!(named.worker_failure().is_none());
         let measure = failure_error("Summarize", failure.clone());
-        let sketch = failure_error_with_edge_names(WorkerKind::Sketch, "Summarize", failure, None);
+        let sketch =
+            failure_error_with_listed_names(WorkerKind::Sketch, "Summarize", failure, None);
         assert!(sketch.worker_failure().is_none());
         // Keeping it is no part of what the error is: the same fields, built by hand, are
         // equal to it.
@@ -2599,7 +2600,7 @@ mod tests {
     #[test]
     fn a_documents_edges_are_named_by_their_places_and_names_not_their_numbers() {
         use silico_protocol::{DressingKind, Refusal};
-        let mut names = EdgeNames::default();
+        let mut names = ListedNames::default();
         names.insert(3, 0, "k7f2qx3m.box.Edge1");
         names.insert(7, 2, "k7f2qx3m.box.Edge5");
         // Named twice: its first name, and first place, stand.
@@ -2611,7 +2612,7 @@ mod tests {
             },
             cause: None,
         };
-        let e = failure_error_with_edge_names(
+        let e = failure_error_with_listed_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3, 7]),
@@ -2630,7 +2631,7 @@ mod tests {
         );
         assert_eq!(e.cause(), Some("OCCT couldn't fillet edges.0 and edges.2"));
         // One edge at fault: the parameter is its place.
-        let e = failure_error_with_edge_names(
+        let e = failure_error_with_listed_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![7]),
@@ -2642,7 +2643,7 @@ mod tests {
         );
         // An edge the document doesn't name (no request lists one, but a refusal is only
         // checked to fit the request) keeps its number, and the parameter is the refusal's.
-        let e = failure_error_with_edge_names(
+        let e = failure_error_with_listed_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3, 9]),
@@ -2658,7 +2659,7 @@ mod tests {
         assert_eq!(e.cause(), Some("OCCT couldn't fillet edges.0 and Edge9"));
         // Without names, numbers, as before a document's names.
         let e =
-            failure_error_with_edge_names(WorkerKind::Kernel, "Fillet", failed(vec![3, 7]), None);
+            failure_error_with_listed_names(WorkerKind::Kernel, "Fillet", failed(vec![3, 7]), None);
         assert_eq!(
             (e.elements(), e.parameter()),
             (&["Edge3".to_owned(), "Edge7".to_owned()][..], None)
@@ -2669,9 +2670,9 @@ mod tests {
             "k7f2qx3m.fillet.Edge({})",
             "G a91cw0de.cylinder.Face1, ".repeat(20)
         );
-        let mut names = EdgeNames::default();
+        let mut names = ListedNames::default();
         names.insert(3, 1, &long);
-        let e = failure_error_with_edge_names(
+        let e = failure_error_with_listed_names(
             WorkerKind::Kernel,
             "Fillet",
             failed(vec![3]),
@@ -3589,7 +3590,7 @@ mod tests {
         let failure = Failure::new(silico_protocol::Refusal::NoAdapter {
             cause: "no CPU adapter; found [\"Apple M4 Pro\"]".to_owned(),
         });
-        let e = failure_error_with_edge_names(WorkerKind::Render, "Render", failure, None);
+        let e = failure_error_with_listed_names(WorkerKind::Render, "Render", failure, None);
         assert_eq!(e.code(), ErrorCode::WorkerUnavailable, "{e:?}");
         assert_eq!(
             e.message(),

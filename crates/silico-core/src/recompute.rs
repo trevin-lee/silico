@@ -71,7 +71,7 @@ use crate::naming::{Copied, ElementMap, Instance, Maker, NAMING_SCHEME, Name, Op
 use crate::pattern::StepVerdict;
 use crate::pool::{Outcome, Pending};
 use crate::profile::Profile;
-use crate::references::EdgeNames;
+use crate::references::ListedNames;
 use crate::sketch::{
     Answer, Diagnosed, SketchSolution, SketchSolver, SketchWorker, SolveStopper, Translation,
 };
@@ -3083,7 +3083,7 @@ struct CopiesJob<'a> {
 /// found in.
 struct Resolved {
     elements: Vec<u32>,
-    names: EdgeNames,
+    names: ListedNames,
     neutral: Option<ElementRef>,
     map: Arc<ElementMap>,
 }
@@ -8130,7 +8130,7 @@ impl<K: Kernel + 'static> Engine<K> {
         dressing: Dressing,
         inputs: &[Arc<Built>],
         edges: &[u32],
-        names: EdgeNames,
+        names: ListedNames,
         generation: Generation,
     ) -> Outcome<Built> {
         let Some(base) = inputs.first() else {
@@ -8150,7 +8150,7 @@ impl<K: Kernel + 'static> Engine<K> {
         match request {
             Ok(request) => map(
                 self.kernel
-                    .submit(generation, request.with_edge_names(names))
+                    .submit(generation, request.with_listed_names(names))
                     .wait(),
                 |data| Built::new(data.shape, Some(data.history), None),
             ),
