@@ -113,6 +113,9 @@ fn a_unit_after_a_name_pi_or_a_unit_is_refused_at_its_column() {
         "\"=1 mm mm\" can't be read at column 6: a unit after a unit"
     );
     is("=(2) mm", 2.0, MM);
+    // `M`'s suggestion's arc-minute route, as FreeCAD reads `30 M`: an arc minute is a
+    // sixtieth of a degree, so 30 of them are 0.5 degrees, by hand.
+    is("=(30 / 60) deg", 0.5, DEG);
     is("=abs(-2) in", 50.8, MM);
 }
 

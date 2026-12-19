@@ -566,10 +566,10 @@ fn units_in_words_at_every_sign_and_the_i32_ends() {
 
 /// The words generated texts are made of: every kind of token, reserved words in several
 /// cases, names, and numbers.
-const VOCABULARY: [&str; 40] = [
-    "sin", "SIN", "Sin", "atan2", "min", "pi", "PI", "Pi", "mm", "MM", "in", "IN", "deg", "Deg",
-    "m", "e", "E", "log", "LOG", "tau", "mod", "true", "False", "width", "w_2", "1", "2.5", ".5",
-    "1e3", ".", "(", ")", ",", "+", "-", "*", "/", "^", "(", ")",
+const VOCABULARY: [&str; 41] = [
+    "M", "sin", "SIN", "Sin", "atan2", "min", "pi", "PI", "Pi", "mm", "MM", "in", "IN", "deg",
+    "Deg", "m", "e", "E", "log", "LOG", "tau", "mod", "true", "False", "width", "w_2", "1", "2.5",
+    ".5", "1e3", ".", "(", ")", ",", "+", "-", "*", "/", "^", "(", ")",
 ];
 
 /// The text after `=` from `column`.
