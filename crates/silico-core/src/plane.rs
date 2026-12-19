@@ -1292,7 +1292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plane_square_to_a_circle_an_eighth_along_is_turned_by_its_cosine_and_sine_apart() {
+    fn a_plane_square_to_a_circle_an_eighth_along_is_turned_by_its_sine_not_divided_by_it() {
         // A whole circle of radius 3 centred c = (1, 2, 3) about a = (1, 2, 2)/3, from
         // c + v, v = (2, 1, −2) (a · v = 0). An eighth along, turned π/4, where the sine is
         // √2/2, not 1, so a product with it isn't a division by it (which the quarter turn

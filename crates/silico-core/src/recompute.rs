@@ -6347,7 +6347,7 @@ impl Ran {
 
 /// An error that's a bug in Silico.
 fn silico_bug(message: &str) -> Error {
-    Error::new(ErrorCode::Internal, message).with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug(message)
 }
 
 /// What every round of one rebuild shares ([`Engine::run`]): its document, the sketches it

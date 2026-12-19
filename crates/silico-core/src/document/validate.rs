@@ -605,8 +605,8 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
                     "write the edge's name as Silico names it (feature.type.Edge(...)), of a feature before this one"
                 }
             };
-            // An origin word of the wrong kind: a plane as a direction or an axis, an axis
-            // as a mirror plane.
+            // An origin word of the other kind: a plane for a direction, an axis, or a
+            // hinge, an axis for a plane.
             if let Some(origin) = &origin
                 && let Some((message, suggestion)) = origin.misplaced(&parameter, stored.as_str())
             {
@@ -1188,7 +1188,8 @@ fn made_of_sketch(
 /// What a reference field that takes an origin word beside a name (a pattern's direction,
 /// axis, or mirror plane, a plane's `from` or hinge, a draft's neutral) says of a stored
 /// name it can't take: the origin words it takes, and the advice for a name it can't read
-/// and for one of the wrong kind (docs/design/m6.0-patterns.md, section 4.1).
+/// and for one of the wrong kind (docs/design/m6.0-patterns.md, section 4.1;
+/// docs/ports/construction-planes.md; docs/ports/draft.md).
 struct OriginField {
     field: NameField,
     origin_words: &'static str,
@@ -1245,8 +1246,8 @@ impl OriginField {
     }
 
     /// What's said of `text`, stored at `parameter`, if it's an origin word of the other
-    /// kind: a plane as a direction or an axis (its normal, with its sense, is offered), an
-    /// axis as a mirror plane (the plane square to it is).
+    /// kind: a plane for a direction or an axis (its normal, with its sense, is offered) or
+    /// for a hinge, an axis for a plane (the plane square to it is).
     fn misplaced(&self, parameter: &str, text: &str) -> Option<(String, String)> {
         let shown = shown(text);
         match self.field {

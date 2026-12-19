@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use silico_core::command::Command;
 use silico_core::command::wire::{self, COMMANDS};
 use silico_core::worker::SILICO_BUG;
-use silico_core::{Error, ErrorCode};
+use silico_core::Error;
 
 /// The JSON Schema dialect of every schema here, as the core's snapshots are.
 pub const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -132,7 +132,7 @@ pub fn canonical(value: &Value) -> Result<String, Error> {
 }
 
 fn bug(message: String) -> Error {
-    Error::new(ErrorCode::Internal, message).with_suggestion(SILICO_BUG)
+    Error::bug(message)
 }
 
 /// What a tool does to what's outside the server, as MCP's annotations say it.
