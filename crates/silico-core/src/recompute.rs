@@ -3132,18 +3132,17 @@ enum EdgeDress {
     Chamfer { distance: f64 },
 }
 
-/// A fillet's or chamfer's edges, or a shell's faces removed, as its feature names them,
-/// and the feature whose solid's elements they name.
+/// A fillet's or chamfer's edges, a shell's faces removed, or a draft's faces, as its
+/// feature names them, and the feature whose solid's elements they name.
 #[derive(Debug, Clone)]
 struct Dress {
-    /// The fillet's, chamfer's, or shell's own feature, by index.
+    /// The fillet's, chamfer's, shell's, or draft's own feature, by index.
     feature: usize,
     /// Its base feature, by index.
     base: usize,
     /// Where it stores each name (`edges.N`, `faces.N`), by its place, and the kind of
     /// element each names.
-    field: fn(usize) -> crate::document::NameField,
-    kind: ElementKind,
+    stores: crate::references::Stores,
     /// The names it stores: a fillet's or chamfer's edges, a shell's or draft's faces.
     names: Vec<ElementName>,
     /// A draft's neutral plane, as its step was planned: none for any other feature.
@@ -5870,7 +5869,7 @@ impl Plan {
         document: &Checked,
         feature: &crate::document::Feature,
         base: Option<usize>,
-        dressed: DressStep,
+        dress_step: DressStep,
     ) -> (Vec<Key>, Vec<usize>) {
         // The gate has checked that the base is an earlier feature, with something
         // unsuppressed up its chain, so it's planned.
@@ -5906,7 +5905,7 @@ impl Plan {
             _ => None,
         };
         let digest = dress_digest(naming, &names, neutral.as_ref());
-        let (step, (field, kind)): (Step, crate::references::Stores) = match dressed {
+        let (step, stores): (Step, crate::references::Stores) = match dress_step {
             DressStep::Edges(dressing) => (
                 Step::Dress {
                     dressing,
@@ -5939,8 +5938,7 @@ impl Plan {
             Dress {
                 feature: self.features.len(),
                 base: b,
-                field,
-                kind,
+                stores,
                 names,
                 neutral,
             },
@@ -8205,14 +8203,10 @@ impl<K: Kernel + 'static> Engine<K> {
             }
             _ => None,
         };
-        let (elements, names, neutral) = crate::references::resolve(
-            feature,
-            &dress.names,
-            (dress.field, dress.kind),
-            neutral,
-            &map,
-            &|f| plan.maker(f),
-        )?;
+        let (elements, names, neutral) =
+            crate::references::resolve(feature, &dress.names, dress.stores, neutral, &map, &|f| {
+                plan.maker(f)
+            })?;
         Ok(Resolved {
             elements,
             names,
