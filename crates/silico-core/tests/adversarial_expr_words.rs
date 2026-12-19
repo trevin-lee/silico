@@ -11,6 +11,28 @@ use silico_core::Error;
 use silico_core::expr::{Expression, Field, Quantity, Settled, Unit};
 
 const UNITS: [&str; 7] = ["mm", "cm", "m", "in", "ft", "deg", "rad"];
+/// Each function and the arguments it takes, 0 for two or more.
+const FUNCTIONS_ARITY: [(&str, usize); 19] = [
+    ("sin", 1),
+    ("cos", 1),
+    ("tan", 1),
+    ("asin", 1),
+    ("acos", 1),
+    ("atan", 1),
+    ("atan2", 2),
+    ("sqrt", 1),
+    ("abs", 1),
+    ("min", 0),
+    ("max", 0),
+    ("floor", 1),
+    ("ceil", 1),
+    ("round", 1),
+    ("exp", 1),
+    ("ln", 1),
+    ("log10", 1),
+    ("pow", 2),
+    ("hypot", 2),
+];
 const FUNCTIONS: [&str; 19] = [
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "min", "max", "floor",
     "ceil", "round", "exp", "ln", "log10", "pow", "hypot",
@@ -261,10 +283,11 @@ fn the_reserved_row_and_its_suggestions() {
 }
 
 /// A reserved row's `write {lower case}` followed as written, the word replaced at its
-/// column: the text that results is never refused in the same words at the same place, so
-/// a suggestion never sends an agent round in a circle.
+/// column: what the text that results gives, by hand for each kind of word and each place,
+/// so a suggestion never sends an agent round to the same refusal. (Some places refuse the
+/// lower case too, as section 4.1 routes it: a known dead end, written down.)
 #[test]
-fn a_reserved_rows_suggestion_never_comes_back_to_itself() {
+fn a_reserved_rows_suggestion_followed_gives_what_its_place_gives() {
     let mut words: Vec<String> = Vec::new();
     for w in UNITS.iter().chain(FUNCTIONS.iter()).chain(["pi"].iter()) {
         words.push(w.to_uppercase());
@@ -291,13 +314,46 @@ fn a_reserved_rows_suggestion_never_comes_back_to_itself() {
                 .unwrap_or_else(|| panic!("{source}: {suggestion}"));
             assert_eq!(lower, word.to_lowercase(), "{source}");
             let followed = format!("={prefix}{lower}{suffix}");
-            if let Err(again) = Expression::parse(&followed) {
-                assert_ne!(again.suggestion(), Some(suggestion), "{followed}");
-                assert!(
-                    !again.message().contains(&format!("reads {word} at")),
-                    "{followed}: {}",
-                    again.message()
-                );
+            let column = prefix.len() + 1;
+            let unit = UNITS.contains(&lower);
+            let pi = lower == "pi";
+            let arity = FUNCTIONS_ARITY
+                .iter()
+                .find(|(f, _)| *f == lower)
+                .map(|(_, n)| *n);
+            let reserved_unit =
+                format!("reads {lower} at column {column}, which is reserved (a unit)");
+            let bare =
+                format!("at column {column}: {lower} without its arguments: write {lower}(…)");
+            let operator = format!("at column {column}: {lower} where an operator should be");
+            // `None` that it reads; else the words its refusal holds.
+            let expected: Option<String> = match (prefix, suffix) {
+                ("", "") | ("1 + ", "") if unit => Some(reserved_unit),
+                ("", "") | ("1 + ", "") if pi => None,
+                ("", "") | ("1 + ", "") => Some(bare),
+                ("2 ", "") if unit => None,
+                ("2 ", "") => Some(operator),
+                ("", "(1)") if unit => Some(reserved_unit),
+                ("", "(1)") if pi => Some("at column 3: ( where an operator should be".to_owned()),
+                ("", "(1)") if arity == Some(1) => None,
+                ("", "(1)") => Some(format!("at column 1: {lower} takes")),
+                ("width ", "") if unit => Some("at column 7: a unit after a name".to_owned()),
+                ("width ", "") => Some(format!("at column 7: {lower} where an operator should be")),
+                other => panic!("{other:?}"),
+            };
+            match (expected, Expression::parse(&followed)) {
+                (None, Ok(_)) => {}
+                (None, Err(again)) => panic!("{followed}: {}", again.message()),
+                (Some(words), Ok(_)) => panic!("{followed} read; expected {words}"),
+                (Some(words), Err(again)) => {
+                    assert!(
+                        again.message().contains(&words),
+                        "{followed}: {}",
+                        again.message()
+                    );
+                    // Never the suggestion it came from.
+                    assert_ne!(again.suggestion(), Some(suggestion), "{followed}");
+                }
             }
             tried += 1;
         }
@@ -381,6 +437,13 @@ fn values_in_causes_and_beyond() {
     );
     let (_, cause) = settle_refused("=tilt", Field::Length);
     assert_eq!(cause.as_deref(), Some("\"=tilt\" is 0°, from tilt = 0°"));
+    // An angle to the nanodegree, 9 decimals, not a length's 6: 30 / 7 is
+    // 4.28571428571…, 4.285714286 to 9 decimals.
+    let (_, cause) = settle_refused("=theta / 7", Field::Length);
+    assert_eq!(
+        cause.as_deref(),
+        Some("\"=theta / 7\" is 4.285714286°, from theta = 30°")
+    );
     let (message, cause) = settle_refused("=theta * 1e20", Field::Angle);
     assert_eq!(
         message,
@@ -848,6 +911,7 @@ fn valued() -> impl Strategy<Value = String> {
         "(-0 deg)",
         "(0.0000005 mm)",
         "(0.3333333333 deg)",
+        "(theta / 7)",
         "(1 / 3 mm)",
     ])
     .prop_map(str::to_owned);
@@ -886,6 +950,7 @@ proptest! {
     #[test]
     fn every_value_in_a_refusal_is_written_as_the_document_writes_it(source in valued()) {
         let Ok(e) = Expression::parse(&source) else { return Ok(()) };
+        let value = e.evaluate(&scope()[..]).ok();
         for kind in [Field::Length, Field::Angle, Field::Proportion, Field::Count, Field::Number] {
             if let Err(error) = e.settle(&scope()[..], kind, "x") {
                 for words in [Some(error.message()), error.cause()].into_iter().flatten() {
@@ -893,9 +958,66 @@ proptest! {
                         return Err(TestCaseError::fail(format!("{source:?}: {why}")));
                     }
                 }
+                // The cause's value exactly as std's fixed-point formatting writes it to the
+                // document's decimals (ties to even, as `round_to`): a length to 6, an angle
+                // to 9.
+                if let (Some(cause), Some(expected)) =
+                    (error.cause(), value.and_then(written_by_std))
+                {
+                    let shown = cause
+                        .strip_prefix(&format!("{} is ", q(&source)))
+                        .and_then(|rest| rest.split_once(", from "))
+                        .map(|(shown, _)| shown);
+                    prop_assert_eq!(shown, Some(expected.as_str()), "{}", cause);
+                }
             }
         }
     }
+}
+
+/// A length or an angle as the document writes it, by std's fixed-point formatting rather
+/// than the document's integer rounding: to 6 decimals then ` mm`, or to 9 then `°`, its
+/// trailing zeros and a bare point dropped, a zero never signed. None for anything else, and
+/// for a value within a thousandth of the field's integer's bound, which the property leaves
+/// to the hand tests.
+fn written_by_std(value: Quantity) -> Option<String> {
+    let (decimals, bound, unit) = match value.unit {
+        Unit::LENGTH => (6, 9_223_372_036_854.775, " mm"),
+        Unit::ANGLE => (9, 9_223_372_036.854_775, "°"),
+        _ => return None,
+    };
+    if value.value.is_nan() || value.value.abs() >= bound * (1.0 - 1e-3) {
+        return None;
+    }
+    let fixed = format!("{:.*}", decimals, value.value);
+    let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
+    let unsigned = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    let number = if unsigned == "0" { "0" } else { trimmed };
+    Some(format!("{number}{unit}"))
+}
+
+/// The std oracle, by hand: 30 / 7 degrees to 9 decimals, 10 / 3 mm to 6, a tie at the
+/// seventh decimal to even (1 / 128 mm is 0.0078125 exactly), and a negative that rounds to
+/// zero.
+#[test]
+fn the_std_oracle_writes_as_the_document_does() {
+    assert_eq!(
+        written_by_std(Quantity::angle(30.0 / 7.0)).as_deref(),
+        Some("4.285714286°")
+    );
+    assert_eq!(
+        written_by_std(Quantity::length(10.0 / 3.0)).as_deref(),
+        Some("3.333333 mm")
+    );
+    assert_eq!(
+        written_by_std(Quantity::length(1.0 / 128.0)).as_deref(),
+        Some("0.007812 mm")
+    );
+    assert_eq!(
+        written_by_std(Quantity::length(-4e-7)).as_deref(),
+        Some("0 mm")
+    );
+    assert_eq!(written_by_std(Quantity::number(2.0)), None);
 }
 
 /// The value judge, by hand, so the property can fail.
