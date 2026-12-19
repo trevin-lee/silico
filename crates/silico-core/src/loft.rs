@@ -715,20 +715,28 @@ fn cut(
             first_on(i, vertex.angle).map(|h| h.0)
         }
     };
-    // Each loop's least distance from its centre: two of its points on rays `gap` radians
-    // apart lie at least this times sin(gap) apart (for a gap below a quarter turn), so a loop
-    // that keeps them farther than twice MERGE_DISTANCE needs no ray, nor does any loop
-    // farther out: the loops are asked nearest first.
+    // Each loop's least distance from its centre: two of its points on rays from it θ radians
+    // apart the lesser way round (0 to π) lie at least this times sin(θ) apart for θ up to a
+    // quarter turn, and at least this past it, so a loop that keeps them farther than twice
+    // MERGE_DISTANCE needs no ray, nor does any loop farther out: the loops are asked nearest
+    // first.
     let inner: Vec<f64> = (0..looped.len())
         .map(|i| loop_at(i).map_or(0.0, |l| least_reach(&l.segs, l.center)))
         .collect();
     let mut nearest: Vec<usize> = (0..looped.len()).collect();
     nearest.sort_by(|&a, &b| inner[a].total_cmp(&inner[b]).then(a.cmp(&b)));
     // Two neighbouring vertices' columns are joined where their points lie within
-    // MERGE_DISTANCE on any loop: `b` after `a`, `turn` (0 or a turn) added to `b`'s angle.
-    let near = |a: &Vertex, b: &Vertex, turn: f64| {
-        let gap = (b.angle + turn - a.angle).clamp(0.0, std::f64::consts::FRAC_PI_2);
-        let apart = libm::sin(gap);
+    // MERGE_DISTANCE on any loop.
+    let near = |a: &Vertex, b: &Vertex| {
+        // The rays' angle apart the lesser way round: past a half turn, what's left of the
+        // turn (the last vertex and the first lie a little either side of angle 0).
+        let gap = (b.angle - a.angle).abs();
+        let gap = if gap > std::f64::consts::PI {
+            std::f64::consts::TAU - gap
+        } else {
+            gap
+        };
+        let apart = libm::sin(gap.clamp(0.0, std::f64::consts::FRAC_PI_2));
         nearest
             .iter()
             .take_while(|&&i| {
@@ -775,7 +783,7 @@ fn cut(
     for pair in vertices.windows(2) {
         let [before, vertex] = pair else { continue };
         match columns.last_mut() {
-            Some(last) if near(before, vertex, 0.0) => join(last, (vertex.loop_, vertex.seg))?,
+            Some(last) if near(before, vertex) => join(last, (vertex.loop_, vertex.seg))?,
             _ => {
                 columns.push(column(vertex));
                 // The columns so far, but the first, which the last may yet take in.
@@ -787,7 +795,7 @@ fn cut(
     }
     if let (Some(last), Some(first_vertex)) = (vertices.last(), vertices.first())
         && columns.len() > 1
-        && near(last, first_vertex, std::f64::consts::TAU)
+        && near(last, first_vertex)
     {
         let taken = columns.remove(0);
         if let Some(last) = columns.last_mut() {
@@ -3707,5 +3715,139 @@ mod tests {
             "{}",
             halfway(1.0, 1.0, 1)
         );
+    }
+
+    #[test]
+    fn a_loop_is_asked_when_two_rays_lie_close_the_short_way_round_past_a_half_turn() {
+        // A seeded search's case: a circle, here r 1e-6, and two D shapes (a chord closed by an
+        // arc of about 355°, radius about 1.26e4 and 1e4) at z 10 and 20, on frames turned by
+        // 1e-10 to 5e-4 rad: every vertex lies within 0.04 rad of angle 0. By hand, in the first plane, about each
+        // loop's centre: the second D's ends at about 0.0230 (its line's end) and 2π − 0.0393,
+        // the first D's at 0.0395 and 2π − 0.0369 (each turned 4.9e-4 by its frame), and the
+        // circle's own vertex at 2π − 1.3e-10. In order: 0.0230 (section 2), 0.0395 (1),
+        // 2π − 0.0393 (2), 2π − 0.0369 (1), 2π − 1.3e-10 (0).
+        //
+        // The design's rule: neighbouring vertices' columns are joined where their points lie
+        // within MERGE_DISTANCE on any loop. On the circle, two rays θ apart meet it
+        // 1e-6 · 2 sin(θ / 2) apart. 0.0230 and 0.0395 are 0.0165 apart, 1.65e-8 on the
+        // circle: one column. 0.0395 and 2π − 0.0393 are 0.0788 apart the short way round,
+        // 7.9e-8 on the circle, within 1e-7: joined too. But section 2's 2π − 0.0393 then
+        // joins the column holding its 0.0230, so section 2 is refused, its two vertices in
+        // one column. (Asking only the loops whose least reach times sin(min(the gap, a
+        // quarter turn)) keeps two points within twice 1e-7, the gap taken the long way round,
+        // 6.2 rad, asks none, the circle's 1e-6 past 2e-7, and section 1 was refused instead,
+        // at the turn's end.)
+        let circle_section = face(
+            SketchPlane::Face(FaceFrame {
+                origin: [0.0, 0.0, 0.0],
+                x: [1.0, -1.3296107979775987e-10, 0.0],
+                y: [1.3296107979775987e-10, 1.0, 0.0],
+            }),
+            circle([0.0; 2], 1e-6, 1),
+        );
+        let d =
+            |z: f64, turn: [f64; 2], (a, b): (Xy, Xy), r: f64, (a0, a1): (f64, f64), n: usize| {
+                face(
+                    SketchPlane::Face(FaceFrame {
+                        origin: [0.0, 0.0, z],
+                        x: [turn[0], turn[1], 0.0],
+                        y: [0.0 - turn[1], turn[0], 0.0],
+                    }),
+                    vec![
+                        LoopCurve {
+                            id: id('n', n),
+                            ends: Some([id('p', n), id('p', n + 1)]),
+                            sent: Curve::Line { start: a, end: b },
+                        },
+                        LoopCurve {
+                            id: id('n', n + 2),
+                            ends: Some([id('p', n + 1), id('p', n)]),
+                            sent: Curve::Arc {
+                                center: [0.0, 0.0],
+                                start: b,
+                                end: a,
+                                radius: r,
+                                start_angle: a0,
+                                end_angle: a1,
+                            },
+                        },
+                    ],
+                )
+            };
+        let sections = vec![
+            circle_section,
+            d(
+                10.0,
+                [0.9999998779274272, 0.000494110443893602],
+                (
+                    [12565.51524484447, -470.16002210410113],
+                    [12564.749619706961, 490.1946642686687],
+                ),
+                12574.308084932694,
+                (0.03899370901826146, 6.2457860610950044),
+                101,
+            ),
+            d(
+                20.0,
+                [1.0, 2.214785179654143e-9],
+                (
+                    [9964.179553208935, -391.35311629906465],
+                    [9969.216919373523, 229.6637644485252],
+                ),
+                9971.861984114299,
+                (0.023033218198500967, 6.243929484264822),
+                201,
+            ),
+        ];
+        for section in &sections {
+            let Section::Face { plane, outer, .. } = section else {
+                unreachable!()
+            };
+            FaceRegions {
+                plane: *plane,
+                regions: vec![Region {
+                    outer: outer.iter().map(|c| c.sent).collect(),
+                    holes: vec![],
+                }],
+            }
+            .check()
+            .unwrap();
+        }
+        assert_eq!(
+            match_sections(&sections).unwrap_err(),
+            Refused::Section {
+                section: 2,
+                problem: Problem::VerticesInOneColumn { hole: false }
+            }
+        );
+    }
+
+    #[test]
+    fn two_vertices_close_on_a_small_circle_are_one_column_half_a_radian_round() {
+        // Circles r 1e-6 about Z at z 0, 10, and 20, the first on the model's frame and the
+        // others on frames turned 0.5 and 0.55 rad: their own vertices (each along its frame's
+        // x) at 0, 0.5, and 0.55 about the common centre, angles measured from the first
+        // frame's x. 0.5 and 0.55: on any of the circles the two rays meet it
+        // 2 · 1e-6 · sin(0.025) = 5.0e-8 apart, within MERGE_DISTANCE, so one column. 0 and
+        // 0.5, and 0.55 and 0 round the turn: 2 · 1e-6 · sin(0.25) = 4.9e-7 and more apart,
+        // two columns. Each circle is cut at both, into two arcs. The loops' least reach,
+        // 1e-6, times sin(0.05), 5.0e-8, is within twice 1e-7, so they're asked for 0.5 and
+        // 0.55; the angles' sum or ratio (1.05, 1.1 rad) would put it past and part them.
+        let turned = |z: f64, phi: f64| {
+            let (c, s) = (libm::cos(phi), libm::sin(phi));
+            SketchPlane::Face(FaceFrame {
+                origin: [0.0, 0.0, z],
+                x: [c, s, 0.0],
+                y: [0.0 - s, c, 0.0],
+            })
+        };
+        let sections = vec![
+            face(level(0.0), circle([0.0; 2], 1e-6, 1)),
+            face(turned(10.0, 0.5), circle([0.0; 2], 1e-6, 2)),
+            face(turned(20.0, 0.55), circle([0.0; 2], 1e-6, 3)),
+        ];
+        let matched = match_sections(&sections).unwrap();
+        let counts: Vec<usize> = outers(&matched).iter().map(Vec::len).collect();
+        assert_eq!(counts, vec![2, 2, 2]);
     }
 }
