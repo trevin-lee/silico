@@ -517,3 +517,112 @@ button.st-item:hover { background: var(--g300); color: var(--g1000); }
 .sample .smeta .nm { color: var(--g1000); }
 .sample .smeta .ds { color: var(--g550); font-size: var(--fs-small); margin-top: 2px; }
 .drop-note { margin-top: 26px; padding: 14px; border: 1px dashed var(--g350); border-radius: var(--r); color: var(--g550); text-align: center; }
+
+/* ───────────── Parameters and expressions (M7.8, under review; js/params.js) ───────────── */
+#proto .proto-list { max-height: calc(100vh - 40px); overflow-y: auto; }
+/* The Parameters dialog: a modal window over the canvas, dimmed lightly so the part rebuilding behind it shows. */
+.params-back { background: rgba(0,0,0,.32); }
+.params-win { width: 940px; max-height: calc(100vh - 64px); position: relative; }
+.params-win .m-head .field { margin-right: 4px; }
+.params-win .m-head .field svg { margin-left: 6px; color: var(--g550); }
+.ptools { display: flex; align-items: center; gap: 10px; padding: 0 16px 8px; font-size: var(--fs-small); }
+.ptools .btn { height: 24px; }
+.ptable { margin: 0 16px; border: 1px solid var(--g250); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.ptable .pbody { overflow: auto; max-height: calc(100vh - 330px); }
+.prow { display: grid; grid-template-columns: 132px 122px minmax(200px, 1fr) 88px 182px 150px 30px; align-items: center; min-height: 30px; border-bottom: 1px solid var(--g250); background: var(--g150); }
+.prow:last-child { border-bottom: 0; }
+.prow:hover { background: #1c1c1c; }
+.prow.phead { min-height: 24px; background: var(--g200); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--g550); }
+.prow.phead > div { padding: 0 8px; }
+.prow.hot { box-shadow: inset 2px 0 0 var(--blue); }
+.prow.bad { background: rgba(236,0,79,.08); box-shadow: inset 2px 0 0 var(--red); }
+.prow.open { border-bottom-color: transparent; }
+.pc { min-width: 0; padding: 0 4px; display: flex; align-items: center; }
+.pc.pkind { display: block; padding: 0 8px; color: var(--g750); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc.pval { justify-content: flex-end; padding: 0 10px 0 4px; color: var(--g1000); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc.pact { justify-content: center; }
+.pc.pact .ab-btn { color: var(--g550); }
+.pc.pact .ab-btn:hover { color: var(--red); }
+.pin { width: 100%; height: 22px; background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 0 4px; color: var(--g1000); min-width: 0; }
+.pin:hover { background: var(--g250); }
+.pin:focus { background: var(--g200); border-color: var(--blue-hi); }
+.pin::placeholder { color: var(--g400); }
+.pin.badin, .pexpr.badin .pin { border-color: var(--red); color: var(--red); background: rgba(236,0,79,.06); }
+.pexpr { display: flex; align-items: center; width: 100%; min-width: 0; gap: 2px; }
+.pfx { display: inline-flex; color: var(--info); flex: none; }
+.pfx svg { width: 13px; height: 13px; }
+.preaders { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 4px; border-radius: var(--r-sm); color: var(--g750); text-align: left; min-width: 0; }
+.preaders:hover:not(:disabled) { background: var(--g250); color: var(--g1000); }
+.preaders .pr-n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--g300); color: var(--g1000); font-size: 10.5px; display: inline-grid; place-items: center; flex: none; }
+.preaders .pr-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdetail { background: var(--g150); border-bottom: 1px solid var(--g250); padding: 0 8px 8px 140px; }
+.pdetail .err-card { margin: 4px 0 6px; }
+.pdetail .err-card .ec-body { padding-left: 32px; }
+.pnote { font-size: var(--fs-small); color: var(--g550); padding: 2px 0 0; display: flex; align-items: center; gap: 6px; }
+.preadlist { padding: 2px 0 0; }
+.prd { display: grid; grid-template-columns: 18px 150px 200px 1fr; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: var(--r-sm); color: var(--g750); }
+.prd:hover { background: var(--g250); }
+.prd .r-icon { color: var(--g500); display: grid; place-items: center; }
+.prd .prd-t { color: var(--g1000); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pempty { padding: 24px; color: var(--g550); text-align: center; }
+.pempty b { font-weight: inherit; color: var(--g800); display: inline-flex; align-items: center; gap: 3px; }
+.pinfo { display: flex; align-items: flex-start; gap: 8px; margin: 0 16px 8px; padding: 6px 6px 6px 10px; border-radius: var(--r); background: var(--info-card-bg); border: 1px solid var(--info-card-border); color: var(--info-card-text); font-size: var(--fs-small); }
+.pinfo > span { flex: 1; line-height: 18px; }
+.pinfo .ab-btn { height: 18px; min-width: 18px; }
+.pstatus { margin: 8px 16px 0; padding: 6px 8px; border-radius: var(--r-sm); font-size: var(--fs-small); display: flex; align-items: center; gap: 6px; background: var(--g150); color: var(--g550); }
+.pstatus.running { color: var(--g750); }
+.params-win .m-foot { align-items: center; }
+.pfoot-note { font-size: var(--fs-small); }
+.cand-h { font-size: 10.5px; color: #ff99a6; margin: 2px 0 4px; text-transform: uppercase; letter-spacing: .5px; }
+.err-card .ec-head .t { word-break: break-word; }
+/* Add Parameter: Fusion's own small dialog, over the Parameters dialog. */
+.padd-back { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: center; z-index: 5; }
+.padd { width: 420px; }
+.padd .field svg { width: 13px; height: 13px; color: var(--info); }
+.padd .err-card { margin: 6px 0 0; }
+.padd .err-card .ec-body { padding-left: 32px; }
+.pmsg { font-size: var(--fs-small); line-height: 16px; white-space: normal; }
+.padd .pmsg { margin-top: 4px; }
+/* A value box holding an expression: its text, the value it gives, and fx (Fusion's toggle). */
+.field.fxfield input.mono { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
+.field.fxfield .fxval { color: var(--g550); white-space: nowrap; padding: 0 2px 0 4px; font-variant-numeric: tabular-nums; }
+.field.valview input { color: var(--g550); font-style: normal; }
+.fxbtn { width: 22px; height: 20px; margin-right: 1px; display: grid; place-items: center; border-radius: 3px; color: var(--info); flex: none; }
+.fxbtn svg { width: 14px; height: 14px; }
+.fxbtn:hover { background: var(--g300); color: #fff; }
+.fxbtn.on { background: var(--g350); color: #fff; }
+.prop.prow-sub { min-height: 0; }
+.prop.prow-sub .pmsg { padding: 0 0 4px; }
+.pboxnote { margin: 4px var(--pad) 6px; padding: 7px 9px; border-radius: var(--r); font-size: var(--fs-small); border: 1px solid; white-space: normal; }
+.pboxnote.err { background: var(--alert-red-bg); border-color: #5c001a; color: #ffe2e5; }
+.pboxnote.info { background: var(--info-card-bg); border-color: var(--info-card-border); color: var(--info-card-text); display: block; }
+.pboxnote .pmsg-t { display: flex; align-items: center; gap: 6px; color: var(--g1000); margin-bottom: 2px; }
+.pboxnote.err .pmsg-t svg { color: var(--red); }
+.pboxnote.info .pmsg-t svg, .pboxnote.info > svg { color: var(--info); }
+.pboxnote .ec-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.psuggest { position: absolute; left: 0; right: 0; top: -2px; z-index: 30; padding: 3px; background: var(--g200); border: 1px solid var(--g350); border-radius: var(--r); box-shadow: 0 8px 24px rgba(0,0,0,.6); }
+.psuggest .mi { height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 6px; border-radius: var(--r-sm); width: 100%; text-align: left; white-space: nowrap; color: var(--g750); }
+.psuggest .mi svg { color: var(--info); }
+.psuggest .mi:hover, .psuggest .mi.kfocus { background: var(--blue); color: var(--blue-text); }
+.psuggest .mi:hover .subdued, .psuggest .mi.kfocus .subdued, .psuggest .mi.kfocus .strong { color: var(--blue-text); }
+.psuggest .mi .sc { margin-left: auto; }
+.fx-inline { display: inline-flex; align-items: center; gap: 3px; color: var(--g1000); margin-right: 6px; }
+.fx-inline svg { color: var(--info); width: 13px; height: 13px; }
+.legend .legend-fx { display: grid; place-items: center; color: var(--info); }
+.legend .legend-fx svg { width: 11px; height: 11px; }
+/* The Modify box on a dimension an expression drives. */
+.modify-box.fxmod input { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
+.modify-box .fxbtn { height: 22px; }
+.modify-box .unit { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.modify-note { position: absolute; z-index: 41; width: 330px; pointer-events: auto; }
+.modify-note .modify-hint { white-space: normal; background: rgba(0,0,0,.7); padding: 3px 6px; border-radius: var(--r-sm); display: inline-block; }
+.modify-note .psuggest { position: static; margin-bottom: 4px; }
+.modify-note .pboxnote { margin: 0 0 4px; box-shadow: 0 6px 20px rgba(0,0,0,.6); }
+.modify-note .pboxnote.pset { display: flex; gap: 8px; align-items: flex-start; }
+.modify-note .pboxcards .err-card { margin: 0 0 4px; box-shadow: 0 6px 20px rgba(0,0,0,.6); background: #2a0a12; }
+.modify-note .err-card .ec-body { padding-left: 32px; }
+/* In a narrow box the code goes under the message, which keeps the width. */
+.err-card.narrow .ec-head { flex-wrap: wrap; row-gap: 2px; }
+.err-card.narrow .ec-head .t { flex: 1 1 calc(100% - 30px); }
+.err-card.narrow .ec-head .ec-code { margin-left: 24px; }
+.modify-note .pboxcards { max-height: 300px; overflow: auto; }
