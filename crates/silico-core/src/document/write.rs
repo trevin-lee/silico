@@ -84,7 +84,11 @@ fn head_of(document: &Document, limit: usize) -> Result<String, TooLong> {
     writer.put(&Out::Object(members), 0)?;
     writer.push("\n")?;
     // The writer's bound, `limit` and the empty array's close, holds the head to `limit`
-    // once that close, which ends every such text, is taken off.
+    // once that close is taken off. Every text that gets here ends with it: a writer past
+    // its bound returned `TooLong` above, and the header always holds `units`, so it's
+    // written on lines, its last member `features` as `[]`, then `}` and the line break.
+    // So the `None` arm is never taken; were it, `placed` would still refuse a whole text
+    // past `limit` by its own total.
     Ok(match writer.out.strip_suffix(EMPTY_TAIL) {
         Some(head) => head.to_owned(),
         None => writer.out,
