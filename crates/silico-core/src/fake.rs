@@ -5613,6 +5613,24 @@ mod tests {
         assert!(good.path_sweep_fault(true).is_some());
     }
 
+    /// A raw history whose pairs keep the sweep's rule but which holds a cell by a third
+    /// input, which a sweep of a profile and a path doesn't have: the pairing carries the
+    /// cells through untouched and the rule doesn't read them, so only the two-input check
+    /// of every history (`History::validate(2)`) refuses it, in its words.
+    #[test]
+    fn a_sweeps_history_with_a_cell_held_by_a_third_input_is_refused_by_the_two_input_check() {
+        let (_, mut h) = raw_sweep(false);
+        h.cells = vec![vec![2]];
+        assert_eq!(
+            h.paired_path_sweep(false).unwrap().path_sweep_fault(false),
+            None
+        );
+        assert_eq!(
+            h.checked_path_sweep(false).unwrap_err(),
+            "cell 1 is held by input 3, but the operation had 2"
+        );
+    }
+
     /// A rail listing a third end besides its two right ones: refused, as a rail is one
     /// edge between two vertices.
     #[test]

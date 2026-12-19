@@ -8,10 +8,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::path::loop_name;
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
     LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
-    format_number, format_significant, loop_name,
+    format_number, format_significant,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -1848,12 +1849,9 @@ mod tests {
             assert_eq!(PipeStatus::from_code(code), status);
             assert_eq!(status.name(), name);
         }
-        assert_eq!(PipeStatus::from_code(0), PipeStatus::Unknown { code: 0 });
-        assert_eq!(PipeStatus::from_code(1004), PipeStatus::Unknown { code: 4 });
-        assert_eq!(
-            PipeStatus::from_code(999),
-            PipeStatus::Unknown { code: 999 }
-        );
+        assert_eq!(PipeStatus::from_code(0), PipeStatus::Other { code: 0 });
+        assert_eq!(PipeStatus::from_code(1004), PipeStatus::Other { code: 4 });
+        assert_eq!(PipeStatus::from_code(999), PipeStatus::Other { code: 999 });
         // OCCT's throw and an invalid result, as any operation's, with the sweep's advice.
         assert_eq!(
             said(Refusal::Occt {

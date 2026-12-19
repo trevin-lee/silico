@@ -942,7 +942,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         Err(Failure::new(Refusal::NothingOffset)),
         Err(Failure::new(Refusal::SweepNotDone {
             profile_loop: u32::MAX,
-            status: PipeStatus::Unknown { code: u32::MAX },
+            status: PipeStatus::Other { code: u32::MAX },
         })),
         Err(Failure::new(Refusal::LoopMisplaced {
             profile_loop: 0,
