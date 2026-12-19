@@ -23,7 +23,8 @@ use silico_core::kernel::{
 use silico_core::{Error, ErrorCode};
 use silico_kernel::{
     Built, Curve, FaceRegions, KernelError, MAX_LENGTH, Region, Shape, SketchPlane, boolean,
-    describe_whole, from_text_brep, make, summarize, thick_solid, to_brep, translate,
+    cone_distance, cone_face_distance, describe_whole, from_text_brep, make, summarize,
+    thick_solid, to_brep, translate,
 };
 use silico_protocol::{LooseElements, Operation, Refusal};
 
@@ -138,6 +139,19 @@ fn assert_offsets_off(
     }
 }
 
+/// What's wrong with a thick solid that must be built with `counts` faces, edges, and
+/// vertices: refused, or built with others.
+fn counted(what: &str, made: &Result<Built, KernelError>, counts: [u32; 3]) -> Option<String> {
+    match made {
+        Ok(built) => {
+            let s = summarize(&built.shape).unwrap();
+            let got = [s.faces, s.edges, s.vertices];
+            (got != counts).then(|| format!("{what}: {got:?}, not {counts:?}"))
+        }
+        Err(e) => Some(format!("{what}: refused: {}", e.message())),
+    }
+}
+
 /// Fails listing every problem found, so one run says every case.
 fn assert_none(problems: Vec<Option<String>>) {
     let problems: Vec<String> = problems.into_iter().flatten().collect();
@@ -207,28 +221,33 @@ fn a_frustum_offset_past_its_apex_toward_its_small_end_is_refused_naming_its_sid
 
 // A pointed cone, r 5 and 10 tall, its base removed and 1 inward: the side's curvature
 // radius goes to 0 at the apex, so every inward offset passes it there. By hand the cavity
-// is the cone shifted in by √1.25 across, apex at z = 7.76: 250π/3 less it, 139.277466.
+// is the cone shifted in by √1.25 across, apex at z = 7.76: a cone of the same angle, its
+// height 10 − t√5, so the shell is 250π/3 − π(10 − t√5)³/12, 139.277466 at 1 and
+// 261.491335 at 4 (the cavity vanishes at 2√5).
 //
-// Pinned (the M6 review's low), where Silico and FreeCAD differ: FreeCAD 1.1.3's
-// makeThickness builds 139.277466 with either join, valid, the volume by hand (talos,
-// 2026-12-18); Silico refuses it, its check finding no nearest point on the cone for the
-// offset's apex, which lies on the cone's axis (OCCT's projection there has a circle of
-// feet). Measuring that point is #731's question; until it's settled the outcome is
-// this refusal, exactly.
+// #731: the offset's apex lies on the cone's axis, where OCCT's projection finds no foot (a
+// whole circle of them), and was refused as unmeasured. The bridge works its distance in
+// closed form, h sin α, the thickness. FreeCAD 1.1.3's makeThickness builds each, valid, its
+// volume by hand, 3 faces, 6 edges, 4 vertices (talos, 2026-12-18), and so does Silico.
 #[test]
-fn a_pointed_cone_hollowed_inward_is_refused_its_offset_apex_unmeasured() {
+fn a_pointed_cone_hollowed_inward_is_built_as_freecad_builds_it() {
     let pointed = cone(5.0, 0.0, 10.0);
     let base = face_where(&pointed, |p| p[2].abs() <= 1e-9);
-    let volume = 250.0 * PI / 3.0 - cone_cavity(5.0, 0.5, 1.0);
-    assert!((volume - 139.277466).abs() < 1e-6, "{volume}");
-    for join in JOINS {
-        assert_offsets_off(
-            &format!("pointed cone inward, {join:?}"),
-            thick_solid(&pointed, &[base], -1.0, join),
-            None,
-            1.0,
-        );
+    let shell = |t: f64| 250.0 * PI / 3.0 - PI * cubed(10.0 - t * 5f64.sqrt()) / 12.0;
+    assert!((shell(1.0) - 139.277466).abs() < 1e-6);
+    assert!((shell(4.0) - 261.491335).abs() < 1e-6);
+    // The cavity as the frustum's helper has it, worked the other way.
+    assert!((shell(1.0) - (250.0 * PI / 3.0 - cone_cavity(5.0, 0.5, 1.0))).abs() < 1e-9);
+    let mut problems = Vec::new();
+    for t in [1.0, 4.0] {
+        for join in JOINS {
+            let what = format!("pointed cone {t} inward, {join:?}");
+            let made = thick_solid(&pointed, &[base], -t, join);
+            problems.push(counted(&what, &made, [3, 6, 4]));
+            problems.push(wrong(&what, made, shell(t)));
+        }
     }
+    assert_none(problems);
 }
 
 // The same cone 1 outward. Half-angle α, tan α = 0.5. The offset side is a cone of the same
@@ -237,12 +256,12 @@ fn a_pointed_cone_hollowed_inward_is_refused_its_offset_apex_unmeasured() {
 // the offset side along a circle t cos α across at z = h + t sin α: the offset cone less
 // its tip above that circle, plus the ball's cap above it, t (1 − sin α) high.
 //
-// Pinned (the M6 review's low): FreeCAD 1.1.3's makeThickness builds both, valid, each
-// its volume by hand (217.101752 arc, 217.817283 intersection; talos, 2026-12-18). Silico
-// builds the arc's, its volume by hand; it refuses the intersection's, the offset's apex on
-// the cone's axis unmeasured, as inward (#731).
+// #731: FreeCAD 1.1.3's makeThickness builds both, valid, each its volume by hand
+// (217.101752 arc, 4 faces, 8 edges, 5 vertices; 217.817283 intersection, 3, 6, 4; talos,
+// 2026-12-18). The intersection's offset apex lies on the axis past the cone's apex, its
+// foot the apex, the nappe's end, √5 from it: further than the thickness, so not off.
 #[test]
-fn a_pointed_cone_thickened_outward_is_built_with_the_arc_join_and_refused_with_the_other() {
+fn a_pointed_cone_thickened_outward_is_built_as_freecad_builds_it_with_either_join() {
     let (r, h, t) = (5.0f64, 10.0f64, 1.0f64);
     let alpha = libm::atan(r / h);
     let apex = h + t / libm::sin(alpha);
@@ -255,21 +274,194 @@ fn a_pointed_cone_thickened_outward_is_built_with_the_arc_join_and_refused_with_
     let cap = PI * k * k * (3.0 * t - k) / 3.0;
     let pointed = cone(r, 0.0, h);
     let base = face_where(&pointed, |p| p[2].abs() <= 1e-9);
+    // Ruling's form: π(10 + √5)³/12 − 250π/3.
+    assert!(
+        (offset_cone - solid - (PI * cubed(10.0 + 5f64.sqrt()) / 12.0 - 250.0 * PI / 3.0)).abs()
+            < 1e-9
+    );
     assert!((offset_cone - solid - 217.817283).abs() < 1e-6);
     assert!((offset_cone - tip + cap - solid - 217.101752).abs() < 1e-6);
     let arc = thick_solid(&pointed, &[base], t, ThickJoin::Arc);
-    assert!(arc.is_ok(), "pointed cone outward, arc: refused");
-    assert_none(vec![wrong(
-        "pointed cone outward, arc",
-        arc,
-        offset_cone - tip + cap - solid,
-    )]);
-    assert_offsets_off(
-        "pointed cone outward, intersection",
-        thick_solid(&pointed, &[base], t, ThickJoin::Intersection),
-        None,
-        t,
-    );
+    let intersection = thick_solid(&pointed, &[base], t, ThickJoin::Intersection);
+    assert_none(vec![
+        counted("pointed cone outward, arc", &arc, [4, 8, 5]),
+        wrong(
+            "pointed cone outward, arc",
+            arc,
+            offset_cone - tip + cap - solid,
+        ),
+        counted(
+            "pointed cone outward, intersection",
+            &intersection,
+            [3, 6, 4],
+        ),
+        wrong(
+            "pointed cone outward, intersection",
+            intersection,
+            offset_cone - solid,
+        ),
+    ]);
+}
+
+// The bridge's closed form for a point without a foot on a cone's nappe (#731), by hand. With
+// sin α = 0.6 and cos α = 0.8 (a cone whose side rises 4 for every 3 out), a point ρ from the
+// axis and h along it from the apex into the nappe: s = 0.6 ρ + 0.8 h; for s > 0 the distance
+// is |0.8 ρ − 0.6 h| to a foot on the nappe; otherwise √(ρ² + h²) to the apex.
+#[test]
+fn a_point_without_a_foot_on_a_cones_nappe_is_measured_in_closed_form() {
+    let (sin, cos) = (0.6, 0.8);
+    let cases = [
+        // On the axis inside the nappe, an inward offset's apex: a circle of feet, h sin α.
+        ((0.0, 5.0), (3.0, false)),
+        // On the axis past the apex, an outward offset's: the apex, h away.
+        ((0.0, -5.0), (5.0, true)),
+        // On the nappe itself, ρ = 0.75 h.
+        ((3.0, 4.0), (0.0, false)),
+        // Off the axis inside: ρ 4, h 3, s = 4.8, |3.2 − 1.8| = 1.4.
+        ((4.0, 3.0), (1.4, false)),
+        // Off the axis past the apex, where the nappe's line would be nearer (4.8): the apex, 5.
+        ((3.0, -4.0), (5.0, true)),
+        // On the normal to the nappe at the apex (s = 0 exactly): the apex, 1, where the line
+        // reads 1 too.
+        ((0.8, -0.6), (1.0, true)),
+    ];
+    let mut wrong = Vec::new();
+    for ((rho, h), (distance, at_apex)) in cases {
+        let got = cone_distance(rho, h, sin, cos);
+        if (got.0 - distance).abs() > 1e-12 || got.1 != at_apex {
+            wrong.push(format!(
+                "ρ {rho}, h {h}: {got:?}, not ({distance}, {at_apex})"
+            ));
+        }
+    }
+    // The pointed cone's own half-angle, tan α = 0.5: its inward apex at 1, h = √5, reads 1;
+    // its outward apex, h = −√5, reads √5 at the apex.
+    let (sin, cos) = (libm::sin(libm::atan(0.5)), libm::cos(libm::atan(0.5)));
+    let inward = cone_distance(0.0, 5f64.sqrt(), sin, cos);
+    let outward = cone_distance(0.0, -(5f64.sqrt()), sin, cos);
+    if (inward.0 - 1.0).abs() > 1e-12 || inward.1 {
+        wrong.push(format!("the inward apex: {inward:?}"));
+    }
+    if (outward.0 - 5f64.sqrt()).abs() > 1e-12 || !outward.1 {
+        wrong.push(format!("the outward apex: {outward:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The number of `shape`'s one conical face.
+fn the_cone(shape: &Shape) -> u32 {
+    let d = describe_whole(shape).unwrap();
+    let cones: Vec<u32> = (1u32..)
+        .zip(&d.faces)
+        .filter(|(_, f)| matches!(f.surface, Surface::Cone { .. }))
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(cones.len(), 1, "{cones:?}");
+    cones[0]
+}
+
+// The closed form on a cone's own face, by hand: h is measured from the apex into the nappe
+// the face lies on, whichever way the cone's axis points. A cone r 5 at its base, z = 0, to a
+// point at z = 10 (tan α = 0.5, sin α = 1/√5): on the axis √5 below the apex, h = √5, 1 from
+// the nappe; √5 above it, past the apex, √5 from it. The same cone upside down, its point at
+// z = 0: 5 above it, √5 from the nappe; 2 below it, 2 from the apex. A frustum r 5 to 1, 10
+// tall, its apex at z = 12.5 (tan α = 0.4): 5 below the apex, 5 sin α = 2/√1.16; 1 above it, 1.
+#[test]
+fn a_point_on_a_cones_axis_is_measured_from_the_apex_into_its_faces_own_nappe() {
+    let root5 = 5f64.sqrt();
+    let mut wrong = Vec::new();
+    for (what, shape, cases) in [
+        (
+            "the pointed cone",
+            cone(5.0, 0.0, 10.0),
+            vec![
+                ([0.0, 0.0, 10.0 - root5], (1.0, false)),
+                ([0.0, 0.0, 10.0 + root5], (root5, true)),
+            ],
+        ),
+        (
+            "the cone upside down",
+            cone(0.0, 5.0, 10.0),
+            vec![
+                ([0.0, 0.0, 5.0], (root5, false)),
+                ([0.0, 0.0, -2.0], (2.0, true)),
+            ],
+        ),
+        (
+            "the frustum",
+            cone(5.0, 1.0, 10.0),
+            vec![
+                ([0.0, 0.0, 7.5], (2.0 / 1.16f64.sqrt(), false)),
+                ([0.0, 0.0, 13.5], (1.0, true)),
+            ],
+        ),
+    ] {
+        let face = the_cone(&shape);
+        for (point, (distance, at_apex)) in cases {
+            let got = cone_face_distance(&shape, face, point).unwrap();
+            if (got.0 - distance).abs() > 1e-9 || got.1 != at_apex {
+                wrong.push(format!(
+                    "{what} at {point:?}: {got:?}, not ({distance}, {at_apex})"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // No such face, or a face that isn't a cone: refused, not read.
+    let pointed = cone(5.0, 0.0, 10.0);
+    let plane = face_where(&pointed, |p| p[2].abs() <= 1e-9);
+    assert!(cone_face_distance(&pointed, 0, [0.0; 3]).is_err());
+    assert!(cone_face_distance(&pointed, 3, [0.0; 3]).is_err());
+    assert!(cone_face_distance(&pointed, plane, [0.0; 3]).is_err());
+}
+
+// The same cone 5 inward, past 2√5 = 4.472136, where the cavity vanishes: by hand nothing is
+// hollowed. FreeCAD 1.1.3's makeThickness (talos, 2026-12-18) builds the arc join's valid, 3
+// faces, 6 edges, 4 vertices, at 262.143801, more than the cone's 250π/3 = 261.799388 (OCCT's
+// wrong result), and gives the cone back unchanged, 261.799388, 2 faces, 3 edges, 2 vertices,
+// with the intersection join. Silico refuses the first as invalid, an inward wall holding no
+// less than its base (#731), and the second as nothing offset. Just short of it, 4 inward,
+// both are built: 250π/3 − π(5 − 2√5)²(10 − 4√5)/3 = 261.491335.
+#[test]
+fn a_pointed_cone_shelled_past_where_its_cavity_vanishes_is_refused() {
+    let pointed = cone(5.0, 0.0, 10.0);
+    let base = face_where(&pointed, |p| p[2].abs() <= 1e-9);
+    let cone_volume = 250.0 * PI / 3.0;
+    assert!((cone_volume - 261.799388).abs() < 1e-6);
+    let four =
+        cone_volume - PI * squared(5.0 - 2.0 * 5f64.sqrt()) * (10.0 - 4.0 * 5f64.sqrt()) / 3.0;
+    assert!((four - 261.491335).abs() < 1e-6);
+    let mut problems = Vec::new();
+    match thick_solid(&pointed, &[base], -5.0, ThickJoin::Arc) {
+        Err(e)
+            if *e.refusal()
+                == (Refusal::ResultInvalid {
+                    operation: Operation::ThickSolid,
+                    edges: Vec::new(),
+                }) => {}
+        Err(e) => problems.push(Some(format!("5 inward, arc: refused otherwise: {e:?}"))),
+        Ok(built) => problems.push(Some(format!(
+            "5 inward, arc: built, {}",
+            summarize(&built.shape).unwrap().volume
+        ))),
+    }
+    match thick_solid(&pointed, &[base], -5.0, ThickJoin::Intersection) {
+        Err(e) if *e.refusal() == Refusal::NothingOffset => {}
+        Err(e) => problems.push(Some(format!(
+            "5 inward, intersection: refused otherwise: {e:?}"
+        ))),
+        Ok(built) => problems.push(Some(format!(
+            "5 inward, intersection: built, {}",
+            summarize(&built.shape).unwrap().volume
+        ))),
+    }
+    for join in JOINS {
+        let what = format!("pointed cone 4 inward, {join:?}");
+        let made = thick_solid(&pointed, &[base], -4.0, join);
+        problems.push(counted(&what, &made, [3, 6, 4]));
+        problems.push(wrong(&what, made, four));
+    }
+    assert_none(problems);
 }
 
 // A curvature passed by less than the check's tolerance isn't seen by it (once 1e-6, now

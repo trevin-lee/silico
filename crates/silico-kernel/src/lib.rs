@@ -229,6 +229,14 @@ mod ffi {
         off_plane: f64,
     }
 
+    /// A point's distance from a cone's nappe in closed form, where OCCT's projection finds
+    /// no foot on it (#731, the bridge's `cone_distance`), and whether its foot is the
+    /// apex, the nappe's end.
+    struct ConeDistance {
+        distance: f64,
+        at_apex: bool,
+    }
+
     /// An offset face of a thick solid, and what was measured of its points sampled against
     /// the surface of the face it was offset from (`face`, numbered from 1 in the input), as
     /// OCCT extends that surface past the face (the bridge's `measured_surface`).
@@ -708,6 +716,16 @@ mod ffi {
             skipped: &mut Vec<SkippedElement>,
             cells: &mut Vec<CellHolder>,
         ) -> Result<UniquePtr<Shape>>;
+        /// A point's distance from a cone's nappe, its half-angle's sine and cosine
+        /// `sin_half` and `cos_half` (each at least 0), the point `rho` from the axis and
+        /// `h` along it from the apex into the nappe: for s = ρ sin α + h cos α > 0 the foot
+        /// lies on the nappe, |ρ cos α − h sin α| away; otherwise it's the apex, √(ρ² + h²)
+        /// away. Pure arithmetic, exposed so its rule is tested from Rust.
+        fn cone_distance(rho: f64, h: f64, sin_half: f64, cos_half: f64) -> ConeDistance;
+        /// `point`'s distance from the nappe of `shape`'s face `face`, a cone, as the offset
+        /// check reads a point without a foot on it (`cone_distance` of the point's ρ and h
+        /// from the cone's apex into the nappe the face's middle lies on).
+        fn cone_face_distance(shape: &Shape, face: u32, point: &Point3) -> Result<ConeDistance>;
         fn thick_solid(
             shape: &Shape,
             faces: &[u32],
@@ -2444,6 +2462,31 @@ fn copy_placement(placement: &Placement) -> ffi::CopyPlacement {
         moved: false,
         before: none(),
     }
+}
+
+/// A point's distance from a cone's nappe where OCCT's projection finds no foot on it, and
+/// whether its foot is the apex, the nappe's end: the bridge's closed form (#731,
+/// docs/ports/shell.md, section 7), which the shell's offset check reads. The point lies `rho`
+/// from the axis and `h` along it from the apex into the nappe; `sin_half` and `cos_half` are
+/// the half-angle's sine and cosine, each at least 0. Exposed so its rule is tested by hand.
+pub fn cone_distance(rho: f64, h: f64, sin_half: f64, cos_half: f64) -> (f64, bool) {
+    let reading = ffi::cone_distance(rho, h, sin_half, cos_half);
+    (reading.distance, reading.at_apex)
+}
+
+/// `point`'s distance from the nappe of `shape`'s face `face` (numbered from 1), a cone, in
+/// the closed form the shell's offset check reads where OCCT's projection finds no foot
+/// ([`cone_distance`]), measured from the cone's apex into the nappe the face lies on, and
+/// whether its foot is the apex. Refused if `shape` has no such face or it isn't a cone.
+/// Exposed so which nappe is the face's is tested by hand.
+pub fn cone_face_distance(
+    shape: &Shape,
+    face: u32,
+    point: [f64; 3],
+) -> Result<(f64, bool), KernelError> {
+    let [x, y, z] = point;
+    let reading = ffi::cone_face_distance(shape.get()?, face, &ffi::Point3 { x, y, z })?;
+    Ok((reading.distance, reading.at_apex))
 }
 
 /// How much an operation's result holds (a boolean's, a thick solid's).

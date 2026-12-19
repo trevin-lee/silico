@@ -27,8 +27,9 @@ use crate::{Amount, Built, KernelError, Shape, amount_of, checked_result, ffi, h
 /// centre of curvature, which OCCT builds and calls valid; a point past its face's surface's
 /// end, where OCCT carried the offset on, measured only if it's nearer: docs/ports/shell.md,
 /// section 7); an offset face too narrow for OCCT to hold apart (the wall as thick as the
-/// solid, or within twice its tolerance of it); and a result that's empty, inside out, or
-/// invalid, as every operation's is checked.
+/// solid, or within twice its tolerance of it); a wall offset inward whose result holds no
+/// less than its base ([`grew_inward`]); and a result that's empty, inside out, or invalid, as
+/// every operation's is checked.
 pub fn thick_solid(
     shape: &Shape,
     faces: &[u32],
@@ -96,12 +97,60 @@ pub fn thick_solid(
         }
         Amount::Some => {}
     }
+    let measure = || -> Result<(f64, f64), KernelError> {
+        let precision = silico_protocol::MEASURE_PRECISION;
+        Ok((
+            ffi::measure(inner, precision)?.volume,
+            ffi::measure(result, precision)?.volume,
+        ))
+    };
+    let quick = || -> Result<(f64, f64, f64), KernelError> {
+        Ok((
+            ffi::rough_amounts(inner)?.volume,
+            ffi::rough_amounts(result)?.volume,
+            ffi::bounding_diagonal(inner)?,
+        ))
+    };
+    if grew_inward(thickness, quick, measure)? {
+        return Err(KernelError::new(Refusal::ResultInvalid {
+            operation,
+            edges: Vec::new(),
+        }));
+    }
     let result = checked_result(&[shape], built, operation)?;
     let history = history_of(&[inner], result.get()?, &entries)?;
     Ok(Built {
         shape: result,
         history,
     })
+}
+
+/// Whether a wall offset inward (`thickness` below 0) holds no less than its base: OCCT's
+/// wrong result where the wall passes the solid's middle but not everywhere, which it calls
+/// valid (a pointed cone r 5 and 10 tall, its base removed, 5 inward with the arc join, its
+/// cavity gone past 2√5: 262.143801, more than the cone's 250π/3 = 261.799388; FreeCAD 1.1.3
+/// builds it so; docs/ports/shell.md, section 7, #731). An inward wall takes material away, so
+/// its result holds less than its base. `quick` gives the base's and the result's quick
+/// volumes and the base's bounding diagonal: a result below its base by more than 1e-5 of
+/// the diagonal cubed (as `amount_of` clears a volume) passes; any other is measured
+/// precisely by `precise`, the base's volume and the result's, and passes only if it's less.
+/// An outward wall isn't judged: it can hold less than its base (a 1 × 2 × 3 box, a face
+/// removed, 0.25 outward: 4.9375).
+fn grew_inward(
+    thickness: f64,
+    quick: impl FnOnce() -> Result<(f64, f64, f64), KernelError>,
+    precise: impl FnOnce() -> Result<(f64, f64), KernelError>,
+) -> Result<bool, KernelError> {
+    if thickness >= 0.0 {
+        return Ok(false);
+    }
+    let (base, result, diagonal) = quick()?;
+    if base - result > 1e-5 * diagonal * diagonal * diagonal {
+        return Ok(false);
+    }
+    let (base, result) = precise()?;
+    // Not less: equal, more, or either not a number.
+    Ok(result.partial_cmp(&base) != Some(std::cmp::Ordering::Less))
 }
 
 /// Whether an offset face is too narrow for OCCT to hold apart: its area at most twice OCCT's
@@ -266,5 +315,59 @@ mod tests {
         assert!(too_narrow(&face(f64::NAN, 12.0)));
         // A small face isn't narrow for being small: 1e-3 square.
         assert!(!too_narrow(&face(1e-6, 1.5e-3)));
+    }
+
+    #[test]
+    fn an_inward_wall_holding_no_less_than_its_base_is_refused_and_an_outward_one_never_judged() {
+        let quick = |base: f64, result: f64, diagonal: f64| {
+            move || -> Result<(f64, f64, f64), KernelError> { Ok((base, result, diagonal)) }
+        };
+        let precise = |base: f64, result: f64| {
+            move || -> Result<(f64, f64), KernelError> { Ok((base, result)) }
+        };
+        let unasked = || -> Result<(f64, f64), KernelError> {
+            panic!("measured precisely where the quick measure settles it")
+        };
+        let unasked_quick =
+            || -> Result<(f64, f64, f64), KernelError> { panic!("an outward wall measured") };
+        // Diagonal 10: the quick measure settles a result below its base by more than 0.01.
+        assert!(!grew_inward(-1.0, quick(100.0, 99.0, 10.0), unasked).unwrap());
+        assert!(!grew_inward(-1.0, quick(100.0, 100.0 - 0.0101, 10.0), unasked).unwrap());
+        // Within it, or above: measured precisely, less passing, equal or more refused.
+        assert!(!grew_inward(-1.0, quick(100.0, 99.995, 10.0), precise(100.0, 99.995)).unwrap());
+        assert!(grew_inward(-1.0, quick(100.0, 99.995, 10.0), precise(100.0, 100.0)).unwrap());
+        assert!(grew_inward(-1.0, quick(100.0, 101.0, 10.0), precise(100.0, 101.0)).unwrap());
+        assert!(grew_inward(-1.0, quick(100.0, 101.0, 10.0), precise(100.0, f64::NAN)).unwrap());
+        // The precise measure decides where the quick one doesn't settle it: the cone 5 inward
+        // with the arc join, its quick volume within 0.014 of its base's.
+        assert!(
+            grew_inward(
+                -5.0,
+                quick(261.8, 261.79, 11.18),
+                precise(261.799388, 262.143801)
+            )
+            .unwrap()
+        );
+        assert!(!grew_inward(-5.0, quick(261.8, 262.2, 11.18), precise(261.8, 261.7)).unwrap());
+        // Exactly 1e-5 of the diagonal cubed below: not settled quickly, so measured.
+        let settled = 1e-5 * 10.0 * 10.0 * 10.0;
+        assert!(grew_inward(-1.0, quick(0.0, -settled, 10.0), precise(0.0, 0.0)).unwrap());
+        // Outward: never judged, whatever it holds (the box 0.25 outward holds 4.9375 < 6).
+        assert!(!grew_inward(0.25, unasked_quick, unasked).unwrap());
+        assert!(!grew_inward(1.0, unasked_quick, unasked).unwrap());
+    }
+
+    #[test]
+    fn a_failed_measure_is_the_refusal_not_a_pass() {
+        let failed =
+            || -> Result<(f64, f64), KernelError> { Err(KernelError::new(Refusal::NothingOffset)) };
+        assert!(
+            grew_inward(
+                -1.0,
+                || -> Result<(f64, f64, f64), KernelError> { Ok((1.0, 1.0, 1.0)) },
+                failed
+            )
+            .is_err()
+        );
     }
 }
