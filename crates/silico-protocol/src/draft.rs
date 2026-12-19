@@ -825,8 +825,19 @@ mod tests {
         let mut last = drafted(vec![6]);
         fates(&mut last.built.history, ElementKind::Face)[5] = modified(ElementKind::Face, 6);
         assert_eq!(last.fault(), None);
-        for bad in [vec![2, 1], vec![1, 1], vec![0], vec![7], vec![1, 7]] {
-            assert!(drafted(bad.clone()).fault().is_some(), "{bad:?}");
+        // Out of order or repeated, and a face the box, of 6 faces, hasn't: each in its words.
+        let order = "the drafted faces aren't in increasing order, or repeat one";
+        let hasnt = |face: u32| {
+            format!("the drafted faces name face {face}, which the input, of 6 faces, hasn't")
+        };
+        for (bad, words) in [
+            (vec![2, 1], order.to_owned()),
+            (vec![1, 1], order.to_owned()),
+            (vec![0], hasnt(0)),
+            (vec![7], hasnt(7)),
+            (vec![1, 7], hasnt(7)),
+        ] {
+            assert_eq!(drafted(bad.clone()).fault(), Some(words), "{bad:?}");
         }
         // The top, face 6, which the history keeps as it was: no drafted face.
         assert_eq!(
