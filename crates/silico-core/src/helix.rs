@@ -23,6 +23,10 @@ use crate::{Error, ErrorCode};
 /// sends is never refused there.
 pub const MAX_STEEPNESS: f64 = 100.0;
 
+/// What a helix whose sweep hung suggests (docs/ports/helix.md, section 7.3, *A hang kept*):
+/// asking again, and what to change if it hangs again.
+pub(crate) const HUNG: &str = "check with fresh (silico check --fresh) to ask the kernel again; if the helix hangs again, give it fewer turns or a smaller pitch";
+
 /// What a helix that passes sends the kernel: its axis in the sketch's coordinates, its
 /// pitch, its whole turns and the part of one after them, its hand, and its way.
 #[derive(Debug, Clone, Copy, PartialEq)]

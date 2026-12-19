@@ -4,7 +4,7 @@
 //! and its value's bits, or, refused, its error's code (the words are the hand tests', so
 //! rewording one never touches this file), written to
 //! `tests/determinism/expression-reference.json`, which every checked platform must give
-//! byte for byte (ARCHITECTURE.md, invariant 5; `cross_platform_determinism`).
+//! byte for byte (ARCHITECTURE.md, invariant 5).
 //! The generator is integers alone, so its texts are the same everywhere.
 //!
 //! To write the reference again (after a deliberate change to the language, for review):

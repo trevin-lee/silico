@@ -71,7 +71,7 @@ use crate::naming::{Copied, ElementMap, Instance, Maker, NAMING_SCHEME, Name, Op
 use crate::pattern::StepVerdict;
 use crate::pool::{Outcome, Pending};
 use crate::profile::Profile;
-use crate::references::EdgeNames;
+use crate::references::ListedNames;
 use crate::sketch::{
     Answer, Diagnosed, SketchSolution, SketchSolver, SketchWorker, SolveStopper, Translation,
 };
@@ -3083,7 +3083,7 @@ struct CopiesJob<'a> {
 /// found in.
 struct Resolved {
     elements: Vec<u32>,
-    names: EdgeNames,
+    names: ListedNames,
     neutral: Option<ElementRef>,
     map: Arc<ElementMap>,
 }
@@ -6178,18 +6178,26 @@ fn kept(error: &Error) -> bool {
 /// A step whose request hangs, kept for the session ([`kept_if_hung`]): a pattern's copies
 /// step (docs/design/m6.0-patterns.md, section 4.2, *A hang kept*), a hole's cut, the same
 /// copies request (docs/ports/hole.md, 7.4), a shell's (docs/ports/shell.md, §2: OCCT's
-/// intersection join at exactly a fillet's radius never returns), and a draft's
-/// (docs/ports/draft.md, 7.1).
+/// intersection join at exactly a fillet's radius never returns), a draft's
+/// (docs/ports/draft.md, 7.1), and a helix's sweep (docs/ports/helix.md, section 7.3, *A
+/// hang kept*).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hang {
     Copies,
     Hole,
     Shell,
     Draft,
+    Helix,
 }
 
 impl Hang {
-    const ALL: [Hang; 4] = [Hang::Copies, Hang::Hole, Hang::Shell, Hang::Draft];
+    const ALL: [Hang; 5] = [
+        Hang::Copies,
+        Hang::Hole,
+        Hang::Shell,
+        Hang::Draft,
+        Hang::Helix,
+    ];
 
     /// Why it's kept: the advice its error says, as a description's that hung says
     /// [`HUNG_KEPT`].
@@ -6213,6 +6221,10 @@ impl Hang {
                  machine can cause as well as the shapes; the session keeps that rather than \
                  wait on it at every rebuild"
             }
+            Hang::Helix => {
+                "sweeping this helix hung, which a busy machine can cause as well as the \
+                 shapes; the session keeps that rather than wait on it at every rebuild"
+            }
         }
     }
 
@@ -6227,15 +6239,17 @@ impl Hang {
             }
             Hang::Shell => crate::shell::HUNG,
             Hang::Draft => crate::draft::HUNG,
+            Hang::Helix => crate::helix::HUNG,
         }
     }
 }
 
 /// `error`, a step's request's, kept for the session if it's a hang ([`hung`]): `what`, one
 /// of [`Hang`]'s steps (a pattern's copies request or a reference's description, section
-/// 4.2, *A hang kept*; a hole's cut; a shell's thick solid; a draft's), so an edit
-/// downstream of it doesn't hold a worker for the kernel's timeout at every rebuild. Its advice says so, and to check with fresh to ask
-/// again. The one rule every step that keeps a hang keeps it by.
+/// 4.2, *A hang kept*; a hole's cut; a shell's thick solid; a draft's; a helix's sweep), so
+/// an edit downstream of it doesn't hold a worker for the kernel's timeout at every
+/// rebuild. Its advice says so, and to check with fresh to ask again. The one rule every
+/// step that keeps a hang keeps it by.
 fn kept_if_hung(error: Error, what: Hang) -> Error {
     if !hung(&error) {
         return error;
@@ -8130,7 +8144,7 @@ impl<K: Kernel + 'static> Engine<K> {
         dressing: Dressing,
         inputs: &[Arc<Built>],
         edges: &[u32],
-        names: EdgeNames,
+        names: ListedNames,
         generation: Generation,
     ) -> Outcome<Built> {
         let Some(base) = inputs.first() else {
@@ -8921,7 +8935,15 @@ impl<K: Kernel + 'static> Engine<K> {
                 Some(faces) => {
                     let axis = crate::kernel::Axis { origin, direction };
                     match KernelRequest::helix(faces, axis, pitch, whole, part, hand, reversed) {
-                        Ok(request) => map(self.kernel.submit(generation, request).wait(), built),
+                        // A sweep that hangs is kept for the session ([`Hang::Helix`]).
+                        Ok(request) => {
+                            match map(self.kernel.submit(generation, request).wait(), built) {
+                                Outcome::Done(Err(error)) => {
+                                    Outcome::Done(Err(kept_if_hung(error, Hang::Helix)))
+                                }
+                                other => other,
+                            }
+                        }
                         Err(e) => Outcome::Done(Err(e)),
                     }
                 }
@@ -14310,8 +14332,9 @@ mod tests {
         use crate::worker::Advice;
         // Section 4.2, *A hang kept*: a copies request that hung is kept for the session,
         // its advice and suggestion saying so; a hole's cut, the same request
-        // (docs/ports/hole.md, 7.4), and a shell's thick solid (docs/ports/shell.md, §2) by
-        // the same rule, each suggestion saying what to try. Any other failure,
+        // (docs/ports/hole.md, 7.4), a shell's thick solid (docs/ports/shell.md, §2), a
+        // draft's, and a helix's sweep (docs/ports/helix.md, 7.3) by the same rule, each
+        // suggestion saying what to try. Any other failure,
         // or a worker slow to start (try again, said of the launch), is as it was, never
         // kept.
         let timeout = || Error::new(ErrorCode::WorkerTimeout, "the kernel worker timed out");
@@ -14327,6 +14350,14 @@ mod tests {
             (
                 Hang::Shell,
                 "check with fresh (silico check --fresh) to ask the kernel again; if the shell hangs again, try the arc join, or a thickness other than a fillet's radius",
+            ),
+            (
+                Hang::Draft,
+                "check with fresh (silico check --fresh) to ask the kernel again; if the draft hangs again, draft fewer faces at once, or make the angle smaller",
+            ),
+            (
+                Hang::Helix,
+                "check with fresh (silico check --fresh) to ask the kernel again; if the helix hangs again, give it fewer turns or a smaller pitch",
             ),
         ] {
             let hang = kept_if_hung(timeout(), what);
@@ -14353,6 +14384,24 @@ mod tests {
         // isn't kept.
         let words: std::collections::BTreeSet<&str> = Hang::ALL.iter().map(|h| h.why()).collect();
         assert_eq!(words.len(), Hang::ALL.len());
+        // Each says what hung, in its own words.
+        let busy = "which a busy machine can cause as well as the shapes; the session keeps that \
+             rather than wait on it at every rebuild";
+        for (what, hung) in [
+            (
+                Hang::Copies,
+                "making this pattern's copies, or describing what it references, hung",
+            ),
+            (Hang::Hole, "cutting this hole's holes hung"),
+            (Hang::Shell, "shelling this solid hung"),
+            (
+                Hang::Draft,
+                "drafting this solid, or describing its neutral face, hung",
+            ),
+            (Hang::Helix, "sweeping this helix hung"),
+        ] {
+            assert_eq!(what.why(), format!("{hung}, {busy}"), "{what:?}");
+        }
         let said = timeout().with_advice(Advice::TryAgain {
             once_more: false,
             why: "something else hung".to_owned(),

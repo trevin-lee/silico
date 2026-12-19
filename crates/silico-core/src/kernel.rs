@@ -22,7 +22,7 @@ pub use silico_protocol::{
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
 
 use crate::pool::Pending;
-use crate::references::EdgeNames;
+use crate::references::ListedNames;
 use crate::worker::Worker;
 use crate::{Error, ErrorCode};
 
@@ -184,7 +184,7 @@ pub struct KernelRequest<T> {
     decide: Box<dyn FnOnce(&'static str, T) -> Result<T, Error> + Send>,
     timeout: Option<Duration>,
     /// The document's names for the edges a fillet or chamfer lists, for its errors.
-    names: Option<EdgeNames>,
+    names: Option<ListedNames>,
 }
 
 impl<T> KernelRequest<T> {
@@ -225,7 +225,7 @@ impl<T> KernelRequest<T> {
     /// document's fillet or chamfer, whose edges are names) rather than by their numbers.
     /// A fake kernel's errors are its own, and name none.
     #[must_use]
-    pub(crate) fn with_edge_names(mut self, names: EdgeNames) -> Self {
+    pub(crate) fn with_edge_names(mut self, names: ListedNames) -> Self {
         self.names = Some(names);
         self
     }

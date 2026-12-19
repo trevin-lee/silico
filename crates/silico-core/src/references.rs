@@ -51,18 +51,17 @@ pub(crate) fn cut_short(text: &str) -> String {
 /// A document's names for the elements a dress-up lists, a fillet's or chamfer's `edges` or a
 /// shell's or draft's `faces`, by the number each finds in its base: so an error names the
 /// elements at fault as the document does, the names as its elements and their places in the
-/// list in its words, rather than by numbers no document holds. (Named for the fillet's and
-/// chamfer's edges, which filled it first.)
+/// list in its words, rather than by numbers no document holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct EdgeNames(std::collections::BTreeMap<u32, (usize, String)>);
+pub(crate) struct ListedNames(std::collections::BTreeMap<u32, (usize, String)>);
 
-impl EdgeNames {
-    /// Element `edge` (an edge, or a shell's or draft's face) named `name`, the `position`th
-    /// of the feature's list. An element named more than once keeps its first name, as the
-    /// feature takes it once.
-    pub(crate) fn insert(&mut self, edge: u32, position: usize, name: &str) {
+impl ListedNames {
+    /// Element `element` (an edge, or a shell's or draft's face) named `name`, the
+    /// `position`th of the feature's list. An element named more than once keeps its first
+    /// name, as the feature takes it once.
+    pub(crate) fn insert(&mut self, element: u32, position: usize, name: &str) {
         self.0
-            .entry(edge)
+            .entry(element)
             .or_insert_with(|| (position, name.to_owned()));
     }
 
@@ -71,10 +70,10 @@ impl EdgeNames {
         self.0.keys().copied()
     }
 
-    /// Element `edge`'s place in the feature's list and its name, if the document names it.
-    pub(crate) fn get(&self, edge: u32) -> Option<(usize, &str)> {
+    /// Element `element`'s place in the feature's list and its name, if the document names it.
+    pub(crate) fn get(&self, element: u32) -> Option<(usize, &str)> {
         self.0
-            .get(&edge)
+            .get(&element)
             .map(|(position, name)| (*position, name.as_str()))
     }
 }
@@ -165,7 +164,7 @@ pub(crate) fn resolve(
     also: Option<(NameField, &ElementName, ElementKind)>,
     map: &ElementMap,
     makers: &dyn Fn(&FeatureId) -> Option<Maker>,
-) -> Result<(Vec<u32>, EdgeNames, Option<ElementRef>), Broken> {
+) -> Result<(Vec<u32>, ListedNames, Option<ElementRef>), Broken> {
     let wanted: Vec<(NameField, &ElementName, ElementKind)> = names
         .iter()
         .enumerate()
@@ -176,7 +175,7 @@ pub(crate) fn resolve(
     let other = also.and_then(|_| elements.pop());
     let mut found = Vec::with_capacity(names.len());
     let mut seen = BTreeSet::new();
-    let mut named = EdgeNames::default();
+    let mut named = ListedNames::default();
     for (i, (name, element)) in names.iter().zip(elements).enumerate() {
         if seen.insert(element.index) {
             found.push(element.index);
@@ -836,7 +835,7 @@ mod tests {
             panic!("broken");
         };
         assert_eq!(found, [1, 2]);
-        let mut expected = EdgeNames::default();
+        let mut expected = ListedNames::default();
         expected.insert(1, 0, &a);
         expected.insert(2, 2, &b);
         assert_eq!(names, expected);
@@ -858,7 +857,7 @@ mod tests {
             panic!("broken");
         };
         assert_eq!(found, [1]);
-        let mut expected = EdgeNames::default();
+        let mut expected = ListedNames::default();
         expected.insert(1, 0, &a);
         assert_eq!(names, expected);
         assert_eq!(neutral, Some(ElementRef::edge(2)));

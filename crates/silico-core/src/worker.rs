@@ -31,7 +31,7 @@ use silico_protocol::{
     write_message,
 };
 
-use crate::references::EdgeNames;
+use crate::references::ListedNames;
 use crate::{Error, ErrorCode};
 
 /// How many of a worker's last log lines a crash report carries.
@@ -584,7 +584,7 @@ impl Worker {
         generation: Generation,
         op: Op,
         timeout: Duration,
-        names: Option<&EdgeNames>,
+        names: Option<&ListedNames>,
     ) -> Result<Reply, Error> {
         let name = op.name();
         // The edges a refusal may name: those the request lists.
@@ -1678,9 +1678,9 @@ fn edges_fit(named: &[u32], listed: Option<&[u32]>) -> Result<(), String> {
 const MEASURES: [&str; 2] = ["Summarize", "Describe"];
 
 /// A worker's refusal or failure, as a structured error. The core names the elements at
-/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::EdgeNames`) and has
-/// the refusal described with those names (`Refusal::describe`). A kernel failure always
-/// suggests something.
+/// fault (as FreeCAD does, `Edge3`, where no document names them: `references::ListedNames`)
+/// and has the refusal described with those names (`Refusal::describe`). A kernel failure
+/// always suggests something.
 pub(crate) fn failure_error(op: &str, failure: Failure) -> Error {
     failure_error_with_edge_names(WorkerKind::Kernel, op, failure, None)
 }
@@ -1688,11 +1688,13 @@ pub(crate) fn failure_error(op: &str, failure: Failure) -> Error {
 /// [`failure_error`] for a worker of the given kind, the edges `names` names (if it's
 /// given) named as the document does: each by its place in `edges` in the words, by its
 /// name among the elements, and the parameter that place, if every edge at fault has one.
+/// Edges alone: a shell's and a draft's faces, which fill [`ListedNames`] too, are worded by
+/// their own modules (`shell::Shell::refused`, `draft::Draft::refused`).
 fn failure_error_with_edge_names(
     kind: WorkerKind,
     op: &str,
     failure: Failure,
-    names: Option<&EdgeNames>,
+    names: Option<&ListedNames>,
 ) -> Error {
     let named = |element: ElementRef| match (element.kind, names) {
         (silico_protocol::ElementKind::Edge, Some(names)) => names.get(element.index),
@@ -2037,7 +2039,7 @@ mod tests {
         signal_name,
     };
     use crate::ErrorCode;
-    use crate::references::EdgeNames;
+    use crate::references::ListedNames;
     use tracing_subscriber::layer::SubscriberExt;
 
     /// A directory of its own for one test, `silico-<name>-…`, removed when it's dropped,
@@ -2292,7 +2294,7 @@ mod tests {
                 .worker_failure()
                 .is_none()
         );
-        let names = EdgeNames::default();
+        let names = ListedNames::default();
         let named = failure_error_with_edge_names(
             WorkerKind::Kernel,
             "Summarize",
@@ -2599,7 +2601,7 @@ mod tests {
     #[test]
     fn a_documents_edges_are_named_by_their_places_and_names_not_their_numbers() {
         use silico_protocol::{DressingKind, Refusal};
-        let mut names = EdgeNames::default();
+        let mut names = ListedNames::default();
         names.insert(3, 0, "k7f2qx3m.box.Edge1");
         names.insert(7, 2, "k7f2qx3m.box.Edge5");
         // Named twice: its first name, and first place, stand.
@@ -2669,7 +2671,7 @@ mod tests {
             "k7f2qx3m.fillet.Edge({})",
             "G a91cw0de.cylinder.Face1, ".repeat(20)
         );
-        let mut names = EdgeNames::default();
+        let mut names = ListedNames::default();
         names.insert(3, 1, &long);
         let e = failure_error_with_edge_names(
             WorkerKind::Kernel,

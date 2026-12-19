@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use silico_protocol::{
@@ -786,24 +786,24 @@ fn the_largest_system_splits_into_parts_and_its_drag_part_quickly() {
             b: PointOf::Point(Geometry(3 + i)),
         });
     }
-    let start = Instant::now();
-    let parts = s.parts();
-    let one = parts.of(Value(6));
-    for v in 6..6 + 1024 {
-        assert_eq!(parts.of(Value(v)), one);
-    }
-    for c in &s.constraints {
-        assert_eq!(parts.of_constraint(c), one);
-    }
-    let part = s.part(&[PointOf::Point(Geometry(300))]);
-    assert_eq!(part.unknowns.len(), 1024);
-    assert_eq!(part.constraints.len(), 10_000);
-    let begin = DragBegin {
-        system: s.clone(),
-        dragged: silico_protocol::Dragged::Point(PointOf::Point(Geometry(3))),
-    };
-    let e = begin.check().unwrap_err();
-    assert!(format!("{e:?}").contains("1024 unknowns"), "{e:?}");
-    let took = start.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    // Bounded by the work's CPU time, which a loaded machine doesn't change.
+    crate::within::within(Duration::from_secs(5), move || {
+        let parts = s.parts();
+        let one = parts.of(Value(6));
+        for v in 6..6 + 1024 {
+            assert_eq!(parts.of(Value(v)), one);
+        }
+        for c in &s.constraints {
+            assert_eq!(parts.of_constraint(c), one);
+        }
+        let part = s.part(&[PointOf::Point(Geometry(300))]);
+        assert_eq!(part.unknowns.len(), 1024);
+        assert_eq!(part.constraints.len(), 10_000);
+        let begin = DragBegin {
+            system: s.clone(),
+            dragged: silico_protocol::Dragged::Point(PointOf::Point(Geometry(3))),
+        };
+        let e = begin.check().unwrap_err();
+        assert!(format!("{e:?}").contains("1024 unknowns"), "{e:?}");
+    });
 }

@@ -19,7 +19,7 @@ use silico_protocol::{
 use crate::document::{Angle, ElementName, FeatureId, OriginPlane, PROBLEMS_LISTED};
 use crate::naming::ElementMap;
 use crate::plane::PlaneAt;
-use crate::references::{EdgeNames, cut_short};
+use crate::references::{ListedNames, cut_short};
 use crate::{Error, ErrorCode};
 
 /// What a draft whose step hung suggests, beside asking again.
@@ -262,7 +262,7 @@ pub(crate) struct Draft<'a> {
     pub(crate) base: &'a FeatureId,
     pub(crate) angle: Angle,
     pub(crate) map: &'a ElementMap,
-    pub(crate) faces: &'a EdgeNames,
+    pub(crate) faces: &'a ListedNames,
 }
 
 impl Draft<'_> {
@@ -745,7 +745,7 @@ mod tests {
         );
     }
 
-    fn words(map: &ElementMap, faces: &EdgeNames) -> Error {
+    fn words(map: &ElementMap, faces: &ListedNames) -> Error {
         let base = FeatureId::new("bbbbbbbb").unwrap();
         let draft = Draft {
             base: &base,
@@ -798,7 +798,7 @@ mod tests {
                 dz: 10.0,
             },
         );
-        let mut faces = EdgeNames::default();
+        let mut faces = ListedNames::default();
         faces.insert(3, 1, "bbbbbbbb.box.Face3");
         let error = words(&map, &faces);
         assert_eq!(
@@ -816,13 +816,13 @@ mod tests {
             Some("leave bbbbbbbb.box.Face3 out, or draft it about a neutral plane it crosses")
         );
         // Unlisted, the face is the map's, and the parameter the list's.
-        let error = words(&map, &EdgeNames::default());
+        let error = words(&map, &ListedNames::default());
         assert_eq!(error.parameter(), Some("faces"));
         assert_eq!(error.elements(), ["bbbbbbbb.box.Face3"]);
         // A listed face is named as the document writes it, though the map names it
         // otherwise (a name written in FreeCAD's form, say); an edge of the same number is
         // the map's.
-        let mut written = EdgeNames::default();
+        let mut written = ListedNames::default();
         written.insert(3, 0, "Face3 as written");
         let error = words(&map, &written);
         assert_eq!(error.elements(), ["Face3 as written"]);
@@ -839,7 +839,7 @@ mod tests {
             base: &base,
             angle: Angle::from_ndeg(5_000_000_000),
             map: &map,
-            faces: &EdgeNames::default(),
+            faces: &ListedNames::default(),
         };
         assert_eq!(draft.name(ElementRef::face(9)), "Face9");
     }
@@ -859,7 +859,7 @@ mod tests {
             },
         );
         let numbers: Vec<u32> = (101..=220).collect();
-        let mut faces = EdgeNames::default();
+        let mut faces = ListedNames::default();
         for (position, &face) in numbers.iter().enumerate() {
             faces.insert(face, position, &format!("Face{face}"));
         }
@@ -904,7 +904,7 @@ mod tests {
                 dz: 10.0,
             },
         );
-        let faces = EdgeNames::default();
+        let faces = ListedNames::default();
         let draft = Draft {
             base: &base,
             angle: Angle::from_ndeg(45_000_000_000),
