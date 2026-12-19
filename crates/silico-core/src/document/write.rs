@@ -337,7 +337,9 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
 }
 
 /// The value at `path` (`extent.length`, `directions.0.count`) in `out`, if it has one: an
-/// object's member by its key, an array's item by its place.
+/// object's member by its key, an array's item by its place. A feature's members are written
+/// with the keys the format fixes, never as a [`Out::Keyed`] object, which only the
+/// commands' replies hold.
 fn at_path<'o, 'a>(out: &'o mut Out<'a>, path: &str) -> Option<&'o mut Out<'a>> {
     let mut here = out;
     for segment in path.split('.') {
@@ -346,14 +348,12 @@ fn at_path<'o, 'a>(out: &'o mut Out<'a>, path: &str) -> Option<&'o mut Out<'a>> 
                 .iter_mut()
                 .find(|(key, _)| *key == segment)
                 .map(|(_, value)| value)?,
-            Out::Keyed(members) => members
-                .iter_mut()
-                .find(|(key, _)| key == segment)
-                .map(|(_, value)| value)?,
             Out::Array(items) | Out::Lines(items) => {
                 items.get_mut(segment.parse::<usize>().ok()?)?
             }
-            Out::Raw(_) | Out::Str(_) | Out::Owned(_) | Out::Each(_) => return None,
+            Out::Keyed(_) | Out::Raw(_) | Out::Str(_) | Out::Owned(_) | Out::Each(_) => {
+                return None;
+            }
         };
     }
     Some(here)
