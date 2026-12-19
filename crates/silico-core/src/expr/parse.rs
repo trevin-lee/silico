@@ -271,13 +271,13 @@ impl<'a> Parser<'_, 'a> {
         // `5 mm^2` reads two ways, (5 mm)^2 here and 5 mm^2 in FreeCAD, so neither is taken
         // (Fable, 2026-12-17).
         if let Some(Suffix { word, .. }) = base.suffix() {
-            let unit = word.word();
+            let word = word.word();
             return Err(Refusal::Token {
                 column,
                 what: format!(
-                    "^ after the unit {unit} reads two ways: put the value and its unit in \
-                     parentheses to raise both, as in (5 {unit}) ^ 2, or raise the unit alone, \
-                     as in 5 * (1 {unit}) ^ 2"
+                    "^ after the unit {word} reads two ways: put the value and its unit in \
+                     parentheses to raise both, as in (5 {word}) ^ 2, or raise the unit alone, \
+                     as in 5 * (1 {word}) ^ 2"
                 ),
             });
         }
@@ -317,11 +317,21 @@ impl<'a> Parser<'_, 'a> {
                     self.call(function, column, depth)?
                 }
                 _ => match Reserved::of(word) {
+                    // A function's name, as the grammar writes it, with no `(` after it
+                    // (Fable, 2026-12-19).
+                    Some(Reserved::Function(function)) if word == function.name() => {
+                        return Err(Refusal::Token {
+                            column,
+                            what: format!("{word} without its arguments: write {word}(…)"),
+                        });
+                    }
+                    // A kept word, a word the grammar takes in another case, or a unit word
+                    // where a value should be (Fable, 2026-12-19).
                     Some(reserved) => {
                         return Err(Refusal::Reserved {
                             word: word.to_owned(),
                             column,
-                            what: misplaced(word, reserved),
+                            reserved,
                         });
                     }
                     // With no product unwritten, a name before `(` is a call of a
@@ -340,15 +350,22 @@ impl<'a> Parser<'_, 'a> {
                 },
             },
             Kind::End => {
+                // The token before the end: the text has one, or it would have been refused
+                // as nothing after `=`.
+                let before = self
+                    .at
+                    .checked_sub(2)
+                    .and_then(|at| self.tokens.get(at))
+                    .map_or_else(|| "=".to_owned(), |token| token.kind.described());
                 return Err(Refusal::Token {
                     column,
-                    what: "a value missing at the end".to_owned(),
+                    what: format!("nothing after {before}"),
                 });
             }
             other => {
                 return Err(Refusal::Token {
                     column,
-                    what: format!("{} where a value must be", other.described()),
+                    what: format!("{} where a value should be", other.described()),
                 });
             }
         };
@@ -382,7 +399,7 @@ impl<'a> Parser<'_, 'a> {
             return Err(Refusal::Token {
                 column,
                 what: format!(
-                    "{} takes {}, not {}",
+                    "{} takes {}, and has {}",
                     function.name(),
                     function.arity(),
                     arguments.len()
@@ -433,7 +450,7 @@ impl<'a> Parser<'_, 'a> {
         let token = self.peek();
         let column = token.column;
         let what = match &token.kind {
-            Kind::Close => "a closing parenthesis with none open".to_owned(),
+            Kind::Close => "a ) with nothing open".to_owned(),
             Kind::Comma => "a comma outside a function's arguments".to_owned(),
             Kind::Word(word) => {
                 if let Some(unit) = UnitWord::from_word(word) {
@@ -444,8 +461,8 @@ impl<'a> Parser<'_, 'a> {
                             "a unit after a name: write {name} * 1 {unit}, or give the \
                              parameter the unit"
                         ),
-                        Last::Pi => format!("a unit after pi: write (pi) {unit}"),
-                        Last::Other => format!("{unit} where no unit can be"),
+                        Last::Pi => format!("a unit after pi: write pi * 1 {unit}"),
+                        Last::Other => format!("{unit} where an operator should be"),
                     }
                 } else if let Some(reserved) = Reserved::of(word)
                     .filter(|r| *word != r.word() || matches!(r, Reserved::Kept(..)))
@@ -453,16 +470,13 @@ impl<'a> Parser<'_, 'a> {
                     return Refusal::Reserved {
                         word: (*word).to_owned(),
                         column,
-                        what: misplaced(word, reserved),
+                        reserved,
                     };
                 } else {
-                    format!("{word} after a value, with no operator between them")
+                    format!("{word} where an operator should be")
                 }
             }
-            other => format!(
-                "{} after a value, with no operator between them",
-                other.described()
-            ),
+            other => format!("{} where an operator should be", other.described()),
         };
         Refusal::Token { column, what }
     }
@@ -476,24 +490,5 @@ fn binary(op: Op, left: Node, right: Node, column: usize) -> Node {
             right: Box::new(right),
         },
         column,
-    }
-}
-
-/// What a reserved word is, read where it can't be: written in another case, or in its
-/// own where the grammar doesn't take it.
-fn misplaced(word: &str, reserved: Reserved) -> String {
-    match reserved {
-        Reserved::Kept(_, what) => what.to_owned(),
-        _ if word != reserved.word() => format!("{}, written in lower case", reserved.what()),
-        Reserved::Unit(_) => format!(
-            "{}, which follows a number or a closing parenthesis",
-            reserved.what()
-        ),
-        Reserved::Function(function) => format!(
-            "{}, which takes its arguments in parentheses: {}(…)",
-            reserved.what(),
-            function.name()
-        ),
-        Reserved::Pi => reserved.what(),
     }
 }
