@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
     LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
-    format_number, loop_name,
+    format_number, format_significant, loop_name,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -989,8 +989,7 @@ impl Refusal {
             Refusal::ReachesOutside { distance } => (
                 format!(
                     "the thick solid reaches {} mm outside its input: the wall is thicker than a floor or flange on a removed face",
-                    // To the nanometre, Silico's resolution.
-                    format_number((distance * 1e6).round() / 1e6)
+                    format_significant(*distance)
                 ),
                 Some(REACHES_OUTSIDE.to_owned()),
             ),
@@ -1734,6 +1733,12 @@ mod tests {
             })
             .0
             .starts_with("the thick solid reaches 0.123457 mm outside its input:")
+        );
+        // A small one to six significant digits, never 0.
+        assert!(
+            said(Refusal::ReachesOutside { distance: 2.3e-7 })
+                .0
+                .starts_with("the thick solid reaches 2.3e-7 mm outside its input:")
         );
         // Each status's advice: those OCCT says why for, and the rest.
         for (status, advice) in [

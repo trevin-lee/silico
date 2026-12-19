@@ -86,7 +86,7 @@ pub use path::{
 };
 pub use primitive::{
     InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, MIN_RELATIVE_DEFLECTION, OFFSET_FIELD,
-    Primitive, SIZE_FIELD, check_offset, format_number, mesh_floor,
+    Primitive, SIZE_FIELD, check_offset, format_number, format_significant, mesh_floor,
 };
 pub use profile::{
     Axis, MAX_PROFILE_POINTS, Profile, ProfilePlane, check_fillet_radius, check_revolve,

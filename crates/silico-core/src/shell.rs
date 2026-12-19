@@ -9,7 +9,9 @@
 //! say "the shell", never its ID: the error's `feature` names it when it's reported (a shell
 //! removed and added again under another ID takes the kept words, which must still be true).
 
-use silico_protocol::{ElementRef, Failure, OffsetStatus, REACHES_OUTSIDE, Refusal, format_number};
+use silico_protocol::{
+    ElementRef, Failure, OffsetStatus, REACHES_OUTSIDE, Refusal, format_number, format_significant,
+};
 
 use crate::document::{FeatureId, ShellDirection};
 use crate::naming::ElementMap;
@@ -171,8 +173,7 @@ impl Shell<'_> {
                 ErrorCode::InvalidResult,
                 format!(
                     "the shell of {base}'s solid reaches {} mm outside it: the wall is thicker than a floor or flange on a removed face",
-                    // To the nanometre, the document's resolution.
-                    format_number((distance * 1e6).round() / 1e6)
+                    format_significant(*distance)
                 ),
             )
             .with_parameter("thickness")
@@ -285,6 +286,18 @@ mod tests {
             ),
             ErrorCode::InvalidResult,
             "the shell of bbbbbbbb's solid reaches 0.123457 mm outside it: the wall is thicker than a floor or flange on a removed face",
+            Some("thickness"),
+            &[],
+            "make the wall thinner than the thinnest floor or flange the removed face bounds",
+        );
+        said(
+            &worded(
+                Refusal::ReachesOutside { distance: 2.3e-7 },
+                None,
+                ShellDirection::Inside,
+            ),
+            ErrorCode::InvalidResult,
+            "the shell of bbbbbbbb's solid reaches 2.3e-7 mm outside it: the wall is thicker than a floor or flange on a removed face",
             Some("thickness"),
             &[],
             "make the wall thinner than the thinnest floor or flange the removed face bounds",

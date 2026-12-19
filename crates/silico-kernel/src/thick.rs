@@ -121,8 +121,12 @@ pub fn thick_solid(
             edges: Vec::new(),
         }));
     }
-    let boxes = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
-        Ok((ffi::tight_bounds(inner)?, ffi::tight_bounds(result)?))
+    let boxes = || -> Result<(ffi::Bounds, ffi::Bounds, f64), KernelError> {
+        Ok((
+            ffi::tight_bounds(inner)?,
+            ffi::tight_bounds(result)?,
+            ffi::max_tolerance(result)?,
+        ))
     };
     if let Some(distance) = reaches_outside(thickness, boxes)? {
         return Err(KernelError::new(Refusal::ReachesOutside { distance }));
@@ -172,28 +176,28 @@ fn grew_inward(
     Ok(result.partial_cmp(&base) != Some(std::cmp::Ordering::Less))
 }
 
-/// How far a wall offset inward reaches outside its base, if further than [`OUTSIDE_SLACK`]
-/// of the base's largest side: by the tight boxes of the base and of the result, the most
-/// any side of the result's passes the base's. An inward wall takes material away and adds
-/// none, so its result lies inside its base; OCCT carries a wall thicker than a floor or
-/// flange on a removed face past that face (a cup with a floor 1 thick, its bottom removed,
-/// 4 inward: its floor's offset 3 below the bottom; docs/ports/shell.md, section 7, #735).
-/// The boxes' own slack (OCCT's tolerances, 1e-7 a side) is far inside the margin. What
-/// such a wall does inside the box, a flange cut through, isn't seen; nor is a removed face
-/// that doesn't lie on its base's box (a floor recessed in a foot ring, or a part turned off
-/// the axes), nor an overshoot within the slack (a cup 80 across with a 1 mm floor, shelled
-/// 1.0005 inward, its floor's offset 5e-4 past the open bottom, under the slack's 8e-4).
-/// `boxes` gives the base's tight box and the result's, asked only for a wall offset inward:
-/// one offset outward (`thickness` at least 0) reaches outside its base by design and isn't
-/// judged, nor is a pair either of which is empty (an empty result is refused before).
+/// How far a wall offset inward reaches outside its base, if further than OCCT can tell: by
+/// the tight boxes of the base and of the result, the most any side of the result's passes
+/// the base's, refused past [`LENGTH_TOLERANCE`] and the result's largest tolerance
+/// (`max_tolerance`, as the solid classifier takes it). An inward wall takes material away
+/// and adds none, so its result lies inside its base; OCCT carries a wall thicker than a
+/// floor or flange on a removed face past that face (a cup with a floor 1 thick, its bottom
+/// removed, 4 inward: its floor's offset 3 below the bottom; docs/ports/shell.md, section 7,
+/// #735). What such a wall does inside the box, a flange cut through, isn't seen; nor is a
+/// removed face that doesn't lie on its base's box (a floor recessed in a foot ring, or a
+/// part turned off the axes), nor an overshoot within the result's tolerance and 1e-7, which
+/// OCCT can't tell from none. `boxes` gives the base's tight box, the result's, and the
+/// result's largest tolerance, asked only for a wall offset inward: one offset outward
+/// (`thickness` at least 0) reaches outside its base by design and isn't judged, nor is a
+/// pair either of which is empty (an empty result is refused before).
 fn reaches_outside(
     thickness: f64,
-    boxes: impl FnOnce() -> Result<(ffi::Bounds, ffi::Bounds), KernelError>,
+    boxes: impl FnOnce() -> Result<(ffi::Bounds, ffi::Bounds, f64), KernelError>,
 ) -> Result<Option<f64>, KernelError> {
     if thickness >= 0.0 {
         return Ok(None);
     }
-    let (base, result) = boxes()?;
+    let (base, result, tolerance) = boxes()?;
     if !base.bounded || !result.bounded {
         return Ok(None);
     }
@@ -201,18 +205,16 @@ fn reaches_outside(
     let high = |b: &ffi::Bounds| [b.high.x, b.high.y, b.high.z];
     let (base_low, base_high) = (low(&base), high(&base));
     let (result_low, result_high) = (low(&result), high(&result));
-    let largest = (0..3)
-        .map(|i| base_high[i] - base_low[i])
-        .fold(0.0, f64::max);
     let beyond = (0..3)
         .map(|i| (base_low[i] - result_low[i]).max(result_high[i] - base_high[i]))
         .fold(f64::NEG_INFINITY, f64::max);
-    Ok((beyond > OUTSIDE_SLACK * largest).then_some(beyond))
+    tracing::debug!(
+        beyond,
+        tolerance,
+        "an inward wall's result against its base's box"
+    );
+    Ok((beyond > LENGTH_TOLERANCE + tolerance).then_some(beyond))
 }
-
-/// How far, against its base's largest side, an inward wall's result may reach past its
-/// base's box before it's refused as reaching outside it ([`reaches_outside`]).
-const OUTSIDE_SLACK: f64 = 1e-5;
 
 /// Whether an offset face is too narrow for OCCT to hold apart: its area at most twice OCCT's
 /// tolerance times the diagonal of its box, so its mean width is at most twice the tolerance,
@@ -462,48 +464,54 @@ mod tests {
     }
 
     #[test]
-    fn an_inward_wall_reaching_past_its_bases_box_by_more_than_the_slack_is_refused() {
-        // The base 80 × 30 × 80 (the cup): the slack 1e-5 of 80, 8e-4, on any side.
+    fn an_inward_wall_reaching_past_its_bases_box_further_than_occt_can_tell_is_refused() {
+        // The base 80 × 30 × 80 (the cup), the result's largest tolerance 1e-4: it may pass
+        // the base's box by 1e-7 + 1e-4 on any side.
         let (base_low, base_high) = ([-40.0, 0.0, -40.0], [40.0, 30.0, 40.0]);
-        let slack = OUTSIDE_SLACK * 80.0;
-        let judged = |thickness: f64, base: ([f64; 3], [f64; 3]), result: ([f64; 3], [f64; 3])| {
-            reaches_outside(thickness, move || {
-                Ok((boxed(base.0, base.1), boxed(result.0, result.1)))
+        let tolerance = 1e-4;
+        let allowed = LENGTH_TOLERANCE + tolerance;
+        let judged = |base: ([f64; 3], [f64; 3]), result: ([f64; 3], [f64; 3]), tolerance| {
+            reaches_outside(-4.0, move || {
+                Ok((boxed(base.0, base.1), boxed(result.0, result.1), tolerance))
             })
             .unwrap()
         };
         let reaching =
-            |low: [f64; 3], high: [f64; 3]| judged(-4.0, (base_low, base_high), (low, high));
+            |low: [f64; 3], high: [f64; 3]| judged((base_low, base_high), (low, high), tolerance);
         // Inside, or on it: passes.
         assert_eq!(reaching(base_low, base_high), None);
         assert_eq!(reaching([-30.0, 5.0, -30.0], [30.0, 20.0, 30.0]), None);
-        // Just under the slack past each side, either end: passes.
+        // Just under what's allowed past each side, either end: passes.
         for axis in 0..3 {
             let (mut low, mut high) = (base_low, base_high);
-            low[axis] -= 0.9 * slack;
+            low[axis] -= 0.9 * allowed;
             assert_eq!(reaching(low, base_high), None, "low {axis}");
-            high[axis] += 0.9 * slack;
+            high[axis] += 0.9 * allowed;
             assert_eq!(reaching(base_low, high), None, "high {axis}");
         }
         // Just over: refused, by how far.
         for axis in 0..3 {
             let (mut low, mut high) = (base_low, base_high);
-            low[axis] -= 1.1 * slack;
+            low[axis] -= 1.1 * allowed;
             let past = reaching(low, base_high).unwrap();
-            assert!((past - 1.1 * slack).abs() < 1e-12, "low {axis}: {past}");
-            high[axis] += 1.1 * slack;
+            assert!((past - 1.1 * allowed).abs() < 1e-12, "low {axis}: {past}");
+            high[axis] += 1.1 * allowed;
             let past = reaching(base_low, high).unwrap();
-            assert!((past - 1.1 * slack).abs() < 1e-12, "high {axis}: {past}");
+            assert!((past - 1.1 * allowed).abs() < 1e-12, "high {axis}: {past}");
         }
-        // Exactly the slack past (a corner at 0, so the subtraction is exact): passes.
+        // Exactly what's allowed past (a corner at 0, so the subtraction is exact): passes.
         let at_zero = ([0.0; 3], [80.0, 30.0, 80.0]);
-        assert_eq!(judged(-4.0, at_zero, ([-slack, 0.0, 0.0], at_zero.1)), None);
-        // The slack is of the largest side, whichever axis it's on: a base 60 × 30 × 80,
-        // 7.2e-4 past in x, under 1e-5 of 80 though over 1e-5 of 60.
-        let longest_last = ([0.0; 3], [60.0, 30.0, 80.0]);
+        let past = |by: f64, tolerance| judged(at_zero, ([-by, 0.0, 0.0], at_zero.1), tolerance);
+        assert_eq!(past(allowed, tolerance), None);
+        // Both terms count: past the tolerance alone by half of 1e-7 passes; past 1e-7 and a
+        // tolerance of 1e-5 by 5e-5 is refused, though it's within 1e-4.
+        assert_eq!(past(tolerance + 0.5e-7, tolerance), None);
+        assert_eq!(past(5e-5, 1e-5), Some(5e-5));
+        // The base's size takes no part: a base 1,000 across, 2e-4 past, refused.
+        let large = ([0.0; 3], [1_000.0; 3]);
         assert_eq!(
-            judged(-4.0, longest_last, ([-7.2e-4, 0.0, 0.0], longest_last.1)),
-            None
+            judged(large, ([-2e-4, 0.0, 0.0], large.1), tolerance),
+            Some(2e-4)
         );
         // The cup at 4 inward: 3 below its bottom, the furthest of its sides.
         assert_eq!(
@@ -511,7 +519,7 @@ mod tests {
             Some(3.0)
         );
         // An outward wall isn't judged, however far it reaches, nor its boxes asked for.
-        let unasked = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
+        let unasked = || -> Result<(ffi::Bounds, ffi::Bounds, f64), KernelError> {
             panic!("an outward wall's boxes asked for")
         };
         assert_eq!(reaches_outside(4.0, unasked).unwrap(), None);
@@ -523,15 +531,20 @@ mod tests {
             ..boxed([-100.0; 3], [100.0; 3])
         };
         assert_eq!(
-            reaches_outside(-4.0, || Ok((boxed(base_low, base_high), empty()))).unwrap(),
+            reaches_outside(-4.0, || Ok((
+                boxed(base_low, base_high),
+                empty(),
+                tolerance
+            )))
+            .unwrap(),
             None
         );
         assert_eq!(
-            reaches_outside(-4.0, move || Ok((empty(), outward))).unwrap(),
+            reaches_outside(-4.0, move || Ok((empty(), outward, tolerance))).unwrap(),
             None
         );
         // The boxes' failure comes back as it was.
-        let failed = || -> Result<(ffi::Bounds, ffi::Bounds), KernelError> {
+        let failed = || -> Result<(ffi::Bounds, ffi::Bounds, f64), KernelError> {
             Err(KernelError::new(Refusal::NothingOffset))
         };
         assert_eq!(
