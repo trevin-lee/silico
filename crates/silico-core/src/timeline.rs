@@ -66,9 +66,11 @@ pub struct Entry {
     pub kind: &'static str,
     pub name: String,
     pub suppressed: bool,
-    /// The features it names: its `base` and `tool`, then the sketch it sweeps, then, for a
-    /// sketch on a face, the face's own feature (`k7f2qx3m` of `k7f2qx3m.box.Face6`), then a
-    /// pattern's originals in timeline order, each feature once.
+    /// The features it names, in this order: its `base` and `tool`, then its `sketch`, its
+    /// `sections` in order (a loft's), and its `path` (a sweep's), then, for a sketch on a
+    /// face, the face's own feature (`k7f2qx3m` of `k7f2qx3m.box.Face6`), then the planes it
+    /// names by ID and the features a plane's references name, then a pattern's originals
+    /// in timeline order, each original once.
     pub inputs: Vec<FeatureId>,
     pub health: Health,
     /// How many problems the model has on it, and warnings, whose text `check` gives.

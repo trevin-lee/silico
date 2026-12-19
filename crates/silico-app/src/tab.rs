@@ -634,21 +634,24 @@ pub const SENT_KEPT: usize = 256;
 pub const NEEDS_TWO_BODIES: &str = "Needs two bodies";
 
 /// The sketches `entry` is built from, as the timeline lists its inputs, each input's kind
-/// as `kind_of` gives it: those of its inputs that are sketches, in their order, which is
-/// [`Operation::sketches`](silico_core::document::Operation::sketches)'s (the timeline lists
-/// a feature's `sketch`, then its `sections`, then its `path`, after its `base` and `tool`,
-/// which are solids, and the gate admits no section twice and no path that's its profile):
-/// a pad's, a pocket's, a revolve's, a groove's, a helix's, or a hole's one sketch; a loft's
-/// sections; a sweep's profile, then its path. None for a sketch (a sketch on a face names
-/// its face's feature, which a file may make another sketch, `s0000001.sketch.Face1`,
-/// refused only as the rebuild finds no such face; a sketch's menu has its own Edit Sketch)
-/// or a plane (whose references name elements, not a sketch it's built from), and none for
-/// a feature built from solids alone.
+/// as `kind_of` gives it: those of its inputs that are sketches, in their order. In a
+/// document the gate took, that's
+/// [`Operation::sketches`](silico_core::document::Operation::sketches)'s list and order (the
+/// timeline lists a feature's `base` and `tool`, which are solids, then its `sketch`, its
+/// `sections` in order, and its `path`, and the gate admits no section twice, none that isn't
+/// a sketch, and no path that's its profile): a pad's, a pocket's, a revolve's, a groove's,
+/// a helix's, or a hole's one sketch; a loft's sections; a sweep's profile, then its path. A
+/// plane's are the sketches its references name elements of, as the menus have always
+/// counted them. In a document the gate refused, an input that isn't a sketch is left out,
+/// so a place in it isn't the field's (see [`Tab::sketch_named`]). None for a sketch (a
+/// sketch on a face names its face's feature, which a file may make another sketch,
+/// `s0000001.sketch.Face1`, refused only as the rebuild finds no such face; a sketch's menu
+/// has its own Edit Sketch), and none for a feature built from solids alone.
 fn sketches_of(
     entry: &Entry,
     kind_of: impl Fn(&FeatureId) -> Option<&'static str>,
 ) -> Vec<&FeatureId> {
-    if matches!(entry.kind, "sketch" | "plane") {
+    if entry.kind == "sketch" {
         return Vec::new();
     }
     entry
@@ -672,26 +675,46 @@ fn built_from(
     }
 }
 
-/// Which of `sketches` (a feature's, [`sketches_of`]) the field `parameter` names, as
-/// [`Operation::sketches`](silico_core::document::Operation::sketches) names them: `sketch`
-/// the first (no feature has both a `sketch` and `sections`), `sections.N` the Nth, and
-/// `path` the last (a sweep's, after its profile). None for any other field, or one past
-/// the sketches the feature has.
-fn sketch_at<'a>(sketches: &[&'a FeatureId], parameter: &str) -> Option<&'a FeatureId> {
-    let at = match parameter {
-        "sketch" => 0,
-        "path" if sketches.len() >= 2 => sketches.len() - 1,
-        _ => {
-            let n = parameter.strip_prefix("sections.")?;
-            // Only `N` in the document's own digits: no sign, no leading zero but `0`'s.
-            if n.is_empty()
-                || !n.bytes().all(|b| b.is_ascii_digit())
-                || (n.len() > 1 && n.starts_with('0'))
-            {
-                return None;
+/// A field that names one of a feature's sketches, as
+/// [`Operation::sketches`](silico_core::document::Operation::sketches) names them: its
+/// `sketch`, its `sections.N`, or its `path`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SketchField {
+    Sketch,
+    Section(usize),
+    Path,
+}
+
+impl SketchField {
+    /// The field `parameter` is, if it names a sketch: `sketch`, `path`, or `sections.N`,
+    /// `N` in the document's own digits (no sign, no leading zero but `0`'s). None for any
+    /// other field.
+    fn of(parameter: &str) -> Option<Self> {
+        match parameter {
+            "sketch" => Some(SketchField::Sketch),
+            "path" => Some(SketchField::Path),
+            _ => {
+                let n = parameter.strip_prefix("sections.")?;
+                let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+                if !digits || (n.len() > 1 && n.starts_with('0')) {
+                    return None;
+                }
+                n.parse().ok().map(SketchField::Section)
             }
-            n.parse().ok()?
         }
+    }
+}
+
+/// Which of `sketches` (a feature's, [`sketches_of`], of a document the gate took) `field`
+/// names: `sketch` the first (no feature has both a `sketch` and `sections`), `sections.N`
+/// the Nth, and `path` the last (a sweep's, after its profile). None for a section past
+/// the sketches the feature has, or a path of a feature built from fewer than two.
+fn sketch_at<'a>(sketches: &[&'a FeatureId], field: SketchField) -> Option<&'a FeatureId> {
+    let at = match field {
+        SketchField::Sketch => 0,
+        SketchField::Path if sketches.len() >= 2 => sketches.len() - 1,
+        SketchField::Path => return None,
+        SketchField::Section(n) => n,
     };
     sketches.get(at).copied()
 }
@@ -7578,13 +7601,20 @@ impl Tab {
     /// ([`sketches_of`]): a loft's `sections.N`, a sweep's `sketch` or `path`, or the one
     /// sketch of a pad, pocket, revolve, groove, helix, or hole, its `sketch`. What an error
     /// card's Edit Sketch opens for an error at that field (Fable's ruling on LO-18,
-    /// 2026-12-19). None for any other field, a sketch, or a feature the timeline doesn't
-    /// list.
+    /// 2026-12-19). None for any other field (refused before the feature's inputs are
+    /// read), a sketch, a feature the timeline doesn't list, and any feature of a document
+    /// the gate refused, whose inputs that aren't sketches would shift a section's place
+    /// (sections `[s1, b1, s2]` would read `sections.1` as `s2`).
     pub fn sketch_named(&self, id: &FeatureId, parameter: &str) -> Option<&Entry> {
+        let field = SketchField::of(parameter)?;
+        let timeline = self.timeline.as_ref()?;
+        if timeline.problems > 0 {
+            return None;
+        }
         let sketches = sketches_of(self.entry(id.as_str())?, |input| {
             self.entry(input.as_str()).map(|entry| entry.kind)
         });
-        let sketch = sketch_at(&sketches, parameter)?;
+        let sketch = sketch_at(&sketches, field)?;
         self.entry(sketch.as_str())
     }
 
@@ -7653,8 +7683,10 @@ impl Tab {
         self.timeline_scroll = None;
     }
 
-    /// What an error card asked (`errCard`'s Edit and Show in timeline, sketch mode's card's
-    /// Make it driven), done through `sessions`: whether a command was started.
+    /// What an error card asked (`errCard`'s Edit and Show in timeline; Edit Sketch, of the
+    /// sketch the error's field names, [`sketch_named`](Self::sketch_named); a broken
+    /// reference's Use and Remove the edge; sketch mode's card's Make it driven), done
+    /// through `sessions`: whether a command was started.
     pub(crate) fn card_asked<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
@@ -10637,8 +10669,9 @@ mod tests {
         // Fable's ruling on LO-18 (2026-12-19), each input's kind as the timeline gives it:
         // a pad, a pocket (after its base), a hole, and a helix cut each of one sketch; a
         // loft and a loft cut of several sections, a sweep and a sweep cut of a profile and a
-        // path: none. A sketch on a sketch's face, a plane naming a sketch's point, a box,
-        // and a boolean: none.
+        // path: none. A plane naming points of one sketch: that sketch, as the menus counted
+        // it before the ruling; of two sketches: none. A sketch on a sketch's face, a box, and
+        // a boolean: none.
         let kinds: BTreeMap<FeatureId, &'static str> = [
             ("s0000001", "sketch"),
             ("s0000002", "sketch"),
@@ -10658,6 +10691,7 @@ mod tests {
         assert_eq!(from("pocket", &["b0000001", "s0000002"]), one);
         assert_eq!(from("hole", &["b0000001", "s0000002"]), one);
         assert_eq!(from("helix_cut", &["b0000001", "s0000002"]), one);
+        assert_eq!(from("plane", &["s0000002"]), one);
         for (kind, inputs) in [
             ("loft", &["s0000001", "s0000002", "s0000003"][..]),
             ("loft", &["s0000001", "s0000002"]),
@@ -10665,7 +10699,7 @@ mod tests {
             ("sweep", &["s0000001", "s0000002"]),
             ("sweep_cut", &["b0000001", "s0000001", "s0000002"]),
             ("sketch", &["s0000001"]),
-            ("plane", &["s0000001"]),
+            ("plane", &["s0000001", "s0000002"]),
             ("box", &[]),
             ("fuse", &["b0000001", "b0000002"]),
         ] {
@@ -10686,7 +10720,7 @@ mod tests {
             .collect();
         let at = |sketches: &[FeatureId], parameter: &str| {
             let sketches: Vec<&FeatureId> = sketches.iter().collect();
-            sketch_at(&sketches, parameter).map(ToString::to_string)
+            sketch_at(&sketches, SketchField::of(parameter)?).map(|id| id.to_string())
         };
         let loft = &ids[..];
         for (n, id) in ["s0000001", "s0000002", "s0000003"].iter().enumerate() {
@@ -10714,6 +10748,37 @@ mod tests {
         assert_eq!(at(pad, "path"), None);
         assert_eq!(at(pad, "length"), None);
         assert_eq!(at(&[], "sketch"), None);
+        assert_eq!(
+            SketchField::of("sections.12"),
+            Some(SketchField::Section(12))
+        );
+        assert_eq!(SketchField::of("sections.0"), Some(SketchField::Section(0)));
+        assert_eq!(SketchField::of("path"), Some(SketchField::Path));
+        assert_eq!(SketchField::of("sketch.x"), None);
+        // In a document the gate refused, a section that isn't a sketch (b0000001, a box) is
+        // left out of the sketches, so the places after it shift: `sections.1`, the box,
+        // would read as s0000002, `sections.2` as nothing. Why `Tab::sketch_named` answers
+        // only under a document the gate took.
+        let kinds: BTreeMap<FeatureId, &'static str> = [
+            ("s0000001", "sketch"),
+            ("s0000002", "sketch"),
+            ("b0000001", "box"),
+        ]
+        .into_iter()
+        .map(|(id, kind)| (FeatureId::new(id).unwrap(), kind))
+        .collect();
+        let refused = feature(
+            "k0000001",
+            "loft",
+            false,
+            &["s0000001", "b0000001", "s0000002"],
+        );
+        let sketches = sketches_of(&refused, |input| kinds.get(input).copied());
+        let shifted = |parameter: &str| {
+            sketch_at(&sketches, SketchField::of(parameter)?).map(|id| id.to_string())
+        };
+        assert_eq!(shifted("sections.1").as_deref(), Some("s0000002"));
+        assert_eq!(shifted("sections.2"), None);
     }
 
     #[test]

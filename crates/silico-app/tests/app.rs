@@ -35209,6 +35209,145 @@ fn whats_wrongs_edit_sketch_opens_the_path_a_sweeps_error_names() {
     assert_eq!(never_waits::waits(), 0);
 }
 
+#[test]
+fn a_lofts_own_card_in_the_properties_pane_has_edit_sketch_and_it_opens_the_section_named() {
+    // The loft refused at `sections.1` and selected: the property panel's card of its error
+    // (`panes::feature`) offers Edit Sketch too, which opens Middle.
+    let f = fixture();
+    let text = lofted_through_a_point();
+    let (mut h, _) = f.opened("lofted.silico", &text);
+    step_until(&mut h, "the error marked", |h| {
+        showing(h, "Timeline", "error").is_some_and(|text| text == "error")
+    });
+    settled(&mut h);
+    timeline(&h).get_by_label("Blend").click();
+    step_until(&mut h, "Blend's card", |h| {
+        property_button(h, "Edit Sketch").is_some()
+    });
+    assert_eq!(
+        h.get_by_role_and_label(Role::Pane, "Properties")
+            .query_all_by_role_and_label(Role::Button, "Edit Sketch")
+            .count(),
+        1
+    );
+    click_in_properties(&mut h, Role::Button, "Edit Sketch");
+    sketch_mode_on(&mut h, "s0000002");
+    sketch_read(&mut h);
+    leave_sketch(&mut h, false);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn whats_wrongs_edit_sketch_opens_the_sketch_of_a_pad_refused_for_its_two_regions() {
+    // Two discs apart in the pad's one sketch: the rebuild refuses the pad at `sketch` (two
+    // separate regions), and What's Wrong's Edit Sketch, beside Edit Pad, opens Discs.
+    let text = r#"{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "features": [
+    {"id": "s0000001", "type": "sketch", "v": 1, "name": "Discs", "plane": "xy", "points": [{"id": "pc000001", "x": 0, "y": 0, "construction": false}, {"id": "pc000002", "x": 20, "y": 0, "construction": false}], "lines": [], "circles": [{"id": "cc000001", "center": "pc000001", "radius": 2, "construction": false}, {"id": "cc000002", "center": "pc000002", "radius": 2, "construction": false}], "arcs": [], "constraints": []},
+    {"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 10, "reversed": false}}
+  ]
+}
+"#;
+    let f = fixture();
+    let (mut h, _) = f.opened("discs.silico", text);
+    whats_wrong_of(&mut h, "discs");
+    let core = core_says(&f, text, "p0000001");
+    assert!(core.contains("makes 2 separate regions"), "{core}");
+    let open = whats_wrong(&h).unwrap();
+    assert_eq!(in_whats_wrong(&h, "Feature: "), ["Feature: Pad p0000001"]);
+    assert!(
+        open.query_by_role_and_label(Role::Button, "Edit Pad")
+            .is_some()
+    );
+    open.get_by_role_and_label(Role::Button, "Edit Sketch")
+        .click();
+    sketch_mode_on(&mut h, "s0000001");
+    step_until(&mut h, "What's Wrong closed", |h| whats_wrong(h).is_none());
+    sketch_read(&mut h);
+    leave_sketch(&mut h, false);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn in_a_document_the_gate_refused_a_lofts_card_offers_no_edit_sketch() {
+    // Blend's sections.1 is Block, a box: the gate refuses the document at `sections.1`. The
+    // sketches Blend names are Bottom and Top, so a place among them isn't the field's
+    // (sections.1 would read as Top): no card of it offers Edit Sketch, in What's Wrong or
+    // the property panel.
+    let block = r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 4, "width": 4, "height": 4},
+    {"id": "k0000001""#;
+    let text = LOFTED.replace(r#"{"id": "k0000001""#, block).replace(
+        r#""sections": ["s0000001", "s0000002", "s0000003"]"#,
+        r#""sections": ["s0000001", "b0000001", "s0000003"]"#,
+    );
+    assert_eq!(text.matches("b0000001").count(), 2);
+    let f = fixture();
+    let (mut h, _) = f.opened("refused.silico", &text);
+    step_until(&mut h, "the gate's problems", |h| {
+        h.state().tabs()[0]
+            .timeline
+            .as_ref()
+            .is_some_and(|timeline| timeline.problems > 0)
+    });
+    h.get_by_role_and_label(Role::Pane, "Browser")
+        .get_by_label("refused")
+        .click();
+    step_until(&mut h, "Blend's problem listed", |h| {
+        in_whats_wrong(h, "Feature: ").contains(&"Feature: Blend k0000001".to_owned())
+    });
+    step(&mut h);
+    let listed = h.state().tabs()[0].listed().unwrap().to_vec();
+    assert!(
+        listed.iter().any(
+            |said| said.feature() == Some("k0000001") && said.parameter() == Some("sections.1")
+        ),
+        "{listed:?}"
+    );
+    let open = whats_wrong(&h).unwrap();
+    assert!(
+        open.query_by_role_and_label(Role::Button, "Edit Blend")
+            .is_some()
+    );
+    assert_eq!(
+        open.query_all_by_role_and_label(Role::Button, "Edit Sketch")
+            .count(),
+        0
+    );
+    h.key_press(Key::Escape);
+    step_until(&mut h, "What's Wrong closed", |h| whats_wrong(h).is_none());
+    assert!(property_button(&h, "Edit Blend").is_some());
+    assert!(property_button(&h, "Edit Sketch").is_none());
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn over_a_lofts_face_the_context_menu_has_no_edit_sketch() {
+    // Fable's ruling on LO-18: over a face Blend made, the canvas's menu has Edit Blend, but
+    // no Edit Sketch, as its feature menus have none.
+    use silico_app::renderer::Element::Face;
+    let f = fixture();
+    // The fake kernel's own meshes, whose faces, edges, and vertices are the loft's.
+    let (mut h, record) = drawn_from_above(&f, "lofted.silico", LOFTED, None, 1.0);
+    boxes_made(&mut h);
+    let at = above_at(&h, 30.0, 10.0, [0.0, 0.0]);
+    answering(&record, Some((1, Face(1), pixel_at(&h, at))), None);
+    h.hover_at(at);
+    step_until(&mut h, "a face of the loft hovered", |h| {
+        hover_name(h).is_some_and(|name| name.starts_with("k0000001."))
+    });
+    context_at(&mut h, at);
+    let said: Vec<String> = context_said(&h)
+        .into_iter()
+        .map(|(label, _, _)| label)
+        .collect();
+    assert!(said.iter().any(|label| label == "Edit Blend"), "{said:?}");
+    assert!(said.iter().all(|label| label != "Edit Sketch"), "{said:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
 // ---- The lean review of 453ccfd8 and f89d73c7 ----
 
 /// As [`counting`], but a length of 97 mm or 98 mm disagrees with the others (in conflict,

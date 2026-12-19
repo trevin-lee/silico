@@ -933,7 +933,8 @@ fn card_with(
 /// An error card's Edit Sketch, for what `said` says of the feature `id`: offered where
 /// the error's field names one of the feature's sketches
 /// ([`Tab::sketch_named`](crate::tab::Tab::sketch_named): a loft's `sections.N`, a sweep's
-/// `sketch` or `path`, a pad's `sketch`), on if sketch mode can open now.
+/// `sketch` or `path`, a pad's `sketch`), on if sketch mode can open now; never in a
+/// document the gate refused, where a field's place among the sketches isn't sure.
 pub(crate) fn sketch_offer(tab: &crate::tab::Tab, id: &FeatureId, said: &Said) -> Option<bool> {
     said.parameter()
         .and_then(|parameter| tab.sketch_named(id, parameter))
