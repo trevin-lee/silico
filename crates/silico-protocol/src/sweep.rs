@@ -310,9 +310,9 @@ fn side_kind(kind: ElementKind) -> ElementKind {
 }
 
 impl History {
-    /// What's wrong with a sweep's history (already checked by [`History::validate`] for its
-    /// one input, the faces), if anything, by design S3's and S4's rule. Each face, edge, and
-    /// vertex of the faces:
+    /// What's wrong with a sweep's paired history ([`History::paired_sweep`], already checked
+    /// by [`History::validate`] for its one input, the faces), if anything, by design S3's and
+    /// S4's rule. Each face, edge, and vertex of the faces:
     ///
     /// - is never kept: its start counterpart (OCCT's `FirstShape`, the element itself or its
     ///   moved copy) is its one `modified` element;
@@ -432,6 +432,62 @@ impl History {
 }
 
 impl History {
+    /// A sweep of faces' raw history, as the worker reports it, paired
+    /// ([`History::paired_sweep`]), checked as any one-input history ([`History::validate`]),
+    /// and checked by the sweep's rule ([`History::sweep_fault`]): the pairs, or what's wrong.
+    /// The core's reader runs this on every reply and keeps the raw history, so what's cached
+    /// is the worker's and the pairs are always the running core's; whatever names a sweep's
+    /// elements pairs it again.
+    pub fn checked_sweep(&self, kind: SweepKind) -> Result<History, String> {
+        let paired = self.paired_sweep();
+        paired.validate(1)?;
+        match paired.sweep_fault(kind) {
+            None => Ok(paired),
+            Some(fault) => Err(fault),
+        }
+    }
+
+    /// A sweep of faces' history paired (docs/ports/history.md), from the history the worker
+    /// reports (its *raw* form), which is OCCT's answers alone: each element's start
+    /// counterpart (`FirstShape`) `modified`, its end counterpart (`LastShape`) `generated`
+    /// wherever OCCT gives one, and its sides `generated`. Where an element's end is its
+    /// start, the same element of the result (an edge or a vertex on a revolution's axis,
+    /// which the turn leaves where it is, or a whole turn's seams and vertices, its face
+    /// reporting nothing), it's reported once, as its
+    /// start: the end is dropped, where it's the element's one start, its one `generated`
+    /// element of its own kind, and at position 1, as OCCT's one `LastShape` is. Anything else
+    /// is left as sent, for [`History::sweep_fault`] to refuse (a second end that is the start
+    /// isn't hidden). Nothing in the raw form keeps it from being paired; that the pairs keep
+    /// the sweep's rule is [`History::sweep_fault`]'s to say. Each list's work is bounded by
+    /// its own length.
+    pub fn paired_sweep(&self) -> History {
+        let mut paired = self.clone();
+        for input in &mut paired.inputs {
+            for fate in input
+                .faces
+                .iter_mut()
+                .chain(&mut input.edges)
+                .chain(&mut input.vertices)
+            {
+                let [start] = fate.modified.as_slice() else {
+                    continue;
+                };
+                let mut ends = fate
+                    .generated
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.element.kind == start.element.kind);
+                if let (Some((at, end)), None) = (ends.next(), ends.next())
+                    && end.element == start.element
+                    && end.position == 1
+                {
+                    fate.generated.remove(at);
+                }
+            }
+        }
+        paired
+    }
+
     /// What's wrong with how a turn short of a whole one reports an edge's or a vertex's
     /// fate, by what OCCT does (`crates/silico-kernel/tests/sweep_faces.rs`,
     /// `adversarial_sweep_faces.rs`):
@@ -629,6 +685,67 @@ mod tests {
             let fault = bad.sweep_fault(SweepKind::Prism).unwrap_or_default();
             assert!(fault.starts_with(why), "{fault} (want {why})");
         }
+    }
+
+    #[test]
+    fn an_end_that_is_its_start_is_reported_once_as_its_start() {
+        // The worker reports OCCT's LastShape as each element's end, even where it's its
+        // start (#707): Edge1 and its two vertices on the axis.
+        let mut raw = triangle_prism();
+        let input = &mut raw.inputs[0];
+        input.edges[0].generated = vec![r(ElementKind::Edge, 1)];
+        input.vertices[0].generated = vec![r(ElementKind::Vertex, 1)];
+        input.vertices[1].generated = vec![r(ElementKind::Vertex, 2)];
+        // As the bridge reported it before: the end left out where it's the start.
+        let mut want = triangle_prism();
+        want.inputs[0].edges[0].generated.clear();
+        want.inputs[0].vertices[0].generated.clear();
+        want.inputs[0].vertices[1].generated.clear();
+        assert_eq!(raw.paired_sweep(), want);
+        assert_eq!(want.sweep_fault(SweepKind::Turn), None);
+        // Unpaired, the rule refuses it: an end with no side.
+        assert_eq!(
+            raw.sweep_fault(SweepKind::Turn).as_deref(),
+            Some(
+                "Edge1 has 1 end and 0 side counterparts in a Turn sweep: an edge on the axis has neither, and one off it both"
+            )
+        );
+        // Paired, a prism's must still have its end: its start alone is a prism's fault.
+        assert_eq!(
+            want.sweep_fault(SweepKind::Prism).as_deref(),
+            Some("Edge1 has 0 end counterparts in a Prism sweep")
+        );
+        // The pairs are checked as any history before the rule: this one's topology lists
+        // no face's edges.
+        assert!(
+            raw.checked_sweep(SweepKind::Turn)
+                .unwrap_err()
+                .starts_with("the topology lists 0 ")
+        );
+        // An end elsewhere, a side, or another element's start is left as it is.
+        let mut other = triangle_prism();
+        other.inputs[0].edges[1]
+            .generated
+            .insert(0, r(ElementKind::Edge, 1));
+        let paired = other.paired_sweep();
+        assert_eq!(paired, other);
+        assert!(paired.sweep_fault(SweepKind::Prism).is_some());
+        // Pairing what's paired changes nothing.
+        assert_eq!(want.paired_sweep(), want);
+        assert_eq!(triangle_prism().paired_sweep(), triangle_prism());
+        // A whole turn's ends at their starts: each reported once, as its start.
+        let mut whole = triangle_prism();
+        let input = &mut whole.inputs[0];
+        for fate in input.edges.iter_mut().chain(&mut input.vertices) {
+            let start = fate.modified[0];
+            fate.generated
+                .retain(|r| r.element.kind != start.element.kind);
+            fate.generated.insert(0, start);
+            fate.generated.sort();
+        }
+        input.faces[0] = ElementFate::default();
+        assert!(whole.sweep_fault(SweepKind::WholeTurn).is_some());
+        assert_eq!(whole.paired_sweep().sweep_fault(SweepKind::WholeTurn), None);
     }
 
     #[test]

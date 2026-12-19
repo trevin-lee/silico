@@ -37,8 +37,11 @@
 //! faces (a prism, through all or not, or a revolution) reports each element as the kernel
 //! does (its start `modified`, its end `generated` of its own kind, its sides `generated`),
 //! with its own numbering, as if no element were on a revolution's axis, and, for a whole
-//! turn, as if no edge were square to it (each edge's start its face's seam, each vertex's
-//! itself; the face reported nothing); its measures are its own model's too (below). It
+//! turn, as if no edge were square to it (each edge's start and end its face's seam, each
+//! vertex's itself, as the worker reports a whole turn raw, which the core pairs,
+//! `History::paired_sweep`; the face reported nothing); its measures are its own model's
+//! too (below). A helix reports the worker's raw form (OCCT's answers and each vertex's start), which the
+//! core pairs by turn from the topology the fake gives (`History::paired_helix`). It
 //! answers making primitives and faces, moving shapes, booleans, sweeps of faces,
 //! summaries, descriptions (symbolic: each element stands for its number, `described`), and
 //! echoes; anything else is refused as an internal error.
@@ -1702,7 +1705,9 @@ impl Numbering {
 }
 
 /// How the fake numbers a helix's result, of T turns, from its one face's E edges and V
-/// vertices, as `History::helix_fault` has its history. Edge i's side face in turn t is face
+/// vertices, as `History::helix_fault` has its history once paired: the worker's raw form
+/// ([`HelixNumbers::fates`]) is what the fake replies, and its pairs ([`HelixNumbers::paired`])
+/// are the tests' own account of what the core's pairing must give. Edge i's side face in turn t is face
 /// (t − 1)·E + i, then the start face E·T + 1 and the end face E·T + 2; edge i where turn b
 /// ends (b from 0, the start) is edge b·E + i, and vertex j's side edge in turn t is edge
 /// E·(T + 1) + (t − 1)·V + j; vertex j where turn b ends is vertex b·V + j; the one solid 1.
@@ -1748,7 +1753,24 @@ impl HelixNumbers {
         b * self.vertices + j
     }
 
+    /// The history the worker reports, its raw form (`History::paired_helix`): the face's
+    /// first and last faces and its solid, each edge's side face in each turn, and each
+    /// vertex's start; the rest the core pairs from the topology.
     fn fates(&self) -> InputHistory {
+        let mut raw = self.paired();
+        for fate in &mut raw.edges {
+            fate.modified.clear();
+            fate.generated
+                .retain(|r| r.element.kind == ElementKind::Face);
+        }
+        for fate in &mut raw.vertices {
+            fate.generated.clear();
+        }
+        raw
+    }
+
+    /// The history paired, by the numbering above.
+    fn paired(&self) -> InputHistory {
         let (e, t) = (self.edges, self.turns);
         let r = |kind, index, position| Reported {
             element: ElementRef { kind, index },
@@ -1856,8 +1878,8 @@ impl HelixNumbers {
 /// A prism or a turn: side faces 1..=E (edge i's is face i), then the start faces, then the
 /// end faces; start edges 1..=E, end edges E+1..=2E, side edges after them (vertex j's is
 /// 2E + j); start vertices 1..=V, end vertices V+1..=2V; face k's solid k. A whole turn:
-/// faces 1..=E (edge i's), seams 1..=E (edge i's start), circles E+1..=E+V (vertex j's
-/// side), vertices 1..=V (each vertex its own start).
+/// faces 1..=E (edge i's), seams 1..=E (edge i's start and end), circles E+1..=E+V (vertex
+/// j's side), vertices 1..=V (each vertex its own start and end).
 struct SweepNumbers {
     whole: bool,
     faces: u32,
@@ -1918,10 +1940,10 @@ impl SweepNumbers {
             return InputHistory {
                 faces: (1..=f).map(|_| ElementFate::default()).collect(),
                 edges: (1..=e)
-                    .map(|i| fate(Some(r(Edge, i)), vec![r(Face, i)]))
+                    .map(|i| fate(Some(r(Edge, i)), vec![r(Edge, i), r(Face, i)]))
                     .collect(),
                 vertices: (1..=v)
-                    .map(|j| fate(Some(r(Vertex, j)), vec![r(Edge, e + j)]))
+                    .map(|j| fate(Some(r(Vertex, j)), vec![r(Vertex, j), r(Edge, e + j)]))
                     .collect(),
             };
         }
@@ -5143,6 +5165,72 @@ mod tests {
         assert_eq!(made.topology(), built.history.topology);
         let summary = made.summary();
         Ok((built, summary))
+    }
+
+    /// #707: the fake replies with a helix's raw history, as the worker does, and the core's
+    /// pairing of it by turn (`History::paired_helix`) is the fake's own numbering's pairs.
+    #[test]
+    fn the_cores_pairing_of_a_helixs_raw_history_is_the_fakes_own_numbering() {
+        let line = |start: [f64; 2], end: [f64; 2]| Curve::Line { start, end };
+        let square = vec![
+            line([9.5, -0.5], [10.5, -0.5]),
+            line([10.5, -0.5], [10.5, 0.5]),
+            line([10.5, 0.5], [9.5, 0.5]),
+            line([9.5, 0.5], [9.5, -0.5]),
+        ];
+        let disc = vec![Curve::Circle {
+            center: [10.0, 0.0],
+            radius: 1.0,
+        }];
+        let half = vec![
+            arc(
+                [10.0, 0.0],
+                1.0,
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::FRAC_PI_2,
+            ),
+            line([10.0, 1.0], [10.0, -1.0]),
+        ];
+        let holed = (square.clone(), vec![disc.clone()]);
+        for (what, outer, holes) in [
+            ("square", square, Vec::new()),
+            ("disc", disc, Vec::new()),
+            ("half disc", half, Vec::new()),
+            ("square with a hole", holed.0, holed.1),
+        ] {
+            for (whole, part) in [(1, 0.0), (4, 0.0), (2, 0.5), (0, 0.25)] {
+                let faces = profile(SketchPlane::Xz, outer.clone(), holes.clone());
+                let Reply::Built(built) = answer(&Op::HelixSweep {
+                    faces: faces.clone(),
+                    axis: Axis {
+                        origin: [0.0; 3],
+                        direction: [0.0, 0.0, 1.0],
+                    },
+                    pitch: 5.0,
+                    whole,
+                    part,
+                    hand: Hand::Right,
+                    reversed: false,
+                })
+                .unwrap() else {
+                    panic!("{what}: not built");
+                };
+                let turns = helix_turns(whole, part);
+                let Some(Step::Faces(regions)) = Symbolic::read(&faces).unwrap().0.first().cloned()
+                else {
+                    panic!("{what}: not faces");
+                };
+                let numbers = HelixNumbers::of(&FacesLayout::of(&regions), turns);
+                assert_eq!(built.history.inputs, vec![numbers.fates()], "{what}");
+                let paired = built.history.checked_helix(turns).unwrap();
+                assert_eq!(
+                    paired.inputs,
+                    vec![numbers.paired()],
+                    "{what}, {turns} turns"
+                );
+                assert_ne!(paired, built.history, "{what}: the raw form is its pairs");
+            }
+        }
     }
 
     fn counts(faces: u32, edges: u32, vertices: u32) -> ElementCounts {

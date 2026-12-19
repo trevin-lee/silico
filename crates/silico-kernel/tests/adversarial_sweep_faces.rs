@@ -68,7 +68,11 @@ fn judge(
     match result {
         Ok(built) => {
             assert_eq!(built.history.validate(1), Ok(()), "{what}");
-            assert_eq!(built.history.sweep_fault(kind), None, "{what}");
+            assert_eq!(
+                built.history.checked_sweep(kind).map(|_| ()),
+                Ok(()),
+                "{what}"
+            );
             let s = summarize(&built.shape).unwrap();
             assert!(s.valid, "{what}: built an invalid solid, {s:?}");
             assert!(

@@ -287,7 +287,10 @@ fn a_profile_across_the_axis_builds_freecads_wrong_solid_for_the_core_to_refuse(
     let faces = k.make_faces(&rectangle(-1.0, 0.0, 10.0, 1.0)).unwrap();
     let built = helix_on(&mut k, &faces.shape, Z, 5.0, 4)
         .unwrap_or_else(|e| panic!("{:?}: {}", e.code(), e.message()));
-    assert_eq!(built.history.helix_fault(helix_turns(4, 0.0)), None);
+    assert_eq!(
+        built.history.checked_helix(helix_turns(4, 0.0)).map(|_| ()),
+        Ok(())
+    );
     let s = k.summarize(&built.shape).unwrap();
     assert!(s.valid);
     let signed = 2.0 * PI * 4.5 * 11.0 * 4.0;
@@ -300,18 +303,29 @@ fn a_profile_across_the_axis_builds_freecads_wrong_solid_for_the_core_to_refuse(
 
 // Its box centre 1.5e-7 from the axis, just past the guard's 1e-7 (`check_helix_steepness`,
 // pinned in the kernel nowhere else): a path of radius 1.5e-5 through a profile 2 across,
-// which OCCT's pipe fails to build: the helix's failure, as data.
+// which OCCT's pipe sweeps into an invalid solid: refused as one, as data. (Until #707 the
+// bridge read the sides' adjacency itself, and failing to, refused it first as OCCT's
+// failure; the worker now reports OCCT's answers alone, and every result is checked valid
+// before its history is read.)
 #[test]
 fn a_profile_centred_just_past_the_guard_off_the_axis_is_refused_as_data() {
-    refused_as(
+    let mut k = kernel();
+    let faces = k.make_faces(&rectangle(-1.0, 0.0, 1.0000003, 1.0)).unwrap();
+    let began = Instant::now();
+    let error = helix_on(&mut k, &faces.shape, Z, 1e-5, 1).unwrap_err();
+    assert_structured(
         "centred 1.5e-7 off the axis",
-        &rectangle(-1.0, 0.0, 1.0000003, 1.0),
-        1e-5,
-        1,
-        ErrorCode::KernelFailed,
-        None,
-        "",
+        &mut k,
+        &error,
+        began.elapsed(),
     );
+    assert_eq!(
+        error.code(),
+        ErrorCode::InvalidResult,
+        "{}",
+        error.message()
+    );
+    assert_eq!(error.parameter(), None, "{}", error.message());
 }
 
 // --- Scale -------------------------------------------------------------------------------
@@ -518,7 +532,11 @@ fn by_hand(what: &str, regions: &FaceRegions, area: f64, edges: u32, vertices: u
         )
     });
     let turns = helix_turns(whole, part);
-    assert_eq!(built.history.helix_fault(turns), None, "{what}");
+    assert_eq!(
+        built.history.checked_helix(turns).map(|_| ()),
+        Ok(()),
+        "{what}"
+    );
     let s = k.summarize(&built.shape).unwrap();
     assert_pappus(
         what,

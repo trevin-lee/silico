@@ -3465,13 +3465,13 @@ impl Step {
         }
     }
 
-    /// The sweep it is, for the rule its history keeps (`History::sweep_fault`).
+    /// The sweep it is, for the rule its paired history keeps (`History::checked_sweep`).
     fn sweep_kind(&self) -> Option<SweepKind> {
         match *self {
             Step::Prism { .. } | Step::PrismThroughAll { .. } => Some(SweepKind::Prism),
             Step::Revolution { angle, .. } => Some(SweepKind::of_turn(angle)),
-            // A helix's history holds its own rule, read with its reply
-            // (`History::helix_fault`).
+            // A helix's history is paired and held to its own rule, read with its reply
+            // (`History::checked_helix`).
             Step::Make(_)
             | Step::Translate { .. }
             | Step::Boolean { .. }
@@ -6091,11 +6091,10 @@ impl Plan {
 /// Whether `built` could be what `step` makes: no history for a primitive, and for any
 /// other step a history of as many inputs as it has ([`Step::history_inputs`]: one for a
 /// faces step, which takes no step's result, and one for a through-all prism, whose base
-/// only sizes it) that holds together, and, for a sweep, keeps the sweep's rule
-/// (`History::sweep_fault`), and for a helix, the helix's, by its turns
-/// (`History::helix_fault`), as `read_helix` holds a worker's reply to it; a sweep along a
-/// path's and a loft's, the raw history kept, pairs and keeps its rule
-/// (`History::checked_path_sweep`, `History::checked_loft`), as their readers hold a reply.
+/// only sizes it) that holds together, and, for a sweep of faces, a helix (by its turns), a
+/// sweep along a path, and a loft, the raw history kept, pairs and keeps its rule
+/// (`History::checked_sweep`, `History::checked_helix`, `History::checked_path_sweep`,
+/// `History::checked_loft`), as their readers hold a reply.
 fn fits(step: &Step, built: &Built) -> bool {
     // The identity passes its base through, history and all: its base's, whatever its
     // step, which holds together.
@@ -6111,11 +6110,11 @@ fn fits(step: &Step, built: &Built) -> bool {
             history.validate(inputs).is_ok()
                 && step
                     .sweep_kind()
-                    .is_none_or(|kind| history.sweep_fault(kind).is_none())
+                    .is_none_or(|kind| history.checked_sweep(kind).is_ok())
                 && match step {
                     Step::Helix { whole, part, .. } => history
-                        .helix_fault(silico_protocol::helix_turns(*whole, *part))
-                        .is_none(),
+                        .checked_helix(silico_protocol::helix_turns(*whole, *part))
+                        .is_ok(),
                     Step::Sweep { path, .. } => {
                         history.checked_path_sweep(path.is_closed()).is_ok()
                     }
