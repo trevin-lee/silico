@@ -161,7 +161,7 @@ pub(crate) fn default_x<'a>(
         Ok(Found::Plane { normal, .. }) => Defaulted::X(AxisToken::default_x(normal)),
         // A face is found as a plane or not at all.
         Ok(Found::Edge(_) | Found::Vertex(_)) => Defaulted::Refused(Placed::Failed(
-            silico_bug("a sketch's face was found as another kind of element")
+            Error::bug("a sketch's face was found as another kind of element")
                 .with_feature(sketch.as_str()),
         )),
         Ok(Found::Not(placed)) => Defaulted::Refused(placed),
@@ -236,7 +236,7 @@ fn placed<'a>(
             // A face is found as a plane or not at all.
             Found::Edge(_) | Found::Vertex(_) => {
                 return Ok(Placed::Failed(
-                    silico_bug("a sketch's face was found as another kind of element")
+                    Error::bug("a sketch's face was found as another kind of element")
                         .with_feature(sketch.as_str()),
                 ));
             }
@@ -253,7 +253,7 @@ fn placed<'a>(
         // A normal that isn't a unit to `describe`'s tolerance (or not finite): the kernel
         // described the face badly, a fault in Silico, not the document's.
         Err(FaceFrameError::Invalid(invalid)) if !is_unit(normal) => Placed::Failed(
-            silico_bug(&format!(
+            Error::bug(format!(
                 "the kernel described the sketch's face's plane so no frame can be made of it: {}",
                 invalid.message
             ))
@@ -324,7 +324,7 @@ pub(crate) fn found_element<'a>(
             Some((_, description)) => (*description, element, name),
             None => {
                 return Ok(Found::Not(Placed::Failed(
-                    silico_bug(&format!(
+                    Error::bug(format!(
                         "{} was found in a solid that isn't among those searched",
                         kind.a_word()
                     ))
@@ -376,7 +376,7 @@ pub(crate) fn found_element<'a>(
     };
     let unlisted = || {
         Ok(Found::Not(Placed::Failed(
-            silico_bug(&format!(
+            Error::bug(format!(
                 "{}'s name found it in a solid whose description hasn't it",
                 kind.a_word()
             ))
@@ -432,11 +432,6 @@ pub(crate) fn found_element<'a>(
 /// plane's.
 fn is_unit(normal: [f64; 3]) -> bool {
     (silico_protocol::vec3::norm(normal) - 1.0).abs() <= NORMAL_LENGTH_TOLERANCE
-}
-
-/// An error that's a bug in Silico's.
-fn silico_bug(message: &str) -> Error {
-    Error::new(ErrorCode::Internal, message).with_suggestion(crate::worker::SILICO_BUG)
 }
 
 /// The feature of the first of `solids` not built yet, if one isn't.
