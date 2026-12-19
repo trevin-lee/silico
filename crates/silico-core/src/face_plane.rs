@@ -160,10 +160,7 @@ pub(crate) fn default_x<'a>(
     ) {
         Ok(Found::Plane { normal, .. }) => Defaulted::X(AxisToken::default_x(normal)),
         // A face is found as a plane or not at all.
-        Ok(Found::Edge(_) | Found::Vertex(_)) => Defaulted::Refused(Placed::Failed(
-            Error::bug("a sketch's face was found as another kind of element")
-                .with_feature(sketch.as_str()),
-        )),
+        Ok(Found::Edge(_) | Found::Vertex(_)) => Defaulted::Refused(found_otherwise(sketch)),
         Ok(Found::Not(placed)) => Defaulted::Refused(placed),
         Ok(Found::Undescribed(error)) => Defaulted::Undescribed(error),
         Err(on) => Defaulted::Waits(on),
@@ -235,10 +232,7 @@ fn placed<'a>(
             Found::Plane { normal, location } => (normal, location),
             // A face is found as a plane or not at all.
             Found::Edge(_) | Found::Vertex(_) => {
-                return Ok(Placed::Failed(
-                    Error::bug("a sketch's face was found as another kind of element")
-                        .with_feature(sketch.as_str()),
-                ));
+                return Ok(found_otherwise(sketch));
             }
             Found::Not(placed) => return Ok(placed),
             // As met: describing the solid, which names no feature of its own. A read of the
@@ -430,6 +424,15 @@ pub(crate) fn found_element<'a>(
 
 /// Whether `normal` is a unit vector to [`NORMAL_LENGTH_TOLERANCE`], as `describe` gives a
 /// plane's.
+/// A sketch's face found as an edge or a vertex: Silico's own bug, as a face is found as a
+/// plane or not at all.
+fn found_otherwise(sketch: &FeatureId) -> Placed {
+    Placed::Failed(
+        Error::bug("a sketch's face was found as another kind of element")
+            .with_feature(sketch.as_str()),
+    )
+}
+
 fn is_unit(normal: [f64; 3]) -> bool {
     (silico_protocol::vec3::norm(normal) - 1.0).abs() <= NORMAL_LENGTH_TOLERANCE
 }

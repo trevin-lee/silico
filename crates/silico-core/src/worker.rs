@@ -1798,12 +1798,8 @@ fn failure_error_with_edge_names(
 }
 
 fn internal(kind: WorkerKind, what: &str, e: impl std::fmt::Display) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("couldn't start the {}: {what} failed", kind.noun()),
-    )
-    .with_cause(e.to_string())
-    .with_suggestion(SILICO_BUG)
+    Error::bug(format!("couldn't start the {}: {what} failed", kind.noun()))
+        .with_cause(e.to_string())
 }
 
 /// A step of starting a worker failed in this process: short of descriptors, threads, or
@@ -1841,11 +1837,7 @@ pub(crate) fn shortage(e: &io::Error, message: &str) -> Option<Error> {
 /// start: the system short of threads ([`shortage`]: `resource_exhausted`), or a bug.
 pub(crate) fn thread_error(what: &str, e: &io::Error) -> Error {
     let message = format!("couldn't start a {what} thread");
-    shortage(e, &message).unwrap_or_else(|| {
-        Error::new(ErrorCode::Internal, message)
-            .with_cause(e.to_string())
-            .with_suggestion(SILICO_BUG)
-    })
+    shortage(e, &message).unwrap_or_else(|| Error::bug(message).with_cause(e.to_string()))
 }
 
 /// A worker executable: the one `env` names, or `binary` beside the running executable, its

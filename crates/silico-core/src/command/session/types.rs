@@ -14,6 +14,7 @@ use super::rebuilds::met_fault;
 use super::rebuilds::{Label, Newest};
 use super::transaction::{Checking, Reached};
 use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand};
+use crate::Error;
 #[cfg(doc)]
 use crate::document;
 use crate::document::chain::Rewired;
@@ -24,7 +25,6 @@ use crate::document::{Angle, Coordinate, ElementId, Feature, FeatureId, Length, 
 use crate::recompute::{FeatureStates, Model, StepCount};
 use crate::timeline::{Entry, Excepted, Timeline, timeline};
 use crate::warnings::Warnings;
-use crate::{Error, ErrorCode};
 
 /// A session's ID as a request's schema gives it, the IDs [`SessionId::parse`] reads: `s`
 /// and a whole number from 1, with no leading zeros.
@@ -562,9 +562,7 @@ fn unanswered<T>(lost: &str) -> Response<T> {
     Response {
         session: None,
         model: None,
-        result: Err(Problems::from(
-            Error::new(ErrorCode::Internal, lost).with_suggestion(crate::worker::SILICO_BUG),
-        )),
+        result: Err(Problems::from(Error::bug(lost))),
     }
 }
 
@@ -948,19 +946,12 @@ impl NewMembers {
                 let list = Out::Array(items.into_iter().map(|(_, item)| item).collect());
                 // With no limit, writing can't fail, and what the writer writes, the reader
                 // reads; either failing is a bug.
-                let text = write::text(&list, Layout::OneLine, usize::MAX).map_err(|_| {
-                    Error::new(
-                        ErrorCode::Internal,
-                        "a sketch's members couldn't be written",
-                    )
-                    .with_suggestion(crate::worker::SILICO_BUG)
-                })?;
+                let text = write::text(&list, Layout::OneLine, usize::MAX)
+                    .map_err(|_| Error::bug("a sketch's members couldn't be written"))?;
                 json::read(text.as_bytes()).map_err(|e| {
-                    Error::new(
-                        ErrorCode::Internal,
-                        format!("a sketch's members, as written, didn't read back: {e:?}"),
-                    )
-                    .with_suggestion(crate::worker::SILICO_BUG)
+                    Error::bug(format!(
+                        "a sketch's members, as written, didn't read back: {e:?}"
+                    ))
                 })
             });
         Ok(NewMembers {

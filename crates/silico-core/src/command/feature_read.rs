@@ -4,10 +4,9 @@
 
 use super::Problems;
 use super::elements::built;
+use crate::Error;
 use crate::document::{FeatureId, Length, PROBLEMS_LISTED};
 use crate::recompute::Model;
-use crate::worker::SILICO_BUG;
-use crate::{Error, ErrorCode};
 
 /// A point in global coordinates, each coordinate rounded to the nanometre.
 pub type Point = [Length; 3];
@@ -59,25 +58,22 @@ pub(super) fn rounded(point: [f64; 3], read: &str) -> Result<Point, Problems> {
 /// `mm` rounded to the nanometre, by `read`; a bug where it isn't a length.
 pub(super) fn length(mm: f64, read: &str) -> Result<Length, Problems> {
     Length::rounded(mm).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("a {read}'s read worked out a length of {mm} mm, which isn't one"),
-        )
-        .with_suggestion(SILICO_BUG)
+        Error::bug(format!(
+            "a {read}'s read worked out a length of {mm} mm, which isn't one"
+        ))
         .into()
     })
 }
 
 /// A bug's refusal, naming `feature`.
 pub(super) fn bug(feature: &FeatureId, what: &str) -> Error {
-    Error::new(ErrorCode::Internal, format!("{feature}: {what}"))
-        .with_feature(feature.as_str())
-        .with_suggestion(SILICO_BUG)
+    Error::bug(format!("{feature}: {what}")).with_feature(feature.as_str())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorCode;
 
     #[test]
     fn the_problems_a_read_gathers_are_each_listed_once_the_first_hundred_and_all_counted() {

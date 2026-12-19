@@ -27,7 +27,6 @@ use crate::pool::Pending;
 use crate::recompute::{Built, FeatureOutcome, Key, Model};
 use crate::render::{RenderClient, RenderOutcome, RenderTicket};
 use crate::views::{NamedView, half_pixel_at, meshing_depth, sees};
-use crate::worker::SILICO_BUG;
 use crate::{Error, ErrorCode};
 
 /// The most elements one render highlights.
@@ -361,13 +360,9 @@ pub fn render<K: Kernel>(
             )
             .with_parameter("view")
             .with_suggestion("give a camera on the bodies"),
-            parameter => Error::new(
-                ErrorCode::Internal,
-                "the core built a scene the render worker can't draw",
-            )
-            .with_parameter(parameter)
-            .with_cause(invalid.message)
-            .with_suggestion(SILICO_BUG),
+            parameter => Error::bug("the core built a scene the render worker can't draw")
+                .with_parameter(parameter)
+                .with_cause(invalid.message),
         };
         return Err(Problems::from(error));
     }
@@ -637,14 +632,10 @@ fn highlighted(model: &Model, bodies: &[Body], highlight: &[String]) -> Result<V
                 index: element.index.saturating_sub(1),
             }),
             None => lookup.refuse(
-                Error::new(
-                    ErrorCode::Internal,
-                    format!(
+                Error::bug(format!(
                         "highlight.{i} was found in {feature}'s solid, which isn't among the bodies drawn"
-                    ),
-                )
-                .with_parameter(format!("highlight.{i}"))
-                .with_suggestion(SILICO_BUG),
+                    ))
+                .with_parameter(format!("highlight.{i}")),
             ),
         }
     }
@@ -811,13 +802,9 @@ pub(crate) fn meshed<K: Kernel>(
     closed: fn() -> Error,
 ) -> Result<Vec<Meshed>, Problems> {
     if camera.frame().is_err() {
-        return Err(Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                "the camera checked has no size of pixel to mesh to",
-            )
-            .with_suggestion(SILICO_BUG),
-        ));
+        return Err(Problems::from(Error::bug(
+            "the camera checked has no size of pixel to mesh to",
+        )));
     }
     let level = |b: &Body| level_of(camera, height, b);
     enum Got {
@@ -878,18 +865,12 @@ fn body_of(body: &Body, mesh: std::sync::Arc<Mesh>, lit: &[Lit]) -> Result<Rende
                 if (l.index as usize) < count {
                     Ok(l.index)
                 } else {
-                    Err(Problems::from(
-                        Error::new(
-                            ErrorCode::Internal,
-                            format!(
-                                "{}'s element map names {} {}, past its mesh's {count}",
-                                body.id,
-                                a_kind(kind),
-                                l.index + 1
-                            ),
-                        )
-                        .with_suggestion(SILICO_BUG),
-                    ))
+                    Err(Problems::from(Error::bug(format!(
+                        "{}'s element map names {} {}, past its mesh's {count}",
+                        body.id,
+                        a_kind(kind),
+                        l.index + 1
+                    ))))
                 }
             })
             .collect()

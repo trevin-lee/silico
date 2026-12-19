@@ -72,12 +72,10 @@ pub fn check(
     let (extent, turns, hand) = match found_turns {
         Some(found) => found,
         None => {
-            return Err(Error::new(
-                ErrorCode::Internal,
-                format!("feature {feature} was checked as a helix with its turns, which it isn't"),
-            )
-            .with_feature(feature.as_str())
-            .with_suggestion(crate::worker::SILICO_BUG));
+            return Err(Error::bug(format!(
+                "feature {feature} was checked as a helix with its turns, which it isn't"
+            ))
+            .with_feature(feature.as_str()));
         }
     };
     let word = found.operation.type_name();

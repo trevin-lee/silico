@@ -702,12 +702,11 @@ fn every_body_failed(model: &Model, refused: &mut Problems) {
 fn object(solid: &Solid, mesh: &PrintableMesh) -> Result<ExportedObject, Problems> {
     let volume = Measure::rounded(mesh.volume()).ok_or_else(|| {
         Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                format!("{}'s mesh has a volume a measure can't hold", solid.id),
-            )
-            .with_feature(solid.id.as_str())
-            .with_suggestion(crate::worker::SILICO_BUG),
+            Error::bug(format!(
+                "{}'s mesh has a volume a measure can't hold",
+                solid.id
+            ))
+            .with_feature(solid.id.as_str()),
         )
     })?;
     Ok(ExportedObject {

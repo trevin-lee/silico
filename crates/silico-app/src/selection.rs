@@ -2010,12 +2010,10 @@ fn stored(place: usize, picked: &Picked) -> Result<Arc<Name>, Error> {
 /// The refusal of `name`, read in the feature `feature`'s solid, if the read said nothing
 /// of it (neither found, nor waiting, nor gone with a reason): Silico's own bug.
 fn unread(name: &str, feature: &FeatureId) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("{name} was read in {feature}'s solid, but the read said nothing of it"),
-    )
+    Error::bug(format!(
+        "{name} was read in {feature}'s solid, but the read said nothing of it"
+    ))
     .with_element(name)
-    .with_suggestion(silico_core::worker::SILICO_BUG)
 }
 
 /// How many of `items` before `at` are elements: an element's place among them.

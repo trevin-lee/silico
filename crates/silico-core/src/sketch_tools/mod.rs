@@ -93,11 +93,11 @@ mod relate;
 #[cfg(test)]
 mod tests;
 
+use crate::Error;
 use crate::command::{FeatureIds, Revision};
 use crate::document::sketch_edit::Members;
 use crate::document::{ElementId, FeatureId, Reference, Sketch};
 use crate::sketch_states::SketchStates;
-use crate::{Error, ErrorCode};
 use adds::Adds;
 
 pub use dimension::{
@@ -762,11 +762,9 @@ fn within_reach(at: Xy) -> bool {
 
 /// An internal error for a value the tools made that isn't finite.
 fn not_finite(what: &str) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("a sketch tool made {what} that isn't a finite number"),
-    )
-    .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug(format!(
+        "a sketch tool made {what} that isn't a finite number"
+    ))
 }
 
 /// Which of the axes a pick, a snap, or an inference may take, the x axis and the y axis:

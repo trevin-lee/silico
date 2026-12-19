@@ -306,11 +306,9 @@ struct NoIds;
 
 impl NewIds for NoIds {
     fn next(&mut self, _: &dyn Fn(&ElementId) -> bool) -> Result<ElementId, Error> {
-        Err(Error::new(
-            ErrorCode::Internal,
+        Err(Error::bug(
             "Smart Dimension asked for an ID while settling a read",
-        )
-        .with_suggestion(crate::worker::SILICO_BUG))
+        ))
     }
 }
 
@@ -839,13 +837,9 @@ impl SmartDimension {
         builder.constraint(form).map_err(Message::NoId)?;
         let members = builder.members;
         let Some(constraint) = members.constraints.first() else {
-            return Err(Message::NoId(
-                Error::new(
-                    ErrorCode::Internal,
-                    "a dimension was built with no constraint",
-                )
-                .with_suggestion(crate::worker::SILICO_BUG),
-            ));
+            return Err(Message::NoId(Error::bug(
+                "a dimension was built with no constraint",
+            )));
         };
         let id = constraint.id.clone();
         if let Err(refused) = sketch_edit::add(&view.sketch, &members) {

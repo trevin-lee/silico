@@ -238,11 +238,9 @@ pub(crate) fn summarized<'m>(
     let why = match built.measure_refused().or(model.unmeasured(id)) {
         Some(why) => worded(why),
         // A recompute measures every solid it builds, or keeps why it couldn't.
-        None => Error::new(
-            ErrorCode::Internal,
-            format!("{id}'s solid built, but it's neither measured nor said why not"),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG),
+        None => Error::bug(format!(
+            "{id}'s solid built, but it's neither measured nor said why not"
+        )),
     };
     Err(named(asked, why.with_feature(id.as_str())).into())
 }

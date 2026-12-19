@@ -1926,11 +1926,7 @@ impl Run {
 }
 
 fn stopped() -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        "the recompute stopped before it finished",
-    )
-    .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug("the recompute stopped before it finished")
 }
 
 /// What a recompute reads of what was kept before it: everything it may ([`Recompute::start`]),
@@ -7159,9 +7155,8 @@ impl<K: Kernel + 'static> Engine<K> {
                         to_solve.iter().filter_map(|(id, _)| reported(document, id)),
                         Some(&**plan),
                     );
-                    Err(Error::new(ErrorCode::Internal, "a sketch's solve panicked")
-                        .with_cause(panic_text(panic.as_ref()))
-                        .with_suggestion(crate::worker::SILICO_BUG))
+                    Err(Error::bug("a sketch's solve panicked")
+                        .with_cause(panic_text(panic.as_ref())))
                 }
             }
         })?;
@@ -7329,9 +7324,7 @@ impl<K: Kernel + 'static> Engine<K> {
                     to_solve.iter().filter_map(|(id, _)| reported(document, id)),
                     Some(&plan),
                 );
-                Error::new(ErrorCode::Internal, "a sketch's solve panicked")
-                    .with_cause(panic_text(panic.as_ref()))
-                    .with_suggestion(crate::worker::SILICO_BUG)
+                Error::bug("a sketch's solve panicked").with_cause(panic_text(panic.as_ref()))
             })?;
             let Some(solved) = solved else {
                 return Ok(None);
@@ -7767,10 +7760,9 @@ impl<K: Kernel + 'static> Engine<K> {
                         .or_else(|| panic.downcast_ref::<String>().cloned())
                         .unwrap_or_else(|| "a panic with no message".to_owned());
                     s.broken = Some(
-                        Error::new(ErrorCode::Internal, "a recompute step panicked")
+                        Error::bug("a recompute step panicked")
                             .with_feature(plan.feature(&key))
-                            .with_cause(said)
-                            .with_suggestion(crate::worker::SILICO_BUG),
+                            .with_cause(said),
                     );
                     drop(s);
                     changed.notify_all();
@@ -7958,12 +7950,8 @@ impl<K: Kernel + 'static> Engine<K> {
         if let Err(panic) = looked {
             if s.broken.is_none() {
                 s.broken = Some(
-                    Error::new(
-                        ErrorCode::Internal,
-                        "a look ahead at sketches' faces panicked",
-                    )
-                    .with_cause(panic_text(panic.as_ref()))
-                    .with_suggestion(crate::worker::SILICO_BUG),
+                    Error::bug("a look ahead at sketches' faces panicked")
+                        .with_cause(panic_text(panic.as_ref())),
                 );
             }
             drop(s);
@@ -8752,11 +8740,9 @@ impl<K: Kernel + 'static> Engine<K> {
         let shape = |i: usize| inputs.get(i).map(|built| &built.shape);
         let built = |data: BuiltData| (data.shape, Some(data.history));
         let missing = || {
-            Outcome::Done(Err(Error::new(
-                ErrorCode::Internal,
+            Outcome::Done(Err(Error::bug(
                 "a recompute step ran before its inputs were built",
-            )
-            .with_suggestion(crate::worker::SILICO_BUG)))
+            )))
         };
         match step {
             Step::Make(primitive) => match KernelRequest::make(primitive) {
@@ -10577,12 +10563,8 @@ fn feature_outcome(
 ) -> FeatureOutcome {
     let unbuilt = || {
         FeatureOutcome::Failed(
-            Error::new(
-                ErrorCode::Internal,
-                "a feature's step wasn't run, though its inputs built",
-            )
-            .with_feature(planned.id.as_str())
-            .with_suggestion(crate::worker::SILICO_BUG),
+            Error::bug("a feature's step wasn't run, though its inputs built")
+                .with_feature(planned.id.as_str()),
         )
     };
     for key in &planned.steps {

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 pub use silico_protocol::RenderAdapter;
 use silico_protocol::{Generation, Op, PixelId, RenderScene, Reply};
 
-use crate::worker::{Executable, SILICO_BUG, Worker, WorkerKiller, WorkerKind, lock};
+use crate::worker::{Executable, Worker, WorkerKiller, WorkerKind, lock};
 use crate::{Error, ErrorCode};
 
 /// The environment variable that names the render worker executable.
@@ -189,11 +189,9 @@ impl RenderCancel {
 
 /// The outcome of a render whose client ended without giving one (a bug).
 fn lost() -> RenderOutcome {
-    RenderOutcome::Done(Err(Error::new(
-        ErrorCode::Internal,
+    RenderOutcome::Done(Err(Error::bug(
         "the render client stopped before the render answered",
-    )
-    .with_suggestion(SILICO_BUG)))
+    )))
 }
 
 /// What the client's thread and a ticket share about one render.
@@ -331,13 +329,11 @@ impl RenderClient {
             outcome: reply,
         };
         if let Err(invalid) = scene.check() {
-            state.answer(RenderOutcome::Done(Err(Error::new(
-                ErrorCode::Internal,
+            state.answer(RenderOutcome::Done(Err(Error::bug(
                 "the core built a scene the render worker can't draw",
             )
             .with_parameter(invalid.parameter)
-            .with_cause(invalid.message)
-            .with_suggestion(SILICO_BUG))));
+            .with_cause(invalid.message))));
             return ticket;
         }
         let job = Job {
