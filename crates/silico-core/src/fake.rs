@@ -5619,8 +5619,7 @@ mod tests {
     /// of every history (`History::validate(2)`) refuses it, in its words.
     #[test]
     fn a_sweeps_history_with_a_cell_held_by_a_third_input_is_refused_by_the_two_input_check() {
-        let (_, raw) = raw_sweep(false);
-        let mut h = raw.clone();
+        let (_, mut h) = raw_sweep(false);
         h.cells = vec![vec![2]];
         assert_eq!(
             h.paired_path_sweep(false).unwrap().path_sweep_fault(false),

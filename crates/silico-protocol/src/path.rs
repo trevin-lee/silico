@@ -228,8 +228,7 @@ pub(crate) fn loop_name(index: u32) -> String {
 }
 
 /// OCCT's status for a `BRepOffsetAPI_MakePipeShell` that isn't done (`GetStatus`), by its
-/// name, or its number for one Silico doesn't know (`Other`, as a draft's and an offset's
-/// status have it).
+/// name, or its number for one Silico doesn't know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PipeStatus {
     NotDone,
