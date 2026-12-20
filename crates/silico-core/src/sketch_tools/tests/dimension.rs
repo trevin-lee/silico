@@ -1779,7 +1779,7 @@ fn the_box_refuses_what_is_no_value_in_the_commands_words_and_stays_open() {
             },
             "{text:?}"
         );
-        assert_eq!(d.made[0].constraints[0].id, el("t0000101"), "{text:?}");
+        assert_eq!(d.made[0].constraints[0].id, id("t0000101"), "{text:?}");
     }
 }
 
@@ -1862,7 +1862,7 @@ fn the_box_sends_an_expression_or_a_bare_name_as_the_dimensions_text() {
         );
         assert_eq!(
             d.expressions,
-            vec![BTreeMap::from([(el("t0000101"), want.to_owned())])],
+            vec![BTreeMap::from([(id("t0000101"), want.to_owned())])],
             "{text:?}"
         );
         // What the add sends: the value its expression.
@@ -1934,7 +1934,7 @@ fn a_name_no_parameter_has_is_offered_and_nothing_is_placed() {
     d.typed("null").enter();
     assert_eq!(
         d.expressions,
-        vec![BTreeMap::from([(el("t0000101"), "=null".to_owned())])]
+        vec![BTreeMap::from([(id("t0000101"), "=null".to_owned())])]
     );
 }
 
@@ -4039,6 +4039,7 @@ fn read_with(
         regions: Vec::<Region>::new(),
         profile_problems: Vec::new(),
         profile_problems_total: 0,
+        expressions: BTreeMap::new(),
     }
 }
 
@@ -5115,7 +5116,7 @@ fn an_edit_box_reads_each_dimensions_value_as_the_document_does() {
         } else {
             TypedValue::Length(mm("12.5"))
         };
-        assert_eq!(read, Typed::Value(want), "{form:?}");
+        assert_eq!(read, Typed::Value(want.clone()), "{form:?}");
         assert_eq!(
             read.node(),
             Some(json::Node {
