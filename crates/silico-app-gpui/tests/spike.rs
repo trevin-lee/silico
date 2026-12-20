@@ -60,14 +60,19 @@ fn run() {
     let path = dir.join("plate-with-boss.silico");
     std::fs::copy(golden("plate-with-boss.silico"), &path).unwrap();
     let secret = dir.join("secret");
-    let sessions = Arc::new(Sessions::with_cache_opener(KernelPool::start(), move |cache| {
-        Cache::with_secret(cache, &secret)
-    }));
+    let sessions = Arc::new(Sessions::with_cache_opener(
+        KernelPool::start(),
+        move |cache| Cache::with_secret(cache, &secret),
+    ));
 
     let mut cx = test_app();
     cx.executor().allow_parking();
     cx.update(gpui_core::init);
-    cx.update(|cx| cx.text_system().add_fonts(silico_app_gpui::fonts()).unwrap());
+    cx.update(|cx| {
+        cx.text_system()
+            .add_fonts(silico_app_gpui::fonts())
+            .unwrap()
+    });
     let made: Rc<RefCell<Option<Entity<Spike>>>> = Rc::default();
     let keep = Rc::clone(&made);
     let start = Start {
@@ -91,7 +96,12 @@ fn run() {
         s.timeline()
             .entries()
             .iter()
-            .map(|e| (e.id.as_str().to_owned(), silico_app_gpui::timeline::label(e)))
+            .map(|e| {
+                (
+                    e.id.as_str().to_owned(),
+                    silico_app_gpui::timeline::label(e),
+                )
+            })
             .collect()
     });
     let expected = [
@@ -117,16 +127,27 @@ fn run() {
         let bounds = vcx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{id}'s item isn't drawn"));
-        assert!(left.is_none_or(|l| bounds.origin.x > l), "{id} is out of order");
+        assert!(
+            left.is_none_or(|l| bounds.origin.x > l),
+            "{id} is out of order"
+        );
         left = Some(bounds.origin.x);
     }
 
     // The model's one body, meshed and on the viewport's device.
-    until(vcx, &shell, "the body is read and the device ready", |s, _| {
-        s.viewport().ready() && s.viewport().bodies() == 1 && s.viewport().camera().is_some()
-    });
+    until(
+        vcx,
+        &shell,
+        "the body is read and the device ready",
+        |s, _| {
+            s.viewport().ready() && s.viewport().bodies() == 1 && s.viewport().camera().is_some()
+        },
+    );
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
-    assert_eq!(read(vcx, &shell, |s, _| s.viewport().selected().cloned()), None);
+    assert_eq!(
+        read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+        None
+    );
 
     // A click on the boss's top selects it by name; one on the plate's top, the plate's.
     click_at(vcx, &shell, [0.0, 0.0, 14.0]);
@@ -163,7 +184,10 @@ fn run() {
     for _ in 0..10 {
         step(vcx, &shell);
     }
-    assert_eq!(read(vcx, &shell, |s, _| s.viewport().selected().cloned()), None);
+    assert_eq!(
+        read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+        None
+    );
     assert!(vcx.debug_bounds("timeline-p0000001").is_some());
     assert_eq!(
         read(vcx, &shell, |s, _| s.timeline().entries().len()),
@@ -227,7 +251,9 @@ fn read<T>(
 }
 
 fn selected(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> Option<String> {
-    read(vcx, shell, |s, _| s.viewport().selected().map(|x| x.name.clone()))
+    read(vcx, shell, |s, _| {
+        s.viewport().selected().map(|x| x.name.clone())
+    })
 }
 
 /// A click where `world` is seen in the viewport: projected by the camera the meshes were
