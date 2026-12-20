@@ -158,9 +158,7 @@ fn refused_at(tolerance: f64, reach: f64, loose: f64) -> Option<(f64, silico_cor
     for r in [&mut m, &mut unraised] {
         r.tolerance = tolerance;
         r.deflection = deflection;
-        for d in &mut r.edge_deflections {
-            *d = 0.0;
-        }
+        r.edge_deflections.fill(0.0);
         for t in &mut r.face_tolerances[..3] {
             *t = 0.0;
         }

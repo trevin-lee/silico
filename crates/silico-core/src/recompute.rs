@@ -110,8 +110,7 @@ impl Key {
             _ => None,
         };
         let mut key = [0u8; 32];
-        for (byte, pair) in key.iter_mut().zip(digits.chunks_exact(2)) {
-            let [high, low] = pair else { return None };
+        for (byte, [high, low]) in key.iter_mut().zip(digits.as_chunks::<2>().0) {
             *byte = (digit(*high)? << 4) | digit(*low)?;
         }
         Some(Key(key))
