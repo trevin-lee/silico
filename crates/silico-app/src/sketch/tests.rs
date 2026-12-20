@@ -7104,9 +7104,10 @@ fn offer_prompt_choice(view: &dimension::OfferView, key: egui::Key) -> Option<Of
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
             chose = dimension::offer_prompt(ui.ctx(), view);
         });
+        output.textures_delta.clear();
     }
     chose
 }
