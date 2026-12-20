@@ -174,7 +174,9 @@ impl Viewport {
     }
 
     /// A paint of the pane at `size` pixels: the device's start taken, the reads moved on,
-    /// and a frame drawn. Whether to paint again soon.
+    /// and a frame drawn. Whether to paint again soon: for the GPU's work alone (a
+    /// submission in flight, faces still being made, a picking awaited), since a command's
+    /// answer wakes the window itself (`Sessions::on_change`).
     pub fn paint<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
@@ -186,11 +188,16 @@ impl Viewport {
         let mut again = self.started();
         self.size = size;
         if let Some(session) = session {
-            again |= self.read(sessions, session, sketch_ids);
+            self.read(sessions, session, sketch_ids);
         }
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
+        // A lost device is asked nothing more: the pane says so (`fault`), and the rest of
+        // the window goes on.
+        if gpu.lost().is_some() {
+            return false;
+        }
         for (body, mesh) in self.waiting.drain(..) {
             if let Err(e) = gpu.upload(body, &mesh) {
                 self.problem = Some(e.to_string());
@@ -317,13 +324,13 @@ impl Viewport {
         }
     }
 
-    /// The mesh and sketch reads asked and taken: whether one is running.
+    /// The mesh and sketch reads asked and taken.
     fn read<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
         session: &SessionId,
         sketch_ids: &[FeatureId],
-    ) -> bool {
+    ) {
         if self.stale && self.reading.is_none() && self.size[0] > 0 && self.size[1] > 0 {
             self.stale = false;
             self.reading = Some(sessions.meshes(
@@ -374,7 +381,6 @@ impl Viewport {
             }
         }
         self.sketches = still;
-        self.reading.is_some() || !self.sketches.is_empty()
     }
 
     /// A mesh read taken: its camera, and each body's mesh to upload and its names.

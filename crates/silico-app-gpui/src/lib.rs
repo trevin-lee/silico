@@ -215,7 +215,7 @@ impl<P: Clients + 'static> Shell<P> {
             );
             window.paint_surface(shown, buffer);
         }
-        if again || self.timeline.busy() || self.opening.is_some() {
+        if again {
             window.request_animation_frame();
         }
     }
