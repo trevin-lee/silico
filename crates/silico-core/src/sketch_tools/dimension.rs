@@ -1631,7 +1631,11 @@ fn expression_typed(field: &TypedField<'_>, text: &str) -> Result<Typed, Message
         .into_iter()
         .find(|name| names.iter().all(|(n, _)| n != name))
     {
-        if expression.bare_name().is_some() {
+        // A name alone is offered as a new parameter only where `add_parameter` would take
+        // it: spelled as a name may be (section 2.5) and no parameter's but for case (section
+        // 4.2). Otherwise it's refused as the gate refuses it.
+        let twin = names.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
+        if expression.bare_name().is_some() && well_formed_name(name) && !twin {
             return Ok(Typed::NewParameter(name.to_owned()));
         }
         let scope: Vec<(&str, crate::expr::Quantity)> = names
