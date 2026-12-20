@@ -3,14 +3,15 @@
 # `sweep` (500 generated cases, a new seed each night), `corpus` (the same real parts each
 # night), `sketch-edit-sweep` and `sketch-extend-sweep` (500 generated sketch edits and
 # extends, from the night's seed), and `setup` (a failure before any ran). A failed part
-# opens an issue titled "Nightly <workflow> failed: <part>", assigned to the repository's
-# owner, or comments on the one already open; a sketch sweep's lists the cases it found
-# differing. A green night closes the corpus's and setup's: they test the same thing every
-# night. It only comments on the sweeps', which a green night can't settle (its seed tested
-# other cases): each is closed by hand once its failing seed passes again.
+# opens an issue titled "Nightly <workflow> failed: <part>", with no one assigned (an
+# assignee is emailed every comment), or comments on the one already open; a sketch
+# sweep's lists the cases it found differing. A green night closes the corpus's and
+# setup's: they test the same thing every night. It only comments on the sweeps', which a
+# green night can't settle (its seed tested other cases): each is closed by hand once its
+# failing seed passes again.
 #
 # Run by the workflow's last job, on scheduled runs, with the job's token (GH_TOKEN,
-# GH_REPO, OWNER), the night's RESULT (success, failure, cancelled, skipped), each part's
+# GH_REPO), the night's RESULT (success, failure, cancelled, skipped), each part's
 # step outcome (SWEEP, CORPUS, EDITS, EXTENDS: success, failure, cancelled, skipped, or
 # empty if it never ran), the cases each sketch sweep found differing (EDIT_CASES,
 # EXTEND_CASES: space-separated names, or empty), each sketch sweep's exit status
@@ -70,7 +71,7 @@ $(how_to_repeat "$part")$(differing "$part")"
     gh issue comment "$number" --body "$body"
     echo "$part: commented on #$number"
   else
-    gh issue create --title "$(title_of "$part")" --assignee "$OWNER" --body "$body"
+    gh issue create --title "$(title_of "$part")" --body "$body"
   fi
 }
 

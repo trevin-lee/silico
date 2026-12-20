@@ -126,7 +126,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          OWNER: ${{ github.repository_owner }}
           RESULT: ${{ needs.sweep.result }}
           SWEEP: ${{ needs.sweep.outputs.sweep }}
           CORPUS: ${{ needs.sweep.outputs.corpus }}
