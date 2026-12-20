@@ -11,13 +11,14 @@ use silico_core::ErrorCode;
 use silico_core::document::{
     Angle, DepthTo, DrillPoint, FeatureId, HoleExtent, HoleHead, Length, read, validate, write,
 };
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::hole::{End, Section, blind_refused, section, through, values_refused};
 use silico_core::kernel::{Op, Placement};
 use silico_core::naming::{Maker, Name, OpCode, PrimitiveKind, Role};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 use silico_protocol::{LENGTH_TOLERANCE, SketchPlane};
 
+use super::fake_rebuild::engine;
 use super::holes::{
     NONE, at, counterbore, countersink, flat, hole, pointed, points, through as through_all,
 };
@@ -952,10 +953,6 @@ fn each_role_reads_under_exactly_the_kinds_its_sweep_makes() {
 // ---------------------------------------------------------------------------------------
 // The rebuild on the fake kernel: hostile sketches.
 // ---------------------------------------------------------------------------------------
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
 
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
     super::pattern_docs::published(engine, features, Duration::from_secs(120))

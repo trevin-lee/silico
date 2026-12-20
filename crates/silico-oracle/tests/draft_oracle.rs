@@ -11,7 +11,12 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::path::Path;
+
+use shared::{case, report};
 
 use silico_oracle::compare::Tolerance;
 use silico_oracle::features::{
@@ -22,10 +27,6 @@ const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
 fn cases() -> Cases {
     features::load_drafts(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
 }
 
 /// The draft cases, by name, in the file's order: the three F solids that T at 5°, T at 15°,
@@ -51,10 +52,6 @@ const DRAFTS: [&str; 19] = [
     "draft_about_plane_reversed",
     "draft_about_plane_draft_reversed",
 ];
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases.iter().find(|c| c.name == name).unwrap().clone()
-}
 
 fn draft(f: &mut PartDesignFeature) -> &mut Draft {
     match f {

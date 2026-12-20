@@ -174,11 +174,7 @@ pub fn insert_place(document: &Document, before: Option<&FeatureId>) -> Result<u
 pub fn remove(checked: &Checked, id: &FeatureId) -> Result<Removed, Error> {
     remove_all(checked, id, 1).map_err(|refused| {
         refused.errors.into_iter().next().unwrap_or_else(|| {
-            Error::new(
-                ErrorCode::Internal,
-                format!("removing {id} was refused with no reason given"),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG)
+            Error::bug(format!("removing {id} was refused with no reason given"))
         })
     })
 }

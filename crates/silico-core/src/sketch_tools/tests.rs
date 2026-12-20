@@ -7,6 +7,7 @@
 //! the newest `sketch` read would show it.
 
 use super::*;
+use crate::ErrorCode;
 use crate::command::Revision;
 
 /// A context's expressions where no dimension holds one.

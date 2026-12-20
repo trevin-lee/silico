@@ -313,11 +313,7 @@ pub(crate) fn schema_text(schema: &serde_json::Value, what: &str) -> Result<Stri
 pub fn contract_text(value: &serde_json::Value, what: &str) -> Result<String, Error> {
     serde_json::to_string_pretty(&sorted(value))
         .map(|text| text + "\n")
-        .map_err(|e| {
-            Error::new(ErrorCode::Internal, format!("{what} couldn't be written"))
-                .with_cause(e.to_string())
-                .with_suggestion(crate::worker::SILICO_BUG)
-        })
+        .map_err(|e| Error::bug(format!("{what} couldn't be written")).with_cause(e.to_string()))
 }
 
 /// `value` with every object's keys in sorted order. serde_json keeps an object's keys in

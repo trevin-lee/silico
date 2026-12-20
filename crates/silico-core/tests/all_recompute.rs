@@ -17,6 +17,10 @@ mod describing;
 mod drafts;
 #[path = "common/example.rs"]
 mod example;
+#[path = "common/fake_named.rs"]
+mod fake_named;
+#[path = "common/fake_rebuild.rs"]
+mod fake_rebuild;
 #[path = "common/helices.rs"]
 mod helices;
 #[path = "common/holes.rs"]
@@ -25,6 +29,8 @@ mod holes;
 mod lateness;
 #[path = "common/entries.rs"]
 mod listing;
+#[path = "common/lofts.rs"]
+mod lofts;
 #[path = "common/model.rs"]
 mod model;
 #[path = "common/path_sweeps.rs"]

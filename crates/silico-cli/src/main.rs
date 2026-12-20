@@ -431,13 +431,7 @@ fn subcommand(files: &mut Vec<PathBuf>) -> Result<(), String> {
 /// A kernel for a command that rebuilds nothing, `silico command`: starting none, and
 /// refusing, as a bug, anything asked of it.
 fn no_kernel(command: &str) -> KernelPool {
-    KernelPool::refusing(
-        Error::new(
-            ErrorCode::Internal,
-            format!("`silico {command}` starts no kernel"),
-        )
-        .with_suggestion(silico_core::worker::SILICO_BUG),
-    )
+    KernelPool::refusing(Error::bug(format!("`silico {command}` starts no kernel")))
 }
 
 /// `silico schema [NAME]`: the document's JSON Schema, or the command `NAME`'s request and

@@ -8,26 +8,17 @@
 //! times the path's length.
 
 use std::f64::consts::PI;
-use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::ErrorCode;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{ElementKind, Op};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::{FeatureOutcome, Recompute};
 use silico_protocol::{Curve, SketchPlane, SweepOrientation, SweepPath};
 
+use super::fake_named::{engine, published};
 use super::path_sweeps::{self, annulus, arc, construction_line, line, path_sweep, point};
 use super::pattern_docs::{failure, map, names, summary};
 use super::sweeps::{box_at, circles, id, one_side, pad, rectangle, sketch_of};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
 
 /// What one sweep request held.
 type Sent = (SweepPath, SweepOrientation, f64);

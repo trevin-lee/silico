@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use super::close::assert_close;
+use super::close::{NEAR, assert_close, assert_near};
 use super::kernel::kernel;
 use silico_core::ErrorCode;
 use silico_core::kernel::{
@@ -23,10 +23,6 @@ const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 /// The relative precision a summary's volume is integrated to, as the kernel's measure
 /// takes it.
 const PRECISE: f64 = 1e-9;
-
-/// How far apart two points a test works out by hand may be, in millimetres: rounding of
-/// a turn's sine and cosine, and of a face's centroid by integration.
-const NEAR: f64 = 1e-9;
 
 const Z: Axis = Axis {
     origin: [0.0; 3],
@@ -64,11 +60,6 @@ fn turned(degrees: f64) -> Placement {
         axis: Z,
         angle: radians(degrees),
     }
-}
-
-fn assert_near(what: &str, got: [f64; 3], want: [f64; 3]) {
-    let off = (0..3).map(|i| (got[i] - want[i]).abs()).fold(0.0, f64::max);
-    assert!(off <= NEAR, "{what}: got {got:?}, want {want:?}");
 }
 
 /// The result faces input `input`'s faces are, kept or modified one for one, by the input's

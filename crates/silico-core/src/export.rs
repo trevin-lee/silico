@@ -91,14 +91,10 @@ pub(crate) fn face_names(
             .iter()
             .find(|&&f| map.name(ElementRef::face(f)).is_none())
     {
-        return Err(Error::new(
-            ErrorCode::Internal,
-            format!(
-                "the element map given for the export names no Face{missing}: it isn't the map \
-                 of the shape exported"
-            ),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG));
+        return Err(Error::bug(format!(
+            "the element map given for the export names no Face{missing}: it isn't the map \
+             of the shape exported"
+        )));
     }
     let namer = FaceNamer { names };
     Ok(faces.iter().map(|&f| namer.element_name(f)).collect())
@@ -237,14 +233,10 @@ fn checked(
             .chain(&mesh.unoriented_faces)
             .find(|&&f| map.name(ElementRef::face(f)).is_none())
     {
-        return Err(Error::new(
-            ErrorCode::Internal,
-            format!(
-                "the element map given for the export names no Face{missing}: it isn't the map \
-                 of the shape exported"
-            ),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG));
+        return Err(Error::bug(format!(
+            "the element map given for the export names no Face{missing}: it isn't the map \
+             of the shape exported"
+        )));
     }
     if mesh.solids == 0 {
         return Err(Error::new(
@@ -688,12 +680,10 @@ fn same_shape(mesh: &ExportMesh, unraised: &ExportMesh) -> Result<(), Error> {
         || unraised.deflection.to_bits() != mesh.deflection.to_bits()
         || unraised.face_numbers != mesh.face_numbers
     {
-        return Err(Error::new(
-            ErrorCode::Internal,
+        return Err(Error::bug(
             "OCCT meshed a face of the export more coarsely for its own tolerance, and the \
              unraised mesh given to compare it with is another's",
-        )
-        .with_suggestion(crate::worker::SILICO_BUG));
+        ));
     }
     Ok(())
 }

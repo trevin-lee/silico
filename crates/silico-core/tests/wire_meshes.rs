@@ -5,6 +5,8 @@
 //! of a request refused by its path. Expected values are the design's text, the error
 //! contract's words, and decimals worked by hand.
 
+use super::example::{committed, contract, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,17 +20,6 @@ use silico_core::document::json::{Node, Value, read};
 use silico_core::naming::{Maker, Name, OpCode};
 use silico_core::recompute::Key;
 use silico_protocol::{Camera, Mesh, Projection};
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 fn example(name: &str) -> String {
     committed(&format!("commands/examples/meshes/{name}.json"))
@@ -44,11 +35,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 /// `value` on one line, as MCP sends it.

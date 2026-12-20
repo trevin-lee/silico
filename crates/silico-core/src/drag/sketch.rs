@@ -301,11 +301,9 @@ fn start(
         };
         let translation = Translation::new(&begin_state)?;
         let missing = |what: &str, id: &ElementId| {
-            Error::new(
-                ErrorCode::Internal,
-                format!("the translation of sketch {feature} has no {what} {id}"),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG)
+            Error::bug(format!(
+                "the translation of sketch {feature} has no {what} {id}"
+            ))
         };
         let value = |v: silico_protocol::Value| {
             translation
@@ -357,10 +355,7 @@ fn start(
         reading,
         origin,
         unsolved,
-    } = prepared.ok_or_else(|| {
-        Error::new(ErrorCode::Internal, "a drag began with no begin state")
-            .with_suggestion(crate::worker::SILICO_BUG)
-    })?;
+    } = prepared.ok_or_else(|| Error::bug("a drag began with no begin state"))?;
     let (session, dofs) = match begun {
         Begun::Open { session, dofs } => (session, dofs),
         Begun::Conflicting(tags) => {

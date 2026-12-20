@@ -102,11 +102,9 @@ pub fn read(
                 .with_elements([point.to_string()]));
             }
             let Some(at) = input.solution.point(point) else {
-                return Err(Error::new(
-                    ErrorCode::Internal,
+                return Err(Error::bug(
                     "a loft's point section's point isn't in its sketch's solve",
                 )
-                .with_suggestion(crate::worker::SILICO_BUG)
                 .with_feature(feature.as_str()));
             };
             let placed = input.plane.place(at);

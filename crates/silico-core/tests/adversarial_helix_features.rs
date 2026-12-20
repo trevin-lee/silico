@@ -3,27 +3,17 @@
 //! sketch's numbers. The geometry is the real kernel's (silico-kernel's
 //! `adversarial_helix_documents.rs`); here only what the core refuses or sends is read.
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use silico_core::ErrorCode;
 use silico_core::document::FeatureId;
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::Op;
 use silico_core::naming::{Maker, Name, OpCode};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute};
+use silico_core::recompute::FeatureOutcome;
 
+use super::fake_named::{engine, published};
 use super::helices::{Helix, fillet, spring};
 use super::pattern_docs::{failure, mirror, of, polar, summary};
 use super::sweeps::{circles, polygon, rectangle, sketch_of};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
 
 /// How many helix requests `kernel` was sent.
 fn helices_sent(kernel: &FakeKernel) -> usize {

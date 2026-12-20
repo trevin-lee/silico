@@ -413,10 +413,9 @@ impl<C: Kernel + 'static> Session<C> {
         match (read(&from, "from"), read(&to, "to")) {
             (Ok((from, a)), Ok((to, b))) => {
                 let (Some(a), Some(b)) = (a.document(), b.document()) else {
-                    return Err(Problems::from(
-                        Error::new(ErrorCode::Internal, "a side read as a document is gone")
-                            .with_suggestion(crate::worker::SILICO_BUG),
-                    ));
+                    return Err(Problems::from(Error::bug(
+                        "a side read as a document is gone",
+                    )));
                 };
                 // Stopped between features once cancelled, answering `cancelled`.
                 let go = || {

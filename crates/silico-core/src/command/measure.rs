@@ -227,13 +227,9 @@ fn find<'m>(
                 .map(|p| Seen::Vertex(*p)),
         };
         let Some(geometry) = geometry else {
-            lookup.refuse(
-                Error::new(
-                    ErrorCode::Internal,
-                    format!("{id}'s element map names {element}, which its description hasn't"),
-                )
-                .with_suggestion(crate::worker::SILICO_BUG),
-            );
+            lookup.refuse(Error::bug(format!(
+                "{id}'s element map names {element}, which its description hasn't"
+            )));
             continue;
         };
         found.push(Found {
@@ -249,13 +245,9 @@ fn find<'m>(
     }
     lookup.finish()?;
     let [a, b]: [Found<'m>; 2] = found.try_into().map_err(|_| {
-        Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                "a measure found no two elements, yet refused none",
-            )
-            .with_suggestion(crate::worker::SILICO_BUG),
-        )
+        Problems::from(Error::bug(
+            "a measure found no two elements, yet refused none",
+        ))
     })?;
     Ok([a, b])
 }
@@ -293,13 +285,11 @@ pub fn distance<K: Kernel>(
             let request = KernelRequest::point_distance(other.shape, other.element, point)
                 .map_err(|e| {
                     Problems::from(named(
-                        Error::new(
-                            ErrorCode::Internal,
+                        Error::bug(
                             "a centre of these elements is past the farthest point the \
                              kernel measures from",
                         )
-                        .with_cause(e.message())
-                        .with_suggestion(crate::worker::SILICO_BUG),
+                        .with_cause(e.message()),
                         &a,
                         &b,
                     ))
@@ -430,11 +420,7 @@ fn kernel_words(error: Error, not_done: &str) -> Error {
 /// none is, and one would be a bug.
 fn too_far(a: &Found<'_>, b: &Found<'_>) -> Problems {
     named(
-        Error::new(
-            ErrorCode::Internal,
-            "a measure of these elements is past what a length holds",
-        )
-        .with_suggestion(crate::worker::SILICO_BUG),
+        Error::bug("a measure of these elements is past what a length holds"),
         a,
         b,
     )
@@ -679,19 +665,10 @@ pub fn angle(
     });
     refused.into_result()?;
     let [Some(first), Some(second)] = carriers else {
-        return Err(
-            Error::new(ErrorCode::Internal, "an angle's carriers went missing")
-                .with_suggestion(crate::worker::SILICO_BUG)
-                .into(),
-        );
+        return Err(Error::bug("an angle's carriers went missing").into());
     };
     let rounded = |angle: Option<Angle>| {
-        angle.ok_or_else(|| {
-            Problems::from(
-                Error::new(ErrorCode::Internal, "an angle past what an angle holds")
-                    .with_suggestion(crate::worker::SILICO_BUG),
-            )
-        })
+        angle.ok_or_else(|| Problems::from(Error::bug("an angle past what an angle holds")))
     };
     if let (
         Carrier::Line {
@@ -721,15 +698,13 @@ pub fn angle(
         // A valid solid's edges sharing an end share its named vertex: one not found is a
         // bug, said, never a quiet change to the angle between the lines.
         let Some(vertex) = vertex else {
-            return Err(Error::new(
-                ErrorCode::Internal,
+            return Err(Error::bug(
                 "two edges share an end that's none of their solid's named vertices",
             )
             .with_elements([
                 crate::references::cut_short(a.text),
                 crate::references::cut_short(b.text),
             ])
-            .with_suggestion(crate::worker::SILICO_BUG)
             .into());
         };
         let degrees = libm::atan2(norm(cross(u, w)), dot(u, w)).to_degrees();

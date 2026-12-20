@@ -649,11 +649,7 @@ impl Drop for Unwinding<'_> {
             return;
         }
         let mut state = lock(&self.0.state);
-        let why = Error::new(
-            ErrorCode::Internal,
-            "the drag's thread panicked under its solver",
-        )
-        .with_suggestion(crate::worker::SILICO_BUG);
+        let why = Error::bug("the drag's thread panicked under its solver");
         if let Some((id, _)) = state.running.take() {
             settle(&mut state, id, MoveOutcome::Failed(why.clone()));
         }

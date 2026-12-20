@@ -18,15 +18,11 @@ use silico_protocol::{
 use super::close::assert_close;
 use super::draw::{Draw, messages, sweeping};
 use super::kernel::kernel;
+use super::paths::on_xz;
 use super::sweep_along::clockwise;
 
 /// Volumes and centres to this, relative; the sweep's own tolerance is 1e-7.
 const PRECISE: f64 = 1e-7;
-
-fn on_xz(mut d: Draw) -> Draw {
-    d.sketch.plane = OriginPlane::Xz.into();
-    d
-}
 
 /// The sweep of `profile`'s one region along `path`, as the core reads and places them,
 /// measured as FreeCAD measures it; or the core's refusal.

@@ -4,32 +4,19 @@
 //! FreeCAD oracle (`pixi install -e oracle`) and the workers built, as plane_oracle.rs does.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::Path;
+#[path = "common/planes.rs"]
+mod planes;
+#[path = "common/cases.rs"]
+mod shared;
+
+use planes::{cases, datum_attachment, loaded_text, plane_file, sketch_attachment};
+use shared::case;
 
 use serde_json::Value;
 use silico_oracle::Outcome;
 use silico_oracle::features::{
-    self, Attachment, Cases, FeatureCase, PartDesignFeature, Reference, against_expected,
+    self, Attachment, Cases, PartDesignFeature, Reference, against_expected,
 };
-
-const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
-
-fn cases() -> Cases {
-    features::load_planes(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn plane_file() -> String {
-    std::fs::read_to_string(Path::new(CASES).join(features::PLANES)).unwrap()
-}
-
-fn loaded_text(text: &str) -> Result<Option<Cases>, String> {
-    let temp = tempfile::Builder::new()
-        .prefix("silico-adversarial-plane-oracle-")
-        .tempdir()
-        .unwrap();
-    std::fs::write(temp.path().join(features::PLANES), text).unwrap();
-    features::load_planes(temp.path())
-}
 
 /// The plane file as JSON, changed by `edit`, loaded from a directory of its own.
 fn loaded_document(edit: impl FnOnce(&mut Value)) -> Result<Option<Cases>, String> {
@@ -45,34 +32,6 @@ fn feature<'d>(document: &'d mut Value, name: &str) -> &'d mut Value {
         .iter_mut()
         .find(|f| f["name"] == name)
         .unwrap_or_else(|| panic!("no feature {name}"))
-}
-
-fn case(cases: &[FeatureCase], name: &str) -> FeatureCase {
-    cases
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no case {name}"))
-        .clone()
-}
-
-fn sketch_attachment(case: &mut FeatureCase) -> &mut Attachment {
-    let mut found = case.model.iter_mut().filter_map(|f| match f {
-        PartDesignFeature::SketchOnDatum { attachment, .. } => Some(attachment),
-        _ => None,
-    });
-    let attachment = found.next().unwrap();
-    assert!(found.next().is_none(), "{}", case.name);
-    attachment
-}
-
-fn datum_attachment<'c>(case: &'c mut FeatureCase, id: &str) -> &'c mut Attachment {
-    case.model
-        .iter_mut()
-        .find_map(|f| match f {
-            PartDesignFeature::Datum(d) if d.id == id => Some(&mut d.attachment),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no datum {id}"))
 }
 
 fn note(text: &str) -> Result<Option<Attachment>, String> {

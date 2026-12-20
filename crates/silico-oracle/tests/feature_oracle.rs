@@ -7,8 +7,13 @@
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use shared::{report, spoiled};
 
 use silico_oracle::features::{
     self, Cases, Extrusion, FeatureCase, PartDesignFeature, Revolution, RevolutionAxis,
@@ -20,10 +25,6 @@ const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
 fn cases() -> Cases {
     features::load(Path::new(CASES)).unwrap().unwrap()
-}
-
-fn report(found: &[String]) -> String {
-    format!("{} cases:\n{}", found.len(), found.join("\n"))
 }
 
 #[test]
@@ -102,12 +103,6 @@ fn freecad_builds_every_sketch_feature_case_to_its_expected_values() {
 /// The case named `name`.
 fn case(cases: &Cases, name: &str) -> FeatureCase {
     cases.cases.iter().find(|c| c.name == name).unwrap().clone()
-}
-
-/// The last feature of `case`'s model, changed by `spoil`.
-fn spoiled(mut case: FeatureCase, spoil: impl FnOnce(&mut PartDesignFeature)) -> FeatureCase {
-    spoil(case.model.last_mut().unwrap());
-    case
 }
 
 #[test]

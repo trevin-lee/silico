@@ -7,7 +7,12 @@
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/cases.rs"]
+mod shared;
+
 use std::f64::consts::PI;
+
+use shared::differences;
 
 use serde_json::{Value, json};
 use silico_oracle::Outcome;
@@ -67,15 +72,6 @@ fn theirs(cases: &Cases, name: &str) -> Outcome {
     features::freecad(std::slice::from_ref(&asked))
         .unwrap()
         .remove(0)
-}
-
-/// Every difference `features::run` finds, as text.
-fn differences(cases: &Cases) -> Vec<String> {
-    features::run(cases)
-        .unwrap()
-        .iter()
-        .map(ToString::to_string)
-        .collect()
 }
 
 fn near(got: f64, want: f64, tol: f64) -> bool {

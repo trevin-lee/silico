@@ -14,6 +14,7 @@
 //! first sketch that waits), and its *Where the face is looked for* (only solids built from
 //! one of the name's makers can hold it, wait for it, or block it).
 
+use super::commands::engine;
 use super::model::WAIT;
 use super::sweeps::{box_at, checked, checked_document, document, id, one_side, pad, rectangle};
 
@@ -48,10 +49,6 @@ fn on_face(id: &str, plane: &str) -> String {
 
 fn cube() -> String {
     box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0)
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
 }
 
 fn publish(engine: &Recompute<FakeKernel>, document: Checked) -> Arc<Model> {

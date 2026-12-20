@@ -752,12 +752,7 @@ impl<'a> RequestFields<'a> {
         let value = read(&mut fields);
         fields.done()?;
         value.ok_or_else(|| {
-            Error::new(
-                ErrorCode::Internal,
-                "a request's reader gave no value, but refused nothing",
-            )
-            .with_suggestion(crate::worker::SILICO_BUG)
-            .into()
+            Error::bug("a request's reader gave no value, but refused nothing").into()
         })
     }
 

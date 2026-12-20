@@ -10,9 +10,9 @@
 
 use super::close::assert_close;
 use super::helices::fillet;
-use super::helix_built::{built, id};
 use super::path_sweeps::{annulus, arc, line, path_sweep, point, tube_path};
 use super::pattern_docs::{failure, map, names, summary};
+use super::rebuilt::{built, id};
 use super::sweeps::{circles, polygon, rectangle, sketch_of};
 
 use std::collections::BTreeSet;

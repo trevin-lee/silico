@@ -23,19 +23,12 @@ use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 use silico_protocol::{FaceOrientation, Reply};
 
 use super::drafts::{TOP, block, draft, side, sides};
+use super::fake_named::{engine, published};
 use super::pattern_docs::{document, map, up, with};
 use super::sweeps::{pad, rectangle};
 
 fn id(text: &str) -> FeatureId {
     FeatureId::new(text).unwrap()
-}
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
 }
 
 fn failed(model: &Model, feature: &str) -> silico_core::Error {

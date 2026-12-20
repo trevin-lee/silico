@@ -2,17 +2,18 @@
 # A proptest exploration's result as GitHub issues (proptest-explore.yml), as
 # nightly-report.sh reports a night's: each issue tests/proptest-failures.py wrote (at most
 # five of a property that failed again alone, "Proptest exploration failed: <binary> <test>",
-# and one listing every other failed test, "... unconfirmed") is opened, assigned to the
-# repository's owner, or commented on if one of its title is open. Nothing closes those: a
-# green run's seeds tested other cases. A run that failed with no test to name (the build, or
-# nextest itself) opens or comments on "Proptest exploration failed: setup", which the next
-# green run closes, since it tests the same thing every run.
+# and one listing every other failed test, "... unconfirmed") is opened, with no one
+# assigned (an assignee is emailed every comment), or commented on if one of its title is
+# open. Nothing closes those: a green run's seeds tested other cases. A run that failed
+# with no test to name (the build, or nextest itself) opens or comments on "Proptest
+# exploration failed: setup", which the next green run closes, since it tests the same
+# thing every run.
 #
 # A run that failed in its rounds but named no test reports nothing: its step's time limit
 # stopped it mid-round (its outcome file says "rounds"), which is no failure of anything.
 #
-# Run by the workflow's last job, on scheduled runs, with the job's token (GH_TOKEN, GH_REPO,
-# OWNER), the exploration's RESULT (success or failure), RUN_URL, and DIR, the exploration's
+# Run by the workflow's last job, on scheduled runs, with the job's token (GH_TOKEN, GH_REPO),
+# the exploration's RESULT (success or failure), RUN_URL, and DIR, the exploration's
 # output (its failures/, if any test failed, and its outcome, tests/proptest-explore.sh),
 # as its artifact holds it (missing if it wrote none).
 set -euo pipefail
@@ -35,7 +36,7 @@ raise() {
     gh issue comment "$number" --body-file "$body"
     echo "$title: commented on #$number"
   else
-    gh issue create --title "$title" --assignee "$OWNER" --body-file "$body"
+    gh issue create --title "$title" --body-file "$body"
   fi
 }
 

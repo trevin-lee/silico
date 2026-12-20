@@ -10,38 +10,23 @@ use super::close::assert_close;
 use super::pattern_docs::{
     self, SOLID, THROUGH, direction, down, failure, linear_as, mirror, of, polar, summary, up, with,
 };
+use super::rebuilt::{HANG, WORKER, built, engine};
 use super::sweeps::{circles, id, pad, pocket, polygon, rectangle};
 
 use std::f64::consts::PI;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use silico_core::command::wire::{Layout, ToWire, write as wire};
 use silico_core::document::{Checked, read};
-use silico_core::fake::FakeSketches;
 use silico_core::kernel::{KernelRequest, KernelWorker};
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{EdgeCurve, PointPlace};
 
-const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
-
-/// Long enough for any rebuild here, so one that hangs fails instead.
-const HANG: Duration = Duration::from_secs(300);
-
-fn engine() -> Recompute<KernelPool> {
-    let pool = KernelPool::start_workers(Path::new(WORKER), 2).unwrap();
-    Recompute::new(pool).with_sketches(FakeSketches::new())
-}
-
 fn published(engine: &Recompute<KernelPool>, features: &[String]) -> Arc<Model> {
     pattern_docs::published(engine, features, HANG)
-}
-
-fn built(features: &[String]) -> Arc<Model> {
-    published(&engine(), features)
 }
 
 /// A `side` mm cube from the origin: a square sketched on xy, padded `side`.

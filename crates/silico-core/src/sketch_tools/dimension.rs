@@ -312,11 +312,9 @@ struct NoIds;
 
 impl NewIds for NoIds {
     fn next(&mut self, _: &dyn Fn(&ElementId) -> bool) -> Result<ElementId, Error> {
-        Err(Error::new(
-            ErrorCode::Internal,
+        Err(Error::bug(
             "Smart Dimension asked for an ID while settling a read",
-        )
-        .with_suggestion(crate::worker::SILICO_BUG))
+        ))
     }
 }
 

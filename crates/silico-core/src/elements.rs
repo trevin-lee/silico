@@ -153,13 +153,9 @@ pub fn stable_name(map: &ElementMap, element: ElementRef) -> Option<Arc<Name>> {
 
 /// An error in Silico itself, of the feature `id`'s solid: a fault, not the document's.
 pub(crate) fn fault(id: &FeatureId, cause: &str) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("{id}'s elements couldn't be listed"),
-    )
-    .with_feature(id.as_str())
-    .with_cause(cause)
-    .with_suggestion(crate::worker::SILICO_BUG)
+    Error::bug(format!("{id}'s elements couldn't be listed"))
+        .with_feature(id.as_str())
+        .with_cause(cause)
 }
 
 /// `element`, of the feature `id`'s solid, whose names `map` holds, as an entry.

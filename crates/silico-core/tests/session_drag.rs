@@ -14,6 +14,8 @@
 //! assertion holds to a wall clock: a move past its time is the fake's answer, and the time
 //! it was given is read back.
 
+use super::example::{committed, contract, written};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,17 +40,6 @@ use crate::bracket::{H0000001, P0000001, S0000001, S0000002, S0000003};
 
 const HANG: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
 /// The committed example `name` (`drag_move/request`).
 fn example(name: &str) -> String {
     committed(&format!("commands/examples/{name}.json"))
@@ -64,11 +55,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 fn parsed(text: &str) -> Node {

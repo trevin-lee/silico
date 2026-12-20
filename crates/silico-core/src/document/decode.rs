@@ -909,11 +909,10 @@ fn operation(type_name: &str, fields: &mut Fields) -> Result<Operation, Error> {
         },
         // A type in FEATURE_TYPES with no arm here: Silico's bug, not the document's.
         other => {
-            return Err(Error::new(
-                ErrorCode::Internal,
-                format!("the feature type {} has no reader", shown(other)),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG));
+            return Err(Error::bug(format!(
+                "the feature type {} has no reader",
+                shown(other)
+            )));
         }
     })
 }
@@ -1462,11 +1461,10 @@ pub fn extent(kind: SketchFeature, node: Node) -> Result<Extent, Error> {
         // A sweep goes the length of its path: it has no extent to read, and no field names
         // one for it (`set_field` reads an extent only for a feature that has one).
         SketchFeature::Sweep | SketchFeature::SweepCut => {
-            return Err(Error::new(
-                ErrorCode::Internal,
-                format!("a {} has no extent to read", kind.word()),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG));
+            return Err(Error::bug(format!(
+                "a {} has no extent to read",
+                kind.word()
+            )));
         }
     })
 }

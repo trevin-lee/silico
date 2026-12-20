@@ -168,9 +168,7 @@ pub fn resolve_in<S: AsRef<str>>(
     let _span = tracing::info_span!("selection_resolve_in", names = names.len()).entered();
     if let Err(problems) = crate::command::elements::built(model, feature, false) {
         return Err(problems.errors().first().cloned().unwrap_or_else(|| {
-            Error::new(ErrorCode::Internal, format!("{feature} has no solid"))
-                .with_feature(feature.as_str())
-                .with_suggestion(crate::worker::SILICO_BUG)
+            Error::bug(format!("{feature} has no solid")).with_feature(feature.as_str())
         }));
     }
     read(

@@ -4,29 +4,14 @@
 //! orders of the regions; and a sketch feature whose solid, or whose base's, can't be
 //! measured can't be checked, so it fails with the measure's error, naming itself.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use super::model::WAIT;
+use super::fake_rebuild::{engine, published};
 use super::sweeps;
 
-use std::sync::Arc;
-
-use silico_core::fake::{FakeKernel, FakeSketches};
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::Op;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::FeatureOutcome;
 use silico_core::{Error, ErrorCode};
 use sweeps::*;
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> Arc<Model> {
-    let document = checked_document(features);
-    match engine.start(document).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
 
 /// A sketch on XY of two rectangles, `a` (points pa, lines na) then `b` (pb, nb), each
 /// `[x0, y0, x1, y1]`.

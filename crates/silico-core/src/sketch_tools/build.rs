@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use super::infer::{Placed, View};
 use super::{NewIds, Xy, not_finite};
+use crate::Error;
 use crate::document::sketch_edit::Members;
 use crate::document::{
     Coordinate, ElementId, Form, Reference, SketchArc, SketchCircle, SketchConstraint, SketchLine,
     SketchPoint,
 };
-use crate::{Error, ErrorCode};
 
 pub(super) struct Builder<'i> {
     ids: &'i mut dyn NewIds,
@@ -38,11 +38,9 @@ impl<'i> Builder<'i> {
         let taken = &self.taken;
         let id = self.ids.next(&|id| taken.contains(id))?;
         if !self.taken.insert(id.clone()) {
-            return Err(Error::new(
-                ErrorCode::Internal,
-                format!("the IDs' source gave {id}, which is taken"),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG));
+            return Err(Error::bug(format!(
+                "the IDs' source gave {id}, which is taken"
+            )));
         }
         Ok(id)
     }

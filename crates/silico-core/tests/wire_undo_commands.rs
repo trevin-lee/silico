@@ -14,6 +14,8 @@
 //! revision it opened at. The bound's drop is counted in the crate's own tests
 //! (`command/session/tests/undo.rs`), which can bound a session's stack.
 
+use super::example::{committed, contract, written};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,18 +31,6 @@ use silico_core::fake::FakeKernel;
 use tempfile::TempDir;
 
 use crate::sessions::{answer, id};
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-/// The committed file `name`, read and never written.
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 /// The example `name` (`undo/request`), as committed.
 fn example(name: &str) -> String {
@@ -67,11 +57,6 @@ const UNDO_SECTION: (&str, &str) = (
     "### `undo` and `redo` (M5.2; decision 2)",
     "### `drag_begin`, `drag_move`, `drag_end`",
 );
-
-/// `value` as the API writes it, and a newline, as each example file holds it.
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
-}
 
 /// `value` as the API writes it on one line.
 fn one_line<T: ToWire>(value: &T) -> String {

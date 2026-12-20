@@ -15,20 +15,12 @@ use silico_core::document::json::read as read_node;
 use silico_core::document::{HelixExtent, Length, Proportion};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::Op;
-use silico_core::recompute::{Model, Recompute};
 use silico_core::sketch::SketchSolver;
 
+use super::fake_named::{engine, published};
 use super::helices::Helix;
 use super::pattern_docs::{document as doc, failure};
 use super::sweeps::{checked, circles, empty_sketch, problem};
-
-fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
-
-fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    super::pattern_docs::published(engine, features, Duration::from_secs(60))
-}
 
 /// A helix `x0000001` of `form` (`pitch_height`, `pitch_turns`, or `height_turns`) from
 /// `s0000001`, about its y axis, as [`Helix`] writes it: `first` its pitch or height as the

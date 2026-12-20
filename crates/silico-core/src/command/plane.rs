@@ -13,12 +13,11 @@ use silico_protocol::{FaceFrame, FaceFrameError, SketchPlane};
 use super::elements::built;
 use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
+use crate::Error;
 use crate::document::{AxisToken, FeatureId, Operation};
 use crate::kernel::Clients;
 use crate::plane::PlaneAt;
 use crate::recompute::{FeatureOutcome, Model};
-use crate::worker::SILICO_BUG;
-use crate::{Error, ErrorCode};
 
 impl<P: Clients + 'static> Sessions<P> {
     /// `plane` (decision 7): the construction plane `plane` of the model `model` names, as
@@ -134,12 +133,10 @@ fn problem(model: &Model, id: &FeatureId) -> Result<Error, Problems> {
 
 /// A bug's refusal: a plane the model holds no placement of, though it doesn't say why.
 fn unplaced(id: &FeatureId) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("the model holds no placement of the plane {id}, nor why"),
-    )
+    Error::bug(format!(
+        "the model holds no placement of the plane {id}, nor why"
+    ))
     .with_feature(id.as_str())
-    .with_suggestion(SILICO_BUG)
 }
 
 /// A bug's refusal: a placed plane whose default frame can't be made, and the frame's
@@ -152,12 +149,10 @@ fn unframed(id: &FeatureId, refusal: &FaceFrameError) -> Error {
         ),
         FaceFrameError::Invalid(invalid) => invalid.message.clone(),
     };
-    Error::new(
-        ErrorCode::Internal,
-        format!("the plane {id} is placed, but its default frame can't be made: {why}"),
-    )
+    Error::bug(format!(
+        "the plane {id} is placed, but its default frame can't be made: {why}"
+    ))
     .with_feature(id.as_str())
-    .with_suggestion(SILICO_BUG)
 }
 
 impl Placed {

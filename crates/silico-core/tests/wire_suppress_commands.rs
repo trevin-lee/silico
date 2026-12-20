@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use silico_core::cache::Cache;
+use silico_core::command::wire::Layout;
 use silico_core::command::wire::edits::SuppressFeatureRequest;
-use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{
     CheckModel, ModelChoice, Problems, Response, Revision, Running, SessionId, Sessions, Suppressed,
 };
@@ -31,19 +31,9 @@ use silico_core::{Error, ErrorCode};
 use tempfile::TempDir;
 
 use super::bracket::*;
+use super::example::{committed, contract, written};
 
 const HANG: std::time::Duration = std::time::Duration::from_secs(60);
-
-fn contract(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contract")
-        .join(name)
-}
-
-fn committed(name: &str) -> String {
-    let path = contract(name);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
 
 fn example(name: &str) -> String {
     committed(&format!("commands/examples/suppress_feature/{name}.json"))
@@ -59,10 +49,6 @@ fn design(from: &str, to: &str) -> Vec<String> {
         .skip(1)
         .map(|block| block.split("\n```").next().unwrap().to_owned())
         .collect()
-}
-
-fn written<T: ToWire>(value: &T) -> String {
-    write(&value.to_wire(), Layout::Canonical).unwrap() + "\n"
 }
 
 fn parsed(text: &str) -> Node {

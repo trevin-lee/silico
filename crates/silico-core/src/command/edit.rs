@@ -71,6 +71,18 @@ impl Candidate {
     }
 }
 
+/// The feature at `index` in `candidate`'s document as its text now holds it: the feature
+/// just added, read again. None there is Silico's own bug.
+fn held_at(candidate: &Candidate, index: usize) -> Result<Feature, Problems> {
+    candidate
+        .gated
+        .document()
+        .ok()
+        .and_then(|document| document.features.get(index))
+        .cloned()
+        .ok_or_else(|| Problems::from(Error::bug("the feature added isn't in the document")))
+}
+
 /// `document`, edited, written in canonical form, and that text through the reader and the
 /// gate, once: so the document held is the text's. Or, refused, every error the gate finds
 /// in `document` as given, its places counted in its own order (a sketch's members as the
@@ -165,15 +177,11 @@ pub(super) fn set_field(
     let after = resolve(&set, &set_tree, &after_field)
         .map(|target| found(&set_tree, &target.steps))
         .map_err(|e| {
-            Error::new(
-                ErrorCode::Internal,
-                format!(
-                    "the field set, {}, isn't in the feature it was set in: {}",
-                    shown_field(&after_field),
-                    e.message()
-                ),
-            )
-            .with_suggestion(crate::worker::SILICO_BUG)
+            Error::bug(format!(
+                "the field set, {}, isn't in the feature it was set in: {}",
+                shown_field(&after_field),
+                e.message()
+            ))
         })?;
     let values = FieldValues {
         before,
@@ -870,21 +878,7 @@ pub(super) fn add_feature(
     };
     let candidate = candidate(&edited, "feature")?;
     // As the document now holds it: the text read again.
-    let held = candidate
-        .gated
-        .document()
-        .ok()
-        .and_then(|document| document.features.get(index))
-        .cloned()
-        .ok_or_else(|| {
-            Problems::from(
-                Error::new(
-                    ErrorCode::Internal,
-                    "the feature added isn't in the document",
-                )
-                .with_suggestion(crate::worker::SILICO_BUG),
-            )
-        })?;
+    let held = held_at(&candidate, index)?;
     Ok(Inserted {
         feature: held,
         index,
@@ -1145,13 +1139,7 @@ fn defaulted(
         }
     }
     let candidate = candidate(&document, "feature")?;
-    let feature = candidate
-        .gated
-        .document()
-        .ok()
-        .and_then(|document| document.features.get(index))
-        .cloned()
-        .ok_or_else(|| Problems::from(Error::bug("the feature added isn't in the document")))?;
+    let feature = held_at(&candidate, index)?;
     Ok(Inserted {
         feature,
         index,
@@ -1752,13 +1740,9 @@ fn read_members(
             },
             read.expressions,
         )),
-        _ => Err(Problems::from(
-            Error::new(
-                ErrorCode::Internal,
-                "a sketch's lists, read as its own, didn't read as a sketch",
-            )
-            .with_suggestion(crate::worker::SILICO_BUG),
-        )),
+        _ => Err(Problems::from(Error::bug(
+            "a sketch's lists, read as its own, didn't read as a sketch",
+        ))),
     }
 }
 
@@ -1937,11 +1921,9 @@ impl FeatureIds {
                 return Ok(id);
             }
         }
-        Err(Error::new(
-            ErrorCode::Internal,
-            format!("{ID_TRIES} new feature IDs in a row were IDs the document holds"),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG))
+        Err(Error::bug(format!(
+            "{ID_TRIES} new feature IDs in a row were IDs the document holds"
+        )))
     }
 
     /// A new sketch member's ID (docs/design/m5.0-app.md, section 7, *New IDs*: a sketch
@@ -1955,21 +1937,17 @@ impl FeatureIds {
         for _ in 0..ID_TRIES {
             let id = id_of(self.bytes(true)?)?;
             let id = ElementId::new(id.as_str()).ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Internal,
-                    format!("{id}, made for a sketch member, isn't a member's ID"),
-                )
-                .with_suggestion(crate::worker::SILICO_BUG)
+                Error::bug(format!(
+                    "{id}, made for a sketch member, isn't a member's ID"
+                ))
             })?;
             if !taken(&id) {
                 return Ok(id);
             }
         }
-        Err(Error::new(
-            ErrorCode::Internal,
-            format!("{ID_TRIES} new member IDs in a row were IDs the sketch holds"),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG))
+        Err(Error::bug(format!(
+            "{ID_TRIES} new member IDs in a row were IDs the sketch holds"
+        )))
     }
 }
 
@@ -1985,13 +1963,8 @@ fn id_of(bytes: [u8; 5]) -> Result<FeatureId, Error> {
         .filter_map(|i| alphabet.get(((bits >> (5 * i)) & 0x1f) as usize))
         .map(|&b| char::from(b))
         .collect();
-    FeatureId::new(&text).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Internal,
-            format!("{text:?} made from random bytes isn't an ID"),
-        )
-        .with_suggestion(crate::worker::SILICO_BUG)
-    })
+    FeatureId::new(&text)
+        .ok_or_else(|| Error::bug(format!("{text:?} made from random bytes isn't an ID")))
 }
 
 #[cfg(test)]

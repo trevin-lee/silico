@@ -17,13 +17,12 @@ use std::collections::BTreeMap;
 use super::elements::{built, worded};
 use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
+use crate::Error;
 use crate::document::{ElementId, ElementKind, FeatureId, Operation, Plane, Sketch};
 use crate::kernel::Clients;
 use crate::profile::{self, Profile};
 use crate::recompute::{FeatureOutcome, Model};
 use crate::sketch_states::{self, SketchStates};
-use crate::worker::SILICO_BUG;
-use crate::{Error, ErrorCode};
 use silico_protocol::SketchPlane;
 
 impl<P: Clients + 'static> Sessions<P> {
@@ -200,12 +199,10 @@ fn plane_of(
 /// A bug's refusal: a sketch on a face the model holds no frame of, though it doesn't say
 /// why.
 fn unplaced(id: &FeatureId) -> Error {
-    Error::new(
-        ErrorCode::Internal,
-        format!("the model holds no frame of the sketch {id}, on a face, nor why"),
-    )
+    Error::bug(format!(
+        "the model holds no frame of the sketch {id}, on a face, nor why"
+    ))
     .with_feature(id.as_str())
-    .with_suggestion(SILICO_BUG)
 }
 
 /// The state `states` gives the member `id` of `kind`, as its word: none only if it gives
@@ -238,13 +235,12 @@ fn every_member_stated(
         .find(|&(member, kind)| state_word(states, kind, member).is_none())
     {
         None => Ok(()),
-        Some((member, kind)) => Err(Error::new(
-            ErrorCode::Internal,
-            format!("the sketch's {} {member} was given no state", kind.noun()),
-        )
+        Some((member, kind)) => Err(Error::bug(format!(
+            "the sketch's {} {member} was given no state",
+            kind.noun()
+        ))
         .with_feature(id.as_str())
-        .with_elements([member.as_str()])
-        .with_suggestion(SILICO_BUG)),
+        .with_elements([member.as_str()])),
     }
 }
 
@@ -254,12 +250,8 @@ fn every_member_stated(
 fn unsolved(model: &Model, id: &FeatureId) -> Error {
     match model.outcome(id).map(|outcome| outcome.errors()) {
         Some([first, ..]) => first.clone(),
-        _ => Error::new(
-            ErrorCode::Internal,
-            format!("the model holds no solve of its sketch {id}"),
-        )
-        .with_feature(id.as_str())
-        .with_suggestion(SILICO_BUG),
+        _ => Error::bug(format!("the model holds no solve of its sketch {id}"))
+            .with_feature(id.as_str()),
     }
 }
 
@@ -294,6 +286,7 @@ fn regions(profile: &Profile) -> Vec<Region> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorCode;
     use crate::document::{Coordinate, SketchLine, SketchPoint};
     use crate::sketch_states::{MemberState, SketchState};
 
@@ -448,7 +441,7 @@ mod tests {
                 )
             })
         };
-        let bug = Some(SILICO_BUG.to_owned());
+        let bug = Some(crate::worker::SILICO_BUG.to_owned());
         assert_eq!(
             refused(&states),
             Err((
