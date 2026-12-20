@@ -823,7 +823,9 @@ fn outcome(
         Settled::Count(count) => match u32::try_from(count) {
             Ok(count) => Held::Count(count),
             Err(_) => {
-                let error = if count < 0 {
+                // Out of u32's range: below it (negative; 0 converts, so it never comes here)
+                // or above it.
+                let error = if count.is_negative() {
                     // Below what a count may be: the field's own refusal, as of a count of 0.
                     let (message, suggestion) =
                         super::pattern_gate::too_few_words(type_name, path, count);
@@ -1108,5 +1110,62 @@ mod tests {
             Vec::<&(String, String, String)>::new(),
             "taken by the reader, not offered by the schema"
         );
+    }
+
+    #[test]
+    fn a_place_in_a_path_is_digits_from_0_with_no_leading_zero() {
+        // `*` names an array's place as the reader writes one: digits, from 0, with no
+        // leading zero; every other segment exactly.
+        let pattern = "directions.*.count";
+        for (path, fits) in [
+            ("directions.0.count", true),
+            ("directions.10.count", true),
+            ("directions.x.count", false),
+            ("directions.1x.count", false),
+            ("directions.01.count", false),
+            ("directions.00.count", false),
+            ("directions..count", false),
+            ("directions.0.length", false),
+            ("directions.0", false),
+            ("directions.0.count.x", false),
+        ] {
+            assert_eq!(super::matches(pattern, path), fits, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_slot_is_found_only_at_a_path_its_operation_takes_an_expression_at() {
+        // Each operation whose fields are found by a guard on the path alone: a slot at each
+        // path FIELDS gives it, and none at any other type's path (a fillet has no
+        // `size.distance`, a shell no `angle`, a revolve no `extent.length`).
+        let features = [
+            r#"{"id": "cccccccc", "type": "chamfer", "v": 1, "name": "Chamfer", "base": "aaaaaaaa", "edges": ["aaaaaaaa.box.Edge1"], "size": {"distance": 1}}"#,
+            r#"{"id": "ffffffff", "type": "fillet", "v": 1, "name": "Round", "base": "cccccccc", "edges": ["aaaaaaaa.box.Edge5"], "radius": 0.5}"#,
+            r#"{"id": "r0000001", "type": "revolve", "v": 1, "name": "Boss", "base": "q0000001", "sketch": "s0000003", "axis": "y_axis", "extent": {"type": "one_side", "angle": 360, "reversed": false}}"#,
+            r#"{"id": "g0000001", "type": "groove", "v": 1, "name": "Groove", "base": "p0000007", "sketch": "s0000011", "axis": "y_axis", "extent": {"type": "one_side", "angle": 360, "reversed": false}}"#,
+            r#"{"id": "h0000001", "type": "shell", "v": 1, "name": "Shell", "base": "p0000001", "faces": ["aaaaaaaa.box.Face1"], "thickness": 1, "direction": "inside", "join": "arc"}"#,
+            r#"{"id": "d0000001", "type": "draft", "v": 1, "name": "Draft", "base": "p0000011", "faces": ["aaaaaaaa.box.Face2"], "angle": 5, "neutral": "xy", "reversed": false}"#,
+        ];
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": {}, "features": [{}]}}"#,
+            super::super::NamingScheme::NUMBER,
+            features.join(", ")
+        );
+        let document = super::super::read(text.as_bytes()).unwrap();
+        assert_eq!(document.features.len(), 6);
+        for feature in &document.features {
+            let mut operation = feature.operation.clone();
+            let type_name = operation.type_name().to_owned();
+            for (_, path, _) in FIELDS {
+                let takes = FIELDS
+                    .iter()
+                    .any(|(of, own, _)| *of == type_name && own == path);
+                assert_eq!(
+                    super::slot(&mut operation, path).is_some(),
+                    takes,
+                    "{type_name} {path}"
+                );
+            }
+        }
     }
 }

@@ -1269,3 +1269,43 @@ fn a_drill_points_own_cause_is_kept_and_its_depths_expression_follows_it() {
         )
     );
 }
+
+#[test]
+fn a_documents_refusals_past_the_listed_are_counted_when_a_field_has_no_value() {
+    // A box whose length reads a name no parameter has (its length the reader's 0, so its
+    // own refusal dropped), then 150 boxes 0 long, each refused: every refusal counted,
+    // the first PROBLEMS_LISTED listed, as a document with no such field lists them.
+    let mut features = vec![
+        r#"{"id": "a0000000", "type": "box", "v": 1, "name": "Box", "position": [0, 0, 0], "length": "=zz", "width": 1, "height": 1}"#.to_owned(),
+    ];
+    features.extend((1..=150).map(|i| {
+        format!(
+            r#"{{"id": "b{i:07}", "type": "box", "v": 1, "name": "Box", "position": [0, 0, 0], "length": 0, "width": 1, "height": 1}}"#
+        )
+    }));
+    let document = read(text(&[D], &features).as_bytes()).unwrap();
+    let invalid = validate(&document).unwrap_err();
+    assert_eq!(invalid.total(), 151);
+    assert_eq!(invalid.errors().len(), document::PROBLEMS_LISTED);
+    assert!(
+        invalid
+            .errors()
+            .iter()
+            .any(|e| e.code() == ErrorCode::ReferenceBroken)
+    );
+}
+
+#[test]
+fn a_cause_names_its_parameters_where_every_feature_holds_an_expression() {
+    // One feature, which holds an expression: `=d - 40 mm` at d 40 is 0 mm, a box's length
+    // refused at 0, its cause the expression's with d's value.
+    let error = the_refusal(
+        &[D],
+        &[r#"{"id": "b0000001", "type": "box", "v": 1, "name": "Box", "position": [0, 0, 0], "length": "=d - 40 mm", "width": 1, "height": 1}"#.to_owned()],
+    );
+    assert_eq!(error.parameter(), Some("length"));
+    assert_eq!(
+        error.cause(),
+        Some("\"=d - 40 mm\" is 0 mm, from d = 40 mm")
+    );
+}
