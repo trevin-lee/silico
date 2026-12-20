@@ -1567,7 +1567,8 @@ fn the_box_offers_no_new_parameter_for_a_name_differing_from_one_only_by_case() 
     // Broke before the fix: `read_typed` offered `Typed::NewParameter("W")` beside `w`, a
     // parameter `add_parameter` refuses (two that differ only in case, section 4.2). Section
     // 4.3 keeps "add one named" from such a name; the box answers as the gate would:
-    // reference_broken, `w` its candidate, no offer.
+    // reference_broken, no offer, its candidates section 4.3's nearest: `w` (no edits once
+    // lower-cased), then `t` (one).
     for text in ["=W", "W"] {
         let error = refusal(typed(&length_form(true), AT, text));
         assert_eq!(
@@ -1582,7 +1583,7 @@ fn the_box_offers_no_new_parameter_for_a_name_differing_from_one_only_by_case() 
                 ErrorCode::ReferenceBroken,
                 Some(AT),
                 "\"=W\" reads W, which no parameter is named",
-                &["w".to_owned()][..],
+                &["w".to_owned(), "t".to_owned()][..],
                 Some("write the name of one of the document's parameters"),
             ),
             "{text:?}"
