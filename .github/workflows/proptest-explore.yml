@@ -16,7 +16,7 @@
 #
 # A property that fails, giving proptest's shrunk input, is run again alone at its seed; one
 # that fails again opens an issue titled "Proptest exploration failed: <binary> <test>",
-# assigned to the repository's owner, or comments on the open one: its seed, the shrunk
+# with no one assigned, or comments on the open one: its seed, the shrunk
 # input, the commit, and the command that runs it again
 # (`PROPTEST_RNG_SEED=<seed> pixi run cargo nextest run -p <crate> ...`). At most five so a
 # run: every other failed test (a timeout, one giving no input, one that passed alone, or all
@@ -122,7 +122,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          OWNER: ${{ github.repository_owner }}
           RESULT: ${{ needs.explore.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DIR: explore
