@@ -138,11 +138,8 @@ fn a_driving_dimensions_expression_is_worked_out_into_its_value_and_written_back
         Form::Angle { value, .. } if value == Angle::parse("45").unwrap()
     ));
     // Written back in place, by the checked document and by the one read alike.
-    let written = String::from_utf8(write(checked.document()).unwrap()).unwrap();
-    assert_eq!(
-        written,
-        String::from_utf8(write(&document).unwrap()).unwrap()
-    );
+    let written = write(checked.document()).unwrap();
+    assert_eq!(written, write(&document).unwrap());
     for line in [
         r#"{"id": "kb000001", "type": "length", "line": "na000001", "value": "=w / 2", "driving": true}"#,
         r#"{"id": "kb000002", "type": "radius", "curve": "ca000001", "value": "=2.5 mm * 2", "driving": true}"#,
@@ -159,7 +156,7 @@ fn a_driving_dimensions_expression_is_worked_out_into_its_value_and_written_back
 fn constraints_written_in_id_order_put_each_expression_back_at_its_own_dimension() {
     // Read in the order kb000009, kb000001; written kb000001 first.
     let constraints = [length("kb000009", "\"=w\"", true), radius("kb000001", "5")].join(", ");
-    let written = String::from_utf8(write(&document(&[W], &constraints)).unwrap()).unwrap();
+    let written = write(&document(&[W], &constraints)).unwrap();
     assert!(
         written.contains(r#""id": "kb000001", "type": "radius", "curve": "ca000001", "value": 5,"#),
         "{written}"

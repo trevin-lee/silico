@@ -2011,10 +2011,20 @@ fn both_modify_boxes_read_the_same_text_the_same_way() {
             [] => Err(desk.said().unwrap_or_default().to_owned()),
             other => panic!("{other:?}"),
         };
-        let sent = edit_value(&measured, text).map(|node| match node.value {
-            silico_core::document::json::Value::Number(number) => number,
-            other => panic!("{other:?}"),
+        // A placed length's box, its dimension `kb000001`; each refusal's path named alike,
+        // as each box names its own dimension's.
+        let read = crate::sketch::tests::under(boxed());
+        let constraint = silico_core::document::ElementId::new("kb000001").unwrap();
+        let sent = edit_value(&read, &read.sketch, &constraint, &measured, text).map(|node| {
+            match node.value {
+                silico_core::document::json::Value::Number(number) => number,
+                other => panic!("{other:?}"),
+            }
         });
+        let (placed, sent) = (
+            placed.map_err(|e| unnamed(&e)),
+            sent.map_err(|e| unnamed(&e)),
+        );
         // The gate's range (above 0, within reach) is the add's or the edit's to meet: a
         // value Smart Dimension's own check refuses there is still one the edit sends.
         match (&placed, &sent) {
@@ -2022,6 +2032,22 @@ fn both_modify_boxes_read_the_same_text_the_same_way() {
             _ => assert_eq!(placed, sent, "{text:?}"),
         }
     }
+}
+
+/// `said` with each element ID in a `constraints.<id>.` path written `ID`.
+fn unnamed(said: &str) -> String {
+    let mut out = String::new();
+    let mut rest = said;
+    while let Some(at) = rest.find("constraints.") {
+        out.push_str(&rest[..at + 12]);
+        rest = &rest[at + 12..];
+        if rest.len() > 8 && rest.as_bytes()[8] == b'.' {
+            out.push_str("ID");
+            rest = &rest[8..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---- #364's mutants: the pick's edges, an arc's turn, and where a drag heads ----

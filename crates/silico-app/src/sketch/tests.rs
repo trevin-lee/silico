@@ -147,6 +147,7 @@ pub(crate) fn read(
         regions: Vec::new(),
         profile_problems: Vec::new(),
         profile_problems_total: 0,
+        expressions: Default::default(),
     }
 }
 
