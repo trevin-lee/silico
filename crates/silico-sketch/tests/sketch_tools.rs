@@ -26,7 +26,7 @@ use silico_core::sketch_states::{ConstraintState, SketchState};
 use silico_core::sketch_tools::{
     Axes, Context, DimensionEvent, Event, Modifiers, NewIds, Offer, OfferChoice, OfferRequest,
     Placement, PlacementKind, RelateEdit, RelationTool, SketchTool, SmartDimension, ToolKind,
-    offer, read_typed, relate,
+    TypedField, offer, read_typed, relate,
 };
 use tempfile::TempDir;
 
@@ -169,6 +169,7 @@ impl Fixture {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
         };
         let outcome = self.tool.handle(&context, &mut self.ids, event, self.keys);
         assert_eq!(outcome.message, None, "{event:?}");
@@ -588,6 +589,7 @@ impl Fixture {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
         };
         let ids: &mut dyn NewIds = if self.sort_first {
             &mut self.first
@@ -868,6 +870,7 @@ fn each_equal_horizontal_distance_after_the_first_is_offered() {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
         };
         tool.settle(&context);
         assert_eq!(tool.busy(), n > 0, "{n}");
@@ -1373,9 +1376,20 @@ fn set_value(f: &Fixture, id: &str, text: &str) {
         .find(|c| c.id == element(id))
         .unwrap()
         .form;
-    let value = read_typed(form, text)
+    let path = format!("constraints.{id}.value");
+    let sketch = sketch_id();
+    let field = TypedField::dimension(
+        &sketch,
+        &path,
+        form,
+        read.expressions.get(&element(id)).map(String::as_str),
+        &[],
+    )
+    .unwrap();
+    let value = read_typed(&field, text)
         .unwrap_or_else(|m| panic!("{m:?}"))
-        .node();
+        .node()
+        .unwrap();
     let revision = f.sessions.status(&s1()).session.unwrap().revision;
     let set = f
         .sessions
