@@ -160,6 +160,168 @@ fn a_driving_dimensions_expression_is_worked_out_into_its_value_and_written_back
     assert!(again.canonically_eq(&document));
 }
 
+/// Each of the eight dimension forms, `kb000001` on the sketch's members, its `value` the
+/// expression given, in canonical order, and the value that works out to with `w` 40, by
+/// hand: the line's length 40; (0, 0) to (0, 20), 20 apart, and their x's and y's; (0, 20)
+/// 20 left of the line; the circle's radius 5 and diameter 10; and 360° / 8 = 45°.
+fn every_form() -> [(String, &'static str, Option<Length>, Option<Angle>); 8] {
+    let mm = |v: &str| Some(Length::parse(v).unwrap());
+    let dimension = |fields: &str, value: &str, rest: &str| {
+        format!(r#"{{"id": "kb000001", {fields}, "value": "{value}", {rest}"driving": true}}"#)
+    };
+    [
+        (
+            dimension(r#""type": "length", "line": "na000001""#, "=w", ""),
+            "=w",
+            mm("40"),
+            None,
+        ),
+        (
+            dimension(
+                r#""type": "distance", "a": "pa000001", "b": "pa000003""#,
+                "=w / 2",
+                "",
+            ),
+            "=w / 2",
+            mm("20"),
+            None,
+        ),
+        (
+            dimension(
+                r#""type": "distance_x", "a": "pa000001", "b": "pa000002""#,
+                "=w",
+                "",
+            ),
+            "=w",
+            mm("40"),
+            None,
+        ),
+        (
+            dimension(
+                r#""type": "distance_y", "a": "pa000001", "b": "pa000003""#,
+                "=w / 2",
+                "",
+            ),
+            "=w / 2",
+            mm("20"),
+            None,
+        ),
+        (
+            dimension(
+                r#""type": "point_line_distance", "point": "pa000003", "line": "na000001""#,
+                "=w / 2",
+                r#""side": "left", "#,
+            ),
+            "=w / 2",
+            mm("20"),
+            None,
+        ),
+        (
+            dimension(r#""type": "radius", "curve": "ca000001""#, "=w / 8", ""),
+            "=w / 8",
+            mm("5"),
+            None,
+        ),
+        (
+            dimension(r#""type": "diameter", "curve": "ca000001""#, "=w / 4", ""),
+            "=w / 4",
+            mm("10"),
+            None,
+        ),
+        (
+            dimension(
+                r#""type": "angle", "a": "na000001", "b": "x_axis""#,
+                "=360 deg / 8",
+                "",
+            ),
+            "=360 deg / 8",
+            None,
+            Some(Angle::parse("45").unwrap()),
+        ),
+    ]
+}
+
+/// The value `form` holds, a length or an angle.
+fn value_of(form: &Form) -> (Option<Length>, Option<Angle>) {
+    match form {
+        Form::Angle { value, .. } => (None, Some(*value)),
+        Form::Length { value, .. }
+        | Form::Distance { value, .. }
+        | Form::DistanceX { value, .. }
+        | Form::DistanceY { value, .. }
+        | Form::PointLineDistance { value, .. }
+        | Form::Radius { value, .. }
+        | Form::Diameter { value, .. } => (Some(*value), None),
+        other => panic!("not a dimension: {other:?}"),
+    }
+}
+
+#[test]
+fn every_dimension_form_takes_an_expression_worked_out_and_written_back_in_place() {
+    for (written_as, expression, length, angle) in every_form() {
+        let document = document(&[W], &written_as);
+        let checked = Checked::new(document.clone())
+            .unwrap_or_else(|e| panic!("{written_as}: {:#?}", e.errors()));
+        assert_eq!(
+            value_of(&form_of(&checked, "kb000001")),
+            (length, angle),
+            "{written_as}"
+        );
+        let written = write(checked.document()).unwrap();
+        assert!(written.contains(&written_as), "{written_as}\n{written}");
+        assert!(
+            written.contains(&format!(r#""value": "{expression}""#)),
+            "{written}"
+        );
+        assert!(
+            read(written.as_bytes()).unwrap().canonically_eq(&document),
+            "{written_as}"
+        );
+    }
+}
+
+#[test]
+fn every_dimension_form_added_with_an_expression_keeps_it_and_the_read_works_it_out() {
+    for (added, expression, length, angle) in every_form() {
+        let f = opened("");
+        let empty = || json("[]");
+        answer(f.sessions.sketch_add(
+            &f.id,
+            f.revision(),
+            FeatureId::new("s0000001").unwrap(),
+            NewMembers {
+                points: empty(),
+                lines: empty(),
+                circles: empty(),
+                arcs: empty(),
+                constraints: json(&format!("[{added}]")),
+            },
+        ))
+        .result
+        .unwrap_or_else(|e| panic!("{added}: {e:?}"));
+        let file = f.file();
+        assert!(file.contains(&added), "{added}\n{file}");
+        let value = match (length, angle) {
+            (Some(length), None) => length.to_string(),
+            (None, Some(angle)) => angle.to_string(),
+            _ => unreachable!(),
+        };
+        // The read writes `side` between a point-line distance's value and `driving`.
+        let read = f.read();
+        let side = if added.contains("\"side\"") {
+            r#""side": "left", "#
+        } else {
+            ""
+        };
+        assert!(
+            read.contains(&format!(
+                r#""value": {value}, {side}"driving": true, "expression": "{expression}""#
+            )),
+            "{added}\n{read}"
+        );
+    }
+}
+
 #[test]
 fn constraints_written_in_id_order_put_each_expression_back_at_its_own_dimension() {
     // Read in the order kb000009, kb000001; written kb000001 first.
@@ -190,6 +352,18 @@ fn the_outline_shows_a_dimensions_expression_and_its_value() {
     );
     assert!(
         outlined.contains(r#"  constraint {"id": "kb000002", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}"#),
+        "{outlined}"
+    );
+    // Read out of ID order, kb000009 first: each expression shown at its own dimension, not
+    // at the one in its place once sorted.
+    let constraints = [length("kb000009", "\"=w\"", true), radius("kb000001", "5")].join(", ");
+    let outlined = outline(&document(&[W], &constraints));
+    assert!(
+        outlined.contains(r#"  constraint {"id": "kb000009", "type": "length", "line": "na000001", "value": "=w" (40), "driving": true}"#),
+        "{outlined}"
+    );
+    assert!(
+        outlined.contains(r#"  constraint {"id": "kb000001", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}"#),
         "{outlined}"
     );
     // A name no parameter has: no value.

@@ -2040,6 +2040,42 @@ fn both_modify_boxes_read_the_same_text_the_same_way() {
     }
 }
 
+#[test]
+fn a_placed_dimensions_box_on_one_driven_by_an_expression_refuses_a_number_and_sends_an_expression()
+{
+    use crate::sketch::dimension::edit_value;
+    use silico_core::document::Length;
+    use silico_core::document::json::Value;
+    // kb000001, a driving length, holding "=w" in the read: a number typed is refused,
+    // saying the expression that drives it, and sends nothing (section 7: the box refuses
+    // a number by default); an expression typed is sent as the field's string, canonical.
+    let mut read = under(boxed());
+    let constraint = id("kb000001");
+    read.expressions.insert(constraint.clone(), "=w".to_owned());
+    let form = Form::Length {
+        line: Reference::Element(id("na000002")),
+        value: Length::parse("20").unwrap(),
+        driving: true,
+    };
+    let sent = |text: &str| edit_value(&read, &read.sketch, &constraint, &form, text);
+    for number in ["25", "25 mm", "1e1"] {
+        assert_eq!(
+            sent(number),
+            Err("this dimension is driven by \"=w\": type an expression to replace it".to_owned()),
+            "{number}"
+        );
+    }
+    let node = sent("=50 mm/2").unwrap();
+    assert_eq!(node.value, Value::String("=50 mm / 2".to_owned()));
+    // Without the expression in the read, the same number is sent as a number.
+    read.expressions.clear();
+    let node = edit_value(&read, &read.sketch, &constraint, &form, "25").unwrap();
+    assert!(
+        matches!(node.value, Value::Number(ref n) if n == "25"),
+        "{node:?}"
+    );
+}
+
 /// `said` with each element ID in a `constraints.<id>.` path written `ID`.
 fn unnamed(said: &str) -> String {
     let mut out = String::new();
