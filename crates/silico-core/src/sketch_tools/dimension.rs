@@ -1684,13 +1684,18 @@ fn number_typed(field: &TypedField<'_>, number: &str) -> Result<TypedValue, Mess
             .map(TypedValue::Length)
             .map_err(|e| refused(&e, "millimetres, to 6 decimals")),
         Field::Number => Decimal::parse(number).map(TypedValue::Number).map_err(|e| {
+            // The bounds are the expression language's (section 2.1), named once there.
             let said = match e {
-                DecimalError::Digits => "has more than the 17 significant digits a number may have",
-                DecimalError::Plain => {
-                    "is longer than the 32 characters a number may be written plainly"
-                }
-                DecimalError::NegativeZero => "is zero written with a minus sign",
-                DecimalError::Malformed => "isn't a number",
+                DecimalError::Digits => format!(
+                    "has more than the {} significant digits a number may have",
+                    crate::expr::SIGNIFICANT_DIGITS
+                ),
+                DecimalError::Plain => format!(
+                    "is longer than the {} characters a number may be written plainly",
+                    crate::expr::PLAIN_CHARACTERS
+                ),
+                DecimalError::NegativeZero => "is zero written with a minus sign".to_owned(),
+                DecimalError::Malformed => "isn't a number".to_owned(),
             };
             refused(&said, "a plain number")
         }),
