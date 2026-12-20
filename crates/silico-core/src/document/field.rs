@@ -651,7 +651,9 @@ fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Out
         Settled::Count(count) => match u32::try_from(count) {
             Ok(count) => Held::Count(count),
             Err(_) => {
-                let error = if count < 0 {
+                // Out of u32's range: below it (negative; 0 converts, so it never comes here)
+                // or above it.
+                let error = if count.is_negative() {
                     // Below what a count may be: the field's own refusal, as of a count of 0.
                     let (message, suggestion) =
                         super::pattern_gate::too_few_words(type_name, path, count);
