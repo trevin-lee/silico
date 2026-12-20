@@ -142,10 +142,10 @@ impl Desk {
     fn take(&mut self) {
         for request in self.mode.tools.take_requests() {
             match request {
-                Request::Add { token, members } if self.holding => {
+                Request::Add { token, members, .. } if self.holding => {
                     self.held.push((token, members));
                 }
-                Request::Add { token, members } => {
+                Request::Add { token, members, .. } => {
                     let revision = self.apply(&members);
                     self.mode.tools.added(token, revision);
                     self.publish();

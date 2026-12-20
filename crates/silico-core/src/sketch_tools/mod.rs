@@ -95,14 +95,15 @@ mod tests;
 
 use crate::command::{FeatureIds, Revision};
 use crate::document::sketch_edit::Members;
-use crate::document::{ElementId, FeatureId, Reference, Sketch};
+use crate::document::{ElementId, FeatureId, Parameter, Reference, Sketch};
 use crate::sketch_states::SketchStates;
 use crate::{Error, ErrorCode};
 use adds::Adds;
+use std::collections::BTreeMap;
 
 pub use dimension::{
     DimensionEvent, DimensionPreview, LEVEL, Offer, OfferChoice, OfferRequest, PARALLEL, Placement,
-    PlacementKind, SmartDimension, TypedValue, freedoms, offer, read_typed,
+    PlacementKind, SmartDimension, Typed, TypedField, TypedValue, freedoms, offer, read_typed,
 };
 pub use extend_entities::{extend_end, extend_preview};
 pub use implied::implied_by;
@@ -177,6 +178,10 @@ pub struct Context<'a> {
     /// one. [`Axes::BOTH`] in a view square to the plane, where the pick's millimetres are
     /// its points.
     pub axes: Axes,
+    /// The document's parameters, as Smart Dimension's Modify box reads them
+    /// ([`read_typed`]): an expression typed is worked out over them, and a name typed that
+    /// none has is offered as a new one. A client with no parameters to give gives none.
+    pub parameters: &'a [Parameter],
 }
 
 /// The keys held with an event: Shift (a square), and Ctrl (no inferred relations).
@@ -221,6 +226,10 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Outcome {
     pub add: Option<Members>,
+    /// Each of the add's dimensions whose value is an expression, by its ID: its text, `=`
+    /// and the expression, which the add's `value` carries in its place
+    /// ([`NewMembers::with_expressions`](crate::command::NewMembers::with_expressions)).
+    pub expressions: BTreeMap<ElementId, String>,
     pub token: Option<AddToken>,
     pub message: Option<Message>,
     pub left: bool,
@@ -286,8 +295,12 @@ pub enum Message {
     AcrossCentreline,
     /// Smart Dimension: only the origin and the axes are picked, which are fixed.
     FixedOnly,
-    /// The Modify box's text isn't a plain number (SD9).
+    /// The Modify box's text isn't a plain number (SD9), for a form that isn't a dimension:
+    /// a dimension's box reads expressions and names too ([`read_typed`]).
     NotANumber,
+    /// The Modify box's text is a name no parameter has: making it is offered (docs/design/
+    /// m7.0-parameters.md, section 7), and nothing is placed until it's made.
+    NewParameter(String),
     /// The Modify box's value, or the measured one, refused by the reader or the gate, in
     /// their words.
     ValueRefused(Error),
@@ -344,6 +357,9 @@ impl Message {
                 "the origin and the axes are fixed: dimension a member of the sketch".to_owned()
             }
             Message::NotANumber => "type a plain number, as a document writes one: no units, arithmetic, or expressions".to_owned(),
+            Message::NewParameter(name) => {
+                format!("no parameter is named {name}: make it, then use it here")
+            }
             Message::ValueRefused(error) => error.message().to_owned(),
             Message::DimensionChanged => {
                 "the sketch changed what the dimension measures: place it again".to_owned()

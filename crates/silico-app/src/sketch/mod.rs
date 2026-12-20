@@ -1309,7 +1309,7 @@ impl SketchMode {
                     else {
                         return;
                     };
-                    match dimension::edit_value(form, &edit.text) {
+                    match dimension::edit_value(read, &sketch, &edit.constraint, form, &edit.text) {
                         Ok(value) => {
                             edit.sent = true;
                             self.edited = Some(Edited::of(read, model, edit.constraint.clone()));

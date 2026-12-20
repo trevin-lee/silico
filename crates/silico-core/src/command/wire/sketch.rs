@@ -6,6 +6,7 @@
 //! snapshot, `commands/sketch.json`, is generated from.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
@@ -74,14 +75,30 @@ impl ToWire for SketchRead {
         let states = &self.states;
         // Every member has one: a read whose member had none was refused as a bug
         // (`command::sketch`'s `every_member_stated`), so none is ever written null.
-        let state = |kind: ElementKind, id: &ElementId| {
-            state_word(states, kind, id)
-                .map(|word| ("state", Json::str(word)))
+        // A dimension's `expression`, its `"=…"` or null (docs/design/m7.0-parameters.md,
+        // section 6.4), before its state.
+        let dimensions: BTreeSet<&ElementId> = self
+            .members
+            .constraints
+            .iter()
+            .filter(|c| c.form.driving().is_some())
+            .map(|c| &c.id)
+            .collect();
+        let extra = |kind: ElementKind, id: &ElementId| {
+            let expression =
+                (kind == ElementKind::Constraint && dimensions.contains(id)).then(|| {
+                    (
+                        "expression",
+                        Json::or_null(self.expressions.get(id), |text| Json::str(text)),
+                    )
+                });
+            expression
                 .into_iter()
+                .chain(state_word(states, kind, id).map(|word| ("state", Json::str(word))))
                 .collect()
         };
         let [points, lines, circles, arcs, constraints] =
-            Json::sketch_lists(&self.members, state).map(|(_, list)| list);
+            Json::sketch_lists(&self.members, extra).map(|(_, list)| list);
         Json::object([
             ("sketch", self.sketch.to_wire()),
             ("plane", Json::or_null(self.plane.as_ref().ok(), frame)),
@@ -281,6 +298,11 @@ impl JsonSchema for SketchConstraintReadSchema {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let id = generator.subschema_for::<ElementId>();
         let state = generator.subschema_for::<ConstraintStateSchema>();
+        let (length, angle) = (
+            generator.subschema_for::<crate::document::Length>(),
+            generator.subschema_for::<crate::document::Angle>(),
+        );
+        let expression = generator.subschema_for::<ExpressionOrNull>();
         // Each of the document's forms, its own object, with the constraint's ID and its
         // state beside its fields, and closed to them. A field the document writes only
         // when it holds something (an angle's `reversed`, written only as true) stays
@@ -300,21 +322,56 @@ impl JsonSchema for SketchConstraintReadSchema {
                 for form in forms {
                     if let Some(form) = form.as_object_mut() {
                         let optional = optional_properties(form);
+                        let mut dimension = false;
                         if let Some(serde_json::Value::Object(properties)) =
                             form.get_mut("properties")
                         {
+                            // A dimension's value as the solve took it, a number, and the
+                            // expression the document holds for it beside it, or null.
+                            let is_angle = properties
+                                .get("type")
+                                .and_then(|t| t.get("const"))
+                                .is_some_and(|t| t == "angle");
+                            if properties.contains_key("value") {
+                                dimension = true;
+                                let value = if is_angle { &angle } else { &length };
+                                properties.insert("value".to_owned(), value.clone().into());
+                                properties
+                                    .insert("expression".to_owned(), expression.clone().into());
+                            }
                             properties.insert("id".to_owned(), id.clone().into());
                             properties.insert("state".to_owned(), state.clone().into());
                         }
                         close(form);
                         if let Some(serde_json::Value::Array(required)) = form.get_mut("required") {
                             required.retain(|key| !optional.contains(key));
+                            if dimension {
+                                required.push(serde_json::Value::String("expression".to_owned()));
+                            }
                         }
                     }
                 }
             }
         }
         schema
+    }
+}
+
+/// A dimension's `expression` in the `sketch` read: the `"=…"` its document holds for its
+/// value, or null for a value written as a number.
+pub struct ExpressionOrNull;
+
+impl JsonSchema for ExpressionOrNull {
+    fn schema_name() -> Cow<'static, str> {
+        "ExpressionOrNull".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let expression = generator.subschema_for::<crate::document::field::ExpressionText>();
+        schemars::json_schema!({
+            "description": "The expression the document holds for the dimension's value, or null for a number.",
+            "oneOf": [expression, {"type": "null"}]
+        })
     }
 }
 

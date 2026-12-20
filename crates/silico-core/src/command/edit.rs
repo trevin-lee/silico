@@ -19,7 +19,7 @@
 //! session decides, with the revision and the transaction, what an edit's candidate
 //! becomes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::elements::{worded, worded_of};
@@ -149,6 +149,9 @@ pub(super) fn set_field(
     json::unplace(&mut edited);
     json::unplace(&mut value);
     put(feature, &mut edited, &target.steps, value);
+    if let Some(error) = driven_to_reference(feature, &edited, &target.steps, field) {
+        return Err(Problems::from(error));
+    }
     let set = document::read_feature(index, edited)?;
     if let (Operation::Sketch(sketch), Some(sketched)) = (&set.operation, target.sketched) {
         repeated_ids(sketch, sketched, field, id)?;
@@ -623,6 +626,42 @@ fn listed(path: &str, node: &Node, fields: &mut Vec<String>) {
             listed(&format!("{path}.{}", member.key), &member.value, fields);
         }
     }
+}
+
+/// The refusal of a sketch's driving dimension holding an expression made a reference by
+/// setting `field`, its `driving`, to false in `tree` (docs/design/m7.0-parameters.md,
+/// section 4.3): a reference's value is the solve's, so the expression would be dropped
+/// without a word, as FreeCAD drops it (expressions.md K3).
+fn driven_to_reference(
+    feature: &Feature,
+    tree: &Node,
+    steps: &[Step],
+    field: &str,
+) -> Option<Error> {
+    let member = field.strip_suffix(".driving")?;
+    if !member.starts_with("constraints.") || !matches!(feature.operation, Operation::Sketch(_)) {
+        return None;
+    }
+    let (_, parent) = steps.split_last()?;
+    let Plain::Object(fields) = found(tree, parent) else {
+        return None;
+    };
+    let get = |key: &str| fields.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let (Some(Plain::Bool(false)), Some(Plain::String(text))) = (get("driving"), get("value"))
+    else {
+        return None;
+    };
+    let text = text.strip_prefix('=')?;
+    Some(
+        Error::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{member} is driven by \"={text}\": write its value as a number before making it a reference"
+            ),
+        )
+        .with_feature(feature.id.as_str())
+        .with_parameter(field),
+    )
 }
 
 /// What `steps` reach in `tree`, as it is; `null` for a member the feature hasn't.
@@ -1326,9 +1365,10 @@ pub(super) fn sketch_add(
     members: NewMembers,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, feature, sketch) = sketch_of(document, id)?;
-    let members = read_members(index, feature, members)?;
+    let (members, expressions) = read_members(index, feature, members)?;
     let edited = sketch_edit::add(sketch, &members).map_err(|refused| of_sketch(id, refused))?;
-    sketch_edited(document, index, sketch, edited)
+    let (changes, candidate) = sketch_edited(document, index, sketch, edited, expressions)?;
+    Ok((changes, candidate))
 }
 
 /// `members` removed from the sketch `id` of `document` (docs/design/m5.0-app.md, section
@@ -1348,7 +1388,7 @@ pub(super) fn sketch_remove(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::remove(sketch, members).map_err(|refused| of_sketch(id, refused))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// The sketch `id` of `document` replaced by `after`, its points where a drag's release
@@ -1367,8 +1407,20 @@ pub(super) fn sketch_replaced(
     let mut edited = document.clone();
     if let Some(feature) = edited.features.get_mut(index) {
         feature.operation = Operation::Sketch(after);
+        kept_dimensions(feature);
     }
     Ok(Some(candidate(&edited, "sketch")?))
+}
+
+/// `feature`, a sketch just edited, keeping the expression of each of its driving
+/// dimensions still there: one removed, or made a reference, takes its expression with it,
+/// so none is kept for a value the sketch no longer has (docs/design/m7.0-parameters.md,
+/// section 3.2).
+fn kept_dimensions(feature: &mut Feature) {
+    let operation = &feature.operation;
+    feature
+        .expressions
+        .retain(|path, _| document::field::kind(operation, path).is_some());
 }
 
 /// What a split or a trim did (docs/design/m5.0-app.md, section 7, `sketch_split` and
@@ -1398,7 +1450,8 @@ pub(super) fn sketch_split(
     let (index, _, sketch) = sketch_of(document, id)?;
     let split = sketch_edit::split_with(sketch, curve, at, ids).map_err(|e| one(id, e))?;
     let references = referencing(document, id, sketch, curve);
-    let (changes, candidate) = sketch_edited(document, index, sketch, split.edited)?;
+    let (changes, candidate) =
+        sketch_edited(document, index, sketch, split.edited, BTreeMap::new())?;
     Ok((
         Cut {
             changes,
@@ -1423,7 +1476,8 @@ pub(super) fn sketch_trim(
     let (index, _, sketch) = sketch_of(document, id)?;
     let trim = sketch_edit::trim_with(sketch, curve, pick, ids).map_err(|e| one(id, e))?;
     let references = referencing(document, id, sketch, curve);
-    let (changes, candidate) = sketch_edited(document, index, sketch, trim.edited)?;
+    let (changes, candidate) =
+        sketch_edited(document, index, sketch, trim.edited, BTreeMap::new())?;
     Ok((
         Cut {
             changes,
@@ -1447,7 +1501,7 @@ pub(super) fn sketch_unjoin(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::unjoin_with(sketch, point, curve, ids).map_err(|e| one(id, e))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// `points` of the sketch `id` of `document` made one, the first kept
@@ -1462,7 +1516,7 @@ pub(super) fn sketch_merge(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::merge(sketch, points).map_err(|e| one(id, e))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// `curve`'s `end` of the sketch `id` of `document` extended `by` (docs/design/m5.0-app.md,
@@ -1500,7 +1554,7 @@ pub(super) fn sketch_extend(
     // Begun from the solve written back, the edit writes every value the solve moved too:
     // each change is listed against the sketch the document held, not the solved copy.
     edited.modified = extend::changed(sketch, &edited.sketch);
-    sketch_edited(document.document(), index, sketch, edited)
+    sketch_edited(document.document(), index, sketch, edited, BTreeMap::new())
 }
 
 /// What a join did (docs/design/m5.0-app.md, section 7, `sketch_join`): what it changed
@@ -1525,7 +1579,8 @@ pub(super) fn sketch_join(
     let (index, _, sketch) = sketch_of(document, id)?;
     let joined = sketch_edit::join(sketch, point).map_err(|e| one(id, e))?;
     let references = referencing_any(document, id, sketch, &joined.pieces);
-    let (changes, candidate) = sketch_edited(document, index, sketch, joined.edited)?;
+    let (changes, candidate) =
+        sketch_edited(document, index, sketch, joined.edited, BTreeMap::new())?;
     Ok((
         Join {
             changes,
@@ -1638,7 +1693,7 @@ fn read_members(
     index: usize,
     feature: &Feature,
     members: NewMembers,
-) -> Result<sketch_edit::Members, Problems> {
+) -> Result<(sketch_edit::Members, BTreeMap<String, String>), Problems> {
     let (_, mut tree) = feature_tree(feature)?;
     let NewMembers {
         points,
@@ -1663,13 +1718,16 @@ fn read_members(
     }
     let read = document::read_feature(index, tree)?;
     match read.operation {
-        Operation::Sketch(sketch) => Ok(sketch_edit::Members {
-            points: sketch.points,
-            lines: sketch.lines,
-            circles: sketch.circles,
-            arcs: sketch.arcs,
-            constraints: sketch.constraints,
-        }),
+        Operation::Sketch(sketch) => Ok((
+            sketch_edit::Members {
+                points: sketch.points,
+                lines: sketch.lines,
+                circles: sketch.circles,
+                arcs: sketch.arcs,
+                constraints: sketch.constraints,
+            },
+            read.expressions,
+        )),
         _ => Err(Problems::from(
             Error::new(
                 ErrorCode::Internal,
@@ -1702,6 +1760,7 @@ fn sketch_edited(
     index: usize,
     sketch: &Sketch,
     edited: sketch_edit::Edited,
+    added: BTreeMap<String, String>,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let sketch_edit::Edited {
         sketch: after,
@@ -1720,6 +1779,9 @@ fn sketch_edited(
     let mut edited = document.clone();
     if let Some(feature) = edited.features.get_mut(index) {
         feature.operation = Operation::Sketch(after);
+        // The members added bring their expressions; a dimension gone takes its own.
+        feature.expressions.extend(added);
+        kept_dimensions(feature);
     }
     Ok((changes, Some(candidate(&edited, "sketch")?)))
 }

@@ -802,6 +802,7 @@ pub enum Form {
     /// The line's length.
     Length {
         line: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },
@@ -809,6 +810,7 @@ pub enum Form {
     Distance {
         a: Reference,
         b: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },
@@ -816,6 +818,7 @@ pub enum Form {
     DistanceX {
         a: Reference,
         b: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },
@@ -823,6 +826,7 @@ pub enum Form {
     DistanceY {
         a: Reference,
         b: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },
@@ -830,6 +834,7 @@ pub enum Form {
     PointLineDistance {
         point: Reference,
         line: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         side: LineSide,
         driving: bool,
@@ -857,18 +862,21 @@ pub enum Form {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[schemars(schema_with = "reversed_schema")]
         reversed: bool,
+        #[schemars(with = "crate::document::field::AngleField")]
         value: Angle,
         driving: bool,
     },
     /// A circle's or arc's radius.
     Radius {
         curve: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },
     /// A circle's or arc's diameter.
     Diameter {
         curve: Reference,
+        #[schemars(with = "crate::document::field::LengthField")]
         value: Length,
         driving: bool,
     },

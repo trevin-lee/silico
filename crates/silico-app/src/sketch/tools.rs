@@ -16,7 +16,7 @@
 //! than 1e-7 mm from it, decision 4). Where to cut, what's removed, and what's kept are the
 //! core's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
 use silico_core::command::sketch::SketchRead;
@@ -61,6 +61,9 @@ pub enum Request {
     Add {
         token: AddToken,
         members: Members,
+        /// Each dimension of `members` driven by an expression, by its ID: its text
+        /// (`Outcome::expressions`).
+        expressions: BTreeMap<ElementId, String>,
     },
     Trim {
         curve: ElementId,
@@ -114,6 +117,8 @@ impl Input<'_> {
             construction: self.construction,
             states: &self.read.states,
             axes: self.axes,
+            // SEAM: the document's parameters reach the app with M7.5's `parameters` read.
+            parameters: &[],
         }
     }
 
@@ -443,7 +448,11 @@ impl Tools {
         }
         if let (Some(members), Some(token)) = (outcome.add, outcome.token) {
             self.said = None;
-            self.requests.push(Request::Add { token, members });
+            self.requests.push(Request::Add {
+                token,
+                members,
+                expressions: outcome.expressions,
+            });
         }
         if outcome.left {
             self.choose(None);

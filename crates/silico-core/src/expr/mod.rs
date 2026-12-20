@@ -163,6 +163,25 @@ impl Expression {
         names
     }
 
+    /// The name the expression is alone (`=width`), if it's one name and nothing else, no
+    /// parenthesis about it.
+    pub fn bare_name(&self) -> Option<&str> {
+        match &self.tree.kind {
+            Form::Name(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether the expression is a number with a unit word and nothing else, negated or not
+    /// (`=6 mm`, `=-1 in`): what a value box reads as a plain number (section 7).
+    pub fn is_unit_literal(&self) -> bool {
+        let number = match &self.tree.kind {
+            Form::Negate(inner) => &inner.kind,
+            other => other,
+        };
+        matches!(number, Form::Number { unit: Some(_), .. })
+    }
+
     /// The expression's value over `scope` (sections 2.3, 2.4), never rounded; or why it
     /// has none, naming the parameters it read (section 4.3).
     pub fn evaluate<S: Scope + ?Sized>(&self, scope: &S) -> Result<Quantity, Error> {

@@ -8828,7 +8828,11 @@ impl Tab {
         }
         for request in requests {
             let next = match request {
-                Request::Add { token, members } => match NewMembers::of(&members) {
+                Request::Add {
+                    token,
+                    members,
+                    expressions,
+                } => match NewMembers::with_expressions(&members, &expressions) {
                     Ok(members) if !closing => Queued::SketchAdd {
                         serial,
                         sketch: sketch.clone(),

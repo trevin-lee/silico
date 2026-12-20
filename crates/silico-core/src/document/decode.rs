@@ -187,12 +187,8 @@ fn parameter_value(node: Node, kind: ParameterKind, path: &str) -> Result<Parame
         }
     };
     match kind {
-        ParameterKind::Length => {
-            length_value(&node, None, path, StringsReserved::No).map(ParameterValue::Length)
-        }
-        ParameterKind::Angle => {
-            angle_value(&node, None, path, StringsReserved::No).map(ParameterValue::Angle)
-        }
+        ParameterKind::Length => length_value(&node, None, path).map(ParameterValue::Length),
+        ParameterKind::Angle => angle_value(&node, None, path).map(ParameterValue::Angle),
         ParameterKind::Number => Decimal::parse(text)
             .map(ParameterValue::Number)
             .map_err(|e| {
@@ -358,6 +354,14 @@ impl Fields {
                 format!("add {key} to {}", self.what),
             )
         })
+    }
+
+    /// The value of the member `key`, if it's there, left to be taken.
+    fn peek(&self, key: &str) -> Option<&Value> {
+        self.members
+            .iter()
+            .find(|m| m.key == key)
+            .map(|m| &m.value.value)
     }
 
     /// The member `key`, if it's there.
@@ -730,7 +734,7 @@ fn lengths<const N: usize>(
     for (i, (length, item)) in lengths.iter_mut().zip(items).enumerate() {
         let path = format!("{name}.{i}");
         no_expression(feature, &path, item, MEASURED)?;
-        *length = length_value(item, feature, &path, StringsReserved::No)?;
+        *length = length_value(item, feature, &path)?;
     }
     Ok(lengths)
 }
@@ -1575,27 +1579,7 @@ fn length(fields: &mut Fields, key: &str) -> Result<Length, Error> {
 /// [`length`] of `node`, named `parameter`.
 fn feature_length(node: &Node, feature: Option<&str>, parameter: &str) -> Result<Length, Error> {
     expression_string(feature, parameter, node, Field::Length)?;
-    length_value(node, feature, parameter, StringsReserved::No)
-}
-
-/// Whether a field's refusal of a string says strings are reserved for expressions: a
-/// sketch's dimension's, until it takes one (M7.4).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StringsReserved {
-    Yes,
-    No,
-}
-
-impl StringsReserved {
-    /// What its refusal of a string suggests, `write` and its example first.
-    fn suggestion(self, write: String) -> String {
-        match self {
-            StringsReserved::Yes => format!(
-                "{write}: strings are reserved for expressions, which this Silico doesn't read yet"
-            ),
-            StringsReserved::No => write,
-        }
-    }
+    length_value(node, feature, parameter)
 }
 
 /// Why a fingerprint takes no expression (docs/design/m7.0-parameters.md, section 4.1).
@@ -1624,6 +1608,13 @@ fn expression_string(
             format!("write {parameter} as a number"),
         ));
     }
+    Err(string_refused(feature, parameter, node.at, kind))
+}
+
+/// Section 4.1's refusal of a string that doesn't start with `=` at `parameter`, a field of
+/// `kind` that takes an expression, at `at`: the commands', and the Modify box's for text
+/// that's no value ([`crate::sketch_tools::read_typed`]).
+pub(crate) fn string_refused(feature: Option<&str>, parameter: &str, at: At, kind: Field) -> Error {
     let (what, example, expression) = match kind {
         Field::Length => (
             "a length in millimetres",
@@ -1639,13 +1630,13 @@ fn expression_string(
         Field::Count => ("a count", "a whole number, such as 4", "=n * 2"),
         Field::Number => ("a number", "a number, such as 2.5", "=n * 2"),
     };
-    Err(refuse(
+    refuse(
         feature,
         parameter,
-        node.at,
+        at,
         format!("{parameter} is a string, not {what} or an expression"),
         format!("write {example}, or an expression starting with =, such as \"{expression}\""),
-    ))
+    )
 }
 
 /// The refusal of an expression in `parameter`, a field that takes none, for the reason
@@ -1669,12 +1660,7 @@ fn no_expression(
     }
 }
 
-fn length_value(
-    node: &Node,
-    feature: Option<&str>,
-    parameter: &str,
-    reserved: StringsReserved,
-) -> Result<Length, Error> {
+fn length_value(node: &Node, feature: Option<&str>, parameter: &str) -> Result<Length, Error> {
     let Value::Number(text) = &node.value else {
         if let Value::String(_) = &node.value {
             return Err(refuse(
@@ -1682,7 +1668,7 @@ fn length_value(
                 parameter,
                 node.at,
                 format!("{parameter} is a string, not a length in millimetres"),
-                reserved.suggestion(format!("write {parameter} as a number, such as 10.5")),
+                format!("write {parameter} as a number, such as 10.5"),
             ));
         }
         return Err(wrong_kind(
@@ -2241,6 +2227,7 @@ fn coordinate(fields: &mut Fields, key: &str) -> Result<Coordinate, Error> {
     let node = fields.take(key)?;
     let name = fields.name(key);
     let feature = fields.feature();
+    no_expression(feature, &name, &node, STORED)?;
     let Value::Number(text) = &node.value else {
         return Err(wrong_kind(feature, &name, &node, "a number in millimetres"));
     };
@@ -2258,26 +2245,50 @@ fn coordinate(fields: &mut Fields, key: &str) -> Result<Coordinate, Error> {
     })
 }
 
-/// A length inside a sketch, named by its dotted field (`constraints.g4h5j6k7.value`).
+/// A dimension's length, named by its dotted field (`constraints.g4h5j6k7.value`): a driving
+/// dimension's takes an expression, kept apart before it's read ([`super::field::mark`]); a
+/// reference dimension's is the solve's (docs/design/m7.0-parameters.md, sections 3.2, 4.1).
 fn sketch_length(fields: &mut Fields, key: &str) -> Result<Length, Error> {
-    let node = fields.take(key)?;
-    length_value(
-        &node,
-        fields.feature(),
-        &fields.name(key),
-        StringsReserved::Yes,
-    )
+    let node = dimension_value(fields, key, Field::Length)?;
+    length_value(&node, fields.feature(), &fields.name(key))
 }
 
-/// An angle inside a sketch, named by its dotted field (`constraints.g4h5j6k7.value`).
+/// A dimension's angle, as [`sketch_length`] reads a length.
 fn sketch_angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
+    let node = dimension_value(fields, key, Field::Angle)?;
+    angle_value(&node, fields.feature(), &fields.name(key))
+}
+
+/// Why a reference dimension's value takes no expression (section 4.1).
+const REFERENCE: &str = "a reference dimension's value is the solve's";
+
+/// Why a sketch's stored coordinates take no expression (section 4.1).
+const STORED: &str = "a stored coordinate is the solve's, written back at save";
+
+/// A dimension's `value` node, its string refused: an expression left in it, which the reader
+/// keeps apart only in a driving dimension, is a reference dimension's (its `driving` read
+/// first, so a missing or wrong one is refused as itself); any other string, a driving
+/// dimension's by its field's kind and a reference dimension's as the wrong kind.
+fn dimension_value(fields: &mut Fields, key: &str, kind: Field) -> Result<Node, Error> {
     let node = fields.take(key)?;
-    angle_value(
-        &node,
-        fields.feature(),
-        &fields.name(key),
-        StringsReserved::Yes,
-    )
+    let Value::String(text) = &node.value else {
+        return Ok(node);
+    };
+    let (feature, name) = (fields.feature().map(str::to_owned), fields.name(key));
+    let driving = match fields.peek("driving") {
+        Some(Value::Bool(driving)) => *driving,
+        // Missing, or not a boolean: refused as itself, before the value.
+        _ => {
+            boolean(fields, "driving")?;
+            false
+        }
+    };
+    if text.starts_with('=') || !driving {
+        no_expression(feature.as_deref(), &name, &node, REFERENCE)?;
+        return Ok(node);
+    }
+    expression_string(feature.as_deref(), &name, &node, kind)?;
+    Ok(node)
 }
 
 /// A feature's angle that takes an expression, as [`length`] reads a length.
@@ -2285,15 +2296,10 @@ fn angle(fields: &mut Fields, key: &str) -> Result<Angle, Error> {
     let node = fields.take(key)?;
     let (feature, name) = (fields.feature(), fields.name(key));
     expression_string(feature, &name, &node, Field::Angle)?;
-    angle_value(&node, feature, &name, StringsReserved::No)
+    angle_value(&node, feature, &name)
 }
 
-fn angle_value(
-    node: &Node,
-    feature: Option<&str>,
-    name: &str,
-    reserved: StringsReserved,
-) -> Result<Angle, Error> {
+fn angle_value(node: &Node, feature: Option<&str>, name: &str) -> Result<Angle, Error> {
     let Value::Number(text) = &node.value else {
         if let Value::String(_) = &node.value {
             return Err(refuse(
@@ -2301,7 +2307,7 @@ fn angle_value(
                 name,
                 node.at,
                 format!("{name} is a string, not an angle in degrees"),
-                reserved.suggestion(format!("write {name} as a number, such as 45")),
+                format!("write {name} as a number, such as 45"),
             ));
         }
         return Err(wrong_kind(feature, name, node, "an angle in degrees"));

@@ -329,11 +329,28 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
     // Each expression in place of its field's number (docs/design/m7.0-parameters.md,
     // section 3.2).
     for (path, text) in expressions {
-        if let Some(slot) = at_path(&mut out, path) {
+        let written = match operation {
+            Operation::Sketch(sketch) => written_dimension(sketch, path),
+            _ => Some(path.clone()),
+        };
+        if let Some(slot) = written.and_then(|path| at_path(&mut out, &path)) {
             *slot = Out::Str(text);
         }
     }
     out
+}
+
+/// The path, in what the writer writes, of the dimension's value `path` names
+/// (`constraints.<id>.value`): its constraint by its place in the list as written, which
+/// writes the constraints in ID order.
+fn written_dimension(sketch: &Sketch, path: &str) -> Option<String> {
+    let constraint = sketch
+        .constraints
+        .get(super::field::dimension_place(sketch, path)?)?;
+    let place = in_id_order(&sketch.constraints, |c| &c.id)
+        .iter()
+        .position(|written| std::ptr::eq(*written, constraint))?;
+    Some(format!("constraints.{place}.value"))
 }
 
 /// The value at `path` (`extent.length`, `directions.0.count`) in `out`, if it has one: an
@@ -984,10 +1001,32 @@ pub(crate) fn plane_text(plane: &Plane) -> String {
 /// writes them, as its kind (`point`, ...) and its one line of canonical JSON: for an
 /// outline, where an edit to one element changes its line alone.
 pub(crate) fn sketch_elements(sketch: &Sketch) -> Vec<(&'static str, String)> {
-    let (_, lists) = sketch_lists(sketch);
+    sketch_elements_shown(sketch, &|_| None)
+}
+
+/// [`sketch_elements`], each constraint whose place in the list `shown` gives a text for
+/// written with that text in place of its `value`, as it stands: the outline's dimension
+/// driven by an expression, the expression and its value (docs/design/m7.0-parameters.md,
+/// section 6.4).
+pub(crate) fn sketch_elements_shown(
+    sketch: &Sketch,
+    shown: &dyn Fn(usize) -> Option<String>,
+) -> Vec<(&'static str, String)> {
     let mut elements = Vec::new();
-    for (kind, items) in lists {
-        for item in &items {
+    for (kind, items) in sketch_members(sketch) {
+        for (id, mut item) in items {
+            if kind == ElementKind::Constraint
+                && let Some(text) = sketch
+                    .constraints
+                    .iter()
+                    .position(|c| std::ptr::eq(&c.id, id))
+                    .and_then(shown)
+                && let Out::Object(members) = &mut item
+                && let Some((_, value)) = members.iter_mut().find(|(key, _)| *key == "value")
+            {
+                *value = Out::Raw(text);
+            }
+            let item = &item;
             let mut writer = Writer::new(usize::MAX, true);
             // With no limit, writing can't fail: it fails only past its limit.
             let _ = writer.put(item, 0);

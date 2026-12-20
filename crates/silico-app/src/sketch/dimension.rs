@@ -23,7 +23,8 @@ use silico_core::command::sketch::SketchRead;
 use silico_core::command::{Revision, SessionId};
 use silico_core::document::{ElementId, FeatureId, Form};
 use silico_core::sketch_tools::{
-    Offer, OfferChoice, OfferRequest, Placement, PlacementKind, offer, read_typed,
+    Message, Offer, OfferChoice, OfferRequest, Placement, PlacementKind, Typed, TypedField, offer,
+    read_typed,
 };
 
 use super::style::*;
@@ -106,13 +107,36 @@ impl Edited {
     }
 }
 
-/// What a placed dimension's Modify box sends of `text`, typed for the dimension of form
-/// `form`: the `set_field` value of its `value`, as the core's `read_typed` reads it (as
-/// Smart Dimension's own box reads its text), or what it says of the text, refused.
-pub fn edit_value(form: &Form, text: &str) -> Result<silico_core::document::json::Node, String> {
-    read_typed(form, text)
-        .map(|typed| typed.node())
-        .map_err(|message| message.text())
+/// What a placed dimension's Modify box sends of `text`, typed for the dimension
+/// `constraint` of form `form` in the sketch `sketch`, as `read` gives it: the `set_field`
+/// value of its `value`, as the core's `read_typed` reads it (as Smart Dimension's own box
+/// reads its text), a number or an expression; or what it says of the text, refused, or of
+/// a number typed where an expression drives the dimension, which the box doesn't send
+/// (docs/design/m7.0-parameters.md, section 7; its words are M7.8's to settle).
+pub fn edit_value(
+    read: &SketchRead,
+    sketch: &FeatureId,
+    constraint: &ElementId,
+    form: &Form,
+    text: &str,
+) -> Result<silico_core::document::json::Node, String> {
+    let path = format!("constraints.{constraint}.value");
+    let expression = read.expressions.get(constraint).map(String::as_str);
+    // SEAM: the document's parameters reach the app with M7.5's `parameters` read; until
+    // then the box is given none, so a name typed is offered as a new one.
+    let Some(field) = TypedField::dimension(sketch, &path, form, expression, &[]) else {
+        return Err(Message::NotANumber.text());
+    };
+    match read_typed(&field, text).map_err(|message| message.text())? {
+        Typed::NewParameter(name) => Err(Message::NewParameter(name).text()),
+        Typed::Held { expression, .. } => Err(format!(
+            "this dimension is driven by \"{expression}\": type an expression to replace it"
+        )),
+        Typed::SetParameter { name, .. } => Err(format!(
+            "this dimension is {name}: change {name} to change it"
+        )),
+        typed => typed.node().ok_or_else(|| Message::NotANumber.text()),
+    }
 }
 
 /// A dimension's value as the document writes it, and its unit: the Modify box's text when

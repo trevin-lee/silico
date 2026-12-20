@@ -252,6 +252,8 @@ mod session_untitled;
 mod session_workspace;
 #[path = "shared_result_checks.rs"]
 mod shared_result_checks;
+#[path = "sketch_expressions.rs"]
+mod sketch_expressions;
 #[path = "wire_commands.rs"]
 mod wire_commands;
 #[path = "wire_meshes.rs"]

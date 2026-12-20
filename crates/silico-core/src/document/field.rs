@@ -17,11 +17,13 @@ use super::json::{Member, Node, Value};
 use super::model::{
     Document, Feature, HelixExtent, Operation, PadExtent, PocketExtent, TurnExtent,
 };
-use super::parameter::{ExpressionText, Parameter};
+pub(crate) use super::parameter::ExpressionText;
+use super::parameter::Parameter;
 use super::parameter_gate::{self, Known};
 use super::pattern::{LinearDistribution, PolarDistribution};
 use super::plane::PlaneMethod;
 use super::quantity::{Angle, Length, Proportion};
+use super::sketch::{ElementKind, Form, MemberPaths, Sketch, SketchConstraint, member_id};
 use crate::error::{Error, ErrorCode};
 use crate::expr::{Expression, Field, Quantity, Scope, Settled};
 
@@ -79,14 +81,62 @@ const FIELDS: &[(&str, &str, Field)] = &[
     ("helix_cut", "extent.turns", Field::Proportion),
 ];
 
-/// What the field at `path` of a feature of type `type_name` holds, if it takes an
-/// expression.
-pub(crate) fn kind(type_name: &str, path: &str) -> Option<Field> {
+/// What the field at `path` of `operation` holds, if it takes an expression: one of
+/// [`FIELDS`], or a sketch's driving dimension's `value` (section 3.2).
+pub(crate) fn kind(operation: &Operation, path: &str) -> Option<Field> {
+    if let Operation::Sketch(sketch) = operation {
+        return dimension(sketch, path).and_then(|c| dimension_kind(&c.form));
+    }
+    let type_name = operation.type_name();
     FIELDS
         .iter()
         .find(|(of, pattern, _)| *of == type_name && matches(pattern, path))
         .map(|&(_, _, kind)| kind)
 }
+
+/// What a sketch's constraint's `value` holds if it takes an expression: a driving
+/// dimension's length or angle (section 3.2); a reference dimension's value is the solve's.
+fn dimension_kind(form: &Form) -> Option<Field> {
+    match form {
+        Form::Angle { driving: true, .. } => Some(Field::Angle),
+        Form::Length { driving: true, .. }
+        | Form::Distance { driving: true, .. }
+        | Form::DistanceX { driving: true, .. }
+        | Form::DistanceY { driving: true, .. }
+        | Form::PointLineDistance { driving: true, .. }
+        | Form::Radius { driving: true, .. }
+        | Form::Diameter { driving: true, .. } => Some(Field::Length),
+        _ => None,
+    }
+}
+
+/// Which of `sketch`'s constraints `path` (`constraints.<id>.value`, or `constraints.<i>.value`
+/// for one named by its place, [`MemberPaths`]) is the value of, by its place in the list.
+pub(crate) fn dimension_place(sketch: &Sketch, path: &str) -> Option<usize> {
+    let member = path.strip_suffix(".value")?;
+    MemberPaths::of(sketch)
+        .list(ElementKind::Constraint)
+        .iter()
+        .position(|named| named.path == member)
+}
+
+/// The constraint whose `value` `path` is ([`dimension_place`]).
+fn dimension<'s>(sketch: &'s Sketch, path: &str) -> Option<&'s SketchConstraint> {
+    sketch.constraints.get(dimension_place(sketch, path)?)
+}
+
+/// The type words of a sketch's dimensions, whose `value` a driving one takes an expression
+/// in (section 3.2).
+const DIMENSIONS: [&str; 8] = [
+    "length",
+    "distance",
+    "distance_x",
+    "distance_y",
+    "point_line_distance",
+    "angle",
+    "radius",
+    "diameter",
+];
 
 /// Whether `path` is one `pattern` names: segment for segment, `*` an array's place (from 0,
 /// with no leading zero).
@@ -124,6 +174,9 @@ pub(crate) fn stored(text: &str) -> String {
 /// number 0 for the reader, which reads it as the field's number, until the gate works it
 /// out. Any other string is left for the reader to refuse, by the field's kind.
 pub(super) fn mark(type_name: &str, members: &mut [Member]) -> BTreeMap<String, String> {
+    if type_name == "sketch" {
+        return mark_dimensions(members);
+    }
     let mut found = BTreeMap::new();
     for (of, pattern, _) in FIELDS {
         if *of != type_name {
@@ -136,6 +189,52 @@ pub(super) fn mark(type_name: &str, members: &mut [Member]) -> BTreeMap<String, 
         let rest: Vec<&str> = segments.collect();
         if let Some(member) = members.iter_mut().find(|member| member.key == first) {
             mark_in(&mut member.value, &rest, first.to_owned(), &mut found);
+        }
+    }
+    found
+}
+
+/// [`mark`] of a sketch's members: each driving dimension's `value` holding an expression,
+/// by the path the reader names it by (`constraints.<id>.value`, [`MemberPaths`], counted
+/// over every list in the format's order as the reader counts them). A reference
+/// dimension's is left for the reader to refuse: its value is the solve's.
+fn mark_dimensions(members: &mut [Member]) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut paths = MemberPaths::default();
+    for kind in ElementKind::ALL {
+        let Some(list) = members.iter_mut().find(|member| member.key == kind.list()) else {
+            continue;
+        };
+        let Value::Array(items) = &mut list.value.value else {
+            continue;
+        };
+        for (i, item) in items.iter_mut().enumerate() {
+            let named = paths.next(kind, i, member_id(item).as_ref());
+            if kind != ElementKind::Constraint {
+                continue;
+            }
+            let Value::Object(fields) = &mut item.value else {
+                continue;
+            };
+            let is = |key: &str, want: &Value| {
+                fields
+                    .iter()
+                    .any(|field| field.key == key && field.value.value == *want)
+            };
+            let dimension = DIMENSIONS
+                .iter()
+                .any(|word| is("type", &Value::String((*word).to_owned())));
+            if !dimension || !is("driving", &Value::Bool(true)) {
+                continue;
+            }
+            if let Some(value) = fields.iter_mut().find(|field| field.key == "value") {
+                mark_in(
+                    &mut value.value,
+                    &[],
+                    format!("{}.value", named.path),
+                    &mut found,
+                );
+            }
         }
     }
     found
@@ -375,6 +474,52 @@ fn slot<'a>(operation: &'a mut Operation, path: &str) -> Option<Slot<'a>> {
             ("method.at", PlaneMethod::NormalToEdge { at, .. }) => P(at),
             _ => return None,
         },
+        Operation::Sketch(sketch) => {
+            let place = dimension_place(sketch, path)?;
+            match &mut sketch.constraints.get_mut(place)?.form {
+                Form::Angle {
+                    value,
+                    driving: true,
+                    ..
+                } => A(value),
+                Form::Length {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::Distance {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::DistanceX {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::DistanceY {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::PointLineDistance {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::Radius {
+                    value,
+                    driving: true,
+                    ..
+                }
+                | Form::Diameter {
+                    value,
+                    driving: true,
+                    ..
+                } => L(value),
+                _ => return None,
+            }
+        }
         Operation::Helix { extent, .. } | Operation::HelixCut { extent, .. } => {
             match (path, extent) {
                 (
@@ -613,7 +758,7 @@ fn names(parameters: &[Parameter]) -> Vec<&str> {
 /// `scope` (sections 2.7, 4.3).
 fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Outcome {
     let type_name = feature.operation.type_name();
-    let Some(kind) = kind(type_name, path) else {
+    let Some(kind) = kind(&feature.operation, path) else {
         // The reader keeps expressions only for fields that take one.
         return Outcome::Refused(
             Error::new(
