@@ -2385,7 +2385,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2413,7 +2413,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2442,7 +2442,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2471,7 +2471,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2503,7 +2503,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2598,7 +2598,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Angle"
+                "$ref": "#/$defs/AngleField"
               }
             },
             "required": [
@@ -2624,7 +2624,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -2649,7 +2649,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [

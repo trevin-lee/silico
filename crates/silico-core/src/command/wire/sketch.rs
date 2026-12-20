@@ -188,7 +188,7 @@ pub struct SketchResultSchema {
     /// Each arc, by ID, as the document writes it.
     pub arcs: Vec<SketchArcReadSchema>,
     /// Each constraint, by ID, as the document writes it, a reference dimension's value as
-    /// the solve measured it.
+    /// the solve measured it. A dimension driven by an expression gives `value` as its rounded value, as the solve took it, and the expression in `expression`.
     pub constraints: Vec<SketchConstraintReadSchema>,
     /// The profile's regions, as the profile finds them from the solved curves that aren't
     /// construction geometry (each a face a pad, pocket, revolve, or groove of the sketch
@@ -314,7 +314,9 @@ impl JsonSchema for SketchConstraintReadSchema {
                 serde_json::Value::String(
                     "A constraint, as the document writes it (its ID, its type, and its \
                      form's fields, a reference dimension's value as the solve measured it), \
-                     with its state."
+                     with its state. A dimension driven by an expression gives `value` as its \
+                     rounded value, as the solve took it, and the expression in \
+                     `expression`; any other dimension's `expression` is null."
                         .to_owned(),
                 ),
             );
@@ -364,7 +366,7 @@ impl JsonSchema for ExpressionOrNull {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let expression = generator.subschema_for::<crate::document::field::ExpressionText>();
         schemars::json_schema!({
-            "description": "The expression the document holds for the dimension's value, or null for a number.",
+            "description": "The expression the document holds for `value`, or null where it holds a number.",
             "oneOf": [expression, {"type": "null"}]
         })
     }
