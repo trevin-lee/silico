@@ -83,6 +83,14 @@ pub(super) fn in_id_order<T>(items: &[T], id: impl Fn(&T) -> &ElementId) -> Vec<
     sorted
 }
 
+/// The places in `items` of [`in_id_order`]'s items, in its order: each item's place in the
+/// list as held, in the order the list is written.
+pub(super) fn id_order<T>(items: &[T], id: impl Fn(&T) -> &ElementId) -> Vec<usize> {
+    let mut sorted: Vec<usize> = (0..items.len()).collect();
+    sorted.sort_by(|&a, &b| items.get(a).map(&id).cmp(&items.get(b).map(&id)));
+    sorted
+}
+
 /// The dotted paths of a sketch's members, as every error's `parameter` names them
 /// (docs/design/m4.1-command-api.md, *Paths to a field* and decision 15): a member of a
 /// list of objects that have an `id` (a sketch's points, lines, circles, arcs, and
@@ -702,6 +710,14 @@ pub struct SketchConstraint {
     pub form: Form,
 }
 
+/// A dimension's `value` ([`Form::value_mut`]): an angle's, or every other dimension's
+/// length.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DimensionValue<'a> {
+    Length(&'a mut Length),
+    Angle(&'a mut Angle),
+}
+
 /// Which side of a line, facing from its start (`from`) to its end (`to`); for an axis,
 /// facing along it (+x, +y).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
@@ -1063,6 +1079,23 @@ impl Form {
             | Form::Angle { driving, .. }
             | Form::Radius { driving, .. }
             | Form::Diameter { driving, .. } => Some(driving),
+            _ => None,
+        }
+    }
+
+    /// A dimension's `value`, to read or set: a length, or an angle's; none for a relation.
+    /// With [`Form::driving`], the one list of the dimension forms every expression's place
+    /// is found by (docs/design/m7.0-parameters.md, section 3.2).
+    pub fn value_mut(&mut self) -> Option<DimensionValue<'_>> {
+        match self {
+            Form::Angle { value, .. } => Some(DimensionValue::Angle(value)),
+            Form::Length { value, .. }
+            | Form::Distance { value, .. }
+            | Form::DistanceX { value, .. }
+            | Form::DistanceY { value, .. }
+            | Form::PointLineDistance { value, .. }
+            | Form::Radius { value, .. }
+            | Form::Diameter { value, .. } => Some(DimensionValue::Length(value)),
             _ => None,
         }
     }

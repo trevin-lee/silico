@@ -156,12 +156,12 @@ fn expressions_of(model: &Model, id: &FeatureId, sketch: &Sketch) -> BTreeMap<El
     let Some(feature) = model.document().features.iter().find(|f| f.id == *id) else {
         return BTreeMap::new();
     };
+    let places = crate::document::field::DimensionPlaces::of(sketch);
     feature
         .expressions
         .iter()
         .filter_map(|(path, text)| {
-            let place = crate::document::field::dimension_place(sketch, path)?;
-            let constraint = sketch.constraints.get(place)?;
+            let constraint = sketch.constraints.get(places.place(path)?)?;
             Some((constraint.id.clone(), text.clone()))
         })
         .collect()

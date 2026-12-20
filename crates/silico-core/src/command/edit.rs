@@ -1379,23 +1379,17 @@ pub(super) fn sketch_add(
 /// m7.0-parameters.md, sections 3.2 and 4.3), and the add's result is never written with
 /// this value.
 fn held_for_the_gate(members: &mut sketch_edit::Members, expressions: &BTreeMap<String, String>) {
-    use crate::document::{Angle, Form, Length};
+    use crate::document::{Angle, DimensionValue, Length};
     const MM: Length = Length::from_nm(1_000_000);
     const DEGREE: Angle = Angle::from_ndeg(1_000_000_000);
     for constraint in &mut members.constraints {
         if !expressions.contains_key(&format!("constraints.{}.value", constraint.id)) {
             continue;
         }
-        match &mut constraint.form {
-            Form::Angle { value, .. } => *value = DEGREE,
-            Form::Length { value, .. }
-            | Form::Distance { value, .. }
-            | Form::DistanceX { value, .. }
-            | Form::DistanceY { value, .. }
-            | Form::PointLineDistance { value, .. }
-            | Form::Radius { value, .. }
-            | Form::Diameter { value, .. } => *value = MM,
-            _ => {}
+        match constraint.form.value_mut() {
+            Some(DimensionValue::Length(value)) => *value = MM,
+            Some(DimensionValue::Angle(value)) => *value = DEGREE,
+            None => {}
         }
     }
 }
@@ -1446,10 +1440,10 @@ pub(super) fn sketch_replaced(
 /// so none is kept for a value the sketch no longer has (docs/design/m7.0-parameters.md,
 /// section 3.2).
 fn kept_dimensions(feature: &mut Feature) {
-    let operation = &feature.operation;
+    let fields = document::field::Fields::of(&feature.operation);
     feature
         .expressions
-        .retain(|path, _| document::field::kind(operation, path).is_some());
+        .retain(|path, _| fields.kind(path).is_some());
 }
 
 /// What a split or a trim did (docs/design/m5.0-app.md, section 7, `sketch_split` and

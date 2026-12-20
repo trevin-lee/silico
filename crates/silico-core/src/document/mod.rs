@@ -70,9 +70,9 @@ pub use quantity::{
 pub(crate) use reach::changed as changed_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
 pub use sketch::{
-    AxisToken, CONSTRAINT_TYPES, Coordinate, Direction, ElementId, ElementKind, FacePlane,
-    FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc, SketchCircle,
-    SketchConstraint, SketchLine, SketchPoint, TangentSide,
+    AxisToken, CONSTRAINT_TYPES, Coordinate, DimensionValue, Direction, ElementId, ElementKind,
+    FacePlane, FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc,
+    SketchCircle, SketchConstraint, SketchLine, SketchPoint, TangentSide,
 };
 pub(crate) use sketch::{MemberPaths, member_id};
 pub(crate) use sketch_gate::{

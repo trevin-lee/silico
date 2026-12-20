@@ -23,7 +23,7 @@ use super::pattern::{
 use super::plane::PlaneMethod;
 use super::quantity::{Angle, Length};
 use super::sketch::{
-    Coordinate, ElementId, ElementKind, Form, Plane, Reference, Sketch, SketchConstraint,
+    Coordinate, ElementId, ElementKind, Form, Plane, Reference, Sketch, SketchConstraint, id_order,
     in_id_order,
 };
 
@@ -328,10 +328,22 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
     let mut out = Out::Object(members);
     // Each expression in place of its field's number (docs/design/m7.0-parameters.md,
     // section 3.2).
+    let written_places = match operation {
+        Operation::Sketch(sketch) if !expressions.is_empty() => Some((
+            super::field::DimensionPlaces::of(sketch),
+            written_places(&sketch.constraints, |c| &c.id),
+        )),
+        _ => None,
+    };
     for (path, text) in expressions {
-        let written = match operation {
-            Operation::Sketch(sketch) => written_dimension(sketch, path),
-            _ => Some(path.clone()),
+        let written = match &written_places {
+            // A dimension's value, by its constraint's place in the list as written, which
+            // writes the constraints in ID order.
+            Some((places, written_at)) => places
+                .place(path)
+                .and_then(|place| written_at.get(place))
+                .map(|at| format!("constraints.{at}.value")),
+            None => Some(path.clone()),
         };
         if let Some(slot) = written.and_then(|path| at_path(&mut out, &path)) {
             *slot = Out::Str(text);
@@ -340,17 +352,16 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
     out
 }
 
-/// The path, in what the writer writes, of the dimension's value `path` names
-/// (`constraints.<id>.value`): its constraint by its place in the list as written, which
-/// writes the constraints in ID order.
-fn written_dimension(sketch: &Sketch, path: &str) -> Option<String> {
-    let constraint = sketch
-        .constraints
-        .get(super::field::dimension_place(sketch, path)?)?;
-    let place = in_id_order(&sketch.constraints, |c| &c.id)
-        .iter()
-        .position(|written| std::ptr::eq(*written, constraint))?;
-    Some(format!("constraints.{place}.value"))
+/// Where each of `items` is written, by its place in the list as held: its place in ID
+/// order, as [`in_id_order`] writes the list.
+fn written_places<T>(items: &[T], id: impl Fn(&T) -> &ElementId) -> Vec<usize> {
+    let mut written_at = vec![0; items.len()];
+    for (at, held) in id_order(items, id).into_iter().enumerate() {
+        if let Some(slot) = written_at.get_mut(held) {
+            *slot = at;
+        }
+    }
+    written_at
 }
 
 /// The value at `path` (`extent.length`, `directions.0.count`) in `out`, if it has one: an
@@ -1001,7 +1012,7 @@ pub(crate) fn plane_text(plane: &Plane) -> String {
 /// writes them, as its kind (`point`, ...) and its one line of canonical JSON: for an
 /// outline, where an edit to one element changes its line alone.
 pub(crate) fn sketch_elements(sketch: &Sketch) -> Vec<(&'static str, String)> {
-    sketch_elements_shown(sketch, &|_| None)
+    sketch_elements_shown(sketch, None)
 }
 
 /// [`sketch_elements`], each constraint whose place in the list `shown` gives a text for
@@ -1010,17 +1021,19 @@ pub(crate) fn sketch_elements(sketch: &Sketch) -> Vec<(&'static str, String)> {
 /// section 6.4).
 pub(crate) fn sketch_elements_shown(
     sketch: &Sketch,
-    shown: &dyn Fn(usize) -> Option<String>,
+    shown: Option<&dyn Fn(usize) -> Option<String>>,
 ) -> Vec<(&'static str, String)> {
     let mut elements = Vec::new();
+    // Each constraint's place in the list as held, in the order written (ID order).
+    let held_places = match shown {
+        Some(_) => id_order(&sketch.constraints, |c| &c.id),
+        None => Vec::new(),
+    };
     for (kind, items) in sketch_members(sketch) {
-        for (id, mut item) in items {
+        for (written, (_, mut item)) in items.into_iter().enumerate() {
             if kind == ElementKind::Constraint
-                && let Some(text) = sketch
-                    .constraints
-                    .iter()
-                    .position(|c| std::ptr::eq(&c.id, id))
-                    .and_then(shown)
+                && let Some(shown) = shown
+                && let Some(text) = held_places.get(written).copied().and_then(shown)
                 && let Out::Object(members) = &mut item
                 && let Some((_, value)) = members.iter_mut().find(|(key, _)| *key == "value")
             {

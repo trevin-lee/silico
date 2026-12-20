@@ -667,7 +667,7 @@ pub fn outline(document: &Document) -> String {
                     .contains_key(&path)
                     .then(|| shown(&path, String::new()))
             };
-            for (kind, text) in document::sketch_elements_shown(sketch, &dimension) {
+            for (kind, text) in document::sketch_elements_shown(sketch, Some(&dimension)) {
                 let _ = writeln!(out, "  {kind} {text}");
             }
         }

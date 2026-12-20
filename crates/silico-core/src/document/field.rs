@@ -23,7 +23,7 @@ use super::parameter_gate::{self, Known};
 use super::pattern::{LinearDistribution, PolarDistribution};
 use super::plane::PlaneMethod;
 use super::quantity::{Angle, Length, Proportion};
-use super::sketch::{ElementKind, Form, MemberPaths, Sketch, SketchConstraint, member_id};
+use super::sketch::{DimensionValue, ElementKind, Form, MemberPaths, Sketch, member_id};
 use crate::error::{Error, ErrorCode};
 use crate::expr::{Expression, Field, Quantity, Scope, Settled};
 
@@ -82,47 +82,82 @@ const FIELDS: &[(&str, &str, Field)] = &[
 ];
 
 /// What the field at `path` of `operation` holds, if it takes an expression: one of
-/// [`FIELDS`], or a sketch's driving dimension's `value` (section 3.2).
+/// [`FIELDS`], or a sketch's driving dimension's `value` (section 3.2). For many paths of one
+/// operation, [`Fields`] finds each without working out its sketch's paths again.
 pub(crate) fn kind(operation: &Operation, path: &str) -> Option<Field> {
-    if let Operation::Sketch(sketch) = operation {
-        return dimension(sketch, path).and_then(|c| dimension_kind(&c.form));
+    Fields::of(operation).kind(path)
+}
+
+/// One operation's fields that take an expression, each found by its path: a sketch's
+/// dimensions by their places, worked out once ([`DimensionPlaces`]), so finding each of a
+/// sketch's expressions costs a lookup, never a walk of the sketch.
+pub(crate) struct Fields<'o> {
+    operation: &'o Operation,
+    places: Option<DimensionPlaces>,
+}
+
+impl<'o> Fields<'o> {
+    pub(crate) fn of(operation: &'o Operation) -> Self {
+        let places = match operation {
+            Operation::Sketch(sketch) => Some(DimensionPlaces::of(sketch)),
+            _ => None,
+        };
+        Fields { operation, places }
     }
-    let type_name = operation.type_name();
-    FIELDS
-        .iter()
-        .find(|(of, pattern, _)| *of == type_name && matches(pattern, path))
-        .map(|&(_, _, kind)| kind)
+
+    /// What the field at `path` holds, if it takes an expression ([`kind`]).
+    pub(crate) fn kind(&self, path: &str) -> Option<Field> {
+        if let (Operation::Sketch(sketch), Some(places)) = (self.operation, &self.places) {
+            return sketch
+                .constraints
+                .get(places.place(path)?)
+                .and_then(|c| dimension_kind(&c.form));
+        }
+        let type_name = self.operation.type_name();
+        FIELDS
+            .iter()
+            .find(|(of, pattern, _)| *of == type_name && matches(pattern, path))
+            .map(|&(_, _, kind)| kind)
+    }
+
+    /// The sketch's dimension places, for a sketch.
+    pub(crate) fn places(&self) -> Option<&DimensionPlaces> {
+        self.places.as_ref()
+    }
 }
 
 /// What a sketch's constraint's `value` holds if it takes an expression: a driving
 /// dimension's length or angle (section 3.2); a reference dimension's value is the solve's.
+/// The forms that are dimensions are [`Form::driving`]'s.
 fn dimension_kind(form: &Form) -> Option<Field> {
-    match form {
-        Form::Angle { driving: true, .. } => Some(Field::Angle),
-        Form::Length { driving: true, .. }
-        | Form::Distance { driving: true, .. }
-        | Form::DistanceX { driving: true, .. }
-        | Form::DistanceY { driving: true, .. }
-        | Form::PointLineDistance { driving: true, .. }
-        | Form::Radius { driving: true, .. }
-        | Form::Diameter { driving: true, .. } => Some(Field::Length),
+    match (form.driving(), form) {
+        (Some(true), Form::Angle { .. }) => Some(Field::Angle),
+        (Some(true), _) => Some(Field::Length),
         _ => None,
     }
 }
 
-/// Which of `sketch`'s constraints `path` (`constraints.<id>.value`, or `constraints.<i>.value`
-/// for one named by its place, [`MemberPaths`]) is the value of, by its place in the list.
-pub(crate) fn dimension_place(sketch: &Sketch, path: &str) -> Option<usize> {
-    let member = path.strip_suffix(".value")?;
-    MemberPaths::of(sketch)
-        .list(ElementKind::Constraint)
-        .iter()
-        .position(|named| named.path == member)
-}
+/// Where each of a sketch's constraints' `value` is in its list, by the value's path
+/// (`constraints.<id>.value`, or `constraints.<i>.value` for one named by its place,
+/// [`MemberPaths`]): the sketch's paths worked out once, each then a lookup.
+pub(crate) struct DimensionPlaces(BTreeMap<String, usize>);
 
-/// The constraint whose `value` `path` is ([`dimension_place`]).
-fn dimension<'s>(sketch: &'s Sketch, path: &str) -> Option<&'s SketchConstraint> {
-    sketch.constraints.get(dimension_place(sketch, path)?)
+impl DimensionPlaces {
+    pub(crate) fn of(sketch: &Sketch) -> Self {
+        DimensionPlaces(
+            MemberPaths::of(sketch)
+                .list(ElementKind::Constraint)
+                .iter()
+                .enumerate()
+                .map(|(place, named)| (format!("{}.value", named.path), place))
+                .collect(),
+        )
+    }
+
+    /// The place of the constraint whose `value` `path` is.
+    pub(crate) fn place(&self, path: &str) -> Option<usize> {
+        self.0.get(path).copied()
+    }
 }
 
 /// The type words of a sketch's dimensions, whose `value` a driving one takes an expression
@@ -291,8 +326,15 @@ impl std::fmt::Display for Held {
 
 /// The field at `path` of `operation` set to `value`, if it has that field and the field
 /// is of `value`'s kind: whether it was.
-pub(crate) fn set(operation: &mut Operation, path: &str, value: Held) -> bool {
-    match (slot(operation, path), value) {
+/// `places` is the operation's sketch's ([`DimensionPlaces`]), if it's a sketch whose places
+/// were worked out already; they're worked out here if not.
+pub(crate) fn set(
+    operation: &mut Operation,
+    path: &str,
+    value: Held,
+    places: Option<&DimensionPlaces>,
+) -> bool {
+    match (slot(operation, path, places), value) {
         (Some(Slot::Length(field)), Held::Length(value)) => *field = value,
         (Some(Slot::Angle(field)), Held::Angle(value)) => *field = value,
         (Some(Slot::Proportion(field)), Held::Proportion(value)) => *field = value,
@@ -309,9 +351,10 @@ pub(crate) fn unset<'a>(
     operation: &Operation,
     expressions: impl IntoIterator<Item = &'a String>,
 ) -> Operation {
+    let places = sketch_places(operation);
     let mut operation = operation.clone();
     for path in expressions {
-        match slot(&mut operation, path) {
+        match slot(&mut operation, path, places.as_ref()) {
             Some(Slot::Length(field)) => *field = Length::default(),
             Some(Slot::Angle(field)) => *field = Angle::default(),
             Some(Slot::Proportion(field)) => *field = Proportion::default(),
@@ -330,9 +373,22 @@ enum Slot<'a> {
     Count(&'a mut u32),
 }
 
+/// The places of `operation`'s dimensions, if it's a sketch ([`DimensionPlaces`]).
+fn sketch_places(operation: &Operation) -> Option<DimensionPlaces> {
+    match operation {
+        Operation::Sketch(sketch) => Some(DimensionPlaces::of(sketch)),
+        _ => None,
+    }
+}
+
 /// The field at `path` of `operation`, if it's one that takes an expression ([`FIELDS`])
-/// and the operation has it in the form it's in.
-fn slot<'a>(operation: &'a mut Operation, path: &str) -> Option<Slot<'a>> {
+/// and the operation has it in the form it's in: a sketch's dimension found in `places`, its
+/// sketch's, or in places worked out here if there are none.
+fn slot<'a>(
+    operation: &'a mut Operation,
+    path: &str,
+    places: Option<&DimensionPlaces>,
+) -> Option<Slot<'a>> {
     use Slot::{Angle as A, Count as C, Length as L, Proportion as P};
     let position = |position: &'a mut [Length; 3], path: &str| {
         let i: usize = path.strip_prefix("position.")?.parse().ok()?;
@@ -475,49 +531,17 @@ fn slot<'a>(operation: &'a mut Operation, path: &str) -> Option<Slot<'a>> {
             _ => return None,
         },
         Operation::Sketch(sketch) => {
-            let place = dimension_place(sketch, path)?;
-            match &mut sketch.constraints.get_mut(place)?.form {
-                Form::Angle {
-                    value,
-                    driving: true,
-                    ..
-                } => A(value),
-                Form::Length {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::Distance {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::DistanceX {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::DistanceY {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::PointLineDistance {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::Radius {
-                    value,
-                    driving: true,
-                    ..
-                }
-                | Form::Diameter {
-                    value,
-                    driving: true,
-                    ..
-                } => L(value),
-                _ => return None,
+            let place = match places {
+                Some(places) => places.place(path)?,
+                None => DimensionPlaces::of(sketch).place(path)?,
+            };
+            let form = &mut sketch.constraints.get_mut(place)?.form;
+            if form.driving() != Some(true) {
+                return None;
+            }
+            match form.value_mut()? {
+                DimensionValue::Length(value) => L(value),
+                DimensionValue::Angle(value) => A(value),
             }
         }
         Operation::Helix { extent, .. } | Operation::HelixCut { extent, .. } => {
@@ -675,10 +699,14 @@ pub(crate) fn settle(document: &Document, scope: &Values<'_>) -> Vec<Vec<(String
         .features
         .iter()
         .map(|feature| {
+            if feature.expressions.is_empty() {
+                return Vec::new();
+            }
+            let fields = Fields::of(&feature.operation);
             feature
                 .expressions
                 .iter()
-                .map(|(path, text)| (path.clone(), outcome(feature, path, text, scope)))
+                .map(|(path, text)| (path.clone(), outcome(feature, &fields, path, text, scope)))
                 .collect()
         })
         .collect()
@@ -729,9 +757,13 @@ pub(crate) fn substituted(
     }
     let mut features = features.to_vec();
     for (feature, outcomes) in features.iter_mut().zip(outcomes.iter_mut()) {
+        if outcomes.is_empty() {
+            continue;
+        }
+        let places = sketch_places(&feature.operation);
         for (path, outcome) in outcomes.iter_mut() {
             if let Outcome::Settled { value, .. } = outcome
-                && !set(&mut feature.operation, path, *value)
+                && !set(&mut feature.operation, path, *value, places.as_ref())
             {
                 let type_name = feature.operation.type_name();
                 *outcome = Outcome::Refused(
@@ -756,9 +788,15 @@ fn names(parameters: &[Parameter]) -> Vec<&str> {
 
 /// What `text`, the expression `feature` keeps for its field at `path`, comes to over
 /// `scope` (sections 2.7, 4.3).
-fn outcome(feature: &Feature, path: &str, text: &str, scope: &Values<'_>) -> Outcome {
+fn outcome(
+    feature: &Feature,
+    fields: &Fields<'_>,
+    path: &str,
+    text: &str,
+    scope: &Values<'_>,
+) -> Outcome {
     let type_name = feature.operation.type_name();
-    let Some(kind) = kind(&feature.operation, path) else {
+    let Some(kind) = fields.kind(path) else {
         // The reader keeps expressions only for fields that take one.
         return Outcome::Refused(
             Error::new(
