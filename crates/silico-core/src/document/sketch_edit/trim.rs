@@ -27,6 +27,10 @@ use crate::{Error, ErrorCode};
 pub struct Trim {
     pub edited: Edited,
     pub pieces: Vec<ElementId>,
+    /// Each constraint copied to the second piece (§4, item 9), by its new ID, with the
+    /// constraint it was copied from, in the order they were added: so a copied dimension
+    /// can keep its original's expression, as FreeCAD's trim keeps it (`3a6c095194`).
+    pub copied: Vec<(ElementId, ElementId)>,
 }
 
 /// Trims `curve` back to the cuts either side of `pick`'s projection onto it, removing the
@@ -167,6 +171,7 @@ pub fn trim_with(
         return Ok(Trim {
             edited,
             pieces: Vec::new(),
+            copied: Vec::new(),
         });
     };
     let original = Original::of(sketch, curve)?;
@@ -374,6 +379,7 @@ pub fn trim_with(
         }
     }
     // The copies for the second piece, then the new ends' ons.
+    let mut copied = Vec::new();
     if let Some(second) = &second {
         let to = Reference::Element(second.clone());
         for copy in &copies {
@@ -389,6 +395,7 @@ pub fn trim_with(
                 form,
             });
             kinds.insert(id.clone(), ElementKind::Constraint);
+            copied.push((id.clone(), copy.id.clone()));
             added.push(id);
         }
     }
@@ -452,6 +459,7 @@ pub fn trim_with(
             removed: ordered(&before, removed),
         },
         pieces,
+        copied,
     })
 }
 

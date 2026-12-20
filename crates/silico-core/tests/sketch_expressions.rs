@@ -328,6 +328,11 @@ struct Opened {
 
 /// A session of the sketch with `constraints`, `w` 40, the model rebuilt.
 fn opened(constraints: &str) -> Opened {
+    opened_text(&text(&[W], &sketch(constraints)))
+}
+
+/// A session of the document `text`, the model rebuilt.
+fn opened_text(text: &str) -> Opened {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().join("secret");
     let kernel = Arc::new(FakeKernel::new(2).unwrap());
@@ -338,7 +343,7 @@ fn opened(constraints: &str) -> Opened {
         move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
     );
     let path = dir.path().join("a.silico");
-    std::fs::write(&path, text(&[W], &sketch(constraints))).unwrap();
+    std::fs::write(&path, text).unwrap();
     let id = answer(sessions.open(&path, false)).session.unwrap().id;
     answer(sessions.check(&id, CheckModel::Current { fresh: false }));
     Opened {
@@ -549,6 +554,76 @@ fn a_dimension_added_with_an_expression_is_judged_by_its_expressions_value_alone
         "{error:?}"
     );
     assert_eq!(f.file(), before);
+}
+
+#[test]
+fn a_trims_angle_copied_to_its_second_piece_keeps_its_expression() {
+    // FreeCAD 1.1.3's trim (`3a6c095194`, "Fix loss of expression on trim"): every
+    // constraint derived for a piece takes its original's expression, and an angle goes to
+    // every piece (`deriveConstraintsForPieces`, `transferToAll`). The line na000001, (0, 0)
+    // to (40, 0), crossed by the vertical cutters na000002 at x 10 and na000003 at x 30, at
+    // the angle "=t" (t 90°) to na000002, trimmed at (20, 0): two pieces, the first keeping
+    // na000001 (`7d8a8b7cc8`), (0, 0) to (10, 0), the second new, (30, 0) to (40, 0); the
+    // angle kept on the first, and copied to the second under a new ID, both "=t".
+    let point = |id: &str, x: i32, y: i32| {
+        format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
+    };
+    let line = |id: &str, from: &str, to: &str| {
+        format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": false}}"#)
+    };
+    let points = [
+        point("pa000001", 0, 0),
+        point("pa000002", 40, 0),
+        point("pa000003", 10, -10),
+        point("pa000004", 10, 10),
+        point("pa000005", 30, -10),
+        point("pa000006", 30, 10),
+    ]
+    .join(", ");
+    let lines = [
+        line("na000001", "pa000001", "pa000002"),
+        line("na000002", "pa000003", "pa000004"),
+        line("na000003", "pa000005", "pa000006"),
+    ]
+    .join(", ");
+    let sketch = format!(
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{points}], "lines": [{lines}], "circles": [], "arcs": [], "constraints": [{{"id": "kb000001", "type": "angle", "a": "na000001", "b": "na000002", "value": "=t", "driving": true}}]}}"#
+    );
+    let f = opened_text(&text(
+        &[r#"{"name": "t", "kind": "angle", "value": 90}"#],
+        &sketch,
+    ));
+    let cut = answer(f.sessions.sketch_trim(
+        &f.id,
+        f.revision(),
+        FeatureId::new("s0000001").unwrap(),
+        document::ElementId::new("na000001").unwrap(),
+        [20.0, 0.0],
+        None,
+    ))
+    .result
+    .unwrap();
+    assert_eq!(cut.pieces.len(), 2, "{cut:?}");
+    assert_eq!(cut.pieces[0].as_str(), "na000001");
+    let second = cut.pieces[1].as_str();
+    let file = f.file();
+    assert_eq!(file.matches(r#""type": "angle""#).count(), 2, "{file}");
+    assert!(
+        file.contains(r#"{"id": "kb000001", "type": "angle", "a": "na000001", "b": "na000002", "value": "=t", "driving": true}"#),
+        "{file}"
+    );
+    let copy = format!(
+        r#", "type": "angle", "a": "{second}", "b": "na000002", "value": "=t", "driving": true}}"#
+    );
+    assert!(file.contains(&copy), "{file}");
+    // The read gives both at 90, from "=t".
+    let read = f.read();
+    assert_eq!(
+        read.matches(r#""value": 90, "driving": true, "expression": "=t""#)
+            .count(),
+        2,
+        "{read}"
+    );
 }
 
 #[test]

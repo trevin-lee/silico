@@ -1502,11 +1502,22 @@ pub(super) fn sketch_trim(
     pick: [f64; 2],
     ids: sketch_edit::NewIds<'_>,
 ) -> Result<(Cut, Option<Candidate>), Problems> {
-    let (index, _, sketch) = sketch_of(document, id)?;
+    let (index, feature, sketch) = sketch_of(document, id)?;
     let trim = sketch_edit::trim_with(sketch, curve, pick, ids).map_err(|e| one(id, e))?;
     let references = referencing(document, id, sketch, curve);
-    let (changes, candidate) =
-        sketch_edited(document, index, sketch, trim.edited, BTreeMap::new())?;
+    // A dimension copied to the second piece keeps its original's expression, as FreeCAD's
+    // trim keeps it (`3a6c095194`), so both pieces follow the parameter.
+    let copied = trim
+        .copied
+        .iter()
+        .filter_map(|(copy, original)| {
+            let text = feature
+                .expressions
+                .get(&format!("constraints.{original}.value"))?;
+            Some((format!("constraints.{copy}.value"), text.clone()))
+        })
+        .collect();
+    let (changes, candidate) = sketch_edited(document, index, sketch, trim.edited, copied)?;
     Ok((
         Cut {
             changes,
