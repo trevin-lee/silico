@@ -942,3 +942,25 @@ crates/silico-core/src/loft.rs | seg | replace > with >= | #747
 crates/silico-core/src/loft.rs | sent | replace > with >= | #747
 crates/silico-core/src/loft.rs | sent | replace > with >= | #747
 crates/silico-core/src/loft.rs | least_rotation | replace < with <= | #747
+# Equivalent (#NNN): the milestone mutants' m06. `loft_sections::read`'s one caller, the
+# rebuild, gives it one input for each of the loft's sections, and the loft's naming one
+# section for each of them, so their count n is the gate's: 2 or more, and 3 or more where
+# `closed`. `read`'s two `closed && n > 2` as `>=` differ only at a closed loft of two
+# sections. `Namer::wall`'s `last > 0` as `>=` (last = n − 1) differs only at n ≤ 1.
+crates/silico-core/src/loft_sections.rs | read | replace > with >= | #NNN
+crates/silico-core/src/loft_sections.rs | read | replace > with >= | #NNN
+crates/silico-core/src/naming/build/loft.rs | Namer<'a>::wall | replace > with >= | #NNN
+# `reach`'s `top + f64::from(half) * PI` as `top - …`, for half from −8 to 8: h·π and
+# (−h)·π are exact negatives and top − x is top + (−x) exactly, so the mutant's t at h is
+# the original's at −h, bit for bit, with the same sign (h and −h alike odd or even). The
+# same values are taken in another order, into a least and greatest by `min` and `max`,
+# which order changes only in a zero's sign, and `read` only compares them (`abs() <=`,
+# `>`, `<`), where ±0 are alike.
+crates/silico-core/src/loft_sections.rs | reach | replace + with - | #NNN
+# `ElementMap::loft`'s `k > walk.section` as `>=`: k is a point section's (only a point
+# section's part is `Part::Apex`) and `walk.section` a section a wall has an edge on (only
+# a face section's parts are `Part::Edge`), so they're never equal.
+crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with >= | #NNN
+# `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
+# the arm before takes `Outer`, so the guard is true wherever it's asked.
+crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #NNN
