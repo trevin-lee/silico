@@ -1365,10 +1365,39 @@ pub(super) fn sketch_add(
     members: NewMembers,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, feature, sketch) = sketch_of(document, id)?;
-    let (members, expressions) = read_members(index, feature, members)?;
+    let (mut members, expressions) = read_members(index, feature, members)?;
+    held_for_the_gate(&mut members, &expressions);
     let edited = sketch_edit::add(sketch, &members).map_err(|refused| of_sketch(id, refused))?;
     let (changes, candidate) = sketch_edited(document, index, sketch, edited, expressions)?;
     Ok((changes, candidate))
+}
+
+/// Each new dimension an expression drives, among `members`, given a value every dimension
+/// takes, 1 mm or 1°, for the 0 the reader leaves it: the add's own check of the batch knows
+/// no expressions, so it mustn't judge the value; the gate, after it, works the value out
+/// from the expression and judges that, its cause the expression's (docs/design/
+/// m7.0-parameters.md, sections 3.2 and 4.3), and the add's result is never written with
+/// this value.
+fn held_for_the_gate(members: &mut sketch_edit::Members, expressions: &BTreeMap<String, String>) {
+    use crate::document::{Angle, Form, Length};
+    const MM: Length = Length::from_nm(1_000_000);
+    const DEGREE: Angle = Angle::from_ndeg(1_000_000_000);
+    for constraint in &mut members.constraints {
+        if !expressions.contains_key(&format!("constraints.{}.value", constraint.id)) {
+            continue;
+        }
+        match &mut constraint.form {
+            Form::Angle { value, .. } => *value = DEGREE,
+            Form::Length { value, .. }
+            | Form::Distance { value, .. }
+            | Form::DistanceX { value, .. }
+            | Form::DistanceY { value, .. }
+            | Form::PointLineDistance { value, .. }
+            | Form::Radius { value, .. }
+            | Form::Diameter { value, .. } => *value = MM,
+            _ => {}
+        }
+    }
 }
 
 /// `members` removed from the sketch `id` of `document` (docs/design/m5.0-app.md, section

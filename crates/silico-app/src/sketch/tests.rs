@@ -5433,16 +5433,36 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     assert_eq!(edit.constraint, id("ka000001"));
     let view = mode.modify_view().unwrap();
     assert!(!view.placing && !view.waiting);
-    // Not a number, as the core's `read_typed` reads text (SD9): units, a word, JSON's true,
-    // null, a string. Each said, nothing asked.
-    let not_a_number = silico_core::sketch_tools::Message::NotANumber.text();
-    for text in ["25mm", "abc", "true", "null", "\"25\"", ""] {
+    // No value, as the core's `read_typed` reads text (docs/design/m7.0-parameters.md,
+    // section 7): a word no parameter has, offered (null is no reserved word); a string
+    // that's no expression, in section 4.1's words (true is reserved, a JSON string, and
+    // nothing); an angle at a length, in section 4.3's, quoted as typed. Each said, nothing
+    // asked.
+    let not_a_string =
+        "constraints.ka000001.value is a string, not a length in millimetres or an expression";
+    for (text, want) in [
+        (
+            "abc",
+            "no parameter is named abc: make it, then use it here",
+        ),
+        (
+            "null",
+            "no parameter is named null: make it, then use it here",
+        ),
+        ("true", not_a_string),
+        ("\"25\"", not_a_string),
+        ("", not_a_string),
+        (
+            "9deg",
+            "\"9deg\" is an angle, and constraints.ka000001.value is a length",
+        ),
+    ] {
         mode.modify(ModifyAction::Typed(text.to_owned()));
         mode.modify(ModifyAction::Accept);
         assert!(mode.take_asks().is_empty(), "{text}");
         assert_eq!(
             mode.edit_box.as_ref().unwrap().said.as_deref(),
-            Some(not_a_number.as_str()),
+            Some(want),
             "{text}"
         );
     }
@@ -5452,7 +5472,7 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     assert!(mode.take_asks().is_empty());
     let said = mode.edit_box.as_ref().unwrap().said.clone().unwrap();
     assert!(said.starts_with("1.2345678 "), "{said}");
-    assert_ne!(said, not_a_number);
+    assert_ne!(said, not_a_string);
     // " 1e1 ": asked whole, as the core reads it: 10, as the document writes it.
     mode.modify(ModifyAction::Typed(" 1e1 ".to_owned()));
     assert!(mode.edit_box.as_ref().unwrap().said.is_none());

@@ -312,8 +312,8 @@ fn two_driving_lengths_that_differ_over_define_the_line_given_as_stored() {
             "circles": [],
             "arcs": [],
             "constraints": [
-                {"id": "k0000001", "type": "length", "line": "n0000001", "value": 10, "driving": true, "state": "conflicting"},
-                {"id": "k0000002", "type": "length", "line": "n0000001", "value": 12, "driving": true, "state": "conflicting"},
+                {"id": "k0000001", "type": "length", "line": "n0000001", "value": 10, "driving": true, "expression": null, "state": "conflicting"},
+                {"id": "k0000002", "type": "length", "line": "n0000001", "value": 12, "driving": true, "expression": null, "state": "conflicting"},
             ],
             "regions": [],
             "profile_problems": [],
@@ -483,7 +483,7 @@ fn a_redundant_relation_leaves_the_rectangle_fully_defined_and_a_redundant_dimen
     // The angle as the document writes it, with its state.
     assert_eq!(
         dimension["constraints"][9],
-        json!({"id": "zz000002", "type": "angle", "a": "6t7v8w9x", "b": "a0b1c2d3", "value": 90, "driving": true, "state": "redundant"})
+        json!({"id": "zz000002", "type": "angle", "a": "6t7v8w9x", "b": "a0b1c2d3", "value": 90, "driving": true, "expression": null, "state": "redundant"})
     );
     assert_eq!(dimension["regions"], outline);
 }

@@ -199,14 +199,19 @@ fn the_outline_shows_a_dimensions_expression_and_its_value() {
 
 #[test]
 fn a_reference_dimensions_expression_and_a_stored_coordinates_are_refused_as_the_solves() {
-    let error = the_refusal(&[W], &length("kb000001", "\"=w\"", false));
+    let constraint = length("kb000001", "\"=w\"", false);
+    let error = the_refusal(&[W], &constraint);
     assert_eq!(
         said(&error),
         (
             ErrorCode::InvalidInput,
             "s0000001",
             "constraints.kb000001.value",
-            "constraints.kb000001.value takes no expression: a reference dimension's value is the solve's",
+            format!(
+                "constraints.kb000001.value takes no expression: a reference dimension's value is the solve's{}",
+                at(&[W], &constraint, "\"=w\"")
+            )
+            .as_str(),
             None,
             Some("write constraints.kb000001.value as a number"),
         )
@@ -219,7 +224,11 @@ fn a_reference_dimensions_expression_and_a_stored_coordinates_are_refused_as_the
             ErrorCode::InvalidInput,
             "s0000001",
             "points.pa000002.x",
-            "points.pa000002.x takes no expression: a stored coordinate is the solve's, written back at save",
+            format!(
+                "points.pa000002.x takes no expression: a stored coordinate is the solve's, written back at save, at line 1, column {}",
+                text.find(r#""=w""#).unwrap() + 1
+            )
+            .as_str(),
             None,
             Some("write points.pa000002.x as a number"),
         )
@@ -378,14 +387,14 @@ fn the_sketch_read_gives_each_dimension_its_rounded_value_and_its_expression_or_
     let read = opened(&constraints).read();
     // 40 / 3 = 13.333… mm, rounded once to the nanometre: 13.333333.
     assert!(
-        read.contains(r#""id":"kb000001","type":"length","line":"na000001","value":13.333333,"driving":true,"expression":"=w / 3","#),
+        read.contains(r#"{"id": "kb000001", "type": "length", "line": "na000001", "value": 13.333333, "driving": true, "expression": "=w / 3", "state": "satisfied"}"#),
         "{read}"
     );
     assert!(
-        read.contains(r#""id":"kb000002","type":"radius","curve":"ca000001","value":5,"driving":true,"expression":null,"#),
+        read.contains(r#"{"id": "kb000002", "type": "radius", "curve": "ca000001", "value": 5, "driving": true, "expression": null, "state": "satisfied"}"#),
         "{read}"
     );
-    let horizontal = &read[read.find(r#""id":"kb000003""#).unwrap()..];
+    let horizontal = &read[read.find(r#""id": "kb000003""#).unwrap()..];
     let horizontal = &horizontal[..horizontal.find('}').unwrap()];
     assert!(!horizontal.contains("expression"), "{horizontal}");
 }
@@ -465,7 +474,7 @@ fn a_dimension_added_with_an_expression_keeps_it_and_a_removed_one_takes_its_awa
     // The read works it out: 40 / 8 = 5.
     assert!(
         f.read()
-            .contains(r#""value":5,"driving":true,"expression":"=w / 8""#)
+            .contains(r#""value": 5, "driving": true, "expression": "=w / 8""#)
     );
     // Removing the line removes its length, and the expression with it; the radius's stays.
     answer(f.sessions.sketch_remove(
@@ -482,6 +491,64 @@ fn a_dimension_added_with_an_expression_keeps_it_and_a_removed_one_takes_its_awa
     assert!(file.contains(r#""value": "=w / 8""#), "{file}");
     let read = f.read();
     assert!(!read.contains("kb000001"), "{read}");
+}
+
+#[test]
+fn a_dimension_added_with_an_expression_is_judged_by_its_expressions_value_alone() {
+    // The add's own check of the batch knows no expressions: the gate judges the value the
+    // expression gives, with its cause, and a name no parameter has as reference_broken,
+    // each refusing the add whole.
+    let f = opened(&length("kb000001", "\"=w\"", true));
+    let before = f.file();
+    let add = |value: &str| {
+        let empty = || json("[]");
+        answer(f.sessions.sketch_add(
+            &f.id,
+            f.revision(),
+            FeatureId::new("s0000001").unwrap(),
+            NewMembers {
+                points: empty(),
+                lines: empty(),
+                circles: empty(),
+                arcs: empty(),
+                constraints: json(&format!("[{}]", radius("kb000002", value))),
+            },
+        ))
+        .result
+        .unwrap_err()
+    };
+    // w − 40 mm = 0 mm: the radius's own range, as the gate words it, its cause the
+    // expression's.
+    let refused = add("\"=w - 40 mm\"");
+    assert_eq!(refused.total(), 1, "{refused:?}");
+    let error = &refused.errors()[0];
+    assert_eq!(
+        (
+            error.code(),
+            error.parameter(),
+            error.message(),
+            error.cause()
+        ),
+        (
+            ErrorCode::InvalidInput,
+            Some("constraints.kb000002.value"),
+            "a radius's value is 0 mm, but it must be above 0 and at most 1000000 mm",
+            Some("\"=w - 40 mm\" is 0 mm, from w = 40 mm"),
+        )
+    );
+    // A name no parameter has.
+    let refused = add("\"=ww / 8\"");
+    assert_eq!(refused.total(), 1, "{refused:?}");
+    let error = &refused.errors()[0];
+    assert_eq!(
+        (error.code(), error.parameter()),
+        (
+            ErrorCode::ReferenceBroken,
+            Some("constraints.kb000002.value")
+        ),
+        "{error:?}"
+    );
+    assert_eq!(f.file(), before);
 }
 
 #[test]
@@ -509,8 +576,10 @@ fn a_drags_end_writes_stored_coordinates_and_keeps_each_dimensions_expression() 
         .unwrap();
     assert!(ended.changed);
     let file = f.file();
+    // The fake's drag puts the point at the cursor, nudged by a thousandth of where it
+    // began (`FakeSketches::dragged`): (5 + 0 / 1000, 25 + 20 / 1000).
     assert!(
-        file.contains(r#"{"id": "pa000003", "x": 5, "y": 25, "construction": false}"#),
+        file.contains(r#"{"id": "pa000003", "x": 5, "y": 25.02, "construction": false}"#),
         "{file}"
     );
     assert!(file.contains(r#""id": "kb000001", "type": "length", "line": "na000001", "value": "=w", "driving": true}"#), "{file}");

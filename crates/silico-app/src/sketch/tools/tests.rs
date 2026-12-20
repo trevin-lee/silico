@@ -1714,7 +1714,7 @@ fn length_of(members: &Members) -> (Reference, String, bool) {
 #[test]
 fn smart_dimensions_modify_box_text_reaches_the_core_whole_and_what_it_reads_is_placed() {
     use crate::sketch::dimension::ModifyAction;
-    use silico_core::sketch_tools::{Message, OfferChoice};
+    use silico_core::sketch_tools::OfferChoice;
     let mut desk = Desk::new(Choice::Dimension, boxed());
     // The right side, na000002, (40, 0) to (40, 20), picked at (40, 10); then a click at
     // (55, 10), off everything: its length, 20, placed there, and the Modify box opened
@@ -1729,20 +1729,26 @@ fn smart_dimensions_modify_box_text_reaches_the_core_whole_and_what_it_reads_is_
     assert_eq!(view.at, Pos2::new(650.0, 400.0));
     assert_eq!((view.unit, view.placing, view.said), ("mm", true, None));
     let first = view.opened;
-    // "25mm" reaches the core as typed; the core reads no number of it (SD9), says so, and
-    // the box stays open with the text kept.
-    desk.mode.modify(ModifyAction::Typed("25mm".to_owned()));
-    assert_eq!(modify_text(&desk).as_deref(), Some("25mm"));
+    // "9deg" reaches the core as typed; the core refuses an angle at a length (section
+    // 4.3, quoted as typed), says so, and the box stays open with the text kept.
+    desk.mode.modify(ModifyAction::Typed("9deg".to_owned()));
+    assert_eq!(modify_text(&desk).as_deref(), Some("9deg"));
     desk.mode.modify(ModifyAction::Accept);
     desk.take();
     assert!(desk.adds.is_empty());
-    let refused = Message::NotANumber.text();
-    assert_eq!(desk.said(), Some(refused.as_str()));
+    let refused = "\"9deg\" is an angle, and constraints.ID.value is a length";
+    assert_eq!(desk.said().map(unnamed).as_deref(), Some(refused));
     assert_eq!(
-        desk.mode.modify_view().unwrap().said.as_deref(),
-        Some(refused.as_str())
+        desk.mode
+            .modify_view()
+            .unwrap()
+            .said
+            .as_deref()
+            .map(unnamed)
+            .as_deref(),
+        Some(refused)
     );
-    assert_eq!(modify_text(&desk).as_deref(), Some("25mm"));
+    assert_eq!(modify_text(&desk).as_deref(), Some("9deg"));
     // " 25 ", its spaces and all, as typed: what's said goes with the old text, and the
     // core's reader takes JSON's spaces round the number, 25.
     desk.mode.modify(ModifyAction::Typed(" 25 ".to_owned()));
