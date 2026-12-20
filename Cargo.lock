@@ -8819,7 +8819,6 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-wgpu",
  "libm",
- "png 0.18.1",
  "pollster 0.4.0",
  "silico-core",
  "silico-font",

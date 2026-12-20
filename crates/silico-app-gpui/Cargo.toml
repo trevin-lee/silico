@@ -27,7 +27,6 @@ gpui-core.workspace = true
 # The bridge from the core's waker (any thread) to GPUI's foreground.
 futures.workspace = true
 libm.workspace = true
-png.workspace = true
 pollster.workspace = true
 tracing.workspace = true
 
