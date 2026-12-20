@@ -18,7 +18,7 @@ use silico_core::command::{ModelChoice, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_protocol::Camera;
+use silico_protocol::{Camera, MAX_RENDER_SIDE};
 use silico_render::render::{Lines, Look, Strips};
 
 use crate::gpu::{
@@ -339,8 +339,8 @@ impl Viewport {
                 Meshes {
                     view: Some(self.view),
                     camera: None,
-                    width: self.size[0],
-                    height: self.size[1],
+                    width: read_size(self.size)[0],
+                    height: read_size(self.size)[1],
                     features: None,
                     held: Vec::new(),
                 },
@@ -507,6 +507,19 @@ fn sketch_lines(read: &SketchRead) -> Option<(Strips, [u8; 4])> {
     Strips::new(strips).ok().map(|s| (s, [r, g, b, 255]))
 }
 
+/// The size a `meshes` read asks for: the frame's, scaled by one factor so its longer side
+/// is at most [`MAX_RENDER_SIDE`], the most a read takes, so the view's fit (the width over
+/// the height) fits the shape shown; each side at least 1. The egui app's `read_size`.
+pub fn read_size(size_px: [u32; 2]) -> [u32; 2] {
+    let longer = size_px[0].max(size_px[1]);
+    if longer <= MAX_RENDER_SIDE {
+        return size_px.map(|side| side.max(1));
+    }
+    let scale = f64::from(MAX_RENDER_SIDE) / f64::from(longer);
+    // At most MAX_RENDER_SIDE, so the cast keeps every value.
+    size_px.map(|side| ((f64::from(side) * scale).round() as u32).clamp(1, MAX_RENDER_SIDE))
+}
+
 /// The frame's pixel of a point in the pane, `at` its offset from the pane's top-left in
 /// points, at `scale` pixels a point.
 pub fn pixel_of(at: [f32; 2], scale: f32) -> [i32; 2] {
@@ -523,6 +536,18 @@ pub fn pixel_of(at: [f32; 2], scale: f32) -> [i32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_is_never_larger_than_a_read_takes_and_keeps_the_frames_shape() {
+        assert_eq!(read_size([3840, 2000]), [3840, 2000]);
+        assert_eq!(read_size([4096, 4096]), [4096, 4096]);
+        // 5120 × 2880 (a 5K screen) by 4096 / 5120 = 0.8: 4096 × 2304.
+        assert_eq!(read_size([5120, 2880]), [4096, 2304]);
+        assert_eq!(read_size([2880, 5120]), [2304, 4096]);
+        // A side scaled under 1 is 1.
+        assert_eq!(read_size([16_384, 2]), [4096, 1]);
+        assert_eq!(read_size([0, 0]), [1, 1]);
+    }
 
     #[test]
     fn a_point_lands_on_the_pixel_it_is_in() {
