@@ -30686,11 +30686,11 @@ fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_
         h.query_by_role_and_label(Role::Dialog, "Modify dimension")
             .is_some_and(|d| {
                 d.query_all_by_label_contains("\"9deg\" is an angle, and constraints.")
-                    .any(|n| {
-                        n.accesskit_node()
-                            .label()
-                            .is_some_and(|l| l.ends_with(".value is a length"))
+                    .filter_map(|n| {
+                        let n = n.accesskit_node();
+                        n.value().or_else(|| n.label())
                     })
+                    .any(|said| said.ends_with(".value is a length"))
             })
     });
     assert_eq!(sketch_of_text(&f, &h, id.as_str()).constraints.len(), 6);
