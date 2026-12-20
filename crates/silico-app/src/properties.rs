@@ -1681,9 +1681,9 @@ fn card_buttons(
                     target: Err(why), ..
                 }) => {
                     ui.ctx().accesskit_node_builder(response.id, |node| {
-                        node.set_description(*why);
+                        node.set_description(why.as_str());
                     });
-                    response.on_disabled_hover_text(*why).clicked()
+                    response.on_disabled_hover_text(why.as_str()).clicked()
                 }
                 // Never: it's pushed only with an offer.
                 None => false,

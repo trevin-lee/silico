@@ -412,6 +412,9 @@ pub struct OfferView {
     pub sketch: String,
     pub value: Option<String>,
     pub flagged: Vec<String>,
+    /// Why Make it driven is off, where it is: `set_field`'s refusal of a dimension holding
+    /// an expression made a reference, its message byte for byte (Fable's SD7 ruling).
+    pub driven_off: Option<String>,
 }
 
 /// The over-define prompt's modal, by its name: what it's drawn on.
@@ -422,7 +425,12 @@ pub fn offer_id() -> egui::Id {
 /// The over-define prompt (SD7; the prototype's modal "This dimension over-defines …"): a
 /// word on what the dimension repeats, the constraints flagged, and SolidWorks' three
 /// choices, each with its key (1, 2, and Esc, which the tab's Esc takes). The choice made,
-/// if one was.
+/// if one was. Make it driven is drawn off where the dimension holds an expression
+/// (`view.driven_off`), its reason in place of its words: a click or 1 chooses nothing, and
+/// the prompt stays open (Fable's SD7 ruling).
+///
+/// SEAM: the reason says "reference" under a choice that says "driven"; M7.8's prototype
+/// shows it to Trevin.
 pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice> {
     let mut chose = None;
     egui::Modal::new(offer_id())
@@ -473,28 +481,36 @@ pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice
             }
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = SKETCH_PROMPT_CHOICE_GAP;
-            for (choice, title, words, key) in [
+            let driven_on = view.driven_off.is_none();
+            let driven_words = view.driven_off.as_deref().unwrap_or(
+                "Shows the measured value in parentheses, and constrains nothing.",
+            );
+            for (choice, title, words, key, on) in [
                 (
                     OfferChoice::Driven,
                     "Make it driven",
-                    "Shows the measured value in parentheses, and constrains nothing.",
+                    driven_words,
                     "1",
+                    driven_on,
                 ),
                 (
                     OfferChoice::Leave,
                     "Leave it driving",
                     "The sketch is over defined, drawn red, and what's built on it won't build until a dimension goes.",
                     "2",
+                    true,
                 ),
-                (OfferChoice::Cancel, "Cancel", "Removes the dimension.", "Esc"),
+                (OfferChoice::Cancel, "Cancel", "Removes the dimension.", "Esc", true),
             ] {
-                if choice_row(ui, title, words, key) {
+                if choice_row(ui, title, words, key, on) {
                     chose = Some(choice);
                 }
             }
             let key = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             if key(egui::Key::Num1) {
-                chose = Some(OfferChoice::Driven);
+                if driven_on {
+                    chose = Some(OfferChoice::Driven);
+                }
             } else if key(egui::Key::Num2) {
                 chose = Some(OfferChoice::Leave);
             }
@@ -504,9 +520,15 @@ pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice
 
 /// One of the prompt's choices (the prototype's `.choice`): the prompt's whole width, its
 /// title and its words in a column that wraps them, and its key's badge ([`key_badge`]) at
-/// the top right, [`SKETCH_PROMPT_CHOICE_PADDING`]'s gap from them; the whole row a button.
-/// Whether it was clicked.
-fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
+/// the top right, [`SKETCH_PROMPT_CHOICE_PADDING`]'s gap from them; the whole row a button,
+/// off unless `on`, its title and words then drawn in the disabled text colour. Whether it
+/// was clicked, never where it's off.
+fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str, on: bool) -> bool {
+    let (title_colour, words_colour) = if on {
+        (TEXT_STRONG, TEXT_SUBDUED)
+    } else {
+        (TEXT_DISABLED, TEXT_DISABLED)
+    };
     let padding = SKETCH_PROMPT_CHOICE_PADDING;
     let frame = egui::Frame::new()
         .stroke(Stroke::new(1.0, SKETCH_PROMPT_CHOICE_STROKE))
@@ -523,12 +545,12 @@ fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
             ui.vertical(|ui| {
                 ui.set_width(column);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(RichText::new(title).color(TEXT_STRONG)).wrap());
+                ui.add(egui::Label::new(RichText::new(title).color(title_colour)).wrap());
                 ui.add(
                     egui::Label::new(
                         RichText::new(words)
                             .size(CANVAS_LABEL_SIZE)
-                            .color(TEXT_SUBDUED),
+                            .color(words_colour),
                     )
                     .wrap(),
                 );
@@ -536,13 +558,14 @@ fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
             key_badge(ui, key, badge);
         });
     });
-    let response = ui.interact(
-        shown.response.rect,
-        ui.id().with(title),
-        egui::Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    response.clicked()
+    let sense = if on {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(shown.response.rect, ui.id().with(title), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, title));
+    on && response.clicked()
 }
 
 /// A key's badge's size (the prototype's `.kbd`): [`SKETCH_KEY_HEIGHT`] high, and as wide

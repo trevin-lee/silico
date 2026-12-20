@@ -119,6 +119,7 @@ impl Input<'_> {
             axes: self.axes,
             // SEAM: the document's parameters reach the app with M7.5's `parameters` read.
             parameters: &[],
+            expressions: &self.read.expressions,
         }
     }
 

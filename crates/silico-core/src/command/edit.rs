@@ -629,9 +629,8 @@ fn listed(path: &str, node: &Node, fields: &mut Vec<String>) {
 }
 
 /// The refusal of a sketch's driving dimension holding an expression made a reference by
-/// setting `field`, its `driving`, to false in `tree` (docs/design/m7.0-parameters.md,
-/// section 4.3): a reference's value is the solve's, so the expression would be dropped
-/// without a word, as FreeCAD drops it (expressions.md K3).
+/// setting `field`, its `driving`, to false in `tree`, as
+/// [`driven_refusal`](crate::sketch_tools::driven_refusal) words it.
 fn driven_to_reference(
     feature: &Feature,
     tree: &Node,
@@ -651,17 +650,8 @@ fn driven_to_reference(
     else {
         return None;
     };
-    let text = text.strip_prefix('=')?;
-    Some(
-        Error::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "{member} is driven by \"={text}\": write its value as a number before making it a reference"
-            ),
-        )
-        .with_feature(feature.id.as_str())
-        .with_parameter(field),
-    )
+    text.starts_with('=')
+        .then(|| crate::sketch_tools::driven_refusal(feature.id.as_str(), member, text))
 }
 
 /// What `steps` reach in `tree`, as it is; `null` for a member the feature hasn't.

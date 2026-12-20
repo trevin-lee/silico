@@ -103,7 +103,8 @@ use std::collections::BTreeMap;
 
 pub use dimension::{
     DimensionEvent, DimensionPreview, LEVEL, Offer, OfferChoice, OfferRequest, PARALLEL, Placement,
-    PlacementKind, SmartDimension, Typed, TypedField, TypedValue, freedoms, offer, read_typed,
+    PlacementKind, SmartDimension, Typed, TypedField, TypedValue, driven_refusal, freedoms, offer,
+    read_typed,
 };
 pub use extend_entities::{extend_end, extend_preview};
 pub use implied::implied_by;
@@ -182,6 +183,10 @@ pub struct Context<'a> {
     /// ([`read_typed`]): an expression typed is worked out over them, and a name typed that
     /// none has is offered as a new one. A client with no parameters to give gives none.
     pub parameters: &'a [Parameter],
+    /// The expressions the newest read's dimensions hold, by ID (`SketchRead::expressions`):
+    /// Smart Dimension's offer for one holding an expression has Driven off (SD7, as Fable
+    /// ruled; docs/design/m7.0-parameters.md, section 7).
+    pub expressions: &'a BTreeMap<ElementId, String>,
 }
 
 /// The keys held with an event: Shift (a square), and Ctrl (no inferred relations).

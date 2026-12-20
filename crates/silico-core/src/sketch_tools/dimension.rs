@@ -93,7 +93,7 @@ use crate::document::{
 use crate::expr::{Expression, Field, Unit};
 use crate::sketch_states::{ConstraintState, SketchState, SketchStates};
 use crate::{Error, ErrorCode};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How nearly two lines' directions as drawn (each its `to` less its `from`, an axis's a
 /// unit vector) must cross to nothing for the lines to be parallel, in square millimetres:
@@ -625,7 +625,14 @@ impl SmartDimension {
             // can't offer (the moment's past), settles it.
             let offer = if context.revision == made {
                 placed.placement(context.sketch_id).and_then(|placement| {
-                    offer_of(context.sketch_id, context.sketch, states, made, &placement)
+                    offer_of(
+                        context.sketch_id,
+                        context.sketch,
+                        states,
+                        context.expressions,
+                        made,
+                        &placement,
+                    )
                 })
             } else {
                 None
@@ -1841,6 +1848,27 @@ pub struct Offer {
     pub state: ConstraintState,
     pub sketch_state: SketchState,
     placement: Placement,
+    /// Why Driven is off, where the read the offer is judged on holds an expression for the
+    /// dimension (docs/design/m7.0-parameters.md, section 7, Fable's SD7 ruling): the
+    /// refusal `set_field` would give its `driving` set to false ([`driven_refusal`]).
+    driven_refused: Option<Error>,
+}
+
+/// The refusal of a sketch's driving dimension, `member` (`constraints.ID`) of the sketch
+/// `sketch`, holding `expression` (its `"=…"`), made a reference (docs/design/
+/// m7.0-parameters.md, section 4.3): a reference's value is the solve's, so the expression
+/// would be dropped without a word, as FreeCAD drops it (expressions.md K3). Worded here
+/// once, for `set_field` of its `driving` to false and for SD7's offer, whose Driven it
+/// turns off ([`Offer::driven_refusal`]).
+pub fn driven_refusal(sketch: &str, member: &str, expression: &str) -> Error {
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "{member} is driven by \"{expression}\": write its value as a number before making it a reference"
+        ),
+    )
+    .with_feature(sketch)
+    .with_parameter(format!("{member}.driving"))
 }
 
 impl OfferRequest {
@@ -1860,10 +1888,12 @@ impl OfferRequest {
 }
 
 impl Offer {
-    /// What `choice` sends: none for leaving it.
+    /// What `choice` sends: none for leaving it, nor for Driven where it's off
+    /// ([`Offer::driven_refusal`]).
     pub fn request(&self, choice: OfferChoice) -> Option<OfferRequest> {
         let revision = self.placement.revision;
         match choice {
+            OfferChoice::Driven if self.driven_refused.is_some() => None,
             OfferChoice::Driven => Some(OfferRequest::driven(
                 revision,
                 self.placement.sketch.clone(),
@@ -1872,6 +1902,13 @@ impl Offer {
             OfferChoice::Leave => None,
             OfferChoice::Cancel => Some(OfferRequest::Undo { revision, to: None }),
         }
+    }
+
+    /// Why Driven is off: the dimension holds an expression in the read the offer was judged
+    /// on, so `set_field` would refuse its `driving` set to false, with this error. Leave and
+    /// Cancel are as for any dimension.
+    pub fn driven_refusal(&self) -> Option<&Error> {
+        self.driven_refused.as_ref()
     }
 }
 
@@ -1985,16 +2022,19 @@ pub fn offer(read: &SketchRead, revision: Revision, placement: &Placement) -> Op
         &read.sketch,
         &read.members,
         &read.states,
+        &read.expressions,
         revision,
         placement,
     )
 }
 
-/// [`offer`], from a read's parts: the sketch's ID, its members, and its states.
+/// [`offer`], from a read's parts: the sketch's ID, its members, its states, and the
+/// expressions its dimensions hold, by ID.
 fn offer_of(
     sketch: &FeatureId,
     members: &crate::document::Sketch,
     states: &SketchStates,
+    expressions: &BTreeMap<ElementId, String>,
     revision: Revision,
     placement: &Placement,
 ) -> Option<Offer> {
@@ -2040,5 +2080,12 @@ fn offer_of(
         state,
         sketch_state: states.state,
         placement: placement.clone(),
+        driven_refused: expressions.get(&placement.constraint).map(|expression| {
+            driven_refusal(
+                sketch.as_str(),
+                &format!("constraints.{}", placement.constraint),
+                expression,
+            )
+        }),
     })
 }

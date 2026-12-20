@@ -67,6 +67,7 @@ impl Dim {
             states: &self.states,
             axes: self.axes,
             parameters: &self.parameters,
+            expressions: &NO_EXPRESSIONS,
         };
         let outcome = self.tool.handle(&context, &mut self.ids, event);
         if let Some(members) = &outcome.add {
@@ -584,6 +585,7 @@ fn smart_dimensions_hover_on_a_read_takes_the_axes_its_context_allows() {
         states: &states,
         axes,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool.settle(&context(Axes { x: true, y: false }));
     assert_eq!(d.tool.preview().hover, Some(el("zz000001")));
@@ -2167,6 +2169,7 @@ fn a_dimension_placed_before_a_read_shows_it_keeps_its_id_taken() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Lowest;
@@ -2199,6 +2202,7 @@ fn another_sketch_starts_the_tool_afresh() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool
         .handle(&context, &mut d.ids, DimensionEvent::Move([50.0, 50.0]));
@@ -2259,6 +2263,7 @@ fn a_problem_the_gate_finds_elsewhere_is_the_cores_to_answer() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3270,6 +3275,7 @@ fn another_sketch_forgets_the_placement() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool
         .handle(&context, &mut d.ids, DimensionEvent::Move([50.0, 50.0]));
@@ -3365,6 +3371,7 @@ fn settle_takes_a_read_with_no_event() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let out = d.tool.settle(&context);
     assert_eq!(out, Outcome::default());
@@ -3382,6 +3389,7 @@ fn settle_takes_a_read_with_no_event() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let out = d.tool.settle(&context);
     assert_eq!(out.message, Some(Message::DimensionChanged));
@@ -3614,6 +3622,7 @@ fn a_cancelled_press_leaves_the_offer_as_the_read_makes_it() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3721,6 +3730,7 @@ fn a_placement_not_yet_answered_holds_the_next() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3821,6 +3831,7 @@ fn an_add_with_an_edit_before_it_is_judged_through_the_tool_by_its_own_state() {
             states: &under(),
             axes: Axes::BOTH,
             parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         let mut tool = SmartDimension::new();
         let mut ids = Counter::after(0);
@@ -3845,6 +3856,7 @@ fn an_add_with_an_edit_before_it_is_judged_through_the_tool_by_its_own_state() {
             states: &states,
             axes: Axes::BOTH,
             parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         tool.settle(&context);
         let placement = tool.placement().unwrap();
@@ -4057,6 +4069,7 @@ fn a_placement_is_known_once_its_add_is_answered_and_forgotten_if_refused() {
         states: &under(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     for at in [[20.0, 10.0], [20.0, 30.0]] {
@@ -5479,5 +5492,119 @@ mod property {
                 prop_assert_eq!(members.constraints[0].form.driving(), Some(true));
             }
         }
+    }
+}
+
+/// `set_field`'s refusal of `constraints.<k>.driving` set to false where `k` holds
+/// `expression`, as section 4.3 words it: what Driven says where it's off.
+fn driven_refused(k: &str, expression: &str) -> Error {
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "constraints.{k} is driven by \"{expression}\": write its value as a number before making it a reference"
+        ),
+    )
+    .with_feature("s0000001")
+    .with_parameter(format!("constraints.{k}.driving"))
+}
+
+#[test]
+fn driven_is_off_where_the_read_the_offer_is_judged_on_holds_an_expression_for_the_dimension() {
+    // Fable's SD7 ruling (docs/design/m7.0-parameters.md, section 7). The edit's read, over
+    // defined with t0000101 in conflict, offers it whatever its expressions say; Driven is
+    // off, saying `set_field`'s refusal, only where that read holds an expression for
+    // t0000101 itself. Leave and Cancel are as for any dimension.
+    let three = Revision::OPENED.next().unwrap().next().unwrap();
+    let (sketch, edit) = edit_on(&states(SketchState::FullyDefined));
+    let mut read = edit_read(
+        &sketch,
+        &[("t0000101", ConstraintState::Conflicting)],
+        SketchState::OverDefined,
+        0,
+    );
+    let driven = OfferRequest::driven(three, sketch_id(), &id("t0000101"));
+    // An edit typed as a number in place of an expression: its read, after it, holds none.
+    // The read decides, not what the dimension held before: on.
+    let on = offer(&read, three, &edit).unwrap();
+    assert_eq!(on.driven_refusal(), None);
+    assert_eq!(on.request(OfferChoice::Driven), Some(driven.clone()));
+    // Another dimension's expression alone: on.
+    read.expressions = BTreeMap::from([(id("k0000009"), "=w".to_owned())]);
+    let on = offer(&read, three, &edit).unwrap();
+    assert_eq!(on.driven_refusal(), None);
+    assert_eq!(on.request(OfferChoice::Driven), Some(driven));
+    // Its own: off, saying why; nothing sent for it.
+    read.expressions = BTreeMap::from([(id("t0000101"), "=w".to_owned())]);
+    let off = offer(&read, three, &edit).unwrap();
+    assert_eq!(off.constraint, id("t0000101"));
+    assert_eq!(
+        off.driven_refusal(),
+        Some(&driven_refused("t0000101", "=w"))
+    );
+    assert_eq!(off.request(OfferChoice::Driven), None);
+    assert_eq!(off.request(OfferChoice::Leave), None);
+    assert_eq!(
+        off.request(OfferChoice::Cancel),
+        Some(OfferRequest::Undo {
+            revision: three,
+            to: None
+        })
+    );
+    // The refusal is the one the commands word: the same function's.
+    assert_eq!(
+        driven_refusal("s0000001", "constraints.t0000101", "=w"),
+        driven_refused("t0000101", "=w")
+    );
+}
+
+#[test]
+fn smart_dimensions_own_offer_has_driven_off_where_its_read_holds_the_dimensions_expression() {
+    // The add's read (revision 2), refused over defined with t0000101 in conflict, given to
+    // the tool as its context: the tool's open offer is the one `offer` gives the same read,
+    // Driven off where the context's expressions hold t0000101's, on where they don't.
+    let made = Revision::OPENED.next().unwrap();
+    for (expressions, refused) in [
+        (BTreeMap::new(), None),
+        (
+            BTreeMap::from([(id("t0000101"), "=w / 2".to_owned())]),
+            Some(driven_refused("t0000101", "=w / 2")),
+        ),
+    ] {
+        let mut d = Dim::new(corner());
+        d.click(20.0, 10.0).click(20.0, 30.0).typed("25").enter();
+        let added = d.tool.placement().unwrap();
+        assert_eq!(
+            (added.constraint.clone(), added.revision),
+            (id("t0000101"), made)
+        );
+        let mut read = read_of(
+            d.sketch.clone(),
+            "t0000101",
+            ConstraintState::Conflicting,
+            SketchState::OverDefined,
+        );
+        read.states.solve_problem = Some(Error::new(ErrorCode::OverConstrained, "refused"));
+        read.expressions = expressions;
+        let sketch_id = sketch_id();
+        let context = Context {
+            sketch_id: &sketch_id,
+            revision: made,
+            sketch: &read.members,
+            tolerance: TOLERANCE,
+            automatic_relations: true,
+            construction: false,
+            states: &read.states,
+            axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &read.expressions,
+        };
+        d.tool.settle(&context);
+        let open = d.tool.open_offer().unwrap().clone();
+        assert_eq!(Some(open.clone()), offer(&read, made, &added));
+        assert_eq!(open.driven_refusal(), refused.as_ref());
+        assert_eq!(
+            open.request(OfferChoice::Driven).is_some(),
+            refused.is_none()
+        );
     }
 }

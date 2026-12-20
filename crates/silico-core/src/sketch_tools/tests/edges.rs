@@ -222,6 +222,7 @@ fn a_refused_add_mid_chain_is_forgotten_with_the_chain() {
         states: no_states(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SketchTool::new(ToolKind::Line);
     let mut ids = Counter::after(0);
@@ -295,6 +296,7 @@ fn a_switch_of_sketch_starts_the_tool_afresh() {
             states: no_states(),
             axes: Axes::BOTH,
             parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         tool.handle(&context, &mut ids, Event::Press(at), keys);
         tool.handle(&context, &mut ids, Event::Release(at), keys)
@@ -313,6 +315,7 @@ fn a_switch_of_sketch_starts_the_tool_afresh() {
         states: no_states(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut ids = Counter::after(0);
     line.handle(&context(&sid), &mut ids, Event::Press([1.0, 2.0]), keys);
@@ -383,6 +386,7 @@ fn a_sketch_at_the_gates_limits_builds_each_shape_once_and_tries_few_crossings()
         states: no_states(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SketchTool::new(ToolKind::Point);
     let mut ids = Counter::after(0);
@@ -1560,6 +1564,7 @@ fn an_id_source_that_gives_a_taken_id_is_caught() {
         states: no_states(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SketchTool::new(ToolKind::Point);
     let keys = Modifiers::default();
@@ -1981,6 +1986,7 @@ fn each_add_is_answered_by_its_token_whatever_the_order() {
             states: no_states(),
             axes: Axes::BOTH,
             parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         tool.handle(&context, &mut ids, Event::Press(at), keys);
         tool.handle(&context, &mut ids, Event::Release(at), keys)
@@ -2214,6 +2220,7 @@ fn another_tools_token_answers_nothing() {
             states: no_states(),
             axes: Axes::BOTH,
             parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         tool.handle(&context, &mut ids, Event::Press(at), keys);
         tool.handle(&context, &mut ids, Event::Release(at), keys)
@@ -2696,6 +2703,7 @@ fn what_a_tool_added_keeps_its_ids_taken_before_a_read_shows_them() {
         states: no_states(),
         axes: Axes::BOTH,
         parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let keys = Modifiers::default();
     for (kind, clicks) in [

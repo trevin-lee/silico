@@ -7028,6 +7028,7 @@ fn the_over_define_prompts_key_badges_are_sized_and_placed_as_the_prototypes_kbd
         sketch: "Sketch1".to_owned(),
         value: Some("20 mm".to_owned()),
         flagged: vec!["ka000002".to_owned()],
+        driven_off: None,
     };
     let shapes = offer_prompt_shapes(&view);
     // Each badge: its border's colour under the whole of it, then its fill, then its key.
@@ -9198,7 +9199,7 @@ fn twice_measured(state: SketchState, flagged: &[(&str, ConstraintState)]) -> Sk
     mode
 }
 
-fn target(mode: &SketchMode) -> Option<Result<String, &'static str>> {
+fn target(mode: &SketchMode) -> Option<Result<String, String>> {
     mode.make_driven()
         .map(|driven| driven.target.map(|id| id.as_str().to_owned()))
 }
@@ -9228,23 +9229,99 @@ fn make_it_driven_means_the_dimension_left_driving_else_the_one_over_defining_el
         ("kb000001", Conflicting),
     ];
     let mut mode = twice_measured(SketchState::OverDefined, &flagged);
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // The relation selected, or the bottom's length (which over-defines nothing): still off.
     select_constraint(&mut mode, "kb000001");
     select_constraint(&mut mode, "ka000003");
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // One of the two selected: it (SolidWorks' right-click Driven acts on the selection).
     select_constraint(&mut mode, "ka000001");
     assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
     // Both selected: off again.
     select_constraint(&mut mode, "ka000002");
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // Left driving at its prompt: it, whatever's selected (the prompt's "this dimension").
     mode.left_driving = vec![id("ka000002")];
     assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
     // The newest left driving that still over-defines; one that doesn't (ka000003) passed.
     mode.left_driving = vec![id("ka000002"), id("ka000001"), id("ka000003")];
     assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
+}
+
+/// `mode`'s read with `held`'s dimensions holding their expressions, by ID.
+fn holding(mode: &mut SketchMode, held: &[(&str, &str)]) {
+    let read = mode.read.as_mut().unwrap().result.as_mut().unwrap();
+    read.expressions = held
+        .iter()
+        .map(|(k, text)| (id(k), (*text).to_owned()))
+        .collect();
+}
+
+/// `set_field`'s refusal of `constraints.<k>.driving` set to false where `k` holds "=w",
+/// as section 4.3 words it: why the card's Make it driven is off for it.
+fn held_reason(k: &str) -> String {
+    format!(
+        "constraints.{k} is driven by \"=w\": write its value as a number before making it a reference"
+    )
+}
+
+#[test]
+fn make_it_driven_is_off_saying_why_where_the_one_it_means_holds_an_expression_and_asks_nothing() {
+    // Fable's SD7 ruling: ka000002, the one driving dimension that over-defines, holds "=w":
+    // the card's Make it driven means it, off, saying `set_field`'s refusal; asked for it,
+    // nothing is asked.
+    use ConstraintState::Redundant;
+    let mut mode = twice_measured(SketchState::OverDefined, &[("ka000002", Redundant)]);
+    holding(&mut mode, &[("ka000002", "=w")]);
+    assert_eq!(
+        mode.make_driven(),
+        Some(MakeDriven {
+            target: Err(held_reason("ka000002")),
+            value: None,
+        })
+    );
+    assert!(!mode.ask_driven(&id("ka000002")));
+    assert!(mode.take_asks().is_empty());
+    // Another's expression alone: on, as before.
+    holding(&mut mode, &[("ka000001", "=w")]);
+    assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
+}
+
+#[test]
+fn make_it_driven_passes_over_a_dimension_left_driving_that_holds_an_expression() {
+    // ka000002 left driving at its prompt holds "=w"; ka000001, a number, over-defines too.
+    // The lookup passes over ka000002, so the card means the one selected: none, off saying
+    // to select one; ka000001, it; ka000002, off, saying why.
+    use ConstraintState::Conflicting;
+    let flagged = [("ka000001", Conflicting), ("ka000002", Conflicting)];
+    let fresh = || {
+        let mut mode = twice_measured(SketchState::OverDefined, &flagged);
+        holding(&mut mode, &[("ka000002", "=w")]);
+        mode.left_driving = vec![id("ka000002")];
+        mode
+    };
+    let mode = fresh();
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
+    let mut mode = fresh();
+    select_constraint(&mut mode, "ka000001");
+    assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
+    let mut mode = fresh();
+    select_constraint(&mut mode, "ka000002");
+    assert_eq!(target(&mode), Some(Err(held_reason("ka000002"))));
+    assert!(!mode.ask_driven(&id("ka000002")));
+    assert!(mode.take_asks().is_empty());
 }
 
 #[test]
@@ -9364,7 +9441,10 @@ fn leave_it_driving_at_an_edits_prompt_makes_the_card_mean_the_edited_dimension(
     assert_eq!(offered.constraint, id("ka000002"));
     let mut mode = mode_at(both);
     mode.edit_offer = Some((offered, two));
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     assert!(mode.answer_offer(OfferChoice::Leave));
     assert!(mode.take_asks().is_empty());
     assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
@@ -9564,6 +9644,7 @@ fn the_over_define_prompt_lists_the_constraints_flagged_and_says_nothing_of_none
         sketch: "Sketch1".to_owned(),
         value: Some("20 mm".to_owned()),
         flagged: vec!["ka000001".to_owned(), "ka000002".to_owned()],
+        driven_off: None,
     };
     let texts = |view: &dimension::OfferView| -> Vec<String> {
         offer_prompt_shapes(view)
