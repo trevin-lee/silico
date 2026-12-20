@@ -5060,7 +5060,7 @@ fn dimensions() -> Vec<Form> {
             a: el("p0000001"),
             b: el("p0000002"),
             value: v,
-            driving: false,
+            driving: true,
         },
         Form::PointLineDistance {
             point: el("p0000001"),
@@ -5217,6 +5217,167 @@ fn a_form_that_isnt_a_dimension_is_no_field() {
             &[]
         )
         .is_none()
+    );
+}
+
+#[test]
+fn a_reference_dimension_is_no_field_and_a_driving_one_is_its_kinds() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, section 7): a reference dimension has
+    // no Modify box, as a relation has none. Each of the eight forms driving: the angle an
+    // angle field, the other seven a length field; each made a reference: none.
+    let sketch = sketch_id();
+    for form in dimensions() {
+        let angle = matches!(form, Form::Angle { .. });
+        let driving =
+            TypedField::dimension(&sketch, "constraints.kb000004.value", &form, None, &[])
+                .unwrap_or_else(|| panic!("{form:?}"));
+        assert_eq!(
+            driving.kind,
+            if angle {
+                crate::expr::Field::Angle
+            } else {
+                crate::expr::Field::Length
+            },
+            "{form:?}"
+        );
+        let mut reference = form.clone();
+        match &mut reference {
+            Form::Length { driving, .. }
+            | Form::Distance { driving, .. }
+            | Form::DistanceX { driving, .. }
+            | Form::DistanceY { driving, .. }
+            | Form::PointLineDistance { driving, .. }
+            | Form::Radius { driving, .. }
+            | Form::Diameter { driving, .. }
+            | Form::Angle { driving, .. } => *driving = false,
+            other => panic!("not a dimension: {other:?}"),
+        }
+        assert!(
+            TypedField::dimension(&sketch, "constraints.kb000004.value", &reference, None, &[])
+                .is_none(),
+            "{reference:?}"
+        );
+    }
+}
+
+#[test]
+fn a_number_past_a_literals_bounds_with_a_unit_word_is_refused_in_the_literals_words() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, sections 4.1 and 7): an optional `-`,
+    // a number, and one unit word, of any kind, whose number passes a literal's bounds, is
+    // refused in section 4.1's words for the number, quoted as typed (trimmed) with no `=`,
+    // the number without its sign, before the unit word's kind is looked at.
+    let sketch = sketch_id();
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("10"),
+        driving: true,
+    };
+    let angle = Form::Angle {
+        a: el("n0000001"),
+        b: el("n0000002"),
+        reversed: false,
+        value: deg("45"),
+        driving: true,
+    };
+    const PATH: &str = "constraints.kb000004.value";
+    let plain = |t: &str, n: &str| {
+        format!(
+            "\"{t}\" writes {n}, whose plain decimal is longer than the 32 characters a number may be"
+        )
+    };
+    let refused = |form: &Form, text: &str| -> Error {
+        match read_typed(&field(&sketch, form, None, &[]), text) {
+            Err(Message::ValueRefused(error)) => error,
+            other => panic!("{text:?}: {other:?}"),
+        }
+    };
+    let literal_words = |error: &Error| {
+        (
+            error.code(),
+            error.feature().map(str::to_owned),
+            error.parameter().map(str::to_owned),
+            error.message().to_owned(),
+            error.cause().map(str::to_owned),
+            error.suggestion().map(str::to_owned),
+        )
+    };
+    let want = |message: String| {
+        (
+            ErrorCode::InvalidInput,
+            Some("s0000001".to_owned()),
+            Some(PATH.to_owned()),
+            message,
+            None,
+            None,
+        )
+    };
+    // 1e400's plain decimal is 401 characters; 1e32's 33; 1e-40's 0.000…1, 42.
+    for (text, quoted, number) in [
+        ("1e400 mm", "1e400 mm", "1e400"),
+        ("1e32 mm", "1e32 mm", "1e32"),
+        ("1e-40 mm", "1e-40 mm", "1e-40"),
+        ("-1e400 mm", "-1e400 mm", "1e400"),
+        (" 1e400 mm ", "1e400 mm", "1e400"),
+        ("1e400mm", "1e400mm", "1e400"),
+        // An angle's unit word at a length: the literal's words, not "is an angle".
+        ("1e400 deg", "1e400 deg", "1e400"),
+    ] {
+        assert_eq!(
+            literal_words(&refused(&length, text)),
+            want(plain(quoted, number)),
+            "{text:?}"
+        );
+    }
+    // 0.123456789012345678: 18 significant digits.
+    assert_eq!(
+        literal_words(&refused(&length, "0.123456789012345678 mm")),
+        want(format!(
+            "\"0.123456789012345678 mm\" writes 0.123456789012345678, with more than the 17 significant digits a number may have"
+        ))
+    );
+    // At an angle dimension, the same words.
+    assert_eq!(
+        literal_words(&refused(&angle, "1e400 mm")),
+        want(plain("1e400 mm", "1e400"))
+    );
+    // 1e31 fits (32 characters): past what a length holds, as before.
+    assert_eq!(
+        refused(&length, "1e31 mm").message(),
+        format!("\"1e31 mm\" is 1e31 mm, beyond what {PATH} can hold")
+    );
+    // Not that shape: the string refusal, unchanged.
+    let string = format!("{PATH} is a string, not a length in millimetres or an expression");
+    for text in ["1e400 mm + 1", "1e400 furlongs", "1e400 MM", "1e400 mm mm"] {
+        assert_eq!(refused(&length, text).message(), string, "{text:?}");
+    }
+    // At the `number` parameter `holes`: the same words, `feature` null.
+    let holes = TypedField {
+        feature: None,
+        path: "parameters.holes.value",
+        kind: crate::expr::Field::Number,
+        expression: None,
+        parameters: &[],
+    };
+    let Err(Message::ValueRefused(error)) = read_typed(&holes, "1e400 mm") else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        literal_words(&error),
+        (
+            ErrorCode::InvalidInput,
+            None,
+            Some("parameters.holes.value".to_owned()),
+            plain("1e400 mm", "1e400"),
+            None,
+            None
+        )
+    );
+    // A number alone: the document's words, unchanged.
+    assert!(
+        refused(&length, "1e400")
+            .message()
+            .contains("1e400 is too large"),
+        "1e400"
     );
 }
 

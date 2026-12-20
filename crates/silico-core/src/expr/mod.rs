@@ -28,7 +28,7 @@ use crate::{Error, ErrorCode};
 pub use eval::Quantity;
 pub use words::{Arity, Function, Reserved, Unit, UnitWord, is_reserved};
 
-pub(crate) use lex::{Bound, PLAIN_CHARACTERS, SIGNIFICANT_DIGITS, literal};
+pub(crate) use lex::{Bound, PLAIN_CHARACTERS, SIGNIFICANT_DIGITS, literal, number_end};
 pub(crate) use refuse::{too_long_plain, too_many_digits};
 
 use eval::{Failure, Verb};

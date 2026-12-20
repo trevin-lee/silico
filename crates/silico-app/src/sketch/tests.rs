@@ -5505,6 +5505,73 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
 }
 
 #[test]
+fn an_open_box_closes_when_a_read_shows_its_dimension_a_reference_its_text_dropped() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, section 7): a reference dimension has
+    // no box, so a box open on a driving dimension closes when a read shows it a reference,
+    // as it closes when a read no longer holds it: its text dropped, nothing asked. A read
+    // where it still drives (at 45) leaves the box open with its text.
+    use dimension::ModifyAction;
+    let at = |value: &str, driving: bool| {
+        under(rectangle(vec![length(
+            "ka000001", "na000001", value, driving,
+        )]))
+    };
+    for typed in ["=w", "25"] {
+        let mut mode = mode_at(at("40", true));
+        let mut dragged: Option<drag::Drag> = None;
+        frame_of(&mut mode, &mut dragged, &[]);
+        let label = mode
+            .last_drawn()
+            .iter()
+            .find_map(|d| match d {
+                Drawn::Label {
+                    of: Some(of), at, ..
+                } if of.as_str() == "ka000001" => Some(*at),
+                _ => None,
+            })
+            .unwrap();
+        let mut clicks = press(label, false).to_vec();
+        clicks.extend(press(label, false));
+        clicks.push(event(PointerAction::DoubleClick, label, false));
+        frame_of(&mut mode, &mut dragged, &clicks);
+        assert_eq!(mode.edit_box.as_ref().unwrap().constraint, id("ka000001"));
+        mode.modify(ModifyAction::Typed(typed.to_owned()));
+        // Still driving, at 45: open, its text kept.
+        mode.took(Read {
+            model: silico_core::command::Revision::from_number(5),
+            result: Ok(at("45", true)),
+        });
+        assert_eq!(
+            mode.edit_box.as_ref().map(|edit| edit.text.as_str()),
+            Some(typed),
+            "{typed}"
+        );
+        // A reference: closed, nothing asked, Accept answering nothing.
+        mode.took(Read {
+            model: silico_core::command::Revision::from_number(6),
+            result: Ok(at("40", false)),
+        });
+        assert!(mode.edit_box.is_none(), "{typed}");
+        assert_eq!(mode.modify_view(), None, "{typed}");
+        mode.modify(ModifyAction::Accept);
+        assert!(mode.take_asks().is_empty(), "{typed}");
+    }
+}
+
+#[test]
+fn a_reference_dimensions_edit_value_sends_nothing() {
+    // Its value is the solve's: no box reads it, so nothing is sent (its words unpinned).
+    let read = under(rectangle(vec![length("ka000001", "na000001", "40", false)]));
+    let form = read.members.constraints[0].form.clone();
+    for text in ["25", "=w", "=10 mm"] {
+        assert!(
+            dimension::edit_value(&read, &read.sketch, &id("ka000001"), &form, text).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn each_double_clicked_box_of_one_sketch_mode_is_numbered_anew() {
     // The bottom's length, 40, double-clicked three times, its box closed between (Esc's
     // way): each box numbered anew as it opens, 1, 2, 3, so each is a box of its own to egui

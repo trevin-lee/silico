@@ -551,19 +551,29 @@ impl SketchMode {
     }
 
     /// `read` kept as the newest, and the selection kept to what it still holds, in its
-    /// order (the origin and the axes always); Smart Dimension given it (`settle`); and an
+    /// order (the origin and the axes always); an open edit box closed if its dimension is
+    /// gone or now a reference; Smart Dimension given it (`settle`); and an
     /// edit of a dimension judged on it, if it's of the revision the edit made, or its offer
     /// let go, if it's of a later one.
     pub(crate) fn took(&mut self, read: Read) {
         if let Ok(sketch) = &read.result {
             self.selection.retain_held(sketch);
-            if let Some(edit) = &self.edit_box
-                && !sketch
+            // A box closes, its text dropped and nothing sent, when the read no longer holds
+            // its dimension, or shows it a reference, which has no box (Fable's ruling;
+            // docs/design/m7.0-parameters.md, section 7).
+            if let Some(edit) = &self.edit_box {
+                let held = sketch
                     .members
                     .elements()
-                    .any(|(id, _)| *id == edit.constraint)
-            {
-                self.edit_box = None;
+                    .any(|(id, _)| *id == edit.constraint);
+                let reference = sketch
+                    .members
+                    .constraints
+                    .iter()
+                    .any(|c| c.id == edit.constraint && c.form.driving() == Some(false));
+                if !held || reference {
+                    self.edit_box = None;
+                }
             }
         }
         self.read = Some(read);

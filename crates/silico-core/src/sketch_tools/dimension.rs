@@ -1468,7 +1468,8 @@ pub struct TypedField<'a> {
 
 impl<'a> TypedField<'a> {
     /// The `value` of the dimension of form `form` at `path` in the sketch `sketch`, holding
-    /// `expression` if it does; none for a form that isn't a dimension.
+    /// `expression` if it does; none for a form that isn't a driving dimension: a relation,
+    /// or a reference dimension, whose value is the solve's.
     pub fn dimension(
         sketch: &'a FeatureId,
         path: &'a str,
@@ -1476,11 +1477,13 @@ impl<'a> TypedField<'a> {
         expression: Option<&'a str>,
         parameters: &'a [Parameter],
     ) -> Option<Self> {
-        // The forms that are dimensions are `Form::driving`'s.
+        // The forms that are dimensions are `Form::driving`'s; a reference dimension's value
+        // is the solve's, so it has no box, as a relation has none (Fable's ruling;
+        // docs/design/m7.0-parameters.md, section 7).
         let kind = match (form.driving(), form) {
-            (None, _) => return None,
-            (Some(_), Form::Angle { .. }) => Field::Angle,
-            (Some(_), _) => Field::Length,
+            (Some(true), Form::Angle { .. }) => Field::Angle,
+            (Some(true), _) => Field::Length,
+            _ => return None,
         };
         Some(TypedField {
             feature: Some(sketch),
@@ -1560,6 +1563,10 @@ impl Typed {
 /// - An optional `-`, a number, and one unit word of the field's kind (`6 mm`, `1 in`) is
 ///   read as the plain number it evaluates to, rounded as the kind is written; one of
 ///   another kind is refused in section 4.3's words, quoted as typed, with no suggestion.
+///   A text of that shape whose number passes a literal's bounds (section 2.1) is refused
+///   in section 4.1's words for the number, quoted the same way, before its unit word's
+///   kind is looked at: `"1e400 mm" writes 1e400, whose plain decimal is longer than the
+///   32 characters a number may be`.
 /// - Anything else (empty text, `true`, `Width=50`) gets section 4.1's string refusal, as
 ///   the commands word it.
 ///
@@ -1582,7 +1589,9 @@ pub fn read_typed(field: &TypedField<'_>, text: &str) -> Result<Typed, Message> 
     } else {
         match Expression::parse(&format!("={text}")) {
             Ok(literal) if literal.is_unit_literal() => unit_typed(field, text, &literal)?,
-            _ => return Err(field.string_refused()),
+            _ => {
+                return Err(past_bounds(field, text).unwrap_or_else(|| field.string_refused()));
+            }
         }
     };
     let Some(expression) = field.expression else {
@@ -1659,6 +1668,33 @@ fn expression_typed(field: &TypedField<'_>, text: &str) -> Result<Typed, Message
             .map_err(refused)?;
     }
     Ok(Typed::Expression(expression.canonical().to_owned()))
+}
+
+/// `text` (trimmed, as typed), an optional `-`, a number, and one unit word, of any kind
+/// (`1e400 mm`), whose number passes a literal's bounds (section 2.1): refused in section
+/// 4.1's words for the number, `text` quoted with no `=`, the number as written without its
+/// sign, before the unit word's kind is looked at (Fable's ruling). None for any other text.
+fn past_bounds(field: &TypedField<'_>, text: &str) -> Option<Message> {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let end = crate::expr::number_end(unsigned.as_bytes(), 0);
+    let number = unsigned.get(..end)?;
+    let unit = unsigned.get(end..)?;
+    if !number.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Its shape, the number put by one that reads: a unit literal, or no such text.
+    let sign = if unsigned.len() < text.len() { "-" } else { "" };
+    if !Expression::parse(&format!("={sign}1{unit}")).is_ok_and(|e| e.is_unit_literal()) {
+        return None;
+    }
+    let what = format!("\"{text}\"");
+    let message = match crate::expr::literal(number).err()? {
+        crate::expr::Bound::Digits => crate::expr::too_many_digits(&what, number),
+        crate::expr::Bound::Plain => crate::expr::too_long_plain(&what, number),
+    };
+    Some(Message::ValueRefused(
+        field.at(Error::new(ErrorCode::InvalidInput, message)),
+    ))
 }
 
 /// `number`, a JSON number's text, read as the field's kind holds it (SD9).
