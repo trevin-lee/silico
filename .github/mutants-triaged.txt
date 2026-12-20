@@ -952,7 +952,8 @@ crates/silico-core/src/loft_sections.rs | read | replace > with >= | #755
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::wall | replace > with >= | #755
 # `reach`'s `top + f64::from(half) * PI` as `top - …`, for half from −8 to 8: h·π and
 # (−h)·π are exact negatives and top − x is top + (−x) exactly, so the mutant's t at h is
-# the original's at −h, bit for bit, with the same sign (h and −h alike odd or even). The
+# the original's at −h, bit for bit but at h = 0, where a top of −0 makes them zeros of
+# either sign, and t is only compared; with the same sign (h and −h alike odd or even). The
 # same values are taken in another order, into a least and greatest by `min` and `max`,
 # which order changes only in a zero's sign, and `read` only compares them (`abs() <=`,
 # `>`, `<`), where ±0 are alike.
