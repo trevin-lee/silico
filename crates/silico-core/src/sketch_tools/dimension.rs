@@ -1476,16 +1476,11 @@ impl<'a> TypedField<'a> {
         expression: Option<&'a str>,
         parameters: &'a [Parameter],
     ) -> Option<Self> {
-        let kind = match form {
-            Form::Angle { .. } => Field::Angle,
-            Form::Length { .. }
-            | Form::Distance { .. }
-            | Form::DistanceX { .. }
-            | Form::DistanceY { .. }
-            | Form::PointLineDistance { .. }
-            | Form::Radius { .. }
-            | Form::Diameter { .. } => Field::Length,
-            _ => return None,
+        // The forms that are dimensions are `Form::driving`'s.
+        let kind = match (form.driving(), form) {
+            (None, _) => return None,
+            (Some(_), Form::Angle { .. }) => Field::Angle,
+            (Some(_), _) => Field::Length,
         };
         Some(TypedField {
             feature: Some(sketch),
