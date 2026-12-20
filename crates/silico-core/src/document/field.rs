@@ -1161,7 +1161,7 @@ mod tests {
                     .iter()
                     .any(|(of, own, _)| *of == type_name && own == path);
                 assert_eq!(
-                    super::slot(&mut operation, path).is_some(),
+                    super::slot(&mut operation, path, None).is_some(),
                     takes,
                     "{type_name} {path}"
                 );
