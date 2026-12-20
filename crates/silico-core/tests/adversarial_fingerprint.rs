@@ -256,6 +256,7 @@ fn with_fingerprint(fingerprint: Option<Fingerprint>) -> Document {
             suppressed: false,
             note: None,
             fingerprint,
+            expressions: Default::default(),
         }],
     }
 }

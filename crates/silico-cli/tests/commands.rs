@@ -6,6 +6,8 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+#[path = "../../silico-core/tests/common/bracket.rs"]
+mod bracket;
 #[path = "common/canonical.rs"]
 mod canonical;
 #[path = "../../silico-core/tests/common/sketch.rs"]
@@ -1154,6 +1156,65 @@ fn a_revolved_barrels_fingerprint_is_its_volume_by_hand_and_check_passes() {
     let out = silico(&scratch, &["check"], &file);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
+}
+
+#[test]
+fn the_brackets_pad_at_width_is_its_volume_by_hand_at_40_and_at_50() {
+    // M7.3's test by hand (docs/roadmap/m7-parameters.md): the M4.9 bracket's L profile,
+    // 60 × 5 and 5 × 45 more, 300 + 225 = 525 mm², padded `=width`: 525 × 40 = 21000 at
+    // `width` 40, and 525 × 50 = 26250 at 50.
+    let scratch = Scratch::new("pad-at-width");
+    let pad = bracket::P0000001.replace(r#""length": 40"#, r#""length": "=width""#);
+    let at = |width: u32| {
+        format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 5, "parameters": [{{"name": "width", "kind": "length", "value": {width}}}], "features": [{}, {pad}]}}"#,
+            bracket::S0000001
+        )
+    };
+    let file = scratch.file(&at(40));
+    let out = silico(&scratch, &["fmt"], &file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""length": "=width","#), "{text}");
+    assert!(
+        text.contains(r#""fingerprint": {"volume": 21000,"#),
+        "{text}"
+    );
+    // The keys (M7.3): a pad of `40` written plainly is the pad of `=width` at 40 to the
+    // cache, so its check finds every step there and starts no kernel worker.
+    scratch.file(&text.replacen(r#""length": "=width""#, r#""length": 40"#, 1));
+    let (out, started) = run_counting_workers(&scratch, &["check"], &file);
+    assert_eq!(
+        (out.status.code(), started),
+        (Some(0), 0),
+        "{}",
+        stderr(&out)
+    );
+    // And the pad of `=width` at 40 finds its own entries too.
+    scratch.file(&text);
+    let (out, started) = run_counting_workers(&scratch, &["check"], &file);
+    assert_eq!(
+        (out.status.code(), started),
+        (Some(0), 0),
+        "{}",
+        stderr(&out)
+    );
+    // `width` 50, by hand in the file: the pad's stored fingerprint is drift until `fmt`
+    // writes the new one.
+    std::fs::write(&file, text.replacen(r#""value": 40"#, r#""value": 50"#, 1)).unwrap();
+    let out = silico(&scratch, &["check"], &file);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("p0000001"), "{}", stderr(&out));
+    let out = silico(&scratch, &["fmt"], &file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""length": "=width","#), "{text}");
+    assert!(
+        text.contains(r#""fingerprint": {"volume": 26250,"#),
+        "{text}"
+    );
+    let out = silico(&scratch, &["check"], &file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 /// `silico schema ARGS`, which needs no worker and no file.

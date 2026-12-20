@@ -92,6 +92,7 @@ fn feature(id_text: &str, name: &str, operation: Operation) -> Feature {
         suppressed: false,
         note: None,
         fingerprint: None,
+        expressions: Default::default(),
     }
 }
 
@@ -445,11 +446,11 @@ fn a_sweep_that_doesnt_fit_its_type_is_refused_naming_its_feature_and_field() {
         ),
         (
             pad_extent,
-            r#""extent": {"type": "one_side", "length": "=depth", "reversed": false}"#,
+            r#""extent": {"type": "one_side", "length": "depth", "reversed": false}"#,
             "p0000001",
             "extent.length",
-            "extent.length is a string, not a length in millimetres",
-            "write extent.length as a number, such as 10.5: strings are reserved for expressions, which this Silico doesn't read yet",
+            "extent.length is a string, not a length in millimetres or an expression",
+            "write a number, such as 10.5, or an expression starting with =, such as \"=width / 2\"",
         ),
         (
             pad_extent,
@@ -461,11 +462,11 @@ fn a_sweep_that_doesnt_fit_its_type_is_refused_naming_its_feature_and_field() {
         ),
         (
             revolve_extent,
-            r#""extent": {"type": "one_side", "angle": "=a", "reversed": false}"#,
+            r#""extent": {"type": "one_side", "angle": "a", "reversed": false}"#,
             "r0000001",
             "extent.angle",
-            "extent.angle is a string, not an angle in degrees",
-            "write extent.angle as a number, such as 45: strings are reserved for expressions, which this Silico doesn't read yet",
+            "extent.angle is a string, not an angle in degrees or an expression",
+            "write a number, such as 45, or an expression starting with =, such as \"=360 deg / n\"",
         ),
         (
             "\"axis\": \"y_axis\",",

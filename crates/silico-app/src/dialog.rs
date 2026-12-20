@@ -729,6 +729,10 @@ impl Dialog {
                 // A value the form hasn't (`length2` of a one-sided pad): left at its default.
                 continue;
             };
+            // SEAM (M7.9): a length or angle holding an expression (`"=width"`,
+            // docs/design/m7.0-parameters.md, section 3.2) is no number this form reads, so
+            // the dialog isn't loaded and the field is left as the file has it; M7.9's value
+            // boxes take and show an expression.
             match (&mut input.value, &found.value) {
                 (Value::Length(text) | Value::Angle(text), Json::Number(number)) => {
                     number.clone_into(text);

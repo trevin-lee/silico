@@ -40,6 +40,7 @@ fn feature(identity: &str, name: &str, operation: Operation) -> Feature {
         suppressed: false,
         note: None,
         fingerprint: None,
+        expressions: Default::default(),
     }
 }
 
@@ -884,6 +885,7 @@ fn valid_features(n: u64) -> Document {
             suppressed: false,
             note: None,
             fingerprint: None,
+            expressions: Default::default(),
         })
         .collect();
     document(features)

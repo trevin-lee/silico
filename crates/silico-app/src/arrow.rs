@@ -190,6 +190,9 @@ pub fn handles(dialog: &Dialog, plane: SketchPlane, centroid: [f64; 2]) -> Optio
     }
     // The sweep the rebuild would make of the extent the dialog shows: none while a field of
     // it doesn't read, whose way the flip arrow still shows.
+    // SEAM (M7.9): an extent holding an expression (`"=width"`) doesn't read here, having no
+    // parameters to work it out by, so it shows no distance arrow until the dialog takes
+    // expressions.
     let prism = dialog
         .fields()
         .remove("extent")?

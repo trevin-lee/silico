@@ -470,7 +470,7 @@ fn an_expression_that_doesnt_read_is_refused_in_section_4_1s_words_at_its_value(
     assert_eq!(
         the_one(&[p("x", "number", &format!("\"{long}\""))]).2,
         format!(
-            "\"{}…\" is 1001 bytes, more than the 1000 an expression may be",
+            "\"{}\"… is 1001 bytes, more than the 1000 an expression may be",
             &long[..40]
         )
     );

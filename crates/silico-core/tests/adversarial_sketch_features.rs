@@ -544,6 +544,7 @@ proptest! {
                 suppressed: false,
                 note: None,
                 fingerprint: None,
+                expressions: Default::default(),
             }],
         };
         let text = write(&document).unwrap();

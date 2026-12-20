@@ -15,7 +15,7 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M4 – MCP, before any UI | [docs/roadmap/m4-mcp.md](docs/roadmap/m4-mcp.md) | Detailed, with each step as built |
 | M5 | This file | Detailed when M4 ends |
 | M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed, under way |
-| M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17); M7.3 onward waits on it |
+| M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, after them (2026-12-19); M7.4 onward waits on it |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
 **How to work through a plan:**

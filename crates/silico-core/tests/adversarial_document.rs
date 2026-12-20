@@ -76,6 +76,7 @@ fn a_box(id: &str, name: &str) -> Feature {
         suppressed: false,
         note: None,
         fingerprint: None,
+        expressions: Default::default(),
     }
 }
 
@@ -940,6 +941,7 @@ fn any_document() -> impl Strategy<Value = Document> {
             suppressed,
             note,
             fingerprint: None,
+            expressions: Default::default(),
         });
     prop::collection::vec(feature, 0..5).prop_map(|features| Document {
         silico: FormatVersion,

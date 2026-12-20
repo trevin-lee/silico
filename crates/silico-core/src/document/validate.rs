@@ -33,7 +33,10 @@ use silico_protocol::{
     ChamferSize, MAX_LENGTH, MAX_LOFT_SECTIONS, check_fillet_radius, check_offset, format_number,
 };
 
+use std::collections::BTreeMap;
+
 use super::draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG};
+use super::field;
 use super::index::FeatureIndex;
 use super::json::shown;
 use super::model::{
@@ -98,20 +101,31 @@ pub fn validate(document: &Document) -> Result<(), Invalid> {
     gate(document).map(|_| ())
 }
 
+/// What the gate passes: the parameters' values, and the document's features with each
+/// expression's value in its field (docs/design/m7.0-parameters.md, section 5.1), none if
+/// no feature holds an expression.
+type Passed = (Evaluated, Option<Vec<Feature>>);
+
 /// [`validate`], and the parameters' values it evaluated, for a document it passes.
-fn gate(document: &Document) -> Result<Evaluated, Invalid> {
+fn gate(document: &Document) -> Result<Passed, Invalid> {
     // The names below are read under the scheme Silico names by (`Name::parse`), the only
     // one a document can record (`NamingScheme`: the reader refuses every other), so no
     // name is read under a scheme other than the one it was written under. A scheme added
     // beside it makes this pattern refutable, and the gate has to say how it reads each.
     let NamingScheme = document.naming;
-    let features = &document.features;
-    let _span = tracing::debug_span!("document_validate", features = features.len()).entered();
+    let _span =
+        tracing::debug_span!("document_validate", features = document.features.len()).entered();
 
     // The parameters first: they come before the features in the file, and the features'
     // expressions read them.
     let mut problems = Problems::default();
     let evaluated = super::parameter_gate::check(&document.parameters, &mut problems);
+    // Then each feature's expressions, each value put in its field, so every check after
+    // reads the values the expressions give (docs/design/m7.0-parameters.md, section 5.1).
+    let scope = field::scope(&document.parameters, evaluated.as_slice());
+    let mut outcomes = field::settle(document, &scope);
+    let settled = field::substituted(&document.features, &mut outcomes);
+    let features: &[Feature] = settled.as_deref().unwrap_or(&document.features);
 
     // Every feature by ID, then by place: each ID's first feature heads its run.
     let mut by_id: Vec<(u64, usize)> = features
@@ -154,6 +168,11 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             shown(features[index].name.as_str())
         )
     };
+    // From here on, a check's refusal at a field an expression gave is said with the
+    // expression and the parameters it read; and one at a field whose expression gave no
+    // value, which holds the reader's 0, isn't said at all. Every other check of the
+    // feature runs, but those that read such a field with another (section 5.1).
+    problems.judge_by(&outcomes, features, &scope, label);
 
     // Each sketch's elements by ID, sorted once (stably, so each ID's first element heads
     // its run), so an axis is found in its sketch by a search, not a scan: a scan per
@@ -219,6 +238,36 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             });
         }
 
+        // Each of its fields whose expression gave no value, so holds the reader's 0, which
+        // no check that reads it with another field may judge (section 5.1).
+        let valueless: Vec<&str> = outcomes
+            .get(index)
+            .into_iter()
+            .flatten()
+            .filter(|(_, outcome)| !outcome.has_value())
+            .map(|(path, _)| path.as_str())
+            .collect();
+        let has_value = |path: &str| !valueless.contains(&path);
+
+        // Each of its expressions that gave no value, at its field.
+        for (path, outcome) in outcomes.get(index).into_iter().flatten() {
+            match outcome {
+                field::Outcome::Refused(error) => problems.add_own(|| {
+                    error
+                        .clone()
+                        .with_feature(label(index))
+                        .with_parameter(path.as_str())
+                }),
+                field::Outcome::Broken { name } => problems.add_own(|| {
+                    let text = feature.expressions.get(path).map_or("", String::as_str);
+                    field::broken(text, name, &scope)
+                        .with_feature(label(index))
+                        .with_parameter(path.as_str())
+                }),
+                field::Outcome::Settled { .. } | field::Outcome::Unread => {}
+            }
+        }
+
         let what = feature.operation.type_name();
         // The kernel's rule for a move holds for each component alone.
         for (axis, written) in feature
@@ -242,7 +291,8 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             }
         }
         if let Some(primitive) = feature.operation.primitive() {
-            for invalid in primitive.faults(|p| feature.operation.document_field(p)) {
+            let field = |p| feature.operation.document_field(p);
+            for invalid in primitive.faults_where(field, |p| has_value(field(p))) {
                 problems.add(|| {
                     refuse(
                         invalid.parameter,
@@ -385,7 +435,13 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
         } = &feature.operation
         {
             let id = label(index);
-            let values = crate::hole::values_refused(&id, *diameter, *head, *extent);
+            let values = crate::hole::values_refused_where(
+                &id,
+                *diameter,
+                has_value("diameter"),
+                *head,
+                *extent,
+            );
             let alone = values.is_empty();
             for refusal in values {
                 problems.add(|| refusal.into_error(&id));
@@ -1108,7 +1164,7 @@ fn gate(document: &Document) -> Result<Evaluated, Invalid> {
             }
         }
     }
-    problems.into_result().map(|()| evaluated)
+    problems.into_result().map(|()| (evaluated, settled))
 }
 
 /// Where `text` names a sketch's edge whole (`s.sketch.Edge.<id>`, which the parser
@@ -1360,11 +1416,16 @@ impl Checked {
     /// can be mended).
     pub fn try_new(document: Document) -> Result<Self, (Document, Invalid)> {
         match gate(&document) {
-            Ok(parameters) => {
+            Ok((parameters, settled)) => {
+                let mut document = document;
+                // Each expression's value in its field: nothing past the gate reads an
+                // expression (docs/design/m7.0-parameters.md, section 5.1).
+                if let Some(features) = settled {
+                    document.features = features;
+                }
                 // A pattern's `copies.features` and `skip` are sets, held as the file writes
                 // them once the gate takes them, so `skip.N` names the same instance in the
                 // model as in the text (docs/design/m6.0-patterns.md, section 2.1).
-                let mut document = document;
                 for feature in &mut document.features {
                     if feature.operation.copies().is_some() {
                         feature.operation = feature.operation.in_written_order();
@@ -1423,14 +1484,134 @@ impl Checked {
 pub(super) struct Problems {
     errors: Vec<Error>,
     total: u64,
+    /// Each feature that holds an expression, by the label its refusals name it by, and what
+    /// its expressions came to ([`judge_by`](Self::judge_by)).
+    fields: BTreeMap<String, Judged>,
+    /// The parameters the features' expressions read, for the causes [`told`](Self::told)
+    /// tells: set once a feature holds an expression.
+    scope: field::Owned,
+    /// Whether a feature has a field whose expression gave no value: so each refusal is
+    /// made as it's found, to see whether it's of such a feature's field, and counted only
+    /// if not.
+    valueless: bool,
+}
+
+/// What a feature's expressions came to, for the refusals of its fields.
+struct Judged {
+    /// Each field whose expression gave no value, so holds the reader's 0.
+    valueless: Vec<String>,
+    /// Each field whose expression gave a value, and what its cause is worded from
+    /// ([`field::cause`]): the expression, and its value before rounding.
+    causes: BTreeMap<String, (String, Quantity)>,
 }
 
 impl Problems {
     pub(super) fn add(&mut self, error: impl FnOnce() -> Error) {
+        if self.valueless {
+            // A field holds the reader's 0: each refusal is built to learn whether it's said,
+            // but only those listed are told their causes.
+            let error = error();
+            if self.dropped(&error) {
+                return;
+            }
+            self.total += 1;
+            if self.errors.len() < PROBLEMS_LISTED {
+                let error = self.told(error);
+                self.errors.push(error);
+            }
+            return;
+        }
+        // No field holds the reader's 0, so every refusal is said: only those listed are
+        // built.
+        self.total += 1;
+        if self.errors.len() < PROBLEMS_LISTED {
+            let error = self.told(error());
+            self.errors.push(error);
+        }
+    }
+
+    /// A refusal [`add`](Self::add)s as it is, unjudged: an expression's own.
+    fn add_own(&mut self, error: impl FnOnce() -> Error) {
         self.total += 1;
         if self.errors.len() < PROBLEMS_LISTED {
             self.errors.push(error());
         }
+    }
+
+    /// Each feature that holds an expression, by `label`, the name its refusals give it
+    /// from its place, with what its expressions came to (`outcomes`, in timeline order),
+    /// for [`add`](Self::add) to judge each refusal by from here on: a refusal at a field
+    /// whose expression gave no value dropped, and one at a field an expression gave told
+    /// its cause.
+    fn judge_by(
+        &mut self,
+        outcomes: &[Vec<(String, field::Outcome)>],
+        features: &[Feature],
+        scope: &field::Values<'_>,
+        label: impl Fn(usize) -> String,
+    ) {
+        if outcomes.iter().any(|outcomes| !outcomes.is_empty()) {
+            self.scope = scope.owned();
+        }
+        for (index, (feature, outcomes)) in features.iter().zip(outcomes).enumerate() {
+            if outcomes.is_empty() {
+                continue;
+            }
+            let mut judged = Judged {
+                valueless: Vec::new(),
+                causes: BTreeMap::new(),
+            };
+            for (path, outcome) in outcomes {
+                if !outcome.has_value() {
+                    judged.valueless.push(path.clone());
+                } else if let field::Outcome::Settled { quantity, .. } = outcome
+                    && let Some(text) = feature.expressions.get(path)
+                {
+                    judged
+                        .causes
+                        .insert(path.clone(), (text.clone(), *quantity));
+                }
+            }
+            self.valueless |= !judged.valueless.is_empty();
+            self.fields.insert(label(index), judged);
+        }
+    }
+
+    /// Whether `error` goes unsaid: a refusal at a field whose expression gave no value,
+    /// whose check read the reader's 0 where a value should be (that expression's own
+    /// refusal, or its parameter's, says why). Every other refusal of the feature is said,
+    /// so a refusal lists each at once (section 4).
+    fn dropped(&self, error: &Error) -> bool {
+        let (Some(feature), Some(parameter)) = (error.feature(), error.parameter()) else {
+            return false;
+        };
+        self.fields
+            .get(feature)
+            .is_some_and(|judged| judged.valueless.iter().any(|path| path == parameter))
+    }
+
+    /// `error` as it's told: at a field an expression gave, with the expression's cause
+    /// (section 4.3's last row), after the refusal's own cause and `; ` where it has one
+    /// (Fable, 2026-12-19). The join isn't idempotent, so each refusal is told once.
+    fn told(&self, error: Error) -> Error {
+        let (Some(feature), Some(parameter)) = (error.feature(), error.parameter()) else {
+            return error;
+        };
+        let Some((text, quantity)) = self
+            .fields
+            .get(feature)
+            .and_then(|judged| judged.causes.get(parameter))
+        else {
+            return error;
+        };
+        let Some(cause) = field::cause(text, *quantity, &self.scope) else {
+            return error;
+        };
+        let cause = match error.cause() {
+            Some(own) => format!("{own}; {cause}"),
+            None => cause,
+        };
+        error.with_cause(cause)
     }
 
     fn into_result(self) -> Result<(), Invalid> {

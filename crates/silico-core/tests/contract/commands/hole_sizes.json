@@ -9,7 +9,7 @@
   "result": {
     "$defs": {
       "Angle": {
-        "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+        "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals.",
         "type": "number"
       },
       "ClearanceRow": {
@@ -249,7 +249,7 @@
         "type": "string"
       },
       "Length": {
-        "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals. (Strings are reserved for expressions, which aren't read yet.)",
+        "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals.",
         "type": "number"
       },
       "TapDrillRow": {

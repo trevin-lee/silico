@@ -13,7 +13,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use super::json::Plain;
 use super::quantity::{Angle, Length};
-use crate::expr::{self, Bound, Expression};
+use crate::expr::{self, Bound};
 
 /// The most bytes a parameter's name may be (section 2.5).
 pub const MAX_NAME_BYTES: usize = 64;
@@ -107,12 +107,9 @@ impl ParameterValue {
     }
 
     /// The expression `text` (a string starting with `=`) as a value holds it: its
-    /// canonical text if it reads ([`Expression::parse`]), and as given if it doesn't.
+    /// canonical text if it reads ([`expr::Expression::parse`]), and as given if it doesn't.
     pub fn expression(text: &str) -> ParameterValue {
-        match Expression::parse(text) {
-            Ok(expression) => ParameterValue::Expression(expression.canonical().to_owned()),
-            Err(_) => ParameterValue::Expression(text.to_owned()),
-        }
+        ParameterValue::Expression(super::field::stored(text))
     }
 }
 
@@ -132,7 +129,7 @@ impl JsonSchema for ParameterValue {
 
 /// An expression's schema: what [`ParameterValue::Expression`] holds, described as section 2
 /// gives the language.
-struct ExpressionText;
+pub(crate) struct ExpressionText;
 
 impl JsonSchema for ExpressionText {
     fn schema_name() -> Cow<'static, str> {

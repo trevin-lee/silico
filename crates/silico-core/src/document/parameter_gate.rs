@@ -69,12 +69,12 @@ enum Value {
     Unread,
 }
 
-/// Where the parameters' expressions find their names: every parameter's name that an
-/// expression could read, once, in list order (for candidates and causes), and the values
-/// of those that may be read, as they're evaluated.
-struct Known<'a> {
-    names: Vec<&'a str>,
-    values: BTreeMap<&'a str, Quantity>,
+/// Where the parameters' expressions, and features' ([`super::field`]), find their names:
+/// every parameter's name that an expression could read, once, in list order (for
+/// candidates and causes), and the values of those that may be read, as they're evaluated.
+pub(super) struct Known<'a> {
+    pub(super) names: Vec<&'a str>,
+    pub(super) values: BTreeMap<&'a str, Quantity>,
 }
 
 impl Scope for Known<'_> {

@@ -425,6 +425,10 @@ fn feature(node: &Node, key: &str) -> Option<FeatureId> {
 }
 
 /// `node`'s length `key`, read by the core's number reader.
+// SEAM (M7.9): a field holding an expression (`"=width"`, docs/design/m7.0-parameters.md,
+// section 3.2) is a string, so its row is left out, as is an extent holding one (which
+// `read_extent` refuses, having no parameters to work it out by), until the pane shows an
+// expression and its value.
 fn length(node: &Node, key: &str) -> Option<Length> {
     match &member(node, key)?.value {
         Value::Number(text) => Length::parse(text).ok(),
