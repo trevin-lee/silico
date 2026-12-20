@@ -87,13 +87,13 @@ use crate::command::sketch::SketchRead;
 use crate::document::json::{self, At, Node, Value};
 use crate::document::sketch_edit::{self, Geo, Members};
 use crate::document::{
-    Angle, Decimal, ElementId, FeatureId, Form, Length, LineSide, Parameter, ParameterValue,
-    Reference, SketchConstraint, evaluate_parameters, well_formed_name,
+    Angle, Decimal, DecimalError, ElementId, FeatureId, Form, Length, LineSide, Parameter,
+    ParameterValue, Reference, SketchConstraint, evaluate_parameters, well_formed_name,
 };
 use crate::expr::{Expression, Field, Unit};
 use crate::sketch_states::{ConstraintState, SketchState, SketchStates};
 use crate::{Error, ErrorCode};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// How nearly two lines' directions as drawn (each its `to` less its `from`, an axis's a
 /// unit vector) must cross to nothing for the lines to be parallel, in square millimetres:
@@ -883,7 +883,7 @@ impl SmartDimension {
         let token = self.adds.issue(&members);
         self.placed = Some(Placed {
             token,
-            constraint: id,
+            constraint: id.clone(),
             revision: None,
             read,
             kind: PlacementKind::add_on(states),
@@ -1676,9 +1676,17 @@ fn number_typed(field: &TypedField<'_>, number: &str) -> Result<TypedValue, Mess
         Field::Length => Length::parse(number)
             .map(TypedValue::Length)
             .map_err(|e| refused(&e, "millimetres, to 6 decimals")),
-        Field::Number => Decimal::parse(number)
-            .map(TypedValue::Number)
-            .map_err(|e| refused(&e, "a plain number")),
+        Field::Number => Decimal::parse(number).map(TypedValue::Number).map_err(|e| {
+            let said = match e {
+                DecimalError::Digits => "has more than the 17 significant digits a number may have",
+                DecimalError::Plain => {
+                    "is longer than the 32 characters a number may be written plainly"
+                }
+                DecimalError::NegativeZero => "is zero written with a minus sign",
+                DecimalError::Malformed => "isn't a number",
+            };
+            refused(&said, "a plain number")
+        }),
         Field::Proportion | Field::Count => Err(field.string_refused()),
     }
 }

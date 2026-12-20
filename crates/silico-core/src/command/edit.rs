@@ -1760,7 +1760,7 @@ fn sketch_edited(
     index: usize,
     sketch: &Sketch,
     edited: sketch_edit::Edited,
-    added: BTreeMap<String, String>,
+    expressions: BTreeMap<String, String>,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let sketch_edit::Edited {
         sketch: after,
@@ -1780,7 +1780,7 @@ fn sketch_edited(
     if let Some(feature) = edited.features.get_mut(index) {
         feature.operation = Operation::Sketch(after);
         // The members added bring their expressions; a dimension gone takes its own.
-        feature.expressions.extend(added);
+        feature.expressions.extend(expressions);
         kept_dimensions(feature);
     }
     Ok((changes, Some(candidate(&edited, "sketch")?)))
