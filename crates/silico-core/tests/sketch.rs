@@ -610,10 +610,10 @@ fn a_sketch_read_wrongly_is_refused_naming_its_field() {
         ),
         (
             constrained(
-                r#"{"id": "k0000000", "type": "length", "line": "na000000", "value": "=w", "driving": true}"#,
+                r#"{"id": "k0000000", "type": "length", "line": "na000000", "value": "10", "driving": true}"#,
             ),
             "constraints.k0000000.value",
-            "constraints.k0000000.value is a string, not a length in millimetres",
+            "constraints.k0000000.value is a string, not a length in millimetres or an expression",
         ),
         (
             constrained(

@@ -89,6 +89,14 @@ fn the_refusal(parameters: &[&str], constraints: &str) -> Error {
     errors[0].clone()
 }
 
+/// Where `needle`, found once in the document of `parameters` and `constraints`, starts,
+/// as the reader says it.
+fn at(parameters: &[&str], constraints: &str, needle: &str) -> String {
+    let text = text(parameters, &sketch(constraints));
+    assert_eq!(text.matches(needle).count(), 1, "{needle}");
+    format!(", at line 1, column {}", text.find(needle).unwrap() + 1)
+}
+
 fn said(error: &Error) -> (ErrorCode, &str, &str, &str, Option<&str>, Option<&str>) {
     (
         error.code(),
@@ -220,21 +228,31 @@ fn a_reference_dimensions_expression_and_a_stored_coordinates_are_refused_as_the
 
 #[test]
 fn a_dimensions_string_is_refused_in_its_kinds_words_a_references_as_the_wrong_kind() {
-    let error = the_refusal(&[], &length("kb000001", "\"6 mm\"", true));
+    let constraint = length("kb000001", "\"6 mm\"", true);
+    let error = the_refusal(&[], &constraint);
     assert_eq!(
         (error.message(), error.suggestion()),
         (
-            "constraints.kb000001.value is a string, not a length in millimetres or an expression",
+            format!(
+                "constraints.kb000001.value is a string, not a length in millimetres or an expression{}",
+                at(&[], &constraint, "\"6 mm\"")
+            )
+            .as_str(),
             Some(
                 "write a number, such as 10.5, or an expression starting with =, such as \"=width / 2\""
             )
         )
     );
-    let error = the_refusal(&[], &angle("kb000001", "\"90 deg\""));
+    let constraint = angle("kb000001", "\"90 deg\"");
+    let error = the_refusal(&[], &constraint);
     assert_eq!(
         (error.message(), error.suggestion()),
         (
-            "constraints.kb000001.value is a string, not an angle in degrees or an expression",
+            format!(
+                "constraints.kb000001.value is a string, not an angle in degrees or an expression{}",
+                at(&[], &constraint, "\"90 deg\"")
+            )
+            .as_str(),
             Some(
                 "write a number, such as 45, or an expression starting with =, such as \"=360 deg / n\""
             )

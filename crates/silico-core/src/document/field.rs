@@ -959,13 +959,28 @@ mod tests {
             if let Some(items) = node.get("items") {
                 walk(items, defs, of, &at("*"), depth + 1, found);
             }
+            // A sketch's constraint is told apart by its form: `constraints.<type>`.
+            let path = match node
+                .pointer("/properties/type/const")
+                .and_then(Json::as_str)
+            {
+                Some(word) if of == "sketch" && path.ends_with('*') => {
+                    format!("{}{word}", &path[..path.len() - 1])
+                }
+                _ => path.to_owned(),
+            };
             for (key, property) in node
                 .get("properties")
                 .and_then(Json::as_object)
                 .into_iter()
                 .flatten()
             {
-                walk(property, defs, of, &at(key), depth + 1, found);
+                let at = if path.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{path}.{key}")
+                };
+                walk(property, defs, of, &at, depth + 1, found);
             }
         }
         let schema = schema_value_of::<Document>();
@@ -978,6 +993,63 @@ mod tests {
             }
         }
         found
+    }
+
+    /// Each sketch constraint form whose `value` the reader takes an expression in, as
+    /// ("sketch", `constraints.<type>.value`, kind): every dimension form read once driving
+    /// and once a reference, and a form with no value, each asked of [`super::kind`].
+    fn dimensions_read() -> Vec<(String, String, String)> {
+        let forms = [
+            r#""type": "length", "line": "na000000""#,
+            r#""type": "distance", "a": "pa000000", "b": "pb000000""#,
+            r#""type": "distance_x", "a": "pa000000", "b": "pb000000""#,
+            r#""type": "distance_y", "a": "origin", "b": "pb000000""#,
+            r#""type": "point_line_distance", "point": "pb000000", "line": "na000000", "side": "left""#,
+            r#""type": "angle", "a": "x_axis", "b": "na000000""#,
+            r#""type": "radius", "curve": "ca000000""#,
+            r#""type": "diameter", "curve": "ca000000""#,
+        ];
+        let mut constraints =
+            vec![r#"{"id": "h0000000", "type": "horizontal", "line": "na000000"}"#.to_owned()];
+        for (i, form) in forms.iter().enumerate() {
+            for driving in [true, false] {
+                let id = format!("k{}{:06}", u8::from(driving), i);
+                constraints.push(format!(
+                    r#"{{"id": "{id}", {form}, "value": 10, "driving": {driving}}}"#
+                ));
+            }
+        }
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": {}, "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{{"id": "pa000000", "x": 0, "y": 0, "construction": false}}, {{"id": "pb000000", "x": 10, "y": 5, "construction": false}}], "lines": [{{"id": "na000000", "from": "pa000000", "to": "pb000000", "construction": false}}], "circles": [{{"id": "ca000000", "center": "pa000000", "radius": 5, "construction": false}}], "arcs": [], "constraints": [{}]}}]}}"#,
+            super::super::NamingScheme::NUMBER,
+            constraints.join(", ")
+        );
+        let document = super::super::read(text.as_bytes()).unwrap();
+        let operation = &document.features[0].operation;
+        let super::super::Operation::Sketch(sketch) = operation else {
+            panic!("{operation:?}");
+        };
+        assert_eq!(sketch.constraints.len(), 1 + 2 * forms.len());
+        let mut read = Vec::new();
+        for constraint in &sketch.constraints {
+            let path = format!("constraints.{}.value", constraint.id);
+            let kind = super::kind(operation, &path);
+            let driving = constraint.id.as_str().starts_with("k1");
+            assert_eq!(kind.is_some(), driving, "{path}: {kind:?}");
+            let name = match kind {
+                None => continue,
+                Some(Field::Length) => "LengthField",
+                Some(Field::Angle) => "AngleField",
+                Some(other) => panic!("{path}: {other:?}"),
+            };
+            read.push((
+                "sketch".to_owned(),
+                format!("constraints.{}.value", constraint.form.type_name()),
+                name.to_owned(),
+            ));
+        }
+        assert_eq!(read.len(), forms.len());
+        read
     }
 
     #[test]
@@ -996,6 +1068,7 @@ mod tests {
                 };
                 (of.to_owned(), path.to_owned(), name.to_owned())
             })
+            .chain(dimensions_read())
             .collect();
         let offered = offered();
         assert_eq!(

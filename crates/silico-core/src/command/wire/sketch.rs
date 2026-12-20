@@ -322,7 +322,6 @@ impl JsonSchema for SketchConstraintReadSchema {
                 for form in forms {
                     if let Some(form) = form.as_object_mut() {
                         let optional = optional_properties(form);
-                        let mut dimension = false;
                         if let Some(serde_json::Value::Object(properties)) =
                             form.get_mut("properties")
                         {
@@ -333,7 +332,6 @@ impl JsonSchema for SketchConstraintReadSchema {
                                 .and_then(|t| t.get("const"))
                                 .is_some_and(|t| t == "angle");
                             if properties.contains_key("value") {
-                                dimension = true;
                                 let value = if is_angle { &angle } else { &length };
                                 properties.insert("value".to_owned(), value.clone().into());
                                 properties
@@ -345,9 +343,6 @@ impl JsonSchema for SketchConstraintReadSchema {
                         close(form);
                         if let Some(serde_json::Value::Array(required)) = form.get_mut("required") {
                             required.retain(|key| !optional.contains(key));
-                            if dimension {
-                                required.push(serde_json::Value::String("expression".to_owned()));
-                            }
                         }
                     }
                 }
