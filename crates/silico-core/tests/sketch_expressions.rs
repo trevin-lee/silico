@@ -288,7 +288,10 @@ fn a_dimensions_expression_is_held_to_its_kind_and_its_range_with_its_cause() {
     // w − 40 = 0 mm: the length's own range, its cause the expression's.
     let error = the_refusal(&[W], &length("kb000001", "\"=w - 40 mm\"", true));
     assert_eq!(error.parameter(), Some("constraints.kb000001.value"));
-    assert!(error.message().ends_with("got 0"), "{}", error.message());
+    assert_eq!(
+        error.message(),
+        "a length's value is 0 mm, but it must be above 0 and at most 1000000 mm"
+    );
     assert_eq!(
         error.cause(),
         Some("\"=w - 40 mm\" is 0 mm, from w = 40 mm")

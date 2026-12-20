@@ -1122,10 +1122,10 @@ fn the_reader_names_a_member_by_its_id_wherever_the_id_is_written() {
         ),
         (
             constrained(
-                r#"{"type": "length", "line": "na000000", "value": "=w", "driving": true, "id": "k0000000"}"#,
+                r#"{"type": "length", "line": "na000000", "value": "10", "driving": true, "id": "k0000000"}"#,
             ),
             "constraints.k0000000.value",
-            "constraints.k0000000.value is a string, not a length in millimetres",
+            "constraints.k0000000.value is a string, not a length in millimetres or an expression",
         ),
     ];
     for (text, parameter, message) in cases {

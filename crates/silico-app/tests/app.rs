@@ -30651,7 +30651,6 @@ fn a_conflicting_dimension_is_placed_reads_over_defined_naming_them_and_driven_c
 
 #[test]
 fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_in_the_box() {
-    use silico_core::sketch_tools::Message;
     let f = fixture();
     counting(&f);
     let (mut h, _) = f.opened("example.silico", EXAMPLE);
@@ -30667,8 +30666,8 @@ fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_
         step(h);
     };
     let id = rectangle_dimensioned(&f, &mut h);
-    typed(&mut h, "25mm");
-    assert_eq!(field(&h).as_deref(), Some("25mm"));
+    typed(&mut h, "9deg");
+    assert_eq!(field(&h).as_deref(), Some("9deg"));
     assert_eq!(
         sketch_mode(&h)
             .unwrap()
@@ -30676,16 +30675,23 @@ fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_
             .dimension_preview()
             .and_then(|p| p.modify.clone())
             .as_deref(),
-        Some("25mm")
+        Some("9deg")
     );
     h.key_press(eframe::egui::Key::Enter);
     step(&mut h);
     step(&mut h);
-    // The core read no number of it: said in the box, nothing added, the box still open.
-    let refused = Message::NotANumber.text();
+    // An angle at a length, which the core's reader refuses in section 4.3's words, quoted
+    // as typed: said in the box, nothing added, the box still open.
     step_until(&mut h, "the refusal said", |h| {
         h.query_by_role_and_label(Role::Dialog, "Modify dimension")
-            .is_some_and(|d| d.query_by_label(&refused).is_some())
+            .is_some_and(|d| {
+                d.query_all_by_label_contains("\"9deg\" is an angle, and constraints.")
+                    .any(|n| {
+                        n.accesskit_node()
+                            .label()
+                            .is_some_and(|l| l.ends_with(".value is a length"))
+                    })
+            })
     });
     assert_eq!(sketch_of_text(&f, &h, id.as_str()).constraints.len(), 6);
     // Its field takes at most 256 characters: 300 typed after its four, 252 of them kept.
