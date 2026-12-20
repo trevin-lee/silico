@@ -81,13 +81,6 @@ const FIELDS: &[(&str, &str, Field)] = &[
     ("helix_cut", "extent.turns", Field::Proportion),
 ];
 
-/// What the field at `path` of `operation` holds, if it takes an expression: one of
-/// [`FIELDS`], or a sketch's driving dimension's `value` (section 3.2). For many paths of one
-/// operation, [`Fields`] finds each without working out its sketch's paths again.
-pub(crate) fn kind(operation: &Operation, path: &str) -> Option<Field> {
-    Fields::of(operation).kind(path)
-}
-
 /// One operation's fields that take an expression, each found by its path: a sketch's
 /// dimensions by their places, worked out once ([`DimensionPlaces`]), so finding each of a
 /// sketch's expressions costs a lookup, never a walk of the sketch.
@@ -105,7 +98,8 @@ impl<'o> Fields<'o> {
         Fields { operation, places }
     }
 
-    /// What the field at `path` holds, if it takes an expression ([`kind`]).
+    /// What the field at `path` holds, if it takes an expression: one of [`FIELDS`], or a
+    /// sketch's driving dimension's `value` (section 3.2).
     pub(crate) fn kind(&self, path: &str) -> Option<Field> {
         if let (Operation::Sketch(sketch), Some(places)) = (self.operation, &self.places) {
             return sketch
@@ -118,11 +112,6 @@ impl<'o> Fields<'o> {
             .iter()
             .find(|(of, pattern, _)| *of == type_name && matches(pattern, path))
             .map(|&(_, _, kind)| kind)
-    }
-
-    /// The sketch's dimension places, for a sketch.
-    pub(crate) fn places(&self) -> Option<&DimensionPlaces> {
-        self.places.as_ref()
     }
 }
 
@@ -1035,7 +1024,7 @@ mod tests {
 
     /// Each sketch constraint form whose `value` the reader takes an expression in, as
     /// ("sketch", `constraints.<type>.value`, kind): every dimension form read once driving
-    /// and once a reference, and a form with no value, each asked of [`super::kind`].
+    /// and once a reference, and a form with no value, each asked of [`super::Fields::kind`].
     fn dimensions_read() -> Vec<(String, String, String)> {
         let forms = [
             r#""type": "length", "line": "na000000""#,
@@ -1071,7 +1060,7 @@ mod tests {
         let mut read = Vec::new();
         for constraint in &sketch.constraints {
             let path = format!("constraints.{}.value", constraint.id);
-            let kind = super::kind(operation, &path);
+            let kind = super::Fields::of(operation).kind(&path);
             let driving = constraint.id.as_str().starts_with("k1");
             assert_eq!(kind.is_some(), driving, "{path}: {kind:?}");
             let name = match kind {

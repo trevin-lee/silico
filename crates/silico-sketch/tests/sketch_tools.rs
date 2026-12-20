@@ -822,7 +822,9 @@ fn a_conflicting_dimension_typed_as_an_expression_is_offered_with_driven_off_and
         .set_field(&s1(), at, feature, field, value)
         .wait_timeout(HANG)
         .unwrap_or_else(|_| panic!("set_field didn't answer in {HANG:?}"));
-    assert_eq!(set.result.unwrap_err(), refused);
+    let problems = set.result.unwrap_err();
+    assert_eq!(problems.errors(), [refused]);
+    assert_eq!(problems.total(), 1);
     assert_eq!(f.text(), text);
     let Some(OfferRequest::Undo { revision, to }) = offer.request(OfferChoice::Cancel) else {
         panic!("{offer:?}");
