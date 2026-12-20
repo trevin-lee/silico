@@ -336,6 +336,28 @@ fn constraints_written_in_id_order_put_each_expression_back_at_its_own_dimension
             .contains(r#""id": "kb000009", "type": "length", "line": "na000001", "value": "=w","#),
         "{written}"
     );
+    // Three, held kb000003, kb000001, kb000002: not a swap, so the place a constraint is
+    // written at and the one it's held at are told apart (held 0 is written 2, written 0 was
+    // held 1).
+    let constraints = [
+        length("kb000003", "\"=w\"", true),
+        radius("kb000001", "5"),
+        angle("kb000002", "45"),
+    ]
+    .join(", ");
+    let written = write(&document(&[W], &constraints)).unwrap();
+    for line in [
+        r#""id": "kb000001", "type": "radius", "curve": "ca000001", "value": 5,"#,
+        r#""id": "kb000002", "type": "angle", "a": "na000001", "b": "x_axis", "value": 45,"#,
+        r#""id": "kb000003", "type": "length", "line": "na000001", "value": "=w","#,
+    ] {
+        assert!(written.contains(line), "{line}\n{written}");
+    }
+    let order: Vec<usize> = ["kb000001", "kb000002", "kb000003"]
+        .iter()
+        .map(|id| written.find(&format!(r#""id": "{id}""#)).unwrap())
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{written}");
 }
 
 #[test]
@@ -366,6 +388,21 @@ fn the_outline_shows_a_dimensions_expression_and_its_value() {
         outlined.contains(r#"  constraint {"id": "kb000001", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}"#),
         "{outlined}"
     );
+    // Three, held kb000003, kb000001, kb000002, not a swap: each expression still at its own.
+    let constraints = [
+        length("kb000003", "\"=w\"", true),
+        radius("kb000001", "5"),
+        angle("kb000002", "45"),
+    ]
+    .join(", ");
+    let outlined = outline(&document(&[W], &constraints));
+    for line in [
+        r#"  constraint {"id": "kb000001", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}"#,
+        r#"  constraint {"id": "kb000002", "type": "angle", "a": "na000001", "b": "x_axis", "value": 45, "driving": true}"#,
+        r#"  constraint {"id": "kb000003", "type": "length", "line": "na000001", "value": "=w" (40), "driving": true}"#,
+    ] {
+        assert!(outlined.contains(line), "{line}\n{outlined}");
+    }
     // A name no parameter has: no value.
     let outlined = outline(&document(&[], &length("kb000001", "\"=w / 2\"", true)));
     assert!(outlined.contains(r#""value": "=w / 2" (?)"#), "{outlined}");

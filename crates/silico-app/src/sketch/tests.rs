@@ -7014,6 +7014,93 @@ fn offer_prompt_shapes(view: &dimension::OfferView) -> Vec<egui::Shape> {
     shapes
 }
 
+/// The over-define prompt's choice when `key` is pressed, once it has settled.
+fn offer_prompt_choice(view: &dimension::OfferView, key: egui::Key) -> Option<OfferChoice> {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::theme::fonts());
+    let mut chose = None;
+    for second in 0..5 {
+        let events = if second == 4 {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        } else {
+            Vec::new()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            time: Some(f64::from(second)),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            chose = dimension::offer_prompt(ui.ctx(), view);
+        });
+    }
+    chose
+}
+
+#[test]
+fn the_over_define_prompts_1_chooses_driven_only_where_driven_is_on() {
+    // Fable's SD7 ruling: with Driven off (the dimension holds an expression), 1 chooses
+    // nothing; 2 still chooses Leave. With it on, 1 chooses Driven.
+    let on = dimension::OfferView {
+        sketch: "Sketch1".to_owned(),
+        value: Some("30 mm".to_owned()),
+        flagged: vec!["ka000002".to_owned()],
+        driven_off: None,
+    };
+    let off = dimension::OfferView {
+        driven_off: Some(
+            "constraints.ka000002 is driven by \"=30 mm\": write its value as a number before making it a reference"
+                .to_owned(),
+        ),
+        ..on.clone()
+    };
+    assert_eq!(
+        offer_prompt_choice(&on, egui::Key::Num1),
+        Some(OfferChoice::Driven)
+    );
+    assert_eq!(offer_prompt_choice(&off, egui::Key::Num1), None);
+    for view in [&on, &off] {
+        assert_eq!(
+            offer_prompt_choice(view, egui::Key::Num2),
+            Some(OfferChoice::Leave)
+        );
+    }
+}
+
+#[test]
+fn driven_answered_where_it_is_off_answers_nothing_and_leaves_the_edits_offer_open() {
+    // Fable's SD7 ruling, at an edit's offer: the right side's length edited into a conflict,
+    // its read holding "=w" for it, offers it with Driven off. Driven answers nothing: the
+    // offer stays open, nothing is asked, nothing is left driving; the prompt says why.
+    let two = Revision::OPENED.next().unwrap().next().unwrap();
+    let mut over = two_lengths_over();
+    over.expressions.insert(id("ka000002"), "=w".to_owned());
+    let offered = edited_right().judged(&over, two).unwrap().unwrap();
+    let reason = "constraints.ka000002 is driven by \"=w\": write its value as a number before making it a reference";
+    assert_eq!(offered.driven_refusal().map(|e| e.message()), Some(reason));
+    let mut mode = mode_at(over);
+    mode.edit_offer = Some((offered.clone(), two));
+    assert_eq!(
+        mode.offer_view("Sketch1").unwrap().driven_off.as_deref(),
+        Some(reason)
+    );
+    assert!(!mode.answer_offer(OfferChoice::Driven));
+    assert_eq!(mode.offer(), Some(&offered));
+    assert!(mode.take_asks().is_empty());
+    assert!(mode.left_driving.is_empty());
+    // Cancel answers it, as for any dimension: its undo.
+    assert!(mode.answer_offer(OfferChoice::Cancel));
+    assert!(mode.offer().is_none());
+    assert_eq!(mode.take_asks().len(), 1);
+}
+
 #[test]
 fn the_over_define_prompts_key_badges_are_sized_and_placed_as_the_prototypes_kbd() {
     use egui::epaint::{RectShape, TextShape};

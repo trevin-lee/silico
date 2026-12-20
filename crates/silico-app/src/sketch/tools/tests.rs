@@ -91,6 +91,9 @@ struct Desk {
     held: Vec<(AddToken, Members)>,
     adds: Vec<Members>,
     edits: Vec<Request>,
+    /// The expressions the sketch's dimensions hold, by ID, as each add carried them: what
+    /// each read gives.
+    expressions: std::collections::BTreeMap<ElementId, String>,
 }
 
 impl Desk {
@@ -105,6 +108,7 @@ impl Desk {
             held: Vec::new(),
             adds: Vec::new(),
             edits: Vec::new(),
+            expressions: std::collections::BTreeMap::new(),
         };
         desk.publish();
         desk
@@ -112,9 +116,11 @@ impl Desk {
 
     /// The sketch read at the session's revision.
     fn publish(&mut self) {
+        let mut read = under(self.sketch.clone());
+        read.expressions = self.expressions.clone();
         self.mode.took(Read {
             model: Some(self.revision),
-            result: Ok(under(self.sketch.clone())),
+            result: Ok(read),
         });
     }
 
@@ -145,7 +151,12 @@ impl Desk {
                 Request::Add { token, members, .. } if self.holding => {
                     self.held.push((token, members));
                 }
-                Request::Add { token, members, .. } => {
+                Request::Add {
+                    token,
+                    members,
+                    expressions,
+                } => {
+                    self.expressions.extend(expressions);
                     let revision = self.apply(&members);
                     self.mode.tools.added(token, revision);
                     self.publish();
@@ -1839,6 +1850,48 @@ fn an_offers_three_choices_ask_driven_against_the_revision_its_add_made_cancel_u
     // With none open, a choice answers nothing.
     assert!(!desk.mode.answer_offer(OfferChoice::Driven));
     assert!(desk.mode.take_asks().is_empty());
+}
+
+#[test]
+fn driven_at_the_offer_for_a_dimension_typed_as_an_expression_answers_nothing_and_leaves_it_open() {
+    // Fable's SD7 ruling: the right side's length placed with `=30 mm` typed, its read
+    // holding that expression, is offered (the desk's reads leave the freedoms at 0) with
+    // Driven off. Driven answers nothing: the offer stays open, nothing is asked, nothing is
+    // left driving. Leave then answers it, as for any dimension.
+    use crate::sketch::dimension::ModifyAction;
+    use silico_core::sketch_tools::OfferChoice;
+    let mut desk = Desk::new(Choice::Dimension, boxed());
+    desk.frame(&click(40.0, 10.0));
+    desk.frame(&click(55.0, 10.0));
+    desk.mode.modify(ModifyAction::Typed("=30 mm".to_owned()));
+    desk.mode.modify(ModifyAction::Accept);
+    desk.take();
+    let added = desk.adds.last().unwrap().constraints[0].id.clone();
+    assert_eq!(
+        desk.expressions.get(&added).map(String::as_str),
+        Some("=30 mm")
+    );
+    let offer = desk.mode.offer().unwrap().clone();
+    assert_eq!(offer.constraint, added);
+    let reason = format!(
+        "constraints.{added} is driven by \"=30 mm\": write its value as a number before making it a reference"
+    );
+    assert_eq!(
+        offer.driven_refusal().map(|e| e.message().to_owned()),
+        Some(reason.clone())
+    );
+    assert_eq!(
+        desk.mode.offer_view("Sketch1").unwrap().driven_off,
+        Some(reason)
+    );
+    assert!(!desk.mode.answer_offer(OfferChoice::Driven));
+    assert_eq!(desk.mode.offer(), Some(&offer));
+    assert!(desk.mode.take_asks().is_empty());
+    assert!(desk.mode.left_driving.is_empty());
+    assert!(desk.mode.answer_offer(OfferChoice::Leave));
+    assert!(desk.mode.offer().is_none());
+    assert!(desk.mode.take_asks().is_empty());
+    assert_eq!(desk.mode.left_driving, [added]);
 }
 
 #[test]

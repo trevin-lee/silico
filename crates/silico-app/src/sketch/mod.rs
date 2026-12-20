@@ -1142,9 +1142,9 @@ impl SketchMode {
 
     /// The offer open answered with `choice` (SD7): what it sends asked, made against the
     /// revision its add or edit made (Driven's `set_field`, Cancel's `undo`; Leave's
-    /// nothing), and the offer let go, so the next dimension may be placed. Whether one was
-    /// open to answer. Driven where it's off (the dimension holds an expression,
-    /// [`Offer::driven_refusal`]) answers nothing: the offer stays open, and nothing is sent.
+    /// nothing), and the offer let go, so the next dimension may be placed. Whether it was
+    /// answered: not with none open, nor with Driven where it's off (the dimension holds an
+    /// expression, [`Offer::driven_refusal`]), which leaves the offer open and sends nothing.
     pub fn answer_offer(&mut self, choice: OfferChoice) -> bool {
         if choice == OfferChoice::Driven
             && self
