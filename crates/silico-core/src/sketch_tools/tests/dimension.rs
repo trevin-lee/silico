@@ -5331,9 +5331,10 @@ fn a_number_past_a_literals_bounds_with_a_unit_word_is_refused_in_the_literals_w
     // 0.123456789012345678: 18 significant digits.
     assert_eq!(
         literal_words(&refused(&length, "0.123456789012345678 mm")),
-        want(format!(
+        want(
             "\"0.123456789012345678 mm\" writes 0.123456789012345678, with more than the 17 significant digits a number may have"
-        ))
+                .to_owned()
+        )
     );
     // At an angle dimension, the same words.
     assert_eq!(
