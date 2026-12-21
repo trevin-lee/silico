@@ -202,6 +202,15 @@ pub fn take_device_threads() -> Vec<JoinHandle<()>> {
     std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// A panic's message, if it's a string, as `panic!` makes them.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("a panic with no message")
+}
+
 impl Viewport {
     /// A viewport of `view`, its device started on `adapter` off this thread, telling `wake`
     /// once it has (or has failed), and again if the device is ever lost.
@@ -230,7 +239,12 @@ impl Viewport {
                     ended
                 };
                 for thread in ended {
-                    let _ = thread.join();
+                    if let Err(payload) = thread.join() {
+                        tracing::error!(
+                            panic = panic_message(payload.as_ref()),
+                            "a thread that started a viewport's device panicked"
+                        );
+                    }
                 }
                 Device::Starting(receive)
             }
@@ -1152,19 +1166,15 @@ mod tests {
         )
     }
 
-    /// An adapter this platform hasn't, so a device's thread fails at once, making none
-    /// (nextest runs each test in a process of its own: no other viewport starts here).
-    fn missing() -> Adapter {
-        if cfg!(target_os = "macos") {
-            Adapter::Software
-        } else {
-            Adapter::Metal
-        }
-    }
-
+    /// The threads that start viewports' devices: each viewport's kept while it runs, each
+    /// taken once, and one that has ended let go as another starts. One test, as the threads
+    /// are the process's: on Linux alone, where Metal, the adapter asked for, is never found,
+    /// so each thread fails at once and makes no device (lavapipe, which pixi installs on
+    /// macOS too, would make real ones).
+    #[cfg(target_os = "linux")]
     #[test]
-    fn each_viewport_starting_a_device_leaves_its_thread_to_be_taken_once() {
-        // Both threads held in their wakes, so neither has ended when it's taken.
+    fn the_threads_that_start_devices_are_kept_while_they_run_and_taken_once() {
+        // Two, both held in their wakes, so neither has ended when it's taken.
         let held = Arc::new(std::sync::Barrier::new(3));
         let wake = || {
             let held = Arc::clone(&held);
@@ -1173,8 +1183,8 @@ mod tests {
             }
         };
         assert!(take_device_threads().is_empty());
-        let first = Viewport::new(NamedView::Top, missing(), wake());
-        let second = Viewport::new(NamedView::Top, missing(), wake());
+        let first = Viewport::new(NamedView::Top, Adapter::Metal, wake());
+        let second = Viewport::new(NamedView::Top, Adapter::Metal, wake());
         let threads = take_device_threads();
         assert_eq!(threads.len(), 2);
         for thread in &threads {
@@ -1187,12 +1197,10 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
-    }
 
-    #[test]
-    fn a_device_thread_that_has_ended_is_let_go_as_another_starts() {
+        // One that has ended, let go as the next starts, which is kept.
         let (woke, waking) = mpsc::channel();
-        let first = Viewport::new(NamedView::Top, missing(), move || {
+        let first = Viewport::new(NamedView::Top, Adapter::Metal, move || {
             let _ = woke.send(());
         });
         waking.recv_timeout(Duration::from_secs(60)).unwrap();
@@ -1208,10 +1216,9 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The second held in its wake: running when it's taken, the first gone.
         let held = Arc::new(std::sync::Barrier::new(2));
         let holding = Arc::clone(&held);
-        let second = Viewport::new(NamedView::Top, missing(), move || {
+        let second = Viewport::new(NamedView::Top, Adapter::Metal, move || {
             holding.wait();
         });
         let threads = take_device_threads();
@@ -1222,6 +1229,16 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn a_panics_message_is_its_string() {
+        let said: Box<dyn std::any::Any + Send> = Box::new("lost");
+        assert_eq!(panic_message(said.as_ref()), "lost");
+        let said: Box<dyn std::any::Any + Send> = Box::new(String::from("lost twice"));
+        assert_eq!(panic_message(said.as_ref()), "lost twice");
+        let said: Box<dyn std::any::Any + Send> = Box::new(7);
+        assert_eq!(panic_message(said.as_ref()), "a panic with no message");
     }
 
     #[test]
