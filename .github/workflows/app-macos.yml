@@ -58,3 +58,74 @@ jobs:
           print("Metal device: \(device.name), unified memory \(device.hasUnifiedMemory)")
           EOF
           swift "$RUNNER_TEMP/metal.swift"
+
+      - name: The toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+
+      # tests/metal.rs: the spike's shell in a window of its own, its viewport drawn by Metal
+      # into the window's view; listed and run only where SILICO_METAL_WINDOW=1.
+      - name: The viewport drawn into the window's view
+        env:
+          SILICO_METAL_WINDOW: "1"
+        run: |
+          set -euo pipefail
+          cargo test -p silico-app-gpui --test metal -- --list --format terse | tee "$RUNNER_TEMP/listed"
+          grep -qF 'the_viewport_draws_into_the_windows_view_on_metal: test' "$RUNNER_TEMP/listed" \
+            || { echo "the Metal window's test wasn't listed" >&2; exit 1; }
+          cargo test -p silico-app-gpui --test metal
+
+  # The mutants of the code only macOS runs (the window's view and its surface), which
+  # Linux's mutants run can't reach, each run against tests/metal.rs. A mutant it misses
+  # fails the job.
+  mutants:
+    name: the window's view's mutants on macOS
+    needs: window
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      MUTANTS_VERSION: 27.1.0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: The toolchain and cargo-mutants
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+          cargo install --locked --root "$RUNNER_TEMP/tools" cargo-mutants --version "$MUTANTS_VERSION"
+          echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
+
+      # Every mutant in the functions macOS alone runs (named here: one added there is named
+      # here too), each tested by the Metal window's test alone. cargo-mutants adds its field
+      # deletions whatever the names asked for; those outside these functions are Linux's
+      # mutants run's, and left out of the verdict. Missed or timed out, one of these fails it.
+      - name: The mutants
+        env:
+          SILICO_METAL_WINDOW: "1"
+          FUNCTIONS: >-
+            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated)|Viewport::(show_with|showing|surface_outdated)|Shell<P>::(native|shown_view|view_seen))( |$)
+        run: |
+          set -uo pipefail
+          cargo mutants --no-config --test-tool cargo -p silico-app-gpui \
+            --file crates/silico-app-gpui/src/gpu.rs --file crates/silico-app-gpui/src/viewport.rs \
+            --file crates/silico-app-gpui/src/lib.rs --re "$FUNCTIONS" \
+            --output "$RUNNER_TEMP" -- --test metal
+          ended=$?
+          # 0: every mutant caught or unviable; 2: some missed; 3: some timed out.
+          case $ended in 0|2|3) ;; *) echo "cargo-mutants ended $ended" >&2; exit 1 ;; esac
+          out=$RUNNER_TEMP/mutants.out
+          wc -l "$out"/caught.txt "$out"/missed.txt "$out"/timeout.txt "$out"/unviable.txt
+          if cat "$out"/missed.txt "$out"/timeout.txt | grep -E "$FUNCTIONS"; then
+            echo "the mutants above weren't caught by the Metal window's test" >&2
+            exit 1
+          fi
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutants-macos
+          path: ${{ runner.temp }}/mutants.out
+          if-no-files-found: ignore
