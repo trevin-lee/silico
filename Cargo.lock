@@ -8884,6 +8884,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "libm",
  "pollster 0.4.0",
+ "serde_json",
  "silico-core",
  "silico-font",
  "silico-protocol",

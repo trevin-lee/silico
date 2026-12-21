@@ -9,8 +9,9 @@
 //! Its clicks, hovers, drags, and scrolls go through GPUI's own event dispatch to the
 //! viewport's handlers, at the window point where the face's point projects, as a window's
 //! mouse reaches them on macOS over the view GPUI shows; what's selected is read from the
-//! shell's state and from the elements drawn (`debug_selector`), since GPUI's test windows
-//! never build the accessibility tree (the design's section 7).
+//! shell's state, from the elements drawn (`debug_selector`), and from the accessibility tree
+//! the test window builds once a screen reader is said to have connected, as egui_kittest's
+//! tests read egui's (the design's section 6).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -97,6 +98,8 @@ fn run() {
     // A window of a laptop's size, not the test platform's 1920 × 1080, so lavapipe draws a
     // fraction of the pixels.
     vcx.simulate_resize(size(px(800.0), px(600.0)));
+    // A screen reader connected, so each frame builds the accessibility tree.
+    vcx.simulate_accessibility_activation();
 
     // The timeline, as the file lists its features.
     until(vcx, &shell, "the timeline is read", |s, _| {
@@ -144,6 +147,27 @@ fn run() {
         left = Some(bounds.origin.x);
     }
 
+    // The same as a screen reader reads it: the timeline's items in order, by their labels;
+    // and the viewport's controls.
+    let tree = a11y(vcx);
+    assert_eq!(
+        children(&tree, "List", "Timeline"),
+        expected
+            .iter()
+            .map(|(_, label)| (*label).to_owned())
+            .collect::<Vec<_>>()
+    );
+    for (role, label) in [
+        ("Canvas", "Viewport"),
+        ("Button", "Home"),
+        ("Button", "Orbit"),
+    ] {
+        assert!(
+            node(&tree, role, label).is_some(),
+            "no {role} {label:?} in the tree"
+        );
+    }
+
     // The model's one body, meshed and on the viewport's device.
     until(
         vcx,
@@ -165,6 +189,9 @@ fn run() {
         s.viewport().selected().is_some()
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
+    // The status line says it, to a screen reader too.
+    step(vcx, &shell);
+    assert!(node(&a11y(vcx), "Status", BOSS_TOP).is_some());
     click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
     until(vcx, &shell, "the plate's top is selected", |s, _| {
         s.viewport().selected().is_some_and(|x| x.name != BOSS_TOP)
@@ -442,6 +469,33 @@ fn seen_at(
     let at = bounds.origin + point(px(x as f32 / scale), px(y as f32 / scale));
     assert!(bounds.contains(&at), "{world:?} is outside the viewport");
     at
+}
+
+/// The accessibility tree the window's last frame built.
+fn a11y(vcx: &mut VisualTestContext) -> serde_json::Value {
+    let json = vcx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("the window built no accessibility tree");
+    serde_json::from_str(&json).unwrap()
+}
+
+/// The node of `role` labelled `label`, if the tree has one.
+fn node<'a>(tree: &'a serde_json::Value, role: &str, label: &str) -> Option<&'a serde_json::Value> {
+    tree["nodes"].as_object()?.values().find(|n| {
+        n["aria"]["role"].as_str() == Some(role) && n["aria"]["label"].as_str() == Some(label)
+    })
+}
+
+/// The labels of the children of the node of `role` labelled `label`, in order.
+fn children(tree: &serde_json::Value, role: &str, label: &str) -> Vec<String> {
+    let parent = node(tree, role, label).unwrap_or_else(|| panic!("no {role} {label:?}"));
+    parent["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| tree["nodes"][key.as_str()?]["aria"]["label"].as_str())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A file of `tests/golden`, read only.
