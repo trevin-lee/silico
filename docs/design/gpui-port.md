@@ -343,14 +343,31 @@ The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/p
 `tests/shell.rs` drives the shell on the fake kernel the same way: a document that can't be
 opened is the shell's problem in the core's words, the viewport draws at the scale it's given
 (its frame two pixels a point at 2), and a refused mesh read is asked again when its delay is
-up by the window's own timer, with no frame asked for by the test. The viewport's rules that
+up by the window's own timer, with no frame asked for by the test; a body the model no longer has
+is let go by the device (`Renderer::holds`, a two-block document with one block removed); a
+block's faces made one a frame when the upload budget is one face (`Gpu::set_upload_budget`),
+so frames keep coming till they're all made; and a move or a release that an element over the
+viewport keeps (stopping its propagation) never reaches the viewport's drag, which goes on
+after a release over it. `tests/binary.rs` runs the executable alone, with no workers beside
+it: exit 2, naming each one missing, before any window. The viewport's rules that
 need no device are its unit tests, on a device that never starts: a picking taken only from the
 frame that asked, and let go after eight paints with nothing on the GPU, none counted while it's
 busy; the picking square and its centre; the tints' order; the bodies a read drops; a read for a
 pane of no pixels; a view never navigated following each read, one navigated kept.
 
-A headless window has no surface, so the surface's states (a drawable not free, the window not
-seen, a surface outdated, a drawable refused) are met only on the Mac (section 12).
+A headless window has no surface, so the window's view is tested on macOS's Metal, on GitHub's
+macos-15 runner (its GPU Apple's paravirtual device), never on a developer's machine:
+`tests/metal.rs`, a harness of its own (AppKit's windows are made on the main thread, which no
+test harness runs a test on), listed and run only where `SILICO_METAL_WINDOW=1`. It opens the
+shell in a real window on the fake kernel, Metal its adapter, and checks the block drawn into
+the window's view, which is seen and is the one drawn into (`Shell::view_seen`), its surface
+configured at the frame's size; frames drawn as the model is read again three times, the
+view neither made nor configured again; the surface configured again once it's said outdated
+(`Viewport::surface_outdated`, standing in for the system's word) and at the new size once the
+window is resized; and the device lost, said as `Destroyed` and the view hidden.
+`.github/workflows/app-macos.yml` runs it on every change to the app, its view, or the
+renderer, and then the mutants of the functions macOS alone runs (the view's show, its surface's
+configuration, `Shell::native`, `shown_view`), each against it, failing on one it misses.
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.
@@ -497,10 +514,13 @@ In this PR, with Trevin's agreement (2026-12-20):
   loss said only at the next repaint: wgpu calls the loss callback from the next poll, inside
   a paint, after the pane was laid out, and nothing asked for another frame. The callback now
   wakes the window, and the headless test waits for the fault with no frame of its own.
+- **The window's view on GitHub's macos-15 runner** (`tests/metal.rs`, run 50766146042, at
+  690195c3): Metal's device (Apple's paravirtual one), the block drawn into the view, the
+  surface configured again when outdated and when the window is resized, and the device lost
+  after the wake fix, said as `Destroyed`, the view hidden.
 - **Still to run on a Mac** (on a Mac mini, not the maintainer's laptop, where test windows
   took his focus): the 1x screenshots (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel
-  a point and the layer scaling it), the device lost again after the wake, and a resize
-  recorded at a higher frame rate.
+  a point and the layer scaling it), and a resize recorded at a higher frame rate.
 - **The determinism references** under Rust 1.100, none of their files changed: on Linux x86
   (the gate, run 50724388711, at deffbe0b), the stress run matching `stress-reference.json`
   byte for byte, and the golden models (14 tests), sketch-stress (3), the oracle's (3), the
