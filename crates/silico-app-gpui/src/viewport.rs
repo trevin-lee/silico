@@ -190,13 +190,18 @@ pub struct Viewport {
 
 impl Viewport {
     /// A viewport of `view`, its device started on `adapter` off this thread, telling `wake`
-    /// once it has (or has failed).
-    pub fn new(view: NamedView, adapter: Adapter, wake: impl Fn() + Send + 'static) -> Viewport {
+    /// once it has (or has failed), and again if the device is ever lost.
+    pub fn new(
+        view: NamedView,
+        adapter: Adapter,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Viewport {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let (send, receive) = mpsc::channel();
         let started = std::thread::Builder::new()
             .name("silico-viewport-gpu".to_owned())
             .spawn(move || {
-                let _ = send.send(Gpu::start(adapter));
+                let _ = send.send(Gpu::start(adapter, Arc::clone(&wake)));
                 wake();
             });
         let device = match started {

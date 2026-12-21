@@ -140,16 +140,21 @@ impl From<Started> for Gpu {
 impl Gpu {
     /// A device on `adapter` and a renderer on it. This waits for the device: call it off
     /// the UI thread, and make the [`Gpu`] of what it gives on that thread ([`Gpu::from`]).
-    pub fn start(choice: Adapter) -> Result<Started, Fault> {
+    pub fn start(choice: Adapter, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Started, Fault> {
         let _span = tracing::info_span!("viewport_gpu", adapter = ?choice).entered();
         let (instance, adapter) = pick(choice).map_err(Fault::NoDevice)?;
         let (device, queue) = silico_render::render::device(&adapter).map_err(Fault::NoDevice)?;
         let lost = Arc::new(Mutex::new(None));
         let told = Arc::clone(&lost);
+        // The loss kept, and the window woken to say so: nothing else would paint it.
         device.set_device_lost_callback(move |reason, message| {
             tracing::warn!(?reason, %message, "the viewport's device was lost");
-            *told.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(format!("{reason:?}: {message}"));
+            *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(if message.is_empty() {
+                format!("{reason:?}")
+            } else {
+                format!("{reason:?}: {message}")
+            });
+            wake();
         });
         // Metal's layer takes BGRA; the offscreen texture is the renderer's usual RGBA. Both
         // sRGB, so the renderer's linear output is encoded as the window's own colours are.

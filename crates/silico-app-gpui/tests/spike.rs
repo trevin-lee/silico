@@ -572,15 +572,24 @@ fn run() {
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
 
     // The viewport's device lost: the pane says so, and the rest of the window goes on.
+    // Nothing but the loss itself asks for the frame that says so: the device tells of it as
+    // it's next polled, in a paint after the pane was laid out, and wakes the window.
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.lose_device(cx)));
-    until(vcx, &shell, "the lost device is said", |s, _| {
-        s.viewport().fault().is_some()
-    });
-    let fault = read(vcx, &shell, |s, _| s.viewport().fault()).unwrap();
-    assert!(fault.contains("was lost"), "{fault}");
-    // Shown over the pane from the next frame (the fault was found as the last painted).
-    step(vcx, &shell);
-    assert!(vcx.debug_bounds("viewport-fault").is_some());
+    let started = Instant::now();
+    while vcx.debug_bounds("viewport-fault").is_none() {
+        let state = read(vcx, &shell, |s, _| state(s));
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the lost device unsaid for {PATIENCE:?}, the window never woken: {state}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        vcx.run_until_parked();
+    }
+    // Destroyed, wgpu's reason for a device destroyed, which gives no message to follow it.
+    assert_eq!(
+        read(vcx, &shell, |s, _| s.viewport().fault()).as_deref(),
+        Some("The viewport's GPU device was lost: Destroyed")
+    );
     // A click on the lost viewport changes nothing and breaks nothing: the selection stays.
     click_at(vcx, &shell, [0.0, 0.0, 14.0]);
     settle(vcx, &shell);
