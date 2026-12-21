@@ -33,14 +33,16 @@ fn main() -> ExitCode {
         && std::env::var_os("SILICO_METAL_WINDOW").is_some_and(|v| v == "1");
     let exact = args.iter().any(|a| a == "--exact");
     // The test's name filters (libtest's arguments but the options and their values) and
-    // its skips (`--skip`'s values), each matched as libtest matches them: the name
-    // containing it, or equal to it with `--exact`.
+    // its skips (`--skip`'s values, `--skip NAME` or `--skip=NAME`), each matched as libtest
+    // matches them: the name containing it, or equal to it with `--exact`.
     let mut filters = Vec::new();
     let mut skips = Vec::new();
     let mut given = args.iter().map(String::as_str);
     while let Some(arg) = given.next() {
         if arg == "--skip" {
             skips.extend(given.next());
+        } else if let Some(skip) = arg.strip_prefix("--skip=") {
+            skips.push(skip);
         } else if TAKES_VALUE.contains(&arg) {
             given.next();
         } else if !arg.starts_with('-') {
