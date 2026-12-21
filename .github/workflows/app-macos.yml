@@ -117,9 +117,16 @@ jobs:
             --file crates/silico-app-gpui/src/gpu.rs --file crates/silico-app-gpui/src/viewport.rs \
             --file crates/silico-app-gpui/src/lib.rs --re "$FUNCTIONS" \
             --timeout 180 --output "$RUNNER_TEMP" -- --test metal || ended=$?
-          # 0: every mutant caught or unviable; 2: some missed; 3: some timed out.
-          case $ended in 0|2|3) ;; *) echo "cargo-mutants ended $ended" >&2; exit 1 ;; esac
+          # 0: every mutant caught or unviable; 2: some missed, read below. Anything else fails
+          # the step: 3, some timed out; 4, the baseline failed, which makes every mutant read
+          # as caught; 1, cargo-mutants refused its arguments.
+          case $ended in 0|2) ;; *) echo "cargo-mutants ended $ended" >&2; exit 1 ;; esac
           out=$RUNNER_TEMP/mutants.out
+          # The baseline built and passed, the Metal window's test run in it, not left out.
+          grep -q '^\*\*\* result: Success' "$out/log/baseline.log" \
+            || { echo "the unmutated baseline didn't pass" >&2; exit 1; }
+          grep -q '^test the_viewport_draws_into_the_windows_view_on_metal \.\.\. ok' "$out/log/baseline.log" \
+            || { echo "the baseline didn't run the Metal window's test" >&2; exit 1; }
           wc -l "$out"/caught.txt "$out"/missed.txt "$out"/timeout.txt "$out"/unviable.txt
           if cat "$out"/missed.txt "$out"/timeout.txt | grep -E "$FUNCTIONS"; then
             echo "the mutants above weren't caught by the Metal window's test" >&2
