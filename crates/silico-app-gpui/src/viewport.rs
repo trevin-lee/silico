@@ -192,8 +192,8 @@ pub struct Viewport {
 
 /// The threads starting viewports' devices, kept so a test can join them before its process
 /// ends: one still making a device, or dropping one nobody took, at an exit meets glibc's
-/// teardown with lavapipe's threads (`free(): invalid pointer`, gate 50798225585). One a
-/// viewport: a window's few.
+/// teardown with lavapipe's threads (`free(): invalid pointer`, gate 50798225585). Only
+/// those running: each that has ended is joined as another is added.
 static STARTING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// The threads starting viewports' devices, taken to be joined.
@@ -220,10 +220,18 @@ impl Viewport {
             });
         let device = match started {
             Ok(thread) => {
-                STARTING
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(thread);
+                let ended = {
+                    let mut threads = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+                    let (ended, running): (Vec<_>, Vec<_>) = std::mem::take(&mut *threads)
+                        .into_iter()
+                        .partition(JoinHandle::is_finished);
+                    *threads = running;
+                    threads.push(thread);
+                    ended
+                };
+                for thread in ended {
+                    let _ = thread.join();
+                }
                 Device::Starting(receive)
             }
             Err(e) => Device::Failed(Fault::NoDevice(format!(
@@ -1144,23 +1152,70 @@ mod tests {
         )
     }
 
-    #[test]
-    fn a_viewport_that_starts_a_device_leaves_its_thread_to_be_taken_once() {
-        // An adapter this platform hasn't, so its thread ends at once, having made no device
-        // (nextest runs each test in a process of its own: no other viewport starts here).
-        let missing = if cfg!(target_os = "macos") {
+    /// An adapter this platform hasn't, so a device's thread fails at once, making none
+    /// (nextest runs each test in a process of its own: no other viewport starts here).
+    fn missing() -> Adapter {
+        if cfg!(target_os = "macos") {
             Adapter::Software
         } else {
             Adapter::Metal
+        }
+    }
+
+    #[test]
+    fn each_viewport_starting_a_device_leaves_its_thread_to_be_taken_once() {
+        // Both threads held in their wakes, so neither has ended when it's taken.
+        let held = Arc::new(std::sync::Barrier::new(3));
+        let wake = || {
+            let held = Arc::clone(&held);
+            move || {
+                held.wait();
+            }
         };
         assert!(take_device_threads().is_empty());
-        let viewport = Viewport::new(NamedView::Top, missing, || {});
+        let first = Viewport::new(NamedView::Top, missing(), wake());
+        let second = Viewport::new(NamedView::Top, missing(), wake());
         let threads = take_device_threads();
-        assert_eq!(threads.len(), 1);
-        assert_eq!(threads[0].thread().name(), Some("silico-viewport-gpu"));
+        assert_eq!(threads.len(), 2);
+        for thread in &threads {
+            assert_eq!(thread.thread().name(), Some("silico-viewport-gpu"));
+        }
         // Taken once: a second take, as a second test's close would, finds none.
         assert!(take_device_threads().is_empty());
-        drop(viewport);
+        held.wait();
+        drop((first, second));
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_device_thread_that_has_ended_is_let_go_as_another_starts() {
+        let (woke, waking) = mpsc::channel();
+        let first = Viewport::new(NamedView::Top, missing(), move || {
+            let _ = woke.send(());
+        });
+        waking.recv_timeout(Duration::from_secs(60)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let ended = || {
+            let threads = STARTING.lock().unwrap();
+            threads.iter().all(JoinHandle::is_finished)
+        };
+        while !ended() {
+            assert!(Instant::now() < deadline, "the first device's thread never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The second held in its wake: running when it's taken, the first gone.
+        let held = Arc::new(std::sync::Barrier::new(2));
+        let holding = Arc::clone(&held);
+        let second = Viewport::new(NamedView::Top, missing(), move || {
+            holding.wait();
+        });
+        let threads = take_device_threads();
+        assert_eq!(threads.len(), 1);
+        assert!(!threads[0].is_finished());
+        held.wait();
+        drop((first, second));
         for thread in threads {
             thread.join().unwrap();
         }
