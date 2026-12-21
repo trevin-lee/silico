@@ -105,7 +105,8 @@ jobs:
       # (five times the baseline's), so the limit is 180 s, and a mutant that breaks a wait
       # fails rather than times out. cargo-mutants adds its field deletions whatever the names
       # asked for; those outside these functions are Linux's mutants run's, and left out of the
-      # verdict. One of these missed fails the step, as any timeout does.
+      # verdict. One of these missed fails the step, unless the triaged list argues it
+      # equivalent (as Linux's run reads it), as any timeout does.
       - name: The mutants
         env:
           SILICO_METAL_WINDOW: "1"
@@ -134,10 +135,19 @@ jobs:
             [ -f "$out/$list.txt" ] || { echo "cargo-mutants wrote no $list.txt" >&2; exit 1; }
           done
           wc -l "$out"/caught.txt "$out"/missed.txt "$out"/timeout.txt "$out"/unviable.txt
-          # grep's own exit: 0, a line found; 1, none; 2, an error, which fails the step.
+          # Those in these functions, less those .github/mutants-triaged.txt argues equivalent
+          # ("file | function | description | #PR", a miss named "file:line:col: description in
+          # function"). grep's own exit: 0, a line found; 1, none; 2, an error, which fails the
+          # step.
           found=0
-          grep -hE "$FUNCTIONS" "$out/missed.txt" "$out/timeout.txt" || found=$?
-          case $found in
+          grep -hE "$FUNCTIONS" "$out/missed.txt" "$out/timeout.txt" >"$RUNNER_TEMP/named.txt" \
+            || found=$?
+          case $found in 0|1) ;; *) echo "the outcomes couldn't be read" >&2; exit 1 ;; esac
+          awk -F ' [|] ' '$0 !~ /^#/ && NF >= 4 { print $3 " in " $2 }' \
+            .github/mutants-triaged.txt >"$RUNNER_TEMP/triaged.txt"
+          kept=0
+          grep -vFf "$RUNNER_TEMP/triaged.txt" "$RUNNER_TEMP/named.txt" || kept=$?
+          case $kept in
             0) echo "the mutants above weren't caught by the Metal window's test" >&2; exit 1 ;;
             1) ;;
             *) echo "the outcomes couldn't be read" >&2; exit 1 ;;
