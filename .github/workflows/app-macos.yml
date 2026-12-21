@@ -100,26 +100,29 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
 
       # Every mutant in the functions macOS alone runs (named here: one added there is named
-      # here too), each tested by the Metal window's test alone, which fails a broken wait in
-      # 30 s: past cargo-mutants' own limit (five times the baseline's), so the limit is 180 s,
-      # and a mutant that breaks a wait fails rather than times out. cargo-mutants adds its field
-      # deletions whatever the names asked for; those outside these functions are Linux's
-      # mutants run's, and left out of the verdict. Missed or timed out, one of these fails it.
+      # here too), the app's and the view's (silico-surface), each tested by the Metal
+      # window's test alone, which fails a broken wait in 30 s: past cargo-mutants' own limit
+      # (five times the baseline's), so the limit is 180 s, and a mutant that breaks a wait
+      # fails rather than times out. cargo-mutants adds its field deletions whatever the names
+      # asked for; those outside these functions are Linux's mutants run's, and left out of the
+      # verdict. One of these missed fails the step, as any timeout does.
       - name: The mutants
         env:
           SILICO_METAL_WINDOW: "1"
           FUNCTIONS: >-
-            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated)|Viewport::(show_with|showing|surface_outdated)|Shell<P>::(native|shown_view|view_seen))( |$)
+            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated|capture_next_frame|captured|capture_copy|capture_map|capture_read)|Viewport::(show_with|showing|surface_outdated|capture_next_frame)|Shell<P>::(native|shown_view|view_seen)|MetalView::(surface|surfaced|visible))( |$)
         run: |
           set -uo pipefail
           ended=0
-          cargo mutants --no-config --test-tool cargo -p silico-app-gpui \
+          cargo mutants --no-config --test-tool cargo -p silico-app-gpui -p silico-surface \
+            --test-package silico-app-gpui \
             --file crates/silico-app-gpui/src/gpu.rs --file crates/silico-app-gpui/src/viewport.rs \
-            --file crates/silico-app-gpui/src/lib.rs --re "$FUNCTIONS" \
-            --timeout 180 --output "$RUNNER_TEMP" -- --test metal || ended=$?
-          # 0: every mutant caught or unviable; 2: some missed, read below. Anything else fails
-          # the step: 3, some timed out; 4, the baseline failed, which makes every mutant read
-          # as caught; 1, cargo-mutants refused its arguments.
+            --file crates/silico-app-gpui/src/lib.rs --file crates/silico-surface/src/macos.rs \
+            --re "$FUNCTIONS" --timeout 180 --output "$RUNNER_TEMP" -- --test metal || ended=$?
+          # cargo-mutants' exit: 0, every mutant caught or unviable; 2, some missed, which are
+          # read below. Any other fails the step: 3, some timed out, and a timeout isn't a
+          # catch; 4, the baseline failed, so no outcome means anything; 1, its arguments
+          # refused.
           case $ended in 0|2) ;; *) echo "cargo-mutants ended $ended" >&2; exit 1 ;; esac
           out=$RUNNER_TEMP/mutants.out
           # The baseline built and passed, the Metal window's test run in it, not left out.
@@ -127,11 +130,18 @@ jobs:
             || { echo "the unmutated baseline didn't pass" >&2; exit 1; }
           grep -q '^test the_viewport_draws_into_the_windows_view_on_metal \.\.\. ok' "$out/log/baseline.log" \
             || { echo "the baseline didn't run the Metal window's test" >&2; exit 1; }
+          for list in caught missed timeout unviable; do
+            [ -f "$out/$list.txt" ] || { echo "cargo-mutants wrote no $list.txt" >&2; exit 1; }
+          done
           wc -l "$out"/caught.txt "$out"/missed.txt "$out"/timeout.txt "$out"/unviable.txt
-          if cat "$out"/missed.txt "$out"/timeout.txt | grep -E "$FUNCTIONS"; then
-            echo "the mutants above weren't caught by the Metal window's test" >&2
-            exit 1
-          fi
+          # grep's own exit: 0, a line found; 1, none; 2, an error, which fails the step.
+          found=0
+          grep -hE "$FUNCTIONS" "$out/missed.txt" "$out/timeout.txt" || found=$?
+          case $found in
+            0) echo "the mutants above weren't caught by the Metal window's test" >&2; exit 1 ;;
+            1) ;;
+            *) echo "the outcomes couldn't be read" >&2; exit 1 ;;
+          esac
       - if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

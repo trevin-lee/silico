@@ -32,19 +32,23 @@ fn main() -> ExitCode {
     let wanted = cfg!(target_os = "macos")
         && std::env::var_os("SILICO_METAL_WINDOW").is_some_and(|v| v == "1");
     let exact = args.iter().any(|a| a == "--exact");
-    // The test's name filters: libtest's arguments but the options and their values.
+    // The test's name filters (libtest's arguments but the options and their values) and
+    // its skips (`--skip`'s values), each matched as libtest matches them: the name
+    // containing it, or equal to it with `--exact`.
     let mut filters = Vec::new();
+    let mut skips = Vec::new();
     let mut given = args.iter().map(String::as_str);
     while let Some(arg) = given.next() {
-        if TAKES_VALUE.contains(&arg) {
+        if arg == "--skip" {
+            skips.extend(given.next());
+        } else if TAKES_VALUE.contains(&arg) {
             given.next();
         } else if !arg.starts_with('-') {
             filters.push(arg);
         }
     }
-    let chosen = filters
-        .iter()
-        .all(|f| if exact { *f == NAME } else { NAME.contains(f) });
+    let matches = |f: &&str| if exact { *f == NAME } else { NAME.contains(*f) };
+    let chosen = (filters.is_empty() || filters.iter().any(matches)) && !skips.iter().any(matches);
     if args.iter().any(|a| a == "--list") {
         if wanted && chosen && !args.iter().any(|a| a == "--ignored") {
             let _ = writeln!(std::io::stdout(), "{NAME}: test");
@@ -86,7 +90,7 @@ mod window {
     use silico_core::views::NamedView;
 
     use super::NAME;
-    use crate::common::{BLOCK, sessions};
+    use crate::common::fake::{BLOCK, sessions};
 
     /// How long any one wait may take: each takes a second or two, and a mutant that breaks
     /// one fails in this, under the macOS lane's mutants' limit for the whole test.
@@ -209,6 +213,7 @@ mod window {
         shell: &Entity<Shell<P>>,
         window: WindowHandle<V>,
     ) -> Result<(), String> {
+        view_alone()?;
         // Metal's device, and the block drawn into the window's view, which is seen.
         until(cx, shell, "the viewport's device is ready", |s| {
             s.viewport().ready()
@@ -265,12 +270,16 @@ mod window {
                  drawn into: {still})"
             ));
         }
+        // The pixels the window shows, read back from the view's drawable: the block at the
+        // frame's centre, the background at its corner.
+        pixels(cx, shell).await?;
         // Its surface outdated: configured again, at the same size.
+        let (now, _, _) = surface(cx, shell);
         cx.update(|cx| shell.update(cx, |s, _| s.viewport_mut().surface_outdated()));
         until(cx, shell, "the outdated surface is configured again", |s| {
             s.viewport()
                 .gpu()
-                .is_some_and(|gpu| gpu.configurations() == once + 1)
+                .is_some_and(|gpu| gpu.configurations() == now + 1)
         })
         .await?;
         let (_, at, size) = surface(cx, shell);
@@ -298,9 +307,9 @@ mod window {
         )
         .await?;
         let (after, _, _) = surface(cx, shell);
-        if after < once + 2 {
+        if after < now + 2 {
             return Err(format!(
-                "the surface was configured {after} times by the resize's end, {once} before \
+                "the surface was configured {after} times by the resize's end, {now} before \
                  the outdated surface and the resize"
             ));
         }
@@ -331,6 +340,90 @@ mod window {
             cx.background_executor()
                 .timer(Duration::from_millis(16))
                 .await;
+        }
+        Ok(())
+    }
+
+    /// A view made alone, in no window: not seen, and drawn into only once a surface is
+    /// made on its layer.
+    fn view_alone() -> Result<(), String> {
+        let view = silico_surface::MetalView::new().map_err(|e| e.to_string())?;
+        if view.surfaced() || view.visible() {
+            return Err(format!(
+                "a view in no window, with no surface, said surfaced {} and visible {}",
+                view.surfaced(),
+                view.visible()
+            ));
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let _surface = view.surface(&instance).map_err(|e| e.to_string())?;
+        if !view.surfaced() || view.visible() {
+            return Err(format!(
+                "a view in no window, a surface made on it, said surfaced {} and visible {}",
+                view.surfaced(),
+                view.visible()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The frame shown read back: the block's lit colour at its centre (the Top view's frame
+    /// centred on the block's top), the viewport's background at its corner.
+    async fn pixels<P: Clients + 'static>(
+        cx: &mut AsyncApp,
+        shell: &Entity<Shell<P>>,
+    ) -> Result<(), String> {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.viewport_mut().capture_next_frame();
+                cx.notify();
+            });
+        });
+        until(cx, shell, "the frame shown is read back", |s| {
+            s.viewport()
+                .gpu()
+                .is_some_and(|gpu| gpu.captured().is_some())
+        })
+        .await?;
+        let (size, pixels) = cx.update(|cx| {
+            let gpu = shell.read(cx).viewport().gpu().unwrap();
+            let (size, pixels) = gpu.captured().unwrap();
+            (size, pixels.to_vec())
+        });
+        let [width, height] = size;
+        if pixels.len() != width as usize * height as usize * 4 {
+            return Err(format!(
+                "a frame of {width} × {height} read back as {} bytes",
+                pixels.len()
+            ));
+        }
+        // BGRA, sRGB: the pixel at (x, y) as RGB.
+        let rgb = |x: u32, y: u32| {
+            let at = (y as usize * width as usize + x as usize) * 4;
+            [pixels[at + 2], pixels[at + 1], pixels[at]]
+        };
+        let corner = rgb(2, 2);
+        let background = silico_app_gpui::gpu::BACKGROUND;
+        if corner
+            .iter()
+            .zip(background)
+            .any(|(&got, want)| got.abs_diff(want) > 1)
+        {
+            return Err(format!(
+                "the frame's corner is {corner:02x?}, not the background {background:02x?}"
+            ));
+        }
+        // The block's top faces the eye: its body colour (`theme::VIEWPORT_BODY`, b9 c0 ca)
+        // lit, so far brighter than the background, and bluer than it is red, as the body is.
+        let centre = rgb(width / 2, height / 2);
+        let [r, g, b] = centre;
+        if !(r <= g && g <= b && r > background[0] + 64) {
+            return Err(format!(
+                "the frame's centre is {centre:02x?}, not the block's lit body colour"
+            ));
         }
         Ok(())
     }

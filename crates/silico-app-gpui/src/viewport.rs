@@ -370,6 +370,16 @@ impl Viewport {
         }
     }
 
+    /// The next frame shown read back, for the tests that read the window's pixels
+    /// ([`Gpu::capture_next_frame`], [`Gpu::captured`]): a frame drawn for it.
+    #[doc(hidden)]
+    pub fn capture_next_frame(&mut self) {
+        if let Device::Ready(gpu) = &mut self.device {
+            gpu.capture_next_frame();
+            self.dirty = true;
+        }
+    }
+
     /// The device: for the tests that lose it, and the key that does (`Shell::lose_device`).
     pub fn gpu(&self) -> Option<&Gpu> {
         match &self.device {
@@ -447,7 +457,7 @@ impl Viewport {
             return;
         }
         match gpu.show(make) {
-            Ok(_) => self.dirty = true,
+            Ok(()) => self.dirty = true,
             Err(why) => self.device = Device::Failed(Fault::Surface(why)),
         }
     }
@@ -471,7 +481,7 @@ impl Viewport {
         sketch_ids: &[FeatureId],
         pixels_per_point: f32,
     ) -> bool {
-        let mut again = self.started();
+        let again = self.started();
         if size != self.size || pixels_per_point != self.pixels_per_point {
             self.size = size;
             self.pixels_per_point = pixels_per_point;
@@ -566,26 +576,42 @@ impl Viewport {
         };
         let drawn = gpu.draw(&frame);
         let uploading = gpu.uploading();
+        self.after_draw(drawn, picking, asking, again, uploading)
+    }
+
+    /// What a frame given to the device became (`drawn`), the frame having asked for
+    /// `picking` for `asking`'s purpose, if it asked: whether to paint again, given
+    /// `again` (for the device's start) and `uploading` (faces left to make). A frame
+    /// deferred (the GPU still busy) keeps its click or hover to ask at the next; one drawn,
+    /// shown or not, takes it and awaits its picking; one that failed is said by `fault`.
+    fn after_draw(
+        &mut self,
+        drawn: Result<Drawn, Fault>,
+        picking: Option<PixelRect>,
+        asking: Option<([i32; 2], Purpose)>,
+        again: bool,
+        uploading: bool,
+    ) -> bool {
         match drawn {
-            Ok(Drawn::Deferred) => again = true,
+            Ok(Drawn::Deferred) => true,
             Ok(Drawn::Unshown) => {
                 self.frame_drawn(picking, asking);
                 self.draw_fault = None;
-                again = true;
+                true
             }
             Ok(Drawn::Shown) => {
                 self.frame_drawn(picking, asking);
                 self.draw_fault = None;
                 self.dirty = false;
+                again || self.asked.is_some() || uploading
             }
             Err(Fault::Lost(why)) => {
                 // Kept by the device; said by `fault`.
                 tracing::warn!(%why, "the viewport stopped: its device was lost");
-                return false;
+                false
             }
-            Err(fault) => return self.faulted(fault, again),
+            Err(fault) => self.faulted(fault, again),
         }
-        again || self.asked.is_some() || uploading
     }
 
     /// A paint with nothing on the GPU: an awaited picking's wait counted, and past
@@ -1268,6 +1294,38 @@ mod tests {
         });
         assert_eq!(viewport.click, Some([40, 25]));
         assert_eq!(viewport.selected, None);
+    }
+
+    #[test]
+    fn a_click_while_the_gpu_is_busy_is_kept_till_a_frame_is_drawn_for_it() {
+        let (_starting, mut viewport) = starting();
+        let pixel = [40, 25];
+        viewport.click(pixel);
+        let rect = pick_rect(pixel);
+        let asking = Some((pixel, Purpose::Click));
+        // Deferred: the click kept to ask at the next frame, nothing awaited, nothing drawn,
+        // and a frame asked for.
+        assert!(viewport.after_draw(Ok(Drawn::Deferred), Some(rect), asking, false, false));
+        assert_eq!(viewport.click, Some(pixel));
+        assert!(viewport.asked.is_none());
+        assert_eq!(viewport.frames(), 0);
+        // Drawn but not shown: the click taken and its picking awaited, a frame asked for.
+        assert!(viewport.after_draw(Ok(Drawn::Unshown), Some(rect), asking, false, false));
+        assert_eq!(viewport.click, None);
+        assert_eq!(
+            viewport.asked.map(|a| (a.rect, a.purpose)),
+            Some((rect, Purpose::Click))
+        );
+        assert_eq!(viewport.frames(), 1);
+        // Shown with nothing awaited, nothing starting, and no faces left: no frame asked
+        // for; with faces left to make, one is.
+        viewport.asked = None;
+        viewport.dirty = true;
+        assert!(!viewport.after_draw(Ok(Drawn::Shown), None, None, false, false));
+        assert!(!viewport.dirty);
+        assert!(viewport.after_draw(Ok(Drawn::Shown), None, None, false, true));
+        assert!(viewport.after_draw(Ok(Drawn::Shown), None, None, true, false));
+        assert_eq!(viewport.frames(), 4);
     }
 
     #[test]

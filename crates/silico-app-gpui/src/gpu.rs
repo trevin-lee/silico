@@ -97,6 +97,25 @@ pub struct Gpu {
     lost: Arc<Mutex<Option<String>>>,
     /// How many times a surface has been configured ([`Gpu::configurations`]).
     configurations: u64,
+    /// For the tests: the next frame shown read back ([`Gpu::capture_next_frame`]).
+    capture: Capture,
+}
+
+/// For the tests, a frame shown read back from the view's drawable ([`Gpu::capture_next_frame`]).
+enum Capture {
+    /// None asked for; the surface drawable only.
+    Off,
+    /// The next frame shown to be read back, the surface copyable from its next configuration.
+    Wanted,
+    /// Its copy submitted, read once the buffer is mapped.
+    Reading {
+        size: [u32; 2],
+        row: u32,
+        buffer: wgpu::Buffer,
+        mapped: Arc<AtomicBool>,
+    },
+    /// Read: its size and its pixels, 4 bytes each in the surface's format, row by row.
+    Read([u32; 2], Vec<u8>),
 }
 
 /// A device and its renderer, made off the UI thread: what a [`Gpu`] is made of.
@@ -132,6 +151,7 @@ impl From<Started> for Gpu {
             in_flight: None,
             lost,
             configurations: 0,
+            capture: Capture::Off,
         }
     }
 }
@@ -171,21 +191,21 @@ impl Gpu {
     }
 
     /// Frames drawn from now on into the surface `make` gives on the device's instance: the
-    /// window's view. Whether they are: not for the software rasterizer, which has no
-    /// instance a view's surface is made on, and shows nothing.
+    /// window's view. Not for the software rasterizer, which has no instance a view's
+    /// surface is made on, and shows nothing.
     pub fn show(
         &mut self,
         make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let Some(instance) = &self.instance else {
-            return Ok(false);
+            return Ok(());
         };
         let surface = make(instance)?;
         self.output = Output::Shown {
             surface,
             configured: None,
         };
-        Ok(true)
+        Ok(())
     }
 
     /// Whether frames are drawn into the window's view.
@@ -212,6 +232,105 @@ impl Gpu {
     #[doc(hidden)]
     pub fn surface_outdated(&mut self) {
         self.reconfigure();
+    }
+
+    /// The next frame shown read back from the view's drawable, its surface configured
+    /// again to be copied from: for the tests, which read the pixels the window shows
+    /// ([`Gpu::captured`]).
+    #[doc(hidden)]
+    pub fn capture_next_frame(&mut self) {
+        self.capture = Capture::Wanted;
+        self.reconfigure();
+    }
+
+    /// The frame [`Gpu::capture_next_frame`] asked for, once read: its size and its pixels,
+    /// 4 bytes each in the surface's format (BGRA, sRGB), row by row.
+    #[doc(hidden)]
+    pub fn captured(&self) -> Option<([u32; 2], &[u8])> {
+        match &self.capture {
+            Capture::Read(size, pixels) => Some((*size, pixels)),
+            _ => None,
+        }
+    }
+
+    /// The shown frame's drawable copied into a buffer of its own, if a capture is wanted.
+    fn capture_copy(&mut self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+        if !matches!(self.capture, Capture::Wanted) {
+            return;
+        }
+        let size = [texture.width(), texture.height()];
+        let row = (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("viewport capture"),
+            size: u64::from(row) * u64::from(size[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(size[1]),
+                },
+            },
+            texture.size(),
+        );
+        self.capture = Capture::Reading {
+            size,
+            row,
+            buffer,
+            mapped: Arc::new(AtomicBool::new(false)),
+        };
+    }
+
+    /// A capture's buffer mapped once its copy has been submitted.
+    fn capture_map(&self) {
+        if let Capture::Reading { buffer, mapped, .. } = &self.capture {
+            let told = Arc::clone(mapped);
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |done| {
+                    told.store(done.is_ok(), Ordering::Release);
+                });
+        }
+    }
+
+    /// A capture's pixels taken once its buffer is mapped, its rows' padding left out.
+    fn capture_read(&mut self) {
+        let Capture::Reading {
+            size,
+            row,
+            buffer,
+            mapped,
+        } = &self.capture
+        else {
+            return;
+        };
+        if !mapped.load(Ordering::Acquire) {
+            return;
+        }
+        let width = size[0] as usize * 4;
+        let pixels = match buffer.slice(..).get_mapped_range() {
+            Ok(view) => view
+                .chunks(*row as usize)
+                .flat_map(|line| line.iter().take(width).copied())
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "the capture's buffer couldn't be read");
+                Vec::new()
+            }
+        };
+        buffer.unmap();
+        self.capture = Capture::Read(*size, pixels);
     }
 
     /// The device, for what the viewport's tests do to it (destroying it, as a GPU reset
@@ -281,6 +400,7 @@ impl Gpu {
         {
             self.in_flight = None;
         }
+        self.capture_read();
     }
 
     /// `frame` drawn, if it can be now, and what became of it.
@@ -371,7 +491,11 @@ impl Gpu {
             });
             self.renderer.composite(&mut pass);
         }
+        if let Some(texture) = &shown {
+            self.capture_copy(&mut encoder, &texture.texture);
+        }
         self.submit([prepared, encoder.finish()]);
+        self.capture_map();
         if let Some(texture) = shown {
             self.queue.present(texture);
         }
@@ -470,8 +594,19 @@ impl Gpu {
         if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             return Err(Fault::Surface("its layer can't be drawn opaque".to_owned()));
         }
+        // Copied from too once a test has asked for a capture: never otherwise.
+        let usage = if matches!(self.capture, Capture::Off) {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        };
+        if !caps.usages.contains(usage) {
+            return Err(Fault::Surface(format!(
+                "its layer can't be used as {usage:?}"
+            )));
+        }
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: self.format,
             color_space: wgpu::SurfaceColorSpace::Srgb,
             width: size[0],

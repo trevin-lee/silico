@@ -15,7 +15,7 @@ use gpui::{
     ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
     px, size,
 };
-use silico_app_gpui::gpu::frame_size;
+use silico_app_gpui::gpu::{Element, frame_size};
 use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::command::Sessions;
 use silico_core::document::FeatureId;
@@ -23,7 +23,8 @@ use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 
 mod common;
-use common::{BLOCK, close, on_lavapipe, sessions, test_app};
+use common::fake::{BLOCK, sessions};
+use common::{close, on_lavapipe, test_app};
 
 /// How long any one wait here may take.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -110,6 +111,11 @@ fn window_of<'a, P: Clients + 'static>(
     let shell = made.borrow().clone().unwrap();
     vcx.simulate_resize(size(px(800.0), px(600.0)));
     (vcx, shell)
+}
+
+/// The window's next frame delivered: how many asked for it.
+fn next_frames(vcx: &mut VisualTestContext) -> usize {
+    vcx.update(|window, cx| window.simulate_next_frame(cx))
 }
 
 /// One frame: the shell asked to draw, and the app's queue run.
@@ -200,19 +206,21 @@ fn the_viewport_draws_at_the_scale_it_is_given() {
                 path: Some(path),
                 view: NamedView::Top,
                 adapter: Adapter::Software,
-                scale: Some(2.0),
+                scale: Some(3.0),
             },
         );
         until(vcx, &shell, "the viewport is laid out", |s, _| {
             s.viewport_bounds().is_some() && s.viewport().size() != [0, 0]
         });
-        assert_eq!(read(vcx, &shell, |s, window| s.scale(window)), 2.0);
-        // Its frame two pixels a point, whatever the window's own scale.
+        // GPUI's test window is 2 pixels a point: the scale given isn't the window's.
+        assert_eq!(read(vcx, &shell, |_, window| window.scale_factor()), 2.0);
+        assert_eq!(read(vcx, &shell, |s, window| s.scale(window)), 3.0);
+        // Its frame three pixels a point, whatever the window's own scale.
         let (bounds, drawn) = read(vcx, &shell, |s, _| {
             (s.viewport_bounds().unwrap(), s.viewport().size())
         });
         let points = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-        assert_eq!(drawn, frame_size(points.map(|side| side * 2.0)));
+        assert_eq!(drawn, frame_size(points.map(|side| side * 3.0)));
         close(cx, shell);
     });
 }
@@ -372,35 +380,49 @@ fn faces_past_a_frames_budget_are_made_over_the_frames_after() {
                     scale: None,
                 },
             );
-            // One face a frame (a budget of 1 makes one face, and no more).
+            // One face a frame (a budget of 1 makes one face, and no more). No frame was drawn
+            // before the block was read: there was no camera to draw with.
             read_after(vcx, &shell, &refusing, |gpu| gpu.set_upload_budget(1));
+            let faces = read(vcx, &shell, |s, _| {
+                let body = (1..=16)
+                    .find(|&b| s.viewport().gpu().unwrap().holds(b))
+                    .unwrap();
+                (1..)
+                    .take_while(|&n| s.viewport().name_of(body, Element::Face(n)).is_some())
+                    .count() as u64
+            });
+            assert!(faces > 1, "a block of {faces} faces");
             let uploading = |vcx: &mut VisualTestContext| {
                 read(vcx, &shell, |s, _| s.viewport().gpu().unwrap().uploading())
             };
-            let frames = read(vcx, &shell, |s, _| s.viewport().frames());
-            until(vcx, &shell, "a frame is drawn with the block", |s, _| {
-                s.viewport().frames() > frames
-            });
-            assert!(
-                uploading(vcx),
-                "the block's faces were all made in one frame"
-            );
-            let first = read(vcx, &shell, |s, _| s.viewport().frames());
-            until(vcx, &shell, "the block's faces are all made", |s, _| {
-                !s.viewport().gpu().unwrap().uploading()
-            });
-            // The rest made by the frames after, which the pane kept drawing for them.
-            let made_in = read(vcx, &shell, |s, _| s.viewport().frames()) - first;
-            assert!(made_in >= 1, "made in {made_in} more frames");
+            // From here only the frames the window asks for: each draws, and makes one face,
+            // while faces are left, and the viewport keeps asking for them till none is.
+            let started = Instant::now();
+            loop {
+                vcx.run_until_parked();
+                if !uploading(vcx) {
+                    break;
+                }
+                assert!(
+                    next_frames(vcx) > 0,
+                    "faces are left to make, and the viewport asked for no frame"
+                );
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "the faces were never all made"
+                );
+            }
+            // A face a frame: as many frames as the block has faces.
+            assert_eq!(read(vcx, &shell, |s, _| s.viewport().frames()), faces);
             close(cx, shell);
         },
     );
 }
 
 #[test]
-fn a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag() {
+fn a_move_an_element_over_the_viewport_keeps_doesnt_turn_it_and_a_release_there_ends_the_drag() {
     on_lavapipe(
-        "a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag",
+        "a_move_an_element_over_the_viewport_keeps_doesnt_turn_it_and_a_release_there_ends_the_drag",
         || {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("block.silico");
@@ -439,10 +461,15 @@ fn a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag() 
             // A primary drag orbits, with Orbit on.
             vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
             step(vcx, &shell);
+            let before = camera(vcx);
             vcx.simulate_mouse_down(at(100.0, 50.0), MouseButton::Left, Modifiers::none());
             vcx.simulate_mouse_move(at(120.0, 60.0), MouseButton::Left, Modifiers::none());
             step(vcx, &shell);
             let orbited = camera(vcx);
+            assert_ne!(
+                orbited, before,
+                "the drag past the square didn't turn the view"
+            );
             // Over the square, which keeps the move: the view doesn't turn.
             let over = point(px(x + width / 2.0), px(y + height / 2.0));
             vcx.simulate_mouse_move(over, MouseButton::Left, Modifiers::none());
@@ -452,22 +479,13 @@ fn a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag() 
                 orbited,
                 "a move the square kept turned the view"
             );
-            // Released over it, which keeps the release: the drag goes on.
+            // Released over it, which keeps the release from what's under it: the drag ends
+            // all the same, as a release anywhere ends one, and a move after it turns nothing.
             vcx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
             step(vcx, &shell);
-            vcx.simulate_mouse_move(at(140.0, 70.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(at(140.0, 70.0), None, Modifiers::none());
             step(vcx, &shell);
-            let after = camera(vcx);
-            assert_ne!(after, orbited, "a release the square kept ended the drag");
-            // Released past it: the drag ends, and a move turns nothing.
-            vcx.simulate_mouse_up(at(140.0, 70.0), MouseButton::Left, Modifiers::none());
-            vcx.simulate_mouse_move(at(160.0, 80.0), None, Modifiers::none());
-            step(vcx, &shell);
-            assert_eq!(
-                camera(vcx),
-                after,
-                "a move after the release turned the view"
-            );
+            assert_eq!(camera(vcx), orbited, "the drag went on after its release");
             close(cx, shell);
         },
     );
