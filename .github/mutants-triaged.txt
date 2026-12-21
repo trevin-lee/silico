@@ -965,3 +965,39 @@ crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with 
 # `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
 # the arm before takes `Outer`, so the guard is true wherever it's asked.
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #755
+# Equivalent (#NNN): the milestone mutants' m07 and m08, in `path::place`'s helpers, which
+# only `place` calls, and only after it has refused any path or profile curve whose length
+# isn't finite and above 0 (`has_length`), and a profile's outer loop of one curve but not a
+# circle. Walking a curve back keeps its length.
+# `Placing::turning`'s `end_angle < start_angle` as `<=`, and `point_at`'s and `heading_at`'s
+# `end_angle > start_angle` as `>=`: they differ only at an arc of equal angles, whose length,
+# r |end − start|, is 0. `point_at`'s `l > 0.0` as `>=`: only at a line of no length.
+crates/silico-core/src/path.rs | Placing::turning | replace < with <= | #NNN
+crates/silico-core/src/path.rs | point_at | replace > with >= | #NNN
+crates/silico-core/src/path.rs | point_at | replace > with >= | #NNN
+crates/silico-core/src/path.rs | heading_at | replace > with >= | #NNN
+# `occt_spans`' `spans.len() > 1` as `>=`: they differ only at one span. Every curve but a
+# loop's last makes or extends a span and the last is pushed alone, so a loop of two curves
+# or more has two spans or more; a loop of one is a circle, which the joining's pattern of
+# two lines never takes.
+crates/silico-core/src/path.rs | occt_spans | replace > with >= | #NNN
+# `meetings_of`'s `amp == 0.0 || h.abs() > amp` as `&&`: amp = 0 with h = 0 has returned
+# before (both within the length tolerance), so they differ only at 0 < amp < |h| (finite).
+# There |h| / amp is above 1, and correctly rounded so stays above 1 (its least, from the
+# next float past amp, is 1 + 2^−52 / m for amp's mantissa m < 2, past the half-way 1 +
+# 2^−53), so `acos(−h / amp)` is NaN, every crossing s NaN, none kept: empty, as returned.
+crates/silico-core/src/path.rs | meetings_of | replace || with && | #NNN
+# `clear_of_axes`' and `never_turns_back`'s `dot(normal, heading) > 0.0` as `>=`: each
+# heading is the one `leaves` found more than RULE_TOLERANCE (1e-9) off the profile's plane
+# at the placement (`open_start`'s (0, 0) for an open path, the only kind swept fixed;
+# `closed_placement`'s returned curve and length for a closed one), so the dot is never 0.
+crates/silico-core/src/path.rs | clear_of_axes | replace > with >= | #NNN
+crates/silico-core/src/path.rs | never_turns_back | replace > with >= | #NNN
+# `Outline::reach`'s `norm(w) > 0.0` as `>=`: they differ only where w = u − n0 (u · n0) is
+# exactly 0. u = normalize(a0 × n0), a0 the arc's axis carried back: ± the path plane's
+# normal p (every rotation is about ±p, at most 100 curves, so a0 is p to ~1e-13), and n0
+# the profile's unit normal. The start heading lies in the path's plane (|h · p| ≲ 1e-14,
+# its frame square to 3.6e-15), and `leaves` keeps |h · n0| > 1e-9, so n0 is at least
+# about 1e-9 off ±p, |a0 × n0| ≳ 1e-9, u a unit vector square to n0 to rounding, and
+# |w| about 1. (Were a0 × n0 zero, u, and so w, would be NaN, where both are false.)
+crates/silico-core/src/path.rs | Outline::reach | replace > with >= | #NNN
