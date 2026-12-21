@@ -235,18 +235,24 @@ mod window {
                 "the surface was configured {once} times, at {at:?}, for a frame of {size:?}"
             ));
         }
-        // Frames drawn with nothing changed: the view isn't made or configured again.
-        let frames = cx.update(|cx| shell.read(cx).viewport().frames());
-        cx.update(|cx| {
-            shell.update(cx, |s, cx| {
-                s.viewport_mut().model_changed();
-                cx.notify();
+        // Frames drawn with nothing changed but the model, read again three times (a frame is
+        // drawn only when what it shows changes): the view isn't made or configured again.
+        for _ in 0..3 {
+            let (reads, frames) = cx.update(|cx| {
+                let viewport = shell.read(cx).viewport();
+                (viewport.reads(), viewport.frames())
             });
-        });
-        until(cx, shell, "the model is drawn again", |s| {
-            s.viewport().frames() > frames + 2
-        })
-        .await?;
+            cx.update(|cx| {
+                shell.update(cx, |s, cx| {
+                    s.viewport_mut().model_changed();
+                    cx.notify();
+                });
+            });
+            until(cx, shell, "the model is read and drawn again", |s| {
+                s.viewport().reads() > reads && s.viewport().frames() > frames
+            })
+            .await?;
+        }
         let (again, _, _) = surface(cx, shell);
         let still = cx.update(|cx| {
             let s = shell.read(cx);
